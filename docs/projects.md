@@ -53,8 +53,8 @@ never replaces a file.
 
 ## Work in it
 
-- A row leads to the tab you used last. A workspace whose terminals are all
-  closed stays in the list. Choose it to open a shell there again.
+- A row leads to the tab you used last, or to an agent there that waits for
+  you. A workspace whose terminals are all closed stays in the list. Choose it to open a shell there again.
 - The **+** beside the tabs opens a terminal, an agent or the browser in the
   same workspace, in its folder, wherever a shell has gone since.
 - Double-click a name to change it, or choose **Rename…** in its menu. The

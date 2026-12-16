@@ -9,7 +9,7 @@ installed=$(rustup target list --installed --toolchain "$toolchain" 2>/dev/null 
 if ! grep -qx aarch64-apple-ios <<<"$installed" || ! grep -qx aarch64-apple-ios-sim <<<"$installed"; then
     rustup toolchain install "$toolchain" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
 fi
-cargo +"$toolchain" build --locked --release -p moonship-mobile --target aarch64-apple-ios --target aarch64-apple-ios-sim
+cargo +"$toolchain" build --offline --locked --release -p moonship-mobile --target aarch64-apple-ios --target aarch64-apple-ios-sim
 
 # Use the same generator on every Mac without changing the system copy.
 generate_moonship_project() (

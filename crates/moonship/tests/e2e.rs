@@ -2259,7 +2259,9 @@ fn a_window_resized_and_back_before_the_core_answers_leaves_its_terminal_its_siz
     assert_eq!(app.ask(&format!("resize {} {}", 120 * cw / 2, 44 * ch / 2)), "ok");
     assert_eq!(app.ask(&format!("resize {} {}", 120 * cw / 2, 40 * ch / 2)), "ok");
     app.settles();
-    assert_eq!(ms.ok(&["read", &id]).lines().count(), 40, "the Terminal is the window's size");
+    // The Terminal ends at the window's size. A busy Core still answers
+    // while the window has nothing to draw.
+    ms.wait_for_screen(&id, |screen| screen.len() == 40);
 }
 
 #[test]
@@ -3771,8 +3773,9 @@ fn benchmark() {
     for _ in 1..20 {
         ids.push(ms.open(&["sh"]));
     }
-    let last = ids.last().unwrap().clone();
-    app.describe_until(|d| d.find("row", &last).is_some());
+    // The strip has no room for the last of them: nothing moves any more
+    // once the App knows them all.
+    app.settles();
     at_rest(&mut app, 20);
     let pids = moonship_processes(&ms, &app);
     let busy = |pids: &[u32]| pids.iter().map(|&pid| usage(pid).1).sum::<u64>();

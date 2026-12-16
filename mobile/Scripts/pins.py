@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""One reproducible iOS graph from the two independently pinned packages."""
+"""One reproducible iOS graph from the pinned Bridge dependencies."""
 
 from pathlib import Path
 import json
 
 mobile = Path(__file__).resolve().parents[1]
 pins = {}
-for component in ("Bridge", "Screens"):
+for component in ("Bridge",):
     for pin in json.loads((mobile / component / "Package.resolved").read_text())["pins"]:
         name = pin["identity"]
         if pins.setdefault(name, pin) != pin:

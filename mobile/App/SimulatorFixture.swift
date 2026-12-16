@@ -7,6 +7,17 @@
     extension Fleet {
         func openFixtureIfRequested() throws -> Bool {
             guard ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") else { return false }
+            let arguments = ProcessInfo.processInfo.arguments
+            if let at = arguments.firstIndex(of: "-MoonshipTestTheme"), at + 1 < arguments.count {
+                Preferences.shared.choice = arguments[at + 1]
+            }
+            if let at = arguments.firstIndex(of: "-MoonshipTestTask"), at + 2 < arguments.count {
+                startDraft.words = arguments[at + 1]
+                startDraft.agent = arguments[at + 2]
+            }
+            if let at = arguments.firstIndex(of: "-MoonshipTestPlace"), at + 1 < arguments.count {
+                startDraft.place = .from(arguments[at + 1])
+            }
             if ProcessInfo.processInfo.arguments.contains("-MoonshipBlank") {
                 started = true
                 return true
@@ -16,6 +27,8 @@
                 let name, key, fingerprint, user: String
                 let mode: ConnectionMode?
                 let preview: Int?
+                /// More private computers, each with its own server.
+                let others: [Fixture]?
             }
             let url = URL.temporaryDirectory.appending(path: "TestHost.json")
             let f = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
@@ -46,9 +59,6 @@
             host.requestDirect = ProcessInfo.processInfo.arguments.contains("-MoonshipTestFirstSignIn")
             host.profile.mosh = ProcessInfo.processInfo.arguments.contains("-MoonshipTestMosh")
             host.profile.standby = ProcessInfo.processInfo.arguments.contains("-MoonshipTestStandby")
-            if let port = f.preview, let url = URL(string: "http://localhost:\(port)/?token=private") {
-                host.profile.bookmarks = [url]
-            }
             if ProcessInfo.processInfo.arguments.contains("-MoonshipMeasureRecovery") {
                 let forward = ProcessInfo.processInfo.arguments.contains("-MoonshipTestForward") ? f.preview : nil
                 let observer = MeasuredFrame(forward: forward)
@@ -90,7 +100,17 @@
                 host.state = .login
                 return true
             }
+            for other in f.others ?? [] {
+                let endpoint = Endpoint(
+                    host: "127.0.0.1", port: other.port, user: other.user, fingerprints: [other.fingerprint])
+                guard let hash = Data(base64Encoded: String(other.fingerprint.dropFirst(7)) + "="), hash.count == 32
+                else { throw BridgeFailure.malformed }
+                let id = UUID(uuid: hash.withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) })
+                let peer = add(Profile(id: id, name: other.name, endpoint: endpoint, mode: other.mode ?? .moonship))
+                peer.connect(credential: try Credential.importing(other.key))
+            }
             show(host)
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestList") { compactColumn = .sidebar }
             host.connect(credential: login)
             return true
         }

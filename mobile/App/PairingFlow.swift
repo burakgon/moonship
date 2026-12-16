@@ -101,7 +101,11 @@ struct PairingFlow: View {
     @AccessibilityFocusState private var readingError: Bool
     let completion: ((Pairing) -> Void)?
 
-    init(completion: ((Pairing) -> Void)? = nil) { self.completion = completion }
+    /// typed: open on the field for a code, not the camera.
+    init(typed: Bool = false, completion: ((Pairing) -> Void)? = nil) {
+        self.completion = completion
+        _editing = State(initialValue: typed)
+    }
 
     private enum Camera { case loading, ready, denied, unsupported, unavailable }
 
@@ -538,7 +542,7 @@ struct PairingFlow: View {
                     ) {
                         Text("Add \(candidate.address) as an alternate address")
                             .fixedSize(horizontal: false, vertical: true)
-                    }.accessibilityIdentifier("pair-add-alternate")
+                    }.toggleStyle(GreenSwitch()).accessibilityIdentifier("pair-add-alternate")
                 } footer: {
                     Text("If the first address is unavailable, Moonship can try this address with the saved host key.")
                 }

@@ -134,6 +134,10 @@ pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
         [first, "resume", id, "--no-daemon"] if named(first, "codex") && uuid(id) => &["codex", "resume", id, "--no-daemon"],
         [first, "--session", id] if named(first, "pi") && uuid(id) => &["pi", "--session", id],
         [first, "--session", id] if named(first, "opencode") && opencode_session(id) => &["opencode", "--session", id],
+        // A chat of this Moonship, opened again by the Moonship that runs.
+        [first, "chat", "--open", id] if named(first, "moonship") && crate::chat::opened_by(&argv.iter().map(|&s| s.to_owned()).collect::<Vec<_>>()).is_some() => {
+            &["moonship", "chat", "--open", id]
+        }
         _ => return None,
     };
     Some(command.iter().map(|&s| s.to_owned()).collect())
@@ -315,6 +319,12 @@ mod tests {
         ] {
             assert_eq!(trusted(&["opencode", "--session", id]), None, "{id}");
         }
+        // A chat is opened again by Moonship itself, and only by its id.
+        let chat = "0123456789abcdef0123456789abcdef";
+        assert_eq!(trusted(&["/Applications/Moonship.app/Contents/MacOS/moonship", "chat", "--open", chat]).as_deref(), Some("moonship chat --open 0123456789abcdef0123456789abcdef"));
+        assert_eq!(trusted(&["moonship", "chat", "--open", "../../etc"]), None);
+        assert_eq!(trusted(&["moonship", "chat", "--agent", "claude"]), None);
+        assert_eq!(trusted(&["notmoonship", "chat", "--open", chat]), None);
         // Nothing follows what an agent reports, but Codex's own word.
         assert_eq!(trusted(&["opencode", "--session", session, "--no-daemon"]), None);
         assert_eq!(trusted(&["pi", "--session", uuid, "--no-daemon"]), None);

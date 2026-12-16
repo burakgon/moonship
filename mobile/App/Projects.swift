@@ -32,71 +32,36 @@ final class Projects {
         }
     }
 
+    /// Keep the order supplied by this computer, including interleaved projects.
+    private(set) var rows: [Row] = []
     private(set) var groups: [Group] = []
     private var labels = [Data: String]()
     private(set) var ungrouped: [TerminalID] = []
-    private(set) var catalog: ProjectCatalog? {
-        didSet {
-            if !drafts.isEmpty {
-                drafts = drafts.filter { id, draft in
-                    catalog?.bots.contains {
-                        $0.id == id && $0.workspace == draft.bot.workspace && $0.agent == draft.bot.agent
-                    } == true
-                }
-            }
-        }
-    }
-    // ProjectID includes the connection. A different agent, removal or
-    // disconnect also discards this in-memory draft.
-    private var drafts = [ProjectID: (bot: ProjectBot, text: String)]()
+    private(set) var catalog: ProjectCatalog?
     private(set) var failure: String?
     private(set) var saving = false
-    var boardRoot: Data?
+    /// What comes next for each workspace, as last read in this connection.
+    private(set) var ships = [Data: ShipStatus]()
+    @ObservationIgnored private var shipping = [Data: Task<Void, Never>]()
+    /// Workspaces on their way, shown last in their project until listed.
+    var starts = [Starting]()
     @ObservationIgnored private var read: Task<Void, Never>?
     @ObservationIgnored private var last = [Data: TerminalID]()
     @ObservationIgnored private var legacy = false
     @ObservationIgnored private var refreshAfterSave = false
 
-    func draft(for bot: ProjectBot) -> String {
-        guard let draft = drafts[bot.id], draft.bot.workspace == bot.workspace, draft.bot.agent == bot.agent
-        else { return "" }
-        return draft.text
-    }
-
-    func setDraft(_ text: String, for bot: ProjectBot) {
-        guard
-            catalog?.bots.contains(where: {
-                $0.id == bot.id && $0.workspace == bot.workspace && $0.agent == bot.agent
-            }) == true
-        else { return }
-        // Typing through a refresh must never bind an earlier answer
-        // to a new question. Only the review action may do that.
-        let original = drafts[bot.id]?.bot ?? bot
-        drafts[bot.id] = text.isEmpty ? nil : (original, text)
-    }
-
-    func needsReview(_ bot: ProjectBot) -> Bool {
-        drafts[bot.id].map { $0.bot != bot } ?? false
-    }
-
-    func acceptChanges(to bot: ProjectBot) {
-        guard catalog?.bots.contains(bot) == true else { return }
-        drafts[bot.id]?.bot = bot
-    }
-
     func disconnect() {
         read?.cancel()
         read = nil
+        for task in shipping.values { task.cancel() }
+        shipping = [:]
+        ships = [:]
         last = [:]
         catalog = nil
         failure = nil
         saving = false
         refreshAfterSave = false
         legacy = false
-        boardRoot = nil
-        labels = [:]
-        groups = []
-        ungrouped = []
     }
 
     func retry(on host: Computer) {
@@ -156,6 +121,23 @@ final class Projects {
         arrange(on: host)
     }
 
+    /// Read what comes next for a workspace, and with `refresh` what GitHub
+    /// says. One read at a time per workspace; the newest answer stays.
+    func ship(_ item: ProjectWorkspace, on host: Computer, refresh: Bool = false) {
+        guard host.canInteract, let bridge = host.bridge, catalog != nil else { return }
+        let key = item.id.key
+        shipping[key]?.cancel()
+        shipping[key] = Task { [weak self, weak host] in
+            let local = try? await bridge.ship(item.id)
+            guard let self, let host, !Task.isCancelled, host.bridge === bridge, let local else { return }
+            ships[key] = local
+            guard refresh, local.refresh else { return }
+            let checked = try? await bridge.ship(item.id, refresh: true)
+            guard !Task.isCancelled, host.bridge === bridge, let checked else { return }
+            ships[key] = checked
+        }
+    }
+
     func receivedFolder(on host: Computer) {
         if catalog == nil && failure != nil { arrange(on: host) }
     }
@@ -163,6 +145,7 @@ final class Projects {
     func arrange(on host: Computer) {
         let order = host.layout.ordered
         let positions = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        var rows = [Row]()
         var groups = [Group]()
         var roots = [Data: Int]()
         var grouped = Set<TerminalID>()
@@ -176,7 +159,9 @@ final class Projects {
             let members = item.terminals.filter { positions[$0] != nil }
                 .sorted { positions[$0, default: 0] < positions[$1, default: 0] }
             grouped.formUnion(members)
-            groups[i].workspaces.append(Row(workspace: item, folder: item.folder, terminals: members))
+            let row = Row(workspace: item, folder: item.folder, terminals: members)
+            groups[i].workspaces.append(row)
+            rows.append(row)
         }
         if catalog == nil && failure != nil {
             var owners = [TerminalID: Int]()
@@ -200,11 +185,12 @@ final class Projects {
                 grouped.insert(id)
             }
         }
+        if catalog == nil { rows = groups.flatMap(\.workspaces) }
+        if (catalog != nil || !rows.isEmpty) && self.rows != rows { self.rows = rows }
         if self.groups != groups {
             self.groups = groups
             labels = Self.distinctNames(groups)
         }
-        if let boardRoot, roots[boardRoot] == nil { self.boardRoot = nil }
         let remaining = order.filter { !grouped.contains($0) }
         if ungrouped != remaining { ungrouped = remaining }
         last = last.filter { positions[$0.value] != nil }
@@ -446,272 +432,6 @@ extension Fleet {
                 }
             }
         }
-    }
-}
-
-/// The one action that stays on screen while the list scrolls. It says what
-/// it does, unlike the plus of a single project.
-struct StartWorkspace: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var type
-
-    var body: some View {
-        Button {
-            fleet.startWorkspace()
-        } label: {
-            Label("New workspace", systemImage: "plus")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(theme.tint)
-                .lineLimit(type.isAccessibilitySize ? nil : 1)
-                // It takes its room from the list it stands under.
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(theme.tint.opacity(0.14), in: .rect(cornerRadius: 12))
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(!fleet.canStartWorkspace)
-        .opacity(fleet.canStartWorkspace ? 1 : 0.45)
-        .accessibilityIdentifier("new-workspace")
-        .accessibilityHint("Starts a task in one of your projects")
-        .accessibilityShowsLargeContentViewer { Label("New workspace", systemImage: "plus") }
-        .hoverEffect(.highlight)
-    }
-}
-
-struct NewWorkspaceButton: View {
-    let host: Computer
-    let workspace: ProjectWorkspace
-    @Environment(Fleet.self) private var fleet
-
-    var body: some View {
-        if host.projects.canStart(in: workspace) {
-            let place = host.projects.workspaceName(workspace) + ", " + fleet.computerName(host)
-            Button {
-                fleet.panel = .newWorkspace(host.id, workspace)
-            } label: {
-                Image(systemName: "plus").font(.body.weight(.medium))
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .frame(width: 44, height: 44).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("New workspace")
-            .accessibilityIdentifier("project-new-workspace-" + workspace.project)
-            .accessibilityValue(Text(verbatim: place))
-            .accessibilityShowsLargeContentViewer { Label("New workspace", systemImage: "plus") }
-            .disabled(!host.canInteract || host.workspaceOpening != nil)
-            .help("New workspace")
-        }
-    }
-}
-
-/// The plus of a project, where there is no room for it in the row.
-private struct NewWorkspaceItem: View {
-    let host: Computer
-    let workspace: ProjectWorkspace
-    @Environment(Fleet.self) private var fleet
-
-    var body: some View {
-        if host.projects.canStart(in: workspace) {
-            Button("New workspace", systemImage: "square.3.layers.3d") {
-                fleet.panel = .newWorkspace(host.id, workspace)
-            }
-            .accessibilityIdentifier("project-menu-new-workspace")
-            .disabled(!host.canInteract || host.workspaceOpening != nil)
-        }
-    }
-}
-
-struct ProjectHeading: View {
-    let host: Computer
-    let row: Projects.Row
-    let single: Bool
-    let expanded: Bool
-    /// In the column beside the terminals the name needs the room of the
-    /// plus. The named button is above it, and the row's menu has it too.
-    let column: Bool
-    let toggle: () -> Void
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var type
-    @ScaledMetric(relativeTo: .subheadline) private var symbolWidth: CGFloat = 21
-    @State private var forgetting: ProjectWorkspace?
-
-    private var selected: Bool { fleet.current === host && row.terminals.contains(host.selected ?? 0) }
-    private var name: String { single ? host.projects.projectName(row) : row.name }
-
-    private struct Activity: Identifiable {
-        let id: String
-        let example: Facts
-        var count = 1
-        var label: String { example.statusLine(includeApp: false) }
-    }
-
-    // The computer's attention signals already account for inference
-    // and finished terminals. Never infer activity from the transcript.
-    private var activity: [Activity] {
-        guard host.online else { return [] }
-        var groups = [String: Activity]()
-        for id in row.terminals {
-            guard let facts = host.facts[id], facts.exitStatus == nil else { continue }
-            let status = facts.attentionStatus
-            if var group = groups[status] {
-                group.count += 1
-                groups[status] = group
-            } else {
-                groups[status] = Activity(id: status, example: facts)
-            }
-        }
-        return ["blocked", "error", "working", "done"].compactMap { groups[$0] }
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            heading
-            if single, !column, let item = row.workspace { NewWorkspaceButton(host: host, workspace: item) }
-            if let id = host.projects.preferred(in: row) {
-                let count = row.terminals.count
-                let summary =
-                    count == 1 ? String(localized: "1 open terminal") : String(localized: "\(count) open terminals")
-                let title = host.facts[id].map { fleet.mailbox.title(on: host, for: $0) } ?? "#\(id)"
-                Button(action: toggle) {
-                    HStack(spacing: 5) {
-                        Text(count, format: .number).font(.caption.monospacedDigit())
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 48, minHeight: 45).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("project-disclosure-" + (single ? row.project : row.name))
-                .accessibilityLabel(expanded ? "Hide terminals" : "Show terminals")
-                .accessibilityValue(
-                    Text(verbatim: [fleet.computerName(host), name, summary, title].joined(separator: ", "))
-                )
-                .help(expanded ? "Hide terminals" : "Show terminals")
-            } else if let item = row.workspace {
-                Menu {
-                    Button("Open in terminal", systemImage: "terminal") { fleet.openProject(item, on: host) }
-                    if single && column { NewWorkspaceItem(host: host, workspace: item) }
-                    Button("Forget workspace", systemImage: "minus.circle", role: .destructive) {
-                        forgetting = item
-                    }
-                } label: {
-                    ToolIcon(name: "ellipsis", label: "Workspace options")
-                }
-                .menuIndicator(.hidden)
-                .accessibilityIdentifier("project-options-" + (single ? item.project : item.name))
-                .accessibilityValue(Text(verbatim: fleet.computerName(host) + ", " + host.projects.workspaceName(item)))
-                .disabled(host.projects.saving || host.workspaceOpening != nil || !host.canInteract)
-            }
-        }
-        .background(selected ? Color.primary.opacity(0.09) : .clear, in: .rect(cornerRadius: 9))
-        .alert(
-            "Forget workspace?",
-            isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
-            presenting: forgetting
-        ) { item in
-            Button("Forget", role: .destructive) {
-                Task {
-                    do {
-                        try await host.projects.update(on: host) { try await $0.forgetProject(item.id) }
-                    } catch { fleet.notice = error.localizedDescription }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { item in
-            Text(
-                "Remove \(ReviewSource.visible(item.folder)) from Projects on \(fleet.computerName(host))? Its files and branches stay on the computer."
-            )
-        }
-    }
-
-    private var heading: some View {
-        let item = row
-        let terminal = host.projects.preferred(in: row)
-        let states = activity
-        let link = ReviewSource.visible(row.workspace?.issue ?? "")
-        let info = [link] + states.map { $0.count.formatted() + " " + $0.label } + [ReviewSource.visible(item.folder)]
-        return Button {
-            fleet.open(row, on: host)
-        } label: {
-            HStack(spacing: 8) {
-                let folder = terminal == nil ? "folder.badge.plus" : "folder"
-                Image(systemName: single ? folder : row.symbol)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .font(.subheadline).foregroundStyle(theme.muted)
-                    // Symbols differ in width. The names under each other
-                    // start at one edge.
-                    .frame(minWidth: min(symbolWidth, 30))
-                let title = Text(verbatim: ReviewSource.visible(name))
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                VStack(alignment: .leading, spacing: 5) {
-                    ViewThatFits(in: .horizontal) {
-                        if single && !item.branch.isEmpty && item.branch != name && !type.isAccessibilitySize {
-                            HStack(spacing: 6) {
-                                title
-                                Text(verbatim: ReviewSource.visible(item.branch))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }.fixedSize()
-                        }
-                        title.lineLimit(type.isAccessibilitySize ? nil : 1).truncationMode(.middle)
-                    }
-                    if !link.isEmpty {
-                        Label(link, systemImage: "link").font(.caption).foregroundStyle(theme.tint)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    if !expanded && !states.isEmpty {
-                        ViewThatFits(in: .horizontal) {
-                            activityLine(states, named: true).fixedSize()
-                            activityLine(states, named: false)
-                        }.font(.caption).dynamicTypeSize(...DynamicTypeSize.xLarge)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !single && terminal == nil {
-                    Image(systemName: "plus.rectangle").font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.leading, 10).padding(.trailing, 4).padding(.vertical, 8).frame(minHeight: 44)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(terminal == nil && (host.workspaceOpening != nil || !host.canInteract))
-        .accessibilityLabel(
-            Text(
-                verbatim: [name, item.branch, fleet.computerName(host)].filter { !$0.isEmpty }.joined(separator: ", "))
-        )
-        .accessibilityValue(Text(verbatim: info.filter { !$0.isEmpty }.joined(separator: ", ")))
-        .accessibilityIdentifier("project-workspace-" + (single ? item.project : item.name))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityHint(terminal == nil ? "Open in terminal" : "Switch to terminal")
-        .contextMenu {
-            if let workspace = row.workspace {
-                Button("New terminal", systemImage: "terminal") { fleet.openProject(workspace, on: host) }
-                if single { NewWorkspaceItem(host: host, workspace: workspace) }
-                Button("Workspace board", systemImage: "rectangle.split.3x1") {
-                    host.projects.boardRoot = Data(workspace.root.utf8)
-                    fleet.panel = .board(host.id)
-                }
-            }
-        }
-    }
-
-    private func activityLine(_ states: [Activity], named: Bool) -> some View {
-        HStack(spacing: 9) {
-            ForEach(states) { state in
-                HStack(spacing: 4) {
-                    Image(systemName: state.example.glyph).font(.caption2)
-                    if named {
-                        Text(verbatim: state.count == 1 ? state.label : state.count.formatted() + " " + state.label)
-                    } else {
-                        Text(state.count, format: .number).monospacedDigit()
-                    }
-                }.foregroundStyle(state.example.accent)
-            }
-        }.lineLimit(1)
     }
 }
 

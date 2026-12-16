@@ -389,8 +389,8 @@ impl Bar {
     fn entry(&self, ws: &Workspace, hue: usize) -> Entry {
         let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
         let last = self.projects.last_used(ws).filter(|id| open.contains(id)).or_else(|| open.first().copied());
-        // The one that asks most of the user speaks for the workspace, and
-        // a press goes there. Of two that ask the same, the last used does.
+        // The one that asks most of the user speaks for the workspace. Of
+        // two that ask the same, the last used does.
         let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
         // Those a Helper opened are among its opener's already.
@@ -414,7 +414,8 @@ impl Bar {
         let home = main && self.abbreviate(&ws.folder) == "~";
         Entry {
             workspace: ws.id.clone(),
-            terminal: if state == State::Quiet { last } else { speaks },
+            // A press goes back to where the user was, unless one wants them.
+            terminal: if matches!(state, State::Quiet | State::Working) { last } else { speaks },
             letters: if home { "~".into() } else { letters(&ws.project) },
             hue,
             name: if home { "Home".into() } else if main { ws.project.clone() } else { ws.name.clone() },
@@ -1042,7 +1043,7 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_that_asks_most_speaks_for_its_workspace_and_a_press_goes_there() {
+    fn the_terminal_that_asks_most_speaks_for_its_workspace_and_a_press_goes_to_it_if_it_wants_one() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4])]);
         bar.projects.remember(1);
         for (id, status, message) in [(1, "idle", "Ready"), (2, "working", "Building"), (3, "blocked", "Which port?"), (4, "done", "Pushed")] {
@@ -1055,8 +1056,9 @@ mod tests {
         assert_eq!(row(&bar), (Some(3), "Which port?".into(), State::Waiting));
         agent(&mut bar, 3, "error", "Out of credit");
         assert_eq!(row(&bar), (Some(3), "Out of credit".into(), State::Failed));
+        // One at work is told of, and a press goes back to the last used.
         agent(&mut bar, 3, "idle", "");
-        assert_eq!(row(&bar), (Some(2), "Building".into(), State::Working));
+        assert_eq!(row(&bar), (Some(1), "Building".into(), State::Working));
         // An answer counts until it was looked at, then the one used last does.
         agent(&mut bar, 2, "idle", "Built");
         bar.sidebar.unseen.push(4);

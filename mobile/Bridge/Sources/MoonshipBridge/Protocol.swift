@@ -172,13 +172,11 @@ public enum Request: Sendable {
     case clear(TerminalID)
     case text(TerminalID)
     case programs
-    case agentTab(AgentTab)
     case models(String)
     case review(GitReview)
     case workspace(WorkspaceRequest)
     case projects(ProjectRequest)
     case document(ProjectFileRequest)
-    case commit(CommitRequest)
     case restore
     case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case askTab(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
@@ -272,7 +270,6 @@ public enum Request: Sendable {
             w.tag(35, id)
             for helper in helpers { w.u32(helper) }
         case .programs: w.tag(39)
-        case .agentTab(let tab): try tab.encode(into: &w)
         case .ask(let parent, let agent, let model, let task, let text, let key),
             .askTab(let parent, let agent, let model, let task, let text, let key):
             if case .askTab = self { w.tag(40, 15, parent) } else { w.tag(40, 1, parent) }
@@ -320,8 +317,6 @@ public enum Request: Sendable {
             call.encode(into: &w)
         case .document(let call):
             try call.encode(into: &w)
-        case .commit(let call):
-            call.encode(into: &w)
         case .workspace(let call):
             try call.encode(into: &w)
         case .projects(let call):
@@ -358,7 +353,6 @@ public enum Reply: Sendable, Equatable {
     case workspace(Data)
     case projects(Data)
     case document(Data)
-    case commit(Data)
 
     public static func decode(_ data: Data) throws -> Self {
         var r = Reader(data)

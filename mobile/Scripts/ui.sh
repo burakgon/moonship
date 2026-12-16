@@ -50,14 +50,7 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
         feedback) plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_FEEDBACK -string 1 "$tests" ;;
     esac
 fi
-# Desktop browser tests require a real packaged app in control mode.
-# The Python harness opens a new, isolated test profile.
-if [[ -n "${MS_TEST_DESKTOP:-}" ]]; then
-    runner=(python3 -I mobile/Scripts/chromium.py xcodebuild)
-else
-    runner=(xcodebuild)
-    set -- "$@" -skip-testing:MoonshipUITests/Flows/testDesktopTabs
-fi
+runner=(xcodebuild)
 if [[ -n "${MS_TEST_POSTURES:-}" || -n "${MS_TEST_FIXED_POSTURE:-}" ]]; then
     runner=(python3 -I mobile/Scripts/duo.py "$sim" "${runner[@]}")
 fi

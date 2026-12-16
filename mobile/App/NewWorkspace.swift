@@ -1,617 +1,545 @@
 import MoonshipBridge
 import SwiftUI
 
-/// The workspace is there, only its terminal is not.
-private struct WorkspaceWithoutTerminal: LocalizedError {
-    var errorDescription: String? {
-        String(localized: "The workspace is saved, but its terminal didn’t start. Open it from Projects.")
+/// Where a new workspace starts: a new branch from the project's default
+/// one, a new branch from another, or the project's own folder.
+enum StartPlace: Hashable {
+    case main
+    case from(String)
+    case folder
+}
+
+/// What a person is writing in New workspace. It stays while the sheet is
+/// closed, and after the project or the computer changed.
+@MainActor @Observable
+final class StartDraft {
+    var words = ""
+    var computer: UUID?
+    var source: ProjectWorkspace?
+    /// The row it was opened from, for "from its branch".
+    var row: ProjectWorkspace?
+    /// nil: not chosen yet; "": Terminal.
+    var agent: String?
+    var place = StartPlace.main
+    var problem: String?
+}
+
+/// One start, as it was asked for.
+struct StartOrder {
+    let computer: UUID
+    let source: ProjectWorkspace
+    let row: ProjectWorkspace?
+    let words: String
+    let agent: String
+    let place: StartPlace
+    /// The computer takes a first message for an agent.
+    let tasks: Bool
+    var task: Bool { tasks && !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// What it is called before the computer says so: the same rule names
+    /// it there.
+    var name: String {
+        words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Workspace" : WorkspaceTitle.firstLine(words)
     }
 }
 
-/// The first project has to come first. Its folder is asked for under its own
-/// name, and the form follows in the same sheet.
+/// A workspace on its way, standing in the list until the list has it.
+@MainActor @Observable
+final class Starting: Identifiable {
+    let id = UUID()
+    let order: StartOrder
+    var failure: String?
+    var made: TerminalID?
+    init(_ order: StartOrder) { self.order = order }
+}
+
+/// The host's rule for a workspace named after its task (`names.rs`).
+enum WorkspaceTitle {
+    private static let leading: Set<String> = [
+        "a", "an", "the", "of", "for", "to", "in", "on", "at", "by", "and", "or", "with", "from", "into", "so", "that",
+        "is", "as", "if", "ve", "ile", "için", "bir", "bu",
+    ]
+
+    private static func width(_ cluster: Character) -> Int {
+        cluster.unicodeScalars.contains {
+            $0.properties.isEmojiPresentation || (0x1100...0x115F).contains($0.value)
+                || (0x2E80...0xA4CF).contains($0.value) || (0xAC00...0xD7A3).contains($0.value)
+                || (0xF900...0xFAFF).contains($0.value) || (0xFF00...0xFF60).contains($0.value)
+        } ? 2 : 1
+    }
+
+    static func firstLine(_ task: String) -> String {
+        let line =
+            // By scalar: "\r\n" is one Character, which no set of single ones holds.
+            task.split(whereSeparator: {
+                $0.unicodeScalars.contains { [0x0A, 0x0D, 0x2028, 0x2029].contains($0.value) }
+            })
+            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+        let text = String(
+            line.unicodeScalars.filter {
+                $0.properties.isWhitespace
+                    || $0.properties.generalCategory != .control && !(0x202A...0x202E).contains($0.value)
+                        && !(0x2066...0x2069).contains($0.value)
+            }.map(Character.init))
+        var title = ""
+        var columns = 0
+        words: for word in text.split(whereSeparator: \.isWhitespace) {
+            let before = title.utf8.count
+            if before > 0 {
+                title += " "
+                columns += 1
+            }
+            for cluster in word {
+                columns += width(cluster)
+                if columns > 36 || title.utf8.count + String(cluster).utf8.count > 58 {
+                    if before > 0 { title = String(decoding: title.utf8.prefix(before), as: UTF8.self) }
+                    // A name cut after "for the" reads as if it went on.
+                    while let space = title.lastIndex(of: " "), title[..<space].contains(" "),
+                        leading.contains(title[title.index(after: space)...].lowercased())
+                    {
+                        title = String(title[..<space])
+                    }
+                    break words
+                }
+                title.append(cluster)
+            }
+        }
+        return title.contains(where: { $0.isLetter || $0.isNumber }) ? title : "Task"
+    }
+
+    /// The names to try for a workspace the computer doesn't name itself.
+    static func names(_ words: String, used: Set<String>) -> [String] {
+        let empty = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let base = empty ? "Workspace" : firstLine(words)
+        let first = empty ? 1 : 0
+        return (first..<first + 200).lazy.map { n in
+            switch n {
+            case 0: base
+            case 1 where first == 0: base + " 2"
+            case let n where first == 0: base + " \(n + 1)"
+            case let n: base + " \(n)"
+            }
+        }.filter { !used.contains($0.lowercased()) }.prefix(20).map { $0 }
+    }
+}
+
+extension Fleet {
+    /// The agent a computer's last new workspace was opened with ("": Terminal).
+    func lastAgent(on host: Computer) -> String {
+        UserDefaults.standard.string(forKey: "workspace-agent-" + host.id.uuidString)
+            ?? UserDefaults.standard.string(forKey: "workspace-program-" + host.id.uuidString) ?? ""
+    }
+
+    /// Start it: the sheet is closed, the row stands in the list, and the
+    /// app goes into the workspace if nothing else was done meanwhile.
+    func begin(_ order: StartOrder) {
+        guard let host = computers.first(where: { $0.id == order.computer }), let bridge = host.bridge,
+            host.canInteract
+        else {
+            notice = WorkspaceIssue.offline.localizedDescription
+            return
+        }
+        UserDefaults.standard.set(order.agent, forKey: "workspace-agent-" + host.id.uuidString)
+        let start = Starting(order)
+        host.projects.starts.append(start)
+        start.failure = nil
+        let before = (focused, current?.selected, compactColumn)
+        Task {
+            do {
+                let made = try await make(order, on: host, bridge: bridge)
+                guard host.bridge === bridge else { throw WorkspaceIssue.check }
+                start.made = made.terminal
+                host.projects.refresh(on: host)
+                if let warning = made.warning, !warning.isEmpty { notice = warning }
+                // Into it only if the person did nothing else since.
+                if acceptsNavigation, panel == nil, (focused, current?.selected, compactColumn) == before {
+                    show(host)
+                    host.selectOpened(made.terminal)
+                }
+                try? await Task.sleep(for: .seconds(2))
+                host.projects.starts.removeAll { $0 === start }
+            } catch {
+                host.projects.refresh(on: host)
+                start.failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    private func make(_ order: StartOrder, on host: Computer, bridge: Bridge) async throws -> StartedWorkspace {
+        let named = host.projects.catalog?.named == true
+        var key: Data?
+        var listing: WorkspaceProject?
+        if order.place != .folder && order.source.isGit {
+            let project = try await bridge.workspaces(in: order.source, named: named)
+            listing = project
+            let base: WorkspaceBase? =
+                switch order.place {
+                case .main: project.bases.first(where: \.main) ?? project.bases.first
+                case .from(let branch):
+                    project.bases.first { $0.name == branch && !$0.remote } ?? project.bases.first { $0.name == branch }
+                case .folder: nil
+                }
+            guard let base else {
+                if project.bases.isEmpty && named {
+                    key = nil
+                    return try await share(order, on: host, bridge: bridge)
+                }
+                throw BridgeFailure.remote(String(localized: "That branch is gone. Choose another one to start from."))
+            }
+            key = base.id
+            if !named {
+                // A computer of before 0.16 knows only its own form.
+                let program = AgentSetup.Program(rawValue: order.agent)
+                let result = try await bridge.newWorkspace(
+                    order.words.isEmpty ? "Workspace" : order.name, in: project, from: base, agent: program)
+                guard case .opened(let id) = result else { throw WorkspaceIssue.check }
+                return try JSONDecoder().decode(
+                    StartedWorkspace.self, from: Data(#"{"version":1,"terminal":\#(id)}"#.utf8))
+            }
+        }
+        _ = listing
+        guard let key else { return try await share(order, on: host, bridge: bridge) }
+        return try await attempt(order, on: host) { name in
+            try await bridge.start(
+                from: order.source, name: name, base: key, latest: order.tasks, agent: order.agent,
+                task: order.task ? order.words : nil)
+        }
+    }
+
+    private func share(_ order: StartOrder, on host: Computer, bridge: Bridge) async throws -> StartedWorkspace {
+        try await attempt(order, on: host) { name in
+            try await bridge.start(
+                from: order.source, name: name, base: nil, latest: false, agent: order.agent,
+                task: order.task ? order.words : nil)
+        }
+    }
+
+    /// Only a name that is taken is tried again: nothing was made then.
+    private func attempt(
+        _ order: StartOrder, on host: Computer, _ call: (String) async throws -> StartedWorkspace
+    ) async throws -> StartedWorkspace {
+        if order.task { return try await call("") }
+        let used = Set(
+            (host.projects.catalog?.workspaces ?? []).filter { $0.root == order.source.root }.map {
+                $0.name.lowercased()
+            })
+        var last: Error = WorkspaceIssue.conflict
+        for name in WorkspaceTitle.names(order.words, used: used) {
+            do { return try await call(name) } catch WorkspaceIssue.conflict { last = WorkspaceIssue.conflict }
+        }
+        throw last
+    }
+
+    /// Back to the sheet with everything as it was, and why it failed.
+    func reopen(_ start: Starting, on host: Computer) {
+        host.projects.starts.removeAll { $0 === start }
+        let draft = startDraft
+        draft.computer = start.order.computer
+        draft.source = start.order.source
+        draft.row = start.order.row
+        draft.words = start.order.words
+        draft.agent = start.order.agent
+        draft.place = start.order.place
+        draft.problem = start.failure
+        panel = .newWorkspace(host.id, start.order.source)
+    }
+}
+
+/// New workspace: what the agent should do, and three chips for where.
 struct NewWorkspaceSheet: View {
     let host: Computer
     let workspace: ProjectWorkspace?
-    @State private var waiting = false
-
-    var body: some View {
-        NewWorkspace(host: host, workspace: workspace) { waiting = $0 }
-            .sheetTitle(waiting ? "Add project" : "New workspace")
-    }
-}
-
-/// One form, wherever a new workspace is asked for. It opens with a project
-/// and a free name already in place, so one tap is enough to start.
-struct NewWorkspace: View {
-    private enum Start: Hashable {
-        /// Where the project itself goes on.
-        case usual
-        case branch(String)
-        /// The same files as the project, with terminals of its own.
-        case folder
-    }
-
-    private enum Page: Hashable { case project, start }
-
-    private struct Read: Hashable {
-        let host: UUID
-        let item: ProjectID?
-        let attempt: Int
-    }
-
-    private let task: (GitHubTask, ProjectTasks)?
-    /// A Git folder that Projects does not have. Only its branches are known.
-    private let folder: WorkspaceProject?
-    private let reload: () -> Void
-    private let needsProject: (Bool) -> Void
-
     @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var type
-    @State private var host: Computer
-    @State private var chosen: ProjectWorkspace?
-    @State private var listing: WorkspaceProject?
-    @State private var problem: WorkspaceIssue?
-    @State private var attempt = 0
-    @State private var title = ""
-    @State private var start = Start.usual
-    @State private var program: AgentSetup.Program?
-    @State private var refused = Set<String>()
-    /// Create was pressed before the branches were read.
-    @State private var eager = false
-    /// What went wrong, where only a fresh look at the project helps.
-    @State private var stuck: String?
-    @State private var warning: String?
-    @State private var saved = false
-    @State private var visible = false
-    @State private var page: Page?
+    @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
+    @State private var listing: WorkspaceProject?
+    @State private var listed: Data?
+    @State private var reading = false
+    @State private var unborn = false
+    @State private var choosingBranch = false
 
-    init(
-        host: Computer, workspace: ProjectWorkspace?, task: (GitHubTask, ProjectTasks)? = nil,
-        needsProject: @escaping (Bool) -> Void = { _ in }
-    ) {
-        self.task = task
-        self.needsProject = needsProject
-        folder = nil
-        reload = {}
-        _host = State(initialValue: host)
-        _chosen = State(initialValue: workspace)
+    private var draft: StartDraft { fleet.startDraft }
+    private var computer: Computer {
+        fleet.computers.first { $0.id == draft.computer && $0.canInteract } ?? host
     }
-
-    init(host: Computer, folder: WorkspaceProject, reload: @escaping () -> Void) {
-        task = nil
-        needsProject = { _ in }
-        self.folder = folder
-        self.reload = reload
-        _host = State(initialValue: host)
-        _chosen = State(initialValue: nil)
-        _listing = State(initialValue: folder)
+    private var source: ProjectWorkspace? { draft.source ?? workspace ?? computer.projects.start() }
+    private var tasks: Bool { computer.projects.catalog?.workspaceTasks == true }
+    private var agent: String {
+        let chosen = draft.agent ?? fleet.lastAgent(on: computer)
+        return chosen.isEmpty || computer.installedAgents.contains(chosen) ? chosen : ""
     }
-
-    /// The same workspace on the present connection. After a reconnection
-    /// its earlier identity opens nothing.
-    private var item: ProjectWorkspace? {
-        guard let chosen else { return nil }
-        return host.projects.catalog?.workspaces.first { $0.id.key == chosen.id.key } ?? chosen
-    }
-
-    private var named: Bool { host.projects.catalog?.named == true }
-    private var unborn: Bool { problem == .noHistory || listing?.bases.isEmpty == true }
-    private var separate: Bool { folder != nil || item?.isGit == true && !unborn && problem != .notRepo }
-    private var canShare: Bool { item != nil && named && task == nil }
-    private var sharing: Bool { canShare && (start == .folder || !separate) }
-    private var reading: Bool { listing == nil && problem == nil && separate }
-
-    private var base: WorkspaceBase? {
-        guard let bases = listing?.bases else { return nil }
-        if case .branch(let name) = start { return bases.first { $0.name == name } }
-        return bases.first(where: \.main) ?? bases.first
-    }
-
-    private var names: WorkspaceNames {
-        WorkspaceNames(
-            host.projects.catalog?.workspaces ?? [],
-            root: item?.root ?? folder?.workspaces.first(where: \.main)?.path ?? "", project: listing, refused: refused)
-    }
-
-    private var agents: [AgentSetup.Program] {
-        listing?.agents ?? (host.projects.catalog?.agents ?? []).compactMap(AgentSetup.Program.init(rawValue:))
+    private var git: Bool { source?.isGit == true && !unborn }
+    private var defaultBranch: String? {
+        listing?.bases.first(where: \.main).map { name in
+            name.name.hasPrefix("origin/") ? String(name.name.dropFirst(7)) : name.name
+        }
     }
 
     var body: some View {
-        Group {
-            if item == nil && folder == nil {
-                ProjectFolderForm(host: host) { if let item = $0 { use(item, on: host) } }
-            } else {
-                form
+        VStack(alignment: .leading, spacing: 0) {
+            TextField(
+                agent.isEmpty || !tasks
+                    ? "Name this workspace" : "What should \(AgentName.title(agent)) do?",
+                text: Binding(get: { draft.words }, set: { draft.words = $0 }), axis: .vertical
+            )
+            .font(.title3).lineLimit(3...8).focused($focused)
+            .padding(.horizontal, 4).padding(.top, 6)
+            .accessibilityIdentifier("new-workspace-task")
+            Spacer(minLength: 16)
+            if !tasks, computer.projects.catalog != nil {
+                Text("Update Moonship on \(fleet.computerName(computer)) to start its agents with a task.")
+                    .font(.footnote).foregroundStyle(Ink.secondary).padding(.bottom, 10)
             }
-        }
-        .onAppear {
-            visible = true
-            needsProject(item == nil && folder == nil)
-            if title.isEmpty, let (item, _) = task { title = names.suggestion(WorkspaceNames.title(for: item)) }
-            if program == nil { program = fleet.workspaceProgram(on: host) }
-        }
-        .onDisappear { visible = false }
-        .task(id: Read(host: host.id, item: item?.id, attempt: attempt)) { await read() }
-        .navigationDestination(item: $page) { page in
-            switch page {
-            case .project:
-                WorkspaceProjects(host: host, root: item?.root ?? "") { host, item in
-                    use(item, on: host)
-                    self.page = nil
-                }
-            case .start:
-                WorkspaceStarts(
-                    items: listing?.bases ?? [], selection: sharing ? nil : base?.id,
-                    folder: canShare ? item?.folder : nil, sharing: sharing
-                ) { base in
-                    start = base.map { .branch($0.name) } ?? .folder
-                }
-            }
-        }
-        .alert("New workspace", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } })) {
-            Button("OK", role: .cancel) { if saved { fleet.panel = nil } }
-        } message: {
-            if let warning { Text(verbatim: warning) }
-        }
-    }
-
-    private var form: some View {
-        let names = names
-        let suggestion = names.suggestion()
-        let empty = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let name = empty ? suggestion : title
-        let wrong = names.problem(name, sharing: sharing)
-        let opening = host.workspaceOpening != nil
-        return VStack(spacing: 0) {
-            Form {
-                Section {
-                    if let (item, tasks) = task {
-                        Label(tasks.reference(item), systemImage: "link").font(.subheadline.weight(.medium))
-                            .accessibilityIdentifier("workspace-link")
-                    }
-                    // A free name stands in for an empty field. It shows that
-                    // nothing has to be typed.
-                    TextField(suggestion, text: $title).autocorrectionDisabled()
-                        .textInputAutocapitalization(.sentences)
-                        .accessibilityLabel("Workspace name")
-                        .accessibilityIdentifier("workspace-name").focused($focused)
-                        .frame(minHeight: 34).submitLabel(.done).onSubmit { focused = false }
-                } header: {
-                    Text("Workspace name")
-                } footer: {
-                    Group {
-                        if let wrong {
-                            Text(
-                                wrong == .conflict
-                                    ? "This name is already in use here." : "Use a short name with letters or numbers."
-                            ).foregroundStyle(StatusInk.error.color)
-                        } else if sharing {
-                            Text("Separate terminals, shared files.")
-                        } else {
-                            let branch = "ms/" + WorkspaceProject.slug(name)
-                            Text("New branch · \(Text(verbatim: branch).monospaced())")
-                        }
-                    }.accessibilityIdentifier("workspace-name-note")
-                }
-                Section {
-                    projectRow
-                    startRow
-                    programRow
-                } footer: {
-                    note
-                }
-            }
-            .scrollDismissesKeyboard(.immediately)
-            .disabled(opening || !host.canInteract)
-            action(wrong == nil, opening: opening)
-        }
-        .overlay {
-            if opening {
-                ProgressView("Opening workspace").padding(20)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 18))
-            }
-        }
-    }
-
-    @ViewBuilder private var projectRow: some View {
-        let label = item.map { host.projects.projectName(for: $0) } ?? ReviewSource.visible(folder?.name ?? "")
-        let value = VStack(alignment: .trailing, spacing: 2) {
-            Text(verbatim: label).lineLimit(2).truncationMode(.middle)
-            if fleet.computers.count > 1 {
-                Text(verbatim: fleet.computerName(host)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-        if task == nil && folder == nil {
-            row("Project", id: "workspace-project", open: .project) { value }
-        } else {
-            LabeledContent("Project") { value }.frame(minHeight: 32)
-        }
-    }
-
-    @ViewBuilder private var startRow: some View {
-        let choices = listing?.bases.isEmpty == false && (separate || canShare)
-        let value = Group {
-            if sharing {
-                Text("This folder")
-            } else if let base {
-                Text(verbatim: ReviewSource.visible(base.name)).lineLimit(2).truncationMode(.middle)
-            } else if reading {
-                Text("Reading branches…")
-            } else if listing != nil {
-                Text("Choose a branch")
-            } else {
-                Text("Not available")
-            }
-        }
-        if choices {
-            row("Start from", id: "workspace-base", open: .start) { value }
-        } else {
-            LabeledContent("Start from") { value }.frame(minHeight: 32)
-                .accessibilityIdentifier("workspace-base-only")
-        }
-    }
-
-    @ViewBuilder private var programRow: some View {
-        if agents.isEmpty {
-            LabeledContent("Open with", value: String(localized: "Terminal"))
-        } else {
-            Picker("Open with", selection: $program) {
-                Label("Terminal", systemImage: "terminal").tag(AgentSetup.Program?.none)
-                ForEach(agents) { agent in Label(agent.name, systemImage: "sparkles").tag(Optional(agent)) }
-            }
-            .accessibilityIdentifier("workspace-program")
-            .pickerStyle(.navigationLink)
-            .frame(minHeight: 40)
-        }
-    }
-
-    private func row(
-        _ title: LocalizedStringKey, id: String, open next: Page, @ViewBuilder value: () -> some View
-    ) -> some View {
-        let value = value()
-        return Button {
-            // Resign the field before pushing. Restoring the keyboard on pop
-            // can leave Create behind it on small phones.
-            focused = false
-            page = next
-        } label: {
-            // A button tints the plain styles. These are the colors of the
-            // row below, which the system draws.
-            LabeledContent {
-                HStack {
-                    value
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).accessibilityHidden(true)
-                }.foregroundStyle(Color.secondary)
-            } label: {
-                Text(title).foregroundStyle(Color.primary)
-            }.frame(minHeight: 32).contentShape(.rect)
-        }
-        .accessibilityIdentifier(id)
-    }
-
-    private var note: some View {
-        Group {
-            if let path = sharing ? nil : destination, problem == nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    words
-                    Text(verbatim: ReviewSource.visible(path)).font(.caption.monospaced())
-                        .lineLimit(type.isAccessibilitySize ? nil : 2).truncationMode(.middle)
-                }.fixedSize(horizontal: false, vertical: true)
-            } else {
-                words
-            }
-        }.accessibilityIdentifier("workspace-note")
-    }
-
-    private var destination: String? {
-        guard let listing else { return nil }
-        let empty = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let name = WorkspaceProject.slug(empty ? names.suggestion() : title)
-        return name.isEmpty ? nil : listing.shortPath(listing.destination + "/" + name)
-    }
-
-    @ViewBuilder private var words: some View {
-        if sharing {
-            if item?.isGit == false || problem == .notRepo {
-                Text("A separate branch needs a Git repository.")
-            } else if unborn {
-                Text("Make the first commit to start a separate branch.")
-            } else {
-                Text("No new branch. Edits land in this folder.")
-            }
-        } else if let problem {
-            Text(verbatim: problem.localizedDescription).foregroundStyle(StatusInk.error.color)
-        } else if unborn {
-            Text("Make the first commit to create a workspace.").foregroundStyle(StatusInk.error.color)
-        } else if listing != nil && base == nil {
-            Text("This branch is no longer available. Choose another.").foregroundStyle(StatusInk.error.color)
-        } else if eager {
-            Text("Starts as soon as the branches are read.")
-        } else if task != nil {
-            Text("The link is saved on this computer. The task on GitHub stays unchanged.")
-        } else {
-            Text("Starts from the last commit. Uncommitted edits stay in the project’s folder.")
-        }
-    }
-
-    private func action(_ valid: Bool, opening: Bool) -> some View {
-        let again = stuck != nil || !sharing && problem != nil
-        let ready = valid && (sharing || reading || base != nil)
-        return VStack(spacing: 8) {
-            if let stuck {
-                Text(verbatim: stuck).font(.footnote).foregroundStyle(StatusInk.error.color)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if let problem = draft.problem {
+                Text(verbatim: problem).font(.footnote).foregroundStyle(Ink.failed).padding(.bottom, 10)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("workspace-problem")
             }
-            Button {
-                focused = false
-                if again { look() } else { create() }
-            } label: {
-                Label(again ? "Refresh" : "Create workspace", systemImage: again ? "arrow.clockwise" : "plus")
-                    .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 38)
+            ChipFlow(spacing: 8) {
+                projectChip
+                agentChip
+                branchChip
             }
-            .prominentAction().buttonBorderShape(.capsule)
-            .disabled(opening || eager || !host.canInteract || !again && !ready)
-            .accessibilityIdentifier(again ? "workspace-refresh" : "workspace-create")
+            Button(action: start) {
+                Text("Start").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
+            }
+            .buttonStyle(.plain).padding(.top, 14)
+            .disabled(source == nil || !computer.canInteract)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityIdentifier("start-workspace")
         }
-        .padding(.horizontal).padding(.vertical, 8)
-        .background(.bar)
-    }
-
-    private func use(_ item: ProjectWorkspace, on host: Computer) {
-        if host !== self.host {
-            self.host = host
-            program = fleet.workspaceProgram(on: host)
+        .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 12)
+        .tint(.primary)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear {
+            if draft.computer != host.id || draft.source == nil
+                || workspace != nil && draft.source?.id != workspace?.id
+            {
+                let moved = draft.source != nil
+                draft.computer = host.id
+                draft.source = workspace ?? host.projects.start()
+                draft.row = workspace.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
+                if moved { draft.place = .main }
+            }
+            focused = true
         }
-        if chosen?.root != item.root { start = .usual }
-        chosen = item
-        needsProject(false)
-        refused = []
-        stuck = nil
-        eager = false
+        .task(id: source?.id.key) { await readBranches() }
+        .sheet(isPresented: $choosingBranch) {
+            NavigationStack {
+                BranchPicker(bases: listing?.bases ?? []) { name in
+                    draft.place = .from(name)
+                    choosingBranch = false
+                }
+            }
+        }
     }
 
-    private func look() {
-        stuck = nil
-        refused = []
-        if folder != nil { return reload() }
-        host.projects.refresh(on: host)
-        attempt += 1
-    }
-
-    private func read() async {
-        guard folder == nil else { return }
+    private func readBranches() async {
         listing = nil
-        problem = nil
-        guard let item, item.isGit || !named else { return }
+        unborn = false
+        guard let source, source.isGit, let bridge = computer.bridge else { return }
+        reading = true
+        defer { reading = false }
         do {
-            guard host.canInteract, let bridge = host.bridge else { throw WorkspaceIssue.offline }
-            let value = try await bridge.workspaces(in: item, named: named, linking: task)
-            guard !Task.isCancelled else { return }
-            guard host.bridge === bridge else { throw WorkspaceIssue.changed }
-            if let program, !value.agents.contains(program) { self.program = nil }
-            listing = value
-            if eager {
-                eager = false
-                create()
+            let project = try await bridge.workspaces(in: source, named: computer.projects.catalog?.named == true)
+            guard self.source?.id == source.id else { return }
+            listing = project
+            unborn = project.bases.isEmpty
+        } catch WorkspaceIssue.noHistory {
+            unborn = true
+        } catch {}
+    }
+
+    private func start() {
+        guard let source, computer.canInteract else { return }
+        let order = StartOrder(
+            computer: computer.id, source: source, row: draft.row, words: draft.words, agent: agent,
+            place: git ? draft.place : .folder, tasks: tasks)
+        draft.words = ""
+        draft.problem = nil
+        fleet.panel = nil
+        fleet.begin(order)
+    }
+
+    // MARK: Chips
+
+    private var projectChip: some View {
+        Menu {
+            ForEach(fleet.workspaceComputers) { other in
+                Section(fleet.workspaceComputers.count > 1 ? fleet.computerName(other) : "") {
+                    ForEach(other.projects.groups) { group in
+                        if let primary = group.primary {
+                            Button(other.projects.projectName(group)) {
+                                draft.computer = other.id
+                                draft.source = primary
+                                draft.row = nil
+                                draft.place = .main
+                            }
+                        }
+                    }
+                }
             }
-        } catch {
-            guard !Task.isCancelled else { return }
-            eager = false
-            problem = error as? WorkspaceIssue ?? .broken
-        }
-    }
-
-    private func create() {
-        let empty = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let name = empty ? names.suggestion() : title
-        let agent = program
-        guard names.problem(name, sharing: sharing) == nil else { return }
-        if sharing, let item {
-            launch(name) { try await $0.shareProject(item.id, title: name, agent: agent) }
-        } else if let listing, let base {
-            launch(name) { try await $0.newWorkspace(name, in: listing, from: base, agent: agent) }
-        } else if reading {
-            eager = true
-        }
-    }
-
-    private func launch(_ name: String, _ open: @MainActor @escaping (Bridge) async throws -> WorkspaceResult) {
-        let agent = program
-        let host = host
-        fleet.openWorkspace(
-            on: host, visible: { visible }, failure: { failed($0, name) },
-            open: { bridge in
-                guard case .opened(let id) = try await open(bridge) else { throw WorkspaceWithoutTerminal() }
-                fleet.rememberWorkspaceProgram(agent, on: host)
-                return id
-            })
-    }
-
-    private func failed(_ error: Error, _ name: String) {
-        switch error as? WorkspaceIssue {
-        case .conflict:
-            refused.insert(name)
-            // Nobody typed this name, so nobody has to change it.
-            let free = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && refused.count < 8
-            if free { Task { create() } }
-        case .busy, .invalid, .full:
-            warning = error.localizedDescription
-        case .unavailable:
-            program = nil
-            warning = error.localizedDescription
-        default:
-            if error is WorkspaceWithoutTerminal {
-                saved = true
-                warning = error.localizedDescription
-            } else {
-                stuck = error.localizedDescription
+            Divider()
+            Button("Open folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(computer.id) }
+        } label: {
+            Chip {
+                let name = source.map { computer.projects.projectName(for: $0) } ?? String(localized: "Project")
+                ProjectTile(letters: Computer.letters(name), hue: hue, edge: 20)
+                Text(verbatim: fleet.workspaceComputers.count > 1 ? name + " · " + fleet.computerName(computer) : name)
             }
+        }
+        .accessibilityIdentifier("new-workspace-project")
+    }
+
+    private var hue: Int {
+        let roots = computer.projects.groups.map { (root: String(decoding: $0.id, as: UTF8.self), name: $0.name) }
+        return Computer.hues(roots)[source?.root ?? ""] ?? 0
+    }
+
+    private var agentChip: some View {
+        Menu {
+            ForEach(computer.installedAgents, id: \.self) { name in
+                Button(AgentName.title(name), systemImage: "sparkle") { draft.agent = name }
+            }
+            Button("Terminal", systemImage: "apple.terminal") { draft.agent = "" }
+        } label: {
+            Chip {
+                Image(systemName: agent.isEmpty ? "apple.terminal" : "sparkle").foregroundStyle(Ink.secondary)
+                Text(agent.isEmpty ? String(localized: "Terminal") : AgentName.title(agent))
+            }
+        }
+        .accessibilityIdentifier("new-workspace-agent")
+    }
+
+    @ViewBuilder private var branchChip: some View {
+        if !git {
+            Chip(menu: false) {
+                Image(systemName: "folder").foregroundStyle(Ink.secondary)
+                Text("In the project folder")
+            }
+            .accessibilityIdentifier("new-workspace-branch")
+        } else {
+            let main = defaultBranch ?? "main"
+            Menu {
+                Picker("Start", selection: Binding(get: { draft.place }, set: { draft.place = $0 })) {
+                    Text("New branch from \(main)").tag(StartPlace.main)
+                    if let row = draft.row, !row.branch.isEmpty, row.branch != main {
+                        Text("New branch from \(row.branch)").tag(StartPlace.from(row.branch))
+                    }
+                    if case .from(let branch) = draft.place, branch != draft.row?.branch {
+                        Text("New branch from \(branch)").tag(StartPlace.from(branch))
+                    }
+                }
+                Button("Other branch…") { choosingBranch = true }.disabled(listing == nil)
+                Divider()
+                Button("Work in the project folder") { draft.place = .folder }
+                    .disabled(computer.projects.catalog?.named != true)
+            } label: {
+                Chip {
+                    Image(systemName: draft.place == .folder ? "folder" : "arrow.triangle.branch")
+                        .foregroundStyle(Ink.secondary)
+                    switch draft.place {
+                    case .main: Text("New branch from \(main)")
+                    case .from(let branch): Text("New branch from \(branch)")
+                    case .folder: Text("In the project folder")
+                    }
+                }
+            }
+            .accessibilityIdentifier("new-workspace-branch")
         }
     }
 }
 
-/// Projects of every connected computer that can take a new workspace.
-private struct WorkspaceProjects: View {
-    let host: Computer
-    let root: String
-    let choose: (Computer, ProjectWorkspace) -> Void
-    @Environment(Fleet.self) private var fleet
-    @State private var query = ""
-    @State private var adding: UUID?
+/// A rounded choice under the field, with a small caret when it opens a menu.
+private struct Chip<Content: View>: View {
+    var menu = true
+    @ViewBuilder let content: Content
 
     var body: some View {
-        let hosts = fleet.workspaceComputers
-        List {
-            ForEach(hosts) { computer in
-                let groups = computer.projects.groups.filter { group in
-                    guard let item = group.primary, computer.projects.canStart(in: item) else { return false }
-                    return query.isEmpty
-                        || [computer.projects.projectName(group), item.root].contains {
-                            $0.localizedStandardContains(query)
-                        }
-                }
-                Section {
-                    ForEach(groups) { group in
-                        if let item = group.primary {
-                            Button {
-                                choose(computer, item)
-                            } label: {
-                                row(computer.projects.projectName(group), item, on: computer)
-                            }.accessibilityIdentifier("workspace-project-" + group.name)
-                        }
-                    }
-                    if groups.isEmpty && !query.isEmpty {
-                        Text("No matching projects").foregroundStyle(.secondary)
-                    }
-                    Button("Add project", systemImage: "folder.badge.plus") { adding = computer.id }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("workspace-add-project")
-                        .accessibilityValue(Text(verbatim: fleet.computerName(computer)))
-                } header: {
-                    if hosts.count > 1 { Text(verbatim: fleet.computerName(computer)) }
-                }
+        HStack(spacing: 7) {
+            content
+            if menu {
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(
+                    Ink.tertiary)
             }
         }
-        .listFilter("Find a project", text: $query, id: "workspace-project")
-        .scrollDismissesKeyboard(.immediately)
-        .navigationTitle("Project").navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $adding) { id in
-            if let computer = hosts.first(where: { $0.id == id }) {
-                ProjectFolderForm(host: computer) { item in
-                    if let item, computer.projects.canStart(in: item) {
-                        choose(computer, item)
-                    } else {
-                        adding = nil
-                    }
-                }
-                .navigationTitle("Add project").navigationBarTitleDisplayMode(.inline)
-            }
-        }
-    }
-
-    private func row(_ name: String, _ item: ProjectWorkspace, on computer: Computer) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: ReviewSource.visible(name)).font(.headline).foregroundStyle(Color.primary)
-                    .lineLimit(2).truncationMode(.middle)
-                Text(verbatim: ReviewSource.visible(item.root)).font(.caption.monospaced())
-                    .foregroundStyle(Color.secondary).lineLimit(2).truncationMode(.middle)
-            }
-            Spacer(minLength: 0)
-            if computer === host && item.root.utf8.elementsEqual(root.utf8) {
-                Image(systemName: "checkmark").accessibilityLabel("Selected")
-            }
-        }.frame(minHeight: 44).contentShape(.rect)
+        .font(.subheadline).foregroundStyle(.primary).lineLimit(1)
+        .padding(.horizontal, 13).frame(minHeight: 38)
+        .background(Ink.chip, in: .rect(cornerRadius: 13))
+        .contentShape(.rect)
     }
 }
 
-/// The folder as it is, or a new branch from one of these.
-private struct WorkspaceStarts: View {
-    let items: [WorkspaceBase]
-    let selection: Data?
-    let folder: String?
-    let sharing: Bool
-    let choose: (WorkspaceBase?) -> Void
+/// Chips go on as long as there is room, then on the next line.
+struct ChipFlow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var line: CGFloat = 0
+        var widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.init(width: width, height: nil))
+            if x > 0 && x + size.width > width {
+                y += line + spacing
+                x = 0
+                line = 0
+            }
+            x += size.width + spacing
+            line = max(line, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: min(widest, width), height: y + line)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var line: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.init(width: bounds.width, height: nil))
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                y += line + spacing
+                x = bounds.minX
+                line = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: .init(size))
+            x += size.width + spacing
+            line = max(line, size.height)
+        }
+    }
+}
+
+/// Other branch…: every branch of the project, local and remote, to search.
+private struct BranchPicker: View {
+    let bases: [WorkspaceBase]
+    let choose: (String) -> Void
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
-    private var filtered: [WorkspaceBase] {
-        let rows = items.filter {
-            query.isEmpty || $0.name.localizedStandardContains(query) || $0.short.localizedStandardContains(query)
-        }
-        return rows.filter(\.main) + rows.filter { !$0.main }
-    }
-
     var body: some View {
-        let rows = filtered
-        List {
-            if let folder, query.isEmpty {
-                Section {
-                    Button {
-                        choose(nil)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("This folder").font(.headline).foregroundStyle(Color.primary)
-                                Text("Shared files · \(Text(verbatim: ReviewSource.visible(folder)).monospaced())")
-                                    .font(.caption).foregroundStyle(Color.secondary).lineLimit(2)
-                                    .truncationMode(.middle)
-                            }
-                            Spacer(minLength: 0)
-                            if sharing { Image(systemName: "checkmark").accessibilityLabel("Selected") }
-                        }.frame(minHeight: 44).contentShape(.rect)
-                    }.accessibilityIdentifier("workspace-base-folder")
-                } footer: {
-                    Text("No new branch. Edits land in this folder.")
-                }
-            }
-            if rows.isEmpty {
-                EmptySearch("No matching branches", text: $query, id: "workspace-base")
-            } else {
-                Section("New branch from") {
-                    ForEach(rows) { item in
-                        Button {
-                            choose(item)
-                            dismiss()
-                        } label: {
-                            row(item)
-                        }.accessibilityIdentifier("workspace-base-" + item.name)
-                    }
-                }
-            }
-        }
-        .listFilter("Find a branch", text: $query, id: "workspace-base")
-        .scrollDismissesKeyboard(.immediately)
-        .navigationTitle("Start from").navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func row(_ item: WorkspaceBase) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(verbatim: ReviewSource.visible(item.name)).font(.headline)
-                    .foregroundStyle(Color.primary).lineLimit(2).truncationMode(.middle)
+        let search = CommandSearch(query)
+        List(bases.filter { search.isEmpty || search.score($0.name) != nil }) { base in
+            Button {
+                choose(base.name)
+            } label: {
                 HStack {
-                    if item.main {
-                        Text("Default branch")
-                    } else if item.current {
-                        Text("Current branch")
-                    } else if item.remote {
-                        Text("Remote branch")
-                    } else {
-                        Text("Local branch")
-                    }
-                    Text(verbatim: item.short).monospaced()
-                }.font(.caption).foregroundStyle(Color.secondary)
+                    Image(systemName: base.remote ? "cloud" : "arrow.triangle.branch").foregroundStyle(Ink.secondary)
+                    Text(verbatim: base.name).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text(verbatim: base.short).font(.caption.monospaced()).foregroundStyle(Ink.tertiary)
+                }
             }
-            Spacer(minLength: 0)
-            if item.id == selection { Image(systemName: "checkmark").accessibilityLabel("Selected") }
-        }.frame(minHeight: 44).contentShape(.rect)
+            .foregroundStyle(.primary)
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
+        .navigationTitle("Other branch").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+        }
     }
 }

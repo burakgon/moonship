@@ -19,9 +19,6 @@ verify_product() {
     echo "Verified $identifier $(info "$path" CFBundleShortVersionString) ($(info "$path" CFBundleVersion))"
 }
 verify_product "$app" "$bundle"
-verify_product "$app/PlugIns/MoonshipLive.appex" "$bundle.live"
-verify_product "$app/Watch/MoonshipWatch.app" "$bundle.watchkitapp"
-[[ "$(info "$app/Watch/MoonshipWatch.app" WKCompanionAppBundleIdentifier)" == "$bundle" ]]
 codesign --verify --deep --strict "$app"
 python3 -I mobile/Scripts/translations.py "$app"
 python3 -I mobile/Scripts/notices.py --check --checkouts target/packages/checkouts

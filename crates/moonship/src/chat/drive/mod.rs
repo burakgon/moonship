@@ -3,6 +3,10 @@
 //! tells the conversation, as events, what the agent did. An agent is one
 //! file beside this one.
 
+pub mod claude;
+pub mod codex;
+pub mod process;
+
 use super::js::J;
 use std::os::fd::RawFd;
 use std::time::Instant;
@@ -52,6 +56,26 @@ pub struct Message<'a> {
 }
 
 pub trait Driver {
+    /// Whether the agent works, in a turn or in the background: a chat
+    /// is quiet only when not.
+    fn busy(&self) -> bool {
+        false
+    }
+    /// The chat has been quiet long enough: the agent's process ends, if it
+    /// has one, and the next message starts it again. True if it had one.
+    fn rest(&mut self) -> bool {
+        false
+    }
+    /// The agent's own program, to go on in the Terminal: its process here
+    /// is ended first, and proven gone.
+    fn terminal(&mut self) -> Result<std::process::Command, String> {
+        Err("This agent cannot go on as a Terminal.".into())
+    }
+    /// Back from the Terminal: what was said there since the message with
+    /// key `after`, as items.
+    fn back(&mut self, _after: Option<&str>) -> Vec<J> {
+        Vec::new()
+    }
     /// The descriptors the program waits on for this driver.
     fn fds(&self) -> Vec<RawFd> {
         Vec::new()

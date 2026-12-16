@@ -95,6 +95,8 @@ pub struct Talk {
     told: J,
     state_text: String,
     stopping: Option<Instant>,
+    /// The stop asked has not ended the turn in `STOP_GRACE`.
+    stuck: bool,
     keys: VecDeque<(String, String)>,
     /// Each send's key, by the user item it made.
     sends: HashMap<String, String>,
@@ -117,13 +119,43 @@ impl Talk {
 
     /// The conversation `chat` of this computer, as its journal left it:
     /// what was being sent is `unsure`, a turn that never ended ended
-    /// `unknown`, a card that waited is gone. Nothing is sent again.
-    pub fn open(chat: &str) -> Result<Talk, String> {
+    /// `unknown`, a card that waited is gone. Nothing is sent again. `first`
+    /// is done to it before what was left open is ended.
+    pub fn open_then(chat: &str, first: impl FnOnce(&mut Talk)) -> Result<Talk, String> {
         let path = journal::path(chat).ok_or("no state folder for conversations")?;
         let (journal, head, seen) = Journal::open(&path).map_err(|e| format!("no conversation {chat} here ({e})"))?;
         let mut talk = Self::with(chat, head, journal, seen);
+        first(&mut talk);
         talk.settle_after_open();
         Ok(talk)
+    }
+
+    /// The turn that was open when the program went, the key of the message
+    /// that opened it, and what is known of it, before `open` ends it.
+    pub fn lost_turn(&self) -> Option<(J, String, Vec<J>)> {
+        let talk = self;
+        let turn = talk.entries.iter().rev().find(|e| e.kind == "turn")?.item.clone()?;
+        if turn.get("end").is_some() {
+            return None;
+        }
+        let id = turn.str("id")?.to_owned();
+        let at = turn.num("at")?;
+        let opener = talk.entries.iter().rev().filter(|e| e.kind == "user" && e.at < at).find_map(|e| e.item.as_ref()?.str("key").map(str::to_owned))?;
+        let items = talk.entries.iter().filter(|e| e.turn.as_deref() == Some(id.as_str())).filter_map(|e| talk.item(&e.id)).collect();
+        Some((turn, opener, items))
+    }
+
+    /// Finishes a turn the program lost from what the agent's own
+    /// transcript tells: its items, and how it ended (rule 8).
+    pub fn finish_lost(&mut self, turn: &J, items: Vec<J>, end: Option<&'static str>) {
+        for item in items {
+            self.put(item);
+        }
+        if let Some(end) = end {
+            let mut done = turn.clone().with("end", end);
+            done.remove("ms");
+            self.put(done);
+        }
     }
 
     fn with(chat: &str, head: J, journal: Journal, seen: Vec<Seen>) -> Talk {
@@ -146,6 +178,7 @@ impl Talk {
             told: J::obj(),
             state_text: String::new(),
             stopping: None,
+            stuck: false,
             keys: VecDeque::new(),
             sends: HashMap::new(),
             uploads: Vec::new(),
@@ -225,6 +258,36 @@ impl Talk {
         let at = self.next_at;
         self.next_at += 1.0;
         at
+    }
+
+    /// Items said elsewhere, in a Terminal, taken in as they are: turns
+    /// that ended there end here too.
+    pub fn import(&mut self, items: Vec<J>) {
+        for item in items {
+            let ended = item.str("kind") == Some("turn") && item.get("end").is_some();
+            self.put(item);
+            if ended {
+                self.running = None;
+            }
+        }
+    }
+
+    /// The key of the last message that went to the agent.
+    pub fn last_key(&self) -> Option<String> {
+        self.entries.iter().rev().filter(|e| e.kind == "user").find_map(|e| {
+            let item = e.item.clone().or_else(|| self.journal.read(e.place?))?;
+            (item.str("state") == Some("sent")).then(|| item.str("key").map(str::to_owned)).flatten()
+        })
+    }
+
+    /// The agent goes on as its own program in the Terminal: messages wait.
+    fn in_terminal(&self) -> bool {
+        self.told.str("form") == Some("terminal")
+    }
+
+    /// Whether a turn runs.
+    pub fn working(&self) -> bool {
+        self.running.is_some()
     }
 
     #[cfg(test)]
@@ -378,6 +441,7 @@ impl Talk {
             None if self.running.as_deref() != Some(&id) => {
                 self.running = Some(id.clone());
                 self.stopping = None;
+                self.stuck = false;
             }
             Some(end) if self.running.as_deref() == Some(&id) => {
                 let end = end.to_owned();
@@ -407,6 +471,7 @@ impl Talk {
     fn settle(&mut self, end: &str) {
         let Some(turn) = self.running.take() else { return };
         self.stopping = None;
+        self.stuck = false;
         // The turn itself last: what was open in it closes first.
         let mut open: Vec<J> = self
             .entries
@@ -429,7 +494,10 @@ impl Talk {
                     item.set("state", "gone");
                     true
                 }
-                Some("user") if item.str("state") == Some("sending") => {
+                // A turn that ended by itself leaves the agent what it was
+                // given meanwhile: it may read it next. Any other end may
+                // have lost it.
+                Some("user") if item.str("state") == Some("sending") && end != "done" => {
                     item.set("state", "unsure");
                     item.set("why", "It may have arrived.");
                     true
@@ -476,7 +544,7 @@ impl Talk {
     /// The next waiting message goes, unless the queue is held or a turn
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
-        if self.running.is_some() || self.held.is_some() {
+        if self.running.is_some() || self.held.is_some() || self.in_terminal() {
             return;
         }
         if let Some(id) = self.queue().first().cloned() {
@@ -633,13 +701,16 @@ impl Talk {
     /// When `tick` is next due.
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
-        let stop = self.stopping.map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop.filter(|at| *at > Instant::now())).min()
+        let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
+        grow.into_iter().chain(stop).min()
     }
 
     pub fn tick(&mut self, now: Instant) {
         if self.gathering.is_some_and(|at| now >= at + GATHER) {
             self.flush_growth();
+        }
+        if self.stopping.is_some_and(|at| now >= at + STOP_GRACE) {
+            self.stuck = true;
         }
     }
 
@@ -648,7 +719,7 @@ impl Talk {
     pub fn state(&self) -> J {
         let asks = self.asks();
         let queue = self.queue();
-        let stuck = self.stopping.is_some_and(|at| at.elapsed() >= STOP_GRACE);
+        let stuck = self.stuck && self.stopping.is_some();
         let phase = match self.told.str("phase") {
             Some(phase @ ("starting" | "compacting" | "ended")) => phase,
             _ if !asks.is_empty() => "asking",
@@ -867,7 +938,7 @@ impl Talk {
         let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.in_terminal() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             self.put(item);
         } else {

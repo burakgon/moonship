@@ -14,34 +14,35 @@ fn next<'a>(
     if p.blocked {
         return ("none", p.guidance(folder));
     }
+    // GitHub is missed for a branch that can have a pull request there. What
+    // cannot be done is explained where somebody could want it.
+    let apart = p.push.as_ref().is_some_and(|push| push.target != p.base);
     if !p.changes.files.is_empty() {
-        return ("commit", error);
+        return ("commit", if p.published && apart { error } else { "" });
     }
-    let Some(push) = &p.push else { return ("none", p.guidance(folder)) };
+    if p.push.is_none() {
+        return ("none", p.guidance(folder));
+    }
     let pull = checked.and_then(|s| s.pull.as_ref());
     if let Some(pr) = pull && pr.head == p.head {
         return (if pr.state == "merged" { "delete" } else { "view" }, "");
     }
-    if p.behind {
-        return ("none", SYNC);
-    }
     if p.ahead > 0 {
-        if checked.is_some_and(|s| !s.write) {
-            return ("none", ACCESS);
-        }
-        return ("push", error);
+        return match checked {
+            _ if p.behind => ("none", SYNC),
+            Some(s) if !s.write => ("none", ACCESS),
+            _ => ("push", if apart { error } else { "" }),
+        };
     }
     if pull.is_some() {
         return ("view", "");
     }
-    // A step that cannot be done is only explained where it could be wanted.
-    let own = || !p.start.is_empty() && !p.already_in(folder, &p.start);
-    let apart = push.target != p.base;
-    if repo.is_empty() {
-        return ("none", if apart && own() { SERVER } else { "" });
-    }
-    if !p.published || !apart {
+    if !apart || !p.published {
         return ("none", "");
+    }
+    let own = || !p.start.is_empty() && !p.already_in(folder, &p.start);
+    if p.behind || repo.is_empty() {
+        return ("none", if !own() { "" } else if p.behind { SYNC } else { SERVER });
     }
     if let Some(s) = checked {
         if s.start.is_empty() {

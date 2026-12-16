@@ -41,14 +41,10 @@ kit = mobile.parent / "target/OpenScreensKit"
 source = "https://github.com/burakgon/OpenScreens/tree/" + (kit / "revision").read_text().strip()
 entries.append(
     "OpenScreens 1.6.6\n" + source
-    + "\n\nAdapted for Moonship on 2026-12-13. The iOS session, login consent, "
-    "media recovery and rendering changes are in mobile/Screens/Compatibility.patch, "
-    "MoonshipSession.swift and the pinned package manifest.\n\n"
+    + "\n\nPointer acceleration, momentum and trackpad gestures.\n\n"
     + (kit / "NOTICE.md").read_text().strip()
 )
 entries.append((kit / "LICENSE").read_text().strip())
-entries.append("rootshellVNC\n" + source + "/Vendor/rootshell-vnc\n\n" +
-               (kit / "Vendor/rootshell-vnc/LICENSE").read_text().strip())
 entries.append((mobile.parent / "LICENSE-UNICODE").read_text().strip())
 body = "\n\n————————————————\n\n".join(entries)
 actual = "\n".join(line.rstrip() for line in body.splitlines()) + "\n"

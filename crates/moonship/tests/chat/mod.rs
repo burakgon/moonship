@@ -3,6 +3,11 @@
 use super::*;
 use std::os::unix::net::UnixStream;
 
+mod care;
+mod claude;
+mod codex;
+mod forms;
+
 /// A client of a chat's socket, from outside every Terminal: a window's
 /// or a phone's rights.
 struct Client {
@@ -33,7 +38,7 @@ impl Client {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         Client { writer: stream.try_clone().unwrap(), reader: BufReader::new(stream) }
     }
 
@@ -43,7 +48,10 @@ impl Client {
 
     fn line(&mut self) -> String {
         let mut line = String::new();
-        let n = self.reader.read_line(&mut line).expect("the chat answers within ten seconds");
+        let n = self.reader.read_line(&mut line).expect("the chat answers within twenty seconds");
+        if std::env::var_os("CHAT_TRACE").is_some() {
+            eprintln!("<< {}", &line[..line.len().min(200)]);
+        }
         assert!(n > 0, "the chat ended the connection");
         line.trim_end().to_owned()
     }

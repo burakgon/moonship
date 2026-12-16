@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The longest line either side may send.
 pub const LINE_MAX: usize = 4 << 20;
@@ -22,6 +22,9 @@ const OWED_MAX: usize = 64 << 20;
 /// How many items a client may ask for in its first part.
 const LAST_MAX: usize = 500;
 const EMPTY: Kevent = Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 };
+/// How long a chat is quiet before its agent's process ends: the next
+/// message resumes it. `MOONSHIP_CHAT_QUIET_MS` says otherwise, as tests do.
+const QUIET: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug)]
 struct Client {
@@ -94,16 +97,55 @@ pub struct Host {
     keeper: Option<sys::Pid>,
     interactive: bool,
     watched: Vec<RawFd>,
+    quiet: Duration,
+    /// Since when nothing works, and whether the agent has rested since.
+    quiet_since: Option<Instant>,
+    rested: bool,
+    /// The program's own file as it was when it started: an update puts
+    /// another in its place.
+    exe: Option<(PathBuf, u64)>,
+    /// What keeps the computer from sleeping while a turn runs.
+    awake: Option<std::process::Child>,
+    /// The Terminal's own mode, kept while the chat reads its keys.
+    raw: Option<sys::RawMode>,
+    /// While the form is Terminal: the agent's own program, in front.
+    front: Option<std::process::Child>,
+}
+
+fn identity(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| m.ino() ^ (m.dev() << 32))
 }
 
 impl Host {
-    pub fn new(talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, interactive: bool) -> Result<Host, String> {
+    pub fn new(talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, raw: Option<sys::RawMode>) -> Result<Host, String> {
+        let interactive = raw.is_some();
         let kq = Kqueue::new().map_err(|e| e.to_string())?;
         kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
         if interactive {
             kq.change(0, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
         }
-        Ok(Host { talk, driver, show, listener, path, kq, clients: HashMap::new(), keeper: keeper(), interactive, watched: Vec::new() })
+        let quiet = std::env::var("MOONSHIP_CHAT_QUIET_MS").ok().and_then(|ms| ms.parse().ok()).map_or(QUIET, Duration::from_millis);
+        let exe = std::env::current_exe().ok().and_then(|path| Some((identity(&path)?, path))).map(|(id, path)| (path, id));
+        Ok(Host {
+            talk,
+            driver,
+            show,
+            listener,
+            path,
+            kq,
+            clients: HashMap::new(),
+            keeper: keeper(),
+            interactive,
+            watched: Vec::new(),
+            quiet,
+            quiet_since: Some(Instant::now()),
+            rested: false,
+            exe,
+            awake: None,
+            raw,
+            front: None,
+        })
     }
 
     pub fn run(mut self) -> Result<(), String> {
@@ -111,12 +153,17 @@ impl Host {
         self.settle();
         loop {
             self.watch_driver();
-            let wake = [self.talk.wake(), self.driver.wake()].into_iter().flatten().min();
+            let rest = self.quiet_since.filter(|_| !self.rested).map(|since| since + self.quiet);
+            let wake = [self.talk.wake(), self.driver.wake(), rest].into_iter().flatten().min();
             let timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
             for event in &events[..n] {
                 let fd = event.ident as RawFd;
-                if fd == self.listener.as_raw_fd() {
+                if event.filter == sys::EVFILT_PROC {
+                    if self.front.as_ref().is_some_and(|f| f.id() as usize == event.ident) {
+                        self.come_back();
+                    }
+                } else if fd == self.listener.as_raw_fd() {
                     self.accept();
                 } else if fd == 0 && self.interactive && event.filter == sys::EVFILT_READ {
                     self.keys();
@@ -137,16 +184,153 @@ impl Host {
             self.driver.tick(now);
             self.talk.tick(now);
             self.settle();
+            if !self.rested && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
+                self.rested = true;
+                self.driver.rest();
+                self.settle();
+                self.replace_if_updated();
+            }
         }
     }
 
-    /// Waits on the descriptors the driver has now.
+    /// Changes the form: the agent's own program in the Terminal, or the
+    /// chat; only while nothing runs.
+    fn form(&mut self, request: &J) -> String {
+        let key = request.str("key").unwrap_or_default();
+        let result = match request.str("form") {
+            Some("terminal") => self.go_to_terminal(),
+            Some("chat") => {
+                self.come_back();
+                Ok(())
+            }
+            _ => Err("Chat or terminal.".to_owned()),
+        };
+        match result {
+            Ok(()) => J::obj().with("re", key).with("ok", true),
+            Err(why) => J::obj().with("re", key).with("error", why),
+        }
+        .text()
+    }
+
+    /// The agent goes on as its own program in the Terminal, from where
+    /// the chat is: the chat's agent is proven gone first. The program
+    /// still serves windows and phones meanwhile.
+    fn go_to_terminal(&mut self) -> Result<(), String> {
+        if self.front.is_some() {
+            return Ok(());
+        }
+        if self.talk.working() {
+            return Err("It works now: stop it first.".into());
+        }
+        let mut command = self.driver.terminal()?;
+        self.settle();
+        if self.raw.is_some() {
+            let _ = self.kq.change(0, sys::EVFILT_READ, sys::EV_DELETE, 0);
+        }
+        self.raw = None;
+        self.show.items(vec![J::obj().with("id", "to-terminal").with("kind", "note").with("tone", "plain").with("text", "It goes on here as its own program; a window or a phone can bring the chat back.")]);
+        self.show.pause(true);
+        let child = sys::in_front(&mut command).map_err(|e| format!("It did not start ({e})."))?;
+        let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
+        self.front = Some(child);
+        self.talk.apply(super::drive::Event::State(J::obj().with("form", "terminal")), self.driver.as_mut());
+        self.settle();
+        Ok(())
+    }
+
+    /// Back to the chat: the Terminal's program is ended the same way, the
+    /// Terminal taken back, and what was said there read in.
+    fn come_back(&mut self) {
+        let Some(mut child) = self.front.take() else { return };
+        let group = child.id() as sys::Pid;
+        if child.try_wait().ok().flatten().is_none() {
+            let _ = sys::signal_group(group, sys::SIGTERM);
+            let until = Instant::now() + super::drive::process::GRACE;
+            while Instant::now() < until && child.try_wait().ok().flatten().is_none() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = sys::signal_group(group, sys::SIGKILL);
+            let _ = child.wait();
+        }
+        let _ = sys::foreground(0, sys::own_group());
+        if self.interactive || sys::window_size(0).is_ok() {
+            self.raw = sys::RawMode::editor(0).ok();
+            if self.raw.is_some() {
+                self.interactive = true;
+                let _ = self.kq.change(0, sys::EVFILT_READ, sys::EV_ADD, 0);
+            }
+        }
+        self.show.pause(false);
+        let items = self.driver.back(self.talk.last_key().as_deref());
+        self.talk.import(items);
+        self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
+        self.settle();
+    }
+
+    /// Quiet, and the app was updated meanwhile: the program goes on as the
+    /// new one, in place, from the journal.
+    fn replace_if_updated(&mut self) {
+        let Some((path, id)) = &self.exe else { return };
+        if identity(path).is_none_or(|now| now == *id) {
+            return;
+        }
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let (Ok(program), Ok(chat)) = (CString::new(path.as_os_str().as_bytes()), CString::new(self.talk.chat.as_str())) else { return };
+        let argv = [program.clone(), CString::new("chat").unwrap(), CString::new("--open").unwrap(), chat];
+        let env: Vec<CString> = std::env::vars_os()
+            .filter_map(|(k, v)| CString::new([k.as_bytes(), b"=", v.as_bytes()].concat()).ok())
+            .collect();
+        self.awake(false);
+        let _ = std::fs::remove_file(&self.path);
+        let error = sys::exec(&program, &argv, &env);
+        // It could not: this one goes on.
+        eprintln!("moonship: the update could not take over this chat ({error})");
+        let _ = listen(&self.path).map(|listener| {
+            let _ = self.kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
+            self.listener = listener;
+        });
+    }
+
+    /// Keeps the computer awake while a turn runs; it may still sleep when
+    /// its lid is closed on battery.
+    fn awake(&mut self, on: bool) {
+        if !on {
+            if let Some(mut child) = self.awake.take() {
+                let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return;
+        }
+        if self.awake.is_some() {
+            return;
+        }
+        use std::os::unix::process::CommandExt;
+        let me = std::process::id().to_string();
+        let mut command = if cfg!(target_os = "macos") {
+            let mut c = std::process::Command::new("/usr/bin/caffeinate");
+            c.args(["-i", "-w", &me]);
+            c
+        } else {
+            let Some(inhibit) = ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"].into_iter().find(|p| Path::new(p).exists()) else { return };
+            let mut c = std::process::Command::new(inhibit);
+            c.args(["--what=idle", "--who=Moonship", "--why=An agent is working", "--mode=block", "sleep", "infinity"]);
+            c
+        };
+        command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
+        self.awake = command.spawn().ok();
+    }
+
+    /// Waits on the descriptors the driver has now. A new agent's pipes
+    /// may have the numbers its last one had, whose closing took them off
+    /// the queue: each is added again every round, which costs nothing.
     fn watch_driver(&mut self) {
         let fds = self.driver.fds();
         for &fd in self.watched.iter().filter(|fd| !fds.contains(fd)) {
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
         }
-        for &fd in fds.iter().filter(|fd| !self.watched.contains(fd)) {
+        for &fd in &fds {
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
         }
         self.watched = fds;
@@ -163,6 +347,14 @@ impl Host {
                 self.talk.apply(event, self.driver.as_mut());
             }
         }
+        let working = self.talk.working();
+        if working || self.driver.busy() {
+            self.quiet_since = None;
+            self.rested = false;
+        } else if self.quiet_since.is_none() {
+            self.quiet_since = Some(Instant::now());
+        }
+        self.awake(working);
         self.talk.publish_state();
         let lines = self.talk.take_out();
         if !lines.is_empty() {
@@ -219,10 +411,16 @@ impl Host {
 
     fn read(&mut self, fd: RawFd) {
         let mut buffer = [0u8; 64 << 10];
+        // A client gone after its last line is still heard: a window that
+        // sent and died at once sent.
+        let mut ended = false;
         loop {
             let Some(client) = self.clients.get_mut(&fd) else { return };
             match client.stream.read(&mut buffer) {
-                Ok(0) => return self.drop_client(fd),
+                Ok(0) => {
+                    ended = true;
+                    break;
+                }
                 Ok(n) => client.inbox.extend_from_slice(&buffer[..n]),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -235,7 +433,12 @@ impl Host {
         loop {
             let (line, ready, who) = {
                 let Some(client) = self.clients.get_mut(&fd) else { return };
-                let Some(end) = client.inbox.iter().position(|&b| b == b'\n') else { return };
+                let Some(end) = client.inbox.iter().position(|&b| b == b'\n') else {
+                    if ended {
+                        self.drop_client(fd);
+                    }
+                    return;
+                };
                 let mut line: Vec<u8> = client.inbox.drain(..=end).collect();
                 line.pop();
                 (line, client.ready, client.who.clone())
@@ -247,7 +450,11 @@ impl Host {
                 continue;
             };
             if ready {
-                let answer = self.talk.request(&who, &value, self.driver.as_mut());
+                let answer = if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
+                    self.form(&value)
+                } else {
+                    self.talk.request(&who, &value, self.driver.as_mut())
+                };
                 // What the request changed goes first, then its answer.
                 self.settle();
                 if let Some(client) = self.clients.get_mut(&fd) {
@@ -307,6 +514,18 @@ impl Host {
         }
     }
 
+    /// Sends a message as the Terminal's line does.
+    pub fn say(&mut self, text: &str) {
+        let key = super::journal::new_id().unwrap_or_default();
+        let request = J::obj().with("key", key).with("do", "send").with("text", text).with("when", "now");
+        let who = Who { inside: true, by: String::new() };
+        let answer = self.talk.request(&who, &request, self.driver.as_mut());
+        if let Some(error) = J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
+            self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", error)]);
+        }
+        self.settle();
+    }
+
     /// Keys typed in the Terminal: a line sends a message, as a program in
     /// a Terminal may.
     fn keys(&mut self) {
@@ -319,14 +538,7 @@ impl Host {
             }
             Ok(n) => {
                 for text in self.show.keys(&buffer[..n]) {
-                    let key = super::journal::new_id().unwrap_or_default();
-                    let request = J::obj().with("key", key).with("do", "send").with("text", text).with("when", "now");
-                    let who = Who { inside: true, by: String::new() };
-                    let answer = self.talk.request(&who, &request, self.driver.as_mut());
-                    if let Some(error) = J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
-                        self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", error)]);
-                    }
-                    self.settle();
+                    self.say(&text);
                 }
             }
         }
@@ -335,6 +547,8 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
+        self.come_back();
+        self.awake(false);
         self.driver.end();
         let _ = std::fs::remove_file(&self.path);
     }

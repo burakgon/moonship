@@ -1,0 +1,168 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+/// The list, names and settings follow the desktop's rules (`sidebar/list.rs`,
+/// `projects/names.rs`, `app/starts.rs`); the expected values come from them.
+@MainActor @Suite struct OneListRules {
+    private func row(_ folder: String, _ terminals: [TerminalID]) -> Projects.Row {
+        Projects.Row(workspace: nil, folder: folder, terminals: terminals)
+    }
+
+    @Test func aProjectGoesByItsFirstLettersAsOnTheDesktop() {
+        for (name, tile) in [
+            ("orbit", "Or"), ("api-server", "AS"), ("karargah-hq2", "KH"), ("moonship.dev", "MD"), ("work/orbit", "Or"),
+            ("x", "X"), ("日本語", "日"), ("--", "·"),
+        ] {
+            #expect(Computer.letters(name) == tile, "\(name)")
+        }
+    }
+
+    @Test func projectsTakeTheDesktopsColoursAndNeighboursDiffer() {
+        let four = Computer.hues([("/o", "orbit"), ("/a", "atlas"), ("/n", "notes"), ("/i", "ingest")])
+        #expect([four["/o"], four["/a"], four["/n"], four["/i"]] == [7, 3, 6, 4])
+        #expect(Computer.hues([("/a", "atlas")])["/a"] == 3)
+        let names = ["orbit", "orbit2", "moonship", "api-server", "web", "docs", "infra", "mobile", "cli"]
+        let many = Computer.hues(names.map { ("/" + $0, $0) })
+        #expect(names.map { many["/" + $0] } == [7, 1, 6, 3, 4, 5, 0, 2, 5])
+    }
+
+    @Test func aProjectsRowsStandTogetherWhereItFirstAppearsAndPinnedRowsComeFirst() {
+        let rows = [row("/code/orbit", [1]), row("/code/atlas", [2]), row("/code/orbit", [3]), row("/code/notes", [4])]
+        #expect(Computer.grouped(rows, ordered: [1, 2, 3, 4], pins: []).map(\.terminals) == [[1], [3], [2], [4]])
+        // Pinned rows before every other, in the order of their terminals.
+        let pinned = Computer.grouped(rows + [row("/code/atlas", [5])], ordered: [4, 1, 2, 3, 5], pins: [5, 4])
+        #expect(pinned.map(\.terminals) == [[4], [5], [1], [3], [2]])
+    }
+
+    @Test func theSecondLineSaysWhatTheAgentAsksAsTheDesktopDoes() {
+        let host = Computer(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        func agent(_ id: TerminalID, _ status: String, _ message: String, inferred: Bool = false, kind: String = "") {
+            var facts = Facts(id: id)
+            facts.status = status
+            facts.message = message
+            facts.app = "claude"
+            facts.program = "claude"
+            facts.inferred = inferred
+            facts.kind = kind
+            facts.folder = "/Users/dev/code/orbit"
+            host.facts[id] = facts
+        }
+        // The computer reads a trust question off the screen: it waits, in words.
+        agent(1, "blocked", "Asks whether you trust this folder", inferred: true)
+        #expect(host.state(of: 1) == .waiting)
+        #expect(host.says(1) == String(localized: "Asks whether you trust this folder"))
+        agent(2, "blocked", "", inferred: true)
+        #expect(host.says(2) == String(localized: "Wants your attention"))
+        agent(3, "blocked", "allow edit to retry.rs?")
+        #expect(host.says(3) == "Allow edit to retry.rs?")
+        agent(4, "working", "\n measuring frame times\nmore")
+        #expect(host.state(of: 4) == .working)
+        #expect(host.says(4) == "measuring frame times")
+        agent(5, "blocked", "", kind: "permission")
+        #expect(host.says(5) == String(localized: "Needs your approval"))
+        var questions = Facts(id: 6)
+        questions.app = "claude"
+        questions.questions = 2
+        host.facts[6] = questions
+        #expect(host.state(of: 6) == .waiting)
+        #expect(host.says(6) == String(localized: "There are questions for you"))
+        var shell = Facts(id: 7)
+        shell.program = "zsh"
+        shell.title = "zsh"
+        shell.folder = "/Users/dev/code/notes"
+        host.facts[7] = shell
+        #expect(host.says(7) == "~/code/notes")
+    }
+
+    @Test func aNameFromATaskEndsBeforeItsLittleWords() {
+        for (task, name) in [
+            ("Make the retry test wait for the server instead of sleeping", "Make the retry test wait"),
+            ("Add a retry budget to the uploader", "Add a retry budget to the uploader"),
+            ("Giriş sayfasındaki hatayı düzelt ve testleri bir de", "Giriş sayfasındaki hatayı düzelt"),
+            ("\n\n  Fix login\nsecond line", "Fix login"),
+            ("Refactor the scheduler so that it is able to", "Refactor the scheduler so that it"),
+            ("???", "Task"),
+            ("Ünlü harfleri büyük ve küçük yaz ile birlikte uzun", "Ünlü harfleri büyük ve küçük yaz"),
+        ] {
+            #expect(WorkspaceTitle.firstLine(task) == name, "\(task)")
+        }
+    }
+
+    @Test func onlyATakenNameGetsTheNextNumber() {
+        #expect(
+            Array(WorkspaceTitle.names("Fix login", used: []).prefix(3)) == ["Fix login", "Fix login 2", "Fix login 3"])
+        #expect(WorkspaceTitle.names("Fix login", used: ["fix login", "fix login 2"]).first == "Fix login 3")
+        #expect(WorkspaceTitle.names("  ", used: ["workspace 1"]).first == "Workspace 2")
+    }
+}
+
+@MainActor @Suite struct SettingsOfEarlierVersions {
+    /// As build 94 (0.15.8) saved them on a phone in use, with a key bar
+    /// that names the drawn shortcut key, which left.
+    private let build94 = #"""
+        {"lock":true,"type":{"cursor":2,"bright":false,"improveContrast":false,"leading":1.5,"family":"Menlo","size":15},
+         "haptics":true,"shortcuts":[{"enter":false,"label":"git","id":"4F206539-6CF1-40DF-86A7-4A8D1C7FB537",
+         "text":"git status --short"}],"alerts":true,"watch":false,"theme":"OLED",
+         "keyBar":{"left":["key-1","draw","key-3","mod-4"],"right":["ctrl-C","char-/"],"symbols":true,
+                   "keepKeyboard":false,"manual":false,"delay":330,"horizontal":70,"vertical":70}}
+        """#
+
+    @Test func theThemeTextAlertsLockAndKeyBarOfBuild94Survive() {
+        let preferences = Preferences(data: Data(build94.utf8))
+        #expect(preferences.choice == "OLED")
+        #expect(preferences.theme(for: .light).name == Theme.oled.name)
+        #expect(preferences.type.size == 15 && preferences.type.family == "Menlo")
+        #expect(preferences.lock && preferences.alerts)
+        #expect(preferences.keyBar.keys(leftSide: true).map(\.id) == ["key-1", "key-3", "mod-4"])
+        #expect(preferences.keyBar.keys(leftSide: false).map(\.id) == ["ctrl-C", "char-/"])
+        #expect(preferences.keyBar.symbols)
+    }
+
+    @Test func settingsWithoutAControlAnyMoreAreIgnored() {
+        let type = Preferences(data: Data(build94.utf8)).type
+        #expect(type.leading == TypeSettings().leading && type.cursor == 1 && type.bright && type.improveContrast)
+    }
+
+    @Test func onePartInAnotherShapeKeepsTheOthers() {
+        let odd = build94.replacingOccurrences(of: #""keyBar":{"left""#, with: #""keyBar":{"left":7,"was""#)
+        let preferences = Preferences(data: Data(odd.utf8))
+        #expect(preferences.keyBar == .standard)
+        #expect(preferences.choice == "OLED" && preferences.lock && preferences.type.size == 15)
+    }
+}
+
+@MainActor @Suite struct ClosingATab {
+    @Test func aTabWithHelpersAsksFirst() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        host.state = .online
+        host.layout.rows = [.terminal(1), .terminal(2)]
+        host.layout.parents[2] = 1
+        fleet.closeTab(host, id: 1)
+        guard case .close(let computer, let id) = fleet.panel else {
+            Issue.record("closing a tab with a Helper did not ask")
+            return
+        }
+        #expect(computer == host.id && id == 1)
+    }
+
+    @Test func aTabOfAPlainSSHComputerAsksFirst() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        let host = fleet.add(Profile(name: "Box", endpoint: .init(host: "host.invalid", user: "dev"), mode: .tmux))
+        host.state = .online
+        let id = host.shells.add(.init(program: .tmux, session: "notes"))
+        host.syncShells()
+        fleet.closeTab(host, id: id)
+        guard case .close = fleet.panel else {
+            Issue.record("closing a tmux tab did not ask")
+            return
+        }
+    }
+}
