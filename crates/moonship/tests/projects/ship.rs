@@ -462,3 +462,35 @@ exec /bin/sh -c "$4"
     assert_eq!(field(&result, "next"), "open", "{result}");
     assert!(!result.contains("test-token"));
 }
+
+#[test]
+fn missing_gh_and_a_denied_push_help_without_showing_credentials() {
+    let t = Topic::new();
+    std::fs::remove_file(t.host.0.join("bin/gh")).unwrap();
+    let output = t.host.command(&["projects", "ship", &t.id, "--refresh"])
+        .env("SHELL", "/bin/false").env("PATH", t.host.0.join("empty")).output().unwrap();
+    assert!(output.status.success());
+    let status = String::from_utf8(output.stdout).unwrap();
+    assert!(field(&status, "reason").contains("Install GitHub CLI"));
+    assert_eq!(field(&status, "next"), "push");
+    let server = t.host.0.join("server.git");
+    git(&t.folder, &["init", "--bare", "-q", server.to_str().unwrap()]);
+    git(&t.folder, &["remote", "set-url", "origin", server.to_str().unwrap()]);
+    t.host.install("Orbit/.git/hooks/pre-push", r#"#!/bin/sh
+set -eu
+[ "$GIT_TERMINAL_PROMPT" = 0 ] && [ "$GIT_ASKPASS" = /usr/bin/false ] || exit 2
+[ "$SSH_ASKPASS_REQUIRE" = never ] && [ "$GCM_INTERACTIVE" = never ] || exit 2
+case "$GIT_SSH_COMMAND" in *BatchMode=yes*) ;; *) exit 2 ;; esac
+echo private-diagnostic >&2
+touch "$HOME/denied"
+exit 1
+"#);
+    let here = Host::new();
+    here.bridge_to(&t.host);
+    let preview = here.ok(&["--on", "studio", "projects", "push", &t.id]);
+    assert!(!t.host.0.join("denied").exists());
+    let error = here.fails(&["--on", "studio", "projects", "push", &t.id, field(&preview, "key")]);
+    assert!(t.host.0.join("denied").exists());
+    assert!(!error.contains("private") && error.contains("passwordless"), "{error}");
+    assert!(!server.join("refs/heads/topic").exists());
+}

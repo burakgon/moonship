@@ -19,7 +19,7 @@ impl Permit {
         let jobs = ACTIVE.fetch_add(1, Ordering::Relaxed);
         let permit = Self;
         if jobs >= 4 {
-            return Err("Wait for the other GitHub requests on this computer to finish, then refresh.".into());
+            return Err("GitHub is busy on this computer, so wait a moment and refresh.".into());
         }
         Ok(permit)
     }
