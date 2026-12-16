@@ -183,10 +183,11 @@ extension Fleet {
         }
         Task {
             do {
-                // Esc, as a person stops it there, and its word that it stopped.
-                for _ in 0..<2 where host.atWork(id) {
+                // One Esc, as a person stops it there, and its word that it stopped:
+                // a second would open Claude Code's own history of messages.
+                if host.atWork(id) {
                     try bridge.write(to: id, Data([0x1b]))
-                    for _ in 0..<20 where host.atWork(id) { try await Task.sleep(for: .milliseconds(100)) }
+                    for _ in 0..<80 where host.atWork(id) { try await Task.sleep(for: .milliseconds(100)) }
                 }
                 if terminal.chatForm != nil {
                     terminal.chatFeed().continueAs("chat")
@@ -196,7 +197,7 @@ extension Fleet {
                 guard case .opened(let chat) = try await bridge.request(.asChat(id)) else { return }
                 select(host, chat)
             } catch {
-                notice = error.localizedDescription
+                notice = ChatWords.local(error.localizedDescription)
             }
         }
     }
@@ -215,7 +216,7 @@ struct FormButton: View {
                 .tint(.primary).disabled(!host.canInteract)
                 .accessibilityIdentifier("change-form")
                 .confirmationDialog(
-                    "\(AgentName.title(terminal.facts.program)) is not done yet.",
+                    "\(AgentName.title(terminal.facts)) is not done yet.",
                     isPresented: Binding(get: { question != nil }, set: { if !$0 { fleet.formQuestion = nil } }),
                     titleVisibility: .visible, presenting: question
                 ) { question in
