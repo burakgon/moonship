@@ -131,7 +131,7 @@ private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, mo
             if (question) QuestionCard(room, card!!) else if (card != null) AllowCard(room, card, most)
         }
         // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
-        if (card != null && !question) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
+        if (card != null && !question && room.codeBoxCut) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
     }
     if (!question) ChatComposer(state, session, room)
 }

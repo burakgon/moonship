@@ -250,6 +250,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
 
     /** Lines of an asked command out of sight, and how to bring its end into view (the approval card sets both). */
     var hiddenLines by mutableIntStateOf(0)
+    var codeBoxCut by mutableStateOf(false)
     var showAskEnd: (() -> Unit)? = null
 
     /** The oldest card that waits for an answer. */

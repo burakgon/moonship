@@ -155,7 +155,11 @@ private fun AskedCode(
 ) {
     val text = remember(code) { visible(code, breaks = true) }
     var laid by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-    Column(Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(max = most).clip(RoundedCornerShape(13.dp))
+    Box(Modifier.padding(top = 12.dp).onGloballyPositioned { box ->
+        // Whether the room over the composer cuts the box itself: then the line goes over the room's foot.
+        room.codeBoxCut = box.boundsInWindow().bottom < box.positionInWindow().y + box.size.height - 1f
+    }) {
+    Column(Modifier.fillMaxWidth().heightIn(max = most).clip(RoundedCornerShape(13.dp))
         .background(ink.text.copy(alpha = .06f)).verticalScroll(rememberScrollState()).padding(horizontal = 13.dp, vertical = 11.dp)) {
         Text(text, Modifier.fillMaxWidth().testTag("allow-code-${card.id}").onGloballyPositioned { at ->
             // Lines of the command, not of the screen, that start below what is on the screen: through the box's own
@@ -171,6 +175,8 @@ private fun AskedCode(
             if (it.boundsInWindow().height > 0f) seen()
         })
     }
+    if (!room.codeBoxCut) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
+    }
 }
 
 /** Under the room over the composer, where it is always in sight: how many lines of the asked command are out of it. */
@@ -178,7 +184,7 @@ private fun AskedCode(
 internal fun HiddenLines(room: ChatRoom, card: ChatItem, modifier: Modifier) {
     val below = room.hiddenLines
     if (below <= 0) return
-    Row(modifier.padding(bottom = 10.dp).clip(RoundedCornerShape(16.dp)).background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(16.dp))
+    Row(modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(16.dp))
         .clickable(role = Role.Button) { room.showAskEnd?.invoke() }.padding(horizontal = 13.dp, vertical = 7.dp)
         .testTag("allow-more-${card.id}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(pluralStringResource(R.plurals.chat_more_lines, below, below), color = ink.text, fontSize = 13.5.sp)
