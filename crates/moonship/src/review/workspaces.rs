@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod folders;
+mod include;
 mod protocol;
 pub(crate) mod removal;
 pub use folders::{Browse, Folders};
 pub use protocol::{Call, run, serve};
-pub(crate) use protocol::start;
+pub(crate) use protocol::{Creation, start};
 
 type Key = [u8; 32];
 type Result<T> = std::result::Result<T, Issue>;

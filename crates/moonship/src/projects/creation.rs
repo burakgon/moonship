@@ -40,9 +40,8 @@ struct Options<'a> {
 fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     let usage = if create { CREATE } else { SHARE };
     let mut result = Options::default();
-    let mut pairs = args.chunks_exact(2);
-    for pair in &mut pairs {
-        let (flag, value) = (pair[0], pair[1]);
+    let (pairs, rest) = args.as_chunks::<2>();
+    for &[flag, value] in pairs {
         if value.is_empty() {
             return Err(usage.into());
         }
@@ -53,7 +52,7 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
             _ => return Err(usage.into()),
         }
     }
-    if !pairs.remainder().is_empty() {
+    if !rest.is_empty() {
         return Err(usage.into());
     }
     if result.task.is_some_and(|text| !workspaces::valid_task(result.agent, text)) {
@@ -89,11 +88,15 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         // Only a known collision before Git starts may try another name.
-        match workspaces::start(stream, call.clone().named(&title).launch(launch), options.task) {
+        let mut creation = workspaces::Creation { task: options.task, incomplete: false };
+        match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
             Err(e) => return Err(e.message().into()),
             Ok(Answer::Opened(terminal)) => {
-                return Ok(format!(r#"{{"version":1,"terminal":{terminal},"name":{}}}"#, quoted(&title)));
+                let warning = if creation.incomplete {
+                    r#","warning":"Some ignored files could not be copied. Check .worktreeinclude.""#
+                } else { "" };
+                return Ok(format!(r#"{{"version":1,"terminal":{terminal},"name":{}{warning}}}"#, quoted(&title)));
             }
             Ok(Answer::Created(_)) => return Err("Workspace saved. Open it from Projects to retry the terminal.".into()),
             _ => return Err(super::CHECK.into()),

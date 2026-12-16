@@ -364,7 +364,16 @@ fn launch(core: &mut UnixStream, cwd: &str, argv: Vec<String>, env: Vec<String>)
     Err(Issue::Check)
 }
 
-pub(crate) fn start(mut core: UnixStream, call: Call, task: Option<&str>) -> Result<Answer> {
+/// Projects can report details of a new checkout. The older binary
+/// picker continues to return its original Answer.
+#[derive(Default)]
+pub(crate) struct Creation<'a> {
+    pub task: Option<&'a str>,
+    pub incomplete: bool,
+}
+
+pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_>) -> Result<Answer> {
+    let task = creation.task;
     if !call.valid_name() {
         return Err(Issue::Invalid);
     }
@@ -432,6 +441,8 @@ pub(crate) fn start(mut core: UnixStream, call: Call, task: Option<&str>) -> Res
                 crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.title, &first)?;
             }
             let created = create(&root, &project, &home, base, &name)?;
+            let main = project.checkouts.iter().find(|c| c.main).map_or(root.as_str(), |c| &c.path);
+            creation.incomplete = include::setup(main, &created.path).is_err();
             if let Some(saved) = call.saved {
                 return crate::projects::open_created(
                     &mut core, &saved.id, created, &first, &saved.title,
@@ -451,13 +462,13 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
         .name("workspaces".into())
         .spawn(move || {
             let _ = channel.set_write_timeout(Some(Duration::from_secs(8)));
-            let _ = wire::send(&mut channel, &encode(start(core, call, None)));
+            let _ = wire::send(&mut channel, &encode(start(core, call, &mut Creation::default())));
         });
 }
 
 pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
     if !remote {
-        return start(stream, call, None);
+        return start(stream, call, &mut Creation::default());
     }
     let fail = if call.mutating() {
         Issue::Check

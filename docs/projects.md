@@ -143,7 +143,12 @@ computer sees the new name. Its folder and branch stay the same.
 
 Moonship creates a branch such as `ms/improve-search` and a separate worktree
 under `~/Moonship Workspaces` on the selected computer. Your uncommitted edits
-stay in the original checkout. Moonship keeps existing branches, folders and
+stay in the original checkout. To bring ignored files such as `.env`
+along, list them in `.worktreeinclude` at the root of the main checkout.
+Use Git ignore patterns, one per line. Before opening the Terminal,
+Moonship copies only files Git ignores in both checkouts. It skips links
+and never replaces a file. A `warning` in the reply means to check the
+new folder for missing files. Moonship keeps existing branches, folders and
 saved cards. If opening the Terminal fails after creation, open the saved
 workspace again from Projects. After a lost connection, check Projects and
 `git worktree list` before retrying.

@@ -237,3 +237,81 @@ fn rename_wakes_other_viewers_and_only_changes_the_saved_name() {
     let root = there.ok(&["projects", "rename", main, "My checkout"]);
     assert_eq!(root, closed.replacen(r#""name":"main""#, r#""name":"My checkout""#, 1));
 }
+
+#[test]
+fn ignored_files_are_selected_from_the_main_checkout_before_the_agent_runs() {
+    let host = Host::new();
+    let repo = host.repo();
+    fs::write(repo.join(".gitignore"), ".env*\nlocal/\n*.key\n").unwrap();
+    fs::write(repo.join(".worktreeinclude"), "# dependencies\n/.env*\n!.env.private\nlocal/**/*.key\nplain\ntracked\n").unwrap();
+    fs::write(repo.join("tracked"), "initial").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "Configuration"]);
+    fs::create_dir_all(repo.join("local/a b")).unwrap();
+    fs::create_dir(repo.join("sub")).unwrap();
+    for path in [".env", ".env.private", "sub/.env", "plain", "tracked", "local/a b/api.key", "local/other", "other.key"] {
+        fs::write(repo.join(path), path).unwrap();
+    }
+    let linked = host.0.join("Linked");
+    git(&repo, &["worktree", "add", "-b", "linked", linked.to_str().unwrap()]);
+    let source = host.ok(&["projects", "add", linked.to_str().unwrap()]);
+    let id = field(&source, "id");
+    host.install("bin/codex", r#"#!/bin/sh
+set -eu
+test "$(cat .env)" = .env
+test "$(cat 'local/a b/api.key')" = 'local/a b/api.key'
+echo ready > "$HOME/checked"
+exec /bin/cat
+"#);
+    let reply = host.ok(&["projects", "create", id, "Test", "--agent", "codex", "--task", "Check the config"]);
+    let destination = PathBuf::from(field(&host.ok(&["projects", "bases", id]), "destination")).join("test");
+    assert_eq!(fs::read_to_string(destination.join(".env")).unwrap(), ".env");
+    assert!(!reply.contains("warning"), "{reply}");
+    until(|| host.0.join("checked").exists());
+    assert_eq!(fs::read_to_string(destination.join("tracked")).unwrap(), "initial");
+    for name in [".env.private", "sub/.env", "plain", "local/other", "other.key"] {
+        assert!(!destination.join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn a_copy_problem_is_reported_without_following_links_overwriting_or_losing_the_workspace() {
+    use std::os::unix::fs::symlink;
+    let host = Host::new();
+    let repo = host.repo();
+    let outside = host.0.join("Private");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("private"), "secret").unwrap();
+    fs::write(repo.join(".gitignore"), ".env*\nconfig/\n").unwrap();
+    fs::write(repo.join(".worktreeinclude"), ".env*\nconfig/\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "Config"]);
+    git(&repo, &["switch", "-qc", "other"]);
+    symlink(&outside, repo.join("config")).unwrap();
+    fs::write(repo.join(".env.test"), "keep").unwrap();
+    git(&repo, &["add", "-f", ".env.test", "config"]);
+    git(&repo, &["commit", "-qm", "Tracked in other checkout"]);
+    git(&repo, &["switch", "-q", "main"]);
+    fs::create_dir(repo.join("config")).unwrap();
+    fs::write(repo.join("config/token"), "private").unwrap();
+    fs::write(repo.join(".env.test"), "never").unwrap();
+    fs::write(repo.join(".env"), "safe").unwrap();
+    symlink(outside.join("private"), repo.join(".env.link")).unwrap();
+    let source = host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&source, "id");
+    let choices = host.ok(&["projects", "bases", id]);
+    let other = choices.split_once(r#""name":"other""#).unwrap().0.rsplit_once(r#""key":""#).unwrap().1;
+    let result = host.ok(&["projects", "create", id, "Work", "--base", other.split('"').next().unwrap()]);
+    assert!(result.contains(r#""warning":"Some ignored files could not be copied. Check .worktreeinclude.""#), "{result}");
+    let dest = PathBuf::from(field(&choices, "destination")).join("work");
+    assert!(!outside.join("token").exists());
+    assert!(!dest.join(".env.link").exists());
+    assert_eq!(fs::read_to_string(dest.join(".env.test")).unwrap(), "keep");
+    assert_eq!(fs::read_to_string(dest.join(".env")).unwrap(), "safe");
+    fs::remove_file(repo.join(".worktreeinclude")).unwrap();
+    symlink(outside.join("private"), repo.join(".worktreeinclude")).unwrap();
+    let result = host.ok(&["projects", "create", id, "Again"]);
+    assert!(result.contains("warning"), "{result}");
+    assert!(!PathBuf::from(field(&choices, "destination")).join("again/.env").exists());
+    assert!(host.ok(&["projects", "list"]).contains(r#""name":"Again""#));
+}

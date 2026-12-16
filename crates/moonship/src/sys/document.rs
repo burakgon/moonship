@@ -10,8 +10,15 @@ const FLAGS: (i32, i32, i32) = (0o2000000 | 0o400000, 0o200000, 0o100 | 0o200);
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const FLAGS: (i32, i32, i32) = (0o2000000 | 0o100000, 0o40000, 0o100 | 0o200);
 
+#[cfg(target_os = "macos")]
+type Mode = u16;
+#[cfg(target_os = "linux")]
+type Mode = u32;
+
 unsafe extern "C" {
     fn openat(dir: i32, name: *const c_char, flags: i32, ...) -> i32;
+    fn mkdirat(dir: i32, name: *const c_char, mode: Mode) -> i32;
+    fn linkat(src: i32, a: *const c_char, dst: i32, b: *const c_char, flags: i32) -> i32;
     fn unlinkat(dir: i32, name: *const c_char, flags: i32) -> i32;
     #[cfg_attr(target_os = "macos", link_name = "renameatx_np")]
     #[cfg_attr(target_os = "linux", link_name = "renameat2")]
@@ -42,6 +49,23 @@ fn open(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
 
 pub fn directory(parent: &File, name: &str) -> io::Result<File> {
     open(parent, &component(name)?, FLAGS.1)
+}
+
+/// Open or create one private component, refusing even a link placed
+/// between the two calls.
+pub fn ensure_directory(parent: &File, name: &str) -> io::Result<File> {
+    match directory(parent, name) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        other => return other,
+    }
+    let name = component(name)?;
+    // SAFETY: a live directory and a terminated single component.
+    if let Err(e) = check(unsafe { mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) })
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
+    }
+    open(parent, &name, FLAGS.1)
 }
 
 /// Reopen an absolute project folder without following a replacement
@@ -97,6 +121,15 @@ impl<'a> Sibling<'a> {
         self.file
             .set_permissions(std::fs::Permissions::from_mode(old.mode() & 0o777))?;
         self.file.sync_all()
+    }
+
+    /// Publish a complete copy only if the name is still free. Drop
+    /// removes the private name, whether or not publication succeeded.
+    pub fn publish(&self, name: &str) -> io::Result<()> {
+        let name = component(name)?;
+        let dir = self.dir.as_raw_fd();
+        // SAFETY: both names live in this open directory. No link is followed.
+        check(unsafe { linkat(dir, self.name.as_ptr(), dir, name.as_ptr(), 0) }).map(drop)
     }
 
     pub fn swap(&mut self, name: &str) -> io::Result<()> {

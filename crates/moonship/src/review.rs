@@ -97,7 +97,9 @@ fn git_with_limit(
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1");
     let cap = if args.first() == Some(&"ls-files") { files::NAMES } else { LIMIT };
-    let result = capture(&mut cmd, input, timeout, cap, args.contains(&"--no-index"), failure);
+    // check-ignore exits 1 when no supplied path is ignored.
+    let allow_one = args.contains(&"--no-index") || args.starts_with(&["--no-literal-pathspecs", "check-ignore"]);
+    let result = capture(&mut cmd, input, timeout, cap, allow_one, failure);
     if result == Err(LARGE) && args.first() == Some(&"status") { Err(MANY) } else { result }
 }
 
@@ -109,7 +111,7 @@ fn capture(
     input: Option<&[u8]>,
     timeout: Duration,
     cap: usize,
-    diff: bool,
+    allow_one: bool,
     failure: &'static str,
 ) -> Result<Vec<u8>> {
     let mut child = cmd
@@ -152,7 +154,7 @@ fn capture(
             match out.read(&mut block) {
                 Ok(0) => {
                     if let Some(status) = child.try_wait().map_err(|_| failure)? {
-                        return if status.success() || (diff && status.code() == Some(1)) {
+                        return if status.success() || (allow_one && status.code() == Some(1)) {
                             Ok(())
                         } else {
                             Err(failure)
