@@ -203,6 +203,9 @@ working copy, even when you are reviewing a staged change.
 - Select a passage or click a line number. Shift-click a second line
   number to include the lines in between. **Copy path** includes the
   line range. **Ask agent** prepares a draft you can review before sending.
+- Open Settings, the Board or another tool whenever you need it. Press
+  Escape and the file is back with your edits, selection and place. Only
+  **Close** puts it away.
 - Use **Find** to search the file. Save with **⌘S** or **Ctrl+S**.
   If another program changes the file, **Check file** lets you compare
   the disk copy with your draft. **Keep draft** leaves the disk copy
