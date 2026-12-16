@@ -136,7 +136,7 @@ extension Computer {
     func otherForm(of id: TerminalID) -> ConversationForm? {
         guard let terminal = terminals[id], terminal.facts.exitStatus == nil else { return nil }
         if let form = terminal.chatForm { return form == "chat" ? .terminal : .chat }
-        return terminal.facts.program == "claude" && canChat("claude") ? .chat : nil
+        return AgentName.program(terminal.facts) == "claude" && canChat("claude") ? .chat : nil
     }
 
     /// Whether the agent in a tab works or waits for an answer: a change of

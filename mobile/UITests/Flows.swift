@@ -3715,9 +3715,9 @@ final class Flows: XCTestCase {
         try startProjectFixture()
         button("workspace-new-tab").tap()
         capture("New tab with chats", fold: false)
-        app.buttons.matching(
-            NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Claude Code", "Terminal")
-        ).firstMatch.tap()
+        // Typed in a shell, as most people start it: the tab's program is the
+        // shell, and only the agent's own word names it.
+        app.buttons["Terminal"].firstMatch.tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -3727,8 +3727,9 @@ final class Flows: XCTestCase {
                     XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", words), object: grid)
                 ], timeout: 20) == .completed
         }
-        XCTAssertTrue(shows("Stand-in Claude Code in a terminal"), app.debugDescription)
         button("keyboard").tap()
+        app.typeText("\"$HOME/.local/bin/claude\"\n")
+        XCTAssertTrue(shows("Stand-in Claude Code in a terminal"), app.debugDescription)
         app.typeText("begun in a terminal\n")
         XCTAssertTrue(shows("answered"), grid.debugDescription)
         app.typeText("status working\n")
