@@ -7412,7 +7412,15 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
     let background_until = |app: &mut AppWindow, wanted: fn(u8) -> bool| {
         app.frame_until(&ms, |pixels| pixels[at..at + 3].iter().all(|&channel| wanted(channel)));
     };
-    let (dark, light, oled): (fn(u8) -> bool, fn(u8) -> bool, fn(u8) -> bool) = (|c| (0x0c..0x20).contains(&c), |c| c > 200, |c| c < 4);
+    fn dark(channel: u8) -> bool {
+        (0x0c..0x20).contains(&channel)
+    }
+    fn light(channel: u8) -> bool {
+        channel > 200
+    }
+    fn oled(channel: u8) -> bool {
+        channel < 4
+    }
     background_until(&mut app, oled);
     let (rows, cols) = loop {
         if let Some(size) = last_size(&ms, &shell).filter(|&(rows, cols)| rows > 10 && cols > 40) {
