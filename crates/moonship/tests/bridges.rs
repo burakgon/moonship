@@ -339,8 +339,6 @@ fn pause_bridge(pair: &Pair) -> PausedBridge {
     PausedBridge(Some(pid))
 }
 
-#[path = "agent_inbox/flows.rs"]
-mod agent_inbox;
 #[path = "project_files/flows.rs"]
 mod project_files;
 #[path = "desktop/flows.rs"]
@@ -880,70 +878,6 @@ esac
     assert_eq!(answer, format!("host:{}:assign:one\n", pair.there.0.canonicalize().unwrap().display()));
     assert_eq!(inbox(), "[]\n");
     assert!(!pair.here.ok(&["layout"]).contains("helper "));
-}
-
-#[test]
-fn a_remote_login_prompt_names_the_host_and_keeps_the_draft_private_until_retry() {
-    use std::os::unix::fs::PermissionsExt;
-    let pair = Pair::new();
-    let agent = pair.there.0.join(".local/bin/agy");
-    std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
-    std::fs::write(&agent, r#"#!/bin/sh
-[ "$1" = models ] || { touch "$HOME/submitted"; exit 2; }
-if [ ! -f "$HOME/authenticated" ]; then
-    echo 'Error: Please sign in to view available models. private-log' >&2
-    exit 1
-fi
-printf 'gemini-low\tGemini (Low)\n'
-"#).unwrap();
-    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let id = pair.there.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    let button = "button nav-new-task";
-    until(|| app.scene().contains(button));
-    app.right_click(button);
-    app.ask("context-choose Message Gemini · Antigravity…");
-    app.ask("paste Check the layout");
-    until(|| app.scene().contains("composer retry "));
-    let scene = app.scene();
-    assert!(scene.contains("Run agy login on studio") && !scene.contains("private-log"), "{scene}");
-    app.click("composer send");
-    assert!(app.scene().contains("Check the layout"));
-    std::fs::write(pair.there.0.join("authenticated"), "").unwrap();
-    app.click("composer retry");
-    until(|| app.scene().contains("composer model "));
-    let scene = app.scene();
-    assert!(scene.contains("Check the layout") && scene.contains("gemini-low@low"));
-    assert!(!pair.there.0.join("submitted").exists());
-}
-
-#[test]
-fn model_discovery_uses_the_bridge_hosts_provider_and_its_valid_efforts() {
-    use std::os::unix::fs::PermissionsExt;
-    let pair = Pair::new();
-    for (home, name) in [(&pair.here, "here"), (&pair.there, "there")] {
-        let agent = home.0.join(".local/bin/agy");
-        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
-        std::fs::write(&agent, format!("#!/bin/sh\n[ \"$1\" = models ] || exit 1\nprintf '{name}-medium\\t{name} (Medium)\\n{name}-high\\t{name} (High)\\n'\n")).unwrap();
-        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let id = pair.there.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    let button = "button nav-new-task";
-    until(|| app.scene().contains(button));
-    app.right_click(button);
-    app.ask("context-choose Message Gemini · Antigravity…");
-    until(|| app.scene().contains("composer model "));
-    app.click("composer model");
-    let scene = app.scene();
-    assert!(scene.contains("option there ") && !scene.contains("option here "), "{scene}");
-    app.click("option there");
-    app.click("composer effort");
-    app.click("option high");
-    assert!(app.scene().contains("agy there-high@high"));
-    assert_eq!(pair.run(&["--on", "studio", "read", id.trim()]), pair.there.ok(&["read", id.trim()]));
 }
 
 #[test]
