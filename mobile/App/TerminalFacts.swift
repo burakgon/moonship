@@ -74,25 +74,6 @@ extension Facts {
     }
 }
 
-struct TerminalStatusLine: View {
-    let facts: Facts
-    var includeApp = true
-    var lines: Int? = 2
-
-    var body: some View {
-        let full = facts.subtitle
-        let compact = facts.statusLine(includeApp: false)
-        ViewThatFits(in: .horizontal) {
-            if includeApp && full != compact {
-                Text(verbatim: full).lineLimit(1).fixedSize()
-            }
-            Text(verbatim: compact).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
-        }
-        .multilineTextAlignment(.leading)
-        .accessibilityLabel(Text(verbatim: full))
-    }
-}
-
 /// Keep changes to the pane's title, status and unread count outside
 /// an open menu. UIKit cancels an in-progress submenu transition when
 /// even a sibling submenu is replaced.

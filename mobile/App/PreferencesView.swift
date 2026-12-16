@@ -8,6 +8,31 @@ struct Connections: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
 
+    private func row(_ host: Computer) -> some View {
+        NavigationLink {
+            ComputerPage(host: host)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: fleet.computerName(host)).font(.headline).lineLimit(1)
+                    HStack(spacing: 5) {
+                        Circle().fill(host.online ? Ink.done : Ink.tertiary).frame(width: 7, height: 7)
+                        Text(host.statusLabel)
+                        if host.online { Text(verbatim: "· " + host.transportName) }
+                    }
+                    .font(.subheadline).foregroundStyle(Ink.secondary)
+                }
+                Spacer(minLength: 4)
+                if !host.online && host.state != .dialing {
+                    Button(host.state == .login ? "Sign in" : "Connect") { fleet.connect(host) }
+                        .buttonStyle(.bordered).font(.subheadline.weight(.semibold))
+                }
+            }
+            .frame(minHeight: 48)
+        }
+        .accessibilityIdentifier("computer-" + host.profile.name)
+    }
+
     var body: some View {
         List {
             if fleet.computers.isEmpty {
@@ -15,34 +40,21 @@ struct Connections: View {
                     .foregroundStyle(Ink.secondary)
             }
             ForEach(fleet.computers) { host in
-                NavigationLink {
-                    ComputerPage(host: host)
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: fleet.computerName(host)).font(.headline).lineLimit(1)
-                            HStack(spacing: 5) {
-                                Circle().fill(host.online ? Ink.done : Ink.tertiary).frame(width: 7, height: 7)
-                                Text(host.statusLabel)
-                                if host.online { Text(verbatim: "· " + host.transportName) }
-                            }
-                            .font(.subheadline).foregroundStyle(Ink.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        if !host.online && host.state != .dialing {
-                            Button(host.state == .login ? "Sign in" : "Connect") { fleet.connect(host) }
-                                .buttonStyle(.bordered).font(.subheadline.weight(.semibold))
-                        }
+                Section {
+                    row(host)
+                    // What made Moonship open Computers stays in view here.
+                    if case .verify(let key) = host.state { Verification(host: host, key: key) }
+                    if case .replaced = host.state {
+                        Button("Review new terminals") { host.resumeNewKeeper() }
                     }
-                    .frame(minHeight: 48)
+                    if !host.online, let detail = host.detail {
+                        Text(verbatim: detail).font(.footnote).foregroundStyle(Ink.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
-                .accessibilityIdentifier("computer-" + host.profile.name)
             }
             Section {
                 AddComputer()
-            }
-            Section {
-                NavigationLink("Diagnostics") { DiagnosticsView() }
             }
         }
         .tint(.primary)
@@ -57,7 +69,10 @@ struct AddComputer: View {
     var body: some View {
         Menu {
             Button("Scan a code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
+                .accessibilityIdentifier("computer-pair")
+            Button("Enter a code", systemImage: "keyboard") { fleet.panel = .pairingCode }
             Button("Find one nearby", systemImage: "dot.radiowaves.left.and.right") { fleet.panel = .discover }
+                .accessibilityIdentifier("discover-computers")
             Button("Enter an address (SSH)", systemImage: "network") { fleet.panel = .computer(nil) }
         } label: {
             Label("Add computer", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading)
@@ -82,6 +97,7 @@ private struct ComputerPage: View {
                 LabeledContent("Account") { Text(verbatim: host.profile.accountLabel).textSelection(.enabled) }
                 if let latency = host.latency {
                     LabeledContent("Round trip", value: String(format: "%.0f ms", latency))
+                        .accessibilityIdentifier("connection-details")
                 }
                 if case .verify(let key) = host.state { Verification(host: host, key: key) }
                 if case .replaced = host.state { Button("Review new terminals") { host.resumeNewKeeper() } }
@@ -98,7 +114,7 @@ private struct ComputerPage: View {
                     Toggle(
                         "Keep a standby connection",
                         isOn: Binding(get: { host.profile.usesStandby }, set: host.setStandby)
-                    ).toggleStyle(GreenSwitch())
+                    ).toggleStyle(GreenSwitch()).accessibilityIdentifier("live-standby")
                 }
                 Button(host.state == .login ? "Sign in…" : "Change sign-in…") { fleet.panel = .login(host.id) }
                 Button("Edit computer…") { fleet.panel = .computer(host.id) }
@@ -110,6 +126,9 @@ private struct ComputerPage: View {
                     Button("Connect") { fleet.connect(host) }
                 }
                 Button("Remove computer…", role: .destructive) { removing = true }
+            }
+            Section {
+                NavigationLink("Diagnostics") { DiagnosticsView() }
             }
         }
         .navigationTitle(fleet.computerName(host)).navigationBarTitleDisplayMode(.inline)

@@ -182,11 +182,13 @@ struct Theme: Codable, Hashable, Identifiable {
 
 struct TypeSettings: Equatable, Codable {
     var size: Double = 13
-    var leading: Double = 1.18
     var family = "SF Mono"
-    var cursor = 1
-    var bright = true
-    var improveContrast = true
+    // Line height, cursor shape, bright bold and contrast have no setting
+    // any more: a value saved by an older version is ignored.
+    var leading: Double { 1.18 }
+    var cursor: Int { 1 }
+    var bright: Bool { true }
+    var improveContrast: Bool { true }
 
     var cellAdvance: CGFloat {
         ("M" as NSString).size(withAttributes: [.font: font()]).width

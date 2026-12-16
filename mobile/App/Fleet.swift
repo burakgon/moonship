@@ -8,13 +8,12 @@ import UserNotifications
 
 enum Panel: Identifiable {
     case settings
-    case diagnostics
     case computer(UUID?)
     case discover
     case pairing
+    case pairingCode
     case login(UUID)
     case files(UUID, TerminalID)
-    case project(UUID, TerminalID)
     case patch(UUID, TerminalID, InspectorPatch)
     case droppedFile(UUID, TerminalID, StagedDocument)
     case changes(UUID, TerminalID)

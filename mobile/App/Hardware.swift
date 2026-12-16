@@ -73,6 +73,7 @@ extension Fleet {
         bind("Close tab", "w") { self.closeTab(host, id: terminal.id) }
         bind("Find", "f") { if terminal.isFinding { terminal.endFind() } else { terminal.isFinding = true } }
         bind("Changes", "g", [.command, .alternate]) { self.panel = .changes(host.id, terminal.id) }
+        bind("Copy mode", "c", [.command, .shift]) { self.panel = .copyMode(host.id, terminal.id) }
         // The history, as the keys of a terminal on the computer read it.
         if !terminal.showingChat && (!terminal.raw || terminal.visible != nil) {
             bind("Earliest output", UIKeyCommand.inputUpArrow) { terminal.earliestOutput() }

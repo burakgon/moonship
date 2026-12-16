@@ -101,7 +101,11 @@ struct PairingFlow: View {
     @AccessibilityFocusState private var readingError: Bool
     let completion: ((Pairing) -> Void)?
 
-    init(completion: ((Pairing) -> Void)? = nil) { self.completion = completion }
+    /// typed: open on the field for a code, not the camera.
+    init(typed: Bool = false, completion: ((Pairing) -> Void)? = nil) {
+        self.completion = completion
+        _editing = State(initialValue: typed)
+    }
 
     private enum Camera { case loading, ready, denied, unsupported, unavailable }
 

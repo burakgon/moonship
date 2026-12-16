@@ -72,26 +72,6 @@ final class WindowTests: XCTestCase {
         }
     }
 
-    func testSidebarStatusKeepsTheWholeStateWhenTheAgentNameDoesNotFit() throws {
-        var facts = Facts(id: 4)
-        facts.status = "blocked"
-        facts.app = "Long agent name"
-        func size(_ view: some View, width: CGFloat = 800) throws -> CGSize {
-            let renderer = ImageRenderer(content: view.font(.caption).environment(\.dynamicTypeSize, .large))
-            renderer.proposedSize = ProposedViewSize(width: width, height: nil)
-            renderer.scale = 3
-            return try XCTUnwrap(renderer.uiImage).size
-        }
-        let short = try size(Text(verbatim: facts.statusLine(includeApp: false)))
-        let full = try size(Text(verbatim: facts.subtitle))
-        let label = TerminalStatusLine(facts: facts)
-        let compact = try size(label, width: short.width + 8)
-        XCTAssertEqual(compact.width, short.width, accuracy: 1)
-        XCTAssertEqual(compact.height, short.height, accuracy: 1)
-        XCTAssertEqual(try size(label).width, full.width, accuracy: 1)
-        XCTAssertGreaterThan(try size(label, width: short.width * 0.65).height, short.height)
-    }
-
     func testKeyboardHandoffWhenTwoCanvasesOverlap() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

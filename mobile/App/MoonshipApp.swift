@@ -296,26 +296,22 @@ struct PanelContent: View {
         switch panel {
         case .discover: ComputerEditor(nil, find: true)
         case .pairing: PairingFlow()
+        case .pairingCode: PairingFlow(typed: true)
         case .computer(let id): ComputerEditor(id.flatMap(host))
         case .login(let id): if let host = host(id) { SignIn(computer: host) } else { unavailable }
         case .connections: Connections()
         case .sessions(let h, let id, let side):
             if let c = host(h) { SessionsView(host: c, beside: id, side: side) } else { unavailable }
         case .settings: PreferencesView()
-        case .diagnostics: DiagnosticsView().sheetTitle("Diagnostics")
         case .rename(let h, let id): if let c = host(h) { Rename(host: c, id: id) } else { unavailable }
         case .close(let h, let id): if let c = host(h) { Close(host: c, id: id) } else { unavailable }
         case .compose(let h, let id): if let t = host(h)?.terminals[id] { Composer(terminal: t) } else { unavailable }
         case .keyBar: KeyBarSettings()
+        case .copyMode(let h, let id):
+            if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
         case .droppedFile(let h, let id, let document):
             if let c = host(h), let t = c.terminals[id] {
                 FilesView(host: c, terminal: t, incoming: document)
-            } else {
-                unavailable
-            }
-        case .project(let h, let id):
-            if let c = host(h), let t = c.terminals[id] {
-                ProjectPicker(host: c, terminal: t, standalone: true)
             } else {
                 unavailable
             }
@@ -348,8 +344,6 @@ struct PanelContent: View {
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }
         case .send(let h, let id):
             if let c = host(h), let t = c.terminals[id] { SendToAgent(host: c, terminal: t) } else { unavailable }
-        case .copyMode(let h, let id):
-            if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
         }
     }
 

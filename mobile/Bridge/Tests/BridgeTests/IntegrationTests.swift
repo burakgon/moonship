@@ -865,45 +865,6 @@ private func credentials() throws -> (Endpoint, Credential) {
         #expect(current.workspaces.first { $0.folder == path }?.terminals.isEmpty == true)
     }
 
-    @Test(.enabled(if: env["MS_TEST_PROJECTS"] == "1")) @MainActor
-    func stagedCommitChecksTheActualIndexAndSkipsWorkingEdits() async throws {
-        let link = try await Link.connect()
-        defer { link.stop() }
-        let client = link.client
-        let home = try #require(env["MS_TEST_DIR"])
-        try #require(URL(filePath: home).lastPathComponent.hasPrefix(".moonship-check."))
-        let path = home + "/Local work " + UUID().uuidString
-        let cd = "cd " + Shell.quote(path) + " && "
-        _ = try await link.session.run(
-            "git init -q -b main -- " + Shell.quote(path) + " && " + cd
-                + "git config user.name Test && git config user.email fixture@example.invalid"
-                + " && echo first > Guide && git add Guide")
-        let project = try await client.addProject(path)
-        let row = try #require(project.workspaces.first { $0.folder == path })
-        let terminal = try await client.openProject(row.id)
-        let first = try await client.previewCommit(terminal: terminal, in: path)
-        #expect(first.paths == ["Guide"] && first.head.isEmpty && first.branch == "main")
-        let other = try await Link.connect()
-        defer { other.stop() }
-        await #expect(throws: CommitIssue.changed) {
-            try await other.client.commit(first, message: "Wrong link", terminal: terminal, in: path)
-        }
-        _ = try await link.session.run(cd + "echo second > Guide && git add Guide && echo third > Guide")
-        await #expect(throws: CommitIssue.changed) {
-            try await client.commit(first, message: "Changed index", terminal: terminal, in: path)
-        }
-        let review = try await client.previewCommit(terminal: terminal, in: path)
-        #expect(review.paths == ["Guide"] && review.head.isEmpty)
-        let message = "Add tour guide"
-        _ = try await client.commit(review, message: message, terminal: terminal, in: path)
-        let result = try await link.session.run(cd + "git log -1 --format=%s && git show HEAD:Guide && cat Guide")
-        #expect(String(decoding: result, as: UTF8.self) == "Add tour guide\nsecond\nthird\n")
-        await #expect(throws: CommitIssue.changed) {
-            try await client.commit(review, message: message, terminal: terminal, in: path)
-        }
-        #expect(try await client.request(.close(terminal, [])) == .done)
-    }
-
     @Test(.enabled(if: env["MS_TEST_DIR"] != nil)) @MainActor
     func workspacesOpenInPlaceOrCreateACleanBranchOnTheConnectedComputer() async throws {
         let link = try await Link.connect()

@@ -3,14 +3,6 @@ import SwiftUI
 
 private typealias Checkout = MoonshipBridge.Workspace
 
-/// Routes carry immutable IDs, never positions in a possibly changing list.
-private enum WorkspaceRoute: Hashable {
-    case create
-    case files
-    case sessions(Data)
-    case folders
-}
-
 struct ProjectFolders: View {
     let host: Computer
     let terminal: Terminal

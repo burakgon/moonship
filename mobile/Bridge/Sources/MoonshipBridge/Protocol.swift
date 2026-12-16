@@ -177,7 +177,6 @@ public enum Request: Sendable {
     case workspace(WorkspaceRequest)
     case projects(ProjectRequest)
     case document(ProjectFileRequest)
-    case commit(CommitRequest)
     case restore
     case ask(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
     case askTab(parent: TerminalID, agent: String, model: String, task: Bool, text: String, key: String)
@@ -318,8 +317,6 @@ public enum Request: Sendable {
             call.encode(into: &w)
         case .document(let call):
             try call.encode(into: &w)
-        case .commit(let call):
-            call.encode(into: &w)
         case .workspace(let call):
             try call.encode(into: &w)
         case .projects(let call):
@@ -356,7 +353,6 @@ public enum Reply: Sendable, Equatable {
     case workspace(Data)
     case projects(Data)
     case document(Data)
-    case commit(Data)
 
     public static func decode(_ data: Data) throws -> Self {
         var r = Reader(data)

@@ -158,7 +158,7 @@ struct Welcome: View {
                     .accessibilityIdentifier("welcome-pair")
                     Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
                     option("Enter a code", "keyboard", "Paste the code the computer shows") {
-                        fleet.panel = .pairing
+                        fleet.panel = .pairingCode
                     }
                     Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
                     option("Find one nearby", "dot.radiowaves.left.and.right", "On this network or Tailscale") {

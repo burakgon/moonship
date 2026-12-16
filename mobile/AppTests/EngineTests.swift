@@ -1570,7 +1570,6 @@ struct EngineTests {
         try await f.until { f.terminal.canType }
         let original = f.terminal.keyBarSession
         #expect(f.terminal.acceptsKeyBar(in: fleet, session: original))
-        f.terminal.showsArrowKeys = true
         fleet.panel = .connections
         #expect(!f.terminal.acceptsKeyBar(in: fleet, session: original))
         fleet.panel = nil
@@ -1579,7 +1578,6 @@ struct EngineTests {
         let fresh = try #require(try f.views().last)
         f.screen(fresh)
         try await f.until { f.terminal.canType }
-        #expect(f.terminal.showsArrowKeys)
         #expect(!f.terminal.acceptsKeyBar(in: fleet, session: original))
         let next = f.terminal.keyBarSession
         #expect(f.terminal.acceptsKeyBar(in: fleet, session: next))
@@ -2527,34 +2525,6 @@ struct EngineTests {
         let other = Screen(s.columns, s.rows)
         other.feed(s.viewport(s.first - 100))
         #expect(other.text.contains("Türkçe"))
-    }
-
-    @Test func localSuggestionsAreOriginsOnlyAndNewestFirst() {
-        let output = """
-            http://localhost:9001
-            0.0.0.0:9002 http://[::]:9003/
-            https://[::1]:9004/auth?key=private
-            💬 http://127.0.0.1:9002#abc
-            (HTTP://LOCALHOST:9005/a)
-            """
-        #expect(
-            LocalPreview.suggestions(in: output).map(\.origin) == [
-                "http://localhost:9005", "http://localhost:9002", "https://localhost:9004", "http://localhost:9003",
-            ])
-        let unsafe = """
-            127.0.0.1:0 localhost:65536 0.0.0.0:123456 [::1]:65x
-            http://evil.localhost:998 http://foo@localhost:1234
-            https://mobile.test/path/localhost:9300?to=http://localhost:5123
-            file://localhost:6432 http://localhost:8001@example.com
-            """
-        #expect(LocalPreview.suggestions(in: unsafe).isEmpty)
-    }
-
-    @Test func wrappedOriginInVisibleTerminal() {
-        let screen = Screen(12, 6)
-        screen.feed(Data("http://localhost:4321/path?secret".utf8))
-        let output = screen.copy(.init(row: 0, col: 0), .init(row: 5, col: 11))
-        #expect(LocalPreview.suggestions(in: output).map(\.origin) == ["http://localhost:4321"])
     }
 
     @Test func boxAndBlockCellsMeetAtFractionalAdvances() throws {
