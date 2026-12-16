@@ -382,7 +382,7 @@ impl Bar {
             if let Kind::Terminal(id) = row.kind {
                 let look = super::activity::Look {
                     lead,
-                    letter: self.letter,
+                    said: &self.said,
                     selected: self.selection() == Some(id),
                     hover: self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
                     spin: self.spin,

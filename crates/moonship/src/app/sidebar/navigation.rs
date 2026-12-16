@@ -11,6 +11,8 @@ use crate::app::{
 /// What the button for a new workspace says where its whole label has no
 /// room.
 pub(super) const SHORT: &str = "Workspace";
+/// And the one that opens a folder, beside its icon.
+pub(super) const OPEN: &str = "Open";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -254,8 +256,11 @@ impl Bar {
                 let dropdown = Rect { x: to - px(29.), y: px(72.), width: px(29.), height: px(30.) };
                 push(NewWorkspace, Rect { x: start, width: dropdown.x - start, ..dropdown });
                 push(Workspaces, dropdown);
-                // A narrow list leaves the word away.
-                let open = px(if side >= px(240.) { 65. } else { 26. });
+                // Without its word where the heading has no room beside it.
+                let open = px(65.).max(self.open + px(27.));
+                let heading = self.heading + px(4.);
+                let fits = to - open - px(28.) - (rail.width + px(12.)) >= heading;
+                let open = if fits { open } else { px(26.) };
                 push(AddFolder, Rect { x: to - open, width: open, ..button(1) });
                 push(TerminalList, Rect { x: to - open - px(28.), ..button(1) });
             } else {
@@ -317,7 +322,11 @@ impl Bar {
             p.fill(rail, 0., tint(c.window, 255));
             p.fill(Rect { x: rail.width - line, width: line, ..rail }, 0., c.rule);
             let start = rail.width + px(12.);
-            let end = self.side() - px(if self.side() >= px(240.) { 105. } else { 66. });
+            let end = self
+                .navigation()
+                .find(|(button, _)| *button == Button::Tool(Tool::TerminalList))
+                .map_or(self.side(), |(_, list)| list.x)
+                - px(4.);
             p.text(
                 Rect { x: start, y: self.list_top() - px(30.), width: end - start, height: px(26.) },
                 if self.project_mode() { "Projects" } else { "Terminals" },
@@ -389,7 +398,7 @@ impl Bar {
             }
             if actions && tool == Tool::AddFolder && r.width > px(26.) {
                 p.icon(Rect { width: px(24.), ..r }, tool.icon(), ink);
-                p.text(Rect { x: r.x + px(25.), width: r.width - px(25.), ..r }, "Open", Style::Caption, Align::Start, ink);
+                p.text(Rect { x: r.x + px(25.), width: r.width - px(25.), ..r }, OPEN, Style::Caption, Align::Start, ink);
                 continue;
             }
             if tool == Tool::NewWorkspace && self.making.is_some() {

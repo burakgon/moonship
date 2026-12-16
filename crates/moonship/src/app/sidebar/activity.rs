@@ -2,7 +2,6 @@
 //! only a title. Its status, question and agent come from reported facts.
 use super::*;
 use crate::app::card::Paint;
-use crate::app::glyphs::Glyphs;
 use crate::app::projects::{cells, project_name};
 
 #[derive(PartialEq, Eq)]
@@ -173,20 +172,41 @@ pub(super) fn status_icon(
 }
 
 /// How a Terminal's row is drawn under the row it belongs to.
-pub(super) struct Look {
+pub(super) struct Look<'a> {
     /// Where its icon stands, further in than the one of that row.
     pub lead: f64,
-    /// How wide a letter of its second line is on average.
-    pub letter: f64,
+    pub said: &'a Widths,
     pub selected: bool,
     pub hover: bool,
     pub spin: u8,
 }
 
-/// The fonts of Linux are wider than the one of the Mac, or narrower.
-pub(super) fn letter(glyphs: &mut Glyphs) -> f64 {
-    let typical = "Needs approval";
-    glyphs.width(typical, Style::Note) / typical.len() as f64
+/// How wide what the agents' rows say is written, in pixels: the titles, and
+/// the second lines with the agents' names.
+#[derive(Default)]
+pub(super) struct Widths {
+    titles: HashMap<String, i32>,
+    notes: HashMap<String, i32>,
+}
+
+impl Widths {
+    /// Keeps what these rows say, and measures what is new of it.
+    pub fn measure<'a>(&mut self, rows: impl Iterator<Item = &'a TabSummary>, mut wide: impl FnMut(&str, Style) -> i32) {
+        let mut known = std::mem::take(self);
+        for row in rows.filter(|row| !row.agent.is_empty()) {
+            for (text, style) in [(&row.title, Style::Entry), (&row.detail, Style::Note), (&row.agent, Style::Note)] {
+                let (known, now) = if style == Style::Entry {
+                    (&mut known.titles, &mut self.titles)
+                } else {
+                    (&mut known.notes, &mut self.notes)
+                };
+                if !now.contains_key(text) {
+                    let width = known.remove(text).unwrap_or_else(|| wide(text, style));
+                    now.insert(text.clone(), width);
+                }
+            }
+        }
+    }
 }
 
 impl TabSummary {
@@ -203,7 +223,7 @@ impl TabSummary {
     }
 
     pub fn draw(&self, r: Rect, look: &Look, theme: &Theme, p: &mut Paint<'_, '_>) {
-        let Look { lead, letter, selected, hover, spin } = *look;
+        let Look { lead, said, selected, hover, spin } = *look;
         let c = &theme.chrome;
         let scale = p.scale;
         let px = |n: f64| (n * scale).round() as i32;
@@ -227,14 +247,14 @@ impl TabSummary {
         p.icon(slot, icon, ink);
         // The agent is named where neither what it does nor its title has
         // to be cut for that.
-        let width = px(letter * 1.07 * cells(&self.agent) as f64 + 8.);
-        let fits = |line: Rect, text: &str, letter: f64| px(letter * cells(text) as f64) + width <= line.width;
-        let line = if fits(below, &self.detail, letter) {
+        let width = said.notes.get(&self.agent).map_or(0, |width| width + px(8.));
+        let fits = |line: Rect, text: Option<&i32>| text.is_some_and(|text| text + width <= line.width);
+        let line = if fits(below, said.notes.get(&self.detail)) {
             Some(&mut below)
         } else {
-            Some(&mut title).filter(|line| fits(**line, &self.title, letter * 1.13))
+            Some(&mut title).filter(|line| fits(**line, said.titles.get(&self.title)))
         };
-        if let Some(line) = line.filter(|_| !self.agent.is_empty()) {
+        if let Some(line) = line.filter(|_| width > 0) {
             line.width -= width;
             p.text(Rect { x: line.x + line.width, width, ..*line }, &self.agent, Style::Note, Align::End, c.secondary);
         }
@@ -298,15 +318,15 @@ pub(super) fn project_caption(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::glyphs::Glyphs;
     use desktop::font::Font;
 
     #[test]
     fn an_agent_is_named_where_nothing_is_cut_for_it() {
         let mut glyphs = Glyphs::new(Font::monospaced(13.).expect("monospaced font"), 1.);
-        let letter = letter(&mut glyphs);
         // What is drawn: each text, whether it is on the second line, and
         // whether it is cut.
-        let mut drawn = |title: &str, agent: &str, detail: &str, lead: f64| {
+        let mut drawn = |title: &str, agent: &str, detail: &str, lead: f64, room: i32| {
             let tab = TabSummary {
                 id: 1,
                 title: title.into(),
@@ -317,8 +337,10 @@ mod tests {
                 browser: false,
             };
             let mut marks = Vec::new();
-            let r = Rect { x: 0, y: 0, width: 200, height: 41 };
-            let look = Look { lead, letter, selected: false, hover: false, spin: 0 };
+            let r = Rect { x: 0, y: 0, width: room, height: 41 };
+            let mut said = Widths::default();
+            said.measure([&tab].into_iter(), |text, style| glyphs.width(text, style).ceil() as i32);
+            let look = Look { lead, said: &said, selected: false, hover: false, spin: 0 };
             tab.draw(r, &look, &Theme::named("dark").unwrap(), &mut Paint { marks: &mut marks, scale: 1. });
             marks
                 .iter()
@@ -334,24 +356,27 @@ mod tests {
         };
         let long = "Which database should the tests use?";
         for agent in ["Claude", "Codex", "OpenCode", "Pi", "Antigravity", "Chat", "Agent"] {
-            for detail in ["Running", "Needs approval", "Needs input", "Sign in", "Done", "Error", "Exited", "Idle", long] {
+            // Wide and narrow letters, as no average tells their width.
+            for detail in ["Running", "Needs approval", "Needs input", "Idle", "Measuring", "WWW", "illicit", long] {
                 for title in ["Login", "Skip idle frames"] {
                     for lead in [24.5, 36., 44.] {
-                        let texts = drawn(title, agent, detail, lead);
-                        let Some(named) = texts.iter().find(|(text, ..)| text == agent) else {
-                            assert!(title != "Login" && detail.len() > 7, "{agent} is missing: {texts:?}");
-                            continue;
-                        };
-                        assert!(texts.iter().all(|(_, below, cut)| *below != named.1 || !cut), "{texts:?}");
+                        for room in 160..=200 {
+                            let texts = drawn(title, agent, detail, lead, room);
+                            let Some(named) = texts.iter().find(|(text, ..)| text == agent) else {
+                                assert!(room < 200 || title != "Login" && detail.len() > 7, "{agent} is missing: {texts:?}");
+                                continue;
+                            };
+                            assert!(texts.iter().all(|(_, below, cut)| *below != named.1 || !cut), "{texts:?}");
+                        }
                     }
                 }
             }
         }
         if cfg!(target_os = "macos") {
             let place = |texts: Vec<(String, bool, bool)>| texts.into_iter().find(|(text, ..)| text == "Claude").map(|(_, below, _)| below);
-            assert_eq!(place(drawn("Skip idle frames", "Claude", "Needs approval", 44.)), Some(true));
-            assert_eq!(place(drawn("Login", "Claude", long, 44.)), Some(false));
-            assert_eq!(place(drawn("Skip idle frames", "Claude", long, 44.)), None);
+            assert_eq!(place(drawn("Skip idle frames", "Claude", "Needs approval", 44., 200)), Some(true));
+            assert_eq!(place(drawn("Login", "Claude", long, 44., 200)), Some(false));
+            assert_eq!(place(drawn("Skip idle frames", "Claude", long, 44., 200)), None);
         }
     }
 }

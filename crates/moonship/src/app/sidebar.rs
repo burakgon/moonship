@@ -552,10 +552,13 @@ pub struct Bar {
     /// How wide each Status's name is written, in pixels: idle, working,
     /// blocked, done, error.
     words: [i32; 5],
-    /// And the button for a new workspace, in full.
+    /// And in the list's head: the button for a new workspace in full, the
+    /// one that opens a folder, and the wider of the two headings.
     create: i32,
-    /// How wide a letter is on average where a row tells what an agent does.
-    letter: f64,
+    open: i32,
+    heading: i32,
+    /// And what the agents' rows say.
+    said: activity::Widths,
     /// A notice uses the slot that normally shows the installed release.
     update: Option<(&'static str, String, bool)>,
 }
@@ -622,7 +625,9 @@ impl Bar {
             measured: false,
             words: [0; 5],
             create: 0,
-            letter: 6.1,
+            open: 0,
+            heading: 0,
+            said: activity::Widths::default(),
             update: None,
         }
     }
@@ -666,9 +671,14 @@ impl Bar {
             for (word, name) in self.words.iter_mut().zip(STATUS_LABELS) {
                 *word = (glyphs.width(name, Style::Note) * self.scale).ceil() as i32;
             }
-            self.create = (glyphs.width(Tool::NewWorkspace.label(), Style::Title) * self.scale).ceil() as i32;
-            self.letter = activity::letter(glyphs);
+            let mut wide = |text, style| (glyphs.width(text, style) * self.scale).ceil() as i32;
+            self.create = wide(Tool::NewWorkspace.label(), Style::Title);
+            self.open = wide(navigation::OPEN, Style::Caption);
+            self.heading = wide("Projects", Style::Caption).max(wide("Terminals", Style::Caption));
         }
+        let agents: Vec<_> = self.facts.keys().map(|&id| self.tab_summary(id)).collect();
+        let wide = |text: &str, style| (glyphs.width(text, style) * self.scale).ceil() as i32;
+        self.said.measure(agents.iter().chain(self.machines.tabs()), wide);
         let facts = &self.facts;
         self.folders.retain(|id, _| facts.get(id).is_some_and(|facts| !facts.folder.is_empty()));
         for facts in self.facts.values().filter(|facts| !facts.folder.is_empty()) {
@@ -1886,6 +1896,7 @@ impl Bar {
         if scale != self.scale {
             self.folders.clear();
             self.names.clear();
+            self.said = activity::Widths::default();
             self.measured = false;
             self.words = [0; 5];
         }

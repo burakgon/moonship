@@ -207,6 +207,11 @@ impl List {
     pub(super) fn plus(&self) -> Option<Rect> {
         self.hits.iter().find_map(|(r, a)| matches!(a,Action::New(name) if *name==self.active).then_some(*r))
     }
+    /// Every Terminal's row under another computer.
+    pub(super) fn tabs(&self) -> impl Iterator<Item = &super::activity::TabSummary> {
+        self.groups.iter().flat_map(|group| &group.rows).flat_map(|row| &row.tabs)
+    }
+
     fn tab(&self, computer:&str, id:u32)->Option<&super::activity::TabSummary> {
         self.groups.iter().find(|g| g.name==computer)?.rows.iter().flat_map(|p|&p.tabs).find(|tab|tab.id==id)
     }
@@ -382,6 +387,7 @@ impl Bar {
         }
         self.machines.active = active.to_owned();
         self.machines.groups = groups;
+        self.measured = false;
         self.machines.folded.retain(|n| self.machines.groups.iter().any(|g| &g.name == n));
         self.lay_out(self.size, self.scale);
         true
@@ -533,7 +539,7 @@ impl Bar {
                     let Some(tab): Option<&super::activity::TabSummary> = tabs.next() else {continue};
                     if visible {
                         let mut p=crate::app::card::Paint{marks,scale};
-                        let look = super::activity::Look { lead: 24.5, letter: self.letter, selected: false, hover: hot, spin: self.spin };
+                        let look = super::activity::Look { lead: 24.5, said: &self.said, selected: false, hover: hot, spin: self.spin };
                         tab.draw(r, &look, theme, &mut p);
                     }
                 }
