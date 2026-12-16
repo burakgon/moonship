@@ -281,6 +281,9 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         // Ghostty zooms a split with Ctrl+Shift+Enter.
         ("p" | "\r", COMMAND_SHIFT) => (key, CS),
         ("b" | "m", COMMAND_SHIFT) if browser => (key, CS),
+        // The browser has Ctrl+Shift+B, so the Sidebar takes the next one.
+        ("b", COMMAND) => ("b", CS | OPTION),
+        ("b", COMMAND_OPTION) => return None,
         ("f", CONTROL_COMMAND) => (F11, 0),
         // Konsole goes from pane to pane with Ctrl+Shift and an arrow.
         (_, COMMAND_OPTION) if arrow => (key, CS),

@@ -96,6 +96,7 @@ as 145% and 175% work without changing the terminal font setting.
 | Split right, split down | Ctrl+Shift+D, Ctrl+Alt+Shift+D |
 | Go to a pane, move a divider | Ctrl+Shift+arrow, Alt+Shift+arrow |
 | Browser | Ctrl+Shift+B |
+| Show or hide the list | Ctrl+Alt+Shift+B |
 | Full screen | F11 |
 
 The menu shows the others. While you type in a file, a message or a field,

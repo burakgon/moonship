@@ -216,7 +216,7 @@ fn close_on_the_tab_of_a_split_closes_all_its_panes_and_asks_once() {
     // By the line over a Pane, that one alone closes.
     let beside = another(&host, "Beside");
     host.ok(&["join", &beside, &alone, "down"]);
-    see(&mut app, &format!("button {beside}.close "));
+    see(&mut app, &format!("\nheader {beside} "));
     app.right_click(&format!("header {beside}"));
     app.choose("Close");
     see(&mut app, "close card ");
