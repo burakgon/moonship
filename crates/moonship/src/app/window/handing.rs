@@ -32,7 +32,7 @@ impl Viewer {
     pub(super) fn agent_here(&self) -> Option<String> {
         let bar = self.bar.as_ref()?;
         let &[(id, _)] = self.agents_beside(bar.focus()?).as_slice() else { return None };
-        let known = bar.terminal_facts(id).and_then(|facts| agents::Agent::named(&facts.app));
+        let known = bar.terminal_facts(id).and_then(|facts| agents::Agent::named(facts.app()));
         Some(known.map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned()))
     }
 

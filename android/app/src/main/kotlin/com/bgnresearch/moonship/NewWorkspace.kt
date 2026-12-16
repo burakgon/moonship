@@ -114,8 +114,9 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
     val listing get() = host.projects.listing
     val tasks get() = listing.workspaceTasks
     val agents get() = (if (tasks) listing.taskAgents else listing.agents).filter { AgentProgram.named(it) != null }
-    /** Chat or Terminal, for an agent this computer holds chats of. */
-    var chat by mutableStateOf(fleet.settings.file.getBoolean("chat." + host.id, false))
+    /** Chat or Terminal, for an agent this computer holds chats of: on a phone a chat, until its Terminal is chosen here. */
+    var chosen by mutableStateOf<Boolean?>(null)
+    val chat get() = chosen ?: fleet.settings.file.getBoolean("starts-chats." + host.id, true)
     val chats get() = AgentProgram.named(agent)?.chatName?.let { it in listing.chatAgents } == true
     val asChat get() = chat && chats
     val takesTask get() = tasks && agent.isNotEmpty()
@@ -227,7 +228,7 @@ internal fun Fleet.start(form: StartForm) {
     val order = form.order()
     val host = order.host
     if (!form.ready) return
-    host.app.settings.file.edit { putString("agent." + host.id, order.agent); putBoolean("chat." + host.id, form.chat) }
+    host.app.settings.file.edit { putString("agent." + host.id, order.agent); form.chosen?.let { putBoolean("starts-chats." + host.id, it) } }
     val before = host.projects.listing.workspaces.filter { it.root == order.source.root }.map { it.id }.toSet()
     val item = Starting(System.nanoTime(), order, before, moves)
     starts.add(item)
@@ -295,7 +296,7 @@ internal fun Fleet.again(item: Starting) {
     starts.remove(item)
     val form = StartForm(this, host, order.source, order.place == Place.Here)
     form.agent = order.agent
-    form.chat = order.chat
+    if (form.chats) form.chosen = order.chat
     form.place = order.place
     form.says = (item.state as? Starting.State.Failed)?.reason
     if (startWords.text.isBlank()) startWords.setTextAndPlaceCursorAtEnd(order.words)
@@ -414,7 +415,7 @@ private fun AgentChip(form: StartForm) {
                 DropdownMenuItem(text = { Text(t(label)) },
                     leadingIcon = { Glyph(if (chat) G.MessagesSquare else G.SquareTerminal, tint = ink.muted, size = 18.dp) },
                     trailingIcon = { if (form.chat == chat) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
-                    modifier = Modifier.testTag(if (chat) "agent-as-chat" else "agent-as-terminal"), onClick = { close(); form.chat = chat })
+                    modifier = Modifier.testTag(if (chat) "agent-as-chat" else "agent-as-terminal"), onClick = { close(); form.chosen = chat })
         }
     }
 }

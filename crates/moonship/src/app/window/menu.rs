@@ -459,7 +459,7 @@ impl Viewer {
         match talk.as_deref() {
             Some("chat") => menu.add("Continue as Terminal", Offer::TalkDo(id, TalkDo::Terminal)),
             Some(_) => menu.add("Continue as Chat", Offer::TalkDo(id, TalkDo::Chat)),
-            None if bar.terminal_facts(id).is_some_and(|f| f.app == "claude") && bar.projects.chat_agents.iter().any(|a| a == "claude") => {
+            None if bar.terminal_facts(id).is_some_and(|f| f.exited.is_none() && f.agent() == "claude") && bar.projects.chat_agents.iter().any(|a| a == "claude") => {
                 menu.add("Continue as Chat", Offer::AsChat(id));
             }
             None => {}
@@ -654,7 +654,7 @@ impl Viewer {
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::OpenAs(chat) => self.set_open_as(view, chat),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
-            Offer::AsChat(id) => self.start_terminal(view, Request::AsChat { id }, Some("Claude Code")),
+            Offer::AsChat(id) => self.change_form(view, id, true),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::File(item) => {
                 if let Some(file) = &mut self.files {
@@ -760,8 +760,8 @@ impl Viewer {
                     let _ = view.set_pasteboard_text(&text);
                 }
             }
-            TalkDo::Terminal => self.talks.act(&self.connection, id, crate::app::talk::Act::Form(false)),
-            TalkDo::Chat => self.talks.act(&self.connection, id, crate::app::talk::Act::Form(true)),
+            TalkDo::Terminal => self.change_form(view, id, false),
+            TalkDo::Chat => self.change_form(view, id, true),
             TalkDo::Compact => self.talks.act(&self.connection, id, crate::app::talk::Act::Compact),
             TalkDo::Clear => self.talks.act(&self.connection, id, crate::app::talk::Act::Clear),
         }

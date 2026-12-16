@@ -24,6 +24,7 @@ mod finding;
 mod upkeep;
 mod link;
 mod confirm;
+mod forms;
 mod quit;
 mod notes;
 mod typing;
@@ -498,6 +499,7 @@ fn open(
         changes: None,
         shipping: Default::default(),
         starting: Default::default(),
+        stopping: None,
         chats: Default::default(),
         talks: Default::default(),
         notebooks: Notebooks::default(),
@@ -1101,6 +1103,8 @@ struct Viewer {
     changes: Option<Changes>,
     shipping: super::shipping::Shipping,
     starting: starting::Starting,
+    /// An agent told to stop so that its conversation goes on as a chat.
+    stopping: Option<forms::Stopping>,
     chats: super::chat::Chats,
     /// The chats of `moonship chat`, drawn in place of their Terminals.
     talks: super::talk::Talks,
@@ -1210,6 +1214,7 @@ impl Handler for Viewer {
         }
         if wake {
             self.check_paste_target(view);
+            self.settle_stopping(view);
         }
         if !passive {
             if !press {
