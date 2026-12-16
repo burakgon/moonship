@@ -351,6 +351,26 @@ fn a_folder_becomes_a_project_from_the_menu_and_from_the_card() {
     assert_eq!(words(&mut app), "Draw");
 }
 
+/// The window shows the rows before it knows the projects, and on a slow
+/// computer long before. A wish for the card in between is not lost, and
+/// neither is a review that was opened there.
+#[test]
+fn what_is_asked_in_the_first_moment_comes_once_the_projects_are_known() {
+    let host = Client::new();
+    drop(orbit(&host));
+    host.ok(&["focus", "1"]);
+    std::fs::write(host.0.join("Orbit/notes.txt"), "one\n").unwrap();
+    for (ask, comes) in [("command 81", "new-workspace card "), ("review-changes", "\nchanges ")] {
+        let mut app = App::start(&host, &["app", "--control"]);
+        until(|| app.scene().contains("\npane 1 "));
+        app.ask(ask);
+        see(&mut app, comes);
+        // The projects are known by now, and it is still there.
+        until(|| app.row("local.Orbit").is_some_and(|row| row.aside == "main"));
+        see(&mut app, comes);
+    }
+}
+
 #[test]
 fn the_keyboard_alone_is_enough() {
     let host = Client::new();

@@ -438,6 +438,10 @@ fn a_chat_named_as_the_agent_starts_with_its_first_words_once_and_one_not_offere
     assert_eq!(again[0], 4);
     std::thread::sleep(std::time::Duration::from_millis(300));
     said(terminal, "Count the frames");
+    // Words that are a dash are the words, not a request to read them.
+    let dash = String::from_utf8_lossy(&there.core(&["share", id, "Dash", "chat:claude", "chat:claude", "-"])).into_owned();
+    let dash = dash.split_once(r#""terminal":"#).unwrap().1.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
+    said(dash, "-");
     // Shared here, without words; and `+` in a workspace, one word.
     let shared = there.ok(&["projects", "share", id, "Talk", "--agent", "chat:claude"]);
     let talk = integer(&shared, "terminal");

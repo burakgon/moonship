@@ -172,8 +172,9 @@ echo $$ > "$HOME/probing"
 sleep 60
 "#);
     let bin = ".nvm/versions/node/v20.11.0/bin";
-    host.install(&format!("{bin}/node"), "#!/bin/sh\necho node\n");
-    host.install(&format!("{bin}/codex"), r#"#!/usr/bin/env node
+    // Not called node: the system may have one of that name.
+    host.install(&format!("{bin}/node-of-nvm"), "#!/bin/sh\necho node\n");
+    host.install(&format!("{bin}/codex"), r#"#!/usr/bin/env node-of-nvm
 "#);
     let command = |args: &[&str]| {
         host.command(args).env("SHELL", host.0.join("bash")).env("PATH", SYSTEM).output().unwrap()

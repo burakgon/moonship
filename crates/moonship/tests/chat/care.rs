@@ -181,6 +181,8 @@ fn once_quiet_after_an_update_the_program_renews_itself_in_place_from_its_journa
 fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
     let ms = stand_in();
     let (id, mut client) = chat_with(&ms, &[]);
+    // A mode chosen in the chat lasts as long as its agent does (rule 7).
+    assert!(client.ask(r#"{"do":"option","id":"mode","value":"plan"}"#).contains(r#""ok":true"#));
     send(&mut client, "before the reboot");
     quiet(&mut client);
     send(&mut client, "approve");
@@ -197,4 +199,11 @@ fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
     assert!(first.contains("You said: before the reboot") && first.contains(r#""state":"gone""#), "{first}");
     assert!(first.contains(r#""end":"unknown""#) && first.contains(r#""phase":"quiet""#), "{first}");
     assert_eq!(log_count(&ms, "argv "), 1, "the agent was started by the reboot");
+    // The next message starts it in the mode of the person's own settings,
+    // not the one the chat had.
+    let (mut client, _) = Client::hello(&ms, &back, r#"{"hello":1,"app":"test","last":0}"#);
+    send(&mut client, "after the reboot");
+    quiet(&mut client);
+    let started = log(&ms).lines().rev().find(|l| l.starts_with("argv ")).unwrap().to_owned();
+    assert!(started.contains("--resume") && !started.contains("--permission-mode"), "{started}");
 }

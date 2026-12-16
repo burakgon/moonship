@@ -9,7 +9,7 @@ mod rows;
 mod scene;
 #[cfg(test)]
 mod tests;
-use super::{connection::Connection, search::fold, sidebar::Rect, text_field::TextField};
+use super::{connection::Connection, search::fold, sidebar::{Bar, Rect}, text_field::TextField};
 use crate::review::{self, Answer, Call, File, List};
 use desktop::window::View;
 use diff::{Diff, Kind, Row, visible};
@@ -97,6 +97,15 @@ pub struct Home {
     pub project: String,
     pub folder: String,
     pub call: Call,
+}
+
+impl Home {
+    /// The workspace a Terminal is in.
+    pub fn of(bar: &Bar, terminal: u32, older: bool) -> Option<Home> {
+        let ws = bar.workspace_of(terminal)?;
+        let call = Call::workspace(&ws.id).filter(|_| !older).unwrap_or_else(|| Call::list(terminal, bar.works_in(terminal).unwrap_or_default()));
+        Some(Home { terminal, workspace: ws.id.clone(), project: ws.project.clone(), folder: ws.folder.clone(), call })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -332,15 +332,11 @@ impl Acp {
                 for part in update.arr("content") {
                     match part.str("type") {
                         Some("diff") => {
-                            let path = part.str("path").unwrap_or_default();
-                            let path = path.strip_prefix(&self.folder).map(|p| p.trim_start_matches('/')).unwrap_or(path).to_owned();
-                            let (old, new) = (part.str("oldText").unwrap_or_default(), part.str("newText").unwrap_or_default());
-                            let mut diff = format!("--- a/{path}\n+++ b/{path}\n");
-                            diff += &old.lines().map(|l| format!("-{l}\n")).collect::<String>();
-                            diff += &new.lines().map(|l| format!("+{l}\n")).collect::<String>();
+                            let (path, diff) = diff(part, &self.folder);
+                            let counted = |mark: char| diff.lines().filter(|l| l.starts_with(mark) && !l.starts_with("+++") && !l.starts_with("---")).count();
+                            step.set("add", counted('+'));
+                            step.set("del", counted('-'));
                             step.set("diff", diff);
-                            step.set("add", new.lines().count());
-                            step.set("del", old.lines().count());
                             step.set("what", path);
                         }
                         Some("content") => out += part.get("content").and_then(|c| c.str("text")).unwrap_or_default(),
@@ -408,20 +404,34 @@ impl Acp {
         let mut item = J::obj().with("id", key.as_str()).with("kind", "ask").with("state", "open").with("of", "allow");
         let input = call.get("rawInput").cloned().unwrap_or_default();
         // The command itself: ACP names it in rawInput, agy as its title.
-        let command = command_of(&input).map(str::to_owned).or_else(|| (call.str("kind") == Some("execute")).then(|| call.str("title").map(str::to_owned)).flatten());
+        let whole = command_of(&input).map(str::to_owned);
+        // agy names a command only in the title of the call, which it may
+        // shorten: the card says that it is all there is.
+        let titled = (call.str("kind") == Some("execute")).then(|| call.str("title").map(str::to_owned)).flatten();
+        let command = whole.clone().or(titled);
         let title = match (&command, call.str("kind")) {
             (Some(_), _) => "Run this command?".to_owned(),
             (_, Some("edit")) => "Make this edit?".to_owned(),
             _ => format!("Allow {}?", call.str("title").unwrap_or("this")),
         };
         item.set("title", title);
+        let diff = diff_of(&call, &self.folder);
         match command {
             Some(command) => item.set("code", command),
             None => {
                 if let Some(what) = call.str("title") {
                     item.set("what", what);
                 }
+                // What it is given, whole: the change, else its input.
+                match (&diff, &input) {
+                    (Some(diff), _) => item.set("code", diff.as_str()),
+                    (None, J::Obj(members)) if !members.is_empty() => item.set("code", input.text()),
+                    _ => {}
+                }
             }
+        }
+        if item.get("code").is_none() || (whole.is_none() && call.str("kind") == Some("execute")) {
+            item.set("partial", super::PARTIAL);
         }
         if let Some(why) = input.str("toolSummary").or_else(|| input.str("description")) {
             item.set("why", why);
@@ -489,6 +499,20 @@ impl Acp {
 }
 
 /// The command a tool call runs, as agents name it in its input.
+/// A diff of ACP's content, unified, its path in the folder where it is.
+fn diff(part: &J, folder: &str) -> (String, String) {
+    let path = part.str("path").unwrap_or_default();
+    let path = path.strip_prefix(folder).map(|p| p.trim_start_matches('/')).unwrap_or(path).to_owned();
+    let diff = crate::chat::diff::unified(&path, part.str("oldText"), part.str("newText").unwrap_or_default());
+    (path, diff)
+}
+
+/// The change a call makes, from the diffs in its content.
+fn diff_of(call: &J, folder: &str) -> Option<String> {
+    let diffs: Vec<String> = call.arr("content").iter().filter(|c| c.str("type") == Some("diff")).map(|c| diff(c, folder).1).collect();
+    (!diffs.is_empty()).then(|| diffs.concat())
+}
+
 fn command_of(input: &J) -> Option<&str> {
     input.str("command").or_else(|| input.str("CommandLine")).or_else(|| input.str("cmd"))
 }

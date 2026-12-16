@@ -12,6 +12,8 @@
 //!     {"after":0,"state":{…}}               options, can, context, limit, signin, form,
 //!                                           doing; `phase`, `asks` and `queue` follow
 //!                                           from the items
+//!     {"after":0,"commands":[{"name":"/review","about":"…","hint":"…"}]}
+//!                                           what "/" offers from then on
 //!     {"after":0,"sent":"i8"}               the agent took a scripted message
 //!     {"after":0,"end":"failed"}            the turn that runs ends: done, stopped,
 //!                                           failed or unknown, and all in it with it
@@ -42,6 +44,8 @@ pub struct Player {
     /// A stop skips the rest of the turn it ended.
     skipping: bool,
     options: J,
+    /// What `commands` answers, as the script last said.
+    commands: J,
     events: Vec<Event>,
 }
 
@@ -62,7 +66,7 @@ pub fn load(path: &str) -> Result<(J, Player), String> {
         }
     }
     let mut player =
-        Player { lines, next: 0, ahead: None, due: None, open: Vec::new(), holding: false, skipping: false, options: J::Arr(Vec::new()), events: Vec::new() };
+        Player { lines, next: 0, ahead: None, due: None, open: Vec::new(), holding: false, skipping: false, options: J::Arr(Vec::new()), commands: J::Arr(Vec::new()), events: Vec::new() };
     player.schedule(Instant::now());
     Ok((head, player))
 }
@@ -115,6 +119,9 @@ impl Player {
                 self.options = options.clone();
             }
             self.events.push(Event::State(state));
+        }
+        if let Some(commands) = line.get("commands") {
+            self.commands = commands.clone();
         }
         if let Some(id) = line.str("sent") {
             self.events.push(Event::Sent(id.to_owned()));
@@ -185,6 +192,10 @@ impl Driver for Player {
         let id = ask.str("id").unwrap_or_default();
         self.open.retain(|o| o != id);
         Ok(())
+    }
+
+    fn commands(&mut self) -> J {
+        self.commands.clone()
     }
 
     fn stop(&mut self, _hard: bool) -> Result<(), String> {
