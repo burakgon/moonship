@@ -926,7 +926,13 @@ fn a_form_that_cannot_be_had_says_why_and_is_asked_for_again() {
     see(&mut ship.app, "\nrequest note ");
     let card = request(&mut ship.app);
     assert!(card.iter().any(|line| line.contains("gh auth login")) && card.contains(&"open Try again".to_owned()), "{card:?}");
+    // What it says names what can be pressed here.
     std::fs::remove_file(ship.host.0.join("signed-out")).unwrap();
+    let reply = std::fs::read(ship.host.0.join("reply")).unwrap();
+    std::fs::write(ship.host.0.join("reply"), "nothing of use").unwrap();
+    ship.app.click("request open");
+    see(&mut ship.app, " Check the repository and try again to verify the pull request.\n");
+    std::fs::write(ship.host.0.join("reply"), reply).unwrap();
     ship.app.click("request open");
     see(&mut ship.app, " text - Draw less\n");
     assert!(request(&mut ship.app).contains(&"open Open pull request".to_owned()), "{:?}", request(&mut ship.app));
