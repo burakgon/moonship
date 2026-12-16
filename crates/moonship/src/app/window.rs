@@ -1522,6 +1522,13 @@ impl Viewer {
                                 self.start_rename(view, id);
                             }
                         }
+                        Command::CopyPaneId => {
+                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus)
+                                && let Err(reason) = view.set_pasteboard_text(&id.to_string())
+                            {
+                                eprintln!("moonship: cannot copy the pane id: {reason}");
+                            }
+                        }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::ToggleInspector => self.toggle_panel(view),
                         Command::PairPhone => self.pair_phone(view),

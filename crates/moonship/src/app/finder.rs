@@ -530,6 +530,7 @@ fn aliases(command: Command) -> &'static str {
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",
         Command::Settings => "preferences theme font",
+        Command::CopyPaneId => "copy terminal number id agent clipboard",
         _ => "",
     }
 }
@@ -648,7 +649,7 @@ mod tests {
         let item = found.item(1, None);
         assert_eq!(item.name, "Split Down");
         assert_eq!(item.end, if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" });
-        for (words, name) in [("rename tab", "Rename Tab"), ("skill", "Set Up Agents"), ("preferences", "Settings"), ("add project", "Open Folder")] {
+        for (words, name) in [("rename tab", "Rename Tab"), ("copy pane", "Copy Pane ID"), ("skill", "Set Up Agents"), ("preferences", "Settings"), ("add project", "Open Folder")] {
             assert!(names(&finder(words)).contains(&name.to_owned()), "{words}: {:?}", names(&finder(words)));
         }
         assert!(!names(&finder("quit")).iter().any(|name| name.starts_with("Quit")));
