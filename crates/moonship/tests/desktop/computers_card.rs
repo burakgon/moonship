@@ -335,7 +335,7 @@ fn the_buttons_and_the_field_in_use_stay_in_sight_of_a_small_window() {
     let row = place(&scene, "computers-button a-computer-with-a-rather-long-name");
     assert!(inside(row) && apart(row, place(&scene, "computers-more a-computer-with-a-rather-long-name")), "{scene}");
     app.click("computers-add");
-    app.ask("commit dev@lab.local");
+    app.ask("commit dev@nowhere.example");
     app.click("computers-main");
     says(&mut app, "computers-hint", "wrong");
     let scene = app.scene();
@@ -350,7 +350,7 @@ fn the_buttons_and_the_field_in_use_stay_in_sight_of_a_small_window() {
     assert!(address[1] + address[3] <= name[1] && name[1] + name[3] <= hint[1] && hint[1] + hint[3] <= main[1], "{scene}");
     // All of what went wrong, not cut short.
     let said = line(&mut app, "computers-hint");
-    assert!(said.ends_with(" lab.local did not answer. Is it on, and can you reach it with ssh?") && !said.contains(" cut "), "{said}");
+    assert!(said.ends_with(" nowhere.example did not answer. Is it on, and can you reach it with ssh?") && !said.contains(" cut "), "{said}");
 }
 
 #[test]
