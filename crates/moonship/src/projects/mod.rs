@@ -1,18 +1,13 @@
 //! Projects live on the computer that runs the Terminals. Callers provide
 //! a fresh connection already pinned to that computer's Keeper.
-mod bots;
 mod catalog;
 mod checkout;
 mod creation;
 mod deletion;
-mod github;
-mod history;
 use crate::wire::{self, Reply, Request};
-pub(crate) use bots::continue_ask;
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{creation_slot, open_created};
 pub(crate) use deletion::Facts;
-pub(crate) use github::{check_link, github_url};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -23,17 +18,24 @@ const REPLY_LIMIT: usize = 8 << 20;
 const UNKNOWN: &str = "Unknown Projects command.";
 const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
 const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
+const REMOVED: &str =
+    "Bots, the Board and GitHub Tasks left Moonship in 0.17. A device that still shows them needs an update.";
 
-fn valid_id(id: &str) -> bool {
+/// A device or a script from before still asks for what left in 0.17.
+pub(crate) fn check_removed(args: &[&str]) -> Result<(), String> {
+    match args {
+        ["move" | "link" | "github" | "github-state", ..] => Err(REMOVED.into()),
+        [command, ..] if command.starts_with("bot-") => Err(REMOVED.into()),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-pub(crate) fn valid_source(id: &str, link: &str) -> bool {
-    valid_id(id) && link.len() <= 160 && (link.is_empty() || github::issue(link).is_some())
-}
-
 /// One visible line, without directional overrides that could disguise
-/// the nearby identity of a workspace, agent or external issue.
+/// the nearby identity of a workspace or an agent.
 fn valid_label(s: &str, limit: usize) -> bool {
     s.len() <= limit
         && !s.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
@@ -45,60 +47,26 @@ pub(crate) fn valid_title(s: &str) -> bool {
 
 const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
 
-  list                                  show saved workspaces, bots and agents
+  list                                  show saved workspaces and agents
   add PATH                              remember a folder on this computer
   open ID                               start a shell in this workspace
   share ID NAME [--agent PROGRAM]       start a separate workspace using the same files
   bases ID                              list starting branches and installed agents
-  create ID NAME [--base KEY] [--agent PROGRAM] [--link OWNER/REPO#N]
+  create ID NAME [--base KEY] [--agent PROGRAM]
                                         create a worktree and open its first tab
   forget ID                             forget a closed workspace and keep files
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
-  move ID todo|doing|review|done        move a workspace on the local board
-  link ID OWNER/REPO#N                  link an issue or PR, use "" to unlink
-  github ID                             load GitHub issues and PRs using gh
-  github-state ID OWNER/REPO issue N open|closed confirm
-                                        reopen or close one issue on GitHub
 
-  bot-add ID NAME AGENT INSTRUCTIONS    save an Ask bot in a workspace
-  bot-edit BOT NAME AGENT INSTRUCTIONS  update a bot and pause its schedule
-  bot-run BOT MESSAGE                   send a reply or use "" for instructions
-  bot-stop BOT TURN                     stop the active turn shown in list
-  bot-history BOT                       read the bot's recent conversation
-  bot-schedule BOT 0|60|1440|10080      pause or set an interval in minutes
-  bot-remove BOT                        delete bot, history and schedule
-
-Commands return JSON. Use workspace and bot IDs from list on the same computer.
-For INSTRUCTIONS or MESSAGE, use - to read text from standard input.
+Commands return JSON. Use workspace IDs from list on the same computer.
 Deleting closes the workspace's terminals. A folder goes only if Moonship made
-it. Uncommitted files move to Git's stash, and commits stay on their branch.
-Append a bot's revision from list to bot-run, bot-edit, bot-schedule or
-bot-remove to require that the bot and its conversation are unchanged.
-GitHub issue changes write to github.com. Pull requests are read-only.
-Bots start in manual mode. Schedules run locally while the host is awake.
-Only schedule trusted agents. Custom programs run with your permissions."#;
+it. Uncommitted files move to Git's stash, and commits stay on their branch."#;
 
 pub fn command(args: &[&str]) -> Result<(), String> {
     if matches!(args, ["help" | "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
     }
-    let input;
-    let mut args = args.to_vec();
-    if let ["bot-add" | "bot-edit", _, _, _, text]
-    | ["bot-edit", _, _, _, text, _]
-    | ["bot-run", _, text]
-    | ["bot-run", _, text, _] = args.as_mut_slice()
-        && *text == "-"
-    {
-        input = crate::consult::message(text)?;
-        if input.trim().is_empty() {
-            return Err("Enter a message on standard input.".into());
-        }
-        *text = &input;
-    }
-    let args = args.as_slice();
     let stream = crate::cli::connect().map_err(|_| "Cannot reach this computer.")?;
     let remote = crate::bridge::selected().is_some();
     let text = if !remote
@@ -135,6 +103,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     ) {
         return Err(UNKNOWN.into());
     }
+    check_removed(args)?;
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
@@ -150,22 +119,6 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["delete", id, key] = args {
         return deletion::delete(stream, id, Some(key));
     }
-    if !remote && let ["github", id] = args {
-        return github::list(|| exchange(&mut stream, false, &["folder", id]));
-    }
-    if !remote && matches!(args, ["github-state", ..]) {
-        let ["github-state", id, repo, "issue", n, state, "confirm"] = args else {
-            return Err("Confirm closing or reopening this issue. Pull requests are read-only.".into());
-        };
-        return github::change(|| exchange(&mut stream, false, &["folder", id]), repo, n, state);
-    }
-    if !remote
-        && let ["link", id, link] = args
-        && !link.is_empty()
-    {
-        let folder = exchange(&mut stream, false, &["folder", id])?;
-        github::check_link(&folder, link)?;
-    }
     transact(&mut stream, route, args)
 }
 
@@ -180,9 +133,7 @@ fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<Stri
 fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, String> {
     // Only the worker and its own Core use the binary snapshot. A Bridge
     // continues to exchange ordinary commands and version-one JSON.
-    if route != Route::Remote && matches!(args.first().copied(),
-        Some("list" | "add" | "forget" | "move" | "link" | "bot-add" | "bot-edit" | "bot-remove" | "bot-stop" | "bot-schedule")
-    ) {
+    if route != Route::Remote && matches!(args, ["list" | "add" | "forget", ..]) {
         match send(stream, route, &[&["with-titles"], args].concat()) {
             // Moonship was replaced and its old Core still runs.
             Err(reason) if reason == UNKNOWN => {}
@@ -199,11 +150,11 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     if frame.len() > REQUEST_LIMIT + 4 {
         return Err("Shorten this Projects request to 32 KB.".into());
     }
-    let reads = matches!(args, ["list"] | ["with-titles", "list"] | ["github" | "folder" | "bases" | "delete", _]);
+    let reads = matches!(args, ["list"] | ["with-titles", "list"] | ["folder" | "bases" | "delete", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create", ..] | ["delete", _, _]) => 150,
-        (true, ["github" | "github-state" | "link" | "bases" | "delete", ..]) => 75,
+        (true, ["bases" | "delete", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;
@@ -212,7 +163,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     wire::send(stream, &frame).map_err(|_| fail)?;
     let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| fail)?;
     match Reply::decode(&frame) {
-        Some(Reply::ProjectSnapshot(snapshot)) if !remote => snapshot.json(route == Route::ServingBridge),
+        Some(Reply::ProjectSnapshot(snapshot)) if !remote => Ok(snapshot.json(route == Route::ServingBridge)),
         Some(Reply::Text { text }) if remote && text.contains(r#""workspaceCatalog":"#) => {
             let value = crate::json::parse(&text).ok_or(fail)?;
             match value.get("workspaceCatalog") {
@@ -242,7 +193,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
     });
 }
 
-/// Arguments can include private instructions and messages.
+/// Arguments can include the user's names and folders.
 #[derive(PartialEq)]
 pub(crate) struct Call(pub Vec<String>);
 

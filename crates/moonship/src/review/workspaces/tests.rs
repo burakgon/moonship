@@ -194,11 +194,10 @@ fn an_unborn_project_can_be_opened_without_inventing_a_base() {
 }
 
 #[test]
-fn a_saved_workspace_on_the_bridge_cannot_browse_or_relink_existing_checkouts() {
+fn a_saved_workspace_on_the_bridge_cannot_browse() {
     use crate::wire::Request;
-    let id = "0102030405060708090a0b0c0d0e0f10";
     let folder = "/home/test/Orbit";
-    let saved = Call::saved(id, folder, "team/Orbit#8");
+    let saved = Call::saved("0102030405060708090a0b0c0d0e0f10", folder);
     let valid = [
         saved.clone(),
         saved.clone().with_default(),
@@ -206,23 +205,51 @@ fn a_saved_workspace_on_the_bridge_cannot_browse_or_relink_existing_checkouts() 
             target: Target::New { base: [2; 32], name: "orbit".into() },
             agent: "codex".into(),
         }),
-        Call::saved(id, folder, "").launch(Launch { target: Target::Existing([1; 32]), agent: String::new() }),
+        saved.clone().launch(Launch { target: Target::Existing([1; 32]), agent: String::new() }),
     ];
     for call in valid {
         let req = Request::Workspace(call);
         let bytes = req.encode();
         assert_eq!(Request::decode(&bytes[4..]), Some(req));
     }
-    for call in [
-        saved.clone().browse(Browse::default()),
-        saved.launch(Launch { target: Target::Existing([1; 32]), agent: String::new() }),
-        Call::saved("project-name", folder, ""),
-        Call::saved(id, folder, "team/Orbit#-1"),
-        Call::saved(id, folder, "https://github.com/team/Orbit/issues/8"),
-    ] {
+    for call in [saved.browse(Browse::default()), Call::saved("project-name", folder)] {
         let bytes = Request::Workspace(call).encode();
         assert!(Request::decode(&bytes[4..]).is_none());
     }
+}
+
+/// Up to 0.16 a link to a GitHub issue stood after the workspace's id. Old
+/// phones and windows still send one, and an old Bridge reads that place.
+#[test]
+fn the_place_of_a_link_stays_and_nothing_there_matters() {
+    use crate::wire::{Request, Writer};
+    let (id, folder) = ("0102030405060708090a0b0c0d0e0f10", "/home/test/Orbit");
+    let call = Request::Workspace(Call::saved(id, folder));
+    let sent = |link: &str| {
+        let mut w = Writer::default();
+        w.tag(46).u32(0).bytes(&sys::sha256(folder.as_bytes())).u32(4).str(id).str(link).u32(0);
+        w.finish()
+    };
+    assert_eq!(call.encode(), sent(""));
+    for link in ["", "team/Orbit#8", "team/Orbit#-1", "https://github.com/team/Orbit/issues/8"] {
+        assert_eq!(Request::decode(&sent(link)[4..]).as_ref(), Some(&call), "{link}");
+    }
+}
+
+/// Windows and phones of other versions know an error by its number.
+#[test]
+fn an_error_keeps_its_number() {
+    use crate::wire::{self, Writer};
+    let answered = |number: u32| {
+        let (window, mut bridge) = std::os::unix::net::UnixStream::pair().unwrap();
+        wire::send(&mut bridge, &Writer::default().tag(0).u32(number).finish()).unwrap();
+        run(window, true, Call::saved("0102030405060708090a0b0c0d0e0f10", "/home/test/Orbit"))
+    };
+    for (issue, number) in [(Issue::NotRepo, 0), (Issue::Access, 16), (Issue::Save, 18), (Issue::Capacity, 19)] {
+        assert_eq!((issue as u32, answered(number)), (number, Err(issue)));
+    }
+    // A GitHub task of another repository, up to 0.16.
+    assert_eq!(answered(17), Err(Issue::Old));
 }
 
 #[test]

@@ -1,8 +1,5 @@
 //! The Core is the only writer. A private file beside Restore remembers
 //! closed workspaces independently of whether a user restores any shells.
-use super::bots::{self, Bot};
-use super::history::{self, Transcript};
-use crate::consult::{Question, Turn};
 use crate::json::quoted;
 use crate::restore;
 use crate::wire::{Reader, Writer};
@@ -21,7 +18,11 @@ pub(crate) const FULL: &str = "Projects is full. Forget a closed workspace first
 const STORAGE: &str = "Cannot save Projects. Check your Moonship state folder.";
 const UNREADABLE: &str = "Cannot read Projects. Check your Moonship state folder and version.";
 const STALE: &str = "This workspace is no longer saved. Refresh Projects.";
-const STAGES: [&str; 4] = ["todo", "doing", "review", "done"];
+/// The stage of a workspace on the Board and its link to a GitHub issue,
+/// which left in 0.17. Every earlier version still reads both, in the
+/// catalog, in a private reply and in a client's list.
+const STAGE: &str = "doing";
+const ISSUE: &str = "";
 const DIRECTORY: &str = "Choose an existing folder on this computer.";
 const LEAVING: &str = "This workspace is being deleted.";
 
@@ -29,8 +30,6 @@ const LEAVING: &str = "This workspace is being deleted.";
 struct Workspace {
     id: String,
     folder: String,
-    stage: String,
-    issue: String,
     /// The name the user gave it, or nothing for its branch or folder.
     title: String,
     /// Shares the folder of another, which gets the shells opened there.
@@ -39,21 +38,14 @@ struct Workspace {
 
 impl Workspace {
     fn write(&self, w: &mut Writer) {
-        w.str(&self.id).str(&self.folder).str(&self.stage).str(&self.issue);
+        w.str(&self.id).str(&self.folder).str(STAGE).str(ISSUE);
     }
 
     fn read(r: &mut Reader<'_>) -> Option<Self> {
-        let id = r.str()?;
-        let folder = r.str()?;
-        let stage = r.str()?;
-        if !super::valid_id(&id) || !path_ok(&folder) || !STAGES.contains(&stage.as_str()) {
-            return None;
-        }
-        let issue = r.str()?;
-        if !issue.is_empty() && super::github::issue(&issue).is_none() {
-            return None;
-        }
-        Some(Self { id, folder, stage, issue, title: String::new(), additional: false })
+        let (id, folder) = (r.str()?, r.str()?);
+        // Whatever an earlier version wrote there.
+        let (_stage, _issue) = (r.str()?, r.str()?);
+        (super::valid_id(&id) && path_ok(&folder)).then(|| Self { id, folder, title: String::new(), additional: false })
     }
 
     fn write_title(&self, w: &mut Writer) {
@@ -96,11 +88,9 @@ impl Workspace {
             quoted(branch)
         };
         let (id, root, folder, branch) = (quoted(&self.id), quoted(root), quoted(&self.folder), quoted(branch));
-        let stage = &self.stage;
-        let issue = quoted(&self.issue);
         let terminals = terminals.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         format!(
-            r#"{{"id":{id},"project":{project},"root":{root},"name":{name},"folder":{folder},"git":{git},"branch":{branch},"stage":"{stage}","terminals":[{terminals}],"issue":{issue}{flags}}}"#
+            r#"{{"id":{id},"project":{project},"root":{root},"name":{name},"folder":{folder},"git":{git},"branch":{branch},"stage":"{STAGE}","terminals":[{terminals}],"issue":"{ISSUE}"{flags}}}"#
         )
     }
 }
@@ -110,7 +100,6 @@ impl Workspace {
 #[derive(PartialEq)]
 pub(crate) struct Snapshot {
     rows: Vec<(Workspace, Vec<u32>)>,
-    bots: String,
     pub(crate) titles: bool,
 }
 
@@ -130,8 +119,9 @@ impl Snapshot {
                 w.u32(*id);
             }
         }
-        w.str(&self.bots);
-        // A window of before reads nothing after the bots.
+        // Up to 0.16 the bots stood here.
+        w.str("");
+        // A window of before reads nothing after them.
         if self.titles {
             w.u32(NAMES.into());
             for (workspace, _) in &self.rows {
@@ -155,7 +145,7 @@ impl Snapshot {
             let terminals = (0..count).map(|_| r.u32()).collect::<Option<_>>()?;
             rows.push((entry, terminals));
         }
-        let bots = r.str()?;
+        let _bots = r.str()?;
         let titles = !r.0.is_empty();
         if titles {
             if r.u32()? != u32::from(NAMES) {
@@ -165,14 +155,14 @@ impl Snapshot {
                 workspace.read_title(r)?;
             }
         }
-        Some(Self { rows, bots, titles })
+        Some(Self { rows, titles })
     }
 
-    /// Each folder once, with the Terminals and bots of every workspace in
-    /// it. That is all a window, a phone or a Bridge knows up to 0.15.10.
-    pub fn folded(&self) -> Option<Self> {
+    /// Each folder once, with the Terminals of every workspace in it. That
+    /// is all a window, a phone or a Bridge knows up to 0.15.10.
+    pub fn folded(&self) -> Self {
         let mut rows = Vec::<(Workspace, Vec<u32>)>::new();
-        let (mut places, mut instead) = (BTreeMap::new(), BTreeMap::new());
+        let mut places = BTreeMap::new();
         for (w, ids) in &self.rows {
             // What shares a folder comes after the one it shares it with.
             let at = *places.entry(w.folder.as_str()).or_insert(rows.len());
@@ -181,24 +171,15 @@ impl Snapshot {
             } else {
                 rows[at].1.extend(ids);
                 rows[at].1.sort_unstable();
-                instead.insert(w.id.as_str(), rows[at].0.id.clone());
             }
         }
-        let mut bots = format!("[{}]", self.bots);
-        let crate::json::Kind::Array(list) = crate::json::parse(&bots)?.kind else { return None };
-        for bot in list.iter().rev() {
-            let value = bot.get("workspace")?;
-            if let Some(id) = instead.get(value.as_str()?) {
-                bots.replace_range(value.start..value.end, &quoted(id));
-            }
-        }
-        Some(Self { rows, bots: bots[1..bots.len() - 1].to_owned(), titles: false })
+        Self { rows, titles: false }
     }
 
     /// For a Bridge, whose other end may be of an earlier version: that
     /// reads the folded list, and a newer one the whole list inside it,
     /// both from this one answer.
-    pub(super) fn json(&self, bridge: bool) -> Result<String, String> {
+    pub(super) fn json(&self, bridge: bool) -> String {
         // Read each folder once, so that a HEAD that moves meanwhile cannot
         // tell two branches for one folder.
         let mut folders = BTreeMap::new();
@@ -219,73 +200,47 @@ impl Snapshot {
                 }
                 w.json(ids, &flags, checkout.as_ref())
             }).collect();
-            format!(r#"{{"version":1,"workspaces":[{}],"bots":[{}],"agents":[{agents}]"#, rows.join(","), of.bots)
+            format!(r#"{{"version":1,"workspaces":[{}],"bots":[],"agents":[{agents}]"#, rows.join(","))
         };
         let whole = list(self) + if self.titles { r#","sharedWorkspaces":true}"# } else { "}" };
         if !bridge || folders.len() == self.rows.len() {
-            return Ok(whole);
+            return whole;
         }
-        let folded = self.folded().ok_or(super::CHECK)?;
-        Ok(format!(r#"{},"workspaceCatalog":{whole}}}"#, list(&folded)))
+        format!(r#"{},"workspaceCatalog":{whole}}}"#, list(&self.folded()))
     }
 }
 
 #[derive(Default, Clone, PartialEq)]
 struct Data {
     workspaces: Vec<Workspace>,
-    bots: Vec<Bot>,
 }
 
 impl Data {
-    fn next_run(&self) -> Option<u64> {
-        self.bots.iter().map(|b| b.next).filter(|&t| t != 0).min()
-    }
-
     fn list(&self, opened: &BTreeMap<u32, String>) -> Snapshot {
         let mut members = BTreeMap::new();
         for (&terminal, workspace) in opened {
             members.entry(workspace).or_insert_with(Vec::new).push(terminal);
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
-        let bots = self.bots.iter().map(Bot::json).collect::<Vec<_>>().join(",");
-        Snapshot { rows, bots, titles: false }
-    }
-
-    /// The order they are read back in: what shares a folder comes last,
-    /// as it and its bots are kept apart.
-    fn arrange(&mut self) {
-        self.workspaces.sort_by_key(|w| w.additional);
-        let shared = self.shared();
-        self.bots.sort_by_key(|b| shared.contains(&b.workspace));
-    }
-
-    fn shared(&self) -> BTreeSet<String> {
-        self.workspaces.iter().filter(|w| w.additional).map(|w| w.id.clone()).collect()
+        Snapshot { rows, titles: false }
     }
 
     /// The catalog as every version since 0.15 reads it: one workspace for
-    /// a folder, without the names people gave them.
+    /// a folder, without the names people gave them, and then no bots.
     fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        let shared = self.shared();
         let own: Vec<_> = self.workspaces.iter().filter(|w| !w.additional).collect();
         w.tag(VERSION).u32(own.len() as u32);
         for entry in own {
             entry.write(&mut w);
         }
-        let bots: Vec<_> = self.bots.iter().filter(|b| !shared.contains(&b.workspace)).collect();
-        w.u32(bots.len() as u32);
-        for bot in bots {
-            bot.write(&mut w);
-        }
+        w.u32(0);
         w.finish()
     }
 
     /// What such a version cannot hold: those names, and the workspaces
-    /// that share a folder with another, with their bots. Nothing while
-    /// there is none of it.
+    /// that share a folder with another. Nothing while there is none of it.
     fn encode_names(&self) -> Vec<u8> {
-        let shared = self.shared();
         let (more, own): (Vec<_>, Vec<_>) = self.workspaces.iter().partition(|w| w.additional);
         let named: Vec<_> = own.into_iter().filter(|w| !w.title.is_empty()).collect();
         if named.is_empty() && more.is_empty() {
@@ -301,15 +256,12 @@ impl Data {
             entry.write(&mut w);
             w.str(&entry.title);
         }
-        let bots: Vec<_> = self.bots.iter().filter(|b| shared.contains(&b.workspace)).collect();
-        w.u32(bots.len() as u32);
-        for bot in bots {
-            bot.write(&mut w);
-        }
+        w.u32(0);
         w.finish()
     }
 
-    fn decode(bytes: &[u8]) -> Option<Self> {
+    /// Reads the catalog, and tells whether it holds bots.
+    fn decode(&mut self, bytes: &[u8]) -> Option<bool> {
         let mut r = Reader(bytes);
         if r.u32()? as usize != r.0.len() || r.u8()? != VERSION {
             return None;
@@ -318,21 +270,20 @@ impl Data {
         if n > MAX_WORKSPACES {
             return None;
         }
-        let workspaces: Vec<_> = (0..n).map(|_| Workspace::read(&mut r)).collect::<Option<_>>()?;
+        self.workspaces = (0..n).map(|_| Workspace::read(&mut r)).collect::<Option<_>>()?;
         let mut folders = BTreeSet::new();
-        if workspaces.iter().any(|w| !folders.insert(&w.folder)) {
+        if self.workspaces.iter().any(|w| !folders.insert(&w.folder)) {
             return None;
         }
-        let mut data = Self { workspaces, bots: Vec::new() };
-        data.read_bots(&mut r)?;
-        r.end(data)
+        self.distinct().then(|| holds_bots(r))
     }
 
-    /// Adds what is kept beside the catalog. A name of a workspace that an
-    /// earlier version has forgotten since is passed over.
-    fn decode_names(&mut self, bytes: &[u8]) -> Option<()> {
+    /// Adds what is kept beside the catalog, and tells whether that holds
+    /// bots. A name of a workspace that an earlier version has forgotten
+    /// since is passed over.
+    fn decode_names(&mut self, bytes: &[u8]) -> Option<bool> {
         if bytes.is_empty() {
-            return Some(());
+            return Some(false);
         }
         let mut r = Reader(bytes);
         if r.u32()? as usize != r.0.len() || r.u8()? != NAMES {
@@ -364,35 +315,38 @@ impl Data {
             }
             self.workspaces.push(entry);
         }
-        self.read_bots(&mut r)?;
-        r.end(())
+        self.distinct().then(|| holds_bots(r))
     }
 
-    fn read_bots(&mut self, r: &mut Reader<'_>) -> Option<()> {
+    fn distinct(&self) -> bool {
         let mut ids = BTreeSet::new();
-        if self.workspaces.iter().any(|w| !ids.insert(w.id.as_str())) {
-            return None;
-        }
-        let n = r.u32()? as usize;
-        if self.bots.len() + n > bots::MAX_BOTS {
-            return None;
-        }
-        for _ in 0..n {
-            let bot = Bot::read(r)?;
-            if !ids.contains(bot.workspace.as_str()) || self.bots.iter().any(|b| b.id == bot.id) {
-                return None;
-            }
-            self.bots.push(bot);
-        }
-        Some(())
+        self.workspaces.iter().all(|w| ids.insert(w.id.as_str()))
     }
+}
+
+/// Up to 0.16 bots follow the workspaces. Nothing there is read any more.
+fn holds_bots(mut rest: Reader<'_>) -> bool {
+    rest.u32().is_some_and(|n| n != 0)
 }
 
 /// The file beside the catalog that holds what `Data::encode` leaves out.
 fn names(catalog: &Path) -> PathBuf {
-    let mut file = catalog.as_os_str().to_owned();
-    file.push(".names");
-    file.into()
+    beside(catalog, ".names")
+}
+
+fn beside(file: &Path, ending: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(ending);
+    name.into()
+}
+
+/// The next change writes the file without the bots it holds. Their names
+/// and instructions stay in one copy, the first.
+fn keep_bots(file: &Path, bytes: &[u8]) {
+    let copy = beside(file, ".before-0.17");
+    if copy.symlink_metadata().is_err() {
+        let _ = restore::write(&copy, bytes);
+    }
 }
 
 pub(super) fn path_ok(folder: &str) -> bool {
@@ -405,13 +359,11 @@ pub(crate) struct Catalog {
     /// Workspaces being deleted, each by the client that asked for it.
     leaving: Vec<(String, RawFd)>,
     heads: super::checkout::Heads,
-    conversations: BTreeMap<String, Transcript>,
-    next_run: Option<u64>,
     revision: u64,
     unpublished: bool,
 }
 
-pub(super) fn read_private(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
+fn read_private(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
     use std::fs::File;
     let invalid = || io::Error::other("invalid projects file");
     let open = || {
@@ -476,48 +428,23 @@ impl Catalog {
         let _ = crate::sys::random(&mut seed);
         let revision = u64::from_le_bytes(seed).max(1);
         let loaded = restore::path().and_then(|file| {
-            let mut path = file.into_os_string();
-            path.push(".projects");
-            let path = PathBuf::from(path);
-            let mut data = match read_private(&path, MAX_BYTES).ok()? {
-                Some(bytes) => Data::decode(&bytes)?,
-                None => Data::default(),
-            };
-            if let Some(bytes) = read_private(&names(&path), MAX_BYTES).ok()? {
-                data.decode_names(&bytes)?;
+            let path = beside(&file, ".projects");
+            let mut data = Data::default();
+            if let Some(bytes) = read_private(&path, MAX_BYTES).ok()? && data.decode(&bytes)? {
+                keep_bots(&path, &bytes);
+            }
+            let names = names(&path);
+            if let Some(bytes) = read_private(&names, MAX_BYTES).ok()? && data.decode_names(&bytes)? {
+                keep_bots(&names, &bytes);
             }
             Some((path, data))
         });
-        let Some((path, mut data)) = loaded else {
-            return Self {
-                path: None,
-                data: Data::default(),
-                leaving: Vec::new(),
-                heads: Default::default(),
-                conversations: BTreeMap::new(),
-                next_run: None,
-                revision,
-                unpublished: false,
-            };
-        };
-        let mut conversations = BTreeMap::new();
-        for bot in &mut data.bots {
-            let transcript = Transcript::open(&path, &bot.id);
-            if let Some(last) = transcript.turns.last().filter(|t| bot.owns(&t.question)) {
-                bot.status = last.state.word().into();
-            }
-            if transcript.unavailable {
-                bot.status = "failed".into();
-            }
-            conversations.insert(bot.id.clone(), transcript);
-        }
+        let (path, data) = loaded.unzip();
         Self {
-            path: Some(path),
-            next_run: data.next_run(),
-            data,
+            path,
+            data: data.unwrap_or_default(),
             leaving: Vec::new(),
             heads: Default::default(),
-            conversations,
             revision,
             unpublished: false,
         }
@@ -525,7 +452,8 @@ impl Catalog {
 
     fn save(&mut self, mut data: Data) -> Result<(), String> {
         let path = self.path.as_ref().ok_or(UNREADABLE)?;
-        data.arrange();
+        // The order they are read back in: what shares a folder comes last.
+        data.workspaces.sort_by_key(|w| w.additional);
         if data == self.data {
             return Ok(());
         }
@@ -544,21 +472,9 @@ impl Catalog {
                 restore::write(&file, &bytes).map_err(|_| STORAGE)?;
             }
         }
-        self.next_run = data.next_run();
         self.data = data;
         self.changed();
         Ok(())
-    }
-
-    fn update_bot(&mut self, mut bot: Bot) -> Result<(), String> {
-        let index = self.data.bots.iter().position(|b| b.id == bot.id).ok_or(bots::MISSING)?;
-        if self.data.bots[index] == bot {
-            return Ok(());
-        }
-        bot.changed();
-        let mut data = self.data.clone();
-        data.bots[index] = bot;
-        self.save(data)
     }
 
     pub fn apply(&mut self, args: &[&str], opened: &BTreeMap<u32, String>) -> Result<Snapshot, String> {
@@ -576,49 +492,7 @@ impl Catalog {
             ["add", folder] => {
                 self.remember(folder)?;
             }
-            ["bot-schedule", id, minutes] => {
-                let mut bot = self.bot(id)?.clone();
-                if *minutes == "0" {
-                    bot.pause();
-                } else {
-                    self.check_history(id)?;
-                    bot.schedule(minutes, &self.folder(&bot.workspace)?)?;
-                }
-                self.update_bot(bot)?;
-            }
-            ["bot-add", workspace, name, agent, instructions] => {
-                self.folder(workspace)?;
-                if self.data.bots.len() >= bots::MAX_BOTS {
-                    return Err("Remove a bot before adding another.".into());
-                }
-                let bot = Bot::new(workspace, name, agent, instructions)?;
-                let mut data = self.data.clone();
-                let transcript = Transcript::open(self.path.as_deref().ok_or(UNREADABLE)?, &bot.id);
-                let id = bot.id.clone();
-                data.bots.push(bot);
-                self.save(data)?;
-                self.conversations.insert(id, transcript);
-            }
-            ["bot-edit", id, name, agent, instructions] => {
-                self.idle(id)?;
-                let mut bot = self.bot(id)?.clone();
-                bot.configure(name, agent, instructions)?;
-                self.update_bot(bot)?;
-            }
-            ["bot-remove", id] => {
-                self.idle(id)?;
-                let mut data = self.data.clone();
-                let at = data.bots.iter().position(|b| b.id == *id).ok_or(bots::MISSING)?;
-                data.bots.remove(at);
-                self.save(data)?;
-                if let Some(transcript) = self.conversations.remove(*id) {
-                    transcript.remove()?;
-                }
-            }
             ["forget", id] => {
-                if self.data.bots.iter().any(|b| b.workspace == *id) {
-                    return Err("Remove this workspace’s bots before forgetting it.".into());
-                }
                 if opened.values().any(|w| w == id) {
                     return Err("Close this workspace’s Terminals before forgetting it.".into());
                 }
@@ -627,181 +501,9 @@ impl Catalog {
                 data.workspaces.remove(at);
                 self.save(data)?;
             }
-            ["link", id, issue] if issue.is_empty() || super::github::issue(issue).is_some() => {
-                let mut data = self.data.clone();
-                let workspace = data.workspaces.iter_mut().find(|w| w.id == *id).ok_or(STALE)?;
-                workspace.issue = (*issue).into();
-                self.save(data)?;
-            }
-            ["move", id, stage] => {
-                if !STAGES.contains(stage) {
-                    return Err("Choose Todo, In progress, In review or Done.".into());
-                }
-                let mut data = self.data.clone();
-                let workspace = data.workspaces.iter_mut().find(|w| w.id == *id).ok_or(STALE)?;
-                workspace.stage = (*stage).into();
-                self.save(data)?;
-            }
             _ => return Err(super::UNKNOWN.into()),
         }
         Ok(self.data.list(opened))
-    }
-
-    pub fn next_run(&self) -> Option<u64> {
-        self.next_run
-    }
-
-    /// Persist the next deadline before starting a turn, so an interrupted
-    /// launch can never be replayed by the next Core. Missed hours coalesce.
-    pub fn due(&mut self, now: u64) -> Option<String> {
-        let mut bot = self.data.bots.iter().find(|b| b.next != 0 && b.next <= now)?.clone();
-        let folder = self.check_history(&bot.id).and_then(|_| self.folder(&bot.workspace)).ok();
-        let launch = bot.advance(now, folder.as_deref()).then(|| bot.id.clone());
-        if self.update_bot(bot).is_err() {
-            self.next_run = Some(now.saturating_add(60));
-            return None;
-        }
-        launch
-    }
-
-    /// The deadline is already advanced. When dispatch cannot even open
-    /// an Ask, report the failure without inventing a conversation turn.
-    pub fn launch_failed(&mut self, id: &str) {
-        if let Some(bot) = self.data.bots.iter_mut().find(|b| b.id == id && b.turn.is_empty()) {
-            bot.status = "failed".into();
-            bot.changed();
-            self.changed();
-        }
-    }
-
-    pub fn check_history(&self, id: &str) -> Result<(), String> {
-        if self.conversations.get(id).is_none_or(|t| t.unavailable) {
-            return Err(history::STORAGE.into());
-        }
-        Ok(())
-    }
-
-    fn idle(&self, id: &str) -> Result<(), String> {
-        if !self.bot(id)?.turn.is_empty() {
-            return Err("Finish the current turn before changing this bot.".into());
-        }
-        Ok(())
-    }
-
-    pub fn bot(&self, id: &str) -> Result<&Bot, String> {
-        self.data.bots.iter().find(|b| b.id == id).ok_or_else(|| bots::MISSING.into())
-    }
-
-    pub fn workspace_for(&self, question: &Question) -> Option<&str> {
-        let bot = self.bot(bots::target(question)?.0).ok()?;
-        bot.owns(question).then_some(bot.workspace.as_str())
-    }
-
-    /// The Helper cannot collect this question until the Core has saved
-    /// it. A detached Ask has no saved profile or transcript to update.
-    pub fn start(&mut self, turn: &Turn) -> Result<(), String> {
-        let Some((id, _)) = bots::target(&turn.question) else {
-            return Ok(());
-        };
-        if !self.bot(id).is_ok_and(|b| b.owns(&turn.question)) {
-            return Ok(());
-        }
-        self.record(turn);
-        self.check_history(id)
-    }
-
-    pub fn record(&mut self, turn: &Turn) {
-        let Some((id, _)) = bots::target(&turn.question) else {
-            return;
-        };
-        let Some(bot) = self.data.bots.iter_mut().find(|b| b.owns(&turn.question)) else {
-            return;
-        };
-        let Some(transcript) = self.conversations.get_mut(id) else {
-            return;
-        };
-        transcript.record(turn);
-        if !transcript.unavailable || !turn.open() {
-            bot.terminal = turn.terminal;
-            if turn.open() {
-                bot.turn.clone_from(&turn.id);
-            } else {
-                bot.turn.clear();
-            }
-        }
-        bot.status = if transcript.unavailable { "failed" } else { turn.state.word() }.into();
-        bot.changed();
-        self.changed();
-    }
-
-    pub fn ended(&mut self, id: u32, book: &crate::consult::Book) {
-        if self.data.bots.iter().any(|b| b.terminal == id) {
-            if let Some(last) = book.latest(id) {
-                self.record(last);
-            }
-            if let Some(bot) = self.data.bots.iter_mut().find(|b| b.terminal == id) {
-                bot.terminal = 0;
-                bot.changed();
-            }
-            self.changed();
-        }
-    }
-
-    /// A number in a previous Keeper can name an entirely unrelated shell.
-    /// Only the live consultation under this Keeper can rebind a bot.
-    pub fn reattach(&mut self, layout: &crate::layout::Layout, live: impl Fn(u32) -> bool) {
-        for (&id, workspace) in &layout.workspaces {
-            if live(id)
-                && let Some(last) = layout.consultations.latest(id)
-                && self.workspace_for(&last.question) == Some(workspace)
-            {
-                self.record(last);
-            }
-        }
-        for bot in &mut self.data.bots {
-            if bot.terminal != 0 {
-                continue;
-            }
-            if let Some(history) = self.conversations.get_mut(&bot.id)
-                && let Some(mut last) = history.turns.last().filter(|t| t.open()).cloned()
-            {
-                last.state = crate::consult::State::Cancelled;
-                last.answer = "The bot stopped before this turn finished.".into();
-                history.record(&last);
-                bot.status = last.state.word().into();
-            }
-        }
-    }
-
-    /// Add standing instructions to the copy delivered to the Ask provider.
-    /// The saved user message remains exactly what the user typed.
-    pub fn prepare(&self, turns: &mut Vec<Turn>) {
-        let Some(current) = turns.last() else {
-            return;
-        };
-        let Some((id, _)) = bots::target(&current.question) else {
-            return;
-        };
-        let Ok(bot) = self.bot(id) else {
-            return;
-        };
-        if !bot.owns(&current.question) {
-            return;
-        }
-        if let Some(history) = self.conversations.get(id) {
-            *turns = history.context(current);
-        }
-        if let Some(turn) = turns.last_mut()
-            && turn.question.text != bot.instructions
-        {
-            turn.question.text = format!("{}\n\n{}", bot.instructions, turn.question.text);
-        }
-    }
-
-    pub fn history(&self, id: &str) -> Result<String, String> {
-        self.bot(id)?;
-        let transcript = self.conversations.get(id).filter(|t| !t.unavailable).ok_or(history::STORAGE)?;
-        Ok(bots::history(&transcript.turns))
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -815,24 +517,22 @@ impl Catalog {
         let path = Path::new(cwd).canonicalize().map_err(|_| DIRECTORY)?;
         let folder =
             super::checkout::folder(&path).to_str().filter(|s| path.is_dir() && path_ok(s)).ok_or(DIRECTORY)?;
-        self.insert(folder, "")
+        self.insert(folder)
     }
 
     /// A forgotten worktree and a missing folder are different. Block Git
     /// creation while another card still owns the chosen location.
-    pub fn creation_slot(&self, source: &str, folder: &str, issue: &str, title: &str) -> Result<bool, String> {
+    pub fn creation_slot(&self, source: &str, folder: &str, title: &str) -> Result<bool, String> {
         self.folder(source)?;
-        if !path_ok(folder) || !issue.is_empty() && super::github::issue(issue).is_none()
-            || !title.is_empty() && !super::valid_title(title)
-        {
+        if !path_ok(folder) || !title.is_empty() && !super::valid_title(title) {
             return Err(DIRECTORY.into());
         }
         if self.data.workspaces.iter().any(|w| w.folder == folder) {
             return Ok(false);
         }
         // The encoded count has fixed width, as does a receipt. Include
-        // the four length prefixes, stage and optional local link.
-        let extra = 4 * 4 + 32 + folder.len() + "doing".len() + issue.len();
+        // the four length prefixes and the fixed stage.
+        let extra = 4 * 4 + 32 + folder.len() + STAGE.len() + ISSUE.len();
         let name = if title.is_empty() { 0 } else { 64 + title.len() };
         if self.data.workspaces.len() >= MAX_WORKSPACES
             || self.data.encode().len() + extra > MAX_BYTES
@@ -843,14 +543,11 @@ impl Catalog {
         Ok(true)
     }
 
-    /// A new checkout and its optional local task reference become visible
-    /// in the same catalog revision. Never replace a pre-existing card.
-    pub fn remember_created(&mut self, source: &str, folder: &str, issue: &str, title: &str) -> Result<String, String> {
+    /// Never replaces a pre-existing card.
+    pub fn remember_created(&mut self, source: &str, folder: &str, title: &str) -> Result<String, String> {
         let origin = self.folder(source)?;
         let path = Path::new(folder);
-        if !path_ok(folder) || path.canonicalize().as_deref().ok() != Some(path)
-            || !issue.is_empty() && super::github::issue(issue).is_none()
-        {
+        if !path_ok(folder) || path.canonicalize().as_deref().ok() != Some(path) {
             return Err(DIRECTORY.into());
         }
         let (root, branch) = super::checkout::describe(folder).ok_or(DIRECTORY)?;
@@ -863,15 +560,15 @@ impl Catalog {
         {
             return Err(STALE.into());
         }
-        self.add(folder, issue, title, false)
+        self.add(folder, title, false)
     }
 
-    fn insert(&mut self, folder: &str, issue: &str) -> Result<String, String> {
+    fn insert(&mut self, folder: &str) -> Result<String, String> {
         if let Some(workspace) = self.data.workspaces.iter().find(|w| w.folder == folder && !w.additional) {
             self.stands(&workspace.id)?;
             return Ok(workspace.id.clone());
         }
-        self.add(folder, issue, "", false)
+        self.add(folder, "", false)
     }
 
     /// Sharing is always an explicit request. Ordinary shell opens and
@@ -889,32 +586,21 @@ impl Catalog {
         {
             return Err(super::NAME_USED.into());
         }
-        self.add(&folder, "", title, true)
+        self.add(&folder, title, true)
     }
 
-    fn add(&mut self, folder: &str, issue: &str, title: &str, additional: bool) -> Result<String, String> {
+    fn add(&mut self, folder: &str, title: &str, additional: bool) -> Result<String, String> {
         let id = crate::consult::receipt().map_err(|_| STORAGE)?;
         let mut data = self.data.clone();
-        data.workspaces.push(Workspace {
-            id: id.clone(),
-            folder: folder.into(),
-            stage: "doing".into(),
-            issue: issue.into(),
-            title: title.into(),
-            additional,
-        });
+        data.workspaces.push(Workspace { id: id.clone(), folder: folder.into(), title: title.into(), additional });
         self.save(data)?;
         Ok(id)
     }
 
-    /// What goes with a workspace. Its bots have instructions and a history
-    /// of their own, which the user removes one by one.
+    /// What goes with a workspace.
     pub fn facts(&self, id: &str, terminals: &[u32]) -> Result<super::Facts, String> {
         let entry = self.data.workspaces.iter().find(|w| w.id == id).ok_or(STALE)?;
         self.stands(id)?;
-        if self.data.bots.iter().any(|b| b.workspace == id) {
-            return Err("Remove this workspace’s bots before deleting it.".into());
-        }
         let others = self.data.workspaces.iter().filter(|w| w.id != id && Path::new(&w.folder).starts_with(&entry.folder));
         Ok(super::Facts {
             folder: entry.folder.clone(),

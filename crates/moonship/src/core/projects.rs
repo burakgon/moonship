@@ -31,29 +31,14 @@ impl Core {
             ["with-titles", rest @ ..] => (true, rest),
             args => (false, args),
         };
-        // Check the user's snapshot and dispatch in the same Core turn.
-        // A second client may already have answered a pending question.
-        let args = match args {
-            ["bot-run" | "bot-schedule", id, _, revision]
-            | ["bot-edit", id, _, _, _, revision]
-            | ["bot-remove", id, revision] => {
-                if !self.projects.bot(id).is_ok_and(|b| b.revision() == *revision) {
-                    return Reply::Failed {
-                        reason: "This bot has changed. Refresh Bots and review it before trying again.".into(),
-                    };
-                }
-                &args[..args.len() - 1]
-            }
-            args => args,
-        };
+        if let Err(reason) = crate::projects::check_removed(args) {
+            return Reply::Failed { reason };
+        }
         let result = match args {
-            ["bot-run", id, message] => self.run_bot(id, message).map(|text| Reply::Text { text }),
-            ["bot-stop", id, turn] => self.stop_bot(id, turn).map(Reply::ProjectSnapshot),
-            ["bot-edit", id, ..] => self.edit_bot(id, args).map(Reply::ProjectSnapshot),
-            ["bot-history", id] => self.projects.history(id).map(|text| Reply::Text { text }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
-            ["creation-slot", source, folder, link, title @ ..] if title.len() <= 1 => self.projects
-                .creation_slot(source, folder, link, title.first().copied().unwrap_or(""))
+            // A worker from before 0.17 says a link after the folder.
+            ["creation-slot", source, folder, _, title @ ..] if title.len() <= 1 => self.projects
+                .creation_slot(source, folder, title.first().copied().unwrap_or(""))
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
             ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
             ["deleting", id, fate, terminals] => self.leave(client, id, *fate == "deleted", terminals),
@@ -62,9 +47,9 @@ impl Core {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
             ["share", source, title, agent, executable] => self.share_folder(source, title, agent, executable),
-            ["open-created", source, folder, link, agent, executable, title @ ..] if title.len() <= 1 => self
+            ["open-created", source, folder, _, agent, executable, title @ ..] if title.len() <= 1 => self
                 .projects
-                .remember_created(source, folder, link, title.first().copied().unwrap_or(""))
+                .remember_created(source, folder, title.first().copied().unwrap_or(""))
                 .map(|id| {
                     // The card survives a missing or changed startup program.
                     let terminal = startup(agent, executable).and_then(|program| self.open_workspace(&id, program)).unwrap_or(0);
@@ -78,10 +63,7 @@ impl Core {
                 Reply::ProjectSnapshot(snapshot)
             }
             // A window from before an update, still open.
-            Ok(Reply::ProjectSnapshot(snapshot)) => match snapshot.folded() {
-                Some(snapshot) => Reply::ProjectSnapshot(snapshot),
-                None => Reply::Failed { reason: "Could not list Projects. Restart Moonship.".into() },
-            },
+            Ok(Reply::ProjectSnapshot(snapshot)) => Reply::ProjectSnapshot(snapshot.folded()),
             Ok(reply) => reply,
             Err(reason) => Reply::Failed { reason },
         }
@@ -95,79 +77,6 @@ impl Core {
         if let Some(workspace) = workspace {
             self.layout.workspaces.insert(id, workspace);
         }
-    }
-
-    /// Piggyback on the Core's ordinary wait. With no scheduled Bots this
-    /// reads no clock and installs no timer. Recheck after sleep or a clock
-    /// change within a minute. A running or blocked Ask keeps the next slot.
-    pub(super) fn bot_timeout(&mut self) -> Option<Duration> {
-        let deadline = self.projects.next_run()?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        if now >= deadline
-            && let Some(id) = self.projects.due(now)
-        {
-            let free = self
-                .projects
-                .bot(&id)
-                .is_ok_and(|bot| self.layout.consultations.pending_for(bot.terminal).next().is_none());
-            if free && self.run_bot(&id, "").is_err() {
-                self.projects.launch_failed(&id);
-            }
-        }
-        Some(Duration::from_secs(self.projects.next_run()?.saturating_sub(now).min(60)))
-    }
-
-    fn stop_bot(&mut self, id: &str, turn: &str) -> Result<crate::projects::Snapshot, String> {
-        let bot = self.projects.bot(id)?;
-        if turn.is_empty()
-            || bot.turn != turn
-            || !self.live(bot.terminal)
-            || !self.layout.consultations.pending_for(bot.terminal).any(|t| t.id == turn)
-        {
-            return Err("This bot’s turn has changed. Refresh Bots.".into());
-        }
-        self.stop_turn(turn, false)?;
-        self.projects.apply(&["list"], &self.layout.workspaces)
-    }
-
-    fn edit_bot(&mut self, id: &str, args: &[&str]) -> Result<crate::projects::Snapshot, String> {
-        let old = self.projects.bot(id)?;
-        let terminal = old.terminal;
-        let follows_name = self.live(terminal) && self.layout.name(terminal) == old.name;
-        let snapshot = self.projects.apply(args, &self.layout.workspaces)?;
-        let bot = self.projects.bot(id)?;
-        if follows_name && bot.terminal == terminal && self.layout.name(terminal) != bot.name {
-            self.layout.rename(terminal, &bot.name)?;
-            self.changed.insert(terminal);
-            self.keep_layout_now();
-        }
-        Ok(snapshot)
-    }
-
-    fn run_bot(&mut self, id: &str, message: &str) -> Result<String, String> {
-        let bot = self.projects.bot(id)?.clone();
-        self.projects.check_history(id)?;
-        let folder = self.projects.folder(&bot.workspace)?;
-        let mut question = bot.question(folder, message)?;
-        if self.live(bot.terminal) {
-            question.agent = format!("@{}", bot.terminal);
-            let reply = self.layout.consultations.waiting(bot.terminal).map(|t| t.id.clone());
-            if reply.is_some() && message.trim().is_empty() {
-                return Err("Reply to the bot’s question first.".into());
-            }
-            let Reply::Turns(turns) = self.begin_turn(question, Vec::new(), true, reply.as_deref(), false)? else {
-                unreachable!()
-            };
-            let terminal = turns[0].terminal;
-            return Ok(format!(r#"{{"version":1,"terminal":{terminal}}}"#));
-        }
-        let (_, _, mut env) = crate::cli::local_shell(&crate::settings::Settings::default());
-        env.retain(|pair| !pair.starts_with("SSH_"));
-        let Reply::Turns(turns) = self.begin_turn(question, env, true, None, true)? else { unreachable!() };
-        let terminal = turns[0].terminal;
-        self.layout.rename(terminal, &bot.name)?;
-        self.keep_layout_now();
-        Ok(format!(r#"{{"version":1,"terminal":{terminal}}}"#))
     }
 
     /// A workspace of its own in a folder another one has. Nothing is saved

@@ -1172,6 +1172,52 @@ echo "Reply from Codex"
     assert!(shown.contains("after update") && !shown.contains("You "), "{shown}");
 }
 
+/// Bots left in 0.17. What one has open stays a conversation.
+#[test]
+#[ignore = "builds 0.16.0 for a Handoff with the open question of a bot"]
+fn a_previous_version_bot_keeps_its_open_conversation_as_an_ordinary_one() {
+    let ms = Moonship::with_agents();
+    ms.install(&std::fs::read(version_at("v0.16.0")).unwrap());
+    std::fs::write(
+        ms.dir.join("bin/codex"),
+        r#"#!/bin/sh
+input=$(cat)
+case "$input" in
+ *"Which file?"*"notes.txt"*"And the second?"*) echo "The second is empty";;
+ *"Which file?"*"notes.txt"*) echo "The notes are short";;
+ *) token=$(printf '%s' "$input" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
+    printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token";;
+esac
+"#,
+    )
+    .unwrap();
+    let shell = ms.open(&["cat"]);
+    let id = |list: &str, of: &str| {
+        let (_, list) = list.split_once(&format!(r#""{of}":[{{"id":""#)).unwrap();
+        list.split('"').next().unwrap().to_owned()
+    };
+    let list = ms.ok(&["projects", "list"]);
+    let added = ms.ok(&["projects", "bot-add", &id(&list, "workspaces"), "Scout", "codex", "Read one file."]);
+    let bot = id(&added, "bots");
+    ms.ok(&["projects", "bot-run", &bot, ""]);
+    let says = |text: &str| ms.wait_for_screen("2", |rows| rows.iter().any(|row| row.contains(text)));
+    says("Reply ›");
+
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    let left = ms.run(&["projects", "bot-run", &bot, "notes.txt"]);
+    assert!(String::from_utf8_lossy(&left.stderr).contains("left Moonship in 0.17"));
+    ms.ok(&["write", "2", "notes.txt\r"]);
+    says("The notes are short");
+    ms.ok(&["write", "2", "And the second?\r"]);
+    says("The second is empty");
+    let now = ms.ok(&["projects", "list"]);
+    assert!(now.contains(r#""bots":[]"#) && now.contains(r#""terminals":[1,2]"#), "{now}");
+    ms.ok(&["shutdown"]);
+    assert_eq!(ms.ok(&["restore"]).trim(), shell, "the conversation is no shell");
+    assert_eq!(id(&ms.ok(&["projects", "list"]), "workspaces"), id(&list, "workspaces"));
+}
+
 #[test]
 fn a_task_clarification_continues_only_the_original_scope_and_reports_paused_work() {
     let ms = Moonship::with_agents();

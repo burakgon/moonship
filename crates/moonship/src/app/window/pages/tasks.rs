@@ -8,6 +8,31 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 mod tests;
 
+fn repo_name(repo: &str) -> bool {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    (1..=39).contains(&owner.len())
+        && !owner.starts_with('-')
+        && !owner.ends_with('-')
+        && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && (1..=100).contains(&name.len())
+        && !matches!(name, "." | "..")
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+fn github_url(repo: &str, kind: &str, number: u32) -> Option<String> {
+    if !repo_name(repo) || !(1..=i32::MAX as u32).contains(&number) {
+        return None;
+    }
+    let path = match kind {
+        "issue" => "issues",
+        "pr" => "pull",
+        _ => return None,
+    };
+    Some(format!("https://github.com/{repo}/{path}/{number}"))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Intent {
     Select,
@@ -143,7 +168,7 @@ impl Tasks {
     fn decode(body: &str) -> Option<(String, Vec<Item>)> {
         let value = projects::read(body)?;
         let repo = projects::text(&value, "repo")?;
-        crate::projects::github_url(&repo, "issue", 1)?;
+        github_url(&repo, "issue", 1)?;
         let array = projects::array(&value, "items")?;
         if array.len() > 200 {
             return None;
@@ -156,7 +181,7 @@ impl Tasks {
                 let kind = projects::text(row, "kind")?;
                 let pr = kind == "pr";
                 let state = projects::text(row, "state")?;
-                let url = crate::projects::github_url(&repo, &kind, number)?;
+                let url = github_url(&repo, &kind, number)?;
                 if url != projects::text(row, "url")?
                     || !numbers.insert(number)
                     || !(matches!(state.as_str(), "open" | "closed")

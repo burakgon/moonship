@@ -3,16 +3,15 @@ use super::*;
 #[test]
 fn shared_folder_older_bridge_clients_receive_one_folder_and_all_of_its_terminals() {
     let (there, here) = (Host::new(), Host::new());
-    let (main, _) = there.with_bot();
+    let saved = there.ok(&["projects", "add", "~"]);
+    let main = field(&saved, "id");
     here.bridge_to(&there);
-    there.ok(&["projects", "open", &main]);
-    there.ok(&["projects", "share", &main, "Review"]);
-    let listing = there.ok(&["projects", "list"]);
-    let second = field(listing.split_once(main.as_str()).unwrap().1, "id");
-    let note = r#"Look at "workspace" and "shared":true."#;
-    let detailed = there.ok(&["projects", "bot-add", second, "Review bot", "local", note]);
-    // One ordinary list call. Legacy decoders reject a repeated folder,
-    // duplicate terminal ownership or an unknown workspace on any bot.
+    there.ok(&["projects", "open", main]);
+    there.ok(&["projects", "share", main, "Review"]);
+    let detailed = there.ok(&["projects", "list"]);
+    let second = field(detailed.split_once(main).unwrap().1, "id");
+    // One ordinary list call. Legacy decoders reject a repeated folder or
+    // duplicate terminal ownership.
     let mut call = vec![56];
     call.extend(1u32.to_le_bytes());
     call.extend(4u32.to_le_bytes());
@@ -24,13 +23,12 @@ fn shared_folder_older_bridge_clients_receive_one_folder_and_all_of_its_terminal
     assert_eq!(nested.strip_suffix('}'), Some(detailed.as_str()));
     assert_eq!(legacy.matches(r#""folder":"#).count(), 1);
     assert!(legacy.contains(r#""terminals":[1,2]"#));
-    assert_eq!(legacy.matches(&format!(r#""workspace":"{main}""#)).count(), 2);
-    assert!(!legacy.contains(second));
-    assert!(legacy.contains(r#"Look at \"workspace\" and \"shared\":true."#));
+    assert!(legacy.contains(main) && !legacy.contains(second));
     assert_eq!(here.ok(&["--on", "studio", "projects", "list"]), detailed);
-    let updated = here.ok(&["--on", "studio", "projects", "move", second, "review"]);
+    there.ok(&["close", "2"]);
+    let updated = here.ok(&["--on", "studio", "projects", "forget", second]);
     assert_eq!(updated, there.ok(&["projects", "list"]));
-    assert_eq!(updated.matches(r#""stage":"review""#).count(), 1);
+    assert_eq!(updated, saved.replace("terminals\":[]", "terminals\":[1]"));
 }
 
 #[test]
@@ -156,163 +154,41 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
     here.bridge_to(&there);
     let mut watcher = here.client(19, &[]);
     let first = watcher.projects_revision();
-    let (_, id) = there.with_github();
-    let added = watcher.projects_revision();
+    let folder = there.0.join("Private name");
+    std::fs::create_dir(&folder).unwrap();
+    let card = there.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let id = field(&card, "id");
+    let news = watcher.read();
+    assert_eq!(news.len(), 1 + 5 * 4 + 2 * 8);
+    assert!(!String::from_utf8_lossy(&news).contains("Private name"));
+    let added = u64::from_le_bytes(*news.last_chunk().unwrap());
     assert_ne!(first, added);
-    assert_eq!(added, here.client(12, &[]).projects_revision());
-    there.ok(&["projects", "move", &id, "review"]);
-    let moved = watcher.projects_revision();
-    assert_ne!(added, moved);
-    there.ok(&["projects", "link", &id, "team/Orbit#5"]);
-    let linked = watcher.projects_revision();
-    assert_ne!(linked, moved);
+    let now = || here.client(12, &[]).projects_revision();
+    assert_eq!(now(), added);
     there.ok(&["projects", "list"]);
-    assert_eq!(linked, here.client(12, &[]).projects_revision());
-    there.install(".config/moonship/agents/local", include_str!("local"));
-    let bot = there.ok(&["projects", "bot-add", &id, "Private name", "local", "Read the local notes."]);
-    let profile = watcher.read();
-    assert_eq!(profile.len(), 1 + 5 * 4 + 2 * 8);
-    assert!(!String::from_utf8_lossy(&profile).contains("Private name"));
-    let saved = u64::from_le_bytes(*profile.last_chunk().unwrap());
-    assert_ne!(saved, linked);
-    there.ok(&["projects", "bot-run", bot_id(&bot), ""]);
-    let running = watcher.projects_revision();
-    assert_ne!(saved, running);
-    there.wait_status("answered");
-    let answered = here.client(12, &[]).projects_revision();
-    assert_ne!(saved, answered);
+    assert_eq!(now(), added);
+    there.ok(&["projects", "share", id, "Private title"]);
+    let shared = now();
+    assert_ne!(shared, added);
     there.ok(&["close", "1"]);
-    assert_ne!(answered, here.client(12, &[]).projects_revision());
+    let closed = now();
+    assert_ne!(closed, shared);
+    there.ok(&["projects", "forget", id]);
+    let forgotten = now();
+    assert_ne!(forgotten, closed);
+    until(|| watcher.projects_revision() == forgotten);
 }
 
 #[test]
-fn a_standalone_bot_keeps_its_messages_out_of_the_legacy_inbox_on_a_bridge() {
-    let (there, here) = (Host::new(), Host::new());
-    let (_, bot) = there.with_bot();
-    here.bridge_to(&there);
-    there.ok(&["projects", "bot-run", &bot, "Bot message"]);
-    there.wait_status("answered");
-    let overview = || here.client(40, &[14]).read();
-    assert_eq!(overview().len(), 5);
-    let sidebar = here.client(12, &[]).read();
-    let revisions = &sidebar[sidebar.len() - 16..];
-    assert_eq!(&revisions[..8], [0; 8]);
-    assert_ne!(&revisions[8..], [0; 8]);
-    there.ok(&["open", "--", "sh"]);
-    there.ok(&["ask", "--parent", "2", "local", "Read the local notes. Regular question."]);
-    let ordinary = overview();
-    assert_eq!(&ordinary[..5], [22, 1, 0, 0, 0]);
-    let text = String::from_utf8_lossy(&ordinary);
-    assert!(text.contains("Regular question.") && !text.contains("Bot message"));
-    let messages = here.ok(&["--on", "studio", "projects", "bot-history", &bot]);
-    assert!(messages.contains("Bot message") && !messages.contains("Regular question."));
-}
-
-#[test]
-fn a_bot_terminal_reports_its_blocked_status_without_offering_legacy_inbox_controls() {
-    let (there, here) = (Host::new(), Host::new());
-    let bot = clarifying_bot(&there);
-    here.bridge_to(&there);
-    there.ok(&["projects", "bot-run", &bot, ""]);
-    there.wait_status("needs_input");
-    until(|| there.ok(&["status"]).contains("blocked"));
-    let mut sidebar = here.client(19, &[]);
-    assert_eq!(sidebar.read()[0], 13);
-    let facts = sidebar.read();
-    assert_eq!(&facts[..5], [14, 1, 0, 0, 0]);
-    assert!(String::from_utf8_lossy(&facts).contains("blocked"));
-    // The old conversation flag follows the terminal's name when set.
-    assert!(facts.ends_with(b"Scout"));
-    here.ok(&["--on", "studio", "write", "1", "notes.txt\r"]);
-    there.wait_status("answered");
-    assert!(there.ok(&["projects", "bot-history", &bot]).contains("Checked the notes."));
-}
-
-#[test]
-fn listing_or_reapplying_unchanged_card_values_does_not_trigger_another_refresh() {
+fn listing_or_adding_a_saved_folder_again_does_not_trigger_another_refresh() {
     let (there, here) = (Host::new(), Host::new());
     here.bridge_to(&there);
     let added = there.ok(&["projects", "add", "~"]);
-    let id = field(&added, "id");
     let revision = || here.client(12, &[]).projects_revision();
     let initial = revision();
     assert_eq!(there.ok(&["projects", "list"]), added);
     assert_eq!(there.ok(&["projects", "add", "~"]), added);
-    assert_eq!(there.ok(&["projects", "move", id, "doing"]), added);
-    assert_eq!(there.ok(&["projects", "link", id, ""]), added);
     assert_eq!(revision(), initial);
-}
-
-#[test]
-fn saving_an_unchanged_manual_bot_keeps_its_drafts_valid() {
-    let (there, here) = (Host::new(), Host::new());
-    let (_, bot) = there.with_bot();
-    here.bridge_to(&there);
-    let revision = || here.client(12, &[]).projects_revision();
-    let initial = revision();
-    let list = there.ok(&["projects", "list"]);
-    let token = field(&list, "revision");
-    let edit = ["projects", "bot-edit", &bot, "Scout", "local", "Read the local notes.", token];
-    assert_eq!(there.ok(&edit), list);
-    assert_eq!(there.ok(&["projects", "bot-schedule", &bot, "0", token]), list);
-    assert_eq!(revision(), initial);
-    assert!(here.ok(&["--on", "studio", "projects", "bot-run", &bot, "", token]).contains(r#""terminal":1"#));
-    there.wait_status("answered");
-}
-
-#[test]
-fn a_stale_draft_cannot_be_sent_to_a_different_bot_agent() {
-    let (there, here) = (Host::new(), Host::new());
-    let (_, bot) = there.with_bot();
-    there.install(".config/moonship/agents/other", "#!/bin/sh\ncat > \"$HOME/received\"\necho 'Other agent.'\n");
-    here.bridge_to(&there);
-    let draft = here.ok(&["--on", "studio", "projects", "list"]);
-    let revision = field(&draft, "revision");
-    let edited = there.ok(&["projects", "bot-edit", &bot, "Reader", "other", "Check headings."]);
-    let fresh = field(&edited, "revision");
-    assert_ne!(revision, fresh);
-    let send = |v| here.run(&["--on", "studio", "projects", "bot-run", &bot, "Check notes.", v]);
-    let stale = send(revision);
-    assert!(!stale.status.success());
-    assert!(String::from_utf8_lossy(&stale.stderr).contains("This bot has changed"));
-    assert_eq!(there.ok(&["layout"]), "");
-    assert_eq!(there.ok(&["projects", "bot-history", &bot]), r#"{"version":1,"messages":[]}"#);
-    assert!(!there.0.join("received").exists());
-    assert!(send(fresh).status.success());
-    there.wait_status("answered");
-    assert!(std::fs::read_to_string(there.0.join("received")).unwrap().contains("Check notes."));
-}
-
-#[test]
-fn a_reply_is_bound_to_the_question_the_person_saw_even_after_another_client_answers() {
-    let (there, here) = (Host::new(), Host::new());
-    let bot = clarifying_bot(&there);
-    here.bridge_to(&there);
-    let list = || here.ok(&["--on", "studio", "projects", "list"]);
-    let send = |v| ["--on", "studio", "projects", "bot-run", &bot, "notes.txt", v];
-    let old = list();
-    std::fs::write(there.0.join("busy"), "").unwrap();
-    there.ok(&["projects", "bot-run", &bot, "", field(&old, "revision")]);
-    there.wait_status("running");
-    let running = list();
-    std::fs::remove_file(there.0.join("busy")).unwrap();
-    there.wait_status("needs_input");
-    let waiting = list();
-    assert_ne!(field(&old, "revision"), field(&running, "revision"));
-    assert_ne!(field(&waiting, "revision"), field(&running, "revision"));
-    assert!(here.fails(&send(field(&running, "revision"))).contains("This bot has changed"));
-    assert_eq!(list(), waiting);
-    let answer = send(field(&waiting, "revision"));
-    here.ok(&answer);
-    there.wait_status("answered");
-    let history = there.ok(&["projects", "bot-history", &bot]);
-    assert!(history.contains("Checked the notes."));
-    assert!(here.fails(&answer).contains("This bot has changed"));
-    assert_eq!(there.ok(&["projects", "bot-history", &bot]), history);
-    let answered = list();
-    there.ok(&["close", "1"]);
-    assert!(here.fails(&send(field(&answered, "revision"))).contains("This bot has changed"));
-    assert_eq!(there.ok(&["layout"]), "");
 }
 
 #[test]

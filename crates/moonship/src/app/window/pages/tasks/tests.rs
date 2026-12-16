@@ -16,7 +16,7 @@ fn issue(width: i32, state: &str, repo: &str, confirming: bool) -> Scene {
         pr: false,
         title: "Keep the first workspace".into(),
         state: state.into(),
-        url: crate::projects::github_url(repo, "issue", n).unwrap(),
+        url: github_url(repo, "issue", n).unwrap(),
         author: String::new(),
     });
     tasks.selected = Some(n);

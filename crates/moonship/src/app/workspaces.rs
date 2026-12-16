@@ -521,10 +521,9 @@ impl Workspaces {
         self.pending.as_ref().is_some_and(|w| w.started || !self.saved() || self.page == Page::Browse)
     }
 
-    fn call(&self, link: bool) -> Call {
+    fn call(&self) -> Call {
         if let Some(source) = &self.source {
-            let issue = source.task.as_ref().filter(|_| link).map_or("", |task| task.link.as_str());
-            Call::saved(&source.id, &self.folder, issue)
+            Call::saved(&source.id, &self.folder)
         } else {
             Call::list(self.id, &self.folder)
         }
@@ -607,13 +606,13 @@ impl Workspaces {
             if self.folder.is_empty() {
                 return self.browse(view, Browse::default());
             }
-            return self.request(view, self.call(true), false);
+            return self.request(view, self.call(), false);
         };
         source.unborn = false;
         let (git, named) = (source.git, source.named);
         self.page(Page::Create);
         if git {
-            let call = self.call(true);
+            let call = self.call();
             self.request(view, if named { call.with_default() } else { call }, false)
         } else if !self.sharing() {
             self.problem = Some(if named { Issue::NotRepo } else { Issue::Old });
@@ -720,7 +719,7 @@ impl Workspaces {
             self.rejected_name = self.name(bar).ok();
         }
         if !self.sharing()
-            && matches!(issue, Changed | Missing | Check | Old | Offline | Save | Repository | NotRepo | NoHistory)
+            && matches!(issue, Changed | Missing | Check | Old | Offline | Save | NotRepo | NoHistory)
         {
             self.page(if self.saved() { Page::Create } else { Page::List });
             self.project = None;
@@ -829,7 +828,7 @@ impl Workspaces {
     fn start(&mut self, view: View, bar: &Bar, target: Target, program: usize) {
         let agent = self.agent(bar, program);
         let creating = matches!(target, Target::New { .. });
-        let mut call = self.call(creating).launch(Launch { target, agent });
+        let mut call = self.call().launch(Launch { target, agent });
         if creating && self.source.as_ref().is_some_and(|s| s.named) {
             call = call.named(&self.title.value);
         }

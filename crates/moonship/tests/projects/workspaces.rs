@@ -7,28 +7,23 @@ fn named<'a>(list: &'a str, name: &str) -> &'a str {
 }
 
 /// 0.15 reads the catalog itself and knows nothing of the file beside it.
-/// What it changes there must not cost a name, a workspace or a bot.
+/// What it changes there must not cost a name or a workspace.
 #[test]
 fn names_and_shared_workspaces_are_kept_beside_the_catalog_earlier_versions_read() {
     let host = Host::new();
-    host.install(".config/moonship/agents/local", include_str!("local"));
     let repo = host.repo();
     let main = field(&host.ok(&["projects", "add", repo.to_str().unwrap()]), "id").to_owned();
     host.ok(&["projects", "create", &main, "Sidebar review"]);
     host.ok(&["projects", "share", &main, "Reading list"]);
-    let list = host.ok(&["projects", "list"]);
-    let reading = named(&list, "Reading list").to_owned();
-    host.ok(&["projects", "bot-add", &reading, "Reader", "local", "Read the notes."]);
-    host.ok(&["projects", "bot-add", &main, "Tester", "local", "Run the tests."]);
     let before = host.ok(&["projects", "list"]);
+    let reading = named(&before, "Reading list").to_owned();
 
     let catalog = host.0.join("state/restore.projects");
     let beside = host.0.join("state/restore.projects.names");
     let bytes = std::fs::read(&catalog).unwrap();
     let has = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
     assert_eq!((bytes[4], &bytes[5..9]), (1, &2u32.to_le_bytes()[..]), "two folders, as version one has them");
-    assert!(has("sidebar-review") && has("Tester"));
-    assert!(!has("Sidebar review") && !has("Reading list") && !has(&reading) && !has("Reader"));
+    assert!(has("sidebar-review") && !has("Sidebar review") && !has("Reading list") && !has(&reading));
 
     // Without that file this is what an earlier version sees and changes.
     let away = host.0.join("state/away");
@@ -38,7 +33,6 @@ fn names_and_shared_workspaces_are_kept_beside_the_catalog_earlier_versions_read
     assert_eq!(old.matches(r#""folder":"#).count(), 2, "{old}");
     assert!(old.contains(r#""name":"ms/sidebar-review""#) && !old.contains("Reading list"), "{old}");
     let review = named(&old, "ms/sidebar-review").to_owned();
-    host.ok(&["projects", "move", &review, "done"]);
     let added = host.0.join("Atlas");
     std::fs::create_dir(&added).unwrap();
     host.ok(&["projects", "add", added.to_str().unwrap()]);
@@ -48,8 +42,7 @@ fn names_and_shared_workspaces_are_kept_beside_the_catalog_earlier_versions_read
     host.ok(&["handoff"]);
     let after = host.ok(&["projects", "list"]);
     assert_eq!((named(&after, "Sidebar review"), named(&after, "Reading list")), (&*review, &*reading));
-    assert!(after.split_once(&review).unwrap().1.contains(r#""stage":"done""#), "{after}");
-    assert!(after.contains(r#""project":"Atlas""#) && after.contains("Reader") && after.contains("Tester"), "{after}");
+    assert!(after.contains(r#""project":"Atlas""#), "{after}");
     assert_eq!(after.matches(r#""id":"#).count(), before.matches(r#""id":"#).count() + 1);
 
     // A workspace it forgot takes its name along, whatever the file says.
@@ -129,12 +122,11 @@ fn shared_folder_keeps_titles_and_terminal_owners_through_close_and_handoff() {
     host.ok(&["handoff"]);
     assert_eq!(host.ok(&["projects", "list"]), listing);
     host.ok(&["close", "2"]);
-    host.ok(&["projects", "move", id, "review"]);
     host.ok(&["projects", "open", id]);
     let reopened = host.ok(&["projects", "add", folder.to_str().unwrap()]);
     assert_eq!(reopened.matches(r#""project":"Studio""#).count(), 2);
     let work = reopened.split_once(id).unwrap().1;
-    assert!(work.contains(r#""stage":"review""#) && work.contains(r#""terminals":[3]"#), "{work}");
+    assert!(work.contains(r#""terminals":[3]"#), "{work}");
     assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
     host.ok(&["close", "3"]);
     host.ok(&["projects", "forget", id]);
@@ -166,14 +158,14 @@ fn a_detached_checkout_can_start_a_workspace_but_a_plain_folder_cannot() {
 #[test]
 fn a_missing_saved_workspace_does_not_let_create_reuse_its_location_or_leave_an_orphan_branch() {
     let host = Host::new();
-    let (repo, source) = host.with_github();
+    let (repo, source) = host.saved_repo();
     let preview = host.ok(&["projects", "bases", &source]);
     let destination = PathBuf::from(field(&preview, "destination")).join("cleanup");
     std::fs::create_dir_all(&destination).unwrap();
     host.ok(&["projects", "add", destination.to_str().unwrap()]);
     std::fs::rename(&destination, host.0.join("Archived")).unwrap();
     let saved = host.ok(&["projects", "list"]);
-    let reason = host.fails(&["projects", "create", &source, "Cleanup", "--link", "team/Orbit#5"]);
+    let reason = host.fails(&["projects", "create", &source, "Cleanup"]);
     assert!(!destination.exists(), "{reason}");
     assert!(reason.contains("another name"), "{reason}");
     assert_eq!(host.ok(&["projects", "list"]), saved);
@@ -208,7 +200,7 @@ fn previewing_a_closed_workspace_reads_git_bases_on_its_own_computer_without_ope
 #[test]
 fn create_checks_each_explicit_choice_before_git_makes_a_branch_or_worktree() {
     let host = Host::new();
-    let (repo, source) = host.with_github();
+    let (repo, source) = host.saved_repo();
     let preview = host.ok(&["projects", "bases", &source]);
     let stale = field(&preview, "key");
     git(&repo, &["commit", "-qm", "Move the branch", "--allow-empty"]);
@@ -216,9 +208,8 @@ fn create_checks_each_explicit_choice_before_git_makes_a_branch_or_worktree() {
     for (flags, reason) in [
         (&["--base", stale][..], "changed"),
         (&["--agent", "missing"], "agent"),
-        (&["--link", "team/Other#8"], "repository"),
-        (&["--link", "team/Orbit#08"], "repository"),
-        (&["--link", "team/Orbit#5", "--link", "team/Orbit#8"], "projects create"),
+        (&["--agent", "codex", "--agent", "pi"], "projects create"),
+        (&["--link", "team/Orbit#5"], "projects create"),
         (&["--base", "abc"], "starting point"),
     ] {
         let mut args = vec!["projects", "create", &source, "Release notes"];
@@ -233,24 +224,22 @@ fn create_checks_each_explicit_choice_before_git_makes_a_branch_or_worktree() {
 }
 
 #[test]
-fn a_remote_task_starts_an_isolated_worktree_from_the_selected_base_and_keeps_the_original_link() {
+fn a_remote_task_starts_an_isolated_worktree_from_the_selected_base_and_leaves_the_folder_alone() {
     let (here, there) = (Host::new(), Host::new());
-    let (source, id) = there.with_github();
+    let (source, id) = there.saved_repo();
     git(&source, &["switch", "-qc", "release"]);
     std::fs::write(source.join("notes"), "committed").unwrap();
     git(&source, &["add", "notes"]);
     git(&source, &["commit", "-qm", "Release notes"]);
     git(&source, &["switch", "-q", "main"]);
     std::fs::write(source.join("draft"), "private").unwrap();
-    there.ok(&["projects", "link", &id, "team/Orbit#5"]);
-    there.install("bin/gh", "#!/bin/sh\ntouch \"$HOME/network\"\nexit 1\n");
     there.install("bin/codex", "#!/bin/sh\npwd >\"$HOME/program\"\nexec /bin/cat\n");
     here.bridge_to(&there);
     let choices = here.ok(&["--on", "studio", "projects", "bases", &id]);
     let base = choices.split_once(r#""name":"release""#).unwrap().0.rsplit_once(r#""key":""#).unwrap().1;
     let key = base.split_once('"').unwrap().0;
     let result = here.ok(&["--on", "studio", "projects", "create", &id, "Release notes", "--base", key,
-        "--agent", "codex", "--link", "team/Orbit#8"]);
+        "--agent", "codex"]);
     assert_eq!(integer(&result, "terminal"), 1);
     let created = PathBuf::from(field(&choices, "destination")).join("release-notes");
     until(|| std::fs::read_to_string(there.0.join("program")).is_ok_and(|dir| dir.trim() == created.to_str().unwrap()));
@@ -259,9 +248,8 @@ fn a_remote_task_starts_an_isolated_worktree_from_the_selected_base_and_keeps_th
     assert_eq!(std::fs::read_to_string(source.join("draft")).unwrap(), "private");
     let projects = there.ok(&["projects", "list"]);
     assert!(projects.contains(r#""name":"Release notes""#), "{projects}");
-    assert!(projects.contains(r#""branch":"main","stage":"doing","terminals":[],"issue":"team/Orbit#5""#), "{projects}");
-    assert!(projects.contains(r#""branch":"ms/release-notes","stage":"doing","terminals":[1],"issue":"team/Orbit#8""#));
-    assert!(!there.0.join("network").exists());
+    assert!(projects.contains(r#""branch":"main","stage":"doing","terminals":[]"#), "{projects}");
+    assert!(projects.contains(r#""branch":"ms/release-notes","stage":"doing","terminals":[1]"#), "{projects}");
     assert!(!here.0.join("Moonship Workspaces").exists());
     assert!(!here.ok(&["layout"]).contains("tab "));
 }
@@ -306,7 +294,7 @@ fn a_shared_workspace_starts_with_an_agent_of_its_computer_or_is_not_made() {
     let before = there.ok(&["projects", "list"]);
     for options in [
         &["--agent"][..], &["--agent", ""], &["--agent", "pi"], &["--agent", "sh"], &["--agent", "/bin/sh"],
-        &["codex", "/bin/sh"], &["--base", "codex"], &["--agent", "codex", "--link"],
+        &["codex", "/bin/sh"], &["--base", "codex"], &["--agent", "codex", "--base"],
     ] {
         let args = [&["--on", "studio", "projects", "share", id, "Plan review"], options].concat();
         here.fails(&args);
@@ -329,7 +317,7 @@ fn a_shared_workspace_starts_with_an_agent_of_its_computer_or_is_not_made() {
 }
 
 #[test]
-fn a_new_computer_starts_with_no_projects_or_bots() {
+fn a_new_computer_starts_with_no_projects() {
     let host = Host::new();
     assert_eq!(host.ok(&["projects", "list"]), r#"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true}"#);
     assert!(!host.ok(&["layout"]).contains("tab "));
@@ -417,20 +405,6 @@ fn a_terminal_keeps_its_launch_workspace_after_cd_and_handoff_and_its_helpers_fo
     assert_eq!(host.ok(&["projects", "list"]), original.replace("[1,2]", "[2]"));
     host.ok(&["close", "2"]);
     assert_eq!(host.ok(&["projects", "list"]), original.replace("[1,2]", "[]"));
-}
-
-#[test]
-fn a_board_move_changes_only_the_workspace_stage_and_survives_a_restart() {
-    let host = Host::new();
-    let card = host.ok(&["projects", "add", host.0.to_str().unwrap()]);
-    let id = field(&card, "id");
-    for stage in ["todo", "doing", "review", "done"] {
-        let moved = host.ok(&["projects", "move", id, stage]);
-        assert_eq!(moved, card.replace(r#""doing""#, &format!(r#""{stage}""#)));
-    }
-    assert!(!host.run(&["projects", "move", id, "closed"]).status.success());
-    host.ok(&["shutdown"]);
-    assert_eq!(host.ok(&["projects", "list"]), card.replace("doing", "done"));
 }
 
 #[test]
@@ -527,27 +501,8 @@ fn restoring_terminals_saved_before_projects_keeps_helpers_with_their_opener() {
 fn projects_help_lists_actions_and_side_effects_without_connecting() {
     let host = Host::new();
     let help = host.ok(&["projects", "help"]);
-    for word in [
-        "projects",
-        "list",
-        "add",
-        "forget",
-        "open",
-        "move",
-        "link",
-        "github",
-        "github-state",
-        "confirm",
-        "bot-add",
-        "bot-edit",
-        "bot-run",
-        "bot-stop",
-        "bot-history",
-        "bot-remove",
-        "bot-schedule",
-        "Ask",
-    ] {
-        assert!(help.contains(word), "missing {word} in {help}");
+    for word in ["list", "add", "open", "share", "bases", "create", "delete", "forget"] {
+        assert!(help.contains(&format!("\n  {word} ")), "missing {word} in {help}");
     }
     assert_eq!(host.ok(&["projects", "--help"]), help);
     assert!(!host.0.join("r/core.sock").exists());
@@ -571,8 +526,8 @@ fn the_local_cli_can_add_the_current_folder_without_forwarding_it_to_a_bridge() 
 #[test]
 fn replacing_a_workspace_by_a_link_does_not_retarget_saved_actions_or_titles() {
     let host = Host::new();
-    let (folder, id) = host.with_github();
-    let saved = host.ok(&["projects", "move", &id, "done"]);
+    let (folder, id) = host.saved_repo();
+    let saved = host.ok(&["projects", "list"]);
     let archived = host.0.join("Archived");
     std::fs::rename(&folder, &archived).unwrap();
     let other = host.repo();
@@ -584,7 +539,7 @@ fn replacing_a_workspace_by_a_link_does_not_retarget_saved_actions_or_titles() {
     assert!(!unavailable.contains("do-not-follow"), "{unavailable}");
     assert_eq!(field(&unavailable, "id"), id);
     host.fails(&["projects", "open", &id]);
-    host.fails(&["projects", "github", &id]);
+    host.fails(&["projects", "bases", &id]);
     assert_eq!(host.ok(&["layout"]), "");
     std::fs::remove_file(&folder).unwrap();
     std::fs::rename(archived, folder).unwrap();
@@ -630,7 +585,7 @@ fn insecure_project_state_is_refused_without_rewriting_it_or_blocking_shells() {
 }
 
 #[test]
-fn ambiguous_saved_workspace_identities_never_receive_board_updates() {
+fn ambiguous_saved_workspace_identities_never_receive_changes() {
     let host = Host::new();
     for name in ["First", "Other"] {
         std::fs::create_dir(host.0.join(name)).unwrap();
@@ -647,10 +602,39 @@ fn ambiguous_saved_workspace_identities_never_receive_board_updates() {
         let at = damaged.windows(from.len()).position(|chunk| chunk == from.as_bytes()).unwrap();
         damaged[at..at + from.len()].copy_from_slice(to.as_bytes());
         std::fs::write(&path, &damaged).unwrap();
-        assert!(host.fails(&["projects", "move", first, "review"]).contains("Cannot read Projects"));
+        assert!(host.fails(&["projects", "forget", first]).contains("Cannot read Projects"));
         host.ok(&["shutdown"]);
         assert_eq!(std::fs::read(&path).unwrap(), damaged);
     }
     std::fs::write(&path, original).unwrap();
     assert_eq!(host.ok(&["projects", "list"]), saved);
+}
+
+/// The program that answers an Ask has Moonship's program, and nobody's
+/// leave to use it for this.
+#[test]
+fn a_provider_cannot_use_its_ask_to_read_or_change_unrelated_projects() {
+    let host = Host::new();
+    let (_, id) = host.saved_repo();
+    host.install(
+        ".config/moonship/agents/local",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+unset MOONSHIP_TURN MOONSHIP_TERMINAL
+if "$MOONSHIP_EXE" projects list >/dev/null 2>&1; then
+    echo "Provider saw Projects."
+elif "$MOONSHIP_EXE" projects add "$HOME" >/dev/null 2>&1; then
+    echo "Provider changed Projects."
+else
+    echo "Ask stayed private."
+fi
+"#,
+    );
+    host.ok(&["projects", "open", &id]);
+    let answer = host.ok(&["ask", "--parent", "1", "local", "Read the notes."]);
+    assert!(answer.contains("Ask stayed private."), "{answer}");
+    assert_eq!(host.ok(&["projects", "list"]).matches(r#""folder":"#).count(), 1);
+    host.ok(&["write", "1", "\"$MOONSHIP_EXE\" projects list | grep -q 'Orbit' && echo shell-''can-list\r"]);
+    until(|| host.ok(&["read", "1"]).contains("shell-can-list"));
 }

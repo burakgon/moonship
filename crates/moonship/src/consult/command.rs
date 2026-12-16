@@ -57,7 +57,7 @@ pub(super) fn get(id: &str) -> Result<Turn, String> {
     one(Call::Get { id: id.into(), history: false })
 }
 
-pub(crate) fn message(text: &str) -> Result<String, String> {
+fn message(text: &str) -> Result<String, String> {
     if text != "-" {
         return Ok(text.into());
     }

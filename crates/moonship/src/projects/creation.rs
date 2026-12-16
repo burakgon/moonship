@@ -5,7 +5,7 @@ use std::os::unix::net::UnixStream;
 
 pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     let folder = super::saved_folder(&mut core, id)?;
-    let call = Call::saved(id, &folder, "");
+    let call = Call::saved(id, &folder);
     let Answer::Project(project) = workspaces::run(core, false, call).map_err(|issue| issue.message())? else {
         return Err(super::UPDATE.into());
     };
@@ -23,19 +23,18 @@ pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     ))
 }
 
-const USAGE: &str = "Use projects create ID NAME [--base KEY] [--agent PROGRAM] [--link OWNER/REPO#N].";
+const USAGE: &str = "Use projects create ID NAME [--base KEY] [--agent PROGRAM].";
 
 pub(super) fn create(mut core: UnixStream, id: &str, title: &str, mut args: &[&str]) -> Result<String, String> {
     let name = slug(title);
     if name.is_empty() || !super::valid_label(title, 512) {
         return Err(Issue::Invalid.message().into());
     }
-    let (mut base, mut agent, mut link) = (None, None, None);
+    let (mut base, mut agent) = (None, None);
     while let [flag, value, rest @ ..] = args {
         let slot = match *flag {
             "--base" => &mut base,
             "--agent" => &mut agent,
-            "--link" => &mut link,
             _ => return Err(USAGE.into()),
         };
         if value.is_empty() || slot.replace(*value).is_some() {
@@ -47,7 +46,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, mut args: &[&s
         return Err(USAGE.into());
     }
     let folder = super::saved_folder(&mut core, id)?;
-    let call = Call::saved(id, &folder, link.unwrap_or(""));
+    let call = Call::saved(id, &folder);
     let base = if let Some(key) = base {
         if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err("Choose a starting point from projects bases.".into());
@@ -84,10 +83,10 @@ pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str
     super::exchange(&mut core, false, &["share", id, title, agent, executable])
 }
 
-pub(crate) fn creation_slot(
-    core: &mut UnixStream, source: &str, folder: &str, link: &str, title: &str,
-) -> Result<(), Issue> {
-    match super::exchange(core, false, &["creation-slot", source, folder, link, title]).as_deref() {
+/// A Core from before 0.17 reads the link to a GitHub issue after the
+/// folder, here and below. It stays empty.
+pub(crate) fn creation_slot(core: &mut UnixStream, source: &str, folder: &str, title: &str) -> Result<(), Issue> {
+    match super::exchange(core, false, &["creation-slot", source, folder, "", title]).as_deref() {
         Ok("ready") => Ok(()),
         Ok("used") => Err(Issue::Conflict),
         Err(reason) if reason == super::catalog::FULL => Err(Issue::Capacity),
@@ -96,20 +95,16 @@ pub(crate) fn creation_slot(
 }
 
 /// Only this computer's worker sends this Core request, after checking
-/// Git's newly created checkout. Save the local link before opening a tab.
+/// Git's newly created checkout.
 pub(crate) fn open_created(
     core: &mut UnixStream,
     source: &str,
     created: Checkout,
-    link: &str,
     agent: &str,
     executable: &str,
     title: &str,
 ) -> Result<Answer, Issue> {
-    if !link.is_empty() {
-        super::check_link(&created.path, link).map_err(|_| Issue::Save)?;
-    }
-    let args = ["open-created", source, &created.path, link, agent, executable, title];
+    let args = ["open-created", source, &created.path, "", agent, executable, title];
     let result = super::exchange(core, false, &args)
         .map_err(|e| if e == super::CHECK { Issue::Check } else { Issue::Save })?;
     match result.parse().map_err(|_| Issue::Check)? {

@@ -17,7 +17,6 @@ pub struct Call {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Saved {
     id: String,
-    link: String,
     title: String,
     /// Whether to tell where a separate task starts.
     main: bool,
@@ -33,9 +32,9 @@ impl Call {
             browse: None,
         }
     }
-    pub fn saved(id: &str, folder: &str, link: &str) -> Self {
+    pub fn saved(id: &str, folder: &str) -> Self {
         Self {
-            saved: Some(Saved { id: id.into(), link: link.into(), title: String::new(), main: false }),
+            saved: Some(Saved { id: id.into(), title: String::new(), main: false }),
             ..Self::list(0, folder)
         }
     }
@@ -71,7 +70,8 @@ impl Call {
         if let Some(source) = &self.saved {
             let named = !source.title.is_empty();
             let kind = if named { 5 } else if source.main && self.launch.is_none() { 6 } else { 4 };
-            w.u32(kind).str(&source.id).str(&source.link);
+            // Up to 0.16 a link to a GitHub issue stood after the id.
+            w.u32(kind).str(&source.id).str("");
             if named {
                 w.str(&source.title);
             }
@@ -99,16 +99,13 @@ impl Call {
         let mut number = r.u32()?;
         let saved = if let 4..=6 = number {
             let main = number == 6;
-            let id = r.str()?;
-            let link = r.str()?;
+            let (id, _link) = (r.str()?, r.str()?);
             let title = if number == 5 { r.str()? } else { String::new() };
             number = r.u32()?;
-            if terminal != 0 || !crate::projects::valid_source(&id, &link)
-                || number > 2 || number == 1 && !link.is_empty() || main && number != 0
-            {
+            if terminal != 0 || !crate::projects::valid_id(&id) || number > 2 || main && number != 0 {
                 return None;
             }
-            Some(Saved { id, link, title, main })
+            Some(Saved { id, title, main })
         } else {
             None
         };
@@ -251,7 +248,6 @@ fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
                 InProject,
                 Broken,
                 Access,
-                Repository,
                 Save,
                 Capacity,
             ];
@@ -414,9 +410,6 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
     if call.saved.is_some() && root != folder {
         return Err(Issue::Changed);
     }
-    if let Some(saved) = &call.saved && !saved.link.is_empty() {
-        crate::projects::check_link(&root, &saved.link).map_err(|_| Issue::Repository)?;
-    }
     let mut project = describe(&root, &home)?;
     let Some(plan) = call.launch else {
         if call.saved.is_some_and(|saved| saved.main) {
@@ -436,13 +429,13 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
         Target::New { base, name } => {
             if let Some(saved) = &call.saved {
                 let destination = format!("{}/{}", project.destination, name);
-                crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.link, &saved.title)?;
+                crate::projects::creation_slot(&mut core, &saved.id, &destination, &saved.title)?;
             }
             let created = create(&root, &project, &home, base, &name)?;
             if let Some(saved) = call.saved {
                 let executable = if plan.agent.is_empty() { "" } else { &argv[0] };
                 return crate::projects::open_created(
-                    &mut core, &saved.id, created, &saved.link, &plan.agent, executable, &saved.title,
+                    &mut core, &saved.id, created, &plan.agent, executable, &saved.title,
                 );
             }
             match launch(&mut core, &created.path, argv, env) {

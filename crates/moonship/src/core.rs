@@ -350,7 +350,6 @@ impl Core {
         for id in interrupted {
             self.layout.consultations.ended(id, false);
         }
-        self.projects.reattach(&self.layout, |id| self.terminals.get(&id).is_some_and(|t| !t.ended && t.exit_status.is_none()));
         for &id in &ids {
             self.watch_front(id);
         }
@@ -607,7 +606,6 @@ impl Core {
             if self.restore_changed {
                 self.keep_restorable();
             }
-            let bot_timeout = self.bot_timeout();
             let inbox_timeout = self.deliver_inboxes();
             self.publish();
             for id in std::mem::take(&mut self.refit) {
@@ -615,7 +613,7 @@ impl Core {
             }
             let timeout = (!self.finds.is_empty() || !self.refit.is_empty())
                 .then_some(Duration::ZERO)
-                .or_else(|| [bot_timeout, inbox_timeout].into_iter().flatten().min());
+                .or(inbox_timeout);
             let n = self.kq.wait(&mut events, timeout)?;
             for ev in &events[..n] {
                 self.handle(ev)?;
@@ -1439,9 +1437,6 @@ impl Core {
                 let Some(t) = self.terminals.get_mut(&id) else { return };
                 t.exit_status = Some(status);
                 self.layout.consultations.ended(id, false);
-                // A descendant can keep the PTY open after its Helper has
-                // exited. No draft can still target that conversation.
-                self.projects.ended(id, &self.layout.consultations);
                 self.memory_changed = true;
                 t.screen.program_exited();
                 for fd in std::mem::take(&mut t.waiters) {
@@ -1777,7 +1772,6 @@ impl Core {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
         self.layout.consultations.ended(id, false);
-        self.projects.ended(id, &self.layout.consultations);
         if self.layout.questions.clear(id) { self.layout.questions_ended(id); }
         self.memory_changed = true;
         // Output read after the exit may have reported work under way.
@@ -2212,8 +2206,7 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let (title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
     // This flag directs clients to Inbox controls requiring an opener.
-    // Standalone Ask terminals have their own controls in Bots.
-    let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.latest(id).is_some_and(|turn| turn.question.parent != 0);
+    let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);
     wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id) }
 }
 

@@ -369,15 +369,11 @@ fn a_folder_moonship_did_not_make_is_only_taken_off_the_list() {
     assert_eq!(task.branches(), "main\nmine\nms/sidebar-review");
 }
 
+/// It would end halfway through.
 #[test]
-fn bots_and_the_shell_that_asks_are_not_swept_away() {
+fn the_shell_that_asks_is_not_swept_away() {
     let task = Task::new();
-    task.host.install(".config/moonship/agents/local", include_str!("local"));
-    let added = task.host.ok(&["projects", "bot-add", &task.id, "Scout", "local", "Read the notes."]);
-    task.refused("bots");
-    task.host.ok(&["projects", "bot-remove", bot_id(&added)]);
     task.look();
-    // A shell in the workspace would end halfway through.
     let said = task.host.0.join("said");
     let line = format!("{} projects delete {} 2>{}; echo asked\r", env!("CARGO_BIN_EXE_moonship"), task.id, said.display());
     task.host.ok(&["write", "1", &line]);

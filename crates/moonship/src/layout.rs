@@ -750,8 +750,8 @@ impl Layout {
             rows, pinned, focus, folders, workspaces: self.workspaces.clone(), resumes, names,
             helpers: self.helpers.clone(), ..Layout::default()
         };
-        // A standalone Ask has its own saved conversation. Reopening its
-        // named Tab as a shell would interpret a reply as a command.
+        // The Ask of a bot from before 0.17, which is still open. Reopening
+        // its named Tab as a shell would interpret a reply as a command.
         for turn in self.consultations.all() {
             if turn.question.parent == 0 && saved.contains(turn.terminal) {
                 saved.remove(turn.terminal);
@@ -1398,6 +1398,29 @@ mod tests {
         assert_eq!(read.terminals(), (1..=4096).collect::<Vec<_>>());
         assert_eq!(read.helpers_of(1), (2..=4096).rev().collect::<Vec<_>>());
         assert_eq!(read.helpers.root(4096), 1);
+    }
+
+    /// Up to 0.16 a bot asked without an opener. What it left open is a
+    /// conversation in its own Terminal, and nothing an inbox could show.
+    #[test]
+    fn a_bots_conversation_from_before_is_neither_in_an_inbox_nor_restored_as_a_shell() {
+        use crate::consult::{Question, State, Turn};
+        let turn = |terminal: u32, parent| Turn {
+            id: format!("{terminal:032x}"), terminal, number: 1, depth: 1, user: true, unread: false,
+            ran: true, history_shortened: false, state: State::NeedsInput, answer: "Which file?".into(),
+            question: Question { parent, agent: "codex".into(), text: "Read it".into(), ..Default::default() },
+        };
+        let mut layout = Layout::default();
+        (1..=3).for_each(|id| layout.add(id));
+        layout.consultations.push(turn(2, 0), None);
+        assert!(layout.consultations.overview().is_empty());
+        assert_eq!(layout.sidebar().inbox_revision, 0);
+        layout.consultations.push(turn(3, 1), None);
+        assert_eq!(layout.consultations.overview().iter().map(|t| t.terminal).collect::<Vec<_>>(), [3]);
+        assert_ne!(layout.sidebar().inbox_revision, 0);
+        assert!(!layout.consultations.in_inbox(2) && layout.consultations.in_inbox(3));
+        assert_eq!(layout.restorable().terminals(), [1, 3]);
+        assert_eq!(layout.terminals(), [1, 2, 3]);
     }
 
     #[test]

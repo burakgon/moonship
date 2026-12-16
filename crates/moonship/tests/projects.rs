@@ -73,10 +73,8 @@ exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME
         folder
     }
 
-    fn with_github(&self) -> (PathBuf, String) {
+    fn saved_repo(&self) -> (PathBuf, String) {
         let folder = self.repo();
-        git(&folder, &["remote", "add", "origin", "https://github.com/team/Orbit.git"]);
-        self.install("bin/gh", include_str!("projects/gh"));
         let card = self.ok(&["projects", "add", folder.to_str().unwrap()]);
         (folder, field(&card, "id").to_owned())
     }
@@ -85,20 +83,6 @@ exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME
         let out = self.run(args);
         assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
         String::from_utf8(out.stderr).unwrap()
-    }
-
-    fn with_bot(&self) -> (String, String) {
-        let folder = self.0.join("Orbit");
-        std::fs::create_dir(&folder).unwrap();
-        self.install(".config/moonship/agents/local", include_str!("projects/local"));
-        let list = self.ok(&["projects", "add", folder.to_str().unwrap()]);
-        let workspace = field(&list, "id");
-        let added = self.ok(&["projects", "bot-add", workspace, "Scout", "local", "Read the local notes."]);
-        (workspace.to_owned(), bot_id(&added).to_owned())
-    }
-
-    fn wait_status(&self, status: &str) {
-        until(|| self.ok(&["projects", "list"]).contains(&format!(r#""status":"{status}""#)));
     }
 
     fn client(&self, tag: u8, fields: &[u32]) -> Client {
@@ -182,23 +166,6 @@ fn git(folder: &std::path::Path, args: &[&str]) {
     assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-fn bot_id(list: &str) -> &str {
-    field(list.split_once(r#""bots":["#).unwrap().1, "id")
-}
-
-#[track_caller]
-fn assert_only_bot_revision_changed(before: &str, after: &str) {
-    let (old, new) = (field(before, "revision"), field(after, "revision"));
-    assert_ne!(old, new);
-    assert_eq!(new.len(), 32);
-    assert!(new.bytes().all(|b| b.is_ascii_hexdigit()));
-    assert_eq!(after, before.replace(old, new));
-}
-
-fn unix_time() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
-}
-
 fn integer(list: &str, key: &str) -> u64 {
     list.split_once(&format!(r#""{key}":"#))
         .unwrap()
@@ -208,26 +175,6 @@ fn integer(list: &str, key: &str) -> u64 {
         .unwrap()
         .parse()
         .unwrap()
-}
-
-fn clarifying_bot(host: &Host) -> String {
-    let (_, bot) = host.with_bot();
-    host.install(
-        ".config/moonship/agents/local",
-        r#"#!/bin/sh
-set -eu
-prompt=$(cat)
-while [ -f "$HOME/busy" ]; do sleep 0.02; done
-case "$prompt" in
-    *"Which file?"*"notes.txt"*) echo "Checked the notes." ;;
-    *)
-        token=$(printf '%s' "$prompt" | sed -n 's/.*"moonship":"\([0-9a-f]*\)".*/\1/p' | head -1)
-        printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token"
-        ;;
-esac
-"#,
-    );
-    bot
 }
 
 /// A mobile client can request a Split and follow revisions over the
@@ -261,20 +208,14 @@ impl Client {
     }
 }
 
-#[path = "projects/bots.rs"]
-mod bots;
-
 #[path = "projects/bridge.rs"]
 mod bridge;
 
 #[path = "projects/deletion.rs"]
 mod deletion;
 
-#[path = "projects/github.rs"]
-mod github;
-
-#[path = "projects/schedules.rs"]
-mod schedules;
+#[path = "projects/removed.rs"]
+mod removed;
 
 #[path = "projects/workspaces.rs"]
 mod workspaces;

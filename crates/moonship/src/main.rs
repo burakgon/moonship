@@ -247,7 +247,7 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          use the tools in an interactive agent
        moonship mcp [--stdio] [--browser] [--review]    agent tools over stdio
        moonship projects list            saved workspaces on this computer as JSON
-       moonship projects help            workspaces, board, GitHub and Ask bots
+       moonship projects help            create, share and delete workspaces
        moonship review [changes|patch|revisions|worktrees] [--json]
                                          inspect this Terminal’s Git project
        moonship capabilities [topic] [--json]

@@ -16,7 +16,6 @@ struct Draft {
     mode: Option<Mode>,
     folder: String,
     custom: bool,
-    ask_only: bool,
     running: Option<String>,
     started: Option<Instant>,
     number: u32,
@@ -263,7 +262,7 @@ impl Draft {
             match byte {
                 b'\r' | b'\n' if !self.paste => return true,
                 3 | 5 | 14 | 18 | 24 if !self.paste => self.control(byte),
-                b'\t' if !self.paste && self.waiting.is_none() => self.task = !self.ask_only && !self.task,
+                b'\t' if !self.paste && self.waiting.is_none() => self.task = !self.task,
                 8 | 127 if !self.paste => {
                     let end = String::from_utf8_lossy(&self.text);
                     let last = vt::graphemes(&end).last().map_or(0, str::len);
@@ -419,15 +418,11 @@ pub fn helper() -> Result<(), String> {
         let provider = directory::Provider { agent: q.agent.clone(), model: q.model.clone() };
         let agent = provider.title();
         if sender.is_empty() {
-            sender = if q.parent == 0 {
-                "Bot".into()
-            } else {
-                directory::live()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|entry| entry.terminal == q.parent && directory::valid_name(&entry.app))
-                    .map_or_else(|| format!("Terminal @{}", q.parent), |entry| format!("{} @{}", name(&entry.app), q.parent))
-            };
+            sender = directory::live()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|entry| entry.terminal == q.parent && directory::valid_name(&entry.app))
+                .map_or_else(|| format!("Terminal @{}", q.parent), |entry| format!("{} @{}", name(&entry.app), q.parent));
             {
                 let mut draft = DRAFT.lock().unwrap();
                 draft.title = format!("{agent} @{}", turn.terminal);
@@ -435,7 +430,6 @@ pub fn helper() -> Result<(), String> {
                     .and_then(|home| std::path::Path::new(&q.cwd).strip_prefix(home).ok())
                     .map_or_else(|| line(&q.cwd), |path| line(&format!("~/{}", path.display())));
                 draft.custom = provider.custom();
-                draft.ask_only = q.parent == 0;
             }
             print!("\x1b[?2004h");
             println!("\x1b[2m{sender}  →  {agent} @{}\x1b[0m", turn.terminal);

@@ -38,8 +38,8 @@ pub enum Issue {
     InProject,
     Broken,
     Access,
-    Repository,
-    Save,
+    // 17 was a GitHub task of another repository, up to 0.16.
+    Save = 18,
     Capacity,
 }
 impl Issue {
@@ -68,7 +68,6 @@ impl Issue {
             Self::Broken => {
                 "Couldn’t read the project. Check the repository and folder permissions."
             }
-            Self::Repository => "The task doesn’t match this GitHub repository. Refresh Tasks and check the origin.",
             Self::Save => "The worktree was created but could not be saved. Check the folder before trying again.",
             Self::Capacity => "Projects is full. Forget a closed workspace first.",
         }
@@ -123,7 +122,7 @@ pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()).and_then(|p| p.canonicalize().ok())
 }
 
-/// The host resolves the program by name. Never interpret a branch, a task
+/// The host resolves the program by name. Never interpret a branch, a
 /// title or a user-supplied executable path as a command.
 pub(crate) fn program(agent: &str) -> Result<(Vec<String>, Vec<String>)> {
     let (mut argv, _, mut env) = cli::local_shell(&settings::current());
