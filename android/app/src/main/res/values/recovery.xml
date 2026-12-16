@@ -3,22 +3,12 @@
     <string name="draft_enable">Keep unsent drafts on this device?</string>
     <string name="draft_explain">Save up to 32 unsent messages and commands for seven days. Moonship encrypts them on this device. Review the text before using it in the same terminal.</string>
     <string name="draft_privacy">Only text you put in the composer is saved. Ordinary terminal input, login fields and unnamed SSH shells are excluded.</string>
-    <string name="draft_review">Review drafts</string>
-    <string name="draft_open">Review in editor</string>
-    <string name="draft_preview">Review this draft</string>
-    <string name="draft_keep_hint">The draft stays unsent. You can edit the text and check the destination before sending.</string>
-    <string name="draft_agent_hint">The draft opens in Ask. Choose Task again to allow edits.</string>
-    <string name="draft_prior">Delivery of this request was never confirmed. Check the inbox before sending it again.</string>
-    <string name="draft_delete_title">Delete this saved draft?</string>
-    <string name="draft_delete_body">This removes the saved copy from this device.</string>
     <string name="draft_clear">Clear saved drafts</string>
     <string name="draft_clear_title">Clear saved drafts on this device?</string>
     <string name="draft_disable">Turn off recovery and clear drafts?</string>
     <string name="draft_clear_hint">This deletes saved copies for every computer and removes the encryption key. Open editors keep their current text.</string>
     <string name="draft_oversize">Drafts larger than 64 KB stay in memory only.</string>
     <string name="draft_failed">Couldn’t save this draft on the device.</string>
-    <string name="draft_read_error">Couldn’t open the saved drafts on the device.</string>
-    <string name="draft_changed">This draft expired or was already opened in another window.</string>
     <string name="draft_setting_hint">Keep drafts encrypted for seven days</string>
     <string name="draft_turn_off">Turn off and clear</string>
 </resources>

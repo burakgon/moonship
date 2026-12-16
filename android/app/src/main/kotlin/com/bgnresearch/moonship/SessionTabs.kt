@@ -130,28 +130,8 @@ internal fun TabActions(state: WorkspaceState, target: Target) {
         if (target.selected) action()
     }
     Sheet(visibleText(session.tabTitle), close) {
-        CopyText(host.profile.name + " · " + visibleText(session.facts.folder))
         if (!valid()) ErrorNote(t(R.string.target_changed))
         else Group {
-            if (session.facts.conversation) {
-                val chat = session.showChat
-                Detail(t(if (chat) R.string.terminal else R.string.agent_thread),
-                    icon = if (chat) G.SquareTerminal else G.MessagesSquare) { choose { session.presentChat(!chat) } }
-                Rule()
-                if (session.chatOverride != null) {
-                    Detail(t(R.string.agent_chat_reset), Modifier.testTag("tab-default"),
-                        subtitle = t(if (prefs.openChat) R.string.agent_thread else R.string.terminal), icon = G.RotateCcw) {
-                        choose { session.presentChat(null) }
-                    }
-                    Rule()
-                }
-            }
-            Detail(t(if (pinned) R.string.unpin else R.string.pin), Modifier.testTag("tab-pin"),
-                icon = if (pinned) G.PinOff else G.Pin) {
-                if (valid() && pinned == (target.id in host.sidebar.pins)) host.perform(Request.pin(target.id, !pinned))
-                close()
-            }
-            Rule()
             Detail(t(R.string.rename), Modifier.testTag("tab-rename"), icon = G.Pencil) { choose { state.rename = target } }
             Rule()
             Detail(t(R.string.more_tools), icon = G.Ellipsis) { choose { state.actions = target } }

@@ -49,7 +49,7 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
     LaunchedEffect(page.composing) {
         if (page.composing && fleet.panel === page) {
             page.composing = false
-            fleet.open(AgentPage(page.host, page.terminal, forceNew = true))
+            fleet.composeFor(page.terminal)
         }
     }
     if (page.choosingFolder) Sheet(t(R.string.review_change_directory), { page.choosingFolder = false }) {
@@ -125,11 +125,6 @@ private fun ChangeList(fleet: Fleet, page: ReviewPage) {
             }
         } else if (page.source != null) TextButton(onClick = { page.refresh(null) }, enabled = !page.busy) {
             Text(t(R.string.review_working))
-        }
-        if (page.status == R.string.project_no_repo && !page.terminal.raw) {
-            Action(t(R.string.project_choose), Modifier.padding(14.dp), icon = G.Folder, enabled = page.ready) {
-                fleet.open(WorkspacePage(page.terminal))
-            }
         }
         if (searching) Field(page.query, t(R.string.review_filter), Modifier.padding(horizontal = 12.dp),
             icon = G.Search, focus = true) { page.query = it }

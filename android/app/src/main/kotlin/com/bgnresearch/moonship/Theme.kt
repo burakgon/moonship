@@ -62,22 +62,22 @@ internal data class Ink(
 )
 
 private val night = Ink(
-    true, Color(0xFF232429), Color(0xFF2A2B31), Color(0xFF464851), Color(0xFF383A41),
+    true, Color(0xFF1F2024), Color(0xFF2A2B31), Color(0xFF464851), Color(0xFF383A41),
     Color(0xFFF5F5F7), Color(0xFFABAEBA), Color(0xFF999DA9),
     Color(0xFF91B8FF), Color(0xFF122853), Color(0xFFACC9FF),
-    Color(0xFF78DEBA), Color(0xFFFFD187), Color(0xFFFF9F9B),
+    Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF453A),
     TerminalTheme.Dark.copy(foreground = 0xf2f2f7, background = 0x1c1c1e, cursor = 0x0a84ff),
 )
 private val black = night.copy(
-    base = Color.Black, layer = Color(0xFF161617), raised = Color(0xFF3A3A3C),
-    text = Color(0xFFE5E5EA), muted = Color(0xFFAAAAAF), quiet = Color(0xFF9C9CA3),
+    base = Color.Black, layer = Color(0xFF161618), raised = Color(0xFF3A3A3C),
+    text = Color(0xFFE8E8ED), muted = Color(0xFF8E8E93), quiet = Color(0xFF797980),
     hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled,
 )
 private val day = Ink(
-    false, Color(0xFFF4F5F8), Color.White, Color(0xFFDEE5F4), Color(0xFFDDDFE5),
-    Color(0xFF1D1D1F), Color(0xFF636776), Color(0xFF666A77),
+    false, Color(0xFFF3F4F7), Color.White, Color(0xFFDEE5F4), Color(0xFFDDDFE5),
+    Color(0xFF1D1D1F), Color(0xFF646876), Color(0xFF838795),
     Color(0xFF2556AE), Color.White, Color(0xFF345FB6),
-    Color(0xFF117252), Color(0xFF8A560C), Color(0xFFBB332D),
+    Color(0xFF1F9D44), Color(0xFFBD6600), Color(0xFFE0342B),
     TerminalTheme.Light.copy(foreground = 0x1d1d1f, cursor = 0x007aff),
 )
 

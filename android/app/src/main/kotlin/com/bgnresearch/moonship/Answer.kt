@@ -188,14 +188,6 @@ internal fun answerInline(text: String): List<InlineText> {
     return out
 }
 
-internal fun answerQuote(source: String, comment: String, existing: String): String? {
-    val maximum = AgentMessage.MAX_BYTES
-    if (source.length > maximum || comment.length > maximum || existing.length > maximum || source.isBlank()) return null
-    val lines = source.trim().lines().joinToString("\n") { "> $it" }
-    val draft = (if (existing.isEmpty()) "" else existing + "\n\n") + lines + "\n\n" + comment.trim()
-    return draft.takeIf { it.toByteArray().size <= maximum }
-}
-
 internal data class ConversationItem(val id: String, val prompt: String, val answer: String)
 internal data class ConversationMatch(val item: ConversationItem, val excerpt: String, val index: Int, val count: Int)
 

@@ -163,7 +163,7 @@ internal fun DirectSettings(fleet: Fleet, form: DirectPreferences) {
         if (form.activePorts) {
             ErrorNote(t(R.string.direct_ports))
             Action(t(R.string.web_forwarding), Modifier.testTag("direct-ports"), G.Cable, secondary = true,
-                enabled = valid && !form.busy) { fleet.open(PortsPage(host)) }
+                enabled = valid && !form.busy) { fleet.open(BrowserPage(host)) }
         }
         if (!valid) ErrorNote(t(R.string.direct_changed))
         ErrorNote(form.problem?.let { t(it) })

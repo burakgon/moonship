@@ -94,14 +94,6 @@ private val ScreenKind.section get() = when (this) {
 }
 
 @Composable
-internal fun LiveLink(fleet: Fleet, host: Computer, preferred: ScreenKind? = null, dismiss: () -> Unit = {}) {
-    Detail(t(R.string.live_screens), Modifier.testTag("live-open"), t(R.string.live_open), icon = G.Monitor) {
-        dismiss()
-        fleet.open(LivePage(host, preferred))
-    }
-}
-
-@Composable
 internal fun LiveScreens(fleet: Fleet, page: LivePage) {
     val playback = page.playback
     if (playback != null) {

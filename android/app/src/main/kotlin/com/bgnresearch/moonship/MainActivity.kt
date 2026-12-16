@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
                 val dark = ink.dark
                 val secret = fleet.panel is SignIn || fleet.panel is Pairing || fleet.panel is Address ||
                     fleet.panel is AlternateAddress || fleet.panel is DiscoveryPage || fleet.panel is DirectPreferences ||
-                    fleet.panel is OpenProgram
+                    fleet.panel is ShareDraft
                 val secure = fleet.settings.locked || secret || fleet.panel is LivePage || Build.VERSION.SDK_INT < 33
                 DisposableEffect(dark, secure) {
                     val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
@@ -82,11 +82,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-        if (fleet.touches?.intercept(event) { super.dispatchTouchEvent(it) } == true) return true
-        return super.dispatchTouchEvent(event)
-    }
-
     override fun onStart() {
         super.onStart()
         fleet.foreground(true)
@@ -94,7 +89,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         (fleet.panel as? LivePage)?.playback?.stopControl(interrupted = true)
-        BrowserDebugging.owner?.takeIf { it.browser.host in fleet.saved }?.let(BrowserDebugging::disable)
         super.onPause()
     }
 
@@ -143,9 +137,12 @@ class MainActivity : ComponentActivity() {
 internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     val host = fleet.selected
     val page = fleet.panel
-    if (host != null && host.profile.isBridge && host.interactive && !fleet.locked) {
-        val sidebar = host.sidebar
-        LaunchedEffect(host, host.bridge, sidebar.projectsRevision, sidebar.ordered) { host.projects.refresh() }
+    if (!fleet.locked) for (computer in fleet.saved) key(computer) {
+        if (computer.profile.isBridge && computer.interactive) {
+            val sidebar = computer.sidebar
+            LaunchedEffect(computer.bridge, sidebar.projectsRevision, sidebar.ordered) { computer.projects.refresh() }
+            WatchSessionTitles(computer)
+        }
     }
     val messages = remember(page, host, fleet.locked) { SnackbarHostState() }
     var showing by remember(messages) { mutableStateOf<String?>(null) }
@@ -182,25 +179,18 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                 if (fleet.loaded) Box(Modifier.weight(1f)) {
                     key(page, host) {
                         when (page) {
-                            null -> if (host == null) Welcome(fleet) else Workspace(fleet, host)
+                            null -> if (host == null) Home(fleet) else Workspace(fleet, host)
                             Panel.Computers -> Computers(fleet)
                             Panel.Add -> Add(fleet)
                             Panel.Settings -> SettingsScreen(fleet)
                             Panel.KeyBar -> KeyBarSettings(fleet)
                             Panel.Terms -> Terms(fleet)
-                            Panel.Tools -> Tools(fleet)
-                            Panel.Activity -> ActivityScreen(fleet)
                             is Panel.Manage -> Manage(fleet, page.host)
                             is Panel.Diagnostics -> Diagnostics(fleet, page.host)
-                            is Panel.Terminals -> Terminals(fleet, page)
-                            is Panel.Projects -> ProjectPicker(fleet, page)
-                            is GitHubPage -> GitHubScreen(fleet, page)
-                            is BotsPage -> BotsScreen(fleet, page)
-                            is BotEditor -> BotEditorScreen(fleet, page)
-                            is BotConversation -> BotConversationScreen(fleet, page)
+                            is StartWorkspace -> StartSheet(fleet, page)
+                            is ShareDraft -> ShareDraftScreen(fleet, page)
+                            is DeleteWorkspace -> DeleteSheet(fleet, page)
                             is AddProject -> AddProjectScreen(fleet, page)
-                            is MovePanel -> MovePanelScreen(fleet, page)
-                            is OpenProgram -> ProgramScreen(fleet, page)
                             is Address -> AddressForm(fleet, page)
                             is AlternateAddress -> AlternateAddressScreen(fleet, page)
                             is DiscoveryPage -> DiscoveryScreen(page)
@@ -208,23 +198,12 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is SignIn -> LoginForm(fleet, page)
                             is Pairing -> PairForm(fleet, page)
                             is FileBrowser -> FilesScreen(fleet, page)
-                            is WorkspacePage -> WorkspacesScreen(fleet, page)
                             is ProjectFilesPage -> ProjectFilesScreen(fleet, page)
                             is ReviewPage -> ReviewScreen(fleet, page)
                             is CommitPage -> CommitScreen(fleet, page)
-                            is AgentCenter -> AgentCenterScreen(fleet, page)
-                            is AgentPage -> AgentScreen(fleet, page)
-                            is AgentTabPage -> AgentTabScreen(fleet, page)
-                            is Mailbox -> MailboxScreen(page)
                             is BrowserPage -> BrowserScreen(fleet, page)
-                            is DesktopPage -> DesktopScreen(fleet, page)
-                            is SimulatorPage -> SimulatorScreen(fleet, page)
                             is LivePage -> LiveScreens(fleet, page)
                             is MarkupPage -> MarkupScreen(fleet, page)
-                            is MoviePage -> MovieScreen(fleet, page)
-                            is ServicesPage -> ServicesScreen(fleet, page)
-                            is PortsPage -> PortsScreen(fleet, page)
-                            is AgentLibrary -> AgentLibraryScreen(fleet, page)
                         }
                     }
                 }
@@ -232,7 +211,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
         }
         if (!fleet.locked && !undoVisible) {
             val aboveTools = page is FileBrowser || page is ProjectFilesPage || page is ReviewPage ||
-                page is CommitPage || page is WorkspacePage || (page == null && host != null)
+                page is CommitPage || (page == null && host != null)
             SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (aboveTools) 68.dp else 8.dp))
         }
     }

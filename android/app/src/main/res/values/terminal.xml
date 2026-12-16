@@ -12,21 +12,8 @@
     <string name="terminal_end">Program ended with status %1$d</string>
     <string name="terminal_name">Terminal name</string>
     <string name="terminal_find">Find in terminal</string>
-    <string name="terminal_filter">Name, folder, agent or number</string>
-    <string name="terminal_zoom">Zoom pane</string>
-    <string name="terminal_restore">Show split panes</string>
-    <string name="terminal_overview">Terminal overview</string>
-    <string name="split_right">Split right</string>
-    <string name="split_below">Split below</string>
-    <string name="detach_pane">Move to its own tab</string>
-    <string name="balance_panes">Balance panes</string>
     <string name="pin">Pin</string>
     <string name="unpin">Unpin</string>
-    <string name="float_terminal">Floating preview</string>
-    <string name="float_choose">Choose a terminal to preview</string>
-    <string name="float_swap">Swap terminals</string>
-    <string name="float_minimize">Minimize preview</string>
-    <string name="float_restore">Restore preview</string>
     <string name="terminal_close">Close terminal</string>
     <string name="terminal_close_question">Close %1$s?</string>
     <string name="terminal_close_warn">This ends the program on the computer. You can undo the close for a few seconds.</string>
@@ -36,7 +23,6 @@
     </plurals>
     <string name="terminal_closing">Closing %1$s</string>
     <string name="terminal_now">Close now</string>
-    <string name="terminal_history">Scrollback</string>
     <string name="terminal_prompt_prev">Previous prompt</string>
     <string name="terminal_prompt_next">Next prompt</string>
     <string name="terminal_top">Scroll to top</string>
@@ -45,8 +31,6 @@
     <string name="terminal_page_down">Page down</string>
     <string name="terminal_clear">Clear scrollback</string>
     <string name="terminal_clear_warn">Clear the scrollback of %1$s on the computer?</string>
-    <string name="terminal_copy">Copy visible text</string>
-    <string name="terminal_select">Select visible text</string>
     <string name="terminal_clipboard">The computer offers text to copy</string>
     <string name="terminal_link">Open link</string>
     <string name="terminal_link_here">Open on this device</string>
@@ -83,11 +67,8 @@
     <string name="compose_enter_hint">This inserts the text and presses Return. A shell may run the command immediately.</string>
     <string name="compose_discard">Discard draft</string>
     <string name="rename">Rename</string>
-    <string name="move_earlier">Move earlier</string>
-    <string name="move_later">Move later</string>
     <string name="more_tools">More tools</string>
     <string name="split_drag">Resize split</string>
-    <string name="restore_recent">Restore closed terminals</string>
     <string name="keeper_warning">Review the new workspace before typing. Previous terminals may no longer be available.</string>
     <string name="terminal_restoring">Restoring this screen…</string>
     <string name="terminal_interrupted">This screen paused. Refresh to continue.</string>

@@ -22,17 +22,16 @@ internal fun String.hexId() = all { it in '0'..'9' || it in 'a'..'f' || it in 'A
 /** All project paths and revision identities are resolved on the host.
  * The caller captures a particular session and Keeper and rejects later links. */
 class Project private constructor(
-    val terminal: Int, val folder: String, internal val workspaceId: String?, internal val task: GitHubTask?,
+    val terminal: Int, val folder: String, internal val workspaceId: String?,
     private val send: suspend (Request) -> Reply,
 ) {
-    constructor(terminal: Int, folder: String, send: suspend (Request) -> Reply) : this(terminal, folder, null, null, send)
-    constructor(workspace: WorkspaceInfo, task: GitHubTask? = null, send: suspend (Request) -> Reply) :
-        this(0, workspace.folder, workspace.id, task, send)
+    constructor(terminal: Int, folder: String, send: suspend (Request) -> Reply) : this(terminal, folder, null, send)
+    constructor(workspace: WorkspaceInfo, send: suspend (Request) -> Reply) :
+        this(0, workspace.folder, workspace.id, send)
     private val folderKey: ByteArray
 
     init {
         if (workspaceId == null) verify(terminal > 0) else verify(workspaceId.safeLabel() && folder.safeLabel(4096))
-        if (task != null) verify(task.reference.isGitHubReference())
         verify(folder.startsWith('/') && '\u0000' !in folder)
         val bytes = validated { folder.encodeToByteArray(throwOnInvalidSequence = true) }
         verify(bytes.size <= 65_536)
@@ -59,7 +58,7 @@ class Project private constructor(
                 verify(tag == 46)
                 int(4)
                 string(workspaceId)
-                string(task?.reference.orEmpty())
+                string("") // Reserved for older hosts.
             }
             command()
         }

@@ -4,8 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-enum class WorkspaceStage(val key: String) { Todo("todo"), Doing("doing"), Review("review"), Done("done") }
-
 data class WorkspaceInfo(
     val id: String,
     val project: String,
@@ -13,16 +11,18 @@ data class WorkspaceInfo(
     val name: String,
     val folder: String,
     val branch: String,
-    val stage: WorkspaceStage,
     val terminals: List<Int>,
-    val issue: String,
     val git: Boolean = branch.isNotEmpty() || root != folder,
+    val shared: Boolean = false,
+    val deletable: Boolean = false,
 )
 
 class ProjectListing(
     val workspaces: List<WorkspaceInfo>,
-    val bots: List<SavedBot> = emptyList(),
     val agents: List<String> = emptyList(),
+    val sharedWorkspaces: Boolean = false,
+    val workspaceTasks: Boolean = false,
+    val taskAgents: List<String> = emptyList(),
 ) {
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -58,57 +58,31 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
 
     suspend fun open(workspace: String): Int = call("open", workspace) { terminal() }
 
-    suspend fun move(workspace: String, stage: WorkspaceStage): ProjectListing =
-        call("move", workspace, stage.key) { listing() }
-
     suspend fun forget(workspace: String): ProjectListing = call("forget", workspace) { listing() }
 
-    suspend fun addBot(workspace: String, profile: BotProfile): ProjectListing {
-        verify(profile.valid)
-        return call("bot-add", workspace, profile.name, profile.agent, profile.instructions) { listing() }
+    suspend fun create(workspace: String, name: String) = call("create", workspace, name) { terminal() }
+
+    suspend fun rename(workspace: String, name: String): ProjectListing {
+        verify(name.safeLabel(512) && name == name.trim())
+        return call("rename", workspace, name) { listing() }
     }
 
-    suspend fun editBot(bot: SavedBot, profile: BotProfile): ProjectListing {
-        verify(bot.editable && profile.valid)
-        return call("bot-edit", bot.id, profile.name, profile.agent, profile.instructions, *bot.revisionArgument) { listing() }
+    suspend fun deletion(workspace: String): Deletion = call("delete", workspace) {
+        verify(text("workspace") == workspace)
+        val fate = text("folder")
+        verify(fate in setOf("kept", "deleted", "shared", "missing"))
+        val lost = getJSONArray("lost")
+        verify(lost.length() <= 100)
+        Deletion(workspace, receipt(), fate, getJSONArray("terminals").length(), count("uncommitted"),
+            text("branch"), count("commits"), List(lost.length()) { lost.getString(it) }, count("more"))
     }
 
-    suspend fun removeBot(bot: SavedBot): ProjectListing {
-        verify(bot.editable)
-        return call("bot-remove", bot.id, *bot.revisionArgument) { listing() }
+    suspend fun delete(preview: Deletion): Kept = call("delete", preview.workspace, preview.key) {
+        verify(get("deleted") == true)
+        Kept(text("stash"), text("branch"))
     }
 
-    suspend fun runBot(bot: SavedBot, message: String): Int {
-        verify(bot.accepts(message))
-        return call("bot-run", bot.id, message, *bot.revisionArgument) { terminal() }
-    }
-
-    suspend fun history(bot: String): List<BotMessage> = call("bot-history", bot) { history() }
-
-    suspend fun stopBot(bot: SavedBot): ProjectListing {
-        verify(bot.canStop)
-        return call("bot-stop", bot.id, checkNotNull(bot.turn)) { listing() }
-    }
-
-    suspend fun schedule(bot: SavedBot, interval: BotSchedule): ProjectListing =
-        call("bot-schedule", bot.id, interval.minutes.toString(), *bot.revisionArgument) { listing() }
-
-    suspend fun github(workspace: String): GitHubTasks = call("github", workspace) { tasks() }
-
-    suspend fun link(workspace: String, task: GitHubTask?): ProjectListing =
-        call("link", workspace, task?.reference.orEmpty()) { listing() }
-
-    suspend fun changeConfirmedIssue(workspace: String, task: GitHubTask) {
-        verify(task.kind == GitHubTask.Kind.Issue)
-        val state = when (task.state) {
-            GitHubTask.State.Open -> "closed"
-            GitHubTask.State.Closed -> "open"
-            else -> throw LinkException(Failure.Invalid)
-        }
-        call("github-state", workspace, task.repository, "issue", task.number.toString(), state, "confirm") { Unit }
-    }
-
-    private suspend fun <T> call(vararg args: String, parse: JSONObject.() -> T): T {
+    internal suspend fun <T> call(vararg args: String, parse: JSONObject.() -> T): T {
         val request = validated { Request.projects(args) }
         val reply = send(request) as? Reply.Text ?: throw LinkException(Failure.Invalid)
         return withContext(Dispatchers.Default) {
@@ -141,16 +115,39 @@ private fun JSONObject.listing(): ProjectListing {
             val branch = text("branch")
             WorkspaceInfo(
                 id, text("project"), root, text("name"), folder, branch,
-                WorkspaceStage.entries.firstOrNull { it.key == text("stage") } ?: throw LinkException(Failure.Invalid),
                 List(terminals.length()) {
                     val terminal = terminals.get(it) as? Int ?: throw LinkException(Failure.Invalid)
                     terminal.also { verify(it > 0) }
                 },
-                text("issue").also { verify(it.isEmpty() || it.isGitHubReference()) },
                 if (has("git")) get("git") as? Boolean ?: throw LinkException(Failure.Invalid)
                 else branch.isNotEmpty() || root != folder,
+                enabled("shared"), enabled("deletable"),
             )
         }
     }
-    return ProjectListing(workspaces, bots(ids), availableAgents())
+    val tasks = enabled("workspaceTasks")
+    return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
+        if (tasks) programs("taskAgents") else emptyList())
 }
+
+private fun JSONObject.programs(field: String): List<String> {
+    val values = getJSONArray(field)
+    verify(values.length() <= 1024, Failure.Overflow)
+    return List(values.length()) { i ->
+        val value = values.get(i) as? String ?: throw LinkException(Failure.Invalid)
+        value.also { verify(agentName.matches(it)) }
+    }.distinct()
+}
+
+private fun JSONObject.enabled(field: String): Boolean =
+    has(field) && (get(field) as? Boolean ?: throw LinkException(Failure.Invalid))
+
+internal fun JSONObject.receipt() = text("key").also { verify(it.length == 64 && it.hexId()) }
+internal fun JSONObject.count(field: String) =
+    number(field).also { verify(it in 0..Int.MAX_VALUE.toLong()) }.toInt()
+
+class Deletion internal constructor(
+    val workspace: String, internal val key: String, val folder: String, val terminals: Int, val uncommitted: Int,
+    val branch: String, val commits: Int, val lost: List<String>, val more: Int,
+)
+class Kept(val stash: String, val branch: String)

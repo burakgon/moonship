@@ -70,17 +70,9 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
     val tabs = mutableStateListOf<WebTab>()
     // Keep at most one full-resolution local capture per computer.
     var markup by mutableStateOf<Pair<String, MarkupDraft>?>(null)
-    var movie by mutableStateOf<Pair<String, PageClip>?>(null)
-        private set
-
-    fun recording(id: String, clip: PageClip?) {
-        movie?.second?.close()
-        movie = clip?.let { id to it }
-    }
     val ports = mutableStateListOf<WebPort>()
     val closed = mutableStateListOf<SavedPage>()
     val recent = mutableStateListOf<WebAddress>()
-    val saved get() = host.profile.web.filter { it.owner == host.accountKey }
     var selected by mutableStateOf<WebTab?>(null)
         private set
     var newLink by mutableStateOf<WebAddress?>(null)
@@ -108,7 +100,6 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
 
     private fun retire(tab: WebTab) {
         if (markup?.first == tab.id) markup = null
-        if (movie?.first == tab.id) recording(tab.id, null)
         if (!privateSession) {
             closed.add(0, tab.saved(true))
             if (closed.size > 24) closed.removeAt(closed.lastIndex)
@@ -135,26 +126,6 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
         }
     }
 
-    fun save(name: String, onlyTab: Boolean, parameters: Boolean): Boolean {
-        val tab = selected ?: return false
-        if (privateSession || tab !in tabs) return false
-        val entries = if (onlyTab) listOf(tab) else tabs.toList()
-        val title = name.trim()
-        if (title.isBlank() || title.length > 64 || title.any(Char::isISOControl)) return false
-        val group = SavedTabs(host.accountKey, title, entries.map { it.saved(parameters) }, entries.indexOf(tab), onlyTab)
-        group.checked()
-        val old = saved.filterNot { onlyTab && it.bookmark && it.pages.single().url == group.pages.single().url }
-        if (old.count { it.bookmark == onlyTab } >= if (onlyTab) 100 else 24) return false
-        val next = listOf(group) + old
-        if (JSONArray(next.map { it.storage() }).toString().toByteArray().size > 512 * 1024) return false
-        host.change(host.profile.copy(web = next))
-        return true
-    }
-
-    fun forget(group: SavedTabs) {
-        if (group in saved) host.change(host.profile.copy(web = saved - group))
-    }
-
     private fun track(port: WebPort) {
         ports.add(port)
         host.scope.launch {
@@ -165,18 +136,6 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
                 tabs.firstOrNull { it.port === port }?.expire()
             }
         }
-    }
-
-    suspend fun forward(remote: Int, local: Int, ipv6: Boolean, keep: Boolean) {
-        if (privateSession || !host.interactive || host.profile.route == Route.Direct) throw LinkException(Failure.Offline)
-        val stamp = host.connectionId
-        val route = ForwardRoute.ssh(host.service(), remote, ipv6)
-        val link = PortForward.start(route, local, recoverable = keep)
-        if (!host.interactive || stamp != host.connectionId || host.profile.route == Route.Direct) {
-            link.close()
-            throw LinkException(Failure.Offline)
-        }
-        track(WebPort(link, host, preview = false))
     }
 
     suspend fun open(visit: WebVisit) {
@@ -261,8 +220,6 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
         val pages = tabs.toList()
         val active = ports.toList()
         markup = null
-        movie?.second?.close()
-        movie = null
         tabs.clear()
         ports.clear()
         closed.clear()

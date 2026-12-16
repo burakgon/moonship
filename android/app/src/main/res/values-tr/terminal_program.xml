@@ -5,26 +5,5 @@
     <string name="close_helpers">Yardımcıları da kapat (%1$d)</string>
     <string name="close_keep_helpers">Yardımcılar bilgisayarda açık kalır.</string>
     <string name="close_group">Grubu kapat</string>
-    <string name="program_title">Program çalıştır</string>
-    <string name="program_entry">Yeni terminalde bir kabuk komutu veya yardımcı başlatın.</string>
-    <string name="program_command">Kabuk komutu</string>
-    <string name="program_folder">Çalışma klasörü</string>
-    <string name="program_limits">En fazla 64 KiB uzunluğunda bir komut girin. Sekme ve yeni satır dışında denetim karakteri kullanmayın.</string>
-    <string name="program_folder_hint">/ ile başlayan tam bir yol girin veya klasörü boş bırakın.</string>
-    <string name="program_empty">Kabuk açmak için komutu boş bırakın.</string>
-    <string name="program_default">Varsayılan kabuk</string>
-    <string name="program_default_folder">Varsayılan klasör</string>
-    <string name="program_helper">Yardımcı olarak aç</string>
-    <string name="program_parent">Bu terminali Oturumlar bölümünde %1$s altında göster.</string>
-    <string name="program_choices">Yüklü ajanlar</string>
-    <string name="program_action">Terminal aç</string>
-    <string name="program_helper_action">Yardımcı aç</string>
-    <string name="program_review">Başlatmayı gözden geçir</string>
-    <string name="program_owner">%1$s bilgisayarında · %2$s</string>
-    <string name="program_helper_target">%1$s yardımcısı</string>
-    <string name="program_confirm">Bilgisayarda çalıştır</string>
-    <string name="program_run">Çalıştır</string>
-    <string name="program_declined">Bilgisayar bu komutu kabul etmedi. Başka bir terminal açmadan önce klasörü ve programı kontrol edin.</string>
-    <string name="program_uncertain">Başlatıldığı doğrulanamadı. Açılıp açılmadığını Oturumlar bölümünden kontrol edin. Moonship komutu tekrar göndermeyecek.</string>
     <string name="terminal_name_limit">Tek satırda en fazla 256 karakter kullanın.</string>
 </resources>

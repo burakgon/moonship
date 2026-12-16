@@ -18,7 +18,6 @@
     <string name="discover_file_failed">En fazla 4 MB olan güncel bir Tailscale durum JSON dosyası seçin.</string>
     <string name="discover_review">Adres seçimi bağlantı formunu doldurur. Giriş yapmadan önce bilgisayarı doğrularsınız.</string>
     <string name="discover_change">Kaynağı değiştir</string>
-    <string name="discover_servers">Geliştirme sunucularını bul</string>
     <string name="discover_verified_only">Yalnızca doğrulananlar</string>
     <string name="discover_online">Çevrimiçi bilgisayarlar</string>
     <string name="discover_export">Dosya alındığında çevrimiçi</string>

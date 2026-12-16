@@ -51,10 +51,6 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
         page.visit(site.url)
     }
     LaunchedEffect(page, tab) { requester.requestFocus() }
-    LaunchedEffect(page.recorder.failed) {
-        if (page.recorder.failed) page.problem = R.string.movie_failed
-    }
-
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().onPreviewKeyEvent { page.shortcut(it.nativeKeyEvent, fleet) }
             .focusRequester(requester).focusable()) {
@@ -64,7 +60,7 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                         verticalAlignment = Alignment.CenterVertically) {
                         Tool(if (private) G.X else G.ArrowLeft, t(if (private) R.string.close else R.string.web_back),
                             Modifier.testTag("browser-exit")) {
-                            if (page.recorder.busy) page.recorder.stop() else fleet.back()
+                            fleet.back()
                         }
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                             .background(ink.layer).clickable(!private, role = Role.Button) { page.address(true) }
@@ -81,33 +77,14 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                     if (browser.tabs.size > 1) OpenTabs(page, tab)
                 } else Top(t(if (private) R.string.web_private else R.string.browser), host.profile.name,
                     { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
-                    if (!private) Tool(G.Bookmark, t(R.string.web_saved), Modifier.testTag("browser-saved")) {
-                        page.tool = BrowserTool.Saved
-                    }
                 }
             }
             if (page.tool == null) ErrorNote(page.problem?.let { t(it) })
             if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (tab != null) {
                 if (page.search) FindOnPage(page, tab)
-                if (page.picking != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    CopyText(t(R.string.inspect_pick_hint), Modifier.weight(1f))
-                    Tool(G.X, t(R.string.cancel)) { page.picking = null }
-                }
-                if (BrowserDebugging.owner === tab) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    CopyText(t(R.string.inspect_debug_on), Modifier.weight(1f), color = ink.warning)
-                    Tool(G.X, t(R.string.stop)) { BrowserDebugging.disable(tab) }
-                }
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     key(tab) { PageSurface(tab, !host.background) }
-                    page.picking?.let { PickSurface(page, it) }
-                    if (page.recorder.busy) DraggableOverlay(top = true) { position, drag ->
-                        RecordingBadge(page.recorder, position.pointerInput(drag) {
-                            detectDragGestures { change, delta -> change.consume(); drag(delta) }
-                        })
-                    }
                 }
                 if (!page.full) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -136,7 +113,6 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
         if (page.full && tab != null) FloatingBrowserTools(page)
     }
     BrowserDialogs(fleet, page)
-    page.inspection?.let { WebInspectorSheet(fleet, page, it) }
 }
 
 @Composable
@@ -152,16 +128,7 @@ private fun ColumnScope.BrowserStart(fleet: Fleet, page: BrowserPage) {
             CopyText(t(R.string.web_hint, host.profile.name))
             Action(t(R.string.web_url), Modifier.testTag("browser-enter"), G.Globe) { page.address(false) }
             Group {
-                if (host.profile.isBridge) host.selectedSession?.let { source ->
-                    DesktopTabsLink(fleet, source)
-                    Rule()
-                }
-                Detail(t(R.string.web_apps), Modifier.testTag("browser-servers"), icon = G.Radio,
-                    enabled = host.canReadServices) { fleet.open(ServicesPage(host)) }
-                Rule()
-                Detail(t(R.string.web_forwarding), Modifier.testTag("browser-ports"), icon = G.Cable) {
-                    fleet.open(PortsPage(host))
-                }
+                BrowserServers(page)
                 if (browser.closed.isNotEmpty()) {
                     Rule()
                     Detail(t(R.string.web_reopen), Modifier.testTag("browser-reopen"),

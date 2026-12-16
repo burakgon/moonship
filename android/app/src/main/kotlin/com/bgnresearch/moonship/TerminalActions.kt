@@ -31,49 +31,6 @@ import com.bgnresearch.moonship.bridge.Turn
 import java.net.URI
 import kotlinx.coroutines.launch
 
-internal fun Facts.searchable(): String {
-    val activity = when (status) {
-        "working" -> "working running çalışıyor"
-        "blocked" -> "blocked waiting question bekliyor soru"
-        "error" -> "error failure hata"
-        "done" -> "done finished bitti tamamlandı"
-        "idle" -> "idle boşta"
-        else -> ""
-    }
-    return listOf(label, folder, program, name, title, kind, app, status, message, activity,
-        if (needsAttention) "attention dikkat" else "").joinToString(" ")
-}
-
-@Composable
-internal fun Tools(fleet: Fleet) {
-    val host = fleet.selected ?: return
-    Page(t(R.string.workspace_tools), fleet::back, host.profile.name) {
-        ComputerTools(fleet, host)
-    }
-}
-
-@Composable
-internal fun ToolLinks(fleet: Fleet, host: Computer) {
-    Group {
-        Detail(t(R.string.all_terminals), icon = G.List) { fleet.open(Panel.Terminals(host)) }
-        Rule()
-        Detail(t(R.string.manage_computers), icon = G.Laptop) { fleet.open(Panel.Manage(host)) }
-        Rule()
-        Detail(t(R.string.diagnostics), icon = G.Activity) { fleet.open(Panel.Diagnostics(host)) }
-        Rule()
-        Detail(t(R.string.settings), icon = G.Settings) { fleet.open(Panel.Settings) }
-    }
-}
-
-@Composable
-internal fun NewAgentTab(fleet: Fleet, source: Session, dismiss: () -> Unit = {}) {
-    Detail(t(R.string.agent_tab_new), Modifier.testTag("agent-tab-new"), icon = G.PanelsTopLeft,
-        enabled = Target(source).selected && source.facts.exitStatus == null && source.facts.folder.isNotBlank()) {
-        dismiss()
-        fleet.open(AgentTabPage(source))
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Sheet(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -93,187 +50,6 @@ internal fun Sheet(title: String, dismiss: () -> Unit, content: @Composable Colu
                 Tool(G.X, t(R.string.close), onClick = dismiss)
             }
             content()
-        }
-    }
-}
-
-@Composable
-private fun ActionSheet(state: WorkspaceState, target: Target) {
-    val context = LocalContext.current
-    val terminal = target.session
-    val host = target.host
-    val id = target.id
-    val canEdit = target.selected && host.profile.isBridge
-    val row = host.sidebar.rows.indexOfFirst { id in it.ids }
-    val split = host.sidebar.rows.getOrNull(row)?.ids?.size?.let { it > 1 } == true
-    val pinned = id in host.sidebar.pins
-    val dismiss = { state.actions = null }
-    fun perform(request: Request) {
-        dismiss()
-        if (canEdit && target.selected && !state.fleet.locked && state.fleet.panel == null &&
-            host.sidebar.rows.indexOfFirst { id in it.ids } == row
-        ) host.perform(request) else host.notice = R.string.target_changed
-    }
-    SessionTools(state.fleet, target, dismiss) {
-        val file = terminal.document
-        if (file != null) {
-            Group {
-                Detail(t(R.string.doc_open), Modifier.testTag("tools-open-file"), icon = G.TextSearch,
-                    enabled = terminal.canFindFiles && !file.saving) {
-                    dismiss()
-                    if (target.selected) state.fleet.open(ProjectFilesPage(terminal, workspace = state.fleet))
-                }
-                Rule()
-                Detail(visibleText(terminal.tabTitle), Modifier.testTag("tools-return-tab"),
-                    icon = if (terminal.showChat) G.MessagesSquare else G.SquareTerminal) {
-                    dismiss()
-                    if (target.selected) host.select(id)
-                }
-                Rule()
-                Detail(t(R.string.close_tab, visibleText(file.name)), Modifier.testTag("tools-close-file"),
-                    icon = G.X, enabled = !file.saving) {
-                    dismiss()
-                    if (target.selected && terminal.document === file) file.leaving = true
-                }
-            }
-            return@SessionTools
-        }
-        val chat = state.conversation?.takeIf { terminal.showChat && it.shown === terminal }
-        if (chat != null) Group {
-            Detail(t(R.string.agent_search), Modifier.testTag("tools-search-chat"), icon = G.Search) {
-                dismiss()
-                chat.dialog = AgentDialog.Search
-            }
-            Rule()
-            Detail(t(R.string.agent_draft_full), icon = G.Expand, enabled = !chat.draft.sending) {
-                dismiss()
-                chat.dialog = AgentDialog.Expand
-            }
-            Rule()
-            Detail(t(R.string.terminal), Modifier.testTag("tools-show-terminal"), icon = G.SquareTerminal) {
-                dismiss()
-                if (target.selected) terminal.presentChat(false)
-            }
-            val current = chat.waiting ?: chat.history.lastOrNull { it.state == Turn.State.Running }
-            if (current != null) {
-                Rule()
-                Detail(t(R.string.stop), Modifier.testTag("tools-stop-chat"), icon = G.CircleStop, danger = true,
-                    subtitle = visibleText(current.question.summaryLine()), enabled = chat.ready) {
-                    dismiss()
-                    if (target.selected && current in chat.history) chat.plan(TurnAction.Stop, current)
-                }
-            }
-        } else if (!terminal.showChat) Group {
-            Detail(t(R.string.compose), Modifier.testTag("compose-command"), icon = G.SquarePen) { dismiss(); state.composing = target }
-            Rule()
-            Detail(t(R.string.terminal_find), icon = G.Search) { dismiss(); state.finding = target }
-            Rule()
-            Detail(t(R.string.paste), icon = G.ClipboardPaste, enabled = terminal.acceptsInput) {
-                dismiss(); state.paste(terminal, context.pasted())
-            }
-            Rule()
-            Detail(t(R.string.terminal_copy), icon = G.Copy) {
-                val text = terminal.view?.visibleText ?: terminal.screen?.text
-                if (text != null) { context.copy(text); host.notice = R.string.copied }
-                dismiss()
-            }
-            Rule()
-            Detail(t(R.string.terminal_select), icon = G.TextCursorInput) { dismiss(); terminal.view?.selectAll() }
-            Rule()
-            Detail(t(R.string.bar_title), Modifier.testTag("edit-key-bar"), icon = G.Keyboard) {
-                dismiss()
-                state.fleet.open(Panel.KeyBar)
-            }
-        }
-        Section(t(R.string.nav_window))
-        Group {
-            Detail(t(R.string.new_terminal), subtitle = visibleText(terminal.workspaceFolder), icon = G.Plus,
-                enabled = target.valid && !host.projects.changing) {
-                dismiss()
-                if (target.valid) host.projects.newTerminal(state.fleet, terminal)
-            }
-            if (host.profile.isBridge) {
-                Rule()
-                Detail(t(R.string.split_right), icon = G.Columns2, enabled = canEdit) {
-                    dismiss()
-                    host.projects.split(state.fleet, target, Side.Right)
-                }
-                Rule()
-                Detail(t(R.string.split_below), icon = G.Rows2, enabled = canEdit) {
-                    dismiss()
-                    host.projects.split(state.fleet, target, Side.Down)
-                }
-                if (host.sessions.size > 1) {
-                    Rule()
-                    Detail(t(R.string.pane_move), Modifier.testTag("terminal-move"), icon = G.Move, enabled = canEdit) {
-                        dismiss()
-                        if (target.selected) state.fleet.open(MovePanel(terminal))
-                    }
-                }
-                if (split) {
-                    Rule()
-                    Detail(t(R.string.balance_panes), icon = G.LayoutGrid, enabled = canEdit) {
-                        perform(Request.balance(id))
-                    }
-                    Rule()
-                    Detail(t(R.string.detach_pane), icon = G.PanelsTopLeft, enabled = canEdit) {
-                        perform(Request.tab(id, 0))
-                    }
-                }
-            }
-            if (split && host.expanded) {
-                Rule()
-                Detail(t(if (host.zoomed) R.string.terminal_restore else R.string.terminal_zoom), icon = G.Expand) {
-                    dismiss(); host.zoom()
-                }
-            }
-            Rule()
-            Detail(t(if (host.fullScreen) R.string.exit_full_screen else R.string.full_screen), icon = G.Maximize) {
-                dismiss(); host.full()
-            }
-            if (host.sidebar.ordered.size > 1) {
-                Rule()
-                Detail(t(R.string.float_terminal), icon = G.PictureInPicture2) {
-                    dismiss()
-                    state.selectPreview = true
-                    host.overview(true)
-                }
-            }
-        }
-        if (host.profile.isBridge) Group {
-            Detail(t(R.string.rename), icon = G.Pencil, enabled = canEdit) {
-                dismiss(); state.rename = target
-            }
-            Rule()
-            Detail(t(if (pinned) R.string.unpin else R.string.pin), icon = if (pinned) G.PinOff else G.Pin,
-                enabled = canEdit) { perform(Request.pin(id, !pinned)) }
-            host.sidebar.adjacentPosition(row, -1)?.let { position ->
-                Rule()
-                Detail(t(R.string.move_earlier), icon = G.ArrowUp, enabled = canEdit) {
-                    perform(Request.move(id, position))
-                }
-            }
-            host.sidebar.adjacentPosition(row, 1)?.let { position ->
-                Rule()
-                Detail(t(R.string.move_later), icon = G.ArrowDown, enabled = canEdit) {
-                    perform(Request.move(id, position))
-                }
-            }
-        }
-        if (!terminal.showChat) Section(t(R.string.terminal_history))
-        if (!terminal.showChat) Group {
-            Detail(t(R.string.terminal_top), icon = G.ChevronsUp) { dismiss(); terminal.view?.scrollToTop() }
-            Rule()
-            Detail(t(R.string.terminal_prompt_prev), icon = G.ArrowUp) { dismiss(); terminal.view?.jumpPrompt(false) }
-            Rule()
-            Detail(t(R.string.terminal_prompt_next), icon = G.ArrowDown) { dismiss(); terminal.view?.jumpPrompt(true) }
-            Rule()
-            Detail(t(R.string.terminal_live), icon = G.ChevronsDown) { dismiss(); terminal.view?.scrollToBottom() }
-            Rule()
-            Detail(t(R.string.terminal_clear), icon = G.Trash, enabled = target.valid) { dismiss(); state.clear = target }
-        }
-        Action(t(R.string.terminal_close), icon = G.X, danger = true, enabled = target.valid) {
-            dismiss(); state.closing = CloseIntent(target)
         }
     }
 }
@@ -422,7 +198,6 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
     val host = target.host
     val ready = target.selected && session.acceptsInput && session.draft.isNotEmpty()
     var review by remember(target) { mutableStateOf<PasteTarget?>(null) }
-    var voice by remember(target) { mutableStateOf(false) }
     var attach by remember(target) { mutableStateOf(false) }
     val title = t(R.string.compose_target, session.facts.label, host.profile.name)
     fun insert(paste: PasteTarget) {
@@ -436,7 +211,6 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
     Sheet(t(R.string.compose), cancel) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CopyText(title, Modifier.weight(1f))
-            Tool(G.Mic, t(R.string.voice), Modifier.testTag("compose-voice"), enabled = target.selected) { voice = true }
             Tool(G.Paperclip, t(R.string.agent_attach), Modifier.testTag("compose-add"), enabled = target.selected) { attach = true }
             DraftReview(session.recovery, session.draft.isEmpty() && target.selected) {
                 if (target.selected && session.draft.isEmpty()) {
@@ -450,7 +224,6 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
             minLines = 5, maxLines = 12, focus = true,
         ) { if (it.length <= 1_048_576) session.draft = it }
         References(session.references, session.draft, target.selected) { session.draft = it }
-        if (voice) VoiceDialog(remember(target) { DraftDestination.command(target) }, { voice = false })
         if (attach) AttachmentPicker(remember(target) { DraftDestination.command(target) }, { attach = false })
         if (!target.selected) ErrorNote(t(R.string.target_changed))
         val multiline = remember(session.draft) { session.draft.hasLineBreak() }

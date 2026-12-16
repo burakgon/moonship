@@ -42,7 +42,6 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var focusY = 0f
     private var initialSpan = 0f
     private val fingers = FloatArray(2)
-    private var twoTap = false
     private var scale = 1f
     private var anchor: TerminalPosition? = null
     private var program: ProgramScroll? = null
@@ -330,7 +329,6 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         startY = (e.getY(0) + e.getY(1)) / 2
         rawStartX = e.rawX + fingers[0] / 2
         rawStartY = e.rawY + fingers[1] / 2
-        twoTap = tap
         scale = 1f
     }
 
@@ -357,7 +355,6 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         focusX = startX + (e.rawX + fingers[0] / 2 - rawStartX)
         focusY = startY + (e.rawY + fingers[1] / 2 - rawStartY)
         val panning = hypot(focusX - startX, focusY - startY) > config.scaledTouchSlop
-        if (panning) twoTap = false
         if (mode == Mode.TWO && (panning || abs(distance - initialSpan) > config.scaledTouchSlop)) {
             mode = Mode.PINCH
             view.parent?.requestDisallowInterceptTouchEvent(true)
@@ -375,7 +372,6 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         if (finished != Mode.PINCH && finished != Mode.TWO) return
         mode = Mode.IGNORE
         if (finished == Mode.PINCH) view.callbacks.onPinch(focusX, focusY, scale, TerminalGesture.END)
-        else if (twoTap && e.eventTime - downTime < ViewConfiguration.getLongPressTimeout()) view.callbacks.onOverview()
     }
 
     fun onGenericMotion(e: MotionEvent): Boolean {

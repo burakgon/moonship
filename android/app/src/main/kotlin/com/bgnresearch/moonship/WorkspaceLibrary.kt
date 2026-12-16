@@ -1,32 +1,18 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.runtime.*
-import com.bgnresearch.moonship.bridge.BotProfile
-import com.bgnresearch.moonship.bridge.BotSchedule
-import com.bgnresearch.moonship.bridge.BotStatus
 import com.bgnresearch.moonship.bridge.Failure
-import com.bgnresearch.moonship.bridge.GitHubTask
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
-import com.bgnresearch.moonship.bridge.SavedBot
 import com.bgnresearch.moonship.bridge.Side
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
-import com.bgnresearch.moonship.bridge.WorkspaceStage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-
-private data class BotDraftKey(
-    val account: String, val keeper: String?, val workspace: String, val bot: String, val agent: String,
-) {
-    override fun toString() = "BotDraftKey"
-}
-
-private class BotDraft(val recipient: SavedBot, val text: String)
 
 /** One computer's saved workspaces. The live Sidebar owns order, split membership
  * and focus. A directory response can never create or replace a Session. */
@@ -44,56 +30,27 @@ internal class WorkspaceLibrary(private val host: Computer) {
     private var refreshPending = false
     val available get() = host.interactive && snapshot != null && !changing
     private val inspectors = mutableMapOf<String, WorkspaceInspector>()
-    private val drafts = mutableStateMapOf<BotDraftKey, BotDraft>()
     fun inspector(folder: String) = inspectors.getOrPut(folder) { WorkspaceInspector(folder) }
+    /** Pull request numbers this session has read in Changes, by workspace. */
+    val pulls = mutableStateMapOf<String, Int>()
     var showProjects by mutableStateOf(true)
-    val folded = mutableStateSetOf<String>()
-    val foldedProjects = mutableStateSetOf<String>()
     var showContext by mutableStateOf<Boolean?>(null)
 
-    // Drafts stay in memory across page changes and reconnects to the
-    // same account. Replacing the bot or its agent starts an empty field.
-    private fun draftKey(bot: SavedBot) =
-        BotDraftKey(host.accountKey, host.profile.keeper, bot.workspace, bot.id, bot.profile.agent)
+    private fun install(next: ProjectListing?) { snapshot = next }
 
-    fun draft(bot: SavedBot) = drafts[draftKey(bot)]?.text.orEmpty()
-    fun needsReview(bot: SavedBot) = drafts[draftKey(bot)]?.let { it.recipient != bot } == true
-
-    fun changeDraft(bot: SavedBot, value: String) {
-        val key = draftKey(bot)
-        // A second client can edit the bot or answer a question while the
-        // keyboard is open. Further typing must not approve that change.
-        if (value.isEmpty()) drafts.remove(key) else drafts[key] = BotDraft(drafts[key]?.recipient ?: bot, value)
-    }
-
-    fun reviewDraft(bot: SavedBot) {
-        if (bot !in listing.bots) return
-        val key = draftKey(bot)
-        val draft = drafts[key] ?: return
-        drafts[key] = BotDraft(bot, draft.text)
-    }
-
-    fun clearDrafts() = drafts.clear()
-
-    private fun install(next: ProjectListing?) {
-        snapshot = next
-        if (next != null && drafts.isNotEmpty()) {
-            val current = next.bots.mapTo(mutableSetOf(), ::draftKey)
-            drafts.keys.retainAll(current)
-        }
+    fun clear() {
+        snapshot = null
+        reset()
     }
 
     fun reset() {
         generation++
-        snapshot = null
         legacy = false
         failure = null
         detail = null
         changing = false
         refreshPending = false
         inspectors.clear()
-        folded.clear()
-        foldedProjects.clear()
     }
 
     suspend fun refresh(explicit: Boolean = false) {
@@ -148,8 +105,9 @@ internal class WorkspaceLibrary(private val host: Computer) {
         if (saved != null && pending.isEmpty() && saved.workspaces == rows) return@derivedStateOf saved
         ProjectListing(rows + pending.map { (folder, ids) ->
             val label = folder.substringAfterLast('/').ifBlank { folder.ifBlank { host.profile.name } }
-            WorkspaceInfo("", label, folder, label, folder, "", WorkspaceStage.Doing, ids, "")
-        }, saved?.bots.orEmpty(), saved?.agents.orEmpty())
+            WorkspaceInfo("", label, folder, label, folder, "", ids)
+        }, saved?.agents.orEmpty(), saved?.sharedWorkspaces == true,
+            saved?.workspaceTasks == true, saved?.taskAgents.orEmpty())
     }
     val active get() = host.selected?.let(listing::workspace)
     val tabs get() = if (host.profile.isBridge) active?.terminals ?: listOfNotNull(host.selected) else host.sidebar.ordered
@@ -158,7 +116,6 @@ internal class WorkspaceLibrary(private val host: Computer) {
         workspace?.terminals.orEmpty().flatMap { id -> host.sessions[id]?.documents.orEmpty() }
             .filter { it.root == workspace?.folder }
     }
-    val botWaiting get() = listing.bots.any { it.status == BotStatus.Waiting }
 
     fun search(query: String?): List<WorkspaceInfo> {
         val value = query?.trim().orEmpty()
@@ -171,13 +128,13 @@ internal class WorkspaceLibrary(private val host: Computer) {
         if (query.isEmpty() || row.matches(query)) row.terminals else row.terminals.filter { matchesSession(it, query) }
 
     private fun WorkspaceInfo.matches(value: String) = project.contains(value, true) || name.contains(value, true) ||
-        folder.contains(value, true) || branch.contains(value, true) || issue.contains(value, true)
+        folder.contains(value, true) || branch.contains(value, true)
 
     private fun matchesSession(id: Int, value: String): Boolean {
         val session = host.sessions[id] ?: return false
         val facts = session.facts
         val turn = session.latestTurn
-        return session.tabTitle.contains(value, true) || facts.label.contains(value, true) ||
+        return session.documents.any { it.path.contains(value, true) } || session.tabTitle.contains(value, true) || facts.label.contains(value, true) ||
             facts.app.contains(value, true) || facts.folder.contains(value, true) ||
             facts.message.contains(value, true) || turn?.let {
                 it.agent.contains(value, true) || it.question.contains(value, true) || it.answer.contains(value, true)
@@ -190,7 +147,8 @@ internal class WorkspaceLibrary(private val host: Computer) {
         fleet: Fleet, request: suspend ProjectDirectory.() -> T, opensTerminal: Boolean = false, completed: (T) -> Unit,
     ) {
         val bridge = host.bridge ?: return
-        if (!available || fleet.locked || fleet.selected !== host) return
+        if (!available || fleet.locked || host !in fleet.saved) return
+        val original = fleet.selected
         val owner = fleet.panel
         val selected = host.selectedSession
         val opening = if (opensTerminal) host.beginOpening() ?: return else null
@@ -203,7 +161,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
                 val result = ProjectDirectory(host::request).request()
                 if (host.bridge !== bridge || !host.interactive) return@launch
                 if (result is ProjectListing) install(result)
-                if (opening?.current != false && fleet.panel === owner && fleet.selected === host && !fleet.locked &&
+                if (opening?.current != false && fleet.panel === owner && fleet.selected === original && !fleet.locked &&
                     (selected === host.selectedSession || selected == null && result == host.selected)
                 ) completed(result)
                 else if (result is Int) host.notice = R.string.project_opened
@@ -230,67 +188,21 @@ internal class WorkspaceLibrary(private val host: Computer) {
         }
     }
 
+    fun create(fleet: Fleet, row: WorkspaceInfo, name: String) {
+        if (row !in listing.workspaces) return
+        submit(fleet, { create(row.id, name) }, opensTerminal = true) { id -> fleet.show(host, id) }
+    }
+
     fun add(fleet: Fleet, path: String) = submit(fleet, { add(path) }) { fleet.back() }
 
-    fun saveBot(fleet: Fleet, workspace: WorkspaceInfo, profile: BotProfile, previous: SavedBot?) {
-        if (workspace.id.isEmpty() || workspace !in listing.workspaces || profile.agent !in listing.agents) return
-        if (previous != null && (previous !in listing.bots || previous.workspace != workspace.id || !previous.editable)) return
-        submit(fleet, {
-            if (previous == null) addBot(workspace.id, profile) else editBot(previous, profile)
-        }) { fleet.back() }
-    }
-
-    fun runBot(fleet: Fleet, bot: SavedBot, sent: (Int) -> Unit) {
-        val key = draftKey(bot)
-        val draft = drafts[key]
-        val message = draft?.text.orEmpty()
-        val recipient = draft?.recipient ?: bot
-        if (recipient != bot || bot !in listing.bots || !bot.accepts(message)) return
-        val bridge = host.bridge
-        submit(fleet, {
-            val terminal = runBot(recipient, message)
-            // A receipt can arrive after the user has opened another bot.
-            if (host.bridge === bridge && drafts[key] === draft) drafts.remove(key)
-            terminal
-        }) {
-            refreshPending = true
-            sent(it)
-        }
-    }
-
-    fun schedule(fleet: Fleet, bot: SavedBot, interval: BotSchedule) {
-        if (bot !in listing.bots || bot.schedule == interval) return
-        submit(fleet, { schedule(bot, interval) }) {}
-    }
-
-    fun removeBot(fleet: Fleet, bot: SavedBot) {
-        if (bot !in listing.bots || !bot.editable) return
-        submit(fleet, { removeBot(bot) }) { fleet.back() }
-    }
-
-    fun stopBot(fleet: Fleet, bot: SavedBot) {
-        if (bot !in listing.bots || !bot.canStop) return
-        submit(fleet, { stopBot(bot) }) {}
-    }
-
-    fun move(fleet: Fleet, workspace: WorkspaceInfo, stage: WorkspaceStage, moved: () -> Unit) {
-        if (workspace.id.isEmpty() || workspace !in listing.workspaces || workspace.stage == stage) return
-        submit(fleet, { move(workspace.id, stage) }) { moved() }
+    fun rename(fleet: Fleet, workspace: WorkspaceInfo, name: String) {
+        if (workspace !in listing.workspaces || !listing.workspaceTasks) return
+        submit(fleet, { rename(workspace.id, name) }) {}
     }
 
     fun forget(fleet: Fleet, workspace: WorkspaceInfo) {
         if (workspace.id.isEmpty() || workspace.terminals.isNotEmpty() || workspace !in listing.workspaces) return
         submit(fleet, { forget(workspace.id) }) { inspectors.remove(workspace.folder) }
-    }
-
-    fun link(fleet: Fleet, workspace: WorkspaceInfo, task: GitHubTask?) {
-        if (workspace.id.isEmpty() || workspace !in listing.workspaces) return
-        submit(fleet, { link(workspace.id, task) }) {}
-    }
-
-    fun changeIssue(fleet: Fleet, workspace: WorkspaceInfo, task: GitHubTask, refresh: () -> Unit) {
-        if (workspace.id.isEmpty() || workspace !in listing.workspaces || task.kind != GitHubTask.Kind.Issue) return
-        submit(fleet, { changeConfirmedIssue(workspace.id, task) }) { refresh() }
     }
 
     fun open(fleet: Fleet, workspace: WorkspaceInfo) {
@@ -359,8 +271,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
     }
 
     fun activate(fleet: Fleet, workspace: WorkspaceInfo) {
-        if (fleet.selected !== host || fleet.locked || workspace !in listing.workspaces) return
-        foldedProjects.remove(workspace.root)
+        if (host !in fleet.saved || fleet.locked || workspace !in listing.workspaces) return
         val destination = destination(workspace)
         if (destination != null) fleet.show(host, destination.id)
         else if (workspace.terminals.isEmpty()) open(fleet, workspace)
@@ -371,8 +282,6 @@ internal class WorkspaceLibrary(private val host: Computer) {
         if (fleet.selected !== host || fleet.locked || host.sessions[session.id] !== session || session.closing ||
             current?.folder != workspace.folder || current.id != workspace.id
         ) return
-        foldedProjects.remove(workspace.root)
-        folded.remove(workspace.id.ifEmpty { "folder/" + workspace.folder })
         chosen()
         fleet.show(host, session.id)
     }

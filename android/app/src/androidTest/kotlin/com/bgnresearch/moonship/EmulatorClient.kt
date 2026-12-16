@@ -29,7 +29,7 @@ internal abstract class EmulatorClient {
     protected val options get() = InstrumentationRegistry.getArguments()
     protected val context get() = instrumentation.targetContext
     protected val fleet get() = ViewModelProvider(ui.activity)[Fleet::class.java]
-    protected val host get() = checkNotNull(fleet.selected)
+    protected val host get() = checkNotNull(fleet.selected ?: fleet.saved.singleOrNull())
     protected val session get() = checkNotNull(host.selectedSession)
     protected var project = ""
 
@@ -99,7 +99,7 @@ internal abstract class EmulatorClient {
         // Focus on the secure field starts a window resize. Invoke the
         // accessible action so the first IME frame cannot swallow a tap.
         ui.onNodeWithTag("login").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        waitFor("signed in") { fleet.selected?.online == true }
+        waitFor("signed in") { fleet.saved.singleOrNull()?.online == true }
         assertTrue(ui.runOnUiThread { host.profile.login == null && host.link?.login != null })
     }
 
@@ -110,7 +110,7 @@ internal abstract class EmulatorClient {
         click("review-card")
         waitFor("review invite") { (fleet.panel as? Pairing)?.card != null }
         click("approve-pair")
-        waitFor("paired") { fleet.selected?.online == true }
+        waitFor("paired") { fleet.saved.singleOrNull()?.online == true }
         assertTrue(ui.runOnUiThread { host.profile.directOnly && host.link?.direct != null })
     }
 

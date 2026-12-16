@@ -1,5 +1,4 @@
 <resources>
-    <string name="live_open">View a display or window</string>
     <string name="live_intro">Choose a window to see one app. A display shares everything visible on it.</string>
     <string name="live_secure">Direct · Encrypted over QUIC</string>
     <string name="live_control_allowed">Start in view only, then take control if permitted</string>

@@ -1,5 +1,4 @@
 <resources>
-    <string name="live_open">Ekran veya pencere görüntüle</string>
     <string name="live_intro">Tek bir uygulamayı görmek için bir pencere seçin. Bir ekranı seçerseniz üzerinde görünen her şey paylaşılır.</string>
     <string name="live_secure">Direct · QUIC ile şifreli</string>
     <string name="live_control_allowed">Görüntüleyerek başlayın. İzin varsa daha sonra kontrolü alın.</string>

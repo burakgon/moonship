@@ -44,22 +44,9 @@ internal sealed interface Panel {
     data object Settings : Panel
     data object KeyBar : Panel
     data object Terms : Panel
-    data object Tools : Panel
-    data object Activity : Panel
-    class Projects(val host: Computer, board: Boolean = false) : Panel {
-        var board by mutableStateOf(board)
-        var query by mutableStateOf<String?>(null)
-        val expanded = mutableStateMapOf<Computer, Boolean>()
-    }
     class Manage(val host: Computer) : Panel
     class Diagnostics(val host: Computer) : Panel
-    class Terminals(val host: Computer) : Panel {
-        var query by mutableStateOf("")
-        val collapsed = mutableStateSetOf<Computer>()
-        val folded = mutableStateSetOf<Session>()
-        val scroll = LazyListState()
-        var positioned = false
-    }
+
 }
 
 internal sealed class TaskPanel : Panel, Closeable {
@@ -107,7 +94,8 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     val saved = mutableStateListOf<Computer>()
     private val pages = mutableStateListOf<Panel>()
     val panel get() = pages.lastOrNull()
-    var touches: WorkspaceTouch? = null
+    var search by mutableStateOf("")
+    var searchFocus by mutableStateOf(false)
     var selected by mutableStateOf<Computer?>(null)
         private set
     var loaded by mutableStateOf(false)
@@ -179,10 +167,6 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     private fun automatic() {
         if (!loaded || !visible || locked || !allowAutomatic) return
         allowAutomatic = false
-        val last = settings.file.getString("last", null)
-        val preferred = saved.firstOrNull { it.id == last && it.profile.automatic }
-            ?: saved.firstOrNull { it.profile.automatic && !it.needsLogin }
-        if (preferred != null && panel == null) show(preferred)
         saved.filter { it.profile.automatic && !it.needsLogin }.forEach { it.start() }
     }
 
@@ -227,7 +211,6 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
         }
         val host = selected ?: return
         when {
-            host.overview -> host.overview(false)
             host.fullScreen -> host.full()
             host.zoomed -> host.zoom()
             else -> home()
@@ -265,7 +248,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             signIn(host)
             return
         }
-        show(host)
+        if (host.profile.isBridge) home() else show(host)
         if (!host.online && !host.connecting) host.start()
     }
 
@@ -301,7 +284,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             known.adopt(profile)
         }
         app.update(profile, adding = true)
-        show(host)
+        if (profile.isBridge) home() else show(host)
         host.start(credential, prepared)
     }
 

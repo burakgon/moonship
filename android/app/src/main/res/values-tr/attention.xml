@@ -6,11 +6,4 @@
     <string name="waiting_for_you">Sizi bekliyor</string>
     <string name="inferred">Tahmini</string>
     <string name="exited">Sona erdi</string>
-    <string name="next_waiting">Sıradaki bekleyen ajan</string>
-    <string name="all_computers">Tüm bilgisayarlar</string>
-    <string name="all_activity">Tüm etkinlikler</string>
-    <string name="no_attention">Bekleyen istek yok</string>
-    <string name="attention_filter">Bilgisayar, ajan veya klasöre göre ara</string>
-    <string name="inbox">Gelen kutusu</string>
-    <string name="attention_hint">Bilgisayarlarınız bağlıyken bekleyen istekler burada görünür.</string>
 </resources>

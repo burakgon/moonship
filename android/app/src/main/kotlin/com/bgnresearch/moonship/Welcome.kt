@@ -102,10 +102,6 @@ private fun NewConnection(fleet: Fleet, compact: Boolean = false) {
 
 @Composable
 internal fun Welcome(fleet: Fleet) {
-    if (fleet.saved.isNotEmpty()) {
-        Computers(fleet, home = true)
-        return
-    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val sideBySide = maxWidth > 720.dp && (maxHeight < 620.dp || maxWidth >= 900.dp) && !largeText
         val short = maxHeight < 716.dp || largeText
@@ -181,7 +177,6 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
             if (home) Image(painterResource(R.drawable.moonship_mark), null, Modifier.size(50.dp))
             else Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back)
         }) {
-            ActivityTool(fleet, onlyWaiting = true)
             Tool(G.Settings, t(R.string.settings)) { fleet.open(Panel.Settings) }
             Tool(G.Plus, t(R.string.add_computer)) { fleet.open(Panel.Add) }
         }
@@ -214,31 +209,6 @@ internal fun Computers(fleet: Fleet, home: Boolean = false) {
                         if (host.phase == Phase.Stopped && host.failure == Failure.Keeper) fleet.show(host)
                         else if (p.needsLan() && !host.online && !host.connecting) allow { fleet.connect(host) }
                         else fleet.connect(host)
-                    }
-                    if (host.interactive && host.profile.isBridge) {
-                        Rule()
-                        Destinations(fleet, host, LaunchPoint.Computer)
-                    }
-                    if (host.canReadVideo) {
-                        Rule()
-                        Detail(t(R.string.live_screens), Modifier.testTag("computer-live-${host.id}"), icon = G.Monitor) {
-                            allow { fleet.open(LivePage(host)) }
-                        }
-                    }
-                }
-            }
-            Group {
-                Detail(t(R.string.inbox), Modifier.testTag("quick-all-mail"), icon = G.MessagesSquare) {
-                    fleet.open(Mailbox(fleet))
-                }
-                Rule()
-                Detail(t(R.string.activity), Modifier.testTag("quick-all-activity"), icon = G.Activity) {
-                    fleet.open(Panel.Activity)
-                }
-                if (fleet.saved.any { it.canReadServices }) {
-                    Rule()
-                    Detail(t(R.string.servers), Modifier.testTag("quick-all-servers"), icon = G.Server) {
-                        allow { fleet.open(ServicesPage()) }
                     }
                 }
             }
@@ -324,10 +294,6 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                     allow { fleet.open(LivePage(host)) }
                 }
                 Rule()
-            }
-            Detail(t(R.string.web_apps), Modifier.testTag("manage-servers"),
-                subtitle = if (host.interactive) null else t(R.string.web_tunnel_private), icon = G.Server) {
-                allow { fleet.open(ServicesPage(host)) }
             }
         }
         if (p.endpoint.fingerprints.isNotEmpty()) Fingerprints(p)

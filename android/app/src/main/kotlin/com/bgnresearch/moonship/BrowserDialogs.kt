@@ -64,64 +64,20 @@ internal fun BrowserDialogs(fleet: Fleet, page: BrowserPage) {
                     }
                 }
             }
-            Group {
-                Detail(t(R.string.web_save), Modifier.testTag("tabs-save"), icon = G.Save) { page.bookmark(false) }
-                Rule()
-                Detail(t(R.string.web_saved), Modifier.testTag("tabs-saved"), icon = G.Bookmark) { page.tool = BrowserTool.Saved }
-            }
         }
         BrowserTool.Settings -> if (tab != null) WebSettings(tab, close)
-        BrowserTool.Save -> if (tab != null) SaveWebPages(page, tab, close)
-        BrowserTool.Saved -> Sheet(t(R.string.web_saved), close) {
-            val saved = browser.saved
-            if (saved.isEmpty()) CopyText(t(R.string.web_empty))
-            for (one in listOf(true, false)) {
-                val items = saved.filter { it.bookmark == one }
-                if (items.isEmpty()) continue
-                Section(t(if (one) R.string.web_bookmarks else R.string.web_groups))
-                Group {
-                    items.forEachIndexed { i, entry ->
-                        if (i > 0) Rule()
-                        Detail(entry.title, Modifier.testTag("saved-web-$one-$i"),
-                            subtitle = entry.checked().joinToString(" · ") { it.authority },
-                            icon = if (one) G.Bookmark else G.PanelsTopLeft,
-                            end = {
-                                Tool(G.Trash, t(R.string.remove), Modifier.testTag("delete-web-$one-$i"),
-                                    color = ink.warning) { page.removing = entry }
-                            }) { page.restore(entry) }
-                    }
-                }
-            }
-        }
         BrowserTool.CloseOthers -> if (tab != null) Confirm(t(R.string.web_keep),
             t(R.string.web_keep_hint, tab.label), t(R.string.close), close, danger = true) {
             close()
             if (browser.selected === tab) browser.tabs.filter { it !== tab }.forEach(browser::remove)
         }
     }
-    page.recording?.let { source ->
-        val text = t(R.string.movie_info) + if (browser.movie != null) "\n\n" + t(R.string.movie_replace) else ""
-        Sheet(t(R.string.movie_start), { page.recording = null }) {
-            Detail(source.tab.address.authority, icon = G.Globe)
-            CopyText(text)
-            if (!source.valid) ErrorNote(t(R.string.target_changed))
-            Action(t(R.string.movie_start), Modifier.testTag("movie-start"), G.Video,
-                enabled = source.valid) { page.record(fleet, source) }
-        }
-    }
     page.replacingCapture?.let { capture ->
         Confirm(t(R.string.markup_replace), t(R.string.markup_replace_hint), t(R.string.markup_capture),
             { page.replacingCapture = null }, danger = true) { page.capture(fleet, capture) }
     }
-    page.removing?.let { item ->
-        Confirm(t(R.string.web_forget), item.title + "\n" + host.profile.name, t(R.string.remove),
-            { page.removing = null }, danger = true) {
-            page.removing = null
-            browser.forget(item)
-        }
-    }
     page.request?.let { visit ->
-        PreviewReview(visit, page.group, { page.request = null; page.group = null }) { page.start(visit) }
+        PreviewReview(visit, { page.request = null }) { page.start(visit) }
     }
 }
 
@@ -133,7 +89,6 @@ internal fun WebSuggestions(page: BrowserPage) {
     val candidates = mutableSetOf<String>()
     for ((header, choices) in listOf(
         R.string.web_terminal_links to terminal, R.string.web_recent to recent,
-        R.string.web_bookmarks to page.browser.saved.filter { it.bookmark }.map { it.checked().single() },
     )) {
         val entries = choices.filter { candidates.add(it.url) }.take(8)
         if (entries.isEmpty()) continue
@@ -173,57 +128,11 @@ private fun WebTools(fleet: Fleet, page: BrowserPage, tab: WebTab, close: () -> 
         if (!private) {
             Group {
                 Detail(t(R.string.markup_capture), Modifier.testTag("web-capture"), icon = G.Camera,
-                    enabled = tab.loadedPage && !page.recorder.busy) { page.capture(fleet) }
+                    enabled = tab.loadedPage) { page.capture(fleet) }
                 if (page.browser.markup != null) {
                     Rule()
                     Detail(t(R.string.markup_resume), Modifier.testTag("web-markup-resume"),
                         icon = G.PencilLine) { page.resumeMarkup(fleet) }
-                }
-                Rule()
-                if (page.recorder.busy) {
-                    Detail(t(R.string.movie_end), Modifier.testTag("web-stop-record"), icon = G.CircleStop, danger = true,
-                        enabled = page.recorder.started) { close(); page.recorder.stop() }
-                } else {
-                    Detail(t(R.string.movie_start), Modifier.testTag("web-record"), icon = G.Video,
-                        enabled = tab.loadedPage, onClick = page::requestMovie)
-                    if (page.browser.movie != null) {
-                        Rule()
-                        Detail(t(R.string.movie_view), Modifier.testTag("web-movie"), icon = G.CirclePlay) {
-                            page.reviewMovie(fleet)
-                        }
-                    }
-                }
-                Rule()
-                Detail(t(R.string.inspect_pick), Modifier.testTag("web-pick"), icon = G.MousePointer2,
-                    enabled = tab.loadedPage) { page.inspect(true) }
-                Rule()
-                Detail(t(R.string.inspect_page), Modifier.testTag("web-report"), icon = G.ChartNoAxesCombined,
-                    enabled = tab.loadedPage) { page.inspect(false) }
-            }
-            Group {
-                Detail(t(R.string.web_mark), Modifier.testTag("web-mark"), icon = G.Bookmark) { page.bookmark(true) }
-                Rule()
-                Detail(t(R.string.web_save), Modifier.testTag("group-save"), icon = G.Save) { page.bookmark(false) }
-                Rule()
-                Detail(t(R.string.web_saved), Modifier.testTag("group-open"), icon = G.PanelsTopLeft) {
-                    page.tool = BrowserTool.Saved
-                }
-            }
-            Group {
-                if (host.profile.isBridge) host.selectedSession?.let { source ->
-                    DesktopTabsLink(fleet, source, close)
-                    Rule()
-                }
-                if (host.canReadVideo) {
-                    LiveLink(fleet, host, com.bgnresearch.moonship.bridge.ScreenKind.Browser, close)
-                    Rule()
-                }
-                Detail(t(R.string.web_apps), Modifier.testTag("web-services"), icon = G.Radio,
-                    enabled = host.canReadServices) { close(); fleet.open(ServicesPage(host)) }
-                Rule()
-                Detail(t(R.string.web_forwarding), Modifier.testTag("web-ports"), icon = G.Cable) {
-                    close()
-                    fleet.open(PortsPage(host))
                 }
             }
             Group {
@@ -264,30 +173,5 @@ private fun WebSettings(tab: WebTab, close: () -> Unit) {
             Text("${tab.viewport} dp")
         }
         Action(t(R.string.done), Modifier.testTag("web-settings-close"), G.Check, onClick = close)
-    }
-}
-
-@Composable
-private fun SaveWebPages(page: BrowserPage, tab: WebTab, close: () -> Unit) {
-    val one = page.saveOne
-    val title = t(if (one) R.string.web_mark else R.string.web_save)
-    val browser = page.browser
-    var name by remember(tab, one) { mutableStateOf(if (one) tab.label.take(64) else "") }
-    var parameters by remember(tab, one) { mutableStateOf(false) }
-    val sources = if (one) listOf(tab) else browser.tabs.toList()
-    Sheet(title, close) {
-        Field(name, t(R.string.name), Modifier.testTag("web-save-name"), focus = !one) {
-            name = it.take(64)
-            page.problem = null
-        }
-        CopyText(t(R.string.web_storage))
-        if (sources.any { it.address.parameters }) Group {
-            Toggle(t(R.string.web_parameters), parameters, subtitle = t(R.string.web_sensitive)) { parameters = it }
-        }
-        for (item in sources) SelectionContainer { CopyText(item.address.saved(parameters)) }
-        ErrorNote(page.problem?.let { t(it) })
-        Action(title, Modifier.testTag("web-save"), G.Save, enabled = name.isNotBlank()) {
-            if (browser.save(name, one, parameters)) close() else page.problem = R.string.web_limit
-        }
     }
 }
