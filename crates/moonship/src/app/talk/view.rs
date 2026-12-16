@@ -774,7 +774,11 @@ impl Talk {
             let found = query.as_deref().map(|q| (q, current.as_ref().filter(|(id, _)| *id == row.id).map(|(_, n)| *n)));
             let (pictures, waker) = (&mut self.pictures, &self.waker);
             let mut want = |path: &str, w: i32, h: i32| pictures.want(waker, path, w.max(0) as usize, h.max(0) as usize, feed::THUMB_RADIUS * scale);
-            drawn += paint_row(row, k, p, t, x, y, frame, spin, lit, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
+            let hovered = match &hover {
+                Some(Hit::Act(h)) => Some(h),
+                _ => None,
+            };
+            drawn += paint_row(row, k, p, t, x, y, frame, spin, (lit, hovered), (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
         }
         self.found_drawn = drawn;
         p.marks.push(Mark::Clip(None));
@@ -961,6 +965,26 @@ fn shift(line: &text::Line, pans: &[f64]) -> f64 {
     if line.pan == 0 { 0. } else { pans.get(usize::from(line.pan) - 1).copied().unwrap_or(0.) }
 }
 
+/// The room between a note's buttons.
+const NOTE_GAP: f64 = 8.;
+
+fn note_button_width(name: &str) -> f64 {
+    text::wide(Style::Heading, name) + 26.
+}
+
+/// The action of the button of a note at `x` from its left, if any.
+fn note_button(actions: &[(String, String)], x: f64) -> Option<&str> {
+    let mut at = 0.;
+    for (id, name) in actions {
+        let width = note_button_width(name);
+        if x >= at && x <= at + width {
+            return Some(id);
+        }
+        at += width + NOTE_GAP;
+    }
+    None
+}
+
 fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     // A file sent with a message opens as Files opens it, where the chat's
     // computer said where it is.
@@ -995,10 +1019,11 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
                 return Some(Hit::File(path, line));
             }
         }
-        if let Body::Note { action: Some(_), laid, .. } = &row.body
+        if let Body::Note { actions, laid, .. } = &row.body
+            && !actions.is_empty()
             && y > laid.height + 8.
         {
-            return row.act.clone().map(Hit::Act);
+            return note_button(actions, x).map(|id| Hit::Act(Act::Note(row.id.clone(), id.to_owned())));
         }
         if let Body::Bubble { laid, .. } = &row.body
             && y > laid.height + 18.
@@ -1022,7 +1047,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
 type Marked<'s> = (Option<&'s (Point, Point)>, Option<(&'s str, Option<usize>)>);
 
 #[allow(clippy::too_many_arguments)]
-fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, lit: bool, (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&str, i32, i32) -> Option<u64>) -> usize {
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, (lit, hovered): (bool, Option<&Act>), (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&str, i32, i32) -> Option<u64>) -> usize {
     let mut shown = 0;
     let c = &t.chrome;
     let scale = frame.scale;
@@ -1137,7 +1162,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             p.text(Rect { x: x + px(24.), width: w - px(24.), ..r }, text, Style::Quiet, Align::Start, if state == "done" { c.tertiary } else { c.label });
         }
-        Body::Note { laid, tone, action } => {
+        Body::Note { laid, tone, actions } => {
             let (icon, ink) = match tone.as_str() {
                 "warn" => (Some(Icon::Question), Ink::Amber),
                 "bad" => (Some(Icon::Warn), Ink::Red),
@@ -1159,11 +1184,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 ..(**laid).clone()
             };
             text::paint(&tinted, p, t, x + left, y + px(4.), clip, hover, pans);
-            if let Some((_, name)) = action {
-                let bw = text::wide(Style::Heading, name) + 26.;
-                let b = Rect { x, y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };
+            let mut at = 0.;
+            for (id, name) in actions {
+                let bw = note_button_width(name);
+                let b = Rect { x: x + px(at), y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };
+                let lit = hovered.is_some_and(|h| matches!(h, Act::Note(item, action) if *item == row.id && action == id));
                 p.fill(b, 9., tint(c.label, if lit { 0x24 } else { 0x17 }));
                 p.text(b, name, Style::Heading, Align::Center, c.label);
+                at += bw + NOTE_GAP;
             }
         }
         Body::Answered { said, code, by, yes } => {
@@ -1308,5 +1336,20 @@ fn selected(laid: &text::Laid, k: usize, selection: Option<&(Point, Point)>, p: 
         };
         let (x0, x1) = (at(from), if to > from { at(to) } else { at(from) + 4. });
         p.fill(Rect { x: x + px(line.x + x0), y: y + px(line.y), width: px(x1 - x0).max(1), height: px(line.height) }, 0., color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_notes_buttons_are_found_where_each_is_and_nowhere_between() {
+        let both = [("start".to_owned(), "Start Anyway".to_owned()), ("again".to_owned(), "Run Again".to_owned())];
+        let first = note_button_width("Start Anyway");
+        assert_eq!(note_button(&both, 4.), Some("start"));
+        assert_eq!(note_button(&both, first + NOTE_GAP / 2.), None);
+        assert_eq!(note_button(&both, first + NOTE_GAP + 4.), Some("again"));
+        assert_eq!(note_button(&both, first + NOTE_GAP + note_button_width("Run Again") + 4.), None);
     }
 }

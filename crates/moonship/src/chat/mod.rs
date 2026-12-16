@@ -165,6 +165,11 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                     "--after" => new.after = Some(value.parse().map_err(|_| "--after takes a process")?),
                     // The first words, as they are: also "-".
                     "--first" => new.message = Some(value),
+                    // A new workspace's setup, run first.
+                    "--setup" => new.setup.get_or_insert_with(Default::default).command = value,
+                    "--setup-root" => new.setup.get_or_insert_with(Default::default).root = value,
+                    "--setup-path" => new.setup.get_or_insert_with(Default::default).path = value,
+                    "--setup-name" => new.setup.get_or_insert_with(Default::default).name = value,
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -208,12 +213,23 @@ struct New<'a> {
     message: Option<String>,
     /// An agent not yet proven with a real turn, started for tests.
     unproven: bool,
+    /// What runs before the agent's first process.
+    setup: Option<Box<drive::setup::Plan>>,
 }
 
 /// The program of a chat's Terminal.
 fn program(start: Start) -> Result<(), String> {
     let folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     let mut first = None;
+    // A new workspace's setup: kept in the head, run before the agent.
+    let setup = match &start {
+        Start::New(new) => new.setup.as_deref().cloned().filter(|plan| !plan.command.trim().is_empty()),
+        _ => None,
+    };
+    let with_setup = |head: J| match &setup {
+        Some(plan) => head.with("setup", plan.json()),
+        None => head,
+    };
     let (talk, driver): (talk::Talk, Box<dyn drive::Driver>) = match start {
         Start::Play(file) => {
             let (head, player) = play::load(file)?;
@@ -297,10 +313,11 @@ fn program(start: Start) -> Result<(), String> {
                 .with("session", session.as_str())
                 .with("version", env!("CARGO_PKG_VERSION"))
                 .with("created", js::now_ms());
-            let talk = talk::Talk::create(&chat, head)?;
+            let talk = talk::Talk::create(&chat, with_setup(head))?;
             let mut codex = drive::codex::Codex::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
             first = new.message.filter(|m| !m.trim().is_empty());
             if first.is_none()
+                && setup.is_none()
                 && let Err(why) = codex.start()
             {
                 eprintln!("moonship: {why}");
@@ -321,10 +338,11 @@ fn program(start: Start) -> Result<(), String> {
                 .with("session", session.as_str())
                 .with("version", env!("CARGO_PKG_VERSION"))
                 .with("created", js::now_ms());
-            let talk = talk::Talk::create(&chat, head)?;
+            let talk = talk::Talk::create(&chat, with_setup(head))?;
             let mut acp = drive::acp::Acp::new(new.agent, &chat, &folder, &session, new.model.clone(), new.mode.clone());
             first = new.message.filter(|m| !m.trim().is_empty());
             if first.is_none()
+                && setup.is_none()
                 && let Err(why) = acp.start()
             {
                 eprintln!("moonship: {why}");
@@ -351,7 +369,7 @@ fn program(start: Start) -> Result<(), String> {
             if let Some(model) = &new.model {
                 head.set("model", model.as_str());
             }
-            let mut talk = talk::Talk::create(&chat, head)?;
+            let mut talk = talk::Talk::create(&chat, with_setup(head))?;
             let mut claude = drive::claude::Claude::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
             claude.after(new.after);
             if new.resume.is_some() {
@@ -366,12 +384,24 @@ fn program(start: Start) -> Result<(), String> {
             // the journal.
             if new.resume.is_none()
                 && first.is_none()
+                && setup.is_none()
                 && let Err(why) = claude.start()
             {
                 eprintln!("moonship: {why}");
             }
             (talk, Box::new(claude))
         }
+    };
+    // The setup first, before the agent's first process; opened again in
+    // the middle of it, it is not run again by itself.
+    let driver: Box<dyn drive::Driver> = match (setup, talk.head.get("setup").and_then(drive::setup::Plan::of)) {
+        (Some(plan), _) => Box::new(drive::setup::Setup::new(driver, &talk.chat, plan)),
+        (None, Some(plan)) => match talk.item(drive::setup::STEP).as_ref().and_then(|step| step.str("state").map(str::to_owned)).as_deref() {
+            None | Some("doing") => Box::new(drive::setup::Setup::interrupted(driver, &talk.chat, plan)),
+            Some("failed") if talk.item(drive::setup::NOTE).is_some_and(|note| note.str("kind") == Some("note")) => Box::new(drive::setup::Setup::undecided(driver, &talk.chat, plan)),
+            _ => driver,
+        },
+        _ => driver,
     };
     let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
     let path = host::socket_path(&terminal);

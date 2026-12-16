@@ -61,10 +61,12 @@ fn over_a_bridge_the_setup_is_the_other_computers() {
 }
 
 /// A stand-in `pnpm` that says where and with what it ran, fails while
-/// `$HOME/fail` is there and hangs while `$HOME/hang` is.
+/// `$HOME/fail` is there and hangs while `$HOME/hang` is, in a `sleep` of
+/// its own for the seconds it says.
 const PNPM: &str = r#"#!/bin/sh
 echo "pnpm $* in $(pwd -P) root=$MOONSHIP_PROJECT_ROOT path=$MOONSHIP_WORKSPACE_PATH name=$MOONSHIP_WORKSPACE_NAME conductor=$CONDUCTOR_ROOT_PATH" >> "$HOME/setup-ran"
-if [ -e "$HOME/hang" ]; then sleep 60; fi
+echo "Progress: resolved 1, reused 1"
+if [ -e "$HOME/hang" ]; then t=$(cat "$HOME/hang"); sleep "${t:-60}"; fi
 if [ -e "$HOME/fail" ]; then echo "ERR_PNPM_OUTDATED_LOCKFILE"; exit 1; fi
 echo "Done in 0.4s"
 "#;
@@ -145,4 +147,173 @@ fn a_failed_setup_asks_and_runs_again_or_starts_the_agent_anyway_and_control_c_e
     host.ok(&["write", &terminal, "R"]);
     until(|| host.0.join("agent-started").exists());
     assert!(screen(&host, &terminal).contains("Done in 0.4s"));
+}
+
+/// A Moonship whose person's shell is `shell`, whose startup file says
+/// things on both outputs, puts a stand-in pnpm on the PATH and defines a
+/// function, as pnpm's and bun's installers, nvm, fnm and mise do in
+/// .zshrc, which only an interactive shell reads; bash, as a login shell,
+/// reads .bash_profile. The project's setup is `pnpm install … && nvmish
+/// use`, ticked.
+fn their_shell(shell: &str) -> (Host, PathBuf, String) {
+    let host = Host::new();
+    // The Core, and so its Terminals, have the shell of what started it.
+    let out = host.command(&["projects", "list"]).env("SHELL", shell).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let file = if shell.ends_with("/zsh") { ".zshrc" } else { ".bash_profile" };
+    fs::write(
+        host.0.join(file),
+        format!("echo '{file} says hello'\necho '{file} warns' >&2\nexport PATH=\"$HOME/from-rc:$PATH\"\nnvmish() {{ echo \"nvm-like function in $(pwd -P): $*\"; }}\n"),
+    )
+    .unwrap();
+    host.install("from-rc/pnpm", PNPM);
+    host.install("bin/codex", AGENT);
+    let (repo, id) = host.saved_repo();
+    fs::write(repo.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    host.ok(&["projects", "setup", repo.to_str().unwrap(), "--set", "pnpm install --frozen-lockfile && nvmish use"]);
+    (host, repo, id)
+}
+
+/// Whether a process runs with exactly these words, on this computer.
+fn running(words: &str) -> bool {
+    let out = Command::new("ps").args(["-A", "-o", "command="]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == words)
+}
+
+/// What a person's own Terminal finds, the setup finds; what the startup
+/// files print is not shown; Control-C ends the shell and all it runs, and
+/// then the question is asked: for a setup whose program has a child of
+/// its own (`hangs`, the seconds of its `sleep`) and for one that is the
+/// command itself and ignores nothing (`sleep SLEEPS`).
+fn in_a_terminal_with(shell: &str, hangs: &str, sleeps: &str) {
+    let (host, repo, id) = their_shell(shell);
+    let reply = host.ok(&["projects", "create", &id, "Their shell", "--agent", "codex", "--task", "Go"]);
+    let terminal = integer(&reply, "terminal").to_string();
+    until(|| host.0.join("agent-started").exists());
+    let shown = screen(&host, &terminal);
+    let workspace = PathBuf::from(field(&host.ok(&["projects", "bases", &id]), "destination")).join("their-shell").canonicalize().unwrap();
+    assert!(shown.contains("$ pnpm install --frozen-lockfile && nvmish use") && shown.contains("Done in 0.4s"), "{shown}");
+    // Its line as long as the folder's name, over two of the screen.
+    assert!(shown.replace('\n', "").contains(&format!("nvm-like function in {}: use", workspace.display())), "{shown}");
+    for unseen in ["says hello", "warns", "job control", "logout", "not found", "ttou"] {
+        assert!(!shown.contains(unseen), "{unseen}: {shown}");
+    }
+    assert!(fs::read_to_string(host.0.join("setup-ran")).unwrap().contains(&format!("in {}", workspace.display())));
+    // Control-C, where the setup's program has a child of its own.
+    fs::write(host.0.join("hang"), hangs).unwrap();
+    fs::remove_file(host.0.join("agent-started")).unwrap();
+    let reply = host.ok(&["projects", "create", &id, "Hangs", "--agent", "codex", "--task", "Go"]);
+    let terminal = integer(&reply, "terminal").to_string();
+    let child = format!("sleep {hangs}");
+    until(|| running(&child));
+    // The row says what the Terminal does: the setup, then that it failed.
+    until(|| host.ok(&["status"]).contains(&format!("{terminal}\tworking\t-\tcodex\tSetting up: pnpm install")));
+    host.ok(&["write", &terminal, "\u{3}"]);
+    until(|| screen(&host, &terminal).contains("Setup was stopped."));
+    assert!(screen(&host, &terminal).contains("Press Return to start Codex anyway, R to run it again."), "{}", screen(&host, &terminal));
+    until(|| host.ok(&["status"]).contains(&format!("{terminal}\terror\t-\tcodex\tSetup failed")));
+    until(|| !running(&child));
+    assert!(!host.0.join("agent-started").exists());
+    fs::remove_file(host.0.join("hang")).unwrap();
+    host.ok(&["write", &terminal, "R"]);
+    until(|| host.0.join("agent-started").exists());
+    // Control-C, where the setup is one program that ignores nothing.
+    host.ok(&["projects", "setup", repo.to_str().unwrap(), "--set", &format!("sleep {sleeps}")]);
+    fs::remove_file(host.0.join("agent-started")).unwrap();
+    let reply = host.ok(&["projects", "create", &id, "Sleeps", "--agent", "codex", "--task", "Go"]);
+    let terminal = integer(&reply, "terminal").to_string();
+    let alone = format!("sleep {sleeps}");
+    until(|| running(&alone));
+    host.ok(&["write", &terminal, "\u{3}"]);
+    until(|| screen(&host, &terminal).contains("Setup was stopped."));
+    until(|| !running(&alone));
+    host.ok(&["write", &terminal, "\r"]);
+    until(|| host.0.join("agent-started").exists());
+}
+
+#[test]
+fn in_a_terminal_the_setup_finds_what_zsh_finds_after_its_zshrc_and_control_c_ends_it() {
+    in_a_terminal_with("/bin/zsh", "6047", "6048");
+}
+
+#[test]
+fn in_a_terminal_the_setup_finds_what_bash_finds_after_its_bash_profile_and_control_c_ends_it() {
+    in_a_terminal_with("/bin/bash", "6057", "6058");
+}
+
+/// Does what a window's button does to an item of the chat in `terminal`.
+fn act(host: &Host, terminal: &str, item: &str, action: &str) {
+    use std::io::{BufRead, Write};
+    use std::process::Stdio;
+    let mut relay = host.command(&["chat", "connect", terminal]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = relay.stdin.take().unwrap();
+    let mut lines = std::io::BufReader::new(relay.stdout.take().unwrap()).lines().map_while(Result::ok);
+    writeln!(input, r#"{{"hello":1,"app":"test","by":"Burak's MacBook","last":0}}"#).unwrap();
+    assert!(lines.any(|line| line.starts_with(r#"{"ready":true"#)));
+    writeln!(input, r#"{{"key":"act","do":"act","id":"{item}","action":"{action}"}}"#).unwrap();
+    let answer = lines.find(|line| line.contains(r#""re":"act""#)).unwrap();
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    drop(input);
+    relay.wait().unwrap();
+}
+
+/// In a chat the setup is its first step, with what the person's shell
+/// finds and none of what its startup file prints, the first words
+/// waiting under it; Stop ends it and all it started, and the note offers
+/// to run it again or start anyway.
+fn in_a_chat_with(shell: &str, hangs: &str) {
+    let (host, repo, id) = their_shell(shell);
+    host.install("bin/claude", include_str!("../chat/claude.pl"));
+    // Claude Code's own record trusts the repository, and so its worktrees.
+    fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, repo.canonicalize().unwrap().display())).unwrap();
+    fs::write(host.0.join("hang"), hangs).unwrap();
+    let reply = host.ok(&["projects", "create", &id, "", "--agent", "chat:claude", "--task", "Count the frames"]);
+    let terminal = integer(&reply, "terminal").to_string();
+    let read = |terminal: &str| String::from_utf8_lossy(&host.run(&["chat", "read", terminal, "--json"]).stdout).into_owned();
+    until(|| read(&terminal).contains("Progress: resolved 1, reused 1"));
+    let running_now = read(&terminal);
+    assert!(running_now.contains(r#""id":"setup","kind":"step","at":2,"verb":"run","title":"Running","what":"pnpm install --frozen-lockfile && nvmish use","state":"doing""#), "{running_now}");
+    assert!(running_now.contains(r#""text":"Count the frames""#) && running_now.contains(r#""state":"waiting""#), "{running_now}");
+    assert!(!running_now.contains("You said"), "{running_now}");
+    // Stop ends it, the shell and the child of its program.
+    let child = format!("sleep {hangs}");
+    until(|| running(&child));
+    until(|| host.ok(&["status"]).contains(&format!("{terminal}\tworking\t-\tclaude\tSetting up: pnpm install")));
+    host.ok(&["chat", "stop", &terminal]);
+    until(|| read(&terminal).contains("Setup was stopped."));
+    until(|| host.ok(&["status"]).contains(&format!("{terminal}\terror\t-\tclaude\tSetup failed")));
+    until(|| !running(&child));
+    let stopped = read(&terminal);
+    assert!(stopped.contains(r#""name":"Start Anyway""#) && stopped.contains(r#""name":"Run Again""#), "{stopped}");
+    assert!(stopped.contains(r#""title":"Ran""#) && stopped.contains(r#""state":"failed""#) && !stopped.contains("You said"), "{stopped}");
+    // Run Again: then the first words go.
+    fs::remove_file(host.0.join("hang")).unwrap();
+    act(&host, &terminal, "setup-note", "again");
+    until(|| read(&terminal).contains("You said: Count the frames"));
+    let done = read(&terminal);
+    let workspace = PathBuf::from(field(&host.ok(&["projects", "bases", &id]), "destination")).join("count-the-frames").canonicalize().unwrap();
+    assert!(done.contains("Done in 0.4s") && done.contains(&format!("nvm-like function in {}: use", workspace.display())), "{done}");
+    assert!(done.contains(r#""state":"done""#) && !done.contains("setup-note"), "{done}");
+    for unseen in ["says hello", "warns", "job control", "logout", "not found", "ttou"] {
+        assert!(!done.contains(unseen), "{unseen}: {done}");
+    }
+    assert_eq!(fs::read_to_string(host.0.join("setup-ran")).unwrap().lines().count(), 2);
+    // One that fails says so; Start Anyway sends the first words without it.
+    fs::write(host.0.join("fail"), "").unwrap();
+    let reply = host.ok(&["projects", "create", &id, "", "--agent", "chat:claude", "--task", "Count the beams"]);
+    let terminal = integer(&reply, "terminal").to_string();
+    until(|| read(&terminal).contains("Setup ended with 1."));
+    assert!(read(&terminal).contains("ERR_PNPM_OUTDATED_LOCKFILE") && !read(&terminal).contains("You said"));
+    act(&host, &terminal, "setup-note", "start");
+    until(|| read(&terminal).contains("You said: Count the beams"));
+}
+
+#[test]
+fn in_a_chat_the_setup_is_the_first_step_with_what_zsh_finds_and_stop_ends_it() {
+    in_a_chat_with("/bin/zsh", "6067");
+}
+
+#[test]
+fn in_a_chat_the_setup_is_the_first_step_with_what_bash_finds_and_stop_ends_it() {
+    in_a_chat_with("/bin/bash", "6077");
 }

@@ -620,9 +620,11 @@ pub fn own_group() -> Pid {
 
 fn take_terminal() -> io::Result<()> {
     // SAFETY: async-signal-safe calls only: signal, getpid, tcsetpgrp.
+    // The terminal by the first of input, output and errors that is one:
+    // a program whose input is nothing writes to it all the same.
     unsafe {
         signal(SIGTTOU, SIG_IGN);
-        tcsetpgrp(0, getpid());
+        let _ = tcsetpgrp(0, getpid()) == 0 || tcsetpgrp(1, getpid()) == 0 || tcsetpgrp(2, getpid()) == 0;
         signal(SIGTTOU, SIG_DFL);
     }
     Ok(())
@@ -640,6 +642,17 @@ pub fn in_front(command: &mut std::process::Command) -> io::Result<std::process:
     let child = command.spawn()?;
     let _ = foreground(0, child.id() as Pid);
     Ok(child)
+}
+
+/// Starts the program `command` starts in a session of its own, with no
+/// terminal: a shell there that wants one is not stopped for it, and its
+/// group is all it starts.
+pub fn own_session(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: detach only calls setsid, which is async-signal-safe.
+    unsafe {
+        command.pre_exec(detach);
+    }
 }
 
 /// Give a background process its own session, even when launched in a

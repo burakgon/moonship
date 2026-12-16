@@ -371,6 +371,72 @@ pub fn short(command: &str) -> String {
     if short.is_empty() { line.chars().take(40).collect() } else { short }
 }
 
+/// What a POSIX shell runs to be the person's own: as a login, interactive
+/// shell it reads every startup file, so that what they put on the PATH
+/// (pnpm's, bun's, nvm's, mise's in .zshrc) and their functions (`nvm`)
+/// are there, with what the files print put aside: the output waits on
+/// input's place, which no shell closes, as bash 3.2 closes all above.
+/// Then without job control, so that the setup and all it starts are one
+/// group that Control-C or Stop ends, and the shell with them, by 130.
+/// The setup in a subshell, so that its `exit` is said by no "logout".
+const AS_THEIRS: &str = r#"exec 0>&1 1>/dev/null 2>&1
+exec "$0" -l -i -c 'exec 1>&0 2>&0 0</dev/null; set +m; trap "exit 130" INT; (eval "$1")' "$0" "$1""#;
+
+/// How a setup runs, in the Terminal and in a chat alike: with the person's
+/// shell, as their own Terminal finds what is typed in it; in the
+/// workspace, input nothing, with where it is said in the environment as
+/// the other tools say it. fish reads its files itself; a shell whose words
+/// Moonship does not know is not asked: `/bin/sh` runs it.
+pub fn runner(command: &str, root: &str, path: &str, name: &str) -> std::process::Command {
+    use std::process::{Command, Stdio};
+    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/'));
+    let mut run = match shell {
+        Some(shell) if crate::resume::posix(&shell) => {
+            let mut run = Command::new("/bin/sh");
+            run.args(["-c", AS_THEIRS, &shell, command]);
+            run
+        }
+        Some(shell) if shell.ends_with("/fish") => {
+            let mut run = Command::new(shell);
+            run.args(["-l", "-i", "-c", command]);
+            run
+        }
+        _ => {
+            let mut run = Command::new("/bin/sh");
+            run.args(["-c", command]);
+            run
+        }
+    };
+    run.stdin(Stdio::null());
+    // Control-C and Stop end it, whatever the one that runs it ignores.
+    crate::sys::interrupt_in_child(&mut run);
+    if !path.is_empty() {
+        run.current_dir(path);
+    }
+    for (key, value) in [
+        ("MOONSHIP_PROJECT_ROOT", root),
+        ("MOONSHIP_WORKSPACE_PATH", path),
+        ("MOONSHIP_WORKSPACE_NAME", name),
+        ("CONDUCTOR_ROOT_PATH", root),
+        ("CONDUCTOR_WORKSPACE_PATH", path),
+        ("CONDUCTOR_WORKSPACE_NAME", name),
+        ("ORCA_ROOT_PATH", root),
+        ("ORCA_WORKTREE_PATH", path),
+        ("ROOT_WORKTREE_PATH", root),
+        ("T3CODE_PROJECT_ROOT", root),
+        ("T3CODE_WORKTREE_PATH", path),
+    ] {
+        run.env(key, value);
+    }
+    run
+}
+
+/// Whether a setup that ended so was stopped, by Control-C or Stop, rather
+/// than failed: by a signal, or by the shell's 130 after one.
+pub fn stopped(status: std::process::ExitStatus) -> bool {
+    status.code().is_none_or(|code| code == 130)
+}
+
 /// The main checkout of the project a workspace's folder is in.
 pub fn root_of(folder: &str) -> Option<String> {
     super::checkout::describe(folder).map(|(root, _)| root)

@@ -314,6 +314,28 @@ impl Process {
     }
 }
 
+/// The guard of a program of the chat that is not its agent, in a group of
+/// its own (a new workspace's setup): it ends that group if this program
+/// goes before the guard is let go, as it ends an agent's.
+pub struct Guarded(Option<(UnixStream, Child)>);
+
+impl Guarded {
+    /// Guards the group `group` of a program of `chat` started with
+    /// `mark` as its `MARK`.
+    pub fn start(group: sys::Pid, chat: &str, mark: &str) -> Guarded {
+        Guarded(guard(group, chat, mark).ok())
+    }
+
+    /// The program ended: the guard is let go, and ends what it left.
+    pub fn done(&mut self) {
+        if let Some((mut socket, guard)) = self.0.take() {
+            let _ = socket.write_all(b"end");
+            drop(socket);
+            GUARDS.with(|g| g.borrow_mut().push(guard));
+        }
+    }
+}
+
 /// Starts the guard of the agent whose group is `group`.
 fn guard(group: sys::Pid, chat: &str, run: &str) -> io::Result<(UnixStream, Child)> {
     let (ours, theirs) = UnixStream::pair()?;

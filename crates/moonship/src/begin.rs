@@ -6,7 +6,7 @@
 
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 const USAGE: &str = "moonship begin --setup COMMAND --root FOLDER --path FOLDER --name NAME -- PROGRAM [ARGS...]";
 
@@ -76,9 +76,10 @@ fn status(app: &str, state: &str, msg: &str) {
     let _ = out.flush();
 }
 
-/// Runs the setup with the person's shell, as the Terminal would, in the
-/// workspace, its input nothing, so that what is typed meanwhile waits for
-/// the agent. How it ended; none when a signal ended it.
+/// Runs the setup with the person's shell, as their own Terminal would
+/// (`projects::setup::runner`), in the front of this Terminal as a shell
+/// runs a program, so that Control-C ends it and all it started, and this
+/// program then asks. How it ended; none when it was stopped.
 fn run_setup(setup: &Setup<'_>) -> Option<i32> {
     let mut out = std::io::stdout().lock();
     for (k, line) in setup.command.lines().enumerate() {
@@ -86,28 +87,14 @@ fn run_setup(setup: &Setup<'_>) -> Option<i32> {
     }
     let _ = out.flush();
     drop(out);
-    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/sh".into());
-    let mut command = Command::new(shell);
-    command.arg("-lc").arg(setup.command).stdin(Stdio::null());
-    for (name, value) in [
-        ("MOONSHIP_PROJECT_ROOT", setup.root),
-        ("MOONSHIP_WORKSPACE_PATH", setup.path),
-        ("MOONSHIP_WORKSPACE_NAME", setup.name),
-        ("CONDUCTOR_ROOT_PATH", setup.root),
-        ("CONDUCTOR_WORKSPACE_PATH", setup.path),
-        ("CONDUCTOR_WORKSPACE_NAME", setup.name),
-        ("ORCA_ROOT_PATH", setup.root),
-        ("ORCA_WORKTREE_PATH", setup.path),
-        ("ROOT_WORKTREE_PATH", setup.root),
-        ("T3CODE_PROJECT_ROOT", setup.root),
-        ("T3CODE_WORKTREE_PATH", setup.path),
-    ] {
-        command.env(name, value);
-    }
-    // Control-C ends the setup, not this program, which then asks.
+    let mut command = crate::projects::setup::runner(setup.command, setup.root, setup.path, setup.name);
+    // Control-C is for the setup, never this program, which then asks.
     crate::sys::ignore_interrupt(true);
-    crate::sys::interrupt_in_child(&mut command);
-    match command.status() {
+    let ended = crate::sys::in_front(&mut command).and_then(|mut child| child.wait());
+    // A shell that ends leaves the Terminal to none: it is this one's again.
+    let _ = crate::sys::foreground(0, crate::sys::own_group());
+    match ended {
+        Ok(status) if crate::projects::setup::stopped(status) => None,
         Ok(status) => status.code(),
         Err(e) => {
             eprintln!("moonship: cannot run the setup: {e}");

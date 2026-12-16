@@ -7,6 +7,7 @@ pub mod acp;
 pub mod claude;
 pub mod codex;
 pub mod process;
+pub mod setup;
 
 /// A command without the `cd` into the chat's own folder it begins with,
 /// as agents write in front of nearly every command in a worktree:

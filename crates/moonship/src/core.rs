@@ -1908,13 +1908,15 @@ impl Core {
         let env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
         let mut start = self.launch_argv(argv)?;
         // A new workspace's setup runs first, in the same Terminal; a chat
-        // runs its own.
-        if chat.is_none()
-            && let Some([command, root, path, name]) = self.begin.take()
-        {
-            let mut begin = vec![exe.to_owned(), "begin".into(), "--setup".into(), command, "--root".into(), root, "--path".into(), path, "--name".into(), name, "--".into()];
-            begin.append(&mut start);
-            start = begin;
+        // runs it as its first step.
+        if let Some([command, root, path, name]) = self.begin.take() {
+            if chat.is_some() {
+                start.extend(["--setup".into(), command, "--setup-root".into(), root, "--setup-path".into(), path, "--setup-name".into(), name]);
+            } else {
+                let mut begin = vec![exe.to_owned(), "begin".into(), "--setup".into(), command, "--root".into(), root, "--path".into(), path, "--name".into(), name, "--".into()];
+                begin.append(&mut start);
+                start = begin;
+            }
         }
         let path = start.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("command not found: {}", argv.first().map_or("", |s| s)))

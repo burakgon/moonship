@@ -831,7 +831,7 @@ impl Talk {
             can.push(J::from("hard"));
         }
         state.set("can", J::Arr(can));
-        for key in ["context", "limit", "signin"] {
+        for key in ["context", "limit", "signin", "setup"] {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }
@@ -1039,6 +1039,10 @@ impl Talk {
 
     fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
         if self.running.is_none() {
+            // A new workspace's setup under way: Stop ends it.
+            if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) {
+                driver.stop(hard)?;
+            }
             return Ok(J::obj());
         }
         driver.stop(hard)?;

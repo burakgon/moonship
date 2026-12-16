@@ -30,7 +30,9 @@ pub enum Body {
     /// A step of a plan, in a turn opened.
     Plan { text: String, state: String },
     /// A note of the agent's or the program's, and what it offers.
-    Note { laid: Rc<Laid>, tone: String, action: Option<(String, String)> },
+    /// Its buttons by the action each does and its name, the first the
+    /// main one.
+    Note { laid: Rc<Laid>, tone: String, actions: Vec<(String, String)> },
     /// A card answered: what was answered and by whom.
     Answered { said: String, code: String, by: String, yes: bool },
     /// What a finished turn changed: a button that opens Changes.
@@ -673,10 +675,15 @@ impl<'a> Builder<'a> {
             "note" => {
                 let room = width - indent - 24.;
                 let laid = self.laid(item, 0, Lay::Note(room));
-                let action = item.j.get("action").and_then(|a| Some((a.str("id")?.to_owned(), a.str("name")?.to_owned())));
-                let height = laid.height.max(20.) + 8. + if action.is_some() { 40. } else { 0. };
-                let act = action.as_ref().map(|(id, _)| Act::Note(item.id.clone(), id.clone()));
-                self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: item.str("tone").to_owned(), action }, act);
+                // Its buttons, or the one of a note that has one.
+                let button = |a: &crate::chat::js::J| Some((a.str("id")?.to_owned(), a.str("name")?.to_owned()));
+                let mut actions: Vec<(String, String)> = item.j.arr("actions").iter().filter_map(button).take(3).collect();
+                if actions.is_empty() {
+                    actions.extend(item.j.get("action").and_then(button));
+                }
+                let height = laid.height.max(20.) + 8. + if actions.is_empty() { 0. } else { 40. };
+                let act = actions.first().map(|(id, _)| Act::Note(item.id.clone(), id.clone()));
+                self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: item.str("tone").to_owned(), actions }, act);
                 self.laid_by(Lay::Note(room));
             }
             "turn" => {}
@@ -980,6 +987,21 @@ mod tests {
     }
 
     const DONE: &str = r#"{"n":1,"set":[{"id":"u","kind":"user","at":1,"text":"Go","state":"sent"},{"id":"t","kind":"turn","at":2,"began":0,"ms":72000,"end":"done","files":4,"add":42,"del":7},{"id":"s1","kind":"step","turn":"t","at":3,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"x1","kind":"text","turn":"t","at":4,"text":"First."},{"id":"s2","kind":"step","turn":"t","at":5,"verb":"edit","title":"Edited","what":"a.rs","state":"done","add":3,"del":1},{"id":"x2","kind":"text","turn":"t","at":6,"text":"Done."}]}"#;
+
+    #[test]
+    fn a_setup_is_a_step_before_the_first_turn_and_its_note_has_both_buttons() {
+        let c = conversation(&[r#"{"n":1,"set":[{"id":"i1","kind":"user","at":1,"text":"Count the frames","state":"waiting"},{"id":"setup","kind":"step","at":2,"verb":"run","title":"Ran","what":"pnpm install --frozen-lockfile","state":"failed","ms":1200,"out":"ERR_PNPM_OUTDATED_LOCKFILE"},{"id":"setup-note","kind":"note","at":3,"tone":"bad","text":"Setup ended with 1.","action":{"id":"start","name":"Start Anyway"},"actions":[{"id":"start","name":"Start Anyway"},{"id":"again","name":"Run Again"}]}]}"#]);
+        let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
+        assert_eq!(kinds(&built), ["step Ran pnpm install --frozen-lockfile", "Note"]);
+        let note = &built.rows[1];
+        let both = [("start".to_owned(), "Start Anyway".to_owned()), ("again".to_owned(), "Run Again".to_owned())];
+        assert!(matches!(&note.body, Body::Note { actions, .. } if actions[..] == both), "{:?}", note.body);
+        assert_eq!(note.act, Some(Act::Note("setup-note".into(), "start".into())));
+        // A note of before, with its one action, keeps it.
+        let c = conversation(&[r#"{"n":1,"set":[{"id":"n","kind":"note","at":1,"text":"Signed out.","action":{"id":"signin","name":"Sign In"}}]}"#]);
+        let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
+        assert!(matches!(&built.rows[0].body, Body::Note { actions, .. } if actions[..] == [("signin".to_owned(), "Sign In".to_owned())]));
+    }
 
     #[test]
     fn a_finished_turn_folds_to_its_time_and_its_last_words() {

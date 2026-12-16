@@ -76,6 +76,26 @@ impl Show {
         if self.paused {
             return;
         }
+        // A new workspace's setup speaks for the chat while it runs, and
+        // once it failed.
+        if let Some(setup) = state.get("setup") {
+            let (status, msg) = match (setup.str("doing"), setup.str("failed")) {
+                (Some(doing), _) => ("working", doing),
+                (_, Some(failed)) => ("error", failed),
+                _ => ("idle", ""),
+            };
+            if status != "idle" {
+                let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
+                let report = format!("\x1b]7501;state={status}:app={}:msg={msg}\x1b\\", self.app);
+                if report != self.status {
+                    let mut out = io::stdout().lock();
+                    let _ = out.write_all(report.as_bytes());
+                    let _ = out.flush();
+                    self.status = report;
+                }
+                return;
+            }
+        }
         let (status, kind, msg) = match state.str("phase").unwrap_or("quiet") {
             "asking" => {
                 let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };

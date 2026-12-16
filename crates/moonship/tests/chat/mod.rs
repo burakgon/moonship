@@ -11,6 +11,7 @@ mod earlier;
 mod forms;
 mod review;
 mod second;
+mod setup;
 mod trust;
 
 /// A client of a chat's socket, from outside every Terminal: a window's

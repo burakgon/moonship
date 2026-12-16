@@ -1,0 +1,89 @@
+//! A new workspace's setup in a chat whose program went in the middle of
+//! it: opened again, the chat says the setup may have run and offers to run
+//! it again; it never runs twice by itself, nor outlives the program.
+use super::claude::STAND_IN;
+use super::*;
+
+/// The process whose command line is `words` exactly: its number.
+fn process(words: &str) -> Option<String> {
+    let out = Command::new("ps").args(["-A", "-o", "pid=,command="]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
+        let (pid, command) = line.trim().split_once(' ')?;
+        (command.trim() == words).then(|| pid.to_owned())
+    })
+}
+
+#[test]
+fn a_chat_that_went_in_the_middle_of_its_setup_says_it_may_have_run_and_runs_it_again_only_when_asked() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let (ran, hang) = (ms.dir.join("home/setup-ran"), ms.dir.join("home/hang"));
+    std::fs::write(&hang, "").unwrap();
+    let command = format!("echo ran >> '{}'; echo installing; if [ -e '{}' ]; then sleep 6087; fi; echo installed", ran.display(), hang.display());
+    let exe = ms.dir.join("moonship");
+    let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
+    let program = [exe, "chat", "--agent", "claude", "--first", "Count the frames", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the frames"];
+    let id = ms.open(&program);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    client.until(|l| l.contains("installing"));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while process("sleep 6087").is_none() {
+        assert!(Instant::now() < deadline, "the setup sleeps");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // The program is killed in the middle of it: the setup goes with it.
+    let pid = process(&program.join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    drop(client);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while process("sleep 6087").is_some() {
+        assert!(Instant::now() < deadline, "the setup outlived its chat");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // Opened again: it may have run; nothing runs by itself.
+    let journal = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "jsonl")).unwrap();
+    let chat = journal.file_stem().unwrap().to_str().unwrap().to_owned();
+    let again = ms.open(&[exe, "chat", "--open", &chat]);
+    let (mut client, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    assert!(first.contains(r#""id":"setup""#) && first.contains("It may have run: the chat ended in the middle of it."), "{first}");
+    assert!(first.contains(r#""text":"It may have run.""#) && first.contains(r#""name":"Run Again""#) && first.contains(r#""name":"Start Anyway""#), "{first}");
+    assert!(first.contains(r#""text":"Count the frames""#) && !first.contains("You said"), "{first}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1);
+    assert!(process("sleep 6087").is_none());
+    // Run Again, asked: once more, to its end.
+    std::fs::remove_file(&hang).unwrap();
+    let answer = client.ask(r#"{"do":"act","id":"setup-note","action":"again"}"#);
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    let done = client.until(|l| l.contains(r#""state":"done""#) && l.contains(r#""id":"setup""#)).join("\n");
+    assert!(done.contains("installed"), "{done}");
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn a_chat_opened_again_after_its_setup_failed_keeps_its_words_and_the_choice() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let exe = ms.dir.join("moonship");
+    let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
+    let program = [exe, "chat", "--agent", "claude", "--first", "Count the beams", "--setup", "echo lockfile is old; exit 3", "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the beams"];
+    let id = ms.open(&program);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    client.until(|l| l.contains("Setup ended with 3."));
+    let pid = process(&program.join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    drop(client);
+    let journal = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "jsonl")).unwrap();
+    let chat = journal.file_stem().unwrap().to_str().unwrap().to_owned();
+    let again = ms.open(&[exe, "chat", "--open", &chat]);
+    let (mut client, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    let first = first.join("\n");
+    assert!(first.contains("Setup ended with 3.") && first.contains("lockfile is old") && !first.contains("It may have run"), "{first}");
+    assert!(first.contains(r#""failed":"Setup failed""#), "{first}");
+    // The choice is still the person's.
+    let answered = client.ask_lines(r#"{"do":"act","id":"setup-note","action":"start"}"#).join("\n");
+    assert!(answered.contains(r#""gone":["setup-note"]"#) && answered.ends_with(r#""ok":true}"#), "{answered}");
+}
