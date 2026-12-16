@@ -183,8 +183,8 @@ fn what_a_lost_computer_last_showed_stays_until_it_answers_again() {
     let before = words(&mut app);
     assert!(before > 100, "{before}");
     pair.run(&["bridge", "disconnect", "studio"]);
-    see(&mut app, "\nlink ");
-    assert!(app.scene().contains(" studio is disconnected\n"), "{}", app.scene());
+    // For a moment it may say that it tries again.
+    see(&mut app, " studio is disconnected\n");
     let after = words(&mut app);
     // All but the cursor.
     assert!(after * 2 > before, "{after} of {before} pixels are left");
