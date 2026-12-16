@@ -124,10 +124,14 @@ private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, mo
     val question = card != null && card.json.optString("of") == "choose"
     // On a short screen (a phone on its side) what stands over the composer scrolls in its own room,
     // and the conversation keeps the rest.
-    Column(Modifier.heightIn(max = most).verticalScroll(rememberScrollState())) {
-        if (plan != null) PlanBar(room, plan)
-        Blocked(room)
-        if (question) QuestionCard(room, card!!) else if (card != null) AllowCard(room, card)
+    Box(Modifier.heightIn(max = most)) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            if (plan != null) PlanBar(room, plan)
+            Blocked(room)
+            if (question) QuestionCard(room, card!!) else if (card != null) AllowCard(room, card, most)
+        }
+        // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
+        if (card != null && !question) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
     }
     if (!question) ChatComposer(state, session, room)
 }
@@ -229,7 +233,7 @@ private fun readCached(text: String, open: Boolean): List<MdBlock> =
 @Composable
 private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
     val ms = row.turn.json.optLong("ms", -1)
-    val label = if (ms < 0 || row.turn.json.optString("end") == "unknown") t(R.string.chat_worked_plain)
+    val label = if (ms < 1_000 || row.turn.json.optString("end") == "unknown") t(R.string.chat_worked_plain)
         else t(R.string.chat_worked, duration(ms))
     val opened = if (row.open) t(R.string.chat_opened) else t(R.string.chat_folded)
     Row(Modifier.padding(top = 14.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
@@ -279,7 +283,7 @@ private fun StepIcon(item: ChatItem) {
 @Composable
 private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
     val json = item.json
-    if (item.state == "doing") return room.running(item.id)?.let { duration(it) to ink.quiet }
+    if (item.state == "doing") return room.running(item.id)?.takeIf { it >= 1_000 }?.let { duration(it) to ink.quiet }
     val exit = json.optInt("exit", 0)
     if (json.has("exit") && exit != 0) return t(R.string.chat_exit, exit) to ink.danger
     if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
@@ -290,7 +294,7 @@ private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
         val count = item.out.lines().count { it.isNotBlank() }
         return pluralStringResource(R.plurals.chat_results, count, count) to ink.quiet
     }
-    if (json.has("ms") && json.optString("verb") in setOf("run", "agent")) return duration(json.optLong("ms")) to ink.quiet
+    if (json.optLong("ms") >= 1_000 && json.optString("verb") in setOf("run", "agent")) return duration(json.optLong("ms")) to ink.quiet
     return null
 }
 
@@ -311,7 +315,7 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StepIcon(item)
             Text(item.title.ifEmpty { json.optString("verb") }, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            Text(json.optString("what"), Modifier.weight(1f), color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+            Text(json.optString("short").ifEmpty { json.optString("what") }, Modifier.weight(1f), color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val add = json.optInt("add", 0)
             val del = json.optInt("del", 0)
@@ -321,6 +325,10 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
             } else stepEnd(room, item)?.let { (text, color) -> Text(text, color = color, fontSize = 13.sp, maxLines = 1) }
         }
         if (open) StepBody(room, session, state, item)
+        // An agent that told only part of it says so, in its words.
+        if (open) json.optString("partial").takeIf { it.isNotEmpty() }?.let {
+            Text(it, Modifier.padding(start = 28.dp, bottom = 6.dp), color = ink.warning, fontSize = 13.5.sp, lineHeight = 19.sp)
+        }
     }
 }
 
@@ -407,7 +415,7 @@ private fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
                 if (item.open) WorkSign(size = 16.dp) else ThoughtSign(ink.quiet, 16.dp)
             }
             Text(t(R.string.chat_thought), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-            if (ms >= 0) Text(t(R.string.chat_for, duration(ms)), color = ink.quiet, fontSize = 14.sp)
+            if (ms >= 1_000) Text(t(R.string.chat_for, duration(ms)), color = ink.quiet, fontSize = 14.sp)
         }
         if (open || item.open) Text(item.text, Modifier.padding(start = 28.dp, bottom = 6.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp)
     }
@@ -470,18 +478,25 @@ private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
         denied -> t(R.string.chat_denied)
         else -> t(R.string.chat_allowed)
     }
+    // Cut to a line; a press shows what was asked whole.
+    val code = item.json.optString("code").takeIf { it.isNotEmpty() && !gone }
+    val whole = room.opened[item.id] == true
     Column {
-    Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).testTag("answered-${item.id}"), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().heightIn(min = 34.dp)
+        .then(if (code != null) Modifier.clickable(role = Role.Button) { room.opened[item.id] = !whole } else Modifier)
+        .testTag("answered-${item.id}"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Glyph(if (gone || denied) G.CircleStop else G.CircleCheck, tint = if (gone || denied) ink.quiet else ink.good, size = 16.dp)
         Text(words, color = ink.text, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        item.json.optString("code").takeIf { it.isNotEmpty() && !gone }?.let {
-            Text(it, Modifier.weight(1f, fill = false), color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-        }
+        if (code != null && !whole) Text(visible(item.json.optString("short").ifEmpty { code }, breaks = false).replace('\n', ' '),
+            Modifier.weight(1f, fill = false), color = ink.muted,
+            fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (by.isNotEmpty()) Text("· " + if (by == room.by) t(R.string.chat_you, deviceKind()) else by, color = ink.muted, fontSize = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+    if (code != null && whole) Text(visible(code, breaks = true), Modifier.padding(start = 26.dp, bottom = 6.dp).fillMaxWidth()
+        .clip(RoundedCornerShape(10.dp)).background(ink.text.copy(alpha = .06f)).padding(horizontal = 11.dp, vertical = 8.dp)
+        .testTag("answered-whole-${item.id}"), color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
     // Answered here too, at the same moment: the other answer counted, and this says whose.
     room.answerProblem[item.id]?.let { Text(it, Modifier.padding(start = 26.dp, bottom = 4.dp).testTag("answered-elsewhere-${item.id}"),
         color = ink.warning, fontSize = 14.sp) }

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithTag
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Pictures of the real screens with the sample host (`sample` in run.py),
@@ -241,6 +242,8 @@ internal class ShotsTest : ProjectClient() {
         waitFor("the approval", 40_000) { room.state?.asks == listOf("i22") }
         Thread.sleep(1_200)
         capture("chat-working-$theme")
+        // While the turn runs, a thought finished in 1.3 s is no line of its own.
+        ui.onNodeWithTag("thought-i15").assertDoesNotExist()
         ui.onNodeWithTag("chat-list").performScrollToKey("fi2")
         ui.onNodeWithTag("fold-i2").performClick()
         Thread.sleep(600)
@@ -256,7 +259,11 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(600)
         capture("chat-output-$theme")
         // Answered elsewhere: the card closes, the play goes on to the question, then to the limit.
-        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i22", "allow") } }
+        // Said over the approval: "don't, do this instead".
+        ui.onNodeWithTag("chat-field").performTextInput("Compare without a baseline")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("answered instead", 15_000) { room.items.first { it.id == "i22" }.state == "answered" }
+        assertEquals("deny", ui.runOnUiThread { room.items.first { it.id == "i22" }.json.getJSONObject("answer").optString("choice") })
         waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
         ui.runOnUiThread { room.host.scope.launch { room.line.answer("i24", mapOf("q1" to listOf("keep"), "q2" to listOf("tabs"))) } }
         waitFor("the limit", 30_000) { room.state?.limitName != null && room.state?.working == false }
@@ -276,6 +283,8 @@ internal class ShotsTest : ProjectClient() {
         ui.onNodeWithTag("chat-send").performTouchInput { longClick() }
         ui.onNodeWithTag("chat-queue").performClick()
         waitFor("the queue", 15_000) { room.state?.queue?.isNotEmpty() == true }
+        // Put in the queue over an approval, it waits there: the approval is still to answer.
+        assertEquals("open", ui.runOnUiThread { room.items.first { it.id == "i22" }.state })
         Thread.sleep(800)
         capture("chat-queue-$theme")
         ui.runOnUiThread { room.host.scope.launch { room.line.answer("i22", "allow") } }
@@ -482,6 +491,48 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(1_000)
         capture("chat-continued-$theme")
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** An approval never hides what it asks for (CONTRACT §5): 40 lines with a tab and a right-to-left override, at the
+     * largest text (run on a phone on its side with `landscape`). The box says how many lines are out of sight, Allow first
+     * scrolls to the end and counts only once the end was in view, the mark shows as ‹U+202E›; the answered line opens whole. */
+    @Test fun chatApprovalWhole() {
+        instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.3").close()
+        try {
+            home()
+            val room = chat("Approve a long command")
+            waitFor("the approval", 30_000) { room.asking?.id == "a1" }
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a1").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(1_000)
+            capture("chat-approval-long-$theme")
+            // The hidden end is said.
+            val more = ui.onNodeWithTag("allow-more-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+                .joinToString { it.text }
+            assertTrue(more, Regex("\\d+ more lines").matches(more))
+            // The override shows as what it is, the tab and the line breaks too; nothing of it is in the text raw.
+            val code = ui.onNodeWithTag("allow-code-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+                .joinToString { it.text }
+            assertTrue(code, "‹U+202E›cod.exe" in code && "␉" in code && "␊" in code && '\u202E' !in code)
+            assertTrue(code, "systemctl restart orbit" in code)
+            // Allow before the end was in view: it goes there, and nothing is answered yet.
+            click("allow-main-a1")
+            Thread.sleep(1_200)
+            assertEquals("open", ui.runOnUiThread { room.items.first { it.id == "a1" }.state })
+            capture("chat-approval-end-$theme")
+            ui.onNodeWithTag("allow-more-a1").assertDoesNotExist()
+            // Once the end has been in view (the reason under it too, on a short screen), Allow counts.
+            repeat(2) { if (ui.runOnUiThread { room.items.first { it.id == "a1" }.state } == "open") { click("allow-main-a1"); Thread.sleep(1_200) } }
+            waitFor("allowed", 15_000) { room.items.first { it.id == "a1" }.state == "answered" }
+            assertEquals("allow", ui.runOnUiThread { room.items.first { it.id == "a1" }.json.getJSONObject("answer").optString("choice") })
+            // The answered line is cut, and whole on a press.
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag("answered-a1").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag("answered-a1").performClick()
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("answered-whole-a1").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(600)
+            capture("chat-approval-answered-$theme")
+        } finally {
+            instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0").close()
+        }
     }
 
     /** A table with long words keeps them whole and moves sideways alone; so does a long code block. */

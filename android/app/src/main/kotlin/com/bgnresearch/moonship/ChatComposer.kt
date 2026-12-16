@@ -156,7 +156,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                             Key.Enter, Key.NumPadEnter -> when {
                                 key.isShiftPressed -> false
                                 key.isCtrlPressed || key.isMetaPressed -> { send(false); true }
-                                else -> { send(!working || steer); true }
+                                else -> { send(asking || !working || steer); true }
                             }
                             Key.DirectionUp -> if (field.text.isEmpty()) {
                                 room.items.lastOrNull { it.kind == "user" }?.text?.let { said ->
@@ -204,7 +204,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                     Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
                         .combinedClickable(enabled = stop || !empty, role = Role.Button,
                             onLongClick = { if (!empty && working && queue) sendMenu = true }) {
-                            if (stop) room.stop() else send(!working || steer)
+                            if (stop) room.stop() else send(asking || !working || steer)
                         }.semantics { contentDescription = label }.testTag(if (stop) "chat-stop" else "chat-send"),
                         contentAlignment = Alignment.Center) {
                         if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
@@ -234,7 +234,8 @@ private fun Options(room: ChatRoom, open: () -> Unit) {
         if (model != null) Row(Modifier.height(36.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(model.shown, color = ink.muted, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (effort != null) Text(effort.shown, color = ink.quiet, fontSize = 14.5.sp, maxLines = 1)
+            // Effort says nothing while it is the default.
+            if (effort != null && effort.shown.isNotEmpty()) Text(effort.shown, color = ink.quiet, fontSize = 14.5.sp, maxLines = 1)
         }
         if (mode != null) Text(mode.shown, Modifier.padding(horizontal = 9.dp), color = ink.muted, fontSize = 14.5.sp,
             fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

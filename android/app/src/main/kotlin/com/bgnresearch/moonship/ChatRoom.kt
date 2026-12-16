@@ -93,8 +93,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
             host.scope.launch { try { line.edit(editingId, text) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
             return
         }
+        // Said now over an approval, it is "don't, do this instead"; put in the queue, it waits like any other.
         val card = asking
-        if (card != null && card.json.optString("of") == "allow" && files.isEmpty()) {
+        if (now && card != null && card.json.optString("of") == "allow" && files.isEmpty()) {
             val no = card.json.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
                 ?.firstOrNull { it.optBoolean("no") }
             if (no != null) {
@@ -246,6 +247,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
             }
         }
     }
+
+    /** Lines of an asked command out of sight, and how to bring its end into view (the approval card sets both). */
+    var hiddenLines by mutableIntStateOf(0)
+    var showAskEnd: (() -> Unit)? = null
 
     /** The oldest card that waits for an answer. */
     val asking: ChatItem? get() = state?.asks?.firstNotNullOfOrNull { id -> items.firstOrNull { it.id == id && it.state == "open" } }
@@ -482,7 +487,8 @@ private fun addAll(
             // A run of steps: beyond the last three, one line.
             var j = i
             while (j < own.size && (own[j].kind == "step" || own[j].kind == "thought")) j++
-            val run = own.subList(i, j)
+            // While a turn runs, a finished thought of under five seconds is no line of its own.
+            val run = own.subList(i, j).filterNot { it.kind == "thought" && !it.open && it.json.optLong("ms", 0) < 5_000 }
             val shown = if (run.size > 3 && opened["run" + run.first().id] != true) {
                 rows.add(ChatRow.Run(run.first().id, run.dropLast(3)))
                 run.takeLast(3)

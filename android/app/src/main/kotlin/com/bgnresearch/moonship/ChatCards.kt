@@ -2,6 +2,13 @@ package com.bgnresearch.moonship
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.positionInWindow
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -77,35 +84,119 @@ private fun CardButton(text: String, main: Boolean, enabled: Boolean, modifier: 
  * itself, the agent's own answers. What is written in the composer goes
  * along as "don't, do this instead". */
 @Composable
-internal fun AllowCard(room: ChatRoom, card: ChatItem) {
+internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.ui.unit.Dp = 400.dp) {
     val ready = settled(card, room.draft.isNotBlank())
     val choices = card.objects("choices")
     val main = choices.firstOrNull { it.optBoolean("main") } ?: choices.firstOrNull { !it.optBoolean("no") && !it.optBoolean("standing") }
     val no = choices.firstOrNull { it.optBoolean("no") }
     val standing = choices.filter { it.optBoolean("standing") }
+    // Nothing of what is asked is hidden: it wraps, never ends in an ellipsis, and shows its control and bidirectional
+    // characters as what they are. Allowing waits until its end has been in view; a press first scrolls there.
+    // Two ends: the command's, inside its own box, and the card's, under the reason.
+    var codeSeen by remember(card.id) { mutableStateOf(!card.json.has("code")) }
+    var cardSeen by remember(card.id) { mutableStateOf(false) }
+    val codeEnd = remember(card.id) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val end = remember(card.id) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    DisposableEffect(card.id) {
+        room.showAskEnd = { scope.launch { codeEnd.bringIntoView() } }
+        onDispose { room.showAskEnd = null; room.hiddenLines = 0 }
+    }
+    val cut = card.json.optBoolean("cut")
+    LaunchedEffect(card.id, cut) { if (cut) room.whole(card.id) }
+    fun allow(id: String) = when {
+        cut -> room.whole(card.id)
+        !codeSeen -> { scope.launch { codeEnd.bringIntoView() }; Unit }
+        !cardSeen -> { scope.launch { end.bringIntoView() }; Unit }
+        else -> room.answer(card, id, null)
+    }
     CardFrame("allow-${card.id}") {
-        CardTitle(card.title.ifEmpty { t(R.string.chat_allow_title) })
-        card.json.optString("what").takeIf { it.isNotEmpty() }?.let { Text(it, Modifier.padding(top = 4.dp, start = 29.dp), color = ink.muted, fontSize = 14.sp) }
-        card.json.optString("code").takeIf { it.isNotEmpty() }?.let { code ->
-            Text(code, Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(max = 160.dp).clip(RoundedCornerShape(13.dp))
-                .background(ink.text.copy(alpha = .06f)).verticalScroll(rememberScrollState()).padding(horizontal = 13.dp, vertical = 11.dp),
-                color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
+        CardTitle(visible(card.title, breaks = false).ifEmpty { t(R.string.chat_allow_title) })
+        card.json.optString("what").takeIf { it.isNotEmpty() }?.let {
+            Text(visible(it, breaks = false), Modifier.padding(top = 4.dp, start = 29.dp), color = ink.muted, fontSize = 14.sp)
         }
-        card.json.optString("why").takeIf { it.isNotEmpty() }?.let { Text(it, Modifier.padding(top = 10.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp) }
+        // The box keeps to part of the room over the composer, so that what it says of its hidden lines stays near it.
+        card.json.optString("code").takeIf { it.isNotEmpty() }?.let { code ->
+            AskedCode(room, card, code, codeEnd, (space * .45f).coerceIn(64.dp, 260.dp)) { codeSeen = true }
+        }
+        card.json.optString("why").takeIf { it.isNotEmpty() }?.let {
+            Text(visible(it, breaks = false), Modifier.padding(top = 10.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp)
+        }
+        card.json.optString("partial").takeIf { it.isNotEmpty() }?.let {
+            Text(it, Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
+        }
+        // The end of what is asked: once it has been on the screen, Allow counts.
+        Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(end).onGloballyPositioned {
+            if (!cardSeen && it.boundsInWindow().height > 0f) cardSeen = true
+        })
         room.answerProblem[card.id]?.let { Text(it, Modifier.padding(top = 10.dp), color = ink.warning, fontSize = 14.sp) }
         Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (no != null) CardButton(no.optString("name"), false, ready, Modifier.weight(1f).testTag("deny-${card.id}")) {
                 room.answer(card, no.optString("id"), room.draft.trim().ifEmpty { null })
             }
             if (main != null) CardButton(main.optString("name"), true, ready, Modifier.weight(1f).testTag("allow-main-${card.id}")) {
-                room.answer(card, main.optString("id"), null)
+                allow(main.optString("id"))
             }
         }
         for (choice in standing) Row(Modifier.padding(top = 10.dp)) {
-            CardButton(choice.optString("name"), false, ready, Modifier.weight(1f).testTag("standing-${choice.optString("id")}")) {
-                room.answer(card, choice.optString("id"), null)
+            CardButton(visible(choice.optString("name"), breaks = false), false, ready, Modifier.weight(1f).testTag("standing-${choice.optString("id")}")) {
+                allow(choice.optString("id"))
             }
         }
+    }
+}
+
+/** The command or arguments asked about, whole: in a box that scrolls in itself past 12 lines, saying how many lines are
+ * out of sight below. */
+@Composable
+private fun AskedCode(
+    room: ChatRoom, card: ChatItem, code: String, end: androidx.compose.foundation.relocation.BringIntoViewRequester,
+    most: androidx.compose.ui.unit.Dp, seen: () -> Unit,
+) {
+    val text = remember(code) { visible(code, breaks = true) }
+    var laid by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    Column(Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(max = most).clip(RoundedCornerShape(13.dp))
+        .background(ink.text.copy(alpha = .06f)).verticalScroll(rememberScrollState()).padding(horizontal = 13.dp, vertical = 11.dp)) {
+        Text(text, Modifier.fillMaxWidth().testTag("allow-code-${card.id}").onGloballyPositioned { at ->
+            // Lines of the command, not of the screen, that start below what is on the screen: through the box's own
+            // scroll and the room's over the composer alike.
+            val layout = laid ?: return@onGloballyPositioned
+            val seenPart = at.boundsInWindow()
+            val shown = if (seenPart.height <= 0f) 0
+                else layout.getLineEnd(layout.getLineForVerticalPosition((seenPart.bottom - at.positionInWindow().y - 1f).coerceAtLeast(0f)))
+            room.hiddenLines = text.indices.count { text[it] == '\n' && it + 1 >= shown && it + 1 < text.length } +
+                (if (shown == 0) 1 else 0)
+        }, color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp, onTextLayout = { laid = it })
+        Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(end).onGloballyPositioned {
+            if (it.boundsInWindow().height > 0f) seen()
+        })
+    }
+}
+
+/** Under the room over the composer, where it is always in sight: how many lines of the asked command are out of it. */
+@Composable
+internal fun HiddenLines(room: ChatRoom, card: ChatItem, modifier: Modifier) {
+    val below = room.hiddenLines
+    if (below <= 0) return
+    Row(modifier.padding(bottom = 10.dp).clip(RoundedCornerShape(16.dp)).background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(16.dp))
+        .clickable(role = Role.Button) { room.showAskEnd?.invoke() }.padding(horizontal = 13.dp, vertical = 7.dp)
+        .testTag("allow-more-${card.id}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(pluralStringResource(R.plurals.chat_more_lines, below, below), color = ink.text, fontSize = 13.5.sp)
+        Glyph(G.ChevronDown, tint = ink.muted, size = 14.dp)
+    }
+}
+
+/** What a program will be given, as it is: line breaks as ␊ (and a break), other control characters as their pictures,
+ * bidirectional and invisible marks as ‹U+202E›. [breaks] false keeps a line break as a plain break. */
+internal fun visible(text: String, breaks: Boolean): String = buildString {
+    for (c in text) when {
+        c == '\n' -> append(if (breaks) "␊\n" else "\n")
+        c == '\r' -> append('␍')
+        c.code < 0x20 -> append((0x2400 + c.code).toChar())
+        c.code == 0x7f -> append('␡')
+        c.code in 0x80..0x9f || c in "\u061c\u200b\u200c\u200d\u200e\u200f\u2060\ufeff" || c.code in 0x202a..0x202e || c.code in 0x2066..0x2069 ->
+            append("‹U+%04X›".format(c.code))
+        else -> append(c)
     }
 }
 
