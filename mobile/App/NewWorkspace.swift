@@ -133,10 +133,10 @@ enum WorkspaceTitle {
 }
 
 extension Fleet {
-    /// Whether a computer's last new workspace with a chat agent was a chat.
-    /// Terminal for everybody until it is chosen.
-    func lastChat(on host: Computer) -> Bool {
-        UserDefaults.standard.string(forKey: "workspace-form-" + host.id.uuidString) == "chat"
+    /// Whether an agent that can be talked with starts as a chat on a computer:
+    /// on a phone it does, until a person chose its Terminal here.
+    func startsChats(on host: Computer) -> Bool {
+        UserDefaults.standard.object(forKey: "workspace-chat-" + host.id.uuidString) as? Bool ?? true
     }
 
     /// The agent a computer's last new workspace was opened with ("": Terminal).
@@ -279,7 +279,7 @@ struct NewWorkspaceSheet: View {
     }
     private var source: ProjectWorkspace? { draft.source ?? workspace ?? computer.projects.start() }
     private var tasks: Bool { computer.projects.catalog?.workspaceTasks == true }
-    private var chat: Bool { computer.canChat(agent) && (draft.chat ?? fleet.lastChat(on: computer)) }
+    private var chat: Bool { computer.canChat(agent) && (draft.chat ?? fleet.startsChats(on: computer)) }
 
     private var agent: String {
         let chosen = draft.agent ?? fleet.lastAgent(on: computer)
@@ -385,7 +385,9 @@ struct NewWorkspaceSheet: View {
             place: git ? draft.place : .folder, tasks: tasks)
         if computer.canChat(agent) {
             order.chat = chat
-            UserDefaults.standard.set(chat ? "chat" : "terminal", forKey: "workspace-form-" + computer.id.uuidString)
+            if let chosen = draft.chat {
+                UserDefaults.standard.set(chosen, forKey: "workspace-chat-" + computer.id.uuidString)
+            }
         }
         draft.words = ""
         draft.problem = nil

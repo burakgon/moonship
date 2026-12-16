@@ -53,8 +53,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
     print "Stand-in Claude Code in a terminal\n";
     logged('interactive', $session);
     my $n = 0;
-    while (my $line = <STDIN>) {
-        $line =~ s/[\r\n]+$//;
+    # Key by key, as a real one: Esc stops what it does.
+    system('stty', '-icanon') if -t STDIN;
+    my $typed = '';
+    while (sysread(STDIN, my $key, 1)) {
+        if ($key eq "\e") { print "\e]7501;state=idle:app=claude-code\e\\stopped\n"; $typed = ''; next }
+        if ($key !~ /[\r\n]/) { $typed .= $key; next }
+        (my $line, $typed) = ($typed, '');
+        utf8::decode($line);
         next if $line eq '';
         exit 0 if $line eq '/exit';
         # What its hooks tell Moonship: `status working` and the like.

@@ -182,14 +182,24 @@ struct TabStrip: View {
                 Button("Terminal", systemImage: "apple.terminal") { fleet.newTerminal(on: host) }
                 if host.profile.mode == .moonship {
                     ForEach(host.installedAgents, id: \.self) { agent in
-                        Button(AgentName.title(agent), systemImage: "sparkle") { host.openAgent(agent) }
-                        // Where the computer can, the same agent as a chat too.
+                        // Where the computer can talk with it, as a chat first.
                         if host.canChat(agent) {
-                            Button(
-                                "\(AgentName.title(agent)) as a Chat", systemImage: "bubble.left.and.text.bubble.right"
-                            ) {
+                            Button {
                                 host.openAgent("chat:" + AgentName.chatName(agent))
+                            } label: {
+                                Text(verbatim: AgentName.title(agent))
+                                Text("Chat")
+                                Image(systemName: ConversationForm.chat.symbol)
                             }
+                            Button {
+                                host.openAgent(agent)
+                            } label: {
+                                Text(verbatim: AgentName.title(agent))
+                                Text("Terminal")
+                                Image(systemName: "sparkle")
+                            }
+                        } else {
+                            Button(AgentName.title(agent), systemImage: "sparkle") { host.openAgent(agent) }
                         }
                     }
                     Divider()
@@ -217,6 +227,8 @@ struct TabIcon: View {
         Group {
             if state != .quiet {
                 WorkspaceSignal(state: state, size: 16)
+            } else if host.layout.chats[id] != nil {
+                Image(systemName: "bubble.left").font(.system(size: 13))
             } else if !facts.status.isEmpty || facts.conversation {
                 Image(systemName: "sparkle").font(.system(size: 13))
             } else {
