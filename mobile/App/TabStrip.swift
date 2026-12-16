@@ -13,9 +13,13 @@ enum AgentName {
         default: program
         }
     }
-    /// The agent in a tab, by the name it tells of itself: a chat's program
-    /// is Moonship's own.
-    static func title(_ facts: Facts) -> String { title(facts.app.isEmpty ? facts.program : facts.app) }
+    /// The agent in a tab, by the name of its program: what it tells of
+    /// itself, as Claude Code does with a longer one, or else what the tab was
+    /// opened to run. An agent typed in a shell is known by its word alone.
+    static func program(_ facts: Facts) -> String {
+        facts.app == "claude-code" ? "claude" : facts.app.isEmpty ? facts.program : facts.app
+    }
+    static func title(_ facts: Facts) -> String { title(program(facts)) }
     static let interactive = ["claude", "codex", "opencode", "pi", "agy"]
     /// The name a chat knows an agent by: Antigravity's program is agy.
     static func chatName(_ program: String) -> String { program == "agy" ? "antigravity" : program }

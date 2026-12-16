@@ -224,7 +224,7 @@ extension Computer {
             pinned: row.terminals.contains { layout.pins.contains($0) },
             helpers: shown.map { id in
                 let facts = facts[id]
-                let title = facts.map { $0.app.isEmpty ? $0.displayName : $0.app } ?? "#\(id)"
+                let title = facts.map { $0.app.isEmpty ? $0.displayName : AgentName.title($0.app) } ?? "#\(id)"
                 let line = says(id)
                 return .init(
                     id: id, name: ReviewSource.visible(title),
