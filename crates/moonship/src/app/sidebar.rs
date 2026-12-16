@@ -1612,9 +1612,10 @@ impl Bar {
         self.facts.get(&id).filter(|facts| !facts.status.is_empty())
     }
 
-    /// Whether an Agent's Status was guessed, not reported.
+    /// Whether an Agent's Status was guessed, not reported. A question seen
+    /// on its screen is as good as its word.
     pub fn guessed(&self, id: u32) -> bool {
-        self.agent(id).is_some_and(|facts| facts.inferred)
+        self.agent(id).is_some_and(|facts| facts.inferred && facts.message != crate::core::TRUST_QUESTION)
     }
 
     /// What an Agent last said.
