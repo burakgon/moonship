@@ -31,6 +31,7 @@ mod releases;
 mod naming;
 mod search;
 mod settings_screen;
+mod shipping;
 mod sidebar;
 pub mod sounds;
 mod sprites;

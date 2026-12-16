@@ -1,4 +1,5 @@
 use super::{CHANGED, github, quoted, remote, ship};
+use crate::review::{self, Changes};
 use std::os::unix::net::UnixStream;
 
 const SYNC: &str = "Bring this branch up to date with its remote in Terminal.";
@@ -11,7 +12,7 @@ fn next<'a>(
     if p.blocked {
         return ("none", p.reason);
     }
-    if p.files > 0 {
+    if !p.changes.files.is_empty() {
         return ("commit", error);
     }
     if !p.reason.is_empty() {
@@ -34,7 +35,8 @@ fn next<'a>(
         return ("view", "");
     }
     if repo.is_empty() {
-        return ("none", SERVER);
+        let own = p.push.as_ref().is_some_and(|push| push.target != p.base) && !p.start.is_empty() && !p.already_in(folder, &p.start);
+        return ("none", if own { SERVER } else { "" });
     }
     if let Some(s) = checked && let Some(push) = &p.push && p.published && push.target != p.base {
         if s.start.is_empty() {
@@ -48,14 +50,14 @@ fn next<'a>(
 }
 
 pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: bool) -> Result<String, String> {
-    let mut p = ship::progress(folder).unwrap_or_else(|reason| {
-        let mut p = ship::Progress { reason, ..Default::default() };
-        if let Some((_, branch)) = super::super::checkout::describe(folder) {
-            p.branch = branch;
-        } else {
-            p.reason = "Open a Git checkout or initialize this folder with git init.";
+    let mut git = true;
+    let mut p = ship::progress(folder).unwrap_or_else(|reason| match super::super::checkout::describe(folder) {
+        Some((_, branch)) => ship::Progress::stuck(folder, branch, reason),
+        None => {
+            git = false;
+            let reason = "Open a Git checkout or initialize this folder with git init.";
+            ship::Progress { reason, ..Default::default() }
         }
-        p
     });
     let repo = p.push.as_ref().and_then(|push| github::repository(&push.destination).ok()).unwrap_or_default();
     let mut error = String::new();
@@ -86,13 +88,42 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
     let (next, reason) = next(folder, &p, &repo, server.as_ref(), &error);
     let (remote, target) = p.push.as_ref().map_or(("", ""), |s| (s.remote.as_str(), s.target.as_str()));
     let pr = server.as_ref().and_then(|s| s.pull.as_ref()).map_or("null", |pr| pr.json.as_str());
+    let own = if p.base == p.branch { None } else { review::own(folder, &p.head, &p.base).unwrap_or_default() };
     Ok(format!(
         concat!(
-            r#"{{"version":1,"workspace":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
+            r#"{{"version":1,"workspace":{},"git":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
             r#""linesComplete":{},"ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
-            r#""pr":{},"next":"{}","reason":{}}}"#,
+            r#""pr":{},"next":"{}","reason":{},"changes":[{}],"commits":{}}}"#,
         ),
-        quoted(id), quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.files, p.added, p.removed,
-        p.lines_complete, p.ahead, p.published, quoted(remote), quoted(target), quoted(&repo), !repo.is_empty(), server.is_some(), pr, next, quoted(reason),
+        quoted(id), git, quoted(&p.branch), quoted(p.head.get(..10).unwrap_or("")), quoted(&p.base), p.changes.files.len(),
+        p.changes.added, p.changes.removed, p.changes.complete, p.ahead, p.published, quoted(remote), quoted(target),
+        quoted(&repo), !repo.is_empty(), server.is_some(), pr, next, quoted(reason), rows(&p.changes),
+        own.as_ref().map_or_else(|| "null".into(), commits),
     ))
+}
+
+fn rows(changes: &Changes) -> String {
+    let row = |change: &review::Changed| {
+        let number = |n: Option<usize>| n.map_or_else(|| "null".into(), |n| n.to_string());
+        let status = if change.file.status == '?' { 'A' } else { change.file.status };
+        format!(
+            r#"{{"path":{},"from":{},"status":"{status}","staged":{},"unstaged":{},"added":{},"removed":{}}}"#,
+            quoted(&change.file.path), quoted(change.file.from.as_deref().unwrap_or("")), change.staged, change.unstaged,
+            number(change.lines.map(|(added, _)| added)), number(change.lines.map(|(_, removed)| removed)),
+        )
+    };
+    changes.files.iter().map(row).collect::<Vec<_>>().join(",")
+}
+
+fn commits(own: &review::Own) -> String {
+    let hex = |key: &[u8; 32]| key.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let list: Vec<_> = own
+        .commits
+        .iter()
+        .map(|c| format!(r#"{{"key":"{}","subject":{},"time":{}}}"#, hex(&c.key), quoted(&c.subject), c.time))
+        .collect();
+    format!(
+        r#"{{"key":"{}","list":[{}],"more":{},"added":{},"removed":{}}}"#,
+        hex(&own.key), list.join(","), own.more, own.added, own.removed,
+    )
 }

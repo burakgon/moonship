@@ -1,0 +1,844 @@
+//! The panel's Changes: what is different in the workspace in front, how far
+//! its branch got, and one button that names the next step. Each workspace
+//! keeps what was read and what was typed for it as long as the window is
+//! open, so that coming back to one shows it at once.
+mod clock;
+mod form;
+mod scene;
+mod state;
+#[cfg(test)]
+mod tests;
+use super::{changes::{Shown, Told}, connection::Connection, menus::Command, multiline::Editor, projects::request, sidebar::Rect, theme::Theme};
+use crate::{projects, review};
+pub use clock::Pulse;
+use clock::{Clock, Look, Sight};
+use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
+use form::Form;
+use scene::{Action, Scene};
+pub use scene::Look as Seeing;
+pub use state::Step;
+use state::{Checks, Place, Plan, Preview, Pull, Seen, Standing, State};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// How many workspaces are kept beside the one in front.
+const KEPT: usize = 32;
+const LOST: &str = "The connection broke off. Refresh to see where this stands.";
+/// How long nothing is said while the first look is taken.
+const PATIENCE: Duration = Duration::from_millis(300);
+
+/// The workspace in front, as the window knows it.
+pub struct Front {
+    pub connection: Connection,
+    pub id: String,
+    /// Where a computer from before 0.17 is asked: a Terminal, and the
+    /// folder it works in.
+    pub terminal: u32,
+    pub folder: String,
+    pub pulse: Pulse,
+    pub panel: bool,
+    pub active: bool,
+}
+
+struct Answer {
+    state: State,
+    /// Its computer does not know the question.
+    older: bool,
+}
+
+type Reading = mpsc::Receiver<Result<Answer, String>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Doing {
+    Commit,
+    Push,
+}
+
+enum Done {
+    /// And where the workspace stands now, if that came along.
+    Made(Option<Box<State>>),
+    Preview(Preview),
+    /// A push that runs hooks tells so first.
+    Plan(Plan),
+    Failed(String),
+}
+
+struct Job {
+    what: Option<Doing>,
+    answer: mpsc::Receiver<Done>,
+}
+
+struct Work {
+    connection: Connection,
+    id: String,
+    /// The last answer without GitHub, and the last look there.
+    here: Option<State>,
+    seen: Option<Seen>,
+    /// Both together: what the panel shows.
+    state: Option<State>,
+    /// Why there is nothing to show, or what GitHub could not tell.
+    unread: Option<String>,
+    guidance: String,
+    /// What went wrong, as long as the branch is where it was then.
+    trouble: Option<(String, Place)>,
+    older: bool,
+    /// How often the files were read.
+    looks: u64,
+    /// Where the branch was when GitHub was asked last.
+    asked: Option<Place>,
+    /// Its computer could not be reached.
+    lost: bool,
+    /// When it came to the front first, and whether the window has said
+    /// that this takes long.
+    since: Instant,
+    slow: bool,
+    clock: Clock,
+    readings: [Option<Reading>; 2],
+    job: Option<Job>,
+    form: Option<Form>,
+    draft: Option<Editor>,
+    plan: Option<Plan>,
+    scroll: f64,
+}
+
+impl Work {
+    fn new(front: &Front) -> Self {
+        Self {
+            connection: front.connection.clone(),
+            id: front.id.clone(),
+            here: None,
+            seen: None,
+            state: None,
+            unread: None,
+            guidance: String::new(),
+            trouble: None,
+            older: false,
+            looks: 0,
+            asked: None,
+            lost: false,
+            since: Instant::now(),
+            slow: false,
+            clock: Clock::default(),
+            readings: [None, None],
+            job: None,
+            form: None,
+            draft: None,
+            plan: None,
+            scroll: 0.,
+        }
+    }
+
+    fn is(&self, front: &Front) -> bool {
+        self.connection.same(&front.connection) && self.id == front.id
+    }
+
+    fn doing(&self) -> Option<Doing> {
+        self.job.as_ref().and_then(|job| job.what)
+    }
+
+    fn looking(&self, look: Look) -> bool {
+        self.readings[look as usize].is_some()
+    }
+
+    fn take(&mut self, look: Look, answer: Result<Answer, String>) {
+        match (look, answer) {
+            (Look::Here, Ok(answer)) => {
+                (self.here, self.older, self.unread) = (Some(answer.state), answer.older, None);
+                self.looks += 1;
+            }
+            (Look::Here, Err(reason)) => self.unread = Some(reason),
+            (Look::There, Ok(Answer { state, .. })) => {
+                self.guidance = if state.checked { String::new() } else { state.reason.clone() };
+                // What it told before is still the best there is.
+                if state.checked {
+                    self.seen = Some(Seen { state, place: None });
+                }
+            }
+            // The branch moved under it: look once more.
+            (Look::There, Err(reason)) if reason == projects::CHANGED => self.clock.again(Look::There),
+            (Look::There, Err(reason)) => self.guidance = reason,
+        }
+        self.settle();
+    }
+
+    /// Puts the two answers together.
+    fn settle(&mut self) {
+        let Some(here) = &self.here else { return };
+        if let Some(seen) = &mut self.seen
+            && seen.place.is_none()
+            && seen.state.head == here.head
+        {
+            seen.place = Some(here.place());
+        }
+        let mut state = self.seen.as_ref().map_or_else(|| here.clone(), |seen| here.with(seen));
+        if state.reason.is_empty() {
+            state.reason.clone_from(&self.guidance);
+        }
+        if self.trouble.as_ref().is_some_and(|(_, place)| *place != here.place()) {
+            self.trouble = None;
+        }
+        // Pushed, by whomever: what comes next is for GitHub to say.
+        if here.open_question(self.seen.as_ref()) && self.asked.as_ref() != Some(&here.place()) {
+            self.clock.again(Look::There);
+        }
+        // Nothing to commit any more: the form has nothing to offer.
+        if state.files.is_empty() && self.doing().is_none() {
+            self.put_away();
+        }
+        self.state = Some(state);
+    }
+
+    /// Puts the form away. What was written stays for the next time.
+    fn put_away(&mut self) {
+        if let Some(form) = self.form.take() {
+            self.draft = form.draft();
+            self.job = None;
+        }
+    }
+
+    fn fail(&mut self, reason: String) {
+        match (&mut self.form, &self.here) {
+            (Some(form), _) => form.problem = Some(reason),
+            (None, Some(here)) => self.trouble = Some((reason, here.place())),
+            (None, None) => self.unread = Some(reason),
+        }
+    }
+
+    /// Whether the button only says that GitHub is asked.
+    fn wondering(&self) -> bool {
+        self.looking(Look::There) && self.here.as_ref().is_some_and(|here| here.open_question(self.seen.as_ref())) && self.next().is_none()
+    }
+
+    fn next(&self) -> Option<Step> {
+        self.state.as_ref().and_then(|state| state.next)
+    }
+
+    fn pull(&self) -> Option<&Pull> {
+        self.state.as_ref().and_then(|state| state.pull.as_ref())
+    }
+
+    fn offline(&self) -> bool {
+        self.connection.stale() || self.connection.retired()
+    }
+
+    /// What is said while its computer cannot be reached.
+    fn away(&self) -> Option<String> {
+        let name = if self.connection.remote() { self.connection.name() } else { "This computer" };
+        self.offline().then(|| format!("{name} is offline"))
+    }
+
+    fn read(&mut self, view: View, look: Look, front: &Front, now: Instant) {
+        self.clock.asked(look, now);
+        if look == Look::There {
+            self.asked = self.here.as_ref().map(State::place);
+        }
+        let (tx, answer) = mpsc::channel();
+        let (connection, id, waker) = (self.connection.clone(), self.id.clone(), view.waker());
+        let (terminal, folder) = (front.terminal, front.folder.clone());
+        // The id of an older computer's workspace is this window's own.
+        let older = self.older || !projects::valid_id(&id);
+        let reading = std::thread::Builder::new().name("shipping".into()).spawn(move || {
+            let told = if older { Err(projects::UNKNOWN.into()) } else { ask(&connection, &id, look) };
+            let answer = match told {
+                Ok(state) => Ok(Answer { state, older: false }),
+                Err(reason) if reason == projects::UNKNOWN => ask_older(&connection, terminal, &folder).map(|state| Answer { state, older: true }),
+                Err(reason) => Err(reason),
+            };
+            if tx.send(answer).is_ok() {
+                waker.wake();
+            }
+        });
+        self.readings[look as usize] = reading.is_ok().then_some(answer);
+    }
+
+    /// Does something with this workspace beside the window.
+    fn run(&mut self, view: View, what: Option<Doing>, work: impl FnOnce(&Connection, &str) -> Done + Send + 'static) {
+        let (tx, answer) = mpsc::channel();
+        let (connection, id, waker) = (self.connection.clone(), self.id.clone(), view.waker());
+        let running = std::thread::Builder::new().name("shipping".into()).spawn(move || {
+            if tx.send(work(&connection, &id)).is_ok() {
+                waker.wake();
+            }
+        });
+        match running {
+            Ok(_) => self.job = Some(Job { what, answer }),
+            Err(_) => self.fail("This computer has no room for another task right now.".into()),
+        }
+    }
+
+    /// Asks what a commit would be made of, for the form.
+    fn preview(&mut self, view: View) {
+        self.run(view, None, |connection, id| match request(connection, &["commit", id]).map(|body| Preview::parse(&body)) {
+            Ok(Some(preview)) => Done::Preview(preview),
+            Ok(None) => Done::Failed(UPDATE.into()),
+            Err(reason) => Done::Failed(reason),
+        });
+    }
+
+    /// What there is to see of it, as far as reading changes that.
+    fn seen(&self, now: Instant) -> (Option<State>, Option<String>, bool, bool) {
+        (self.state.clone(), self.unread.clone(), self.wondering(), self.late(now))
+    }
+
+    /// Whether the first look takes so long that this is worth a word.
+    fn late(&self, now: Instant) -> bool {
+        self.state.is_none() && self.unread.is_none() && now.duration_since(self.since) >= PATIENCE
+    }
+
+    /// Takes what came in from the workers: whether there is something else
+    /// to show.
+    fn poll(&mut self, now: Instant) -> bool {
+        let mut came = false;
+        for look in [Look::Here, Look::There] {
+            let Some(reading) = &self.readings[look as usize] else { continue };
+            let answer = match reading.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(_) => Err(LOST.into()),
+                Ok(answer) => answer,
+            };
+            let before = self.seen(now);
+            self.readings[look as usize] = None;
+            self.take(look, answer);
+            let after = self.seen(now);
+            self.clock.answered(look, now, after.0 != before.0);
+            came |= after != before;
+        }
+        let Some(job) = &self.job else { return came };
+        let done = match job.answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return came,
+            Err(_) => Done::Failed(LOST.into()),
+            Ok(done) => done,
+        };
+        let what = self.job.take().and_then(|job| job.what);
+        match done {
+            Done::Preview(preview) => {
+                if let Some(form) = &mut self.form {
+                    form.take(preview);
+                }
+            }
+            Done::Plan(plan) => self.plan = Some(plan),
+            Done::Made(state) => {
+                (self.form, self.draft, self.plan, self.trouble) = (None, None, None, None);
+                self.scroll = 0.;
+                match state {
+                    Some(state) => self.take(Look::Here, Ok(Answer { state: *state, older: false })),
+                    None => self.clock.again(Look::Here),
+                }
+                // A push is what GitHub has something new to say about.
+                if what == Some(Doing::Push) {
+                    self.clock.again(Look::There);
+                }
+            }
+            Done::Failed(reason) => {
+                self.plan = None;
+                self.fail(reason);
+                self.clock.again(Look::Here);
+            }
+        }
+        true
+    }
+
+    fn checks_run(&self) -> bool {
+        self.pull().is_some_and(|pull| pull.checks == Checks::Running && matches!(pull.state, Standing::Open | Standing::Draft))
+    }
+
+    /// Whether an arc turns in what the panel shows of it.
+    fn turns(&self) -> bool {
+        self.doing().is_some() || self.wondering() || self.checks_run()
+    }
+}
+
+const UPDATE: &str = "Update Moonship on this computer to see its changes.";
+
+fn ask(connection: &Connection, id: &str, look: Look) -> Result<State, String> {
+    let args = ["ship", id, "--refresh"];
+    let body = request(connection, if look == Look::There { &args } else { &args[..2] })?;
+    State::parse(&body, id).ok_or_else(|| UPDATE.into())
+}
+
+fn ask_older(connection: &Connection, terminal: u32, folder: &str) -> Result<State, String> {
+    let stream = connection.stream(false).map_err(|_| "Cannot reach this computer.")?;
+    match review::run(stream, connection.remote(), review::Call::list(terminal, folder)) {
+        Ok(review::Answer::Files(list)) => Ok(State::older(&list)),
+        Err(review::NOT_REPO) => Ok(State::without_git()),
+        Ok(_) => Err(LOST.into()),
+        Err(reason) => Err(reason.into()),
+    }
+}
+
+/// What was done, and where that leaves the workspace: one step follows the
+/// other in the same moment.
+fn made(connection: &Connection, id: &str) -> Done {
+    Done::Made(ask(connection, id, Look::Here).ok().map(Box::new))
+}
+
+/// Commits what the form says. `place` is the branch and the commit it was
+/// written for. A key is refused as soon as the index is another one, as it
+/// is when an agent stages a file. Files that are named do not depend on
+/// that: they are asked for once more if only the index moved.
+fn commit(connection: &Connection, id: &str, key: Option<String>, place: &(String, String), message: &str, files: &[String]) -> Done {
+    let confirm = |key: &str| {
+        let mut args = vec!["commit", id, key, message];
+        if !files.is_empty() {
+            args.push("--");
+            args.extend(files.iter().map(String::as_str));
+        }
+        request(connection, &args)
+    };
+    let refused = match key.as_deref().map(confirm) {
+        Some(Ok(_)) => return made(connection, id),
+        Some(Err(reason)) => Some(reason),
+        None => None,
+    };
+    let preview = match request(connection, &["commit", id]).map(|body| Preview::parse(&body)) {
+        Ok(Some(preview)) => preview,
+        Ok(None) => return Done::Failed(refused.unwrap_or_else(|| UPDATE.into())),
+        Err(reason) => return Done::Failed(refused.unwrap_or(reason)),
+    };
+    let same = preview.branch == place.0 && preview.head == place.1;
+    if let Some(reason) = refused.filter(|_| !same || files.is_empty() || Some(&preview.key) == key.as_ref()) {
+        return Done::Failed(reason);
+    }
+    if !same {
+        return Done::Failed(projects::CHANGED.into());
+    }
+    match confirm(&preview.key) {
+        Ok(_) => made(connection, id),
+        Err(reason) => Done::Failed(reason),
+    }
+}
+
+/// Pushes at once, unless something runs with it that a person wants to
+/// know of first. Then the key of that plan comes back with the yes.
+fn push(connection: &Connection, id: &str, key: Option<String>) -> Done {
+    let key = match key {
+        Some(key) => key,
+        None => match request(connection, &["push", id]).map(|body| Plan::parse(&body)) {
+            Ok(Some(plan)) if plan.hooks => return Done::Plan(plan),
+            Ok(Some(plan)) => plan.key,
+            Ok(None) => return Done::Failed(UPDATE.into()),
+            Err(reason) => return Done::Failed(reason),
+        },
+    };
+    match request(connection, &["push", id, &key]) {
+        Ok(_) => made(connection, id),
+        Err(reason) => Done::Failed(reason),
+    }
+}
+
+/// What the window does with a press.
+pub enum Outcome {
+    Stay,
+    /// The diff of a changed file, of a commit or of all of the branch, with
+    /// what that is called.
+    Show(Shown, String),
+    Url(String),
+    /// The card for a pull request.
+    Open,
+    Delete,
+    /// Under the button: the other steps, with what each is called.
+    Menu(Vec<(Step, String)>, Rect),
+    /// On a file, and whether that is gone.
+    About(String, bool),
+}
+
+/// What the strip says of a workspace whose panel is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pill {
+    Lines(usize, usize),
+    Files(usize),
+}
+
+#[derive(Default)]
+pub struct Shipping {
+    /// The one in front comes first, if there is one.
+    works: Vec<Work>,
+    front: bool,
+    /// Whether keys go to the message.
+    keys: bool,
+    hover: Option<Action>,
+    held: Option<Action>,
+    /// When the next wake was asked for.
+    alarm: Option<Instant>,
+}
+
+impl Shipping {
+    fn work(&self) -> Option<&Work> {
+        self.works.first().filter(|_| self.front)
+    }
+
+    fn work_mut(&mut self) -> Option<&mut Work> {
+        self.works.first_mut().filter(|_| self.front)
+    }
+
+    /// Follows the workspace in front: takes what came in, and asks for
+    /// what is due. Whether there is something else to show.
+    pub fn tend(&mut self, view: View, front: Option<Front>, now: Instant) -> bool {
+        let mut changed = false;
+        for (at, work) in self.works.iter_mut().enumerate() {
+            changed |= work.poll(now) && at == 0;
+        }
+        self.works.retain(|work| !work.connection.retired());
+        self.alarm = self.alarm.filter(|at| *at > now);
+        let Some(front) = front else {
+            if std::mem::take(&mut self.front) && let Some(work) = self.works.first_mut() {
+                work.clock.leave();
+                changed = true;
+            }
+            return changed;
+        };
+        let here = self.work().is_some_and(|work| work.is(&front));
+        if !here {
+            if let Some(work) = self.work_mut() {
+                work.clock.leave();
+            }
+            let work = match self.works.iter().position(|work| work.is(&front)) {
+                Some(at) => self.works.remove(at),
+                None => Work::new(&front),
+            };
+            self.works.insert(0, work);
+            self.works.truncate(KEPT);
+            (self.front, self.keys, self.hover, self.held) = (true, false, None, None);
+            changed = true;
+            view.waker().wake_after(PATIENCE + Duration::from_millis(2));
+        }
+        let work = &mut self.works[0];
+        let sight = Sight {
+            panel: front.panel,
+            active: front.active,
+            checks: work.checks_run(),
+            github: work.here.as_ref().is_some_and(|state| state.refresh),
+        };
+        if here {
+            work.clock.follow(now, front.pulse.clone(), sight);
+        } else {
+            work.clock.arrive(now, front.pulse.clone(), sight);
+        }
+        let lost = work.offline();
+        if std::mem::replace(&mut work.lost, lost) != lost {
+            changed = true;
+            work.clock.back(now);
+        }
+        // Between a commit and its answer there is nothing true to read.
+        if lost || work.doing().is_some() {
+            return changed;
+        }
+        let slow = work.late(now);
+        changed |= std::mem::replace(&mut work.slow, slow) != slow;
+        let wondered = work.wondering();
+        for look in [Look::Here, Look::There] {
+            if !work.looking(look) && work.clock.wants(look, now) {
+                work.read(view, look, &front, now);
+            }
+        }
+        changed |= work.wondering() != wondered;
+        if let Some(rest) = work.clock.rest(now, |look| work.looking(look)) {
+            let at = now + rest;
+            if self.alarm.is_none_or(|alarm| alarm > at) {
+                view.waker().wake_after(rest + Duration::from_millis(2));
+                self.alarm = Some(at);
+            }
+        }
+        changed
+    }
+
+    /// Whether a message is written that has the keys.
+    pub fn typing(&self) -> bool {
+        self.keys && self.work().is_some_and(|work| work.form.is_some())
+    }
+
+    /// The keys go somewhere else. What was written stays.
+    pub fn let_go(&mut self) {
+        self.keys = false;
+    }
+
+    pub fn turns(&self) -> bool {
+        self.work().is_some_and(Work::turns)
+    }
+
+    /// Whether a commit or a push is on its way anywhere.
+    pub fn busy(&self) -> bool {
+        self.works.iter().any(|work| work.doing().is_some())
+    }
+
+    /// For the diff in the card: whether there is something new to read.
+    pub fn told(&self) -> Told {
+        let work = self.work();
+        let state = work.and_then(|work| work.state.as_ref());
+        let own = state.and_then(|state| state.commits.as_ref());
+        Told { looks: work.map_or(0, |work| work.looks), branch: own.zip(state).map(|(own, state)| (own.key, state.since(own))) }
+    }
+
+    /// Whether the computer of the workspace in front is from before 0.17.
+    pub fn older(&self) -> bool {
+        self.work().is_some_and(|work| work.older)
+    }
+
+    pub fn pill(&self) -> Option<Pill> {
+        let state = self.work()?.state.as_ref().filter(|state| !state.files.is_empty())?;
+        let told = state.complete && state.lines != (0, 0);
+        Some(if told { Pill::Lines(state.lines.0, state.lines.1) } else { Pill::Files(state.files.len()) })
+    }
+
+    pub fn refresh(&mut self) {
+        if let Some(work) = self.work_mut() {
+            work.trouble = None;
+            work.clock.again(Look::Here);
+            work.clock.again(Look::There);
+        }
+    }
+
+    /// Takes a step: the window does the rest of it.
+    pub fn take(&mut self, view: View, step: Step) -> Outcome {
+        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+        work.trouble = None;
+        match step {
+            Step::Commit => {
+                let (Some(state), None) = (&work.state, &work.form) else { return Outcome::Stay };
+                (work.form, work.plan) = (Some(Form::open(&state.files, work.draft.take())), None);
+                work.scroll = 0.;
+                work.preview(view);
+                self.keys = true;
+                Outcome::Stay
+            }
+            Step::Push => {
+                work.plan = None;
+                work.run(view, Some(Doing::Push), |connection, id| push(connection, id, None));
+                Outcome::Stay
+            }
+            Step::Open => Outcome::Open,
+            Step::View => work.pull().map_or(Outcome::Stay, |pull| Outcome::Url(pull.url.clone())),
+            Step::Delete => Outcome::Delete,
+        }
+    }
+
+    fn commit(&mut self, view: View) {
+        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return };
+        let (Some(form), Some(state)) = (&mut work.form, &work.state) else { return };
+        if !form.ready(&state.files) {
+            return;
+        }
+        form.problem = None;
+        let (message, files) = (form.text.field.value.trim().to_owned(), form.named(&state.files));
+        let place = (state.branch.clone(), state.head.clone());
+        let key = form.preview.as_ref().map(|preview| preview.key.clone());
+        work.run(view, Some(Doing::Commit), move |connection, id| commit(connection, id, key, &place, &message, &files));
+    }
+
+    fn put_away(&mut self) {
+        self.keys = false;
+        if let Some(work) = self.work_mut() {
+            work.plan = None;
+            work.put_away();
+        }
+    }
+
+    fn press(&mut self, view: View, action: Action, scene: &Scene, leaves: bool) -> Outcome {
+        let Some(work) = self.work_mut() else { return Outcome::Stay };
+        let Some(state) = &work.state else { return Outcome::Stay };
+        match action {
+            Action::Next => return state.next.map_or(Outcome::Stay, |step| self.take(view, step)),
+            Action::More => {
+                let steps = state.others(leaves).into_iter().map(|step| (step, state.says(step))).collect();
+                return scene.place(Action::Next).map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
+            }
+            Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Url(pull.url.clone())),
+            Action::Message => {}
+            Action::Cancel => self.put_away(),
+            Action::Commit => self.commit(view),
+            Action::Push => {
+                if let Some(plan) = work.plan.take() {
+                    work.run(view, Some(Doing::Push), |connection, id| push(connection, id, Some(plan.key)));
+                }
+            }
+            Action::Turn(at) => {
+                if let (Some(form), Some(row)) = (&mut work.form, state.files.get(at)) {
+                    form.turn(row);
+                }
+            }
+            Action::File(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::Show(Shown::File(row.path.clone()), String::new())),
+            Action::Own | Action::Single(_) => {
+                let Some(own) = &state.commits else { return Outcome::Stay };
+                return match action {
+                    Action::Single(at) => own.list.get(at).map_or(Outcome::Stay, |commit| Outcome::Show(Shown::Commit(commit.key), commit.subject.clone())),
+                    _ => Outcome::Show(Shown::Branch(own.key), state.since(own)),
+                };
+            }
+        }
+        Outcome::Stay
+    }
+
+    /// Whether an event is for the panel, and what comes of it.
+    pub fn input(&mut self, view: View, event: &Event, look: &Seeing, leaves: bool, theme: &Theme) -> Option<Outcome> {
+        if let Event::Mouse(mouse) = event {
+            return self.mouse(view, mouse, look, leaves, theme);
+        }
+        if let Event::Scroll(scroll) = event
+            && look.area.contains(scroll.x, scroll.y)
+        {
+            let scene = self.scene(look, theme);
+            let keys = scene.place(Action::Message).filter(|field| field.contains(scroll.x, scroll.y));
+            let work = self.work_mut()?;
+            match (keys, &work.form) {
+                (Some(field), Some(form)) if form.text.height(field.width, look.scale) > field.height => {
+                    form.text.scroll(scroll.dy, scroll.precise, field, look.scale);
+                }
+                _ => {
+                    let by = if scroll.precise { scroll.dy * look.scale } else { scroll.dy * 30. * look.scale };
+                    work.scroll = (work.scroll - by).clamp(0., scene.most);
+                }
+            }
+            self.hover = None;
+            view.request_frame();
+            return Some(Outcome::Stay);
+        }
+        if matches!(event, Event::Left | Event::Focus(false) | Event::Resized { .. }) {
+            (self.hover, self.held) = (None, None);
+            view.request_frame();
+        }
+        if !self.typing() {
+            return None;
+        }
+        match event {
+            Event::Command(number) => match Command::numbered(*number)? {
+                Command::SelectAll => self.work_mut()?.form.as_mut()?.text.select_all(),
+                Command::CloseTerminal => self.put_away(),
+                _ => return None,
+            },
+            Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Copy => {
+                let field = self.scene(look, theme).place(Action::Message);
+                // While the commit is made its words are no more to change.
+                if let Some(field) = field {
+                    self.write(view, event, field, look.scale);
+                }
+            }
+            _ => return None,
+        }
+        view.request_frame();
+        Some(Outcome::Stay)
+    }
+
+    fn write(&mut self, view: View, event: &Event, field: Rect, scale: f64) {
+        let Some(form) = self.work_mut().and_then(|work| work.form.as_mut()) else { return };
+        let before = form.text.field.value.clone();
+        let fits = match event {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => match Self::meant(key) {
+                Some(Action::Cancel) => return self.put_away(),
+                Some(_) => return self.commit(view),
+                None if !key.composing && matches!(key.code, 0x24 | 0x4c) => form.text.insert("\n"),
+                None if !key.composing && key.code == 0x30 => true,
+                None => form.text.key(view, key, field, scale),
+            },
+            Event::Text(words) | Event::Paste(words) => form.text.insert(words),
+            Event::Marked { text, selected } => {
+                form.text.field.composing.clone_from(text);
+                form.text.field.composing_cursor = *selected;
+                true
+            }
+            Event::Copy => {
+                if let Some(words) = form.text.field.selected_text() {
+                    let _ = view.set_pasteboard_text(words);
+                }
+                true
+            }
+            _ => true,
+        };
+        if form.text.field.value != before {
+            form.edited();
+        }
+        if !fits {
+            form.problem = Some("A commit message holds up to 16 KB.".into());
+        }
+    }
+
+    fn meant(key: &Key) -> Option<Action> {
+        let primary = key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
+        match key.code {
+            _ if key.composing || key.repeat => None,
+            0x35 => Some(Action::Cancel),
+            0x24 | 0x4c if primary => Some(Action::Commit),
+            _ => None,
+        }
+    }
+
+    fn mouse(&mut self, view: View, mouse: &Mouse, look: &Seeing, leaves: bool, theme: &Theme) -> Option<Outcome> {
+        let inside = look.area.contains(mouse.x, mouse.y);
+        let scene = self.scene(look, theme);
+        if let Some(field) = scene.place(Action::Message)
+            && let Some(form) = self.work_mut().and_then(|work| work.form.as_mut())
+            && form.text.mouse(mouse, field, look.scale)
+        {
+            self.keys = true;
+            view.request_frame();
+            return Some(Outcome::Stay);
+        }
+        let at = scene.at(mouse.x, mouse.y);
+        let second = mouse.button == 1 || cfg!(target_os = "macos") && mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0;
+        match mouse.kind {
+            MouseKind::Moved | MouseKind::Dragged => {
+                let over = at.filter(|_| inside);
+                if std::mem::replace(&mut self.hover, over) != over {
+                    view.request_frame();
+                }
+                if mouse.kind == MouseKind::Dragged {
+                    return self.held.is_some().then_some(Outcome::Stay);
+                }
+                if !inside {
+                    return None;
+                }
+                window::set_pointer(match over {
+                    Some(Action::Message) => Pointer::Text,
+                    Some(_) => Pointer::Link,
+                    None => Pointer::Arrow,
+                });
+                let tip = over.and_then(|action| scene::tip(self.work()?, action));
+                view.tool_tip(tip.as_deref());
+                Some(Outcome::Stay)
+            }
+            MouseKind::Down if !inside => {
+                // Whatever else is pressed has the keys from then on.
+                if std::mem::take(&mut self.keys) {
+                    view.request_frame();
+                }
+                None
+            }
+            MouseKind::Down if second => {
+                let row = match at {
+                    Some(Action::File(at) | Action::Turn(at)) => self.work()?.state.as_ref()?.files.get(at),
+                    _ => None,
+                };
+                Some(row.map_or(Outcome::Stay, |row| Outcome::About(row.path.clone(), row.status == 'D')))
+            }
+            MouseKind::Down if mouse.button == 0 => {
+                self.held = at;
+                view.request_frame();
+                // A menu opens on the press, as everywhere.
+                if at == Some(Action::More) {
+                    self.held = None;
+                    return Some(self.press(view, Action::More, &scene, leaves));
+                }
+                Some(Outcome::Stay)
+            }
+            MouseKind::Up => {
+                let held = self.held.take()?;
+                view.request_frame();
+                // The second click of a double click does nothing more but
+                // to turn a box back.
+                let counts = mouse.clicks <= 1 || matches!(held, Action::Turn(_));
+                Some(if at == Some(held) && counts { self.press(view, held, &scene, leaves) } else { Outcome::Stay })
+            }
+            _ => inside.then_some(Outcome::Stay),
+        }
+    }
+
+    /// Draws it, and tells where the caret is.
+    pub fn draw(&self, look: &Seeing, theme: &Theme, marks: &mut Vec<super::renderer::Mark<'_>>) -> Option<Rect> {
+        let scene = self.scene(look, theme);
+        marks.extend(scene.marks);
+        scene.caret
+    }
+
+    pub fn describe(&self, look: &Seeing, theme: &Theme) -> String {
+        self.scene(look, theme).words
+    }
+}

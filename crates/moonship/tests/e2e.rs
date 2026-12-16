@@ -88,8 +88,14 @@ impl Moonship {
         // the shells the App opens must leave the user's home alone.
         let home = self.dir.join("home");
         std::fs::create_dir_all(&home).unwrap();
+        // Where no other folder is given it is this one: what the window
+        // tells of a workspace must not depend on the checkout the suite
+        // runs in, nor Git and GitHub be asked about it.
+        let folder = self.dir.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
         command
             .args(args)
+            .current_dir(folder)
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
@@ -6000,6 +6006,8 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     let ms = Moonship::new();
     let shell = open_in(&ms, "orbit", &["sh", "-c", PRINTS_SIZE]);
     let mut app = AppWindow::open_app(&ms);
+    // Wide enough for the panel beside every width of the list.
+    assert_eq!(app.ask("resize 1440 800"), "ok");
     let (width, height, _) = app.frame(&ms);
     let scale = width / APP_WIDTH;
     // Where the list ends and the card starts, and the middle of the edge
@@ -6020,7 +6028,7 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     assert_eq!(side(&described), Some(284));
     let [x, y, w, h] = described.find("edge", "sidebar").unwrap();
     assert!(x < 284 * scale && x + w > 284 * scale && (y, h) == (0, height), "{:?}", [x, y, w, h]);
-    let cols = fitted_until(&|_| true);
+    let cols = fitted_until(&|cols| cols > 90);
     let at = edge(&mut app);
     assert_eq!(app.ask(&format!("mouse move 0 {} {}", at.0, at.1)), "ok");
     assert_eq!(app.ask("pointer"), "ok resize-across");
@@ -6071,7 +6079,7 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     assert_eq!(app.ask("resize 600 700"), "ok");
     app.describe_until(|d| side(d) == Some(332));
     // The width asked for is kept for a wider window.
-    assert_eq!(app.ask("resize 1280 800"), "ok");
+    assert_eq!(app.ask("resize 1440 800"), "ok");
     app.describe_until(|d| side(d) == Some(360));
 
     // A double click puts it back as it starts, and keeps no width.
@@ -7184,7 +7192,10 @@ fn the_app_opens_as_its_settings_say() {
     let (rows, cols) = {
         let mut app = AppWindow::open_app(&ms);
         app.describe_until(|d| d.find("pane", &shell).is_some());
-        fitted_until(&|(rows, cols)| rows > 10 && cols > 40)
+        // As in the next window, where letters so large leave no room for
+        // the panel.
+        assert_eq!(app.ask("command 79"), "ok");
+        fitted_until(&|(rows, cols)| rows > 10 && cols > 90)
     };
     write_settings(&ms, "theme = oled\nfont-size = 26\nsounds = off\n");
     let mut app = AppWindow::open_app(&ms);
@@ -7214,7 +7225,10 @@ fn the_app_applies_its_settings_as_they_are_saved() {
     let shell = ms.open(&["sh", "-c", PRINTS_SIZE]);
     ms.ok(&["focus", &shell]);
     let mut app = AppWindow::open_app(&ms);
-    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
+    // Larger letters would put the panel away.
+    app.describe_until(|d| d.find("pane", &shell).is_some());
+    assert_eq!(app.ask("command 79"), "ok");
+    let [x, y, w, h] = app.describe_until(|d| d.find("panel", "right").is_none()).find("pane", &shell).unwrap();
     let (width, _, _) = app.frame(&ms);
     let at = ((y + h - 4) * width + x + w - 4) * 4;
     let background_until = |app: &mut AppWindow, wanted: [u8; 3]| {
@@ -7232,7 +7246,7 @@ fn the_app_applies_its_settings_as_they_are_saved() {
     };
     let (dark, light, oled) = ([0x18, 0x19, 0x1c], [0xff; 3], [0; 3]);
     background_until(&mut app, dark);
-    let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 40);
+    let (rows, cols) = size_until(&|(rows, cols)| rows > 10 && cols > 90);
     let path = ms.dir.join("config").join("settings");
     assert!(!path.parent().unwrap().exists());
     // Made after the App opened, folder and all.
@@ -9224,7 +9238,7 @@ fn after_a_reboot_the_terminals_come_back_where_they_sat_each_in_its_folder_once
     assert_eq!(ms.ok(&["layout"]), arranged([&a, &b, &c, &d]));
     // Each a shell in its folder: where it moved, or where it opened; one
     // whose folder is gone, at home.
-    let opened_in = format!("'{}'", std::env::current_dir().unwrap().display());
+    let opened_in = format!("'{}'", ms.dir.join("folder").display());
     for (id, folder) in [(&a, "~/one"), (&b, "~"), (&c, opened_in.as_str()), (&d, opened_in.as_str())] {
         ms.wait_for_screen(id, at_prompt);
         ms.ok(&["write", id, &format!("test . -ef {folder} && echo in-place\r")]);
@@ -15542,86 +15556,6 @@ fn skill_refresh_migrates_unmodified_revisions_only() {
     std::fs::remove_file(&shared).unwrap();
     refresh();
     assert!(!shared.exists() && !home.join(".codex/hooks.json").exists() && !home.join(".claude/settings.json").exists());
-}
-
-#[test]
-fn review_changes_stages_only_the_preview_and_never_sends_a_draft() {
-    let ms = Moonship::with_agents();
-    let project = ms.dir.join("work");
-    std::fs::create_dir(&project).unwrap();
-    let git = |args: &[&str]| {
-        let out = Command::new("/usr/bin/git").current_dir(&project).env("HOME", ms.dir.join("home"))
-            .env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").args(args).output().unwrap();
-        assert!(out.status.success(), "{:?}", out.stderr);
-        String::from_utf8(out.stdout).unwrap()
-    };
-    git(&["init", "-q"]);
-    let file = project.join("İstanbul.txt");
-    std::fs::write(&file, "one\n").unwrap();
-    git(&["add", "."]);
-    git(&["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "start"]);
-    std::fs::write(&file, "two\n").unwrap();
-    let opened = ms.command(&["open", "--", "/bin/cat"]).current_dir(&project).output().unwrap();
-    assert!(opened.status.success());
-    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
-    let mut app = AppWindow::open_app(&ms);
-    assert_eq!(app.ask("resize 1100 740"), "ok");
-    let button = "nav-changes";
-    let first = app.describe_until(|d| d.find("pane", &id).is_some() && d.find("button", button).is_some());
-    app.click_at(first.center("button", button));
-    let patch = app.describe_until(|d| d.find("change", "stage").is_some());
-    assert!(app.ask("copy").contains("+two"));
-    app.click_at(patch.center("change", "stage"));
-    let confirm = app.describe_until(|d| d.find("change", "confirm").is_some());
-    assert!(git(&["diff", "--cached"]).is_empty());
-    std::fs::write(&file, "three\n").unwrap();
-    app.click_at(confirm.center("change", "confirm"));
-    let retry = app.describe_until(|d| d.find("change", "refresh").is_some() && d.find("change", "stage").is_none());
-    assert!(git(&["diff", "--cached"]).is_empty());
-    app.click_at(retry.center("change", "refresh"));
-    let patch = app.describe_until(|d| d.find("change", "stage").is_some());
-    assert!(app.ask("copy").contains("+three"));
-    app.click_at(patch.center("change", "stage"));
-    let confirm = app.describe_until(|d| d.find("change", "confirm").is_some());
-    app.click_at(confirm.center("change", "confirm"));
-    app.describe_until(|d| d.find("change", "stage").is_some() && d.find("change", "confirm").is_none());
-    assert!(git(&["diff", "--cached"]).contains("+three"));
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "three\n");
-    assert_eq!(app.ask("resize 470 520"), "ok");
-    let narrow = app.describe_until(|d| d.find("change-file", "0").is_some() && d.find("change", "stage").is_none());
-    app.click_at(narrow.center("change", "search"));
-    assert_eq!(app.ask("paste İstanbul"), "ok");
-    let found = app.describe_until(|d| d.find("change-file", "0").is_some() && d.find("change", "clear").is_some());
-    app.click_at(found.center("change-file", "0"));
-    let detail = app.describe_until(|d| d.find("change", "stage").is_some() && d.find("change", "files").is_some());
-    assert!(detail.find("change-file", "0").is_none());
-    let first = detail.center("change-line", "1");
-    let last = detail.center("change-line", "2");
-    app.drag(first,last);
-    let note = app.describe_until(|d| d.find("change", "comment").is_some());
-    app.click_at(note.center("change", "comment"));
-    assert_eq!(app.ask("paste İstanbul için bu farkı açıklar mısın?"), "ok");
-    let save=app.describe_until(|d| d.find("change", "save").is_some());
-    app.click_at(save.center("change", "save"));
-    let again = app.describe_until(|d| d.find("change", "notes").is_some());
-    app.click_at(again.center("change", "draft"));
-    let agents = app.describe_until(|d| d.find("change-agent", "0").is_some());
-    app.click_at(agents.center("change-agent", "0"));
-    app.describe_until(|d| d.find("changes", &id).is_none());
-    let prompt=described_text(&mut app);
-    assert!(prompt.contains("İstanbul için") && prompt.contains("-one") && prompt.contains("+three") && prompt.contains("#1 (old)"),"{prompt}");
-    // Taken back, the message returns to the review with its notes.
-    key(&mut app, "down", 0x35, 0, ESCAPE);
-    let saved=app.describe_until(|d| d.find("change", "notes").is_some());
-    app.click_at(saved.center("change", "notes"));
-    let saved=app.describe_until(|d| d.find("change-edit","0").is_some());
-    app.click_at(saved.center("change-edit","0"));
-    assert_eq!(app.ask("select-all"), "ok");
-    assert!(app.ask("copy").contains("İstanbul için"));
-    key(&mut app, "down", 0x35, 0, ESCAPE);
-    key(&mut app, "down", 0x35, 0, ESCAPE);
-    assert_eq!(ms.ok(&["layout"]).trim(), format!("tab {id}"));
-    assert!(!ms.ok(&["read", &id]).contains("three"));
 }
 
 #[test]

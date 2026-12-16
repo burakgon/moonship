@@ -69,13 +69,17 @@ never replaces a file.
 ## Review, commit and ship
 
 **Changes** at the right shows the branch, the files and the commits it has of
-its own. One button names the next step.
+its own. One button names the next step. The panel comes by itself where a
+terminal keeps 80 columns beside it. **⌥⌘G** opens and closes it.
 
-1. Choose a file to read its changes. Write a note on a line, or on several,
-   and send the notes to an agent. It gets the lines and your words.
+1. Choose a file to read its changes, or a commit to read what it did. What
+   you read follows the agent while it writes. **←** and **→** go through the
+   files, and **⌘F** finds in all of them. Choose a line, or drag over several,
+   to write a note or to ask the agent about them at once. Notes wait until you
+   send them together. The agent gets the lines and your words.
 2. **Commit** lists the changed files. Untick what doesn’t belong, write the
    message and confirm. Exactly these files are committed, as they are on the
-   disk at that moment.
+   disk at that moment. If you have staged some of them, those are ticked.
 3. **Push** sends the commits to one branch. It never forces.
 4. **Open pull request** fills in the title and the text from your commits.
    Change them and confirm. This needs GitHub’s `gh` on that computer, signed

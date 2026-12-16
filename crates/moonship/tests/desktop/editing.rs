@@ -321,8 +321,12 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
         ("a new workspace", 81, ""),
         ("a new computer", 62, "computers-add"),
         ("Search", 25, ""),
-        ("a review", 67, "change search"),
+        ("a review", 8, "change search"),
     ] {
+        if tool == "a review" {
+            app.ask("review-changes");
+            see(&mut app, "change-line 2 ");
+        }
         if command != 0 {
             app.ask(&format!("command {command}"));
         }
@@ -777,17 +781,21 @@ fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_task() {
     cuts(&mut app, "a file");
     for (place, command, shows) in [
         ("the file's Find", 8, "file find"),
-        ("a review's search", 67, "change search "),
+        ("a review's search", 8, "change search "),
     ] {
+        if place == "a review's search" {
+            app.ask("review-changes");
+            see(&mut app, "change-line 2 ");
+        }
         app.ask(&format!("command {command}"));
         until(|| app.scene().contains(shows));
         if place == "a review's search" {
             app.click("change search");
         }
         cuts(&mut app, place);
-        // One Escape clears what is sought, the next puts the field away.
-        // A review's third leaves it.
-        for _ in 0..if place == "a review's search" { 3 } else { 2 } {
+        // A file's search is cleared first and then put away. A review's is
+        // put away at once, and then the review.
+        for _ in 0..2 {
             press(&mut app, 0, ESCAPE);
         }
     }

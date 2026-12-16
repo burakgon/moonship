@@ -18,6 +18,7 @@ mod files;
 mod documents;
 mod explorer;
 mod projects;
+mod shipping;
 mod starting;
 mod finding;
 mod upkeep;
@@ -49,7 +50,8 @@ use desktop::notify::{self, Auth};
 use super::alerts::{self, Alert, Alerts};
 use super::find_bar::FindBar;
 use super::naming::{Field, Named, Prompt};
-use super::changes::{Changes, Notebooks, Outcome};
+use super::changes::{Changes, Home, Notebooks, Outcome};
+use crate::review::Call;
 use super::trail::Trail;
 use navigation::Spot;
 use super::connection::Connection;
@@ -76,6 +78,8 @@ type Controls = Arc<Mutex<VecDeque<String>>>;
 /// The user's default that keeps the Sidebar put away, and the View
 /// menu's item's titles for what it does next.
 const PANEL_HIDDEN: &str = "InspectorHidden";
+const PANEL_OPEN: &str = "InspectorOpen";
+const REVIEW_SPLIT: &str = "ReviewSplit";
 const SIDEBAR_HIDDEN: &str = "SidebarHidden";
 
 /// The user's default that keeps how wide the Sidebar's edge made it, in
@@ -285,7 +289,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     // must leave the user's defaults alone.
     if !control {
         bar.hide(native::remembered(SIDEBAR_HIDDEN));
-        bar.panel_hidden = native::remembered(PANEL_HIDDEN);
+        bar.panel_open = match (native::remembered(PANEL_HIDDEN), native::remembered(PANEL_OPEN)) {
+            (true, _) => Some(false),
+            (false, open) => open.then_some(true),
+        };
         if let Some(width) = native::remembered_number(PANEL_WIDTH).filter(|w| w.is_finite()) {
             bar.panel_width = Bar::remembered_panel(width);
         }
@@ -486,9 +493,11 @@ fn open(
         editors: Default::default(),
         recent_files: Default::default(),
         changes: None,
+        shipping: Default::default(),
         starting: Default::default(),
         chats: Default::default(),
         notebooks: Notebooks::default(),
+        review_split: !control && native::remembered(REVIEW_SPLIT),
         foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
@@ -1084,9 +1093,12 @@ struct Viewer {
     editors: documents::Editors,
     recent_files: super::files::Recent,
     changes: Option<Changes>,
+    shipping: super::shipping::Shipping,
     starting: starting::Starting,
     chats: super::chat::Chats,
     notebooks: Notebooks,
+    /// Diffs are read in two columns.
+    review_split: bool,
     /// For each tab to close, how many Terminals the Core is asked about,
     /// and what it has told of them.
     foregrounds: Vec<(usize, pane::Foregrounds)>,
@@ -1193,6 +1205,7 @@ impl Handler for Viewer {
             if !press {
                 self.remember_location();
             }
+            self.tend_shipping(view);
         }
         if let Some(bar) = &mut self.bar && self.chats.sync(view, &self.connection, bar, wake) {
             self.place();
@@ -1203,7 +1216,8 @@ impl Handler for Viewer {
         }
         let covered = self.tool_in_front() || self.files.is_some() || self.changes.is_some();
         if let Some(bar) = &mut self.bar {
-            bar.browsers.sync(view, covered || bar.peeking(), self.glyphs.scale, bar.dragging());
+            let behind = bar.peeking() || bar.panel_over().is_some();
+            bar.browsers.sync(view, covered || behind, self.glyphs.scale, bar.dragging());
         }
         // The find bar is the Pane's keys go to: it closes as they go to
         // another.
@@ -1225,16 +1239,33 @@ impl Viewer {
         }
     }
 
-    fn open_changes(&mut self, view: View, id: u32) {
+    /// Opens the diff of the workspace in front, at what was pressed or at
+    /// the first file that changed.
+    fn open_review(&mut self, view: View, what: Option<super::changes::Shown>, name: &str) {
         let Some(bar) = &self.bar else { return };
-        let folder = bar.works_in(id).unwrap_or_default().to_owned();
-        let branch = bar.projects.branch(id).map(str::to_owned);
-        self.put_away_changes();
-        if self.resume_review(view, &folder) {return;}
-        let mut changes = Changes::open(view, id, folder, self.connection.clone());
-        changes.follow_branch(view, branch.as_deref());
-        self.notebooks.restore(&mut changes);
-        self.changes = Some(changes);
+        let (Some(id), Some(ws)) = (bar.focus(), bar.workspace_in_front()) else { return };
+        let here = Call::list(id, bar.works_in(id).unwrap_or_default());
+        let home = Home {
+            terminal: id,
+            workspace: ws.id.clone(),
+            project: ws.project.clone(),
+            folder: ws.folder.clone(),
+            call: Call::workspace(&ws.id).filter(|_| !self.shipping.older()).unwrap_or(here),
+        };
+        let looks = self.shipping.told().looks;
+        self.leave_document();
+        if self.changes.as_ref().is_none_or(|changes| changes.home.workspace != home.workspace) && !self.resume_review(view, &home.workspace) {
+            self.park_editor();
+            let mut changes = Changes::new(home, self.connection.clone(), looks);
+            changes.split = self.review_split;
+            self.notebooks.restore(&mut changes);
+            self.changes = Some(changes);
+        } else if let Some(changes) = &mut self.changes {
+            changes.home = home;
+        }
+        if let Some(changes) = &mut self.changes {
+            changes.show(view, what, name);
+        }
         self.pressed = None;
         view.request_frame();
     }
@@ -1245,20 +1276,20 @@ impl Viewer {
         }
     }
 
-    fn review_surface(&self) -> super::changes::Surface {
-        let main = self.bar.as_ref().map(Bar::file_area).unwrap_or_else(|| self.main_workspace());
-        super::changes::Surface { main, panel: self.bar.as_ref().and_then(Bar::panel_area) }
+    /// Where a document is in the card.
+    fn review_area(&self) -> Rect {
+        self.bar.as_ref().map(Bar::file_area).unwrap_or_else(|| self.main_workspace())
     }
 
     fn changes_input(&mut self, view: View, event: &Event) -> bool {
         if self.for_window(event) { return false; }
-        let area = self.review_surface();
+        let area = self.review_area();
         let Some(changes) = &mut self.changes else { return false };
-        let current = self.connection.same(&changes.connection) && !self.connection.retired()
-            && self.bar.as_ref().is_some_and(|bar| {
-                bar.ids().contains(&changes.id) && bar.works_in(changes.id).unwrap_or_default() == changes.folder
-            });
-        if (!current || self.connection.disconnected()) && !changes.writing() {
+        // It goes with its workspace. A computer that is lost keeps what it
+        // last showed.
+        let there = self.connection.same(&changes.connection) && !self.connection.retired()
+            && self.bar.as_ref().is_some_and(|bar| bar.keeps(&changes.home.workspace));
+        if !there {
             self.put_away_changes();
             view.request_frame();
             return matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. });
@@ -1269,7 +1300,7 @@ impl Viewer {
             Event::Command(n)
                 if changes.can_switch()
                     && Command::numbered(*n).is_none_or(|c| {
-                        c == Command::Quit || c != Command::Review && c.reach() != super::menus::Reach::Document
+                        c == Command::Quit || c.reach() != super::menus::Reach::Document
                     }) =>
             {
                 self.set_aside();
@@ -1278,39 +1309,44 @@ impl Viewer {
             }
             Event::Wake => {
                 changes.wake(view);
-                if std::mem::take(&mut changes.changed) {
-                    self.explorer.refresh_changes(view, &changes.connection, &changes.folder);
-                }
                 return false;
             }
             Event::Mouse(_) | Event::Key(_) | Event::Scroll(_) | Event::Drop { .. } | Event::Paste(_) | Event::Text(_)
                 | Event::Copy | Event::Marked { .. } | Event::Command(_) | Event::Left => {}
             _ => return false,
         }
-        match changes.input(view, event, area, self.glyphs.scale, &self.theme) {
+        let outcome = changes.input(view, event, area, self.glyphs.scale, &self.theme);
+        self.review_outcome(view, outcome);
+        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
+            reply_text(&view.pasteboard_text().unwrap_or_default());
+        }
+        true
+    }
+
+    fn review_outcome(&mut self, view: View, outcome: Outcome) {
+        let Some(changes) = &self.changes else { return };
+        let id = self.bar.as_ref().and_then(Bar::focus).unwrap_or(changes.home.terminal);
+        match outcome {
             Outcome::Stay => {
-                changes.follow_branch(view, self.bar.as_ref().and_then(|bar| bar.projects.branch(changes.id)))
+                let split = changes.split;
+                if std::mem::replace(&mut self.review_split, split) != split && !self.control {
+                    native::remember(REVIEW_SPLIT, split);
+                }
             }
             Outcome::Close => {
                 let closed = changes.tab;
                 self.put_away_changes();
                 self.document_closed(closed);
             }
-            Outcome::File(path, line) => {
-                let id = changes.id;
-                // Keep the source review until the file has actually opened.
-                // Cancelling a delayed read must not fall through to a shell.
-                self.open_file(view, id, path, line);
+            // The diff stays until the file has opened. Who cancels a read
+            // that takes long is back at the diff, not at a shell.
+            Outcome::File(path, line) => self.open_file(view, id, path, line),
+            Outcome::Ask(text, notes) => {
+                let notes = notes.then(|| changes.origin());
+                self.ask_agent(view, id, handing::Words { text, notes });
             }
-            Outcome::Ask(text) => {
-                let (id, notes) = (changes.id, changes.origin());
-                self.ask_agent(view, id, handing::Words { text, notes: Some(notes) });
-            }
+            Outcome::Menu(under) => self.review_menu(view, under),
         }
-        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
-            reply_text(&view.pasteboard_text().unwrap_or_default());
-        }
-        true
     }
 
     fn chat_input(&mut self, view: View, event: &Event) -> bool {
@@ -1333,13 +1369,9 @@ impl Viewer {
         if self.opening_input(view, &event) || self.link_input(view, &event) {
             return;
         }
-        if self.changes.as_ref().is_some_and(Changes::writing)
-            && (matches!(event, Event::Close) ||
-                matches!(&event,Event::Command(n) if Command::numbered(*n)==Some(Command::Quit))) {
-            return;
-        }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
         if self.chrome_input(view, &event) { return; }
+        if self.shipping_input(view, &event) { return; }
         if self.document_input(view,&event) {return;}
         if self.explorer_input(view, &event) { return; }
         if self.file_input(view, &event)
@@ -1393,9 +1425,6 @@ impl Viewer {
                     && let Some(bar) = &mut self.bar
                     && bar.sync_projects(&self.connection, view)
                 {
-                    if let Some(changes) = &mut self.changes {
-                        changes.follow_branch(view, bar.projects.branch(changes.id));
-                    }
                     // Update PTY geometry when the project layout changes.
                     self.place();
                 }
@@ -1569,11 +1598,7 @@ impl Viewer {
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
-                        Command::Review => {
-                            if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                self.open_changes(view, id);
-                            }
-                        }
+                        Command::Review => self.toggle_changes(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
@@ -1895,6 +1920,10 @@ impl Viewer {
                     // where it starts, as Herdr's does.
                     Some(Pressed::Edge { at, width, right }) => {
                         let scale = self.glyphs.scale;
+                        // Who makes the panel wider wants it.
+                        if right && mouse.kind == MouseKind::Dragged {
+                            self.decide_panel(true);
+                        }
                         let Some(bar) = &mut self.bar else { return };
                         let moved = match mouse.kind {
                             MouseKind::Down if mouse.clicks > 1 => {
@@ -2212,7 +2241,7 @@ impl Viewer {
                 bar.sync_browser_agents(view);
             }
             if let Some(bar) = &self.bar {
-                self.notebooks.prune(&self.connection, |id| bar.has_terminal(id));
+                self.notebooks.prune(&self.connection, |id| bar.keeps(id));
             }
             self.check_closing();
             // One gone while it was being named needs no name: the
@@ -2876,6 +2905,7 @@ impl Viewer {
             }
             return;
         };
+        bar.cell = cell.0;
         bar.lay_out(self.size, scale);
         for pane in &mut self.panes {
             let Some(shown) = bar.panes().iter().find(|shown| shown.id == pane.id) else { continue };
@@ -2902,10 +2932,10 @@ impl Viewer {
         }
         if let Some(key) = self.behind() {
             let name = self.editors.file(key).and_then(|f| f.path()).unwrap_or("Changes");
-            rows.push_str(&format!("behind {name} {}\n", self.review_surface().main));
+            rows.push_str(&format!("behind {name} {}\n", self.review_area()));
         }
-        if !self.reviewing()
-            && let Some(bar) = &self.bar
+        rows.push_str(&self.describe_shipping());
+        if let Some(bar) = &self.bar
             && bar.panel == sidebar::Panel::Files
             && let Some(panel) = bar.panel_area()
         {
@@ -2948,7 +2978,7 @@ impl Viewer {
         rows.push_str(&self.describe_starting());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
-        if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_surface(), self.glyphs.scale, &self.theme)); }
+        if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
@@ -3074,6 +3104,7 @@ impl Viewer {
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
         let marked = if self.opening() { ("", 0) } else { (self.marked.0.as_str(), self.marked.1) };
+        let writing = self.writing_message();
         let mut views: Vec<_> = self
             .panes
             .iter()
@@ -3081,7 +3112,7 @@ impl Viewer {
             .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| {
-                let focused = i == self.focused;
+                let focused = i == self.focused && !writing;
                 let mut terminal = pane.view(live, if focused { marked } else { ("", 0) });
                 terminal.focused = focused;
                 terminal
@@ -3096,22 +3127,18 @@ impl Viewer {
             view.set_text_cursor(x, y, cw, ch);
         }
         let step = if self.turning { self.step_at(started) } else { self.stilled };
-        let reviewing = self.reviewing();
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
         }
-        let surface = self.review_surface();
+        let page = self.review_area();
+        let reads = !self.writing_message();
         let behind = self.behind();
         let mut marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
-        if !reviewing
-            && let Some(bar) = &self.bar
-            && bar.panel == sidebar::Panel::Files
-            && let Some(panel) = bar.panel_area()
-        {
-            let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
-            let selected = file.filter(|f| f.attached).and_then(|f| f.path());
-            self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, &mut marks);
+        // In a narrow window the panel lies over everything the card shows.
+        let veiled = self.bar.as_ref().is_some_and(|bar| bar.panel_over().is_some());
+        if !veiled {
+            self.draw_panel(view, behind, &mut marks);
         }
         let mut over = Vec::new();
         self.fade_lost(&mut over);
@@ -3149,9 +3176,9 @@ impl Viewer {
         }
         // What a tool or a message to an agent covers stays in view behind.
         if let Some(file) = self.files.as_mut().filter(|_| self.renaming.is_some()) {
-            file.draw_behind(view, surface.main, self.glyphs.scale, &self.theme, &mut over);
+            file.draw_behind(view, page, self.glyphs.scale, &self.theme, &mut over);
         } else if let Some(key) = behind {
-            self.editors.draw(key, view, surface, self.glyphs.scale, &self.theme, &mut over);
+            self.editors.draw(key, view, page, self.glyphs.scale, &self.theme, &mut over);
         }
         if let (Some(field), Some(renaming), Some(bar)) = (self.name_field(), &self.renaming, &self.bar) {
             let name = renaming.name.shown(&mut self.glyphs, field.text(), (&self.marked.0, self.marked.1));
@@ -3168,11 +3195,15 @@ impl Viewer {
             card.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
         if let Some(changes) = &mut self.changes {
-            changes.draw(view, surface, self.glyphs.scale, &self.theme, &mut over);
+            changes.draw(view, page, self.glyphs.scale, &self.theme, reads, &mut over);
         }
         let file_area = self.file_area();
         if let Some(f) = &mut self.files && self.renaming.is_none() {
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
+        }
+        if veiled && let Some(bar) = &self.bar {
+            bar.panel_ground(&self.theme, &mut over);
+            self.draw_panel(view, behind, &mut over);
         }
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
@@ -3249,6 +3280,19 @@ impl Viewer {
         self.turn(view, started);
     }
 
+    /// What the panel has under the choice between its sides.
+    fn draw_panel(&self, view: View, behind: Option<u64>, marks: &mut Vec<Mark<'_>>) {
+        let Some(bar) = &self.bar else { return };
+        let Some(panel) = bar.panel_area() else { return };
+        if bar.panel == sidebar::Panel::Files {
+            let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
+            let selected = file.filter(|f| f.attached).and_then(|f| f.path());
+            self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, marks);
+        } else if let Some(caret) = self.draw_shipping(marks) {
+            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
+        }
+    }
+
     /// The step of its turn a working Agent's arc is at, at `now`.
     fn step_at(&self, now: Instant) -> u8 {
         let steps = now.saturating_duration_since(self.turned).as_micros() / icons::STEP.as_micros();
@@ -3260,7 +3304,7 @@ impl Viewer {
     /// frame for each step, some 24 a second, and none while it is hidden.
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
-        if !self.turning || !shown || self.next_step.is_some() || !self.bar.as_ref().is_some_and(Bar::spinning) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns()) {
             return;
         }
         let step = icons::STEP.as_micros();
@@ -3519,8 +3563,9 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::OpenFolder as isize));
                 reply(Ok(()));
             }
+            // As a press on the first file in the panel.
             ["review-changes"] => {
-                self.handle(view, Event::Command(Command::Review as isize));
+                self.open_review(view, None, "");
                 reply(Ok(()));
             }
             ["computers"] => {

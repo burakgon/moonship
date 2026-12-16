@@ -21,7 +21,7 @@ impl Viewer {
     /// What was open of a folder that is gone.
     pub(super) fn forget_documents(&mut self, route: &Connection, folder: &str) {
         self.files.take_if(|file| file.connection.same(route) && file.folder == folder);
-        self.changes.take_if(|changes| changes.connection.same(route) && changes.folder == folder);
+        self.changes.take_if(|changes| changes.connection.same(route) && changes.home.folder == folder);
         self.editors.forget(route, folder);
     }
 

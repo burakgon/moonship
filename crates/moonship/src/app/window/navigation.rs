@@ -162,6 +162,12 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
+                if bar.panel_over().is_some() && !bar.panel_covers(m.x) {
+                    bar.peek_panel(false);
+                    self.place();
+                    view.request_frame();
+                    return true;
+                }
                 if !left {
                     let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some() || bar.document_at(m.x, m.y).is_some();
                     return on_chrome && (self.context_menu(view, m.x, m.y, m.modifiers) || hit.is_some());
@@ -218,20 +224,36 @@ impl Viewer {
     pub(super) fn show_panel(&mut self, view: View, panel: sidebar::Panel) {
         let Some(bar) = &mut self.bar else { return };
         bar.panel = panel;
-        if bar.panel_hidden {
+        if bar.panel().is_none() {
             self.toggle_panel(view);
         }
         view.request_frame();
     }
 
+    /// Where there is no room for it beside the card, it comes over it and
+    /// goes again. Only the other is a choice to remember.
     pub(super) fn toggle_panel(&mut self, view: View) {
         let Some(bar) = &mut self.bar else { return };
-        bar.panel_hidden = !bar.panel_hidden;
-        if !self.control {
-            native::remember(PANEL_HIDDEN, bar.panel_hidden);
+        if bar.panel_fits() {
+            let open = bar.panel().is_none();
+            self.decide_panel(open);
+        } else {
+            let shown = bar.panel_over().is_some();
+            bar.peek_panel(!shown);
         }
         self.place();
         view.request_frame();
+    }
+
+    /// The user wants the panel, or not. From then on no rule decides it.
+    pub(super) fn decide_panel(&mut self, open: bool) {
+        if let Some(bar) = &mut self.bar
+            && bar.panel_open.replace(open) != Some(open)
+            && !self.control
+        {
+            native::remember(PANEL_HIDDEN, !open);
+            native::remember(PANEL_OPEN, open);
+        }
     }
 
     /// What the line above the list's foot says in full: an update, or what

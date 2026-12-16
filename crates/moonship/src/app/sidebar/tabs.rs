@@ -111,13 +111,16 @@ impl Bar {
             x = if self.listed() { x } else { self.toggle().x + side + px(6.) };
         }
         let mut end = bounds.x + bounds.width - px(8.);
-        if self.panel_fits() {
-            end -= side;
-            strip.actions.push((Button::Panel, square(end)));
-            end -= px(GAP);
-        }
         let (tabs, done) = self.workspace_tabs();
         let panes = !tabs.is_empty();
+        if self.panel_fits() || panes {
+            // What the panel's button tells never takes the room of a tab.
+            let needs = (tabs.len() + self.documents.len()).min(2) as i32 * px(LEAST + GAP) + side + px(GAP);
+            let width = Some(self.pill_width()).filter(|width| end - width - px(GAP) - x >= needs).unwrap_or(side);
+            end -= width;
+            strip.actions.push((Button::Panel, Rect { width, ..square(end) }));
+            end -= px(GAP);
+        }
         let mut tabs: Vec<_> = tabs.into_iter().map(Tab::Panes).collect();
         tabs.extend(self.documents.iter().map(|document| Tab::File(document.key)));
         if panes && end - x >= px(230.) {
@@ -185,7 +188,7 @@ impl Bar {
     }
 
     fn item_at(&self, x: f64, y: f64) -> Option<&Item> {
-        if self.owns(x) {
+        if self.owns(x) || self.panel_covers(x) {
             return None;
         }
         self.tabs.items.iter().find(|item| item.rect.contains(x, y))
@@ -352,6 +355,10 @@ impl Bar {
                 Button::Split => self.file_dock().is_some(),
                 _ => false,
             };
+            if button == Button::Panel && r.width > r.height {
+                self.pill_marks(r, theme, marks);
+                continue;
+            }
             self.button_mark(button, r, 16., theme, marks);
             if chosen {
                 let mut p = Paint { marks, scale: self.scale };
@@ -375,7 +382,8 @@ impl Bar {
         self.describe_documents(out);
         for (button, rect) in &self.tabs.actions {
             if *button != Button::Sidebar || !self.listed() {
-                let _ = writeln!(out, "button {} {rect}", button.name());
+                let words = if *button == Button::Panel && rect.width > self.px(size::TAB) { self.pill_words() } else { String::new() };
+                let _ = writeln!(out, "button {} {rect}{words}", button.name());
             }
         }
     }

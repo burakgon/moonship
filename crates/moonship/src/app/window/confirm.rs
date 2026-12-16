@@ -172,7 +172,7 @@ impl Viewer {
         let Some(asked) = &mut self.confirmation else {
             // Finish any outstanding document prompts first. Their final
             // action routes Quit back here. Cancel always leaves drafts intact.
-            if !quitting || self.changes.as_ref().is_some_and(Changes::writing) || self.unsaved_files() {
+            if !quitting || self.unsaved_files() {
                 return false;
             }
             let costs = self.quit_costs();
@@ -222,7 +222,7 @@ impl Viewer {
 
     fn go_on(&mut self, view: View, Asked { matter, question }: Asked) {
         match matter {
-            Matter::Quit if !self.unsaved_files() && !self.changes.as_ref().is_some_and(Changes::writing) => self.quit(view),
+            Matter::Quit if !self.unsaved_files() => self.quit(view),
             Matter::Quit => {}
             Matter::Paste { pane, terminal, focused, subscription, inputs } => {
                 if focused == self.focused && self.panes.get(pane).is_some_and(|p| p.id == terminal) {

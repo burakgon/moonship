@@ -3,8 +3,10 @@
 //! computer, its row or its Terminal went does nothing.
 use super::*;
 use super::handing::Words;
+use crate::app::changes;
 use crate::app::computers::Choice;
 use crate::app::new_workspace::{Change, Line, Part};
+use crate::app::shipping::Step;
 use crate::app::sidebar::{Action, Tab, documents::Action as Document};
 use std::rc::Rc;
 
@@ -50,6 +52,14 @@ enum Offer {
     Elsewhere(String, String),
     /// One that could not be made leaves the list.
     Dismiss(u64),
+    /// Another step of the workspace in front, or a look at it.
+    Step(Option<Step>),
+    /// What there is to do with the diff in front.
+    Review(changes::Offer),
+    /// Of a changed file: its diff, itself, or its path.
+    Diff(String),
+    Changed(String),
+    CopyPath(String),
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
@@ -165,6 +175,47 @@ impl Viewer {
             }
         }
         self.offer_at(view, menu, Some(chip));
+    }
+
+    /// Under the panel's button: the other steps that are possible now.
+    pub(super) fn steps_menu(&mut self, view: View, steps: Vec<(Step, String)>, under: Rect) {
+        let mut menu = Menu::new();
+        for (step, says) in steps {
+            menu.add(says, Offer::Step(Some(step)));
+        }
+        menu.rule();
+        menu.add("Refresh", Offer::Step(None));
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What else there is to do with the diff in front, its notes apart.
+    pub(super) fn review_menu(&mut self, view: View, under: Rect) {
+        let Some(changes) = &self.changes else { return };
+        let mut menu = Menu::new();
+        let mut notes = false;
+        for (title, offer) in changes.offers() {
+            let about = matches!(offer, changes::Offer::Note(_));
+            if about && !notes {
+                menu.items.push(MenuItem::Heading("Notes".into()));
+            } else if !about && (notes || offer == changes::Offer::BringBack) {
+                menu.rule();
+            }
+            notes = about;
+            menu.add(title, Offer::Review(offer));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// What a right click on a changed file offers.
+    pub(super) fn change_menu(&mut self, view: View, path: String, gone: bool) {
+        let mut menu = Menu::new();
+        menu.add("Open Diff", Offer::Diff(path.clone()));
+        if !gone {
+            menu.add("Open File", Offer::Changed(path.clone()));
+        }
+        menu.rule();
+        menu.add("Copy Path", Offer::CopyPath(path));
+        self.offer(view, menu);
     }
 
     /// What else can be done with the file in front: its path, its folder,
@@ -506,6 +557,16 @@ impl Viewer {
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
+            Offer::Step(step) => self.take_step(view, step),
+            Offer::Review(offer) => {
+                if let Some(changes) = &mut self.changes {
+                    let outcome = changes.take_offer(view, offer);
+                    self.review_outcome(view, outcome);
+                }
+            }
+            Offer::Diff(path) => self.open_change(view, changes::Shown::File(path), ""),
+            Offer::Changed(path) => self.open_changed_file(view, path),
+            Offer::CopyPath(path) => self.copy_changed_path(view, &path),
             Offer::Preview(preview, how) => {
                 if how != previews::Open::Stop {
                     self.put_search_away(view);

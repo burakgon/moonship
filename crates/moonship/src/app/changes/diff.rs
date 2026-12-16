@@ -1,5 +1,5 @@
-//! A display row keeps the original patch line. Wrapping does not
-//! change what a user selects, copies or adds to the composer.
+//! A patch as lines. However a line is wrapped on screen, it is chosen,
+//! copied and sent whole.
 use crate::review::Patch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,25 @@ pub(super) struct Line {
     pub old: Option<u32>,
     pub new: Option<u32>,
     pub text: String,
+}
+
+/// What a line is told by after the file around it changed: its text, and
+/// whether it is one that went. Added once, it is a line like the others.
+pub(super) type Trace = (bool, String);
+
+impl Line {
+    pub fn trace(&self) -> Trace {
+        (self.kind == Kind::Remove, self.text.clone())
+    }
+
+    fn is(&self, (went, text): &Trace) -> bool {
+        (self.kind == Kind::Remove) == *went && self.text == *text
+    }
+
+    /// What a heading says beside the numbers: the function it is in.
+    pub fn heading(&self) -> &str {
+        self.text.split_once(" @@").map_or("", |(_, context)| context.trim())
+    }
 }
 
 #[derive(Debug)]
@@ -107,6 +126,35 @@ impl Diff {
         })
     }
 
+    /// Whether a line is left out of sight: what Git says of the file as a
+    /// whole stands above it, and lines from the first one on need no
+    /// heading.
+    pub fn silent(&self, at: usize) -> bool {
+        const FACTS: [&str; 8] = [
+            "new file mode",
+            "deleted file mode",
+            "similarity index",
+            "dissimilarity index",
+            "rename from",
+            "rename to",
+            "copy from",
+            "copy to",
+        ];
+        let line = &self.lines[at];
+        match line.kind {
+            Kind::Info => FACTS.iter().any(|fact| line.text.starts_with(fact)),
+            Kind::Hunk => self.lines.get(at + 1).is_some_and(|next| next.old.or(next.new) == Some(1) && next.new.is_none_or(|new| new == 1)),
+            _ => false,
+        }
+    }
+
+    /// Where the same lines are now, nearest to where they were.
+    pub fn find(&self, wanted: &[Trace], near: usize) -> Option<usize> {
+        let last = self.lines.len().checked_sub(wanted.len())?;
+        let same = |at: &usize| wanted.iter().zip(&self.lines[*at..]).all(|(old, new)| new.is(old));
+        (0..=last).filter(same).min_by_key(|at| at.abs_diff(near))
+    }
+
     // A diff skips unchanged lines between hunks. Never describe that
     // discontinuity as if the user had selected the intervening code.
     pub fn extend(&self, anchor: usize, to: usize) -> usize {
@@ -118,56 +166,26 @@ impl Diff {
         to.clamp(self.hunks[i - 1] + 1, last)
     }
 
-    #[cfg(test)]
-    pub fn excerpt(&self, at: usize, whole: bool) -> Result<String, &'static str> {
-        self.selection(at, at, whole).map(|(_, quote)| quote)
-    }
-
-    pub fn selection(
-        &self,
-        at: usize,
-        last: usize,
-        whole: bool,
-    ) -> Result<(String, String), &'static str> {
-        let file = &self.patch.file;
-        let chosen = &self.lines[at];
-        let number = |line: &Line| {
-            line.new
-                .or(line.old)
-                .map(|n| format!("#{n}{}", if line.new.is_none() { " (old)" } else { "" }))
-                .unwrap_or_default()
+    /// Lines for an Agent: their place, and they themselves as a quote. A
+    /// heading stands for all the lines under it.
+    pub fn selection(&self, first: usize, last: usize) -> Result<(String, String), &'static str> {
+        let number = |line: &Line| match (line.new, line.old) {
+            (Some(new), _) => format!("#{new}"),
+            (None, Some(old)) => format!("#{old} (old)"),
+            (None, None) => String::new(),
         };
-        let hunk = self.hunks.partition_point(|&i| i <= at);
-        let end = self.hunks.get(hunk).copied().unwrap_or(self.lines.len());
-        let region = if whole {
-            self.hunks.get(hunk.wrapping_sub(1)).copied().unwrap_or(0)..end
+        let heading = self.lines[first].kind == Kind::Hunk;
+        let (first, last) = if heading {
+            let next = self.hunks.partition_point(|&at| at <= first);
+            let end = self.hunks.get(next).copied().unwrap_or(self.lines.len());
+            ((first + 1).min(end - 1), end - 1)
         } else {
-            at..last + 1
+            (first, last)
         };
-        let side = if file.staged { "Staged" } else { "Unstaged" };
-        let location = if whole {
-            self.lines
-                .get(region.start)
-                .filter(|l| l.kind == Kind::Hunk)
-                .map(|l| {
-                    format!(
-                        "  {}",
-                        l.text
-                            .split(" @@")
-                            .next()
-                            .unwrap_or_default()
-                            .trim_start_matches("@@ ")
-                    )
-                })
-                .unwrap_or_default()
-        } else if last != at {
-            format!("{}–{}", number(chosen), number(&self.lines[last]))
-        } else {
-            number(chosen)
-        };
-        let title = format!("{side} · {}{location}", visible(&file.path));
-        let mut text = format!("{title}\n");
-        for line in &self.lines[region] {
+        let (from, to) = (number(&self.lines[first]), number(&self.lines[last]));
+        let place = if from == to { from } else { format!("{from}–{to}") };
+        let mut text = String::new();
+        for line in &self.lines[first..=last] {
             let mark = match line.kind {
                 Kind::Add => "+",
                 Kind::Remove => "-",
@@ -176,13 +194,22 @@ impl Diff {
             };
             text.push_str(&format!("> {mark}{}\n", line.text));
             if text.len() > crate::consult::QUESTION - 1024 {
-                return Err("Select a shorter change or a single line.");
+                return Err("That is too much for one message. Choose fewer lines.");
             }
         }
-        Ok((
-            format!("{}{location}  ·  {side}", visible(&file.path)),
-            text,
-        ))
+        Ok((format!("{}{place}", visible(&self.patch.file.path)), text))
+    }
+
+    /// The same lines as they are in the file.
+    pub fn plain(&self, first: usize, last: usize) -> String {
+        let lines: Vec<_> = self.lines[first..=last].iter().filter(|line| line.kind != Kind::Hunk).map(|line| line.text.as_str()).collect();
+        lines.join("\n")
+    }
+
+    /// How many digits its largest line number has.
+    pub fn digits(&self) -> usize {
+        let most = self.lines.iter().rev().take(4).filter_map(|line| line.new.max(line.old)).max().unwrap_or(0);
+        most.max(1).ilog10() as usize + 1
     }
 }
 
@@ -197,6 +224,10 @@ pub(super) fn wrap(lines: &[Line], width: usize) -> Vec<Row> {
     let width = width.max(2);
     let mut rows = Vec::with_capacity(lines.len());
     for (line, part) in lines.iter().enumerate() {
+        if part.kind == Kind::Hunk {
+            rows.push(Row { line, from: 0, to: part.text.len() });
+            continue;
+        }
         let (mut start, mut n, mut cells) = (0, 0, 0);
         for segment in vt::graphemes(&part.text) {
             let w = vt::cluster_width(segment).max(1);
@@ -224,35 +255,57 @@ pub(super) fn wrap(lines: &[Line], width: usize) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn diff(text: &str) -> Diff {
+        let file = crate::review::File { path: "src/app.rs".into(), from: None, status: 'M', staged: false };
+        Diff::read(Patch { file, digest: [0; 32], text: text.into() }).unwrap()
+    }
+
     #[test]
-    fn review_wrap_preserves_whole_lines_and_hunks_keep_both_line_numbers() {
-        let patch=Patch{
-            file:crate::review::File{path:"src/app.rs".into(),from:None,status:'M',staged:false},digest:[0;32],
-            text:"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -3,2 +3,2 @@\n-previous\n+new 你好 ✏️\n one\n@@ -17 +18 @@\n-old\n+next\n".into()
-        };
-        let diff = Diff::read(patch).unwrap();
+    fn a_wrapped_line_stays_whole_and_hunks_keep_both_line_numbers() {
+        let diff = diff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -3,2 +3,2 @@ fn main() {\n-previous\n+new 你好 ✏️\n one\n@@ -17 +18 @@\n-old\n+next\n");
         assert_eq!(diff.hunks, [0, 4]);
-        assert_eq!(diff.extend(2, 6), 3);
-        assert_eq!(diff.extend(6, 0), 5);
-        assert_eq!(diff.extend(4, 5), 4);
-        let (title, quote) = diff.selection(1, 2, false).unwrap();
-        assert!(title.contains("#3 (old)–#3"));
-        assert!(quote.contains("> -previous\n> +new"));
-        assert!(!quote.contains("one"));
-        assert_eq!((diff.plus, diff.minus), (2, 2));
-        assert_eq!(diff.lines[1].old, Some(3));
-        assert_eq!(diff.lines[3].new, Some(4));
-        assert_eq!(diff.lines[6].new, Some(18));
+        assert_eq!((diff.extend(2, 6), diff.extend(6, 0), diff.extend(4, 5)), (3, 5, 4));
+        assert_eq!((diff.plus, diff.minus, diff.digits()), (2, 2, 2));
+        assert_eq!((diff.lines[1].old, diff.lines[3].new, diff.lines[6].new), (Some(3), Some(4), Some(18)));
+        assert_eq!((diff.lines[0].heading(), diff.lines[4].heading()), ("fn main() {", ""));
         let rows = wrap(&diff.lines, 5);
-        let combined = rows
-            .iter()
-            .filter(|r| r.line == 2)
-            .map(|r| &diff.lines[2].text[r.from..r.to])
-            .collect::<String>();
+        let combined = rows.iter().filter(|r| r.line == 2).map(|r| &diff.lines[2].text[r.from..r.to]).collect::<String>();
         assert_eq!(combined, "new 你好 ✏️");
-        assert!(diff.excerpt(1, false).unwrap().contains("#3 (old)"));
-        assert!(!diff.excerpt(2, true).unwrap().contains("next"));
-        assert!(diff.excerpt(2, false).unwrap().contains("+new 你好 ✏️"));
         assert!(!visible("x\u{202e}\n").contains('\u{202e}'));
+    }
+
+    #[test]
+    fn an_agent_gets_the_place_and_a_person_copies_the_code() {
+        let diff = diff("@@ -3,2 +3,2 @@\n-previous\n+new\n one\n@@ -17 +18 @@\n-old\n+next\n");
+        assert_eq!(diff.selection(1, 2).unwrap(), ("src/app.rs#3 (old)–#3".into(), "> -previous\n> +new\n".into()));
+        assert_eq!(diff.selection(2, 2).unwrap().0, "src/app.rs#3");
+        // A heading stands for its lines, and for those alone.
+        assert_eq!(diff.selection(0, 0).unwrap().1, "> -previous\n> +new\n>  one\n");
+        assert_eq!(diff.selection(4, 4).unwrap().0, "src/app.rs#17 (old)–#18");
+        assert_eq!(diff.plain(1, 4), "previous\nnew\none");
+    }
+
+    #[test]
+    fn what_git_says_of_the_whole_file_is_no_line_of_it() {
+        let new = diff("diff --git a/a b/a\nnew file mode 100644\nindex 0..1\n--- /dev/null\n+++ b/a\n@@ -0,0 +1,2 @@\n+one\n+two\n\\ No newline at end of file\n");
+        let silent = |diff: &Diff| (0..diff.lines.len()).filter(|&at| diff.silent(at)).collect::<Vec<_>>();
+        assert_eq!(silent(&new), [0, 1]);
+        assert_eq!(silent(&diff("@@ -1,2 +1,2 @@\n-old\n+new\n same\n@@ -9 +9 @@\n-a\n+b\n")), [0]);
+        assert_eq!(silent(&diff("similarity index 100%\nrename from a\nrename to b\n")), [0, 1, 2]);
+        assert!(silent(&diff("old mode 100644\nnew mode 100755\n")).is_empty());
+    }
+
+    #[test]
+    fn lines_are_found_again_where_they_went() {
+        let before = diff("@@ -3,4 +3,4 @@\n }\n-old\n+new\n }\n");
+        let lines: Vec<_> = before.lines[2..4].iter().map(Line::trace).collect();
+        let after = diff("@@ -1,9 +1,9 @@\n+more\n }\n-old\n+new\n }\n x\n }\n");
+        assert_eq!(after.find(&lines, 2), Some(3));
+        // A line that occurs more than once is the nearest of them.
+        let brace = [before.lines[4].trace()];
+        assert_eq!((after.find(&brace, 2), after.find(&brace, 6), after.find(&brace, 99)), (Some(2), Some(5), Some(7)));
+        assert_eq!(after.find(&[(false, "old".into())], 2), None, "it went");
+        assert_eq!(after.find(&vec![(false, String::new()); 40], 0), None);
     }
 }

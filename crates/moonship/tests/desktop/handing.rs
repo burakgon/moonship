@@ -52,9 +52,9 @@ fn gave_its_notes(app: &mut App) {
     app.ask("review-changes");
     see(app, "change-line 2 ");
     assert!(!app.scene().contains("change-note 0 "), "{}", app.scene());
-    app.click("change notes");
-    app.click("change undo");
-    see(app, "change-edit 0 ");
+    app.click("change more");
+    app.choose("Bring Back the Note");
+    see(app, "change-note 0 ");
 }
 
 /// The agent has these words in its prompt: in the brackets of one paste,
@@ -87,7 +87,7 @@ fn window(host: &Client, state: &str) -> App {
 fn uncovered(app: &mut App, id: &str) {
     see(app, &format!("\npane {id} "));
     let scene = app.scene();
-    for cover in ["change refresh ", "files-lines ", "\nbehind ", " card "] {
+    for cover in ["\nchanges ", "files-lines ", "\nbehind ", " card "] {
         assert!(!scene.contains(cover), "{cover}covers the agent: {scene}");
     }
 }

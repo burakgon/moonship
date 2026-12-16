@@ -1,0 +1,168 @@
+//! What changed in a checkout as a person reads it: each path once, against
+//! the last commit, whatever part of it is staged.
+use super::*;
+use crate::sys::document;
+use std::collections::BTreeMap;
+
+pub(super) const BINARY: &str = "This file has no lines to show.";
+
+#[derive(Debug)]
+pub(crate) struct Changed {
+    pub file: File,
+    pub staged: bool,
+    pub unstaged: bool,
+    /// How many lines were added and removed, where the file has lines.
+    pub lines: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Changes {
+    /// In the order of their names, so that no row moves as it is staged.
+    pub files: Vec<Changed>,
+    pub added: usize,
+    pub removed: usize,
+    /// Whether every new file could be counted.
+    pub complete: bool,
+}
+
+impl Changes {
+    pub fn conflict(&self) -> bool {
+        self.files.iter().any(|change| change.file.status == 'U')
+    }
+}
+
+/// `head` is the last commit, or nothing before the first.
+pub(crate) fn changes(root: &str, head: &str) -> Result<Changes> {
+    let mut files = entries(root)?.1;
+    let (mut added, mut removed, mut complete) = (0, 0, true);
+    let mut budget = 32 << 20;
+    for change in files.values_mut().filter(|change| change.file.status == '?') {
+        let lines = untracked(root, &change.file.path, &mut budget);
+        complete &= lines.is_some();
+        change.lines = lines.flatten().map(|n| (n, 0));
+        added += lines.flatten().unwrap_or(0);
+    }
+    if files.values().any(|change| change.file.status != '?') {
+        // One diff against the working copy. Summing two diffs would
+        // count the same line again if edited after staging.
+        let empty;
+        let from = if head.is_empty() {
+            empty = git(Path::new(root), &["hash-object", "-t", "tree", "/dev/null"], None, FAILED)?;
+            str::from_utf8(&empty).map_err(|_| FAILED)?.trim()
+        } else {
+            head
+        };
+        let args = ["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--find-renames", "--ignore-submodules=all", from, "--"];
+        let diff = git(Path::new(root), &args, None, FAILED)?;
+        let sources: HashMap<_, _> =
+            files.values().filter_map(|change| Some((change.file.from.clone()?, change.file.path.clone()))).collect();
+        for (path, lines) in numbers(str::from_utf8(&diff).map_err(|_| UNSUPPORTED)?)? {
+            added += lines.map_or(0, |(added, _)| added);
+            removed += lines.map_or(0, |(_, removed)| removed);
+            // Git can tell a rename in the index, and two files in an edited
+            // working copy.
+            let path = if files.contains_key(path) { path } else { sources.get(path).map_or(path, String::as_str) };
+            if let Some(change) = files.get_mut(path) {
+                change.lines = change.lines.zip(lines).map(|((a, b), (c, d))| (a + c, b + d));
+            }
+        }
+    }
+    Ok(Changes { files: files.into_values().collect(), added, removed, complete })
+}
+
+/// The rows of `--numstat -z`: a file, a renamed one by its new name, and
+/// its lines where it has any.
+fn numbers(diff: &str) -> Result<Vec<(&str, Option<(usize, usize)>)>> {
+    let mut rows = Vec::new();
+    let mut fields = diff.split_terminator('\0');
+    while let Some(row) = fields.next() {
+        let mut parts = row.splitn(3, '\t');
+        let mut count = || parts.next().ok_or(FAILED).map(|n| n.parse().ok());
+        let lines = count()?.zip(count()?);
+        let path = match parts.next().ok_or(FAILED)? {
+            "" => fields.nth(1).ok_or(FAILED)?,
+            path => path,
+        };
+        rows.push((path, lines));
+    }
+    Ok(rows)
+}
+
+fn entries(root: &str) -> Result<(String, BTreeMap<String, Changed>)> {
+    let (branch, rows) = rows(&git(Path::new(root), STATUS, None, FAILED)?)?;
+    let mut files = BTreeMap::<String, Changed>::new();
+    for row in rows {
+        let status = match (row.index, row.disk) {
+            _ if row.conflict() => 'U',
+            (b'?', _) => '?',
+            (b'A' | b'C', _) | (b' ', b'A' | b'C') => 'A',
+            (_, b'D') | (b'D', _) => 'D',
+            (b'R', _) | (b' ', b'R') => 'R',
+            _ => 'M',
+        };
+        let unstaged = row.disk != b' ';
+        let change = Changed {
+            staged: !row.conflict() && !matches!(row.index, b' ' | b'?'),
+            unstaged,
+            lines: Some((0, 0)),
+            file: File { path: row.path.clone(), from: row.from.filter(|_| status == 'R'), staged: false, status },
+        };
+        // A file taken out of the index and still on disk comes twice.
+        files
+            .entry(row.path)
+            .and_modify(|first| {
+                first.file.status = 'M';
+                first.unstaged |= unstaged;
+            })
+            .or_insert(change);
+    }
+    Ok((branch, files))
+}
+
+pub(super) fn list(root: &str) -> Result<List> {
+    let (branch, files) = entries(root)?;
+    Ok(List { root: root.into(), branch, files: files.into_values().map(|change| change.file).collect() })
+}
+
+pub(super) fn patch(root: &str, file: &File) -> Result<Patch> {
+    let patch = if file.status == '?' {
+        super::patch(Path::new(root), file)
+    } else {
+        let head = git(Path::new(root), &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"], None, FAILED)
+            .or_else(|_| git(Path::new(root), &["hash-object", "-t", "tree", "/dev/null"], None, FAILED))?;
+        let mut args = PATCH.to_vec();
+        args.extend(["--find-renames", str::from_utf8(&head).map_err(|_| FAILED)?.trim(), "--"]);
+        args.extend(file.from.as_deref());
+        args.push(&file.path);
+        finish_patch(Path::new(root), file, git(Path::new(root), &args, None, FAILED)?)
+    };
+    patch.map_err(|reason| if reason == UNSUPPORTED && file.status != 'U' { BINARY } else { reason })
+}
+
+/// The lines of a new file, or that it has none. Nothing is told of one that
+/// cannot be read. Never follow a link or read a pipe for them.
+fn untracked(root: &str, name: &str, budget: &mut u64) -> Option<Option<usize>> {
+    let path = Path::new(root).join(name);
+    let dir = document::folder(path.parent()?).ok()?;
+    let mut file = document::read(&dir, path.file_name()?.to_str()?).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > *budget {
+        return None;
+    }
+    let mut read = 0;
+    let mut lines = 0;
+    let mut partial = false;
+    let mut bytes = [0; 16384];
+    while read < meta.len() {
+        let n = (meta.len() - read).min(bytes.len() as u64) as usize;
+        file.read_exact(&mut bytes[..n]).ok()?;
+        *budget -= n as u64;
+        if read == 0 && bytes[..n.min(8000)].contains(&0) {
+            return Some(None);
+        }
+        read += n as u64;
+        lines += bytes[..n].iter().filter(|&&b| b == b'\n').count();
+        partial = bytes[n - 1] != b'\n';
+    }
+    Some(Some(lines + usize::from(partial)))
+}
