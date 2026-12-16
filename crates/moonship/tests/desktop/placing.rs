@@ -118,6 +118,25 @@ fn a_computer_without_moonship_gets_it_with_one_press_and_connects() {
 }
 
 #[test]
+fn the_command_line_says_how_to_put_it_there_and_does_it() {
+    let bare = Bare::new("Linux x86_64");
+    let run = |args: &[&str]| {
+        let path = format!("{}:/usr/bin:/bin", bare.here.0.display());
+        let out = bare.here.command(args).env("PATH", path).env("MOONSHIP_SERVERS", bare.here.0.join("servers")).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    bare.here.ok(&["bridge", "add", "bare", "ada@bare"]);
+    let (well, said) = run(&["bridge", "connect", "bare"]);
+    assert!(!well && said.trim_end().ends_with("Moonship is not on bare yet. Put it there with: moonship bridge install bare"), "{said}");
+    let (well, said) = run(&["bridge", "install", "bare"]);
+    assert!(well, "{said}");
+    assert!(run(&["--on", "bare", "open", "--", "cat"]).0);
+    // Once more there is nothing to do.
+    assert!(run(&["bridge", "install", "bare"]).0);
+    assert_eq!(bare.left(), ["moonship"]);
+}
+
+#[test]
 fn what_stands_in_the_way_is_said_and_nothing_is_left_there() {
     for (system, how, why) in [
         ("Darwin arm64", "", "bare is a Mac without Moonship. Install it there as you did here, then try again."),

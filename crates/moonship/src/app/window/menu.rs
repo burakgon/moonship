@@ -262,7 +262,7 @@ impl Viewer {
         let connected = machine.link.connected();
         menu.add(if connected { "Disconnect" } else { "Connect" }, offer(if connected { Choice::Disconnect } else { Choice::Connect }));
         if let Some((Choice::Install, what)) = machine.choice() {
-            menu.add(&format!("{what} Moonship"), offer(Choice::Install));
+            menu.add(format!("{what} Moonship"), offer(Choice::Install));
         }
         menu.rule();
         menu.add("Remove…", offer(Choice::Remove));

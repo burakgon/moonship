@@ -348,7 +348,11 @@ pub fn run(args: &[&str]) -> Result<(), String> {
             run(&["status", name])
         }
         [op @ ("connect" | "disconnect" | "reconnect" | "remove"), name] => {
-            change(op, name, "")?;
+            change(op, name, "").map_err(|why| match absent(&why, name) {
+                Some(Ok(())) => format!("Moonship is not on {name} yet. Put it there with: moonship bridge install {name}"),
+                Some(Err(why)) => why,
+                None => why,
+            })?;
             if *op == "remove" || name.starts_with('@') {
                 return Ok(());
             }

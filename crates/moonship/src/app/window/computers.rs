@@ -61,9 +61,10 @@ struct Job {
     /// How far the putting there has come.
     step: Arc<Mutex<Option<Step>>>,
     /// Asked to stop, and ended: a stop goes on until the job is over, as
-    /// a worker can start after the first try to stop it.
+    /// a worker can start after the first try to stop it. Once it is, what
+    /// is asked next is not stopped with it.
     stop: Arc<AtomicBool>,
-    over: Arc<AtomicBool>,
+    over: Arc<Mutex<bool>>,
     answer: mpsc::Receiver<Result<(), Trouble>>,
 }
 
@@ -210,7 +211,7 @@ impl Fleet {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let (stop, over) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (stop, over) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(false)));
         let step = Arc::new(Mutex::new(None));
         self.errors.remove(&name);
         self.stopped.remove(&name);
@@ -265,7 +266,13 @@ impl Fleet {
                     }
                 },
             };
-            over.store(true, Ordering::SeqCst);
+            {
+                let mut over = over.lock().unwrap_or_else(|e| e.into_inner());
+                if stop.load(Ordering::SeqCst) {
+                    let _ = bridge::change("disconnect", &name, "");
+                }
+                *over = true;
+            }
             let _ = tx.send(result);
             waker.wake();
         });
@@ -274,25 +281,23 @@ impl Fleet {
     /// Stops a computer connecting. The job that connects it ends by
     /// itself once its worker is gone.
     pub(super) fn stop(&mut self, view: View, name: String) {
-        let over = match self.jobs.get(&name) {
-            Some(job) => {
-                job.stop.store(true, Ordering::SeqCst);
-                job.over.clone()
-            }
-            None => Arc::new(AtomicBool::new(true)),
-        };
+        // One that something else connects is disconnected like any other.
+        let Some(job) = self.jobs.get(&name) else { return self.run(view, name, Doing::Disconnect) };
+        job.stop.store(true, Ordering::SeqCst);
+        let over = job.over.clone();
         self.stopped.insert(name.clone());
-        let waker = view.waker();
         std::thread::spawn(move || {
             let until = Instant::now() + Duration::from_secs(20);
-            loop {
-                let _ = bridge::change("disconnect", &name, "");
-                if over.load(Ordering::SeqCst) || Instant::now() > until {
-                    break;
+            while Instant::now() < until {
+                {
+                    let over = over.lock().unwrap_or_else(|e| e.into_inner());
+                    if *over {
+                        break;
+                    }
+                    let _ = bridge::change("disconnect", &name, "");
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            waker.wake();
         });
     }
 
