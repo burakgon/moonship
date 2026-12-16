@@ -1889,6 +1889,10 @@ impl Core {
     }
 
     fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>) -> io::Result<u32> {
+        // `chat:claude`, from any client and over a Bridge: a chat with it.
+        let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
+        let chat = crate::chat::program_of(exe, argv).transpose().map_err(io::Error::other)?;
+        let argv = chat.as_deref().unwrap_or(argv);
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.

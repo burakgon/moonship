@@ -31,6 +31,8 @@ unsafe extern "C" {
     ) -> c_int;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_listpgrppids(group: Pid, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_listchildpids(pid: Pid, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
     fn proc_pidfdinfo(pid: c_int, fd: c_int, flavor: c_int, buffer: *mut c_void, size: c_int) -> c_int;
     /// CommonCrypto's, in libSystem.
     fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
@@ -85,6 +87,32 @@ pub fn shell_alone(shell: Pid) -> bool {
     // SAFETY: at most two PIDs can be written to this buffer of two.
     let count = unsafe { proc_listpgrppids(shell, pids.as_mut_ptr().cast(), size_of_val(&pids) as c_int) };
     count == 1 && pids[0] == shell
+}
+
+use std::os::unix::ffi::OsStrExt;
+
+/// The file of the program process `pid` runs, as the kernel knows it.
+pub fn program_path(pid: Pid) -> Option<std::path::PathBuf> {
+    let mut path = [0u8; 4096];
+    // SAFETY: the kernel writes at most `size` bytes to the buffer.
+    let told = unsafe { proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    let bytes = path.get(..usize::try_from(told).ok().filter(|&n| n > 0)?)?;
+    Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+/// The processes whose parent is `pid`, and those of process group
+/// `pid`: one call each, for a few hundred at most.
+pub fn children(pid: Pid) -> Vec<Pid> {
+    let mut found = Vec::new();
+    let mut pids = [0 as Pid; 512];
+    // SAFETY: the kernel writes at most `size` bytes of pids to the buffer.
+    let told = unsafe { proc_listchildpids(pid, pids.as_mut_ptr().cast(), size_of_val(&pids) as c_int) };
+    found.extend(pids.iter().take(told.max(0) as usize).copied().filter(|&p| p > 0));
+    let mut pids = [0 as Pid; 512];
+    // SAFETY: as above, for the members of the group.
+    let told = unsafe { proc_listpgrppids(pid, pids.as_mut_ptr().cast(), size_of_val(&pids) as c_int) };
+    found.extend(pids.iter().take(told.max(0) as usize).copied().filter(|&p| p > 0 && p != pid));
+    found
 }
 
 /// What the kernel tells of process `pid`, if it is still running: of one

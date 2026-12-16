@@ -402,3 +402,55 @@ echo leaked > "$HOME/escaped"
     create("Offline");
     assert!(!host.0.join("escaped").exists());
 }
+
+#[test]
+fn a_chat_named_as_the_agent_starts_with_its_first_words_once_and_one_not_offered_is_refused() {
+    let (here, there) = (Host::new(), Host::new());
+    there.install("bin/claude", include_str!("../chat/claude.pl"));
+    there.install("bin/codex", RECORD);
+    let repo = there.repo();
+    let source = there.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&source, "id");
+    here.bridge_to(&there);
+    // Installed and proven: Codex is installed, but no real turn has run
+    // through its chat yet.
+    let list = here.ok(&["--on", "studio", "projects", "list"]);
+    assert!(list.contains(r#""chatAgents":["claude"]"#), "{list}");
+    let said = |terminal: u64, words: &str| {
+        let mut read = String::new();
+        until(|| {
+            read = there.run(&["chat", "read", &terminal.to_string(), "--json"]).stdout.iter().map(|&b| b as char).collect();
+            read.contains("You said: ")
+        });
+        assert_eq!(read.matches(r#""kind":"user""#).count(), 1, "{read}");
+        assert!(read.contains(&format!(r#""text":"{words}""#)), "{read}");
+        read
+    };
+    // A new workspace there, its first words the chat's first message.
+    let created = here.ok(&["--on", "studio", "projects", "create", id, "", "--agent", "chat:claude", "--task", "Count the frames"]);
+    let terminal = integer(&created, "terminal");
+    said(terminal, "Count the frames");
+    assert!(there.ok(&["layout"]).contains(&format!("chat {terminal} ")));
+    // The same slot asked for again opens nothing and sends nothing.
+    let bases = there.ok(&["projects", "bases", id]);
+    let folder = PathBuf::from(field(&bases, "destination")).join("count-the-frames");
+    let again = there.core(&["open-created", id, folder.to_str().unwrap(), "", "chat:claude", "chat:claude", "Count the frames", "Count the frames"]);
+    assert_eq!(again[0], 4);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    said(terminal, "Count the frames");
+    // Shared here, without words; and `+` in a workspace, one word.
+    let shared = there.ok(&["projects", "share", id, "Talk", "--agent", "chat:claude"]);
+    let talk = integer(&shared, "terminal");
+    until(|| there.run(&["chat", "read", &talk.to_string()]).status.success());
+    let plus = here.ok(&["--on", "studio", "open", "--", "chat:claude"]);
+    until(|| there.run(&["chat", "read", plus.trim()]).status.success());
+    // Not offered: refused in plain words, nothing made.
+    let before = there.ok(&["projects", "list"]);
+    for agent in ["chat:codex", "chat:pi", "chat:nobody"] {
+        let why = here.fails(&["--on", "studio", "projects", "share", id, "", "--agent", agent, "--task", "Hello"]);
+        assert!(why.contains("chat"), "{agent}: {why}");
+        there.fails(&["projects", "create", id, "Elsewhere", "--agent", agent]);
+    }
+    assert!(here.fails(&["--on", "studio", "open", "--", "chat:codex"]).contains("Codex cannot start as a chat"));
+    assert_eq!(there.ok(&["projects", "list"]), before);
+}

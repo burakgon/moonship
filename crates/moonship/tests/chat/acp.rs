@@ -1,0 +1,69 @@
+//! A chat with an ACP agent, Antigravity's `agy acp`, through a stand-in that
+//! speaks the protocol as agy did on this Mac (`acp.pl`).
+use super::claude::{quiet, send};
+use super::*;
+
+fn acp_chat() -> (Moonship, Client) {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/agy"), include_str!("acp.pl").as_bytes());
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "antigravity"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""id":"mode""#)) {
+        client.until(|l| l.contains(r#""id":"mode""#));
+    }
+    (ms, client)
+}
+
+fn log(ms: &Moonship) -> String {
+    std::fs::read_to_string(ms.dir.join("home/acp.log")).unwrap_or_default()
+}
+
+#[test]
+fn opencode_is_not_offered_until_a_real_turn_has_run_through_it() {
+    let ms = Moonship::with_agents();
+    let out = ms.run(&["chat", "--agent", "opencode"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("once a real turn has run"), "{out:?}");
+}
+
+#[test]
+fn an_acp_agent_streams_asks_in_its_own_words_and_a_stop_cancels_every_request_left_open() {
+    let (ms, mut client) = acp_chat();
+    let id = send(&mut client, "hello agy");
+    let turn = quiet(&mut client);
+    assert!(turn.contains(&format!(r#""id":"{id}""#)) && turn.contains(r#""state":"sent""#), "{turn}");
+    assert!(turn.contains(r#""kind":"thought""#) && turn.contains(r#""text":"You said: hello agy""#) && turn.contains(r#""end":"done""#), "{turn}");
+    assert!(turn.contains(r#""name":"Edit without asking","about":"Accept edits""#), "{turn}");
+    // The command itself, the agent's own answers, their ids unchanged.
+    send(&mut client, "approve the bench");
+    let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
+    assert!(card.contains(r#""code":"cargo bench""#) && card.contains(r#""why":"Measure it""#), "{card}");
+    assert!(card.contains(r#"{"id":"allow","name":"Allow","main":true}"#) && card.contains(r#"{"id":"deny","name":"Deny","no":true}"#), "{card}");
+    let ask = field(&card, "id").unwrap();
+    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
+    let turn = quiet(&mut client);
+    assert!(log(&ms).contains(r#"answer {"outcome":{"optionId":"allow","outcome":"selected"}}"#), "{}", log(&ms));
+    assert!(turn.contains(r#""title":"Ran""#) && turn.contains("bench ok"), "{turn}");
+    assert!(turn.contains(r#""diff":"--- a/src/a.rs\n+++ b/src/a.rs\n-a\n+b\n+c\n""#), "{turn}");
+    // A stop while a card waits: the card is answered cancelled, the turn
+    // ends when the agent says so.
+    send(&mut client, "wait for it");
+    client.until(|l| l.contains(r#""kind":"ask""#));
+    let stopped = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
+    assert!(stopped.contains(r#""state":"gone""#) && stopped.contains(r#""end":"stopped""#), "{stopped}");
+    assert!(log(&ms).contains("outcome cancelled"), "{}", log(&ms));
+}
+
+#[test]
+fn a_lost_acp_agent_is_said_and_its_message_is_unsure() {
+    let (ms, mut client) = acp_chat();
+    let id = send(&mut client, "unsure of it");
+    let lost = quiet(&mut client);
+    assert!(lost.contains(&format!(r#""id":"{id}","kind":"user""#)) && lost.contains(r#""state":"unsure""#), "{lost}");
+    assert!(lost.contains("Antigravity ended unexpectedly (exit status 4)") && lost.contains(r#""end":"failed""#), "{lost}");
+    client.ask(r#"{"do":"go"}"#);
+    send(&mut client, "after that");
+    let back = quiet(&mut client);
+    assert!(back.contains("You said: after that"), "{back}");
+    assert!(log(&ms).contains("session session/resume"), "{}", log(&ms));
+}

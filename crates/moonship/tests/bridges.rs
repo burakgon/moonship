@@ -190,6 +190,15 @@ fn a_chat_on_the_host_is_read_and_written_through_the_bridge() {
     let out = pair.here.command(&["--on", "studio", "chat", "read", shell.trim()]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("holds no chat"), "{out:?}");
     assert!(pair.run(&["--on", "studio", "chat", "read", id]).contains("over the bridge"));
+    // A card on the host is answered from here: the host's end of the
+    // Bridge is Moonship's own program, as a person's window is.
+    let card = pair.there.0.join("card.jsonl");
+    std::fs::write(&card, "{\"after\":0,\"hold\":true,\"set\":[{\"id\":\"i1\",\"kind\":\"ask\",\"of\":\"allow\",\"title\":\"Run this command?\",\"choices\":[{\"id\":\"allow\",\"name\":\"Allow\"}],\"state\":\"open\"}]}\n").unwrap();
+    let asking = pair.there.ok(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", card.to_str().unwrap()]);
+    let asking = asking.trim();
+    until(|| pair.there.run(&["chat", "read", asking]).status.success());
+    pair.run(&["--on", "studio", "chat", "answer", asking, "i1", "allow"]);
+    assert!(pair.there.ok(&["chat", "read", asking, "--json"]).contains(r#""state":"answered""#));
 }
 
 #[test]

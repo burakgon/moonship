@@ -3,8 +3,10 @@
 //! tells the conversation, as events, what the agent did. An agent is one
 //! file beside this one.
 
+pub mod acp;
 pub mod claude;
 pub mod codex;
+pub mod pi;
 pub mod process;
 
 use super::js::J;

@@ -820,6 +820,9 @@ impl Claude {
         if self.working {
             return;
         }
+        if let Some(p) = self.process.as_mut() {
+            p.turn(true);
+        }
         self.working = true;
         self.running = true;
         self.result = false;
@@ -829,6 +832,9 @@ impl Claude {
 
     /// The turn that runs ends: everything in it with it.
     fn end(&mut self, how: &'static str) {
+        if let Some(p) = self.process.as_mut() {
+            p.turn(false);
+        }
         self.working = false;
         self.stopping = false;
         self.result = false;
@@ -967,6 +973,9 @@ impl Driver for Claude {
             self.working = true;
             self.result = false;
             self.running = false;
+            if let Some(p) = self.process.as_mut() {
+                p.turn(true);
+            }
         }
         Ok(!message.steer)
     }
