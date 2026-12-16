@@ -1,6 +1,6 @@
 //! Puts Moonship on another computer, over the SSH that reaches it: where
-//! there is none, the one program a Linux computer needs, for that account
-//! alone, in ~/.local. A Moonship that was installed there as a package
+//! there is none, the one program it needs, for that account alone, in
+//! ~/.local. A Moonship that was installed there as a package
 //! updates itself from its own signed releases. Nothing is ever put
 //! anywhere without a person asking for it, and never over a newer one.
 use super::{profile::Host, worker};
@@ -106,7 +106,8 @@ fn program(system: &str, host: &str) -> Result<&'static str, String> {
     match system.split_once(' ') {
         Some(("Linux", "x86_64" | "amd64")) => Ok("linux-x86_64"),
         Some(("Linux", "aarch64" | "arm64")) => Ok("linux-aarch64"),
-        Some(("Darwin", _)) => Err(format!("{host} is a Mac without Moonship. Install it there as you did here, then try again.")),
+        Some(("Darwin", "arm64")) => Ok("macos-arm64"),
+        Some(("Darwin", _)) => Err(format!("Moonship runs on Macs with Apple silicon. {host} has an Intel processor.")),
         _ => Err(format!("Moonship runs on Linux and macOS, on Intel, AMD and Arm processors. {host} has {system}.")),
     }
 }
@@ -340,11 +341,11 @@ mod tests {
     #[test]
     fn what_can_be_put_there_depends_on_the_system() {
         let failed = |system: &str| format!("SSH ended before the remote Moonship answered. moonship: not found on {system}");
-        for system in ["Linux x86_64", "Linux aarch64", "Linux amd64"] {
+        for system in ["Linux x86_64", "Linux aarch64", "Linux amd64", "Darwin arm64"] {
             assert_eq!(absent(&failed(system), "box"), Some(Ok(())), "{system}");
         }
         let refused = |system: &str| absent(&failed(system), "box").unwrap().unwrap_err();
-        assert!(refused("Darwin arm64").starts_with("box is a Mac without Moonship."));
+        assert!(refused("Darwin x86_64").ends_with("box has an Intel processor."));
         assert!(refused("FreeBSD amd64").ends_with("box has FreeBSD amd64."));
         assert!(refused("Linux riscv64").ends_with("box has Linux riscv64."));
         assert_eq!(absent("SSH ended before the remote Moonship answered. Permission denied (publickey).", "box"), None);

@@ -43,7 +43,7 @@ exec /usr/bin/env -i HOME='THERE' SHELL=/bin/sh PATH='THERE/bin:/usr/bin:/bin' M
         std::fs::create_dir(&servers).unwrap();
         program(&servers.join("moonship"), &format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
         // As long as it takes to be stopped on the way.
-        let pack = "f=moonship-server-linux-x86_64.gz; head -c 200000 /dev/urandom | od -An -tx1 | sed 's/^/#/' >> moonship; gzip -9 -n -c moonship > $f; printf 'linux-x86_64 %s %s\\n' $(wc -c < $f) $( (sha256sum $f 2>/dev/null || shasum -a 256 $f) | cut -d ' ' -f 1) > servers.txt";
+        let pack = "head -c 200000 /dev/urandom | od -An -tx1 | sed 's/^/#/' >> moonship; for n in linux-x86_64 macos-arm64; do f=moonship-server-$n.gz; (cat moonship; echo \"# $n\") | gzip -9 -n -c > $f; printf '%s %s %s\\n' $n $(wc -c < $f) $( (sha256sum $f 2>/dev/null || shasum -a 256 $f) | cut -d ' ' -f 1); done > servers.txt";
         assert!(Command::new("/bin/sh").args(["-ec", pack]).current_dir(&servers).status().unwrap().success());
         here.ok(&["open", "--", "cat"]);
         Self { here, there }
@@ -96,7 +96,16 @@ fn add(app: &mut App) {
 
 #[test]
 fn a_computer_without_moonship_gets_it_with_one_press_and_connects() {
-    let bare = Bare::new("Linux x86_64");
+    gets_it("Linux x86_64", "linux-x86_64");
+}
+
+#[test]
+fn a_mac_without_moonship_gets_it_the_same_way() {
+    gets_it("Darwin arm64", "macos-arm64");
+}
+
+fn gets_it(system: &str, program: &str) {
+    let bare = Bare::new(system);
     let mut app = bare.window();
     add(&mut app);
     // It is no failure: it says what is missing and does it when asked to.
@@ -106,6 +115,7 @@ fn a_computer_without_moonship_gets_it_with_one_press_and_connects() {
     assert!(!bare.there.0.join(".local").exists(), "nothing is put there without a press");
     send_key(&mut app, 0x24, 0);
     until(|| app.scene().contains("active-computer bare "));
+    assert!(std::fs::read_to_string(bare.placed()).unwrap().ends_with(&format!("# {program}\n")), "the program for that system");
     assert!(!app.scene().contains("computers card "));
     assert_eq!(std::fs::read_link(bare.there.0.join(".local/bin/moonship")).unwrap(), bare.placed());
     assert_eq!(std::fs::read_to_string(bare.there.0.join(".local/lib/moonship/VERSION")).unwrap().trim(), VERSION);
@@ -139,7 +149,7 @@ fn the_command_line_says_how_to_put_it_there_and_does_it() {
 #[test]
 fn what_stands_in_the_way_is_said_and_nothing_is_left_there() {
     for (system, how, why) in [
-        ("Darwin arm64", "", "bare is a Mac without Moonship. Install it there as you did here, then try again."),
+        ("Darwin x86_64", "", "Moonship runs on Macs with Apple silicon. bare has an Intel processor."),
         ("FreeBSD amd64", "", "Moonship runs on Linux and macOS, on Intel, AMD and Arm processors. bare has FreeBSD amd64."),
         ("Linux x86_64", "echo busy > \"$HOME/.local\"", "~/.local cannot be written on bare. Check who owns it there, then try again."),
         ("Linux x86_64", "printf '#!/bin/sh\\nhead -c 10\\necho gzip: write error: No space left on device >&2\\nexit 1\\n' > \"$HOME/bin/gzip\"; chmod 755 \"$HOME/bin/gzip\"", "There is no room for Moonship on bare. It needs 8 MB."),
