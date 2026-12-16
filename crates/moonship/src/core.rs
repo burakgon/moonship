@@ -451,6 +451,45 @@ impl Core {
         }
     }
 
+    /// Goes on with the conversation of the agent in Terminal `id` as a
+    /// chat: a new Tab in its place, from the resume command its agent
+    /// reported; the old one is hung up, and the chat starts the agent only
+    /// once the old one is gone.
+    fn as_chat(&mut self, id: u32) -> Reply {
+        if !self.live(id) {
+            return Reply::Failed { reason: format!("no terminal {id}") };
+        }
+        let found = self
+            .layout
+            .resumes_by(id)
+            .filter(|(_, r)| r.uid == sys::uid())
+            .filter_map(|(pid, r)| match resume::trusted(&r.argv)?.as_slice() {
+                [agent, how, session] if agent == "claude" && how == "--resume" => {
+                    let folder = [&r.cwd, &r.folder].into_iter().find(|f| !f.is_empty()).cloned();
+                    Some((r.depth, pid, session.clone(), folder))
+                }
+                _ => None,
+            })
+            .min_by_key(|found| found.0);
+        let Some((_, pid, session, folder)) = found else {
+            return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation to go on with.".into() };
+        };
+        let Some(exe) = self.exe.to_str().map(str::to_owned) else { return Reply::Failed { reason: "Moonship's path is not UTF-8".into() } };
+        let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
+        let argv: Vec<String> = [exe.as_str(), "chat", "--agent", "claude", "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
+        let workspace = self.layout.workspaces.get(&id).cloned();
+        let place = self.layout.place(id);
+        match self.open_in(&argv, &folder, &[], None, workspace.as_deref()) {
+            Ok(new) => {
+                let _ = self.layout.tab(new, place);
+                self.close(id);
+                self.keep_layout_now();
+                Reply::Opened { id: new }
+            }
+            Err(e) => Reply::Failed { reason: e.to_string() },
+        }
+    }
+
     /// Asks to hear when process `pid` ends; false if it has ended.
     fn hear_end(&self, pid: Pid) -> bool {
         self.kq.change(pid as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT).is_ok()
@@ -507,8 +546,14 @@ impl Core {
                         ("", _) => &folder,
                         (named, _) => Some(named).filter(|named| Path::new(named).is_dir())?,
                     };
-                    let mut command = vec![self.exe.to_str()?.to_owned(), "exec-agent".into()];
-                    command.extend(resume::trusted(&r.argv)?);
+                    // A chat opens again in this very Moonship; an agent is
+                    // found by its bare name.
+                    let trusted = resume::trusted(&r.argv)?;
+                    let mut command = vec![self.exe.to_str()?.to_owned()];
+                    match trusted.first().map(String::as_str) {
+                        Some("moonship") => command.extend(trusted.into_iter().skip(1)),
+                        _ => command.extend(["exec-agent".to_owned()].into_iter().chain(trusted)),
+                    }
                     // A configured command may itself be an agent. The
                     // first word then says nothing about the login shell.
                     let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;
@@ -924,6 +969,7 @@ impl Core {
                 Reply::Done
             }
             Request::Restore { argv, cwd, env } => self.bring_back(&argv, &cwd, env),
+            Request::AsChat { id } => self.as_chat(id),
             // Heard as if the Terminal's program had written it there.
             Request::Report { id, body } => {
                 if body.len() <= vt::RESUME_MAX {

@@ -436,6 +436,23 @@ fn a_reason_is_only_given_for_a_step_somebody_can_want() {
     assert_eq!(told(), nothing);
     commit("More");
     assert!(told().1.contains("Use one HTTPS"), "{told:?}", told = told());
+    // That others went on matters once something is to go there, too.
+    git(&repo, &["remote", "set-url", "origin", "https://example.invalid/team/Orbit"]);
+    git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert_eq!(told(), nothing);
+    commit("Apart");
+    assert!(told().1.contains("up to date"), "{told:?}", told = told());
+    git(&repo, &["switch", "-q", "-c", "shared", "main~1"]);
+    commit("Ours");
+    commit("Theirs");
+    git(&repo, &["update-ref", "refs/remotes/origin/shared", "HEAD"]);
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(told().1.contains("up to date"), "{told:?}", told = told());
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert_eq!(told(), nothing);
+    git(&repo, &["switch", "-q", "main"]);
+    git(&repo, &["remote", "set-url", "origin", "http://example.invalid/Orbit"]);
     // Looking at an old version needs no branch. What is committed there does.
     git(&repo, &["checkout", "-q", "--detach", "HEAD~1"]);
     assert_eq!(told(), nothing);
@@ -478,6 +495,39 @@ fn what_github_would_be_asked_for_is_the_only_thing_to_miss_it_for() {
     untold("a branch only this computer has");
     git(&t.folder, &["switch", "-q", "main"]);
     untold("the project's own branch");
+    let next = |expected: &str, silent: bool, why: &str| {
+        let ship = t.refresh();
+        assert_eq!((field(&ship, "next"), field(&ship, "reason").is_empty()), (expected, silent), "{why}: {ship}");
+    };
+    std::fs::write(t.folder.join("notes"), "one\n").unwrap();
+    next("commit", true, "a file to commit on the project's own branch");
+    git(&t.folder, &["switch", "-q", "topic"]);
+    next("commit", true, "a branch that was never pushed");
+    git(&t.folder, &["update-ref", "refs/remotes/origin/topic", "topic"]);
+    next("commit", false, "one that can have a pull request, which is missing now");
+    std::fs::remove_file(t.folder.join("notes")).unwrap();
+    git(&t.folder, &["switch", "-q", "main"]);
+    git(&t.folder, &["commit", "-q", "--allow-empty", "-m", "Straight to main"]);
+    next("push", true, "a push to the project's own branch");
+    git(&t.folder, &["reset", "-q", "--hard", "HEAD~1"]);
+    // Somebody merged there, and nothing waits here for that.
+    std::fs::remove_file(t.host.0.join("signed-out")).unwrap();
+    let unseen = |text: String, branch: &str| {
+        let head = format!(r#""head":{{"name":"topic","target":{{"oid":"{}"}}}}"#, t.tip);
+        assert!(text.contains(&head), "{text}");
+        text.replace(&head, &format!(r#""head":{{"name":"{branch}","target":{{"oid":"2222222222222222222222222222222222222222"}}}}"#))
+    };
+    t.save(&unseen(t.reply(""), "main"));
+    untold("a project that is behind GitHub");
+    // Its pull request can still be looked at.
+    git(&t.folder, &["switch", "-q", "topic"]);
+    git(&t.folder, &["reset", "-q", "--hard", &t.tip]);
+    git(&t.folder, &["update-ref", "refs/remotes/origin/topic", "topic"]);
+    let updated = t.pr("OPEN", "SUCCESS").replace(&t.tip, "2222222222222222222222222222222222222222");
+    t.save(&unseen(t.reply(&updated), "topic"));
+    next("view", true, "a pull request GitHub brought up to date");
+    t.save(&unseen(t.reply(""), "topic"));
+    next("none", false, "a pull request to open waits for what others pushed");
 }
 
 #[test]

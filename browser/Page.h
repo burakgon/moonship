@@ -81,7 +81,6 @@ BOOL webDocument(NSString *url);
 NSWindow *browserSheetParent(void);
 NSData *jsonData(id value);
 BOOL browserFirstMouse(NSTimeInterval timestamp);
-NSColor *browserBackground(void);
 
 // A page's capture or selection changed: the window hears of a recording.
 void refreshTabs(Page *page);

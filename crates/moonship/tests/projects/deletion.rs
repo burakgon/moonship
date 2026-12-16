@@ -410,19 +410,28 @@ fn what_a_program_writes_on_its_way_out_is_kept_or_shown() {
 
 #[test]
 fn a_folder_that_a_program_still_writes_to_stays() {
-    let task = Task::new();
-    let line = "nohup sh -c 'while [ ! -e \"$HOME/stop\" ]; do echo x >clock; done' >/dev/null 2>&1 &\r";
-    task.host.ok(&["write", "1", line]);
-    until(|| task.folder.join("clock").exists());
-    let seen = task.look();
-    let reason = task.host.fails(&["projects", "delete", &task.id, field(&seen, "key")]);
-    // Git itself can trip over a file that changes while it reads it.
-    assert!(reason.contains("Stop what writes") || reason.contains("Nothing was deleted"), "{reason}");
-    task.stands();
-    std::fs::write(task.host.0.join("stop"), "").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    task.delete(&task.look());
-    task.gone();
+    // Git itself runs the program, always after the first look at the folder
+    // and before the last: as it puts a new file into its stash, or as it
+    // takes an edit back. What it ignores and what it doesn't are looked at
+    // apart.
+    for (when, edited, late) in [("clean", "draft", ".env"), ("smudge", "notes", "late")] {
+        let task = Task::new();
+        git(&task.repo, &["config", &format!("filter.late.{when}"), &format!("echo late >{late}; cat")]);
+        std::fs::write(task.repo.join(".git/info/attributes"), format!("{edited} filter=late\n")).unwrap();
+        std::fs::write(task.folder.join(edited), "edited\n").unwrap();
+        let seen = task.look();
+        assert!(!task.folder.join(late).exists());
+        let reason = task.host.fails(&["projects", "delete", &task.id, field(&seen, "key")]);
+        assert!(reason.contains("Stop what writes"), "{late}: {reason}");
+        task.stands();
+        for (name, text) in [(edited, "edited\n"), (late, "late\n")] {
+            assert_eq!(std::fs::read_to_string(task.folder.join(name)).unwrap(), text);
+        }
+        // Nothing writes any more.
+        git(&task.repo, &["config", "--remove-section", "filter.late"]);
+        task.delete(&task.look());
+        task.gone();
+    }
 }
 
 #[test]

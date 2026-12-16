@@ -9,7 +9,7 @@ import re
 import sys
 
 
-def keys(directory, sources=None):
+def keys(directory, sources=None, required=True):
     tables = defaultdict(set)
     for path in directory.glob("Objects-normal/*/*.stringsdata"):
         if sources is not None and path.stem not in sources:
@@ -17,7 +17,7 @@ def keys(directory, sources=None):
         extracted = json.loads(path.read_bytes())
         for table, entries in extracted.get("tables", {}).items():
             tables[table].update(entry["key"] for entry in entries if entry.get("key"))
-    if not tables["Localizable"]:
+    if required and not tables["Localizable"]:
         raise SystemExit(f"No extracted keys in {directory}. Build with SWIFT_EMIT_LOC_STRINGS=YES.")
     return tables
 
@@ -47,39 +47,16 @@ def check(bundle, tables):
 def main(app):
     build = app.parents[2] / "Intermediates.noindex"
     phone = app.parent.name
-    watch = phone.replace("iphoneos", "watchos").replace("iphonesimulator", "watchsimulator")
     products = build / "Moonship.build"
     tables = keys(products / phone / "Moonship.build")
     bridge = keys(build / "MoonshipBridge.build" / phone / "MoonshipBridge-t.build")
     for table, entries in bridge.items():
         tables[table].update(entries)
-    # Only the session and its controls are embedded. The standalone
-    # OpenScreens library, onboarding and application settings stay outside
-    # this app. Check against keys emitted by the pinned Swift targets.
-    screens = build / "OpenScreensKit.build" / phone
-    for directory, sources in [
-        (screens / "OpenScreensUI-t.build", """
-            ConnectionSettingsForm ExternalDisplay+iOS FileBrowser FileBrowserView
-            FileTransferOverlay KeyboardInput+iOS LaptopDeck+iOS RemoteSession SessionControls
-            SessionScreen+iOS SessionStatusOverlay SessionView TrackpadDeck+iOS TrackpadSurface+iOS
-            TypeTextSheet
-        """),
-        (screens / "OpenScreensCore-t.build", """
-            AppSettings Computer ConnectionSettings DevicePosture KnownHostsStore RDPMessages
-            RemoteKeys SFTPClient SFTPPacket SFTPTransfer SFTPTypes SSHChannelStream SSHClient
-            SSHError SSHHandshakeHandler SSHKeyExchangeGate SecretStorage SwipeGesture WakeOnLAN
-        """),
-        (build / "rootshellVNC.build" / phone / "rootshellVNC-t.build", """
-            ConnectionStatusOverlay RemoteCommand RemoteInteractionView RemoteMenuShortcut
-            RemoteScreenView RemoteTouchGestures VNCConfiguration VNCError VNCFileTransferViews
-            VNCFileTransfers VNCSession
-        """),
-    ]:
-        for table, entries in keys(directory, set(sources.split())).items():
-            tables[table].update(entries)
+    # Only OpenScreens' core is embedded, for the Direct viewer's pointer.
+    screens = build / "OpenScreensKit.build" / phone / "OpenScreensCore-t.build"
+    for table, entries in keys(screens, required=False).items():
+        tables[table].update(entries)
     check(app, tables)
-    check(app / "PlugIns/MoonshipLive.appex", keys(products / phone / "MoonshipLive.build"))
-    check(app / "Watch/MoonshipWatch.app", keys(products / watch / "MoonshipWatch.build"))
 
 
 if __name__ == "__main__":

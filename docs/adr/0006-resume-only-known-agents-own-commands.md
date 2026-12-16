@@ -4,6 +4,8 @@ The Program Resume Protocol (OSC 7577) lets a program in a Terminal tell, signed
 
 Moonship therefore resumes only commands whose exact form it knows: `claude --resume <UUID>`, `codex resume <UUID>`, with or without `--no-daemon`, `pi --session <UUID>`, and `opencode --session ses_<26 characters>`, the name OpenCode's own source gives a conversation: twelve hexadecimal digits in lower case, then fourteen letters and digits. It runs the agent by its bare name, found on the PATH of the user's own login shell, and never runs a path that a report names. Anything else comes back as a shell.
 
+One form more: `moonship chat --open <chat>`, a chat's Terminal, its chat named by 32 hexadecimal digits in lower case. It is run by the Moonship that restores, from its own path, never from the one the report names, and opening a chat starts no turn: the agent is not even started.
+
 ## Considered options
 
 - **The protocol as written**: any command. This leaves the persistence described above open.

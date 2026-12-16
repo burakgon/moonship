@@ -712,15 +712,22 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
   return false;
 }
 
-// The window's own chords, typed in a page: its tabs, Search and its
-// menus. Plain Ctrl and Alt chords stay the page's.
+// The window's own chords, typed in a page: its tabs, Search, the browser
+// and its panes. Every other chord stays the page's: Ctrl+Shift+V or an
+// arrow that selects a word must never reach the Terminal behind.
 static bool windowChord(guint keyval, GdkModifierType state) {
   unsigned held = state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
+  unsigned control = GDK_CONTROL_MASK, shift = GDK_SHIFT_MASK, alt = GDK_ALT_MASK;
+  guint key = gdk_keyval_to_lower(keyval);
   bool tab = keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab;
-  if (held == GDK_CONTROL_MASK)
-    return tab || keyval == GDK_KEY_Page_Up || keyval == GDK_KEY_Page_Down ||
-           (keyval >= GDK_KEY_1 && keyval <= GDK_KEY_9);
-  return (held & GDK_CONTROL_MASK) && (held & (GDK_SHIFT_MASK | GDK_ALT_MASK));
+  bool arrow = keyval == GDK_KEY_Left || keyval == GDK_KEY_Right || keyval == GDK_KEY_Up ||
+               keyval == GDK_KEY_Down;
+  if (held == control || held == (control | shift))
+    if (tab || keyval == GDK_KEY_Page_Up || keyval == GDK_KEY_Page_Down)
+      return true;
+  if (held == (control | shift))
+    return key == 'p' || key == 'b' || key == 't';
+  return held == (control | alt) && arrow;
 }
 
 gboolean rootKey(GtkEventControllerKey *controller, guint keyval, guint keycode,

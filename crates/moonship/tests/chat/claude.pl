@@ -1,0 +1,340 @@
+#!/usr/bin/perl
+# A stand-in for `claude -p --input-format stream-json --output-format stream-json`: it speaks what
+# probe/rec recorded of Claude Code 2.1.348, and does what the first word of each message asks.
+# It logs its arguments, mark, answers and control requests to $HOME/claude.log.
+use strict;
+use warnings;
+use JSON::PP;
+$| = 1;
+my $json = JSON::PP->new->canonical->utf8;
+my ($session, $resume) = ('', 0);
+for my $i (0 .. $#ARGV) {
+    $session = $ARGV[$i + 1] if $ARGV[$i] eq '--session-id';
+    ($session, $resume) = ($ARGV[$i + 1], 1) if $ARGV[$i] eq '--resume';
+}
+my $home = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
+my $file = "$home/projects/stand-in/$session.jsonl";
+sub logged { open my $log, '>>', "$ENV{HOME}/claude.log" or return; print $log "@_\n"; close $log }
+logged('argv', @ARGV);
+logged('pid', $$);
+logged('parent', getppid());
+logged('mark', $ENV{MOONSHIP_CHAT} // '', 'token', defined $ENV{OSC7577_TOKEN} ? 'yes' : 'no');
+if ($resume && !-e $file) {
+    print STDERR "No conversation found with session ID: $session\n";
+    exit 1;
+}
+unless (grep { $_ eq '-p' } @ARGV) {
+    # Its own interface in a Terminal: says it runs, tells the Terminal how
+    # to resume it, and answers each line until /exit, in its transcript.
+    $session ||= sprintf('%08x-1111-4111-8111-%012x', $$, time);
+    $file = "$home/projects/stand-in/$session.jsonl";
+    mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
+    if (defined $ENV{OSC7577_TOKEN}) {
+        require Digest::SHA; require MIME::Base64;
+        my $b64 = sub { MIME::Base64::encode_base64($_[0], '') };
+        my $body = "pid=$$:time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->($ENV{PWD} // '/');
+        my $mac = Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}");
+        print "\e]7577;$body:mac=$mac\e\\";
+    }
+    print "Stand-in Claude Code in a terminal\n";
+    logged('interactive', $session);
+    my $n = 0;
+    while (my $line = <STDIN>) {
+        $line =~ s/[\r\n]+$//;
+        next if $line eq '';
+        exit 0 if $line eq '/exit';
+        $n++;
+        open my $t, '>>', $file;
+        print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => $line } }), "\n";
+        print $t $json->encode({ type => 'assistant', uuid => "ta-$$-$n", timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }), "\n";
+        close $t;
+        print "answered\n";
+    }
+    exit 0;
+}
+sub out { print $json->encode($_[0]), "\n" }
+my @later;
+sub take {
+    return shift @later if @later;
+    my $line = <STDIN>;
+    return undef unless defined $line;
+    return $json->decode($line);
+}
+my $messages = 0;
+$main::late = 0;
+sub common { return (session_id => $session, uuid => sprintf('%08x-0000-4000-8000-%012x', $$, ++$messages)) }
+sub system_ { my ($sub, %more) = @_; out({ type => 'system', subtype => $sub, common(), %more }) }
+sub state { system_('session_state_changed', state => $_[0]) }
+sub stream_text {
+    my ($msg, $index, $kind, @parts) = @_;
+    my $field = $kind eq 'thinking' ? 'thinking' : 'text';
+    out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_start', index => $index, content_block => { type => $kind, $field => '' } }, common() });
+    for my $part (@parts) {
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => $index, delta => { type => "${field}_delta", $field => $part } }, common() });
+    }
+    out({ type => 'assistant', parent_tool_use_id => undef, message => { id => $msg, role => 'assistant', content => [{ type => $kind, $field => join('', @parts) }] }, common() });
+    out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_stop', index => $index }, common() });
+}
+sub begin_message {
+    my ($msg) = @_;
+    out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'message_start', message => { id => $msg, usage => { input_tokens => 2, cache_creation_input_tokens => 1000, cache_read_input_tokens => 39000 } } }, common() });
+}
+sub tool_use {
+    my ($msg, $id, $name, $input, $parent) = @_;
+    out({ type => 'assistant', parent_tool_use_id => $parent, message => { id => $msg, role => 'assistant', content => [{ type => 'tool_use', id => $id, name => $name, input => $input }] }, common() });
+}
+sub tool_result {
+    my ($id, $content, $result, $error, $parent) = @_;
+    my %meta = $error && $error eq 'rejected' ? (tool_result_meta => [{ id => $id, non_execution_kind => 'user-rejected' }]) : ();
+    out({ type => 'user', parent_tool_use_id => $parent, message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => $id, content => $content, is_error => $error ? JSON::PP::true : JSON::PP::false }] }, tool_use_result => $result, %meta, common() });
+}
+sub result {
+    my ($uuid, %more) = @_;
+    out({ type => 'result', subtype => 'success', is_error => JSON::PP::false, stop_reason => 'end_turn', terminal_reason => 'completed', result => 'ok', user_message_uuid => $uuid,
+          modelUsage => { 'claude-haiku-5-5' => { contextWindow => 1000000 } }, common(), %more });
+}
+sub finish {
+    my ($uuid, %more) = @_;
+    result($uuid, %more);
+    out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'completed', common() });
+    state('idle');
+}
+# Asks the host, and waits for its answer, keeping what else comes.
+my $asked = 0;
+sub ask {
+    my (%request) = @_;
+    my $id = 'req-' . ++$asked;
+    state('requires_action');
+    out({ type => 'control_request', request_id => $id, request => { subtype => 'can_use_tool', %request } });
+    while (defined(my $in = take())) {
+        if (($in->{type} // '') eq 'control_response' && ($in->{response}{request_id} // '') eq $id) {
+            logged('answer', $json->encode($in->{response}{response}));
+            state('running');
+            return $in->{response}{response};
+        }
+        logged('meanwhile', $json->encode($in));
+        push @later, $in unless ($in->{type} // '') eq 'control_request' && ($in->{request}{subtype} // '') =~ /^(set_permission_mode|set_model|apply_flag_settings)$/;
+    }
+    exit 0;
+}
+
+sub turn {
+    my ($in) = @_;
+    my $uuid = $in->{uuid};
+    my $text = join '', map { $_->{text} // '' } grep { ($_->{type} // '') eq 'text' } @{ $in->{message}{content} };
+    my $images = grep { ($_->{type} // '') eq 'image' } @{ $in->{message}{content} };
+    my ($word) = $text =~ /^(\S+)/;
+    $word //= '';
+    mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
+    open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $uuid, message => { role => 'user', content => [{ type => 'text', text => $text }] } }), "\n"; close $t;
+    logged('turn', $text);
+    if ($word eq 'unsure') { logged('took', $uuid); exit 4 }
+    state('running');
+    out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'queued', common() });
+    out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'started', common() });
+    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => 'default');
+    out({ type => 'user', message => { role => 'user', content => $in->{message}{content} }, parent_tool_use_id => undef, uuid => $uuid, isReplay => JSON::PP::true, session_id => $session });
+    my $msg = 'msg_' . $messages;
+    if ($word eq 'die') { exit 3 }
+    if ($word eq 'spawn') {
+        # Leaves a process of its own behind, in a session of its own.
+        my $child = fork();
+        if ($child == 0) { require POSIX; POSIX::setsid(); exec 'sleep', '300'; exit 0 }
+        logged('spawned', $child);
+        $word = 'wait';
+    }
+    if ($word eq 'crash') {
+        # It finishes its answer in its own transcript, then streams slowly.
+        open my $t, '>>', $file;
+        print $t $json->encode({ type => 'assistant', uuid => 'a1', message => { id => 'msg_t', role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => 'Finished before the crash.' }] } }), "\n";
+        close $t;
+        logged('crashing');
+        $word = 'wait';
+    }
+    if ($word eq 'background') {
+        system_('background_tasks_changed', tasks => [{ task_id => 'b1', task_type => 'local_bash', description => 'npm run dev' }]);
+        begin_message($msg);
+        stream_text($msg, 0, 'text', 'Started it in the background.');
+        finish($uuid);
+        while (defined(my $next = take())) {
+            if (($next->{type} // '') eq 'user' && $next->{message}{content}[-1]{text} =~ /^stop it/) {
+                system_('background_tasks_changed', tasks => []);
+                return turn($next);
+            }
+            push @later, $next;
+            last;
+        }
+        return;
+    }
+    if ($word eq 'late') {
+        # Claude says it is idle only once the next message came, as when
+        # the next one is sent the moment the turn ended.
+        begin_message($msg);
+        stream_text($msg, 0, 'text', 'Early.');
+        result($uuid);
+        out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'completed', common() });
+        $main::late = 1;
+        return;
+    }
+    if ($word eq 'approve' || $word eq 'edit') {
+        begin_message($msg);
+        my ($tool, $input, $suggestions) = $word eq 'approve'
+            ? ('Bash', { command => 'cargo bench idle_frames', description => 'Run the benchmark' },
+               [{ type => 'addRules', rules => [{ toolName => 'Bash', ruleContent => 'cargo bench:*' }], behavior => 'allow', destination => 'localSettings' }, { type => 'setMode', mode => 'acceptEdits', destination => 'session' }])
+            : ('Edit', { file_path => "$ENV{PWD}/src/render.rs", old_string => "a\nb", new_string => "a\nc\nd" }, [{ type => 'setMode', mode => 'acceptEdits', destination => 'session' }]);
+        tool_use($msg, 'toolu_1', $tool, $input);
+        my $answer = ask(tool_name => $tool, display_name => $tool, input => $input, permission_suggestions => $suggestions, tool_use_id => 'toolu_1', description => $input->{description});
+        if (($answer->{behavior} // '') eq 'allow') {
+            if ($tool eq 'Bash') { tool_result('toolu_1', "bench ok", { stdout => "bench ok\nidle 8 us", stderr => '', interrupted => JSON::PP::false }) }
+            else { tool_result('toolu_1', 'edited', { filePath => $input->{file_path}, structuredPatch => [{ oldStart => 1, oldLines => 2, newStart => 1, newLines => 3, lines => [' a', '-b', '+c', '+d'] }] }) }
+        } else {
+            tool_result('toolu_1', "The user doesn't want to proceed with this tool use.", 'User rejected tool use', 'rejected');
+        }
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', 'Finished.');
+        return finish($uuid);
+    }
+    if ($word eq 'question') {
+        my $input = { questions => [
+            { question => 'Which color?', header => 'Color', multiSelect => JSON::PP::false, options => [{ label => 'Red', description => 'Warm' }, { label => 'Blue', description => 'Cold' }] },
+            { question => 'Which sizes?', header => 'Size', multiSelect => JSON::PP::true, options => [{ label => 'Small' }, { label => 'Large' }] } ] };
+        tool_use($msg, 'toolu_q', 'AskUserQuestion', $input);
+        my $answer = ask(tool_name => 'AskUserQuestion', display_name => 'AskUserQuestion', input => $input, tool_use_id => 'toolu_q', requires_user_interaction => JSON::PP::true);
+        tool_result('toolu_q', 'answered', { answers => $answer->{updatedInput}{answers} });
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', 'Answers: ' . JSON::PP->new->canonical->encode($answer->{updatedInput}{answers} // {}));
+        return finish($uuid);
+    }
+    if ($word eq 'plan') {
+        tool_use($msg, 'toolu_p', 'ExitPlanMode', { plan => "1. Measure\n2. Compare" });
+        my $answer = ask(tool_name => 'ExitPlanMode', display_name => 'ExitPlanMode', input => { plan => "1. Measure\n2. Compare" }, tool_use_id => 'toolu_p', permission_suggestions => [{ type => 'setMode', mode => 'acceptEdits', destination => 'session' }]);
+        stream_text("${msg}b", 0, 'text', 'Plan: ' . ($answer->{behavior} // ''));
+        return finish($uuid);
+    }
+    if ($word eq 'wait') {
+        begin_message($msg);
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_start', index => 0, content_block => { type => 'text', text => '' } }, common() });
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => 0, delta => { type => 'text_delta', text => 'Working' } }, common() });
+        while (defined(my $next = take())) {
+            if (($next->{type} // '') eq 'user' && ($next->{priority} // '') eq 'now') {
+                # Cut what streams, and go on with the message.
+                logged('steer', 'now', $next->{message}{content}[-1]{text});
+                out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'queued', common() });
+                out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, terminal_reason => 'aborted_streaming', user_message_uuid => $uuid, common() });
+                out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'cancelled', common() });
+                out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
+                out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
+                begin_message("${msg}s");
+                stream_text("${msg}s", 0, 'text', 'Steered: ' . $next->{message}{content}[-1]{text});
+                return finish($next->{uuid});
+            }
+            if (($next->{type} // '') eq 'user') {
+                logged('steer', $next->{priority} // 'none', $next->{message}{content}[-1]{text});
+                out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
+                out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
+                next;
+            }
+            next unless ($next->{type} // '') eq 'control_request';
+            logged('request', $next->{request}{subtype});
+            next unless $next->{request}{subtype} eq 'interrupt';
+            out({ type => 'control_response', response => { subtype => 'success', request_id => $next->{request_id}, response => { still_queued => [] } } });
+            out({ type => 'user', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] }, parent_tool_use_id => undef, common() });
+            out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, stop_reason => undef, terminal_reason => 'aborted_streaming', common() });
+            out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'cancelled', idle => JSON::PP::true, common() });
+            state('idle');
+            return;
+        }
+        exit 0;
+    }
+    if ($word eq 'hang') {
+        # Takes no notice of an interrupt: only a hard stop ends it.
+        logged('took', $uuid);
+        begin_message($msg);
+        $SIG{TERM} = 'IGNORE';
+        sleep 1 while 1;
+    }
+    if ($word eq 'limit') {
+        out({ type => 'rate_limit_event', rate_limit_info => { status => 'rejected', resetsAt => int(time) + 3600, rateLimitType => 'five_hour' }, common() });
+        out({ type => 'assistant', parent_tool_use_id => undef, error => 'rate_limit', message => { id => $msg, model => '<synthetic>', content => [{ type => 'text', text => "You've hit your limit" }] }, common() });
+        return finish($uuid, subtype => 'success', is_error => JSON::PP::true, api_error_status => 429, result => "You've hit your limit");
+    }
+    if ($word eq 'signin') {
+        out({ type => 'assistant', parent_tool_use_id => undef, error => 'authentication_failed', message => { id => $msg, model => '<synthetic>', content => [{ type => 'text', text => 'Invalid API key · Please run /login' }] }, common() });
+        return finish($uuid, is_error => JSON::PP::true, result => 'Invalid API key · Please run /login');
+    }
+    if ($text eq '/compact') {
+        system_('status', status => 'compacting');
+        select(undef, undef, undef, 0.3);
+        system_('status', status => undef, compact_result => 'success');
+        system_('compact_boundary', compact_metadata => { trigger => 'manual', pre_tokens => 812000, post_tokens => 41000 });
+        return finish($uuid);
+    }
+    if ($word eq 'big') {
+        begin_message($msg);
+        stream_text($msg, 0, 'text', 'x' x 262144);
+        return finish($uuid);
+    }
+    if ($word eq 'broken') {
+        begin_message($msg);
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_start', index => 0, content_block => { type => 'text', text => '' } }, common() });
+        print '{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"bad ' . "\xff\xfe" . ' bytes"}}}' . "\n";
+        print "this line is no JSON at all\n";
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_stop', index => 0 }, common() });
+        return finish($uuid);
+    }
+    if ($word eq 'strange') {
+        out({ type => 'wormhole', depth => 7, common() });
+        system_('something_new', what => 'later');
+        out({ type => 'control_request', request_id => 'odd-1', request => { subtype => 'elicitation', message => 'Fill this in' } });
+        my $back = take();
+        logged('odd', $json->encode($back));
+        begin_message($msg);
+        stream_text($msg, 0, 'text', 'Still here.');
+        return finish($uuid);
+    }
+    if ($word eq 'agent') {
+        begin_message($msg);
+        tool_use($msg, 'toolu_task', 'Task', { description => 'Find the callers', prompt => 'Find callers of draw', subagent_type => 'general-purpose' });
+        tool_use('msg_sub', 'toolu_grep', 'Grep', { pattern => 'draw(' }, 'toolu_task');
+        tool_result('toolu_grep', "src/a.rs\nsrc/b.rs", { filenames => ['src/a.rs', 'src/b.rs'] }, undef, 'toolu_task');
+        out({ type => 'assistant', parent_tool_use_id => 'toolu_task', message => { id => 'msg_sub2', content => [{ type => 'text', text => 'Found 2 callers.' }] }, common() });
+        tool_result('toolu_task', 'Found 2 callers.', { status => 'completed' });
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', 'The sub-agent found them.');
+        return finish($uuid);
+    }
+    if ($word eq 'stream') {
+        begin_message($msg);
+        tool_use($msg, 'toolu_run', 'Bash', { command => 'cargo test' });
+        out({ type => 'tool_progress', tool_use_id => 'toolu_run', tool_name => 'Bash', elapsed_time_seconds => 1, common() });
+        out({ type => 'tool_progress', tool_use_id => 'toolu_run', tool_name => 'Bash', elapsed_time_seconds => 2, common() });
+        my $output = join '', map { "test case_$_ ... ok\n" } 1 .. 400;
+        tool_result('toolu_run', $output, { stdout => $output, stderr => '' });
+        return finish($uuid);
+    }
+    begin_message($msg);
+    stream_text($msg, 0, 'thinking', 'Reading ', 'the message.');
+    stream_text($msg, 1, 'text', 'You ', 'said: ', $text, $images ? " and $images image" : '');
+    finish($uuid);
+}
+
+while (defined(my $in = take())) {
+    my $type = $in->{type} // '';
+    if ($type eq 'control_request') {
+        my $sub = $in->{request}{subtype} // '';
+        logged('control', $sub, $json->encode($in->{request}));
+        if ($sub eq 'initialize') {
+            out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {
+                commands => [{ name => 'review', description => 'Review the changes', argumentHint => '[branch]' }, { name => 'compact', description => 'Compact the conversation', argumentHint => '' }],
+                models => [{ value => 'default', displayName => 'Default (recommended)', description => 'Opus 5.5', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
+                           { value => 'haiku', displayName => 'Haiku 4.5', description => 'The fastest', supportedEffortLevels => ['low', 'high'] }],
+                current_permission_mode => 'default', pid => $$ } } });
+        } else {
+            out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });
+        }
+    } elsif ($type eq 'user') {
+        if ($main::late) { $main::late = 0; state('idle'); }
+        turn($in);
+    }
+}
+logged('stdin ended');

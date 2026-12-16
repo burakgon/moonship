@@ -123,6 +123,9 @@ unsafe extern "C" {
     fn flock(fd: c_int, operation: c_int) -> c_int;
     fn tcgetattr(fd: c_int, termios: *mut Termios) -> c_int;
     fn tcgetpgrp(fd: c_int) -> Pid;
+    fn tcsetpgrp(fd: c_int, group: Pid) -> c_int;
+    fn getpgrp() -> Pid;
+    fn getpid() -> Pid;
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
@@ -551,6 +554,52 @@ pub fn exec(path: &CStr, argv: &[CString], envp: &[CString]) -> io::Error {
 fn detach() -> io::Result<()> {
     // SAFETY: setsid takes no arguments and is async-signal-safe.
     check(unsafe { setsid() }).map(drop)
+}
+
+const SIGTTOU: c_int = 22;
+const SIG_IGN: usize = 1;
+
+/// Gives the terminal on `fd` to process group `group`, as a shell gives it
+/// to the program it runs and takes it back: allowed from the background.
+pub fn foreground(fd: RawFd, group: Pid) -> io::Result<()> {
+    // SAFETY: signal and tcsetpgrp take no pointer; SIGTTOU is ignored only
+    // while the terminal changes hands, then given back what it was.
+    unsafe {
+        let before = signal(SIGTTOU, SIG_IGN);
+        let done = tcsetpgrp(fd, group);
+        signal(SIGTTOU, before);
+        check(done).map(drop)
+    }
+}
+
+/// This process's own group.
+pub fn own_group() -> Pid {
+    // SAFETY: getpgrp takes nothing and cannot fail.
+    unsafe { getpgrp() }
+}
+
+fn take_terminal() -> io::Result<()> {
+    // SAFETY: async-signal-safe calls only: signal, getpid, tcsetpgrp.
+    unsafe {
+        signal(SIGTTOU, SIG_IGN);
+        tcsetpgrp(0, getpid());
+        signal(SIGTTOU, SIG_DFL);
+    }
+    Ok(())
+}
+
+/// Starts a program in a group of its own in the foreground of the
+/// terminal this process has, as a shell starts one.
+pub fn in_front(command: &mut std::process::Command) -> io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
+    // SAFETY: take_terminal only makes async-signal-safe calls.
+    unsafe {
+        command.pre_exec(take_terminal);
+    }
+    let child = command.spawn()?;
+    let _ = foreground(0, child.id() as Pid);
+    Ok(child)
 }
 
 /// Give a background process its own session, even when launched in a

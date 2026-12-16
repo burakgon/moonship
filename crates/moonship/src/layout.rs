@@ -784,6 +784,17 @@ impl Layout {
         self.resumes.entry(id).or_default().insert(pid, resume);
     }
 
+    /// How the programs in Terminal `id` said they may be resumed, each by
+    /// the process that said it.
+    pub fn resumes_by(&self, id: u32) -> impl Iterator<Item = (i32, &Resume)> {
+        self.resumes.get(&id).into_iter().flat_map(|by| by.iter().map(|(&pid, r)| (pid, r)))
+    }
+
+    /// Where Terminal `id`'s row is in the Sidebar, from 1.
+    pub fn place(&self, id: u32) -> Option<usize> {
+        self.rows.iter().position(|row| row.contains(id)).map(|at| at + 1)
+    }
+
     /// How the programs in Terminal `id` said they may be resumed.
     pub fn resumes(&self, id: u32) -> impl Iterator<Item = &Resume> {
         self.resumes.get(&id).into_iter().flat_map(BTreeMap::values)

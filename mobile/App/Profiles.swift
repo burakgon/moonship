@@ -81,8 +81,6 @@ struct Profile: Identifiable, Equatable, Codable {
     var mosh: Bool?
     var usesMosh: Bool { mosh == true && route == nil && mode != .moonship }
     var remote: ShellLayout?
-    var bookmarks: [URL]?
-    var savedTabs: [SavedTabs]?
     var defaultSession: String { firstSession?.isEmpty == false ? firstSession ?? "moonship" : "moonship" }
 
     // An account can have multiple SSH services on the same host. Use

@@ -152,6 +152,10 @@ pub enum Request {
     /// Bridge-only, on a fresh stream: the chat of Terminal `id`, its own
     /// socket's lines passed through both ways from here on.
     Chat { id: u32 },
+    /// Go on with the conversation of the agent in Terminal `id` as a chat:
+    /// a new Tab in its place, from the resume command the agent reported,
+    /// once the agent there is gone. Answered `Opened`.
+    AsChat { id: u32 },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -409,6 +413,7 @@ impl Request {
     pub const PROJECTS_TAG: u8 = 56;
     pub const RECORD_TAG: u8 = 57;
     pub const CHAT_TAG: u8 = 59;
+    pub const AS_CHAT_TAG: u8 = 60;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -459,6 +464,7 @@ impl Request {
             Request::DevelopmentServers => w.tag(43),
             Request::Preview { service } => w.tag(Self::PREVIEW_TAG).bytes(service),
             Request::Chat { id } => w.tag(Self::CHAT_TAG).u32(*id),
+            Request::AsChat { id } => w.tag(Self::AS_CHAT_TAG).u32(*id),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -602,6 +608,7 @@ impl Request {
             Self::DOCUMENT_TAG => Request::Document(Box::new(crate::review::files::Call::read(&mut r)?)),
             Self::PREVIEW_TAG => Request::Preview { service: r.bytes()?.try_into().ok()? },
             Self::CHAT_TAG => Request::Chat { id: r.u32()? },
+            Self::AS_CHAT_TAG => Request::AsChat { id: r.u32()? },
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -1100,6 +1107,7 @@ mod tests {
             (43, Request::DevelopmentServers),
             (44, Request::Preview { service: [7; 16] }),
             (59, Request::Chat { id: 7 }),
+            (60, Request::AsChat { id: 7 }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),

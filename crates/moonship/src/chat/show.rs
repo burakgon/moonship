@@ -18,6 +18,8 @@ pub struct Show {
     printed: HashMap<String, u64>,
     status: String,
     app: String,
+    /// The agent's own program has the Terminal: nothing is written to it.
+    paused: bool,
 }
 
 impl Show {
@@ -34,8 +36,19 @@ impl Show {
         self.prompt();
     }
 
+    pub fn pause(&mut self, paused: bool) {
+        self.paused = paused;
+        if !paused {
+            self.status.clear();
+            self.prompt();
+        }
+    }
+
     /// Prints the items that say something new.
     pub fn items(&mut self, items: Vec<J>) {
+        if self.paused {
+            return;
+        }
         let mut text = String::new();
         for item in items {
             let Some(lines) = render(&item) else { continue };
@@ -59,6 +72,9 @@ impl Show {
 
     /// Tells the Terminal's Status, when it changed.
     pub fn status(&mut self, state: &J, last_end: Option<&str>, ask: Option<&J>) {
+        if self.paused {
+            return;
+        }
         let (status, kind, msg) = match state.str("phase").unwrap_or("quiet") {
             "asking" => {
                 let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };

@@ -8,6 +8,7 @@
 #include "include/capi/views/cef_browser_view_delegate_capi.h"
 #include "include/capi/views/cef_window_delegate_capi.h"
 #include "include/capi/views/cef_box_layout_capi.h"
+#include "include/capi/cef_request_context_capi.h"
 #include <Carbon/Carbon.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
@@ -24,8 +25,10 @@ static NSMutableArray<Page *> *pages;
 static Page *selected;
 static NSTimeInterval activated;
 static NSUInteger shows;
-static NSColor *stripColor;
-NSColor *browserBackground(void) { return stripColor ?: NSColor.windowBackgroundColor; }
+// The card's colour, as ARGB, and whether the theme is dark: a page's
+// toolbar is of the card it lies in.
+static cef_color_t cardColor;
+static BOOL cardDark;
 
 BOOL browserFirstMouse(NSTimeInterval timestamp) {
   NSWindow *parent = terminal.window;
@@ -235,6 +238,28 @@ static BOOL windowShortcut(NSEvent *event, NSEventModifierFlags flags, NSString 
   return NO;
 }
 
+// The window's menu item a key stands for, found by what its key types and
+// the modifiers held: a capital letter holds Shift.
+static NSMenuItem *menuItemFor(NSMenu *menu, NSString *key, NSEventModifierFlags flags) {
+  NSEventModifierFlags held = NSEventModifierFlagCommand | NSEventModifierFlagShift |
+                              NSEventModifierFlagControl | NSEventModifierFlagOption;
+  for (NSMenuItem *item in menu.itemArray) {
+    if (item.submenu) {
+      NSMenuItem *found = menuItemFor(item.submenu, key, flags);
+      if (found)
+        return found;
+      continue;
+    }
+    NSString *equivalent = item.keyEquivalent, *lower = equivalent.lowercaseString;
+    NSEventModifierFlags mask = item.keyEquivalentModifierMask & held;
+    if (![lower isEqual:equivalent])
+      mask |= NSEventModifierFlagShift;
+    if (equivalent.length && [lower isEqual:key] && mask == flags && item.enabled && item.action)
+      return item;
+  }
+  return nil;
+}
+
 // A page's context menu is an AppKit NSMenu. Its tracking loop
 // consumes events before sendEvent: until the closing animation ends.
 static __weak NSMenu *contextMenu;
@@ -305,8 +330,11 @@ static __weak NSMenu *contextMenu;
         [selected stopPicking];
         return;
       }
-      if (windowShortcut(event, flags, key) && [NSApp.mainMenu performKeyEquivalent:event])
+      NSMenuItem *item = windowShortcut(event, flags, key) ? menuItemFor(NSApp.mainMenu, key, flags) : nil;
+      if (item) {
+        [NSApp sendAction:item.action to:item.target from:item];
         return;
+      }
       if (flags == NSEventModifierFlagCommand) {
         if ([key isEqual:@"l"]) {
           [selected focusLocation];
@@ -931,6 +959,10 @@ static void present(Page *page) {
     return;
   }
   NSWindow *child = page.nativeWindow;
+  // A titled window has round corners of its own, which would cut the
+  // top of Chromium's toolbar under the straight line of the tabs.
+  if (child.styleMask & NSWindowStyleMaskTitled)
+    child.styleMask = NSWindowStyleMaskBorderless;
   // A transparent test window lets presses fall through where it is not
   // opaque: it keeps its square corners.
   if (!testing)
@@ -966,6 +998,27 @@ static void present(Page *page) {
 static void fitBrowser(void) {
   for (Page *page in pages.copy)
     present(page);
+}
+// Chromium light or dark as the theme is, whatever the system's look.
+// Chromium takes the new scheme at once but does not always draw a window
+// open in it again (seen with CEF 156): each is told its theme changed.
+static void applyTheme(Page *page) {
+  if (!cardColor || !page->host)
+    return;
+  cef_request_context_t *context = page->host->get_request_context(page->host);
+  if (!context)
+    return;
+  cef_color_variant_t mode = cardDark ? CEF_COLOR_VARIANT_DARK : CEF_COLOR_VARIANT_LIGHT;
+  BOOL changed = context->get_chrome_color_scheme_mode(context) != mode;
+  if (changed)
+    context->set_chrome_color_scheme(context, mode, 0);
+  releaseCEF(context);
+  if (changed)
+    dispatch_async(dispatch_get_main_queue(), ^{
+      for (Page *open in pages)
+        if (open->window)
+          open->window->theme_changed(open->window);
+    });
 }
 // Each page shown: "number,x,y,width,height,corners" in points, with the
 // card's bottom corners it reaches: 1 the left, 2 the right. The others go.
@@ -1151,10 +1204,12 @@ static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *ori
   page.opener = opener;
   page.origin = origin ?: @"";
   page.size = @"fit";
-  page.shown = ++shows;
+  // A page opened behind is nobody's current until it is shown.
+  page.shown = [page.origin hasPrefix:@"agent-background"] ? 0 : ++shows;
   page.console = [NSMutableArray array];
   page.network = [NSMutableArray array];
   [pages addObject:page];
+  applyTheme(page);
   assistPump();
   [page ensureObserver];
   [page startObserving];
@@ -1306,7 +1361,7 @@ static Page *currentPage(unsigned caller) {
   Page *own = nil, *only = nil;
   NSUInteger visible = 0;
   for (Page *p in pages) {
-    if (p.opener == caller && p->host && (!own || p.shown > own.shown))
+    if (p.opener == caller && p->host && p.shown && (!own || p.shown > own.shown))
       own = p;
     if (p.nativeWindow.parentWindow) {
       visible++;
@@ -1528,10 +1583,13 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   NSArray *tokens = [request componentsSeparatedByString:@" "];
   NSString *op = tokens.firstObject;
   Page *page = tokens.count > 1 ? numbered(tokens[1]) : nil;
-  if ([op isEqual:@"color"] && tokens.count == 4) {
-    stripColor = [NSColor colorWithSRGBRed:[tokens[1] doubleValue] / 255
-                                      green:[tokens[2] doubleValue] / 255
-                                       blue:[tokens[3] doubleValue] / 255 alpha:1];
+  // The card's colour, and whether the theme is dark.
+  if ([op isEqual:@"color"] && tokens.count == 5) {
+    cardColor = 0xff000000u | (unsigned)[tokens[1] intValue] << 16 | (unsigned)[tokens[2] intValue] << 8 |
+                (unsigned)[tokens[3] intValue];
+    cardDark = [tokens[4] isEqual:@"dark"];
+    for (Page *p in pages)
+      applyTheme(p);
     return "ok";
   }
   // Whether it is recorded, then the Terminals working with it.
@@ -1694,20 +1752,24 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
   if ([identifier hasPrefix:@"key-"]) {
     // A physical key can have opposite meanings across keyboard layouts.
     // Send both the key code and translated characters through NSApplication.
+    // The window's own keys typed in a page, too: ⌘T, ⌘W, ⌃Tab and ⇧⌘B.
+    NSEventModifierFlags command = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift;
     NSDictionary *keys = @{
-      @"key-tr-minus" : @[ @24, @"-" ],
-      @"key-tr-plus" : @[ @21, @"+" ],
-      @"key-tr-equal" : @[ @29, @"=" ],
-      @"key-us-equal" : @[ @24, @"=" ],
-      @"key-us-minus" : @[ @27, @"-" ],
-      @"key-reset" : @[ @29, @"0" ]
+      @"key-tr-minus" : @[ @24, @"-", @(command) ],
+      @"key-tr-plus" : @[ @21, @"+", @(command | shift) ],
+      @"key-tr-equal" : @[ @29, @"=", @(command | shift) ],
+      @"key-us-equal" : @[ @24, @"=", @(command) ],
+      @"key-us-minus" : @[ @27, @"-", @(command) ],
+      @"key-reset" : @[ @29, @"0", @(command) ],
+      @"key-new" : @[ @17, @"t", @(command) ],
+      @"key-close" : @[ @13, @"w", @(command) ],
+      @"key-next-tab" : @[ @48, @"\t", @(NSEventModifierFlagControl) ],
+      @"key-browser" : @[ @11, @"B", @(command | shift) ]
     };
     NSArray *key = keys[identifier];
     if (!key || !self.nativeWindow)
       return NO;
-    NSEventModifierFlags flags = NSEventModifierFlagCommand;
-    if ([identifier isEqual:@"key-tr-plus"] || [identifier isEqual:@"key-tr-equal"])
-      flags |= NSEventModifierFlagShift;
+    NSEventModifierFlags flags = [key[2] unsignedIntegerValue];
     [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown
                                       location:NSZeroPoint
                                  modifierFlags:flags

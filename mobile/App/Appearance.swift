@@ -19,6 +19,29 @@ enum StatusInk: CaseIterable {
     }
 }
 
+/// The colours of the screens around the terminal, from the mock-up
+/// (`yeni/mock/base.css`): OLED and dark share the dark values.
+enum Ink {
+    static let secondary = Color.adaptive(light: 0x646876, dark: 0x8e8e93)
+    static let tertiary = Color.adaptive(light: 0x9a9dab, dark: 0x6c6c73)
+    static let hover = Color.adaptive(light: 0xe9ebf0, dark: 0x1a1a1d)
+    static let focus = Color.adaptive(light: 0xffffff, dark: 0x1c1c1e)
+    static let field = Color.adaptive(light: 0xdcdde1, dark: 0x1c1c1e)
+    static let chip = Color.adaptive(light: 0xe4e5ea, dark: 0x1c1c1f)
+    static let card = Color.adaptive(light: 0xffffff, dark: 0x161618)
+    static let rule = Color.adaptive(light: 0xe4e5e9, dark: 0x262628)
+    static let edge = Color.adaptive(light: 0xd8d9de, dark: 0x3a3a3d)
+    static let button = Color.adaptive(light: 0x1d1d1f, dark: 0xe8e8ed)
+    static let buttonLabel = Color.adaptive(light: 0xffffff, dark: 0x000000)
+    static let working = Color.adaptive(light: 0x2f62f0, dark: 0x4f7dff)
+    static let waiting = Color.adaptive(light: 0xe07b00, dark: 0xff9f0a)
+    static let waitingText = Color.adaptive(light: 0xc96e00, dark: 0xff9f0a)
+    static let done = Color.adaptive(light: 0x1f9d44, dark: 0x30d158)
+    static let failed = Color.adaptive(light: 0xe0342b, dark: 0xff453a)
+    static let added = done
+    static let removed = failed
+}
+
 // SwiftUI can resolve a cached color on a render worker, including
 // during a Canvas interaction. Only dictionary access belongs to the
 // main actor. The provider captures two immutable values.
@@ -95,6 +118,9 @@ struct Theme: Codable, Hashable, Identifiable {
 
     @MainActor private static var tints = [UInt64: Color]()
     var sheet: Color { Color(rgb: background) }
+    /// What lies on the terminal's ground (the tab in front, keys, hairlines):
+    /// its text colour mixed into that ground, so it fits every theme.
+    var onGround: Color { Color(rgb: foreground).opacity(0.09) }
     var backdrop: Color { Color(rgb: backdropRGB) }
     var muted: Color { Color(rgb: mutedRGB) }
 
@@ -159,11 +185,21 @@ struct Theme: Codable, Hashable, Identifiable {
 
 struct TypeSettings: Equatable, Codable {
     var size: Double = 13
-    var leading: Double = 1.18
     var family = "SF Mono"
-    var cursor = 1
-    var bright = true
-    var improveContrast = true
+    // Line height, cursor shape, bright bold and contrast have no setting
+    // any more: a value saved by an older version is ignored.
+    var leading: Double { 1.18 }
+    var cursor: Int { 1 }
+    var bright: Bool { true }
+    var improveContrast: Bool { true }
+
+    init() {}
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let size = try? c.decode(Double.self, forKey: .size), (8...28).contains(size) { self.size = size }
+        if let family = try? c.decode(String.self, forKey: .family) { self.family = family }
+    }
 
     var cellAdvance: CGFloat {
         ("M" as NSString).size(withAttributes: [.font: font()]).width
@@ -180,17 +216,6 @@ struct TypeSettings: Equatable, Codable {
     }
 }
 
-struct Shortcut: Equatable, Codable, Identifiable {
-    var id = UUID()
-    var label: String
-    var text: String
-    var enter = false
-    var sequence: [KeyChord]?
-    var pinned: Bool?
-    var digit: Int?
-    var runOnKey: Bool?
-}
-
 @MainActor @Observable
 final class Preferences {
     static let shared = Preferences()
@@ -202,16 +227,34 @@ final class Preferences {
         var haptics = true
         var lock = false
         var alerts = false
-        var watch: Bool?
         var draftGeneration: UUID?
-        var gestures: [GestureBinding]?
-        var shortcuts = [Shortcut(label: "git", text: "git status --short"), Shortcut(label: "pwd", text: "pwd")]
+
+        init() {}
+
+        // Each setting on its own: one an older or newer version wrote in
+        // another shape falls back alone, and the others stay.
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+                (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback
+            }
+            theme = read(.theme, theme)
+            custom = read(.custom, custom)
+            type = read(.type, type)
+            keyBar = read(.keyBar, keyBar)
+            haptics = read(.haptics, haptics)
+            lock = read(.lock, lock)
+            alerts = read(.alerts, alerts)
+            draftGeneration = read(.draftGeneration, draftGeneration)
+        }
     }
     private var values: Values {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(values), forKey: "preferences") }
     }
-    private init() {
-        let data = UserDefaults.standard.data(forKey: "preferences") ?? Data()
+    private convenience init() { self.init(data: UserDefaults.standard.data(forKey: "preferences") ?? Data()) }
+
+    /// The settings as a version of the app saved them.
+    init(data: Data) {
         var state = (try? JSONDecoder().decode(Values.self, from: data)) ?? Values()
         state.keyBar = state.keyBar?.validated()
         values = state
@@ -245,21 +288,9 @@ final class Preferences {
         get { values.alerts }
         set { values.alerts = newValue }
     }
-    var watch: Bool {
-        get { values.watch == true }
-        set { values.watch = newValue }
-    }
     var draftGeneration: UUID? {
         get { values.draftGeneration }
         set { values.draftGeneration = newValue }
-    }
-    var shortcuts: [Shortcut] {
-        get { values.shortcuts }
-        set { values.shortcuts = newValue }
-    }
-    var gestures: [GestureBinding] {
-        get { values.gestures ?? GestureBinding.defaults }
-        set { values.gestures = newValue }
     }
     var themes: [Theme] { [.dark, .light, .oled] + [custom].compactMap { $0 } }
     func theme(for scheme: ColorScheme) -> Theme {

@@ -192,6 +192,26 @@ fn a_chat_on_the_host_is_read_and_written_through_the_bridge() {
     assert!(pair.run(&["--on", "studio", "chat", "read", id]).contains("over the bridge"));
 }
 
+#[test]
+fn a_bridge_killed_in_the_middle_of_a_turn_loses_nothing_said_and_sends_nothing_twice() {
+    let pair = Pair::new();
+    let script = pair.there.0.join("chat.jsonl");
+    std::fs::write(&script, "{\"after\":0,\"state\":{\"can\":[\"stop\"]},\"set\":[{\"id\":\"i1\",\"kind\":\"turn\",\"began\":0},{\"id\":\"i2\",\"kind\":\"text\",\"turn\":\"i1\",\"text\":\"Working\",\"open\":true}]}\n{\"after\":60000,\"end\":\"done\"}\n").unwrap();
+    let id = pair.there.ok(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", script.to_str().unwrap()]);
+    let id = id.trim();
+    until(|| pair.there.run(&["chat", "read", id]).status.success());
+    pair.run(&["--on", "studio", "chat", "send", id, "queued over the bridge"]);
+    // The host's end of the Bridge dies in the middle of the turn.
+    let bridge = std::fs::read_to_string(pair.here.0.join("connections")).unwrap();
+    let pid = bridge.lines().last().unwrap().trim().to_owned();
+    assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+    until(|| pair.here.command(&["--on", "studio", "chat", "read", id]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap().status.success());
+    let read = pair.run(&["--on", "studio", "chat", "read", id, "--json"]);
+    assert_eq!(read.matches("queued over the bridge").count(), 1, "{read}");
+    assert!(read.contains(r#""state":"waiting""#) && read.contains(r#""text":"Working","open":true"#), "{read}");
+    assert_eq!(read, pair.there.ok(&["chat", "read", id, "--json"]));
+}
+
 #[track_caller]
 fn until(mut condition: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);

@@ -273,7 +273,7 @@ struct ProjectEditor: View {
             if inTab && terminal.supportsChat {
                 terminal.showChat(true)
             } else {
-                fleet.panel = .agents(host.id, terminal.id)
+                fleet.panel = .send(host.id, terminal.id)
             }
         } catch { draft.message = ProjectCopy.message(error) }
     }
