@@ -344,6 +344,18 @@ impl Facts {
         } else { &self.kind }
     }
 
+    /// What the Agent here calls itself, by the name of its program: Claude
+    /// Code tells a longer one. Empty if it tells none.
+    pub fn app(&self) -> &str {
+        if self.app == "claude-code" { "claude" } else { &self.app }
+    }
+
+    /// The same, or else what the Terminal was opened to run, which may be
+    /// no agent.
+    pub fn agent(&self) -> &str {
+        if self.app.is_empty() { &self.program } else { self.app() }
+    }
+
     fn write(&self, w: &mut Writer) {
         w.u32(self.id).str(&self.title).str(&self.program);
         w.u32(u32::from(self.exited.is_some())).u32(self.exited.unwrap_or(0) as u32);

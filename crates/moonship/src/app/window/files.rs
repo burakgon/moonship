@@ -12,7 +12,7 @@ impl Viewer {
     pub(super) fn ask_label(&self, id: u32) -> String {
         let agents = self.agents_beside(id);
         let app = match agents.as_slice() {
-            [(agent, _)] => self.bar.as_ref().and_then(|bar| bar.terminal_facts(*agent)).map(|facts| facts.app.clone()),
+            [(agent, _)] => self.bar.as_ref().and_then(|bar| bar.terminal_facts(*agent)).map(|facts| facts.app().to_owned()),
             _ => None,
         };
         match app.filter(|app| !app.is_empty()) {
