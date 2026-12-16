@@ -165,23 +165,40 @@ def exercise(cli, home, server, listener):
                     if ask("link").strip() == "ok " + url:
                         return x, y
 
+            # A link's page stands beside its Terminal where both keep 480
+            # points: the sidebar and the right panel make way for it.
+            def make_room():
+                scene = ask("describe")
+                for button, shown in (("sidebar", "\nedge sidebar "), ("panel", "\npanel right ")):
+                    if shown in scene:
+                        bx, by, bw, bh = rect("button", button)
+                        ask(f"click {bx + bw // 2} {by + bh // 2}")
+                        time.sleep(0.5)
+                        return False
+                return rect("card", "window")[2] > 2 * 480 + 16
+
+            retry(make_room)
             x, y = retry(link)
             ask(f"click {x} {y} 0 command")
             retry(lambda: any(p["title"] == "Mouse input" for p in web("list")))
-            retry(lambda: rect("browser-pane"))
+            page = str(web("list")[0]["page"])
+            retry(lambda: rect("browser-pane", page))
             time.sleep(1.5)
             check_sandbox(app.pid)
             if len(sys.argv) == 3:
                 out("magick", "import", "-window", win, str(Path(sys.argv[2]).absolute()))
             # GTK draws a frame and a title bar outside the content. The
-            # status bar spans its full width even with the inspector open.
-            x, y, w, h = rect("browser-pane")
+            # card lies one margin inside the content on every side, as the
+            # right panel is closed.
+            x, y, w, h = rect("browser-pane", page)
             tx, ty, tw, th = rect("pane")
-            _, bar_y, content_width, bar_height = rect("status-bar", "window")
+            assert x >= tx + tw, ("the page stands beside its Terminal", (x, y, w, h), (tx, ty, tw, th))
+            cx, cy, cw, ch = rect("card", "window")
+            content_width, content_height = cx + cw + cy, ch + 2 * cy
             geometry = dict(line.split("=") for line in xdo("getwindowgeometry", "--shell", win).splitlines())
             height = int(geometry["HEIGHT"])
             border = max(0, (int(geometry["WIDTH"]) - content_width) // 2)
-            top = height - border - bar_y - bar_height
+            top = height - border - content_height
             print("GTK window", geometry["WIDTH"], height, "browser", (x, y, w, h), "terminal", (tx, ty, tw, th))
 
             def click(x, y):
@@ -195,13 +212,13 @@ def exercise(cli, home, server, listener):
                 time.sleep(.1)
             pages = web("list")
             assert len(pages) == 1 and pages[0]["title"] == "Mouse input" and pages[0]["visible"], pages
-            page = str(pages[0]["page"])
+            assert str(pages[0]["page"]) == page, pages
             result = web("eval", page, "[...hits,misclicks,escapes,target.value]")
             assert result == [4, 4, 4, 0, 0, "zzzz"], result
             retry(lambda: out(cli, "read", tid).splitlines()[-1:] == ["vvvv"])
             web("close", page)
             print("Verified four GTK to Chromium input round trips")
-            retry(lambda: not rect("browser-pane"))
+            retry(lambda: not rect("browser-pane", page))
             if quiet:
                 check_idle(app.pid)
             reopened = str(web("open", url))
