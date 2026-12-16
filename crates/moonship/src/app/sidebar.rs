@@ -83,7 +83,10 @@ impl Button {
         match self {
             Button::Sidebar => Icon::Sidebar,
             Button::Add | Button::NewWorkspace => Icon::Plus,
-            Button::More | Button::PageMenu(_) => Icon::More,
+            // The tabs there is no room for open downwards, apart from the
+            // "…" of a page beside them.
+            Button::More => Icon::Down,
+            Button::PageMenu(_) => Icon::More,
             Button::Split => Icon::PaneRight,
             Button::Panel | Button::Section(_) => Icon::Panel,
             Button::Close(_) => Icon::Close,
@@ -417,6 +420,9 @@ pub struct Bar {
     /// What the Main area shows, and the dividers between them.
     pub browsers: super::browser_pane::Browsers,
     browser_agents: String,
+    /// The page that was in front of each workspace as another came in
+    /// front: it comes back with its workspace.
+    left_on: HashMap<String, u32>,
     shown: Vec<Shown>,
     dividers: Vec<Divider>,
     /// The Pane zoomed to fill the Main area, and the Split's Terminals when
@@ -477,6 +483,7 @@ impl Bar {
             looked: None,
             browsers: Default::default(),
             browser_agents: String::new(),
+            left_on: HashMap::new(),
             shown: Vec::new(),
             dividers: Vec::new(),
             zoomed: None,
@@ -954,7 +961,8 @@ impl Bar {
     /// counted from 1: right after the one before it.
     fn place_for(&self, at: u32, key: u32) -> Place {
         let mut groups = self.groups();
-        groups.retain(|(_, members)| !members.contains(&key));
+        groups.iter_mut().for_each(|(_, members)| members.retain(|&id| id != key));
+        groups.retain(|(_, members)| !members.is_empty());
         match (at as usize).checked_sub(2).and_then(|before| groups.get(before)) {
             Some((_, members)) => Place::After(members[0]),
             None => Place::First,
@@ -1027,6 +1035,7 @@ impl Bar {
         }
         let snapshot = std::mem::take(&mut told.snapshot);
         let before = self.focus();
+        let front = self.selection().and_then(|id| self.workspace_id(id)).map(str::to_owned);
         let following = told.sidebar.focus != before
             && before.is_some_and(|id| told.sidebar.contains(id))
             && told
@@ -1076,6 +1085,17 @@ impl Bar {
         // page, unless the page stands beside it.
         if moved && self.browsers.selection().is_some_and(|key| self.browsers.host(key) != self.focus()) {
             self.browsers.active = None;
+        }
+        // The last Terminal of the workspace in front went: its pages are
+        // its tabs now, and the one used last comes in front.
+        if let Some(ws) = front
+            && self.browsers.active.is_none()
+            && self.focus().is_none_or(|id| self.workspace_id(id) != Some(ws.as_str()))
+            && !self.terminal_in(&ws)
+            && let Some(key) = self.browsers.last_used(|key| self.workspace_id(key) == Some(ws.as_str()))
+            && let Some(page) = self.browsers.page(key)
+        {
+            self.browsers.show(page);
         }
         if self.drag.is_some_and(|d| !self.sidebar.contains(d.id) && self.browsers.page(d.id).is_none()) {
             self.drag = None;
@@ -1192,6 +1212,24 @@ impl Bar {
     /// The page in front, or the one beside the Terminal in front.
     pub fn page_in_front(&self) -> Option<u32> {
         self.browsers.active.or_else(|| self.focus().and_then(|id| self.browsers.beside(id)).and_then(|key| self.browsers.page(key)))
+    }
+
+    /// The page a workspace comes back to: the one in front as another
+    /// workspace came, or the one used last where no Terminal is left.
+    pub fn page_to_resume(&self, ws: &str) -> Option<u32> {
+        let left = self.left_on.get(ws).and_then(|&page| self.browsers.key(page));
+        left.or_else(|| {
+            if self.terminal_in(ws) { None } else { self.browsers.last_used(|key| self.workspace_id(key) == Some(ws)) }
+        })
+    }
+
+    /// Whether a Terminal of the workspace is open.
+    fn terminal_in(&self, ws: &str) -> bool {
+        let mut ids = Vec::new();
+        for row in &self.sidebar.rows {
+            row.terminals(&mut ids);
+        }
+        ids.into_iter().any(|id| self.workspace_id(id) == Some(ws))
     }
 
     /// The page used last in the workspace in front.
@@ -1393,6 +1431,15 @@ impl Bar {
     /// Looks at a Terminal: the Main area shows its row, at once, and the
     /// Core is to be asked to look at it too.
     pub fn look_at(&mut self, key: u32) {
+        if let Some(old) = self.selection()
+            && !self.same_workspace(old, key)
+            && let Some(ws) = self.workspace_id(old).map(str::to_owned)
+        {
+            match self.browsers.page(old) {
+                Some(page) => self.left_on.insert(ws, page),
+                None => self.left_on.remove(&ws),
+            };
+        }
         let id = if let Some(page) = self.browsers.page(key) {
             self.browsers.show(page);
             // A page of another workspace brings that workspace in front: its
@@ -2327,10 +2374,14 @@ mod tests {
         assert_eq!(bar.drag.unwrap().drop, None);
         bar.cancel_drag();
         bar.look_at(key);
-        let first = place(&bar, "tab 1").unwrap();
-        let (requests, _) = drag(&mut bar, key, (f64::from(first.x + 2), middle(first).1), false);
+        // Let go of after the last tab, it comes last.
+        let last = place(&bar, &format!("tab {other}")).unwrap();
+        let (requests, _) = drag(&mut bar, key, (f64::from(last.x + last.width - 2), middle(last).1), false);
         assert!(requests.is_empty());
         assert_eq!(bar.browsers.host(key), None);
+        assert_eq!(bar.tab_order(), [1, 2, other, key]);
+        let first = place(&bar, "tab 1").unwrap();
+        drag(&mut bar, key, (f64::from(first.x + 2), middle(first).1), true);
         assert_eq!(bar.tab_order(), [key, 1, 2, other]);
     }
 

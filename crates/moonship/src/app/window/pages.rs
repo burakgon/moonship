@@ -186,6 +186,14 @@ impl Viewer {
         }
     }
 
+    /// Shows the page a workspace of this computer comes back to, if any.
+    pub(super) fn resume_page(&mut self, view: View, computer: &str, workspace: &str) -> bool {
+        let here = computer == self.connection.name() && !self.connection.stale();
+        let Some(key) = self.bar.as_ref().filter(|_| here).and_then(|bar| bar.page_to_resume(workspace)) else { return false };
+        self.look_at(view, key);
+        true
+    }
+
     /// Closes a page, as its cross or ⌘W does.
     pub(super) fn close_page(&mut self, view: View, key: u32) -> bool {
         let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return false };

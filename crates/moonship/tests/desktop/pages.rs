@@ -193,3 +193,66 @@ fn browser_goes_to_the_page_used_last_and_from_it_back_to_the_terminal() {
     host.ok(&["close", "1"]);
     until(|| tabs(&mut app).0 == ["2".to_owned(), key.clone()]);
 }
+
+fn drag(app: &mut App, from: (i32, i32), to: (i32, i32)) {
+    app.ask(&format!("mouse down 0 {} {}", from.0, from.1));
+    for step in 1..=4 {
+        let at = |a: i32, b: i32| a + (b - a) * step / 4;
+        app.ask(&format!("mouse drag 0 {} {}", at(from.0, to.0), at(from.1, to.1)));
+    }
+    app.ask(&format!("mouse up 0 {} {}", to.0, to.1));
+}
+
+fn middle([x, y, w, h]: [i32; 4]) -> (i32, i32) {
+    (x + w / 2, y + h / 2)
+}
+
+#[test]
+fn a_page_dragged_onto_a_terminal_stands_beside_it_and_by_its_line_goes_back_to_the_strip() {
+    let host = Client::new();
+    let mut app = two(&host);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (key, ..) = pages(&mut app).remove(0);
+    app.click("tab 2");
+    until(|| app.scene().contains("\npane 2 "));
+    let tab = rect_of(&app.scene(), &format!("tab {key} "));
+    let [x, y, w, h] = rect_of(&app.scene(), "pane 2 ");
+    drag(&mut app, middle(tab), (x + w - 30, y + h / 2));
+    until(|| pages(&mut app)[0].2 == "beside 2 |");
+    assert_eq!(tabs(&mut app).0, ["1", "2"]);
+    let line = rect_of(&app.scene(), &format!("header {key} "));
+    let first = rect_of(&app.scene(), "tab 1 ");
+    drag(&mut app, (line[0] + 60, line[1] + line[3] / 2), (first[0] + 4, first[1] + first[3] / 2));
+    until(|| pages(&mut app)[0].2 == "tab |");
+    assert_eq!(tabs(&mut app).0, [key.clone(), "1".into(), "2".into()]);
+}
+
+#[test]
+fn a_workspace_whose_last_tab_is_a_page_keeps_it_and_closing_it_leaves_as_a_terminal_does() {
+    let host = Client::new();
+    for (folder, title) in [("Orbit", "Editor"), ("Orbit", "Server"), ("Atlas", "Docs")] {
+        terminal_in(&host, folder, title);
+    }
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("page on");
+    app.ask("resize 1600 900");
+    until(|| app.row("local.Atlas").is_some() && tabs(&mut app).0 == ["1", "2"]);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (key, ..) = pages(&mut app).remove(0);
+    // Another workspace and back: the page is in front again.
+    app.click("workspace local.Atlas");
+    until(|| tabs(&mut app) == (vec!["3".into()], "3".into()));
+    app.click("workspace local.Orbit");
+    until(|| tabs(&mut app).1 == key);
+    // Its Terminals close; the page stays, its workspace in front.
+    host.ok(&["close", "1"]);
+    host.ok(&["close", "2"]);
+    until(|| tabs(&mut app) == (vec![key.clone()], key.clone()));
+    assert!(app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+    // Its cross closes it, and the window goes on as after a last Terminal.
+    app.click(&format!("button {key}.close"));
+    until(|| pages(&mut app).is_empty() && tabs(&mut app).1 == "3");
+}
