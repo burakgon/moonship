@@ -326,6 +326,8 @@ pub struct Computers {
     focus: Option<Spot>,
     hover: Option<Spot>,
     held: Option<Spot>,
+    /// What the button held down did when it was pressed.
+    meant: Option<Choice>,
     /// The row under the pointer: those above it stay, even gone, so that
     /// no other row moves under it.
     pointed: Option<usize>,
@@ -381,7 +383,7 @@ fn wrap(text: &str, style: Style, room: f64) -> Vec<String> {
 
 impl Computers {
     pub fn open(marked: Option<String>, draft: Option<Form>) -> Self {
-        Self { face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, pointed: None, top: 0. }
+        Self { face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0. }
     }
 
     /// What was written in it for a new computer, as it goes away.
@@ -1049,6 +1051,7 @@ impl Computers {
                         return self.press(&spot, layout, rows, machines);
                     }
                     spot => {
+                        self.meant = Self::choice(spot.as_ref(), rows);
                         self.held = spot;
                         if !matches!(self.face, Face::Form(_)) {
                             self.focus = None;
@@ -1070,10 +1073,10 @@ impl Computers {
                 if let Some(text) = self.field() {
                     text.dragging = false;
                 }
-                // Only what is still under the pointer, and does the same:
-                // a refresh can turn Connect into Disconnect.
-                let held = self.held.take();
-                if let Some(held) = held.filter(|held| Some(held) == spot.as_ref()) {
+                // Only what is still under the pointer, and would do the same:
+                // a refresh can turn Disconnect into Connect while it is held.
+                let held = self.held.take().filter(|held| Some(held) == spot.as_ref() && Self::choice(Some(held), rows) == self.meant);
+                if let Some(held) = held {
                     return self.press(&held, layout, rows, machines);
                 }
             }
@@ -1116,6 +1119,12 @@ impl Computers {
             Face::Phone(phone) => self.draw_phone(phone, &layout, theme, &mut p),
         }
         caret
+    }
+
+    /// What a row's button does now.
+    fn choice(spot: Option<&Spot>, rows: &[Machine]) -> Option<Choice> {
+        let Some(Spot::Button(name)) = spot else { return None };
+        rows.iter().find(|m| &m.name == name).and_then(|m| m.link.choice()).map(|(choice, _)| choice)
     }
 
     fn lit(&self, spot: &Spot) -> bool {
@@ -1331,8 +1340,13 @@ impl Computers {
                     };
                     let _ = writeln!(out, "computers-field {word} {r}{how}{}{} text {}", focus(&spot), field.describe(), visible(&field.value));
                 }
+                // Where its lines are drawn, if any, and all it says.
                 let (said, wrong) = form.hint();
-                let _ = writeln!(out, "computers-hint {} {said}", if wrong { "wrong" } else { "plain" });
+                let shown = match (layout.lines.first(), layout.lines.last()) {
+                    (Some((_, first)), Some((_, last))) => Rect { height: last.y + last.height - first.y, ..*first },
+                    _ => Rect::default(),
+                };
+                let _ = writeln!(out, "computers-hint {} {shown} {said}", if wrong { "wrong" } else { "plain" });
                 for (spot, word, label) in [(Spot::Back, "computers-cancel", "Cancel"), (Spot::Main, "computers-main", form.main_label(machines))] {
                     if let Some(r) = layout.rect(&spot) {
                         let off = if spot == Spot::Main && form.waiting(machines) { " off" } else { "" };
