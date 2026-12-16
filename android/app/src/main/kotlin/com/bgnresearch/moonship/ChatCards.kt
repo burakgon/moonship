@@ -112,9 +112,9 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
         else -> room.answer(card, id, null)
     }
     CardFrame("allow-${card.id}") {
-        CardTitle(visible(card.title, breaks = false).ifEmpty { t(R.string.chat_allow_title) })
+        CardTitle(visible(said(card.title), breaks = false).ifEmpty { t(R.string.chat_allow_title) })
         card.json.optString("what").takeIf { it.isNotEmpty() }?.let {
-            Text(visible(it, breaks = false), Modifier.padding(top = 4.dp, start = 29.dp), color = ink.muted, fontSize = 14.sp)
+            Text(visible(said(it), breaks = false), Modifier.padding(top = 4.dp, start = 29.dp), color = ink.muted, fontSize = 14.sp)
         }
         // The box keeps to part of the room over the composer, so that what it says of its hidden lines stays near it.
         // An edit's change as a diff (a new file all its lines), else the command or a tool's input as it is given.
@@ -126,32 +126,34 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
             val quiet = ink.quiet
             // A diff's lines are a file's lines: its breaks are plain; a command's show as ␊.
             val text = remember(diff, code, added) { if (diff.isNotEmpty()) diffText(visible(diff, breaks = false), added, removed, quiet)
-                else androidx.compose.ui.text.AnnotatedString(visible(code, breaks = true)) }
+                // A tool's input as JSON: its line breaks are its layout, not part of what is given.
+                else androidx.compose.ui.text.AnnotatedString(visible(code, breaks = !code.trimStart().let { it.startsWith("{") || it.startsWith("[") })) }
             AskedCode(room, card, text, codeEnd, (space * .45f).coerceIn(64.dp, 260.dp)) { codeSeen = true }
         }
         if (card.json.optBoolean("cut") && room.fetched[card.id] == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 8.dp),
             color = ink.muted, fontSize = 13.5.sp)
         card.json.optString("why").takeIf { it.isNotEmpty() }?.let {
-            Text(visible(it, breaks = false), Modifier.padding(top = 10.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp)
+            Text(visible(said(it), breaks = false), Modifier.padding(top = 10.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp)
         }
         card.json.optString("partial").takeIf { it.isNotEmpty() }?.let {
-            Text(it, Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
+            Text(said(it), Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
         }
         // The end of what is asked: once it has been on the screen, Allow counts.
         Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(end).onGloballyPositioned {
             if (!cardSeen && it.boundsInWindow().height > 0f) cardSeen = true
         })
-        room.answerProblem[card.id]?.let { Text(it, Modifier.padding(top = 10.dp), color = ink.warning, fontSize = 14.sp) }
+        room.answerProblem[card.id]?.let { Text(said(it), Modifier.padding(top = 10.dp), color = ink.warning, fontSize = 14.sp) }
         Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (no != null) CardButton(no.optString("name"), false, ready, Modifier.weight(1f).testTag("deny-${card.id}")) {
-                room.answer(card, no.optString("id"), room.draft.trim().ifEmpty { null })
+            if (no != null) CardButton(said(no.optString("name")), false, ready, Modifier.weight(1f).testTag("deny-${card.id}")) {
+                // No words go with an answer to the trust question.
+                room.answer(card, no.optString("id"), room.draft.trim().ifEmpty { null }?.takeIf { !card.json.optBoolean("trust") })
             }
-            if (main != null) CardButton(main.optString("name"), true, ready, Modifier.weight(1f).testTag("allow-main-${card.id}")) {
+            if (main != null) CardButton(said(main.optString("name")), true, ready, Modifier.weight(1f).testTag("allow-main-${card.id}")) {
                 allow(main.optString("id"))
             }
         }
         for (choice in standing) Row(Modifier.padding(top = 10.dp)) {
-            CardButton(visible(choice.optString("name"), breaks = false), false, ready, Modifier.weight(1f).testTag("standing-${choice.optString("id")}")) {
+            CardButton(visible(said(choice.optString("name")), breaks = false), false, ready, Modifier.weight(1f).testTag("standing-${choice.optString("id")}")) {
                 allow(choice.optString("id"))
             }
         }
@@ -267,7 +269,7 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem) {
             Box(Modifier.weight(1f)) { CardTitle(question.optString("title").ifEmpty { card.title }) }
             if (questions.size > 1) Text(t(R.string.chat_plan_of, at + 1, questions.size), color = ink.quiet, fontSize = 13.5.sp)
         }
-        room.answerProblem[card.id]?.let { Text(it, Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp) }
+        room.answerProblem[card.id]?.let { Text(said(it), Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp) }
         // The foot scrolls as a whole where the card is taller than its room.
         Column(Modifier.padding(top = 10.dp)) {
             val choices = question.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
@@ -339,7 +341,7 @@ internal fun Blocked(room: ChatRoom) {
         limit != null && limit > System.currentTimeMillis() &&
             room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "continue-at-reset" } -> {
             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(limit))
-            Line(t(R.string.chat_limit, chat.limitName ?: "", time), null, "chat-limit") {}
+            Line(t(R.string.chat_limit, said(chat.limitName ?: ""), time), null, "chat-limit") {}
         }
     }
 }
@@ -360,14 +362,14 @@ private fun Line(words: String, action: String?, tag: String, act: () -> Unit) {
 /** Going on as a Terminal, or back, stops what runs: said first, asked once. */
 @Composable
 internal fun FormQuestion(room: ChatRoom, form: String) {
-    val doing = room.state?.doing
+    val doing = room.state?.doing?.let { said(it) }
     val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { room.formQuestion = null },
         containerColor = ink.card,
         title = { Text(t(if (form == "terminal") R.string.chat_as_terminal_title else R.string.chat_as_chat_title)) },
         text = {
-            Text(room.formProblem ?: if (doing != null) t(R.string.chat_form_stops_doing, name, doing) else t(R.string.chat_form_stops, name),
+            Text(room.formProblem?.let { said(it) } ?: if (doing != null) t(R.string.chat_form_stops_doing, name, doing) else t(R.string.chat_form_stops, name),
                 color = if (room.formProblem != null) ink.danger else ink.muted)
         },
         confirmButton = {
