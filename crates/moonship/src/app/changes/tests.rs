@@ -68,16 +68,19 @@ fn ties_feedback_to_the_original_patch_and_connection() {
         .digest = [7; 32];
     books.restore(&mut different);
     assert_eq!(different.note_at(2), None);
-    let text = different.draft().unwrap();
+    let text = different.words().unwrap();
     assert!(
         text.contains("İş.rs#1 (old)–#1") && text.contains("> +new") && text.contains("intended")
     );
     books.store(different);
-    books.sent(&origin);
+    // An Agent has them now. They are gone from the list, and can be
+    // brought back.
+    books.given(&origin);
     let mut same = sample();
     same.connection = origin.connection;
     books.restore(&mut same);
-    assert!(same.review.notes.is_empty());
+    assert!(same.review.notes.is_empty() && same.review.given);
+    assert_eq!(same.review.removed.len(), 1);
 }
 
 #[test]
@@ -101,7 +104,7 @@ fn a_full_review_preserves_saved_notes_and_unsaved_text() {
     assert!(e.problem.is_some());
     assert_eq!(e.body.field.value.len(), crate::consult::QUESTION);
     assert_eq!(ui.review.notes.len(), 1);
-    assert!(ui.draft().unwrap().contains("Existing"));
+    assert!(ui.words().unwrap().contains("Existing"));
 }
 
 #[test]

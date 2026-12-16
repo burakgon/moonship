@@ -161,13 +161,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_agent_message_keeps_all_the_lines_of_a_paste() {
-        let mut field = Prompt::provider(1, crate::directory::Provider { agent: "codex".into(), model: String::new() }, "/project");
-        field.type_in("Change these files\r\nLeave this one alone.", true);
-        assert_eq!(field.draft.field.value, "Change these files\nLeave this one alone.");
-    }
-
-    #[test]
     fn what_is_typed_first_replaces_the_name_and_then_goes_at_the_cursor() {
         let mut renaming = Prompt::new(3, "zsh".into());
         renaming.type_in("ai", false);

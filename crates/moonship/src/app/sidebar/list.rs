@@ -852,7 +852,6 @@ mod tests {
                 name: name.into(),
                 branch: branch.into(),
                 git: !branch.is_empty(),
-                shared: false,
                 own: true,
                 terminals: terminals.to_vec(),
             });
@@ -988,7 +987,7 @@ mod tests {
         bar.lay_out((1280, 800), 1.);
         bar.fold_computer("local");
         assert!(!bar.describe().contains("workspace local.orbit"));
-        let marks = bar.marks(&DARK);
+        let marks = bar.marks(&Theme::named("dark").unwrap());
         assert!(marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Question, .. })));
         bar.fold_computer("local");
         assert!(bar.describe().contains("workspace local.orbit"));
@@ -998,7 +997,10 @@ mod tests {
     fn a_helper_is_listed_while_it_works_or_is_in_front() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
         agent(&mut bar, 1, "working", "Asking codex");
-        bar.sidebar.helpers = crate::helpers::Helpers::from_pairs(&[(2, 1)]);
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add_helper(2, 1);
+        bar.sidebar.helpers = layout.sidebar().helpers;
         agent(&mut bar, 2, "working", "Reading render.rs");
         let helpers = |bar: &Bar| bar.entries()[0].helpers.iter().map(|h| (h.terminal, h.line.clone())).collect::<Vec<_>>();
         assert_eq!(helpers(&bar), [(2, "Reading render.rs".into())]);
@@ -1006,6 +1008,34 @@ mod tests {
         assert!(helpers(&bar).is_empty());
         bar.look_at(2);
         assert_eq!(helpers(&bar), [(2, "Looks right".into())]);
+    }
+
+    #[test]
+    fn a_workspace_whose_terminals_close_before_the_next_listing_stays_without_one() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2])]);
+        bar.projects.remember(2);
+        assert_eq!(bar.entries()[0].terminal, Some(2));
+        // The layout and the listing travel apart: a closed tab can be told
+        // before the workspaces are.
+        bar.sidebar.rows.pop();
+        assert_eq!(bar.entries()[0].terminal, Some(1));
+        bar.sidebar.rows.clear();
+        let rows = bar.entries();
+        assert_eq!((rows.len(), rows[0].terminal, rows[0].workspace.as_str()), (1, None, "id-orbit"));
+    }
+
+    #[test]
+    fn a_row_keeps_the_tab_used_last_when_the_listing_replaces_the_folders() {
+        let mut bar = Bar::new(Default::default());
+        bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2), Node::Terminal(3)];
+        bar.projects.preview([(1, "/Atlas"), (2, "/Orbit"), (3, "/Orbit")].into_iter().map(|(id, folder)| (id, id, folder.into())));
+        bar.projects.remember(3);
+        bar.projects.remember(1);
+        assert_eq!(bar.entries()[1].terminal, Some(3));
+        // A computer uses lasting ids in place of the provisional ones.
+        bar.projects.workspaces[1].id = "host-orbit".into();
+        bar.projects.ready = true;
+        assert_eq!(bar.entries()[1].terminal, Some(3));
     }
 
     #[test]

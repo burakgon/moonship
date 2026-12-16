@@ -707,7 +707,11 @@ mod tests {
         assert_eq!((all.text.as_str(), all.caret, all.selected), (LONG, whole, None));
         for room in [whole - 1, whole / 2, whole / 5] {
             let end = field.shown(&mut glyphs, place(room), ("", 0));
-            assert_eq!((end.text, end.caret), glyphs.tail(LONG, Style::Heading, room as usize));
+            let rest = end.text.strip_prefix('…').expect("cut at its start");
+            assert!(LONG.ends_with(rest) && !rest.is_empty() && end.caret <= room, "{end:?} in {room}");
+            // It is the longest end that fits.
+            let before = LONG[..LONG.len() - rest.len()].chars().next_back().unwrap();
+            assert!(before == '\u{200d}' || glyphs.measured(&format!("…{before}{rest}"), Style::Heading) > room, "{end:?} in {room}");
         }
         // Wherever the cursor goes it is in sight, between what is around
         // it, and what shows fits with the ellipses that cut it.

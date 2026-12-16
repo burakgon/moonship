@@ -717,41 +717,6 @@ mod tests {
     }
 
     #[test]
-    fn the_end_of_text_too_long_for_its_room_shows_after_an_ellipsis() {
-        let mut glyphs = test_glyphs();
-        let text = "/opt/homebrew/bin/tmux new-session -A -s main";
-        let wide = |glyphs: &mut Glyphs, text: &str| (glyphs.width(text, Style::Entry) * glyphs.scale).ceil() as i32;
-        // All of it where it fits, and how wide it is.
-        let whole = wide(&mut glyphs, text);
-        assert!(whole > 100, "{whole}");
-        assert_eq!(glyphs.tail(text, Style::Entry, 2000), (text.to_owned(), whole));
-        assert_eq!(glyphs.tail(text, Style::Entry, whole as usize), (text.to_owned(), whole));
-        assert_eq!(glyphs.tail("", Style::Entry, 100), (String::new(), 0));
-        // In a pixel less, and in half the room: the longest end that fits
-        // after an ellipsis, and no character more.
-        for room in [whole - 1, whole / 2, whole / 5] {
-            let (end, width) = glyphs.tail(text, Style::Entry, room as usize);
-            let rest = end.strip_prefix('\u{2026}').unwrap_or_else(|| panic!("no ellipsis before {end:?}"));
-            assert!(text.ends_with(rest) && !rest.is_empty() && rest.len() < text.len(), "{end:?} in {room}");
-            assert_eq!(width, wide(&mut glyphs, &end));
-            assert!(width <= room, "{width} in {room}");
-            let more = format!("\u{2026}{}", &text[text.len() - rest.len() - 1..]);
-            assert!(wide(&mut glyphs, &more) > room, "{more:?} fits {room} too");
-            // The label drawn of it is cut no further.
-            let label = glyphs.label(&end, Style::Entry, room as usize, [255; 3]).expect("a label").width;
-            assert_eq!(i32::from(label), width + 2, "{end:?}");
-        }
-        // Text of more than a byte a character is cut between characters.
-        let turkish = "çğışöü ".repeat(8);
-        let whole = wide(&mut glyphs, &turkish);
-        let (end, width) = glyphs.tail(&turkish, Style::Entry, (whole / 3) as usize);
-        assert!(end.starts_with('\u{2026}') && turkish.ends_with(&end['\u{2026}'.len_utf8()..]) && end.chars().count() > 4, "{end:?}");
-        assert!(width <= whole / 3);
-        // Where not even an ellipsis fits, nothing.
-        assert_eq!(glyphs.tail(text, Style::Entry, 2), (String::new(), 0));
-    }
-
-    #[test]
     fn emptying_the_atlas_clears_the_ascii_table_and_no_room_is_not_cached() {
         let mut glyphs = test_glyphs();
         // A tiny atlas that fills up quickly and cannot grow.

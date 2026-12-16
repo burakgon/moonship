@@ -17,9 +17,8 @@ pub enum Icon {
     /// The panel at the window's left, and the one at its right.
     Sidebar,
     Panel,
-    /// A window divided across, or down.
+    /// A window divided across.
     PaneRight,
-    PaneBelow,
     /// A Terminal running a shell, or any program but an Agent.
     Prompt,
     /// An Agent: a star of four points.
@@ -41,18 +40,14 @@ pub enum Icon {
     Computers,
     Monitor,
     Server,
-    Phone,
     Refresh,
     Power,
     Pencil,
     Copy,
     Trash,
-    Pin,
     /// An arrow out of a card.
     Detach,
     More,
-    List,
-    Left,
     Right,
     Down,
 }
@@ -218,7 +213,6 @@ fn shape(icon: Icon) -> Vec<Part> {
         Icon::Sidebar => vec![window(), line([(6.4, 3.0), (6.4, 13.0)])],
         Icon::Panel => vec![window(), line([(9.6, 3.0), (9.6, 13.0)])],
         Icon::PaneRight => vec![window(), line([(8.0, 3.0), (8.0, 13.0)])],
-        Icon::PaneBelow => vec![window(), line([(2.2, 8.0), (13.8, 8.0)])],
         Icon::Prompt => vec![line([(3.4, 4.4), (7.0, 8.0), (3.4, 11.6)]), line([(8.6, 11.8), (12.6, 11.8)])],
         Icon::Agent => {
             let tips = [(8.0, 1.8), (14.2, 8.0), (8.0, 14.2), (1.8, 8.0)];
@@ -296,7 +290,6 @@ fn shape(icon: Icon) -> Vec<Part> {
             disc((4.9, 5.0), 0.7),
             disc((4.9, 11.0), 0.7),
         ],
-        Icon::Phone => vec![frame((4.6, 1.8), (6.8, 12.4), 1.8), line([(7.2, 12.0), (8.8, 12.0)])],
         Icon::Refresh => vec![stroke(arc((8.0, 8.0), 4.9, 0.0, 0.83)), line([(12.9, 2.7), (12.9, 5.6), (10.0, 5.6)])],
         Icon::Power => vec![line([(8.0, 2.4), (8.0, 7.6)]), stroke(arc((8.0, 8.4), 5.0, -0.143, 0.643))],
         Icon::Pencil => {
@@ -313,18 +306,12 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(6.8, 7.2), (6.8, 10.4)]),
             line([(9.2, 7.2), (9.2, 10.4)]),
         ],
-        Icon::Pin => {
-            let head = [(6.0, 2.6), (10.0, 2.6), (9.5, 6.6), (11.5, 8.6), (11.5, 9.8), (4.5, 9.8), (4.5, 8.6), (6.5, 6.6), (6.0, 2.6)];
-            vec![round(head, 0.4), line([(8.0, 9.8), (8.0, 13.6)])]
-        }
         Icon::Detach => vec![
             line([(9.2, 3.2), (12.8, 3.2), (12.8, 6.8)]),
             line([(12.6, 3.4), (7.6, 8.4)]),
             round([(11.6, 9.4), (11.6, 12.8), (3.2, 12.8), (3.2, 4.4), (6.6, 4.4)], 1.2),
         ],
         Icon::More => [3.8, 8.0, 12.2].map(|x| disc((x, 8.0), 1.2)).into(),
-        Icon::List => [4.2, 8.0, 11.8].into_iter().flat_map(|y| [disc((3.2, y), 0.9), line([(6.2, y), (13.0, y)])]).collect(),
-        Icon::Left => vec![line([(9.4, 4.8), (6.2, 8.0), (9.4, 11.2)])],
         Icon::Right => vec![line([(6.6, 4.8), (9.8, 8.0), (6.6, 11.2)])],
         Icon::Down => vec![line([(4.8, 6.6), (8.0, 9.8), (11.2, 6.6)])],
     }
@@ -334,7 +321,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 37] = [
+    const ALL: [Icon; 32] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -342,7 +329,6 @@ mod tests {
         Icon::Sidebar,
         Icon::Panel,
         Icon::PaneRight,
-        Icon::PaneBelow,
         Icon::Prompt,
         Icon::Agent,
         Icon::Spinner(0),
@@ -358,17 +344,13 @@ mod tests {
         Icon::Computers,
         Icon::Monitor,
         Icon::Server,
-        Icon::Phone,
         Icon::Refresh,
         Icon::Power,
         Icon::Pencil,
         Icon::Copy,
         Icon::Trash,
-        Icon::Pin,
         Icon::Detach,
         Icon::More,
-        Icon::List,
-        Icon::Left,
         Icon::Right,
         Icon::Down,
         Icon::Spinner(9),
@@ -436,7 +418,7 @@ mod tests {
 
     #[test]
     fn a_frames_corners_are_round_and_it_is_divided_where_it_says() {
-        for icon in [Icon::Sidebar, Icon::Panel, Icon::PaneRight, Icon::PaneBelow] {
+        for icon in [Icon::Sidebar, Icon::Panel, Icon::PaneRight] {
             for edge in [(5.0, 3.0), (5.0, 13.0), (2.2, 5.5), (13.8, 5.5)] {
                 assert!(at(icon, edge) > 200, "{icon:?} {edge:?}");
             }
@@ -445,7 +427,6 @@ mod tests {
         assert!(at(Icon::Sidebar, (6.4, 6.0)) > 200 && at(Icon::Sidebar, (9.6, 6.0)) == 0);
         assert!(at(Icon::Panel, (9.6, 6.0)) > 200 && at(Icon::Panel, (6.4, 6.0)) == 0);
         assert!(at(Icon::PaneRight, (8.0, 6.0)) > 200 && at(Icon::PaneRight, (5.0, 8.0)) == 0);
-        assert!(at(Icon::PaneBelow, (5.0, 8.0)) > 200 && at(Icon::PaneBelow, (8.0, 6.0)) == 0);
     }
 
     #[test]

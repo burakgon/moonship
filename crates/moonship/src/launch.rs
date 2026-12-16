@@ -300,8 +300,6 @@ mod tests {
             review: true,
             questions: true,
         };
-        assert_eq!(options.stdio(), "moonship mcp --browser --review");
-        assert_eq!(Options::default().stdio(), "moonship mcp");
         for agent in agents::AGENTS {
             let words = options.args(agent);
             let refs = words[1..].iter().map(String::as_str).collect::<Vec<_>>();

@@ -1858,3 +1858,510 @@ fn divide(node: &Node, rect: Rect, gap: i32, least: i32, parts: &mut Vec<(u32, R
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desktop::font::Font;
+
+    fn glyphs(scale: f64) -> Glyphs {
+        Glyphs::new(Font::monospaced(13.0).expect("monospaced font"), scale)
+    }
+
+    /// The rectangle a line of the scene starting with `words` gives.
+    fn place(bar: &Bar, words: &str) -> Option<Rect> {
+        let scene = bar.describe();
+        let line = scene.lines().find_map(|line| line.strip_prefix(words)?.strip_prefix(' '))?;
+        let n: Vec<i32> = line.split(' ').map_while(|n| n.parse().ok()).take(4).collect();
+        Some(Rect { x: n[0], y: n[1], width: n[2], height: n[3] })
+    }
+
+    fn middle(rect: Rect) -> (f64, f64) {
+        (f64::from(rect.x) + f64::from(rect.width) / 2., f64::from(rect.y) + f64::from(rect.height) / 2.)
+    }
+
+    /// A window with these Terminals, all in one folder, each its own tab.
+    fn window(ids: &[u32], size: (usize, usize)) -> Bar {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = ids.iter().map(|&id| Node::Terminal(id)).collect();
+        bar.projects.preview(ids.iter().map(|&id| (id, id, "/Code/orbit".into())));
+        bar.look_at(ids[0]);
+        bar.lay_out(size, 1.0);
+        bar.measure(&mut glyphs(1.0));
+        bar
+    }
+
+    fn with_browser() -> (Bar, u32) {
+        let mut bar = window(&[1, 2], (1460, 840));
+        bar.register_browser(1);
+        bar.browsers.action(1, 1);
+        bar.browsers.set_title(1, "Documentation");
+        bar.lay_out((1460, 840), 1.0);
+        let key = bar.browsers.key(1).unwrap();
+        (bar, key)
+    }
+
+    /// Drags a tab or Pane to a point and lets go of it there.
+    fn drag(bar: &mut Bar, id: u32, to: (f64, f64), whole: bool) -> (Vec<Request>, Option<u32>) {
+        bar.start_drag(id, (600., 400.), whole);
+        bar.drag_to(to);
+        bar.end_drag()
+    }
+
+    #[test]
+    fn browser_is_a_selectable_leaf_in_the_same_split() {
+        let (mut bar, key) = with_browser();
+        assert_eq!(bar.ids(), [1, key, 2]);
+        assert_eq!(bar.split_ids(), [1, key]);
+        assert_eq!(bar.pane_in(Side::Right), Some(key));
+        let tab = place(&bar, "tab 1").unwrap();
+        assert_eq!(place(&bar, &format!("tab {key}")), Some(tab), "one tab shows both");
+        bar.look_at(key);
+        assert_eq!(bar.selection(), Some(key));
+        assert_eq!(bar.focus(), Some(1));
+        assert_eq!(bar.pane_in(Side::Left), Some(1));
+        bar.browsers.action(1, 4);
+        bar.lay_out_main();
+        assert!(bar.panes().is_empty());
+        assert_eq!(bar.browsers.slots[0].frame, bar.main_area());
+        bar.look_at(1);
+        assert_eq!(bar.panes().len(), 1);
+        assert!(!bar.browsers.slots[0].zoom);
+        assert!(bar.toggle_zoom());
+        assert!(bar.browsers.slots.is_empty());
+        assert_eq!(bar.panes()[0].part, bar.main_area());
+        assert!(bar.toggle_zoom());
+        assert_eq!(bar.browsers.slots.len(), 1);
+    }
+
+    #[test]
+    fn a_browser_drop_makes_a_tab_and_rejoins_a_different_terminal_without_core_layout_requests() {
+        let (mut bar, key) = with_browser();
+        let second = place(&bar, "tab 2").unwrap();
+        let (requests, selection) = drag(&mut bar, key, (f64::from(second.x + second.width - 4), middle(second).1), false);
+        assert!(requests.is_empty());
+        assert_eq!(selection, Some(key));
+        bar.look_at(key);
+        assert!(bar.panes().is_empty());
+        assert_eq!(bar.ids(), [1, 2, key]);
+        bar.look_at(2);
+        let target = bar.panes()[0].part;
+        let (requests, selection) = drag(&mut bar, key, (f64::from(target.x + 2), 400.0), true);
+        assert!(requests.is_empty());
+        assert_eq!(selection, Some(key));
+        bar.look_at(key);
+        assert_eq!(bar.ids(), [1, key, 2]);
+        assert_eq!(bar.split_ids(), [key, 2]);
+        assert_eq!(bar.focus(), Some(2));
+        assert_eq!((bar.browsers.slots[0].id, bar.browsers.slots[0].side), (1, Side::Left));
+        bar.browsers.retain(|id| id == 1);
+        assert_eq!(bar.browsers.host(1), 1);
+        bar.browsers.retain(|id| id == 2);
+        assert_eq!(bar.browsers.selection(), None);
+        assert!(bar.browsers.is_empty());
+    }
+
+    #[test]
+    fn dragging_a_terminal_beside_a_browser_never_joins_a_local_key_in_the_core() {
+        let (mut bar, key) = with_browser();
+        let web = bar.browsers.slots[0].frame;
+        let (requests, selected) = drag(&mut bar, 2, (f64::from(web.x + 10), 440.0), true);
+        assert_eq!(selected, Some(2));
+        assert!(matches!(requests.as_slice(), [Request::Join { id: 2, target: 1, .. }]), "{requests:?}");
+        assert_eq!(bar.browsers.host(1), 2);
+        bar.look_at(2);
+        assert_eq!(bar.split_ids(), [2, key]);
+        let first = place(&bar, "tab 1").unwrap();
+        let (requests, _) = drag(&mut bar, 2, (f64::from(first.x + 2), middle(first).1), false);
+        assert!(matches!(requests.as_slice(), [Request::Move { id: 2, at: 1 }]), "{requests:?}");
+    }
+
+    #[test]
+    fn a_tab_goes_between_others_or_beside_a_pane_and_a_pane_comes_out_of_its_split() {
+        let mut bar = window(&[1, 2, 3], (1280, 800));
+        let third = place(&bar, "tab 3").unwrap();
+        let end = (f64::from(third.x + third.width - 2), middle(third).1);
+        // Where it is already, it goes nowhere.
+        bar.start_drag(3, end, true);
+        assert!(bar.dragging() && bar.drag.unwrap().drop.is_none());
+        assert!(bar.cancel_drag() && !bar.dragging());
+        let (requests, _) = drag(&mut bar, 1, end, true);
+        assert!(matches!(requests.as_slice(), [Request::Move { id: 1, at: 3 }]), "{requests:?}");
+        let pane = bar.panes()[0].part;
+        let (requests, _) = drag(&mut bar, 2, (f64::from(pane.x + pane.width - 4), middle(pane).1), true);
+        assert!(matches!(requests.as_slice(), [Request::Join { id: 2, target: 1, side: 1 }, Request::Focus { id: 2 }]), "{requests:?}");
+        // A Split's Panes: one is taken out by the line over it.
+        bar.sidebar.rows = vec![Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(2), 500_000)]), Node::Terminal(3)];
+        bar.lay_out((1280, 800), 1.0);
+        let over = place(&bar, "header 2").unwrap();
+        assert_eq!(bar.header_at(middle(over).0, middle(over).1), Some(2));
+        let third = place(&bar, "tab 3").unwrap();
+        let (requests, _) = drag(&mut bar, 2, (f64::from(third.x + third.width - 2), middle(third).1), false);
+        assert!(matches!(requests.as_slice(), [Request::Tab { id: 2, at: 3 }]), "{requests:?}");
+        // All of it has no one place beside another, and the list takes
+        // nothing.
+        for to in [(600., 500.), (40., 120.)] {
+            bar.start_drag(1, to, true);
+            assert!(bar.drag.unwrap().drop.is_none(), "{to:?}");
+            bar.cancel_drag();
+        }
+    }
+
+    #[test]
+    fn the_strip_shows_the_tabs_of_the_workspace_in_front_alone() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = (1..=3).map(Node::Terminal).collect();
+        bar.projects.preview([(1, "/Code/orbit"), (2, "/Code/atlas"), (3, "/Code/orbit")].into_iter().map(|(id, folder)| (id, id, folder.into())));
+        bar.look_at(1);
+        bar.lay_out((1280, 800), 1.0);
+        let tabs = |bar: &Bar| (1..=3).filter(|id| place(bar, &format!("tab {id}")).is_some()).collect::<Vec<_>>();
+        assert_eq!((tabs(&bar), bar.tab_order()), (vec![1, 3], vec![1, 3]));
+        bar.look_at(2);
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!(tabs(&bar), [2]);
+        // A folder the listing has not told of yet stands alone.
+        bar.sidebar.rows.push(Node::Terminal(4));
+        bar.look_at(4);
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!((tabs(&bar), bar.tab_order()), (vec![], vec![4]));
+    }
+
+    #[test]
+    fn tabs_without_room_go_behind_one_button_and_the_one_in_front_stays() {
+        let ids: Vec<u32> = (1..=24).collect();
+        let mut bar = window(&ids, (1280, 800));
+        let shown = |bar: &Bar| ids.iter().copied().filter(|id| place(bar, &format!("tab {id}")).is_some()).collect::<Vec<_>>();
+        for front in [1, 12, 24] {
+            bar.look_at(front);
+            bar.lay_out((1280, 800), 1.0);
+            let shown = shown(&bar);
+            assert!(shown.contains(&front) && shown.len() < ids.len(), "{front} of {shown:?}");
+            assert_eq!(shown.len() + bar.more_tabs().len(), ids.len());
+            // None reaches another, and what opens one more stays.
+            let card = bar.card();
+            let add = place(&bar, "button new-tab").unwrap();
+            let mut before = card.x;
+            for id in &shown {
+                let tab = place(&bar, &format!("tab {id}")).unwrap();
+                assert!(tab.x > before && tab.width >= 80, "{tab:?}");
+                before = tab.x + tab.width;
+            }
+            let more = place(&bar, "button more-tabs").unwrap();
+            assert!(before < more.x && more.x + more.width < add.x && add.x + add.width <= card.x + card.width, "{more:?} {add:?}");
+        }
+        // With room for all, there is none behind.
+        let bar = window(&[1, 2, 3], (1280, 800));
+        assert!(bar.more_tabs().is_empty() && place(&bar, "button more-tabs").is_none());
+    }
+
+    #[test]
+    fn the_tab_under_the_pointer_and_the_one_in_front_can_be_closed() {
+        let mut bar = window(&[1, 2], (1280, 800));
+        let theme = Theme::named("dark").unwrap();
+        let crosses = |bar: &Bar| bar.marks(&theme).iter().filter(|mark| matches!(mark, Mark::Icon { icon: Icon::Close, .. })).count();
+        assert_eq!(crosses(&bar), 1);
+        let second = place(&bar, "tab 2").unwrap();
+        assert!(bar.point_at(Some((f64::from(second.x + 20), middle(second).1))));
+        assert_eq!(crosses(&bar), 2);
+        assert!(!bar.point_at(Some((f64::from(second.x + 21), middle(second).1))), "nothing changes within a tab");
+        let cross = middle(place(&bar, "button 2.close").unwrap());
+        assert_eq!((bar.button_at(cross.0, cross.1), bar.tab_at(cross.0, cross.1)), (Some(Button::Close(2)), Some(2)));
+        assert!(bar.point_at(None));
+        assert_eq!(crosses(&bar), 1);
+        // A Split is closed Pane by Pane, at the lines over them.
+        bar.sidebar.rows = vec![Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(2), 500_000)])];
+        bar.lay_out((1280, 800), 1.0);
+        let tab = place(&bar, "tab 1").unwrap();
+        assert_eq!(place(&bar, "tab 2"), Some(tab));
+        assert_eq!(bar.button_at(f64::from(tab.x + tab.width - 12), middle(tab).1), None);
+        let cross = middle(place(&bar, "button 2.close").unwrap());
+        assert_eq!(bar.button_at(cross.0, cross.1), Some(Button::Close(2)));
+        // It is drawn over the fading of a Pane keys do not go to.
+        assert!(bar.point_at(Some(cross)));
+        let over = bar.over(&theme);
+        let fade = over.iter().position(|mark| matches!(mark, Mark::Rect { .. })).unwrap();
+        assert!(over.iter().position(|mark| matches!(mark, Mark::Icon { icon: Icon::Close, .. })).is_some_and(|at| at > fade));
+    }
+
+    #[test]
+    fn the_core_telling_back_a_terminal_the_app_asked_for_before_another_takes_no_keys_back() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        let tell = |focus: u32| {
+            let mut told = lock(&told);
+            told.sidebar.rows = (1..=4).map(Node::Terminal).collect();
+            told.sidebar.focus = Some(focus);
+            told.changed = true;
+        };
+        tell(1);
+        assert_eq!(bar.take(), Some(Update::Refresh));
+        assert_eq!(bar.focus(), Some(1));
+        // Keys go to 3, then 4, before the Core tells back 3: they stay.
+        bar.look_at(3);
+        bar.look_at(4);
+        tell(3);
+        assert_eq!(bar.take(), Some(Update::Refresh));
+        assert_eq!(bar.focus(), Some(4));
+        tell(4);
+        assert_eq!(bar.take(), Some(Update::Refresh));
+        assert_eq!(bar.focus(), Some(4));
+        // Moved from elsewhere, they follow.
+        tell(2);
+        assert_eq!(bar.take(), Some(Update::Follow));
+        assert_eq!(bar.focus(), Some(2));
+        // Asked for where the Core looks already, nothing comes back; once
+        // something asked after it does, keys follow the Core again.
+        bar.look_at(2);
+        bar.look_at(1);
+        tell(1);
+        assert_eq!(bar.take(), Some(Update::Refresh));
+        tell(3);
+        assert_eq!(bar.take(), Some(Update::Follow));
+        assert_eq!(bar.focus(), Some(3));
+        // However many such requests pile up.
+        for _ in 0..200 {
+            bar.look_at(3);
+        }
+        tell(4);
+        assert_eq!(bar.take(), Some(Update::Follow));
+        assert_eq!(bar.focus(), Some(4));
+    }
+
+    #[test]
+    fn a_helper_gone_before_the_core_echoes_its_focus_returns_keys_to_its_opener() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add(2);
+        layout.add_helper(3, 2);
+        layout.focus(2).unwrap();
+        let tell = |layout: &crate::layout::Layout| {
+            let mut told = lock(&told);
+            told.sidebar = layout.sidebar();
+            told.changed = true;
+        };
+        tell(&layout);
+        bar.take();
+        bar.look_at(3);
+        layout.focus(3).unwrap();
+        layout.remove(3);
+        tell(&layout);
+        bar.take();
+        assert_eq!(bar.focus(), Some(2));
+        assert!(bar.asked.is_empty());
+        layout.add_helper(4, 1);
+        layout.remove(2);
+        assert_eq!(layout.sidebar().focus, Some(1));
+    }
+
+    #[test]
+    fn a_helper_is_a_tab_after_its_opener_while_it_works_and_goes_behind_the_others_once_done() {
+        let mut bar = window(&[1, 2], (1280, 800));
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add(2);
+        layout.add_helper(3, 1);
+        bar.sidebar = layout.sidebar();
+        let says = |status: &str| Facts { id: 3, status: status.into(), app: "codex".into(), program: "codex".into(), ..Facts::default() };
+        bar.facts.insert(3, says("working"));
+        bar.lay_out((1280, 800), 1.0);
+        let x = |bar: &Bar, id: u32| place(bar, &format!("tab {id}")).map(|r| r.x);
+        assert!(x(&bar, 1) < x(&bar, 3) && x(&bar, 3) < x(&bar, 2), "{}", bar.describe());
+        bar.facts.insert(3, says("idle"));
+        bar.lay_out((1280, 800), 1.0);
+        assert_eq!(x(&bar, 3), None);
+        assert_eq!(bar.more_tabs().iter().map(|(tab, _)| tab.clone()).collect::<Vec<_>>(), [Tab::Panes(vec![3])]);
+        bar.look_at(3);
+        bar.lay_out((1280, 800), 1.0);
+        assert!(x(&bar, 3).is_some() && bar.more_tabs().is_empty());
+    }
+
+    #[test]
+    fn matching_shells_in_a_split_or_a_workspace_are_told_apart_by_number() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        {
+            let mut t = lock(&told);
+            t.sidebar.rows = vec![
+                Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(12), 500_000)]),
+                Node::Terminal(3),
+                Node::Terminal(4),
+            ];
+            for id in [1, 12, 3, 4] {
+                t.facts.insert(id, Facts { id, program: "zsh".into(), ..Facts::default() });
+            }
+            t.sidebar.focus = Some(12);
+            t.changed = true;
+        }
+        bar.take();
+        bar.lay_out((1120, 720), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        let theme = Theme::named("dark").unwrap();
+        for id in [1, 12] {
+            let label = format!("#{id} zsh");
+            assert_eq!(bar.pane_title(id), label);
+            assert!(bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, style: Style::Helper, .. } if **text == label)));
+            // The editable name, commands and saved state remain unchanged.
+            assert_eq!(bar.name(id), "zsh");
+        }
+        assert_eq!(bar.pane_title(3), "zsh");
+        {
+            let mut t = lock(&told);
+            t.facts.get_mut(&12).unwrap().name = "Build".to_owned();
+            t.changed = true;
+        }
+        bar.take();
+        assert_eq!(bar.pane_title(1), "zsh");
+        assert_eq!(bar.pane_title(12), "Build");
+        // A late workspace list can link another tab to this split.
+        assert!(bar.projects.preview([1, 12, 3, 4].into_iter().map(|id| {
+            let folder = if id == 4 { "/Atlas" } else { "/Orbit" };
+            (id, id, folder.to_owned())
+        })));
+        bar.number_matching_panes();
+        assert_eq!(bar.pane_title(1), "#1 zsh");
+        assert_eq!(bar.pane_title(3), "#3 zsh");
+        assert_eq!(bar.pane_title(4), "zsh");
+        assert_eq!(bar.pane_title(12), "Build");
+    }
+
+    #[test]
+    fn what_is_measured_in_pixels_is_measured_again_at_another_scale() {
+        let mut bar = window(&[1], (1100, 700));
+        bar.facts.insert(1, Facts { id: 1, title: "moonship".into(), ..Facts::default() });
+        bar.lay_out((2200, 1400), 2.0);
+        bar.measure(&mut glyphs(2.0));
+        let at_two = bar.wide(Style::Tab, "moonship");
+        // The window moved to a display of a point to a pixel.
+        bar.lay_out((1100, 700), 1.0);
+        bar.measure(&mut glyphs(1.0));
+        let at_one = bar.wide(Style::Tab, "moonship");
+        assert!((at_one * 2 - at_two).abs() <= 2, "{at_one} pixels at one, {at_two} at two");
+    }
+
+    #[test]
+    fn the_list_is_as_wide_as_it_is_made_from_its_least_to_its_most_leaving_work_its_least() {
+        let mut bar = window(&[1], (1200, 700));
+        bar.lay_out((2400, 1400), 2.0);
+        // As it starts: the edge is the margin between the rows and the
+        // card, the window's height down.
+        assert_eq!((bar.width(), bar.edge(), bar.card().x), (284.0, Some(Rect { x: 556, y: 0, width: 16, height: 1400 }), 568));
+        // Made wider, on whole points: the rows, the card and what the list
+        // owns go with its edge.
+        assert!(bar.set_width(300.4));
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!((bar.width(), bar.card().x), (300.0, 600));
+        assert!(bar.owns(599.0) && !bar.owns(600.0));
+        assert!(bar.edge_at(588.0, 0.0) && bar.edge_at(603.0, 1399.0));
+        assert!(!bar.edge_at(587.0, 700.0) && !bar.edge_at(604.0, 700.0) && !bar.edge_at(590.0, 1400.0));
+        assert!(!bar.set_width(300.0), "where it is already");
+        // From its least to its most.
+        assert!(bar.set_width(1000.0));
+        assert_eq!(bar.width(), 400.0);
+        assert!(bar.set_width(10.0));
+        assert_eq!(bar.width(), 240.0);
+        // As wide in a window narrowed, and made no wider there than leaves
+        // work its least.
+        assert!(bar.set_width(300.0));
+        bar.lay_out((1200, 1400), 2.0);
+        assert_eq!(bar.width(), 300.0);
+        assert!(bar.set_width(390.0));
+        assert_eq!((bar.width(), bar.narrow()), (332.0, false));
+        // Before the window is known, a width kept from before is taken
+        // whole, from the least to the most.
+        let mut kept = Bar::new(Shared::default());
+        kept.set_width(350.0);
+        assert_eq!(kept.width(), 350.0);
+        kept.set_width(500.0);
+        assert_eq!(kept.width(), 400.0);
+        // Put back as it starts; put away, it has no edge and no room.
+        assert!(bar.reset_width());
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!(bar.width(), 284.0);
+        bar.hide(true);
+        bar.lay_out((2400, 1400), 2.0);
+        assert_eq!((bar.edge(), bar.card().x, bar.owns(40.)), (None, 12, false));
+        assert!(place(&bar, "button sidebar").is_some());
+        bar.hide(false);
+        bar.lay_out((2400, 1400), 2.0);
+        assert!(bar.edge_at(560.0, 700.0));
+    }
+
+    #[test]
+    fn a_window_too_narrow_for_both_lays_the_list_over_the_card_when_asked() {
+        let mut bar = window(&[1], (1280, 800));
+        assert!(!bar.narrow() && !bar.peek(true));
+        bar.lay_out((460, 800), 1.0);
+        assert!(bar.narrow() && !bar.owns(20.) && bar.card().x == 6);
+        assert!(bar.peek(true) && bar.owns(20.) && bar.peeking());
+        assert_eq!(bar.card().x, 6, "the work under it keeps its place");
+        let theme = Theme::named("dark").unwrap();
+        assert!(bar.over(&theme).iter().any(|mark| matches!(mark, Mark::Shadow { .. })));
+        assert!(bar.peek(false) && !bar.owns(20.));
+        // With room again, it stands beside the card and over nothing.
+        bar.peek(true);
+        bar.lay_out((1280, 800), 1.0);
+        assert!(!bar.peeking() && bar.owns(20.) && bar.card().x == 284);
+    }
+
+    #[test]
+    fn the_panel_gives_way_before_the_card_does() {
+        let mut bar = window(&[1], (1280, 800));
+        let panel = bar.panel().expect("a panel");
+        assert_eq!((panel.width, panel.x + panel.width), (304, 1274));
+        assert_eq!(bar.card().x + bar.card().width, panel.x - 6);
+        assert!(bar.panel_grip(f64::from(panel.x - 3), 400.));
+        assert!(bar.resize_panel(900.) && bar.panel_width == 520.);
+        bar.lay_out((1200, 800), 1.0);
+        assert!(bar.card().width >= 424, "{:?}", bar.card());
+        bar.lay_out((900, 800), 1.0);
+        assert!(bar.panel().is_none() && !bar.panel_fits() && place(&bar, "button panel").is_none());
+        bar.lay_out((1280, 800), 1.0);
+        bar.panel_hidden = true;
+        bar.lay_out((1280, 800), 1.0);
+        assert!(bar.panel().is_none() && place(&bar, "button panel").is_some() && place(&bar, "button changes").is_none());
+        assert_eq!(bar.card().x + bar.card().width, 1274);
+    }
+
+    #[test]
+    fn a_press_moves_the_window_where_nothing_else_is_on_the_line_of_its_buttons() {
+        let mut bar = window(&[1], (1280, 800));
+        let tab = place(&bar, "tab 1").unwrap();
+        let add = place(&bar, "button new-tab").unwrap();
+        let beside = f64::from(add.x + add.width + 40);
+        assert!(bar.moves_window(100., 12.) && bar.moves_window(beside, 26.));
+        assert!(!bar.moves_window(middle(tab).0, 26.) && !bar.moves_window(middle(add).0, 26.) && !bar.moves_window(beside, 60.));
+        let toggle = place(&bar, "button sidebar").unwrap();
+        assert!(!bar.moves_window(middle(toggle).0, middle(toggle).1));
+        // A window in full screen goes nowhere, and has no buttons to keep
+        // clear of.
+        bar.hide(true);
+        bar.lay_out((1280, 800), 1.0);
+        let beside = place(&bar, "button sidebar").unwrap().x;
+        assert!(bar.set_full_screen(true) && !bar.set_full_screen(true));
+        bar.lay_out((1280, 800), 1.0);
+        assert!(!bar.moves_window(100., 12.));
+        assert!(place(&bar, "button sidebar").unwrap().x < beside || cfg!(target_os = "linux"));
+    }
+
+    #[test]
+    fn a_window_with_nothing_open_offers_what_starts_something() {
+        let mut bar = Bar::new(Shared::default());
+        bar.lay_out((1280, 800), 1.0);
+        let theme = Theme::named("dark").unwrap();
+        let says = |bar: &Bar, words: &str| bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == words));
+        assert!(bar.nothing() && says(&bar, "Open a project to start"));
+        let folder = place(&bar, "button start-folder").unwrap();
+        let workspace = place(&bar, "button start-workspace").unwrap();
+        assert!(folder.x < workspace.x && place(&bar, "button new-tab").is_none());
+        assert_eq!(bar.button_at(middle(folder).0, middle(folder).1), Some(Button::OpenFolder));
+        // With a project, a task comes first.
+        bar.projects.preview([(1, 1, "/Code/orbit".into())].into_iter());
+        bar.lay_out((1280, 800), 1.0);
+        assert!(says(&bar, "Start something, or pick a workspace"));
+        assert!(place(&bar, "button start-workspace").unwrap().x < place(&bar, "button start-folder").unwrap().x);
+        let bar = window(&[1], (1280, 800));
+        assert!(!bar.nothing() && place(&bar, "button start-folder").is_none());
+    }
+}

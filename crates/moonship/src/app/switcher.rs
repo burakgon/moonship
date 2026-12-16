@@ -915,14 +915,14 @@ mod tests {
     #[test]
     fn palette_search_uses_real_menu_tags_and_shortcuts() {
         use super::super::menus::Command;
-        let results = matching_actions("pane below");
+        let results = matching_actions("split down");
         assert_eq!(results[0], Command::NewPaneBelow as u32);
         assert_eq!(
             actions().find(|a| a.command as u32 == results[0]).unwrap().shortcut(),
             if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" }
         );
         assert!(!matching_actions("").contains(&(Command::Quit as u32)));
-        assert_eq!(matching_actions("rename term")[0], Command::RenameTerminal as u32);
+        assert_eq!(matching_actions("rename tab")[0], Command::RenameTerminal as u32);
         assert_eq!(matching_actions("split right")[0], Command::NewPaneRight as u32);
         assert_eq!(matching_actions("skill")[0], Command::SetUpAgents as u32);
         assert_eq!(matching_actions("preferences")[0], Command::Settings as u32);
