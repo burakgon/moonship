@@ -1,5 +1,12 @@
 # Moonship release notes
 
+## 0.17.2 · 2026-12-16
+
+### On the iPhone and iPad
+
+- The arrows are back in one key above the keyboard, always in sight. Drag it the way you want to go, and further to go faster. An arrow above your finger shows the way.
+- Tap an edge of it for one step, or hold the edge to go on. Tap its middle for large arrow keys with Return beside them.
+
 ## 0.17.1 · 2026-12-16
 
 ### On the iPhone and iPad

@@ -121,6 +121,8 @@ struct Theme: Codable, Hashable, Identifiable {
     /// What lies on the terminal's ground (the tab in front, keys, hairlines):
     /// its text colour mixed into that ground, so it fits every theme.
     var onGround: Color { Color(rgb: foreground).opacity(0.09) }
+    /// The same under a finger.
+    var held: Color { Color(rgb: foreground).opacity(0.18) }
     var backdrop: Color { Color(rgb: backdropRGB) }
     var muted: Color { Color(rgb: mutedRGB) }
 
