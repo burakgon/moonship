@@ -5841,7 +5841,7 @@ fn a_divider_moves_from_the_keyboard_a_twentieth_of_its_row_or_column_and_balanc
     ms.ok(&["focus", &b]);
     let mut app = AppWindow::open_app(&ms);
     let (width, _, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / 1280;
     app.describe_until(|d| d.find("divider", &format!("{b}.right")).is_some() && d.find("divider", &format!("{a}.right")).is_some());
     let press = |app: &mut AppWindow, code: u16, arrow: &str| key(app, "down", code, CONTROL | COMMAND, [arrow; 3]);
     let [left, right, up, down] = [(0x7b, "\u{f702}"), (0x7c, "\u{f703}"), (0x7e, "\u{f700}"), (0x7d, "\u{f701}")];
@@ -5942,7 +5942,7 @@ fn a_divider_dragged_follows_the_pointer_and_stays_where_it_is_let_go_of() {
     ms.ok(&["join", &d, &c, "down"]);
     let mut app = AppWindow::open_app(&ms);
     let (width, height, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / 1280;
     let (ab, bc, cd) = (format!("{a}.right"), format!("{b}.right"), format!("{c}.down"));
     let described = app.describe_until(|d| d.find("divider", &cd).is_some());
     // The Panes' headers meet the dividers between them, on whole pixels.
@@ -5993,7 +5993,7 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     let shell = open_in(&ms, "orbit", &["sh", "-c", PRINTS_SIZE]);
     let mut app = AppWindow::open_app(&ms);
     let (width, height, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / 1280;
     // Where the list ends and the card starts, and the middle of the edge
     // between them: none while the list is put away.
     let side = |d: &Described| d.find("edge", "sidebar").and_then(|_| d.find("card", "window")).map(|card| card[0] / scale);
@@ -6063,7 +6063,7 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     assert_eq!(app.ask("resize 600 700"), "ok");
     app.describe_until(|d| side(d) == Some(332));
     // The width asked for is kept for a wider window.
-    assert_eq!(app.ask("resize 1100 700"), "ok");
+    assert_eq!(app.ask("resize 1280 800"), "ok");
     app.describe_until(|d| side(d) == Some(360));
 
     // A double click puts it back as it starts, and keeps no width.
@@ -6086,7 +6086,7 @@ fn rows_the_sidebar_holds_whole_are_drawn_once_as_its_edge_is_dragged_across_the
     }
     let mut app = AppWindow::open_app(&ms);
     let (width, _, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / 1280;
     app.describe_until(|d| (1..=10).all(|n| d.find("workspace", &format!("local.t{n:02}")).is_some()));
     app.settles();
     // The bytes of glyphs the App has sent the GPU.
@@ -8116,7 +8116,7 @@ fn a_field_of_the_settings_screen_shows_the_end_of_what_is_typed_in_it_and_its_c
     let shown = app.describe_until(|d| d.find("setting", "command").is_some());
     let [x, y, w, h] = shown.find("setting", "command").unwrap();
     let (width, _, _) = app.frame(&ms);
-    let scale = width / 1100;
+    let scale = width / 1280;
     // Where along the middle of the field its caret is drawn, in the dark
     // theme's cursor color: none while all is selected, or no field is open.
     let caret = |pixels: &[u8]| (x + 2..x + w - 2).find(|at| pixels[((y + h / 2) * width + at) * 4..][..3] == [0x0a, 0x84, 0xff]);
@@ -15161,7 +15161,12 @@ fn control_command_f_enters_full_screen_where_the_strip_takes_the_room_of_the_wi
     assert_eq!(app.ask("fullscreen exit"), "ok");
     let described = app.describe();
     let window = start(&described);
-    assert!(window.0 > full.0 + 100 && window.1 > full.1 + 100, "{window:?} in a window, {full:?} in full screen");
+    // On Linux they are in a bar of their own.
+    if cfg!(target_os = "macos") {
+        assert!(window.0 > full.0 + 100 && window.1 > full.1 + 100, "{window:?} in a window, {full:?} in full screen");
+    } else {
+        assert_eq!(window, full);
+    }
 
     // Resizing in full screen lays out cleanly and renders a frame.
     assert_eq!(app.ask("fullscreen enter"), "ok");

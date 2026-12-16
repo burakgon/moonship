@@ -385,8 +385,11 @@ fn the_shell_that_asks_is_not_swept_away() {
 #[test]
 fn what_a_program_writes_on_its_way_out_is_kept_or_shown() {
     let task = Task::new();
+    // Not a shell at its prompt: some leave without a word once their
+    // terminal is gone.
     let on_leaving = |id: &str, file: &str| {
-        task.host.ok(&["write", id, &format!("trap 'sleep 0.2; echo last >{file}; exit' HUP; echo re''ady\r")]);
+        let program = format!("exec sh -c 'trap \"sleep 0.2; echo last >{file}; exit\" HUP; echo re\\ady; while :; do sleep 0.05; done'\r");
+        task.host.ok(&["write", id, &program]);
         until(|| task.host.ok(&["read", id]).contains("ready"));
     };
     on_leaving("1", ".env.last");
@@ -408,7 +411,7 @@ fn what_a_program_writes_on_its_way_out_is_kept_or_shown() {
 #[test]
 fn a_folder_that_a_program_still_writes_to_stays() {
     let task = Task::new();
-    let line = "nohup sh -c 'while [ ! -e \"$HOME/stop\" ]; do date >clock; sleep 0.01; done' >/dev/null 2>&1 &\r";
+    let line = "nohup sh -c 'while [ ! -e \"$HOME/stop\" ]; do echo x >clock; done' >/dev/null 2>&1 &\r";
     task.host.ok(&["write", "1", line]);
     until(|| task.folder.join("clock").exists());
     let seen = task.look();
