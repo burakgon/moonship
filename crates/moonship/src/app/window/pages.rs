@@ -76,7 +76,9 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let key = bar.browsers.key(number);
         match what {
-            told::OPENED if key.is_none() => {
+            // One opened while another computer was in front comes as it
+            // tells something next.
+            _ if key.is_none() && what != told::CLOSED => {
                 let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
                 let Some(bar) = &self.bar else { return };
                 let words: Vec<_> = origin.split(' ').collect();
