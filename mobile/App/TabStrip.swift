@@ -119,7 +119,7 @@ struct TabStrip: View {
                 .font(.subheadline.weight(selected ? .medium : .regular))
                 .foregroundStyle(selected ? Color.primary : Ink.secondary)
                 .padding(.horizontal, 12).frame(height: 34)
-                .background(selected ? Ink.chip : .clear, in: .rect(cornerRadius: 11))
+                .background(selected ? theme.onGround : .clear, in: .rect(cornerRadius: 11))
                 .frame(minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -150,7 +150,7 @@ struct TabStrip: View {
             }
             .font(.subheadline).foregroundStyle(selected ? Color.primary : Ink.secondary)
             .padding(.horizontal, 12).frame(height: 34)
-            .background(selected ? Ink.chip : .clear, in: .rect(cornerRadius: 11))
+            .background(selected ? theme.onGround : .clear, in: .rect(cornerRadius: 11))
             .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
