@@ -19,28 +19,7 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.*
 import kotlinx.coroutines.launch
 
-internal class StartWorkspace(val host: Computer, val row: WorkspaceInfo) : Panel
-
-internal fun Fleet.newWorkspace(computer: Computer? = null, row: WorkspaceInfo? = null) {
-    val host = computer ?: saved.firstOrNull { it.projects.available }
-    val current = row ?: host?.projects?.listing?.workspaces?.firstOrNull { it.git && it.id.isNotBlank() }
-    if (host == null) open(Panel.Computers)
-    else if (current == null) open(AddProject(host))
-    else open(StartWorkspace(host, current))
-}
-
-@Composable
-internal fun StartSheet(fleet: Fleet, page: StartWorkspace) {
-    var name by remember { mutableStateOf("") }
-    Sheet(t(R.string.new_space), fleet::back) {
-        Field(name, t(R.string.space_name), focus = true) { name = it }
-        Action(t(R.string.start), enabled = name.isNotBlank() && page.host.projects.available) {
-            page.host.projects.create(fleet, page.row, name)
-        }
-    }
-}
-
-internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : TaskPanel() {
+internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : TaskPanel(), Overlay {
     private val token = host.connectionId
     private val api = ProjectDirectory(host::request)
     var preview by mutableStateOf<Deletion?>(null)

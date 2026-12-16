@@ -45,4 +45,21 @@
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>
     </plurals>
+    <string name="start_from">New branch from %1$s</string>
+    <string name="start_new_branch">New branch</string>
+    <string name="start_folder">In the project folder</string>
+    <string name="start_in_folder">Work in the project folder</string>
+    <string name="start_other">Other branch…</string>
+    <string name="start_hint">What should %1$s do?</string>
+    <string name="start_name">Name this workspace</string>
+    <string name="start_offline">%1$s is not connected.</string>
+    <string name="start_update">Update Moonship on %1$s to start its agents with a task.</string>
+    <string name="start_which">Start from which branch?</string>
+    <string name="start_no_branch">No branch found</string>
+    <string name="start_current_commit">Current commit</string>
+    <string name="start_branch_gone">That branch is gone. Choose another one to start from.</string>
+    <string name="start_warning">The workspace was made, but some files could not be copied. Check .worktreeinclude.</string>
+    <string name="start_starting">Starting…</string>
+    <string name="start_dismiss">Dismiss</string>
+    <string name="start_again">Try again…</string>
 </resources>

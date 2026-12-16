@@ -171,7 +171,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     }
     BackHandler(!fleet.locked && (page != null || host != null)) { fleet.back() }
     // A workspace is one surface with its terminal, up to the status bar.
-    val surface = if (page == null && host != null && !fleet.locked) androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt())
+    val surface = if (fleet.below == null && host != null && !fleet.locked) androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt())
         else ink.base
     Box(Modifier.fillMaxSize().background(surface).windowInsetsPadding(WindowInsets.safeDrawing)) {
         when {
@@ -180,34 +180,39 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
             else -> Column(Modifier.fillMaxSize()) {
                 ErrorNote(if (error) t(R.string.storage_error) else null) { fleet.app.readProfiles() }
                 if (fleet.loaded) Box(Modifier.weight(1f)) {
-                    key(page, host) {
-                        when (page) {
+                    val below = fleet.below
+                    key(below, host) {
+                        when (below) {
                             null -> if (host == null) Home(fleet) else Workspace(fleet, host)
                             Panel.Computers -> Computers(fleet)
                             Panel.Add -> Add(fleet)
                             Panel.Settings -> SettingsScreen(fleet)
                             Panel.KeyBar -> KeyBarSettings(fleet)
                             Panel.Terms -> Terms(fleet)
-                            is Panel.Manage -> Manage(fleet, page.host)
-                            is Panel.Diagnostics -> Diagnostics(fleet, page.host)
-                            is StartWorkspace -> StartSheet(fleet, page)
-                            is ShareDraft -> ShareDraftScreen(fleet, page)
-                            is DeleteWorkspace -> DeleteSheet(fleet, page)
-                            is AddProject -> AddProjectScreen(fleet, page)
-                            is Address -> AddressForm(fleet, page)
-                            is AlternateAddress -> AlternateAddressScreen(fleet, page)
-                            is DiscoveryPage -> DiscoveryScreen(page)
-                            is DirectPreferences -> DirectSettings(fleet, page)
-                            is SignIn -> LoginForm(fleet, page)
-                            is Pairing -> PairForm(fleet, page)
-                            is FileBrowser -> FilesScreen(fleet, page)
-                            is ProjectFilesPage -> ProjectFilesScreen(fleet, page)
-                            is ReviewPage -> ReviewScreen(fleet, page)
-                            is CommitPage -> CommitScreen(fleet, page)
-                            is BrowserPage -> BrowserScreen(fleet, page)
-                            is LivePage -> LiveScreens(fleet, page)
-                            is MarkupPage -> MarkupScreen(fleet, page)
+                            is Panel.Manage -> Manage(fleet, below.host)
+                            is Panel.Diagnostics -> Diagnostics(fleet, below.host)
+                            is ShareDraft -> ShareDraftScreen(fleet, below)
+                            is AddProject -> AddProjectScreen(fleet, below)
+                            is Address -> AddressForm(fleet, below)
+                            is AlternateAddress -> AlternateAddressScreen(fleet, below)
+                            is DiscoveryPage -> DiscoveryScreen(below)
+                            is DirectPreferences -> DirectSettings(fleet, below)
+                            is SignIn -> LoginForm(fleet, below)
+                            is Pairing -> PairForm(fleet, below)
+                            is FileBrowser -> FilesScreen(fleet, below)
+                            is ProjectFilesPage -> ProjectFilesScreen(fleet, below)
+                            is ReviewPage -> ReviewScreen(fleet, below)
+                            is CommitPage -> CommitScreen(fleet, below)
+                            is BrowserPage -> BrowserScreen(fleet, below)
+                            is LivePage -> LiveScreens(fleet, below)
+                            is MarkupPage -> MarkupScreen(fleet, below)
+                            is Overlay -> Unit
                         }
+                    }
+                    when (page) {
+                        is StartForm -> StartSheet(fleet, page)
+                        is DeleteWorkspace -> DeleteSheet(fleet, page)
+                        else -> Unit
                     }
                 }
             }

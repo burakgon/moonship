@@ -914,7 +914,7 @@ internal class Computer(
     }
 
     fun shellEnded(id: Int, status: Int?) {
-        facts[id]?.let { facts[id] = it.copy(exitStatus = status ?: -1) }
+        facts[id]?.let { facts[id] = it.copy(exitStatus = ((status ?: 0) and 0xff) shl 8) }
         if (status == null) notice = R.string.failure_ended
     }
 

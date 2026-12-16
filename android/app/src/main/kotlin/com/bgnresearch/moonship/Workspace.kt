@@ -196,7 +196,7 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
             if (active != null && active.document == null) {
                 val pending = host.pendingClose
                 if (pending != null) Closing(host, pending)
-                val code = active.facts.exitStatus
+                val code = active.facts.exitCode
                 when {
                     active.issue != null -> {
                         val issue = if (active.issue == InputIssue.Uncertain) R.string.terminal_unconfirmed

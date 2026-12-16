@@ -95,6 +95,15 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     private val pages = mutableStateListOf<Panel>()
     val panel get() = pages.lastOrNull()
     var search by mutableStateOf("")
+    /** What was typed for a new workspace and not started yet. */
+    val startWords = androidx.compose.foundation.text.input.TextFieldState()
+    /** Workspaces on their way, shown in the list from the first moment. */
+    val starts = mutableStateListOf<Starting>()
+    /** Counts what the user did, so a start only takes them along if nothing else happened. */
+    var moves = 0L
+        private set
+    /** The page under a sheet. */
+    val below get() = pages.lastOrNull { it !is Overlay }
     var searchFocus by mutableStateOf(false)
     var selected by mutableStateOf<Computer?>(null)
         private set
@@ -192,6 +201,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun open(value: Panel) {
         if (panel == value) return
+        if (value !is Overlay) moves++
         selected?.leaveOpening()
         cancelPendingClose()
         val previous = panel
@@ -203,6 +213,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun back() {
+        if (panel !is Overlay) moves++
         selected?.leaveOpening()
         cancelPendingClose()
         if (pages.isNotEmpty()) {
@@ -225,6 +236,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun home() {
+        moves++
         reset()
         selected?.showWorkspace(false)
         selected = null
@@ -232,6 +244,7 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
 
     fun show(host: Computer, terminal: Int? = null) {
         if (host !in saved) return
+        moves++
         reset()
         if (selected !== host) {
             selected?.showWorkspace(false)

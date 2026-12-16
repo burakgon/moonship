@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Endpoint
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import org.junit.Test
 
 /** Pictures of the real screens with the sample host (`sample` in run.py),
@@ -67,5 +69,26 @@ internal class ShotsTest : ProjectClient() {
         press("terminal-keyboard")
         Thread.sleep(1_500)
         capture("keyboard-closed-$theme")
+    }
+
+    @Test fun newWorkspace() {
+        home()
+        press("new-workspace")
+        waitFor("sheet") { fleet.panel is StartForm }
+        ui.onNodeWithTag("new-words").performTextInput("Make the retry test wait for the server instead of sleeping")
+        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
+        Thread.sleep(900)
+        capture("new-$theme")
+        press("new-place")
+        Thread.sleep(600)
+        capture("new-place-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        Thread.sleep(400)
+        press("new-start")
+        Thread.sleep(250)
+        capture("new-starting-$theme")
+        waitFor("in the new workspace", 30_000) { fleet.selected != null && fleet.starts.isEmpty() }
+        Thread.sleep(1_500)
+        capture("new-started-$theme")
     }
 }

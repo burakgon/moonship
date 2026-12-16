@@ -50,6 +50,10 @@ internal val Session.signal: Signal
         }
     }
 
+/** A wait status as a shell says it: the exit code, or 128 and the signal. */
+internal val Facts.exitCode: Int?
+    get() = exitStatus?.let { if (it and 0x7f == 0) (it shr 8) and 0xff else 128 + (it and 0x7f) }
+
 private val shells = setOf("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh")
 
 /** A folder as its owner reads it: the home folder as `~`. The phone is not
@@ -242,8 +246,17 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, modifier: Modifier) {
                         Text(t(R.string.space_empty))
                     }
                 }
-                items(rows, key = { host.id + "/" + it.workspace.id.ifBlank { it.workspace.folder } }) {
-                    WorkspaceRow(fleet, host, it, size)
+                val pending = fleet.starts.filter { it.host === host && !it.listed(host.projects.listing) }
+                val last = rows.indices.associateBy { rows[it].workspace.root }
+                rows.forEachIndexed { index, entry ->
+                    item(host.id + "/" + entry.workspace.id.ifBlank { entry.workspace.folder }) { WorkspaceRow(fleet, host, entry, size) }
+                    // A workspace on its way stands last of its project.
+                    if (last[entry.workspace.root] == index) for (start in pending.filter { it.order.source.root == entry.workspace.root }) {
+                        item("start/" + start.id) { StartRow(fleet, start, entry.hue, size) }
+                    }
+                }
+                for (start in pending.filter { started -> rows.none { it.workspace.root == started.order.source.root } }) {
+                    item("start/" + start.id) { StartRow(fleet, start, host.hueOf(start.order.source.root), size) }
                 }
             }
         }
@@ -466,6 +479,45 @@ private fun HelperRow(fleet: Fleet, host: Computer, session: Session, size: List
         // The mark stands on the same line as the rows' marks above it.
         if (live && session.signal != Signal.None) Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
             SessionMark(session, 16.dp)
+        }
+    }
+}
+
+/** A workspace on its way: "Starting…" with a turning ring, or why it was
+ * not made. A tap on a failed one opens the sheet again as it was. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StartRow(fleet: Fleet, start: Starting, hue: Int, size: ListSize) {
+    val failed = (start.state as? Starting.State.Failed)?.reason
+    var menu by remember { mutableStateOf(false) }
+    val swipe = rememberSwipeToDismissBoxState()
+    LaunchedEffect(swipe.currentValue) {
+        if (swipe.currentValue != SwipeToDismissBoxValue.Settled && failed != null) fleet.starts.remove(start)
+    }
+    SwipeToDismissBox(swipe, backgroundContent = {}, enableDismissFromStartToEnd = failed != null,
+        enableDismissFromEndToStart = failed != null, modifier = Modifier.padding(horizontal = 8.dp)) {
+        Box {
+            Row(Modifier.fillMaxWidth().heightIn(min = size.row).clip(RoundedCornerShape(size.radius))
+                .combinedClickable(onLongClick = { if (failed != null) menu = true }, onClick = { if (failed != null) fleet.again(start) })
+                .testTag("start-row").padding(horizontal = size.side, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                Tile(start.order.source.project, hue, size.tile)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text(visibleText(start.name), Modifier.weight(1f, false), fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            fontSize = size.name.sp, overflow = TextOverflow.Ellipsis)
+                        Text(visibleText(start.order.source.project), fontSize = size.line.sp, color = ink.quiet, maxLines = 1)
+                    }
+                    Text(failed ?: t(R.string.start_starting), color = if (failed != null) ink.danger else ink.muted,
+                        fontSize = size.line.sp, lineHeight = (size.line + 5).sp, maxLines = if (failed != null) 2 else 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                if (failed != null) Sign(S.Failed, tint = ink.danger, size = 20.dp) else WorkSign(size = 20.dp)
+            }
+            DropdownMenu(menu, { menu = false }) {
+                MenuChoice(R.string.start_again) { menu = false; fleet.again(start) }
+                MenuChoice(R.string.start_dismiss, "start-dismiss") { menu = false; fleet.starts.remove(start) }
+            }
         }
     }
 }
