@@ -386,6 +386,9 @@ impl Codex {
     fn asked(&mut self, id: &J, method: &str, params: J) {
         let key = format!("ask-{}", match id { J::Num(n) => n.to_string(), J::Str(s) => s.clone(), _ => "0".into() });
         let mut item = J::obj().with("id", key.as_str()).with("kind", "ask").with("state", "open");
+        if let Some(step) = params.str("itemId") {
+            item.set("step", step);
+        }
         match method {
             "item/commandExecution/requestApproval" => {
                 let command = params.str("command").unwrap_or_default().to_owned();
@@ -415,7 +418,10 @@ impl Codex {
                     item.set("what", what);
                 }
                 match change.str("diff").filter(|d| !d.is_empty()) {
-                    Some(diff) => item.set("code", diff),
+                    Some(diff) => {
+                        item.set("code", diff);
+                        item.set("diff", diff);
+                    }
                     // Codex names the change by its item only.
                     None => item.set("partial", super::PARTIAL),
                 }

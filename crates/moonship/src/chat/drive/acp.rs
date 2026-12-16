@@ -402,6 +402,9 @@ impl Acp {
         let call = params.get("toolCall").cloned().unwrap_or_default();
         let key = format!("ask-{}", match id { J::Num(n) => n.to_string(), J::Str(s) => s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect(), _ => "0".into() });
         let mut item = J::obj().with("id", key.as_str()).with("kind", "ask").with("state", "open").with("of", "allow");
+        if let Some(step) = call.str("toolCallId") {
+            item.set("step", step);
+        }
         let input = call.get("rawInput").cloned().unwrap_or_default();
         // The command itself: ACP names it in rawInput, agy as its title.
         let whole = command_of(&input).map(str::to_owned);
@@ -424,7 +427,10 @@ impl Acp {
                 }
                 // What it is given, whole: the change, else its input.
                 match (&diff, &input) {
-                    (Some(diff), _) => item.set("code", diff.as_str()),
+                    (Some(diff), _) => {
+                        item.set("code", diff.as_str());
+                        item.set("diff", diff.as_str());
+                    }
                     (None, J::Obj(members)) if !members.is_empty() => item.set("code", input.text()),
                     _ => {}
                 }
