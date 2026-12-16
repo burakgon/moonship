@@ -15,11 +15,14 @@ final class ChatFeed {
     private(set) var problem: String?
     /// Turns a person opened, and folded rows of steps they opened.
     var opened = Set<String>()
+    /// What is being written in the composer.
+    var draft = ""
     /// Messages written here that the chat hasn't taken yet.
     var outbox: [ChatOutbox.Entry] = []
     /// Why the last message wasn't taken, in the chat's words.
     var problemWithSend: String?
 
+    @ObservationIgnored private var openSteps = false
     @ObservationIgnored let session: ChatSession
     @ObservationIgnored private weak var bridge: Bridge?
     @ObservationIgnored private var retry: Task<Void, Never>?
@@ -27,6 +30,10 @@ final class ChatFeed {
 
     init(terminal: TerminalID) {
         self.terminal = terminal
+        #if DEBUG
+            // Pictures: -MoonshipTestOpenSteps opens every step as it comes.
+            openSteps = ProcessInfo.processInfo.arguments.contains("-MoonshipTestOpenSteps")
+        #endif
         session = ChatSession(terminal: terminal, app: "iphone " + Diagnostics.version, by: UIDevice.current.name)
         session.onChange = { [weak self] in self?.sync() }
         session.onFailure = { [weak self] error in self?.lost(error) }
@@ -66,6 +73,7 @@ final class ChatFeed {
     }
 
     private func sync() {
+        if openSteps { opened.formUnion(session.items.filter { $0.kind == "step" }.map(\.id)) }
         items = session.items
         state = session.state
         hello = session.hello

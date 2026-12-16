@@ -84,7 +84,11 @@ struct ChatComposer: View {
     let terminal: Terminal
     let feed: ChatFeed
     @Environment(\.theme) private var theme
-    @State private var text = ""
+    /// The draft lives with the feed: a card sends it along.
+    private var text: String {
+        get { feed.draft }
+        nonmutating set { feed.draft = newValue }
+    }
     @State private var attached: [Attachment] = []
     @State private var sending = false
     @State private var options = false
@@ -161,7 +165,7 @@ struct ChatComposer: View {
                         }
                     }
                 }
-                TextField(placeholder, text: $text, axis: .vertical)
+                TextField(placeholder, text: Bindable(feed).draft, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...8).focused(focused)
                     .accessibilityIdentifier("chat-field")
                 HStack(spacing: 14) {

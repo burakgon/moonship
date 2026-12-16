@@ -11,6 +11,8 @@ struct ChatView: View {
     @State private var atEnd = true
     @State private var position = ScrollPosition(edge: .bottom)
     @FocusState private var composing: Bool
+    /// The chat's height: a card leaves the feed at least 120 points.
+    @State private var height: CGFloat = 800
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,9 +61,25 @@ struct ChatView: View {
             }
             ChatQueue(feed: feed)
             if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: 720) }
-            ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
+            // The oldest open card: an approval over the composer, a question in its place.
+            let ask = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
+                .first
+            if let ask, ask["of"]?.string == "choose" {
+                ChatQuestionCard(item: ask, feed: feed, room: height - 120 - 170).frame(maxWidth: 720).id(ask.id)
+            } else {
+                if let ask {
+                    ChatApprovalCard(item: ask, feed: feed, room: height - 120 - 300, typing: composing)
+                        .frame(maxWidth: 720).id(ask.id)
+                }
+                ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
+            }
         }
         .background(Color(rgb: theme.background))
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            height = $0
+        }
         .onAppear { feed.attach(host.bridge) }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
     }
@@ -439,22 +457,57 @@ struct ChatNote: View {
     }
 }
 
-/// An answered card stays as a line: "Allowed cargo bench · you, on the iPhone".
+/// An answered card stays as a line: "Allowed cargo bench · you, on the
+/// iPhone". Cut to a line, whole on a press.
 struct ChatAskLine: View {
     let item: ChatItem
+    @State private var whole = false
+
+    private var words: String {
+        let answer = item["answer"]
+        if item["of"]?.string == "allow" {
+            let choice = (item["choices"]?.array ?? []).first { $0["id"]?.string == answer?["choice"]?.string }
+            let verb =
+                choice?["main"]?.bool == true
+                ? String(localized: "Allowed")
+                : choice?["no"]?.bool == true
+                    ? String(localized: "Didn't allow") : (choice?["name"]?.string ?? String(localized: "Answered"))
+            let subject = (item["code"]?.string ?? item["what"]?.string ?? "")
+            return subject.isEmpty || choice?["standing"]?.bool == true ? verb : verb + " " + subject
+        }
+        var names = [String]()
+        for question in item["questions"]?.array ?? [] {
+            let picked = answer?["answers"]?[question["id"]?.string ?? ""]?.strings ?? []
+            for value in picked {
+                let choice = (question["choices"]?.array ?? []).first { $0["id"]?.string == value }
+                names.append(choice?["name"]?.string ?? value)
+            }
+        }
+        return names.isEmpty ? String(localized: "Skipped") : names.joined(separator: ", ")
+    }
 
     var body: some View {
-        if item.state != "open" {
-            let by = item["answer"]?["by"]?.string
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle").font(.system(size: 13)).frame(width: 18)
-                Text(verbatim: item["title"]?.string ?? "").font(.system(size: 14.5))
-                if let by {
-                    Text(verbatim: "· " + (by == UIDevice.current.name ? String(localized: "you, on the iPhone") : by))
-                        .font(.system(size: 13.5))
+        if item.state == "answered" || item.state == "gone" {
+            Button {
+                whole.toggle()
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: item.state == "gone" ? "minus.circle" : "checkmark.circle")
+                        .font(.system(size: 13)).foregroundStyle(item.state == "gone" ? Ink.tertiary : Ink.done)
+                        .frame(width: 18)
+                    Text(
+                        verbatim: item.state == "gone"
+                            ? String(localized: "No longer asked")
+                            : ChatVisible.text(words)
+                                + (ChatWho.name(item["answer"]?["by"]?.string).map { " · " + $0 } ?? "")
+                    )
+                    .font(.system(size: 14.5)).lineLimit(whole ? nil : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .foregroundStyle(Ink.secondary).frame(minHeight: 34).contentShape(.rect)
             }
-            .foregroundStyle(Ink.secondary).frame(minHeight: 34)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ask-line-" + item.id)
         }
     }
 }

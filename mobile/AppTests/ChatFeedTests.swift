@@ -86,6 +86,14 @@ import Testing
         #expect(ChatTime.worked(444_000, end: "stopped") == "Stopped after 7 m 24 s")
     }
 
+    @Test func aCardShowsWhatIsHiddenAsWhatItIs() {
+        // A line break stays one, and says so; a bidi mark and controls are named.
+        #expect(ChatVisible.text("a\nb") == "a␊\nb")
+        #expect(ChatVisible.text("echo \u{202E}done") == "echo ‹U+202E›done")
+        #expect(ChatVisible.text("x\ty\u{0}\u{7F}") == "x␉y␀␡")
+        #expect(ChatVisible.text("İstanbul 東京 🚀") == "İstanbul 東京 🚀")
+    }
+
     @Test func languagesOverCodeAreNamed() {
         #expect(ChatCode.name("rs") == "Rust" && ChatCode.name("ts") == "TypeScript" && ChatCode.name("sh") == "Shell")
         #expect(ChatCode.name("zig") == "zig")
