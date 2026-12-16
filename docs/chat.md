@@ -1,0 +1,130 @@
+# The chat's socket
+
+What a window, a phone or a script says with the program of a **Chat** (ADR-0019), `moonship chat`, and the rules
+that program keeps. Made from the contract of 0.18; a change here is an addition, never a new meaning.
+
+## Where
+
+- On the computer that runs the chat: the Unix socket `<runtime>/chat/<terminal>.sock`, in the private runtime folder
+  (`MOONSHIP_RUNTIME_DIR`, else `$TMPDIR/moonship` on macOS and `$XDG_RUNTIME_DIR/moonship` on Linux), only for the same
+  user.
+- Over a Bridge (SSH or Moonship Direct): a fresh stream whose first frame is the request `Chat { id }`, tag 59, the
+  Terminal's id as a little-endian u32. From then on the stream carries the chat's lines from byte one, both ways,
+  exactly as the socket does, and the client may say hello without waiting. A Terminal without a chat answers one line
+  `{"error":"Terminal 4 holds no chat."}` and the stream ends; a host before 0.18 ends it at once, with nothing.
+- Which Terminals hold a chat: the `Sidebar` tells, in a field at its end, `chats`: a u32 count, then for each a u32
+  Terminal id and the chat's id (32 hexadecimal digits) as a string. A reader before 0.18 leaves it unread.
+- A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
+  `Opened { id }` with the new Tab, which takes the old one's place.
+
+Who may do what: a client whose process descends from the Keeper is a program in one of the person's Terminals. It may
+read (`page`, `item`, `commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry
+`"by":"Terminal 4"`. Windows, phones and a shell outside Moonship may do everything.
+
+## Lines between a client and the program
+
+UTF-8 JSON, one object a line, both ways. Unknown members and unknown kinds are ignored; an item of an unknown kind is
+drawn by its `title`, or not at all if it has none. Numbers are milliseconds since 1970 or plain counts. A line is at most
+4 MB.
+
+### Hello
+
+Client first: `{"hello":1,"app":"mac 0.18.0","by":"Ada's iPhone","since":{"epoch":"k3…","n":812},"last":40}` (`since` only
+when it already holds a part of this chat; `by` is how its answers are signed, else `app`; `last` at most 500). The program
+answers with
+
+    {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit"}
+
+and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
+or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`); then the `state`.
+`{"ready":true,"n":815}` ends this first part. Every line of the first part carries the `n` it brings the client to. An
+epoch is one run of numbering; it changes when the program starts anew or the conversation is cleared. A client with
+another epoch drops what it held.
+
+### What the program tells
+
+Each carries `n`, rising. A client that holds `n` holds everything up to it.
+
+    {"n":816,"set":[ITEM,…]}              each is new or replaces the one with its id; order by "at" (a fraction, stable)
+    {"n":817,"grow":{"id":"i31","from":120,"text":"…"}}       text appended to `text`; `from` is its length before, in UTF-16
+                                          units; a client whose length differs asks {"do":"item","id":"i31"}
+    {"n":818,"grow":{"id":"i32","from":0,"out":"…"}}          the same for a command's output
+    {"n":819,"gone":["q2"]}
+    {"n":820,"state":STATE}               whole, each time it changes
+
+Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
+
+STATE:
+
+    {"phase":"quiet|starting|working|asking|compacting|stopping|ended",
+     "turn":{"began":1797…,"doing":"Running cargo bench"},          only while a turn runs
+     "options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id","name","about"?}]},
+                {"id":"effort",…},{"id":"mode",…},{"id":"fast",…}],  only what this agent has; "locked":true while it can't change
+     "asks":["i40"],                      items that wait for an answer, oldest first
+     "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves
+     "can":["images","steer","queue","terminal","compact","clear","stop"],   "hard" too, ten seconds into a stop
+     "context":{"used":84000,"of":1000000}?,
+     "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
+     "form":"chat|terminal"}
+
+### Items
+
+All have `id`, `kind`, `at`. `turn` is the id of the turn they belong to. `in` names the step of a sub-agent they belong to.
+Ids are opaque and never reused in a chat. A queued message is a `user` item `waiting`; it keeps its id when it goes, and a
+`set` gives it its new `at`, after everything before it. The message that opens a turn comes before the `turn` item and
+has no `turn`; a message sent into a running turn has it.
+
+    user    {"text","files":[{"name","type","bytes","path"}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?}
+            waiting = in the queue. unsure = it may have arrived: never sent again by itself.
+    text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams
+    thought {"text","ms"?,"open"?}
+    step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
+            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?}
+            `what` is a path in the folder, a command, words searched. `diff` is unified, at most 64 KB; `out` at most 4 KB of
+            the end here, `cut` how much is missing; {"do":"item"} gives up to 1 MB.
+    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,
+             "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
+             "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
+             "answer"?:{"by":"Ada's iPhone","choice"|"answers","words"?}, "state":"open|answered|gone"}
+    plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
+    note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"}}
+    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?}
+            comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
+
+### What a client asks
+
+Every request has a `key` the client makes up (a UUID; the program takes 1 to 96 letters, digits, `.`, `_`, `-`); the same
+key again gives the same answer and does nothing twice. A `send`'s key stays with its message, so this holds after a
+restart of the program too. Answers: `{"re":KEY,"ok":true,…}` or `{"re":KEY,"error":"Words a person can read."}`; what a
+request changed is told before its answer.
+
+    {"key","do":"send","text","files":[FILE_ID],"when":"now|after"}     now: read at the agent's next step; after: in the queue
+    {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
+                                                                     "hard", and "stop" with "hard":true ends the process
+    {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
+    {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
+    {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can
+    {"key","do":"edit","id":"i44","text"} {"do":"drop","id":"i44"} {"do":"go"}        the queue; go: send the held ones
+    {"key","do":"page","before":"i12","count":40}                    → {"re","items":[…],"more":true}; no `before`: the end;
+                                                                     at most 200
+    {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole
+    {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]}
+    {"key","do":"file","name","type","bytes"}                        → {"re","file":ID} at once, at most 50 MB
+    {"key","do":"part","file":ID,"data":BASE64}                      → {"re","ok":true,"got":BYTES}; in order, each under 3 MB;
+                                                                     `send` takes a file once all its bytes are in
+    {"key","do":"act","id":"i50","action":"continue-at-reset"}       the action of a note
+    {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}
+
+## Rules that keep trust
+
+1. Nothing is sent twice. `user` items are written before they go out, carry the key as the agent's own message id where it
+   has one, and are `sent` only when the agent echoes or starts them. Lost in between: `unsure`, with "Send Again".
+2. An answer counts once, whoever gives it. Cards stay as a line: "Allowed cargo bench · you, on the iPhone".
+3. However a turn ends (done, stopped, failed, lost), every open step, card and stream in it ends with it.
+4. After a failed turn the queue is held.
+5. An "always" answer is given only where the agent itself offers one, in its words, and for this conversation where it
+   has that: never written to the person's settings files unless the choice says so.
+6. Approval never by Return alone, and a card that appears while someone types takes no key for 1.5 seconds.
+7. Modes are the agent's. A new chat starts in the mode of the person's own settings for that agent.
+8. A lost agent is said, with what is known. After a crash the open turn is finished from the agent's own transcript where
+   there is one; otherwise it ends as `unknown`.

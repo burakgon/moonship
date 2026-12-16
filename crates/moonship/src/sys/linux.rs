@@ -242,6 +242,17 @@ pub fn shell_alone(shell: Pid) -> bool {
     })
 }
 
+/// The processes whose parent is `pid`, as the kernel lists them for each
+/// of its threads.
+pub fn children(pid: Pid) -> Vec<Pid> {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
+    tasks
+        .flatten()
+        .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+        .flat_map(|list| list.split_whitespace().filter_map(|p| p.parse().ok()).collect::<Vec<Pid>>())
+        .collect()
+}
+
 pub fn process(pid: Pid) -> Option<Process> {
     let mut process = since_boot(pid)?;
     // A PID and time since boot can recur on the next boot. Include when

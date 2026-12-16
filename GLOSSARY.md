@@ -112,6 +112,18 @@ _Avoid_: self-reported state
 A Status guessed for a program that sends attention signals, such as a bell or a desktop notification request, but reports no Status itself. It is always shown as inferred, never passed off as reported.
 _Avoid_: detected status, heuristic status
 
+**Chat**:
+A Tab whose program is `moonship chat`: the conversation with an **Agent** drawn by Moonship, on every computer and phone alike, with what the Agent did folded away and its questions as **Cards**. Its program speaks the Agent's own protocol and keeps the conversation in a journal.
+_Avoid_: thread, session, transcript (for the whole)
+
+**Form**:
+How a conversation with an Agent is shown in its Tab: as a **Terminal**, the Agent's own program, or as a **Chat**. One becomes the other in place, with the Agent's own resume.
+_Avoid_: mode, view
+
+**Card**:
+In a **Chat**, what an Agent asks the user: an approval, with the Agent's own answers, or questions with choices. The first answer counts, from wherever it comes.
+_Avoid_: prompt, dialog, popup
+
 **Helper**:
 A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers.
 _Avoid_: child, subprocess, background job
