@@ -265,6 +265,16 @@ class Request private constructor(
         fun sidebar() = command(19)
         /** Opens a Terminal's chat: from here on the stream carries its lines (tag 59). */
         internal fun chat(terminal: Int) = command(59, terminal)
+        /** A program in a workspace's folder, as a tab of that workspace (tag 58); the host gives its environment. */
+        fun workspaceProgram(workspace: String, args: List<String>, folder: String) = command(58) {
+            string(workspace)
+            int(args.size)
+            args.forEach(::string)
+            string(folder)
+            int(0)
+        }
+        /** Puts a chat in a Claude Code Terminal's place, going on with its conversation (tag 60), answered Opened. */
+        fun asChat(terminal: Int) = command(60, terminal)
         fun divide(id: Int, side: Side, at: Int) = command(20, id, side.ordinal, at)
         fun focused(id: Int, on: Boolean) = command(21, id) { flag(on) }
         fun foreground(id: Int) = command(22, id)

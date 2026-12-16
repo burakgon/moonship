@@ -401,6 +401,8 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
                 when {
                     !host.profile.isBridge -> fleet.show(host)
                     term.isNotEmpty() && hit != null -> { fleet.show(host, hit.id); doc?.select() }
+                    // An agent that waits: straight to its question.
+                    speaker != null && signal == Signal.Waiting -> fleet.show(host, speaker.id)
                     else -> host.projects.activate(fleet, row)
                 }
                 fleet.search = ""

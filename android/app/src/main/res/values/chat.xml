@@ -96,4 +96,16 @@
     <string name="chat_signin_action">Sign In in Terminal</string>
     <string name="chat_limit">Your %1$s is used up until %2$s.</string>
     <string name="chat_go_on">Go On at %1$s</string>
+    <string name="chat_as_terminal">Continue as Terminal</string>
+    <string name="chat_as_chat">Continue as Chat</string>
+    <string name="chat_as_terminal_title">Continue as Terminal?</string>
+    <string name="chat_as_chat_title">Continue as Chat?</string>
+    <string name="chat_form_stops_doing">%1$s stops what it does now: %2$s.</string>
+    <string name="chat_form_stops">%1$s stops what it does now.</string>
+    <string name="chat_as">%1$s · Chat</string>
+    <string name="terminal_as">%1$s · Terminal</string>
+    <string name="chat_in_terminal">In the Terminal</string>
+    <string name="chat_continue_chat">Continue as Chat</string>
+    <string name="chat_form_chat">As a Chat</string>
+    <string name="chat_form_terminal">In a Terminal</string>
 </resources>

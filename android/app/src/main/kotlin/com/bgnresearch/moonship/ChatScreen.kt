@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -72,7 +73,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         else state.fleet.open(ReviewPage(session, focus = target.removePrefix("./")))
     }
     val copy = { text: String -> context.copy(text); host.notice = R.string.copied }
-    Box(modifier.fillMaxSize().background(ink.base).testTag("chat"), contentAlignment = Alignment.TopCenter) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize().background(ink.base).testTag("chat"), contentAlignment = Alignment.TopCenter) {
+        val tall = maxHeight
         Column(Modifier.widthIn(max = CHAT_COLUMN).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
@@ -103,7 +105,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     }
                 }
             }
-            ChatFoot(state, session, room)
+            ChatFoot(state, session, room, tall * .6f)
         }
     }
     invitation?.let { WebReview(it) { invitation = null } }
@@ -111,18 +113,18 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
 
 /** What stands under the conversation: the plan of the running turn and the composer. */
 @Composable
-private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
+private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, most: androidx.compose.ui.unit.Dp) {
     val plan = room.items.lastOrNull { it.kind == "plan" }?.takeIf { plan -> room.state?.working == true && plan.turn == room.items.lastOrNull { it.kind == "turn" }?.id }
-    if (plan != null) PlanBar(room, plan)
-    Blocked(room)
     val card = room.asking
-    when {
-        card != null && card.json.optString("of") == "choose" -> QuestionCard(room, card)
-        else -> {
-            if (card != null) AllowCard(room, card)
-            ChatComposer(state, session, room)
-        }
+    val question = card != null && card.json.optString("of") == "choose"
+    // On a short screen (a phone on its side) what stands over the composer scrolls in its own room,
+    // and the conversation keeps the rest.
+    Column(Modifier.heightIn(max = most).verticalScroll(rememberScrollState())) {
+        if (plan != null) PlanBar(room, plan)
+        Blocked(room)
+        if (question) QuestionCard(room, card!!) else if (card != null) AllowCard(room, card)
     }
+    if (!question) ChatComposer(state, session, room)
 }
 
 @Composable
@@ -188,6 +190,10 @@ private fun Said(room: ChatRoom, item: ChatItem) {
                     color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp)
             }
         }
+        // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
+        val by = item.json.optString("by")
+        if (by.isNotEmpty() && by != room.by) Text(if (by == "Terminal") t(R.string.chat_in_terminal) else by,
+            Modifier.padding(top = 5.dp, end = 4.dp), color = ink.quiet, fontSize = 13.sp)
         when (item.state) {
             "unsure" -> Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(t(R.string.chat_unsure), color = ink.warning, fontSize = 14.sp)
@@ -202,11 +208,17 @@ private fun Said(room: ChatRoom, item: ChatItem) {
 
 @Composable
 private fun Words(item: ChatItem, link: (String) -> Unit, copy: (String) -> Unit) {
-    val blocks = remember(item.text, item.open) { ChatMarkdown.read(item.text, item.open) }
+    val blocks = remember(item.text, item.open) { readCached(item.text, item.open) }
     SelectionContainer {
         ChatMarkdownView(blocks, link, copy, Modifier.fillMaxWidth().padding(top = 8.dp).testTag("words-${item.id}"))
     }
 }
+
+private val read = object : android.util.LruCache<Pair<String, Boolean>, List<MdBlock>>(400) {}
+
+/** What a text item reads as, kept for the items that scroll back into view. */
+private fun readCached(text: String, open: Boolean): List<MdBlock> =
+    read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
 
 /** "Worked for 1 m 12 s ›": a finished turn, folded or open. */
 @Composable
@@ -282,12 +294,15 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
     val json = item.json
     val opens = json.has("diff") || item.out.isNotEmpty() || json.optString("verb") == "agent" || json.optInt("cut") > 0
     val open = room.opened[item.id] == true
+    val openLabel = t(R.string.chat_opened)
+    val foldedLabel = t(R.string.chat_folded)
     Column(Modifier.fillMaxWidth().padding(start = (depth * 16).dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
             .then(if (opens) Modifier.clickable(role = Role.Button) {
                 if (!open && json.optInt("cut") > 0) room.whole(item.id)
                 room.opened[item.id] = !open
-            } else Modifier).testTag("step-${item.id}"),
+            }.semantics { stateDescription = if (open) openLabel else foldedLabel } else Modifier.semantics(mergeDescendants = true) {})
+            .testTag("step-${item.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StepIcon(item)
             Text(item.title.ifEmpty { json.optString("verb") }, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
@@ -490,6 +505,7 @@ private fun NoteRow(room: ChatRoom, item: ChatItem) {
                 .padding(horizontal = 13.dp).testTag("act-${item.id}"), contentAlignment = Alignment.Center) {
                 Text(action.optString("name"), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
             }
+            room.actProblem[item.id]?.let { Text(it, Modifier.padding(top = 6.dp), color = ink.muted, fontSize = 14.sp) }
         }
     }
 }

@@ -2,13 +2,16 @@ package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Endpoint
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.launch
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -105,6 +108,8 @@ internal class ShotsTest : ProjectClient() {
 
     private fun open(name: String): String {
         val id = ui.runOnUiThread { fleet.saved.first().projects.listing.workspaces.first { it.name == name || it.project == name }.id }
+        // A short screen (a phone on its side) holds the row further down the list.
+        ui.onNodeWithTag("workspace-list").performScrollToNode(androidx.compose.ui.test.hasTestTag("workspace-$id"))
         click("workspace-$id")
         waitFor("workspace $name") { fleet.selected?.projects?.active?.id == id }
         return id
@@ -339,19 +344,171 @@ internal class ShotsTest : ProjectClient() {
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("question-i24").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(1_800)
         capture("chat-question-$theme")
-        ui.onNodeWithTag("choice-keep").performClick()
-        ui.onNodeWithTag("question-answer").performClick()
-        ui.onNodeWithTag("choice-tabs").performClick()
-        ui.onNodeWithTag("choice-min").performClick()
+        click("choice-keep")
+        click("question-answer")
+        click("choice-tabs")
+        capture("chat-question-tabs-$theme")
+        ui.onNodeWithTag("choice-tabs").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.ToggleableState, androidx.compose.ui.state.ToggleableState.On))
+        click("choice-min")
         Thread.sleep(400)
         capture("chat-question-two-$theme")
-        ui.onNodeWithTag("question-answer").performClick()
+        click("question-answer")
         waitFor("the limit", 30_000) { room.state?.limitName != null && room.state?.working == false }
         Thread.sleep(1_500)
         capture("chat-limit-line-$theme")
         val answer = ui.runOnUiThread { room.items.first { it.id == "i24" }.json.getJSONObject("answer").getJSONObject("answers") }
         assertEquals("keep", answer.getJSONArray("q1").getString(0))
-        assertEquals(2, answer.getJSONArray("q2").length())
+        assertEquals(answer.toString(), 2, answer.getJSONArray("q2").length())
+    }
+
+    @Test fun chatWayIn() {
+        home()
+        val room = ui.runOnUiThread {
+            val host = fleet.saved.first()
+            val row = host.projects.listing.workspaces.first { it.name == "Skip idle frames" }
+            host.chat(row.terminals.first { host.sidebar.chats[it] != null })!!
+        }
+        val id = ui.runOnUiThread { room.host.projects.listing.workspaces.first { it.name == "Skip idle frames" }.id }
+        // The row of an agent that waits leads to its question.
+        waitFor("the agent waits", 40_000) { room.host.sessions[room.terminal]?.signal == Signal.Waiting }
+        click("workspace-$id")
+        waitFor("the question in front", 20_000) { fleet.selected?.selected == room.terminal && room.asking != null }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-i22").fetchSemanticsNodes().isNotEmpty() }
+        // TalkBack: the card is said as it comes, buttons have names, a step says whether it is open.
+        ui.onNodeWithTag("allow-i22").assert(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.LiveRegion))
+        ui.onNodeWithTag("chat-field").assert(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription))
+        Thread.sleep(1_000)
+        capture("chat-way-in-$theme")
+        press("workspace-tools")
+        Thread.sleep(400)
+        capture("chat-menu-$theme")
+    }
+
+    /** The way in: Chat in the New workspace sheet's agent menu, a chat in place of the Terminal with the words as its
+     * first message, then Claude Code as a chat behind "+". Run with `claude=chat`: the engine's stand-in Claude. */
+    @Test fun chatStart() {
+        home()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        press("new-workspace")
+        waitFor("sheet") { fleet.panel is StartForm }
+        waitFor("the computer holds chats", 20_000) { host.chatsOffered == true || host.sidebar.chats.isNotEmpty() }
+        ui.onNodeWithTag("new-words").performTextInput("Tell me where the frames go")
+        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
+        press("new-agent")
+        Thread.sleep(500)
+        click("agent-claude")
+        press("new-agent")
+        Thread.sleep(600)
+        capture("chat-start-menu-$theme")
+        click("agent-as-chat")
+        Thread.sleep(400)
+        capture("chat-start-$theme")
+        waitFor("as a chat") { (fleet.panel as? StartForm)?.asChat == true }
+        press("new-start")
+        // In the new workspace, its Terminal a chat, the words its first message.
+        var found: ChatRoom? = null
+        waitFor("the chat", 60_000) {
+            found = host.selected?.let(host::chat)?.takeIf { room -> room.items.any { it.kind == "user" && it.text == "Tell me where the frames go" } }
+            found != null
+        }
+        val room = found!!
+        val workspace = ui.runOnUiThread { host.projects.listing.workspace(room.terminal)!! }
+        assertEquals(listOf(room.terminal), workspace.terminals)
+        waitFor("its answer", 30_000) { room.items.any { it.kind == "text" } && room.state?.working == false }
+        Thread.sleep(1_000)
+        capture("chat-started-$theme")
+        // While it works, going on as a Terminal says what stops and asks; then the agent's own program, and back.
+        ui.onNodeWithTag("chat-field").performTextInput("wait for the numbers")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("working", 20_000) { room.state?.working == true }
+        press("workspace-tools")
+        click("chat-form")
+        waitFor("asked first") { room.formQuestion == "terminal" }
+        Thread.sleep(500)
+        capture("chat-form-question-$theme")
+        ui.onNodeWithTag("form-confirm").performClick()
+        waitFor("as a Terminal", 30_000) { room.state?.form == "terminal" && room.formQuestion == null }
+        Thread.sleep(1_500)
+        capture("chat-as-terminal-$theme")
+        ui.onNodeWithTag("chat").assertDoesNotExist()
+        press("workspace-tools")
+        click("chat-form")
+        waitFor("a chat again", 30_000) { room.state?.form == "chat" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat").fetchSemanticsNodes().isNotEmpty() }
+        // Not signed in: the line leads to signing in in the Terminal.
+        ui.onNodeWithTag("chat-field").performTextInput("signin please")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("not signed in", 20_000) { room.state?.signin == true }
+        // The agent's note says it, with Sign In in Terminal; no second line under it.
+        var note: com.bgnresearch.moonship.bridge.ChatItem? = null
+        waitFor("its note", 20_000) {
+            note = room.items.lastOrNull { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "signin" }
+            note != null
+        }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("act-${note!!.id}").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("chat-signin").assertDoesNotExist()
+        Thread.sleep(800)
+        capture("chat-signin-$theme")
+        ui.onNodeWithTag("act-${note!!.id}").performClick()
+        waitFor("signing in in the Terminal", 30_000) { room.state?.form == "terminal" }
+        // Claude Code as a chat behind "+".
+        press("workspace-new-tab")
+        Thread.sleep(600)
+        capture("chat-plus-$theme")
+        click("launch-chat-claude")
+        waitFor("a second chat", 30_000) {
+            host.projects.listing.workspace(room.terminal)?.terminals?.count { host.sidebar.chats[it] != null } == 2
+        }
+        // Claude Code in its own program goes on as a chat, in its place (AsChat).
+        press("workspace-new-tab")
+        Thread.sleep(400)
+        click("launch-claude")
+        var terminal = 0
+        waitFor("Claude Code in a Terminal", 30_000) {
+            terminal = host.selected?.takeIf { host.chat(it) == null && it != room.terminal } ?: 0
+            val facts = host.sessions[terminal]?.facts
+            terminal != 0 && facts != null && "claude" in listOf(facts.app, facts.program.substringAfterLast('/'))
+        }
+        Thread.sleep(1_500)
+        press("workspace-tools")
+        Thread.sleep(600)
+        capture("chat-continue-menu-$theme")
+        click("as-chat")
+        waitFor("a chat in its place", 30_000) {
+            val selected = host.selected
+            selected != null && selected != terminal && host.chat(selected) != null && host.sessions[terminal] == null
+        }
+        Thread.sleep(1_000)
+        capture("chat-continued-$theme")
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** A table with long words keeps them whole and moves sideways alone; so does a long code block. */
+    @Test fun chatTable() {
+        home()
+        val room = chat("Read a table")
+        waitFor("the table", 20_000) { room.items.any { it.id == "x1" } }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat-list").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(1_200)
+        capture("chat-code-$theme")
+        // The words above it: the table.
+        ui.onNodeWithTag("chat-list").performTouchInput { swipeDown(startY = centerY - 300f, endY = centerY + 300f, durationMillis = 600) }
+        Thread.sleep(1_000)
+        capture("chat-table-$theme")
+    }
+
+    /** 3,000 items: flung up and down for the frame counter (run with `profile`). */
+    @Test fun chatScroll() {
+        home()
+        val room = chat("Read a long chat")
+        waitFor("the whole play", 30_000) { room.items.size >= 40 }
+        Thread.sleep(1_000)
+        repeat(12) { ui.onNodeWithTag("chat-list").performTouchInput { swipeDown(startY = top + 60f, endY = bottom - 60f, durationMillis = 90) }; Thread.sleep(250) }
+        waitFor("older items", 20_000) { room.items.size > 200 }
+        repeat(12) { ui.onNodeWithTag("chat-list").performTouchInput { swipeUp(startY = bottom - 60f, endY = top + 60f, durationMillis = 90) }; Thread.sleep(250) }
+        repeat(8) { ui.onNodeWithTag("chat-list").performTouchInput { swipeDown(startY = top + 60f, endY = bottom - 60f, durationMillis = 90) }; Thread.sleep(250) }
+        Thread.sleep(1_500)
     }
 
     @Test fun chatLong() {

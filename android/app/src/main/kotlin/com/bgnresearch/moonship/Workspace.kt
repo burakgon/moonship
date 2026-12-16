@@ -176,7 +176,11 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
             Status(fleet, host)
             val tree = host.group
             // A tab whose Terminal holds a chat opens as the chat, in place of the terminal.
-            val room = active?.takeIf { it.document == null && !it.ended }?.let { host.chat(it.id) }
+            val chat = active?.takeIf { it.document == null && !it.ended }?.let { host.chat(it.id) }
+            // A chat going on as a Terminal shows the agent's own program; the room still listens for its way back.
+            chat?.let { LaunchedEffect(it, host.bridge, host.connectionId, host.interactive) { it.attach() } }
+            chat?.formQuestion?.let { form -> FormQuestion(chat, form) }
+            val room = chat?.takeIf { it.state?.form != "terminal" }
             Box(Modifier.fillMaxWidth().weight(1f).onPreviewKeyEvent { state.tabShortcut(it.nativeKeyEvent) }) {
                 val document = active?.document
                 if (document != null) {

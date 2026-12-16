@@ -190,8 +190,8 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                         Choice(G.ClipboardPaste, R.string.paste, "chat-paste") { adding = false; paste() }
                     }
                 }
-                Options(room) { keyboard?.hide(); sheet = true }
-                Spacer(Modifier.weight(1f))
+                // The options give way to Send at the largest text, never the other way round.
+                Box(Modifier.weight(1f)) { Options(room) { keyboard?.hide(); sheet = true } }
                 val stop = working && empty
                 val label = t(if (stop) R.string.chat_stop else R.string.chat_send)
                 Box {
@@ -227,7 +227,7 @@ private fun Options(room: ChatRoom, open: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically) {
         if (model != null) Row(Modifier.height(36.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(model.shown, color = ink.muted, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(model.shown, color = ink.muted, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (effort != null) Text(effort.shown, color = ink.quiet, fontSize = 14.5.sp, maxLines = 1)
         }
         if (mode != null) Text(mode.shown, Modifier.padding(horizontal = 9.dp), color = ink.muted, fontSize = 14.5.sp,

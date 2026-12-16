@@ -2,6 +2,9 @@ package com.bgnresearch.moonship
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -134,19 +137,25 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem) {
         }
         room.answer(card, answers)
     }
+    // The next question shows from its title, where the foot had scrolled to the buttons.
+    val top = remember(card.id) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    LaunchedEffect(at) { if (at > 0) top.bringIntoView() }
     CardFrame("question-${card.id}") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.bringIntoViewRequester(top), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { CardTitle(question.optString("title").ifEmpty { card.title }) }
             if (questions.size > 1) Text(t(R.string.chat_plan_of, at + 1, questions.size), color = ink.quiet, fontSize = 13.5.sp)
         }
         room.answerProblem[card.id]?.let { Text(it, Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp) }
-        Column(Modifier.padding(top = 10.dp).heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+        // The foot scrolls as a whole where the card is taller than its room.
+        Column(Modifier.padding(top = 10.dp)) {
             val choices = question.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
             for ((index, choice) in choices.withIndex()) {
                 val cid = choice.optString("id")
                 val on = cid in picked
                 Option(index + 1, choice.optString("name"), choice.optString("about").ifEmpty { null }, on, many, "choice-$cid") {
-                    chosen[id] = if (many) (if (on) picked - cid else picked + cid) else listOf(cid)
+                    // From what is chosen now: two presses within one frame both count.
+                    val now = chosen[id].orEmpty()
+                    chosen[id] = if (many) (if (cid in now) now - cid else now + cid) else listOf(cid)
                     if (!many) { own.remove(id); writing = false }
                 }
             }
@@ -176,8 +185,9 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem) {
 private fun Option(number: Int, name: String?, about: String?, on: Boolean, many: Boolean, tag: String, choose: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 0.dp).clip(RoundedCornerShape(15.dp))
         .background(if (on) ink.text.copy(alpha = .08f) else Color.Transparent)
-        .clickable(role = if (many) Role.Checkbox else Role.RadioButton, onClick = choose)
-        .semantics { selected = on }.padding(horizontal = 12.dp, vertical = 11.dp).testTag(tag),
+        // TalkBack says a box as ticked or not, a round one as chosen or not.
+        .then(if (many) Modifier.toggleable(on, role = Role.Checkbox) { choose() } else Modifier.selectable(on, role = Role.RadioButton, onClick = choose))
+        .padding(horizontal = 12.dp, vertical = 11.dp).testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.padding(top = 0.dp).size(22.dp).clip(if (many) RoundedCornerShape(6.dp) else CircleShape)
             .then(if (on) Modifier.background(ink.text) else Modifier.border(1.5.dp, ink.quiet, if (many) RoundedCornerShape(6.dp) else CircleShape)),
@@ -200,7 +210,9 @@ internal fun Blocked(room: ChatRoom) {
     val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
     val limit = chat.limitUntil
     when {
-        chat.signin -> Line(t(R.string.chat_signin, name), t(R.string.chat_signin_action), "chat-signin") { room.form("terminal") }
+        // Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
+        chat.signin && room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "signin" } ->
+            Line(t(R.string.chat_signin, name), t(R.string.chat_signin_action), "chat-signin") { room.changeForm("terminal") }
         // The agent's own note says it, with its action, where there is one.
         limit != null && limit > System.currentTimeMillis() &&
             room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "continue-at-reset" } -> {
@@ -221,4 +233,26 @@ private fun Line(words: String, action: String?, tag: String, act: () -> Unit) {
             Text(action, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
         }
     }
+}
+
+/** Going on as a Terminal, or back, stops what runs: said first, asked once. */
+@Composable
+internal fun FormQuestion(room: ChatRoom, form: String) {
+    val doing = room.state?.doing
+    val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { room.formQuestion = null },
+        containerColor = ink.card,
+        title = { Text(t(if (form == "terminal") R.string.chat_as_terminal_title else R.string.chat_as_chat_title)) },
+        text = {
+            Text(room.formProblem ?: if (doing != null) t(R.string.chat_form_stops_doing, name, doing) else t(R.string.chat_form_stops, name),
+                color = if (room.formProblem != null) ink.danger else ink.muted)
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton({ room.form(form) }, Modifier.testTag("form-confirm"), enabled = !room.formStopping) {
+                Text(t(if (form == "terminal") R.string.chat_as_terminal else R.string.chat_as_chat), color = ink.danger)
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton({ room.formQuestion = null }) { Text(t(R.string.cancel), color = ink.text) } },
+    )
 }

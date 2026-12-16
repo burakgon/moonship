@@ -24,10 +24,16 @@ import org.json.JSONObject
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One chat of a computer, as the phone holds it: its [ChatLine] over the
  * computer's current Bridge, and what is drawn. It outlives a Bridge: on the
  * next one it says hello with what it holds and hears only what changed. */
+/** Agents a computer can hold a chat with, as 0.18 has them. */
+internal val CHAT_AGENTS = setOf("claude")
+
 internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String) {
     /** How this phone signs its answers. */
     val by: String = deviceName(host.app)
@@ -192,13 +198,56 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
         }
     }
 
+    /** What the agent said to an action of one of its notes, by the note's id. */
+    val actProblem = mutableStateMapOf<String, String>()
+
     fun act(item: ChatItem, action: String) {
-        host.scope.launch { try { line.act(item.id, action) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+        // Signing in is done in the agent's own program, in the Terminal.
+        if (action == "signin") return changeForm("terminal")
+        actProblem.remove(item.id)
+        host.scope.launch {
+            try { line.act(item.id, action) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (refused: ChatRefusal) { actProblem[item.id] = refused.words }
+            catch (_: Exception) {}
+        }
     }
 
-    /** Chat or terminal: the same conversation, the other way. */
+    /** A form change that would stop what runs, waiting for the person's word. */
+    var formQuestion by mutableStateOf<String?>(null)
+    /** Stopping what runs on the way to the other form. */
+    var formStopping by mutableStateOf(false)
+    /** Why the program would not change its form, in its words. */
+    var formProblem by mutableStateOf<String?>(null)
+
+    /** Only while nothing runs; otherwise what would be stopped is said first. */
+    fun changeForm(form: String) {
+        formProblem = null
+        if (state?.working == true) formQuestion = form else form(form)
+    }
+
+    /** Chat or terminal: the same conversation, the other way. The program changes it only while nothing runs,
+     * so what runs is stopped first, once the person said so. */
     fun form(form: String) {
-        host.scope.launch { try { line.control("form", form) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+        host.scope.launch {
+            try {
+                if (state?.working == true) {
+                    formStopping = true
+                    line.stop(state?.can?.contains("hard") == true)
+                    withTimeoutOrNull(20_000) { snapshotFlow { state?.working == true }.first { !it } }
+                }
+                line.control("form", form)
+                formQuestion = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: ChatRefusal) {
+                formProblem = refused.words
+            } catch (_: Exception) {
+                formQuestion = null
+            } finally {
+                formStopping = false
+            }
+        }
     }
 
     /** The oldest card that waits for an answer. */
