@@ -10,10 +10,8 @@ use std::time::Instant;
 // individual GL areas can select one. Since 4.14 it prefers GLES on
 // Wayland. Our grid shader and the GL area use desktop GL 3.3.
 static GL_PREFERENCE: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
-static DESKTOP: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 pub fn prepare_desktop() {
-    let _ = DESKTOP.set(());
     let original = std::env::var_os("GDK_DEBUG");
     let mut flags = original.clone().unwrap_or_default();
     if flags
@@ -92,89 +90,6 @@ unsafe extern "C" {
     fn inotify_rm_watch(fd: i32, wd: i32) -> i32;
     fn sysconf(name: i32) -> i64;
     fn getpgid(pid: Pid) -> Pid;
-}
-
-/// libcrypto's one-shot SHA-256 ABI is the same in OpenSSL 3 and 4.
-/// Resolve on demand to keep the desktop and plain CLI independent of
-/// the distribution's OpenSSL soname.
-pub fn sha256(data: &[u8]) -> [u8; 32] {
-    // Background desktop reads can finish after libcrypto's exit handler
-    // has torn down its providers. GLib is already required by GTK.
-    if DESKTOP.get().is_some() {
-        return desktop::sha256(data);
-    }
-    type Hash = unsafe extern "C" fn(*const u8, usize, *mut u8) -> *mut u8;
-    static SHA256: std::sync::OnceLock<Hash> = std::sync::OnceLock::new();
-    let hash = SHA256.get_or_init(|| {
-        unsafe extern "C" {
-            fn dlopen(file: *const c_char, mode: i32) -> *mut c_void;
-            fn dlsym(lib: *mut c_void, symbol: *const c_char) -> *mut c_void;
-        }
-        for name in [c"libcrypto.so.4", c"libcrypto.so.3"] {
-            // SAFETY: both strings are terminated, the library remains
-            // loaded, and Hash is the public SHA256 declaration.
-            unsafe {
-                let lib = dlopen(name.as_ptr(), 1);
-                if !lib.is_null() {
-                    let f = dlsym(lib, c"SHA256".as_ptr());
-                    if !f.is_null() {
-                        return std::mem::transmute::<*mut c_void, Hash>(f);
-                    }
-                }
-            }
-        }
-        panic!("Moonship needs the system OpenSSL 3 or 4 library")
-    });
-    let mut digest = [0; 32];
-    // SAFETY: data and digest are disjoint with the requested lengths.
-    let result = unsafe { hash(data.as_ptr(), data.len(), digest.as_mut_ptr()) };
-    assert!(!result.is_null(), "system SHA-256 failed");
-    digest
-}
-
-#[test]
-fn desktop_digests_match_the_headless_cli() {
-    for data in [&b""[..], b"abc", &[0x5a; 4097]] {
-        assert_eq!(desktop::sha256(data), sha256(data));
-    }
-}
-
-#[test]
-fn desktop_hashes_remain_available_during_process_exit() {
-    const CHILD: &str = "MOONSHIP_TEST_LATE_DIGEST";
-    if std::env::var_os(CHILD).is_some() {
-        unsafe extern "C" {
-            fn atexit(callback: extern "C" fn()) -> i32;
-        }
-        extern "C" fn late_digest() {
-            // A background Explorer can still be reading when GTK exits.
-            if let Ok(hash) = std::panic::catch_unwind(|| sha256(b"abc")) {
-                eprintln!("late digest {hash:02x?}");
-            }
-        }
-        // SAFETY: the callback has static lifetime. Register it first so
-        // it runs after cleanup handlers installed by the first digest.
-        assert_eq!(unsafe { atexit(late_digest) }, 0);
-        prepare_desktop();
-        let _ = sha256(b"abc");
-        return;
-    }
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "desktop_hashes_remain_available_during_process_exit",
-            "--nocapture",
-        ])
-        .env(CHILD, "1")
-        .env("GDK_DEBUG", "gl-prefer-gl")
-        .output()
-        .unwrap();
-    let log = String::from_utf8_lossy(&result.stderr);
-    let expected = sha256(b"abc");
-    assert!(
-        result.status.success() && log.contains(&format!("late digest {expected:02x?}")),
-        "{} {log}",
-        result.status
-    );
 }
 
 /// A follower wants the newest Facts, even when its consumer stalls.
@@ -643,13 +558,20 @@ impl Kqueue {
 /// installing process is interrupted. RENAME_EXCHANGE requires one mount.
 pub fn exchange_paths(a: &std::path::Path, b: &std::path::Path) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
-    unsafe extern "C" {
-        fn renameat2(old_dir: i32, old: *const c_char, new_dir: i32, new: *const c_char, flags: u32) -> i32;
-    }
     let a = CString::new(a.as_os_str().as_bytes())?;
     let b = CString::new(b.as_os_str().as_bytes())?;
     // SAFETY: both NUL-terminated paths outlive this system call.
     check(unsafe { renameat2(-100, a.as_ptr(), -100, b.as_ptr(), 2) }).map(drop)
+}
+
+/// Asked of the kernel itself: not every C library has a name for it.
+///
+/// # Safety
+/// Both names are terminated, and the directories are open or -100.
+pub unsafe fn renameat2(old_dir: i32, old: *const c_char, new_dir: i32, new: *const c_char, flags: u32) -> i32 {
+    const NUMBER: i64 = if cfg!(target_arch = "aarch64") { 276 } else { 316 };
+    // SAFETY: the caller's; the kernel takes these five.
+    unsafe { syscall(NUMBER, old_dir, old, new_dir, new, flags) as i32 }
 }
 
 #[cfg(test)]

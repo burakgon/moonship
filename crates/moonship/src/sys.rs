@@ -23,6 +23,10 @@ mod os;
 pub use os::*;
 #[path = "sys/document.rs"]
 pub mod document;
+#[cfg(any(target_os = "linux", test))]
+mod sha256;
+#[cfg(target_os = "linux")]
+pub use sha256::sha256;
 use os::{MAP_ANON, NSIG, O_NOCTTY, O_NONBLOCK, SIG_SETMASK, TIOCGWINSZ, TIOCSCTTY, TIOCSWINSZ, Termios};
 
 pub type Pid = i32;

@@ -20,10 +20,12 @@ unsafe extern "C" {
     fn mkdirat(dir: i32, name: *const c_char, mode: Mode) -> i32;
     fn linkat(src: i32, a: *const c_char, dst: i32, b: *const c_char, flags: i32) -> i32;
     fn unlinkat(dir: i32, name: *const c_char, flags: i32) -> i32;
-    #[cfg_attr(target_os = "macos", link_name = "renameatx_np")]
-    #[cfg_attr(target_os = "linux", link_name = "renameat2")]
+    #[cfg(target_os = "macos")]
+    #[link_name = "renameatx_np"]
     fn exchange(src: i32, a: *const c_char, dst: i32, b: *const c_char, flags: u32) -> i32;
 }
+#[cfg(target_os = "linux")]
+use os::renameat2 as exchange;
 
 fn component(name: &str) -> io::Result<CString> {
     if matches!(name, "" | "." | "..") || name.contains('/') {
