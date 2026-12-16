@@ -62,16 +62,14 @@ struct MainArea: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .tint(.primary)
-        .navigationBarBackButtonHidden(size == .compact)
-        .background { if size == .compact { SwipeBack().frame(width: 0, height: 0) } }
+        .background {
+            if size == .compact { BackTitle(waiting: fleet.waiting(besides: host)).frame(width: 0, height: 0) }
+        }
 
         .toolbar(immersive ? .hidden : .automatic, for: .navigationBar)
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .toolbar {
-            if size == .compact {
-                ToolbarItem(placement: .topBarLeading) { WorkspaceBack(host: host) }
-            }
             if let terminal = host.selectedTerminal {
                 ToolbarItem(placement: .principal) { WorkspaceHeading(host: host, terminal: terminal) }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -124,29 +122,13 @@ private struct ShipWatch: Equatable {
 
 /// Back to the list, with how many other workspaces wait for the person,
 /// as a messaging app counts unread conversations.
-struct WorkspaceBack: View {
-    let host: Computer
-    @Environment(Fleet.self) private var fleet
-
-    var body: some View {
+extension Fleet {
+    /// Workspaces that wait for the person, besides the one of `host` in front.
+    func waiting(besides host: Computer) -> Int {
         let here = host.projects.row(for: host.selected)?.id
-        let waiting = fleet.computers.filter(\.online).reduce(0) { sum, computer in
+        return computers.filter(\.online).reduce(0) { sum, computer in
             sum + computer.entries.filter { $0.state == .waiting && !(computer === host && $0.id == here) }.count
         }
-        Button {
-            fleet.compactColumn = .sidebar
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold))
-                if waiting > 0 {
-                    Text(waiting, format: .number).font(.subheadline.weight(.semibold)).monospacedDigit()
-                }
-            }
-            .padding(.horizontal, waiting > 0 ? 4 : 0)
-        }
-        .tint(.primary)
-        .accessibilityLabel(waiting > 0 ? Text("Workspaces, \(waiting) waiting") : Text("Workspaces"))
-        .accessibilityIdentifier("workspace-back")
     }
 }
 

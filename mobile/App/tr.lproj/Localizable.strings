@@ -957,3 +957,7 @@
 "into %@" = "%@ dalına";
 "today" = "bugün";
 "yesterday" = "dün";
+"Every workspace of every computer is on one list, and the one that waits for you says so. Tap it to answer." = "Bütün bilgisayarların bütün çalışma alanları tek bir listede; seni bekleyen bunu söyler. Yanıtlamak için ona dokun.";
+"**Changes** names the next step: commit, push or open the pull request." = "**Değişiklikler** sıradaki adımı söyler: commit, gönderme veya çekme isteği açma.";
+"Start a workspace from one field: say what the agent should do." = "Tek bir alandan çalışma alanı başlat: asistanın ne yapacağını yaz.";
+"Changes and tasks need an updated Moonship on the computer." = "Değişiklikler ve görevler için bilgisayardaki Moonship’in güncel olması gerekir.";

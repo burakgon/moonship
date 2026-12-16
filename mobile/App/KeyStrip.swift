@@ -231,6 +231,7 @@ struct KeyBarAttach: View {
                 terminal.keyboard = false
                 fleet.panel = .compose(host.id, terminal.id)
             }
+            .accessibilityIdentifier("compose-from-key-bar")
             Button("Photo", systemImage: "photo") { photos = true }.disabled(!host.canInteract)
             Button("File", systemImage: "doc") { files = true }.disabled(!host.canInteract)
             Button("Paste", systemImage: "doc.on.clipboard") {

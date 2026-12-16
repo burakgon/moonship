@@ -98,26 +98,43 @@ struct NavigationEvents: View {
 
 /// The workspace screen has its own back button, with how many others wait.
 /// Hiding the system one also stops its swipes back; this keeps them.
-struct SwipeBack: UIViewControllerRepresentable {
-    @MainActor private final class Gate: NSObject, UIGestureRecognizerDelegate {
-        static let shared = Gate()
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            (gesture.view?.next as? UINavigationController)?.viewControllers.count ?? 2 > 1
-        }
-    }
+/// Titles the system back button of a workspace on a phone with the number
+/// of other workspaces that wait, as a messaging app does. The system's
+/// button keeps the system's edge swipe; a hidden one turns it off.
+struct BackTitle: UIViewControllerRepresentable {
+    let waiting: Int
 
     final class Probe: UIViewController {
+        var waiting = 0
+
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             attach()
         }
+
+        /// The list is the first screen of the stack the workspace was pushed on.
         func attach() {
-            guard let navigation = navigationController else { return }
-            navigation.interactivePopGestureRecognizer?.delegate = Gate.shared
-            navigation.interactiveContentPopGestureRecognizer?.delegate = Gate.shared
+            var next = parent
+            while let controller = next {
+                if let navigation = controller as? UINavigationController, navigation.viewControllers.count > 1,
+                    let list = navigation.viewControllers.first
+                {
+                    let back = UIBarButtonItem(
+                        title: waiting > 0 ? waiting.formatted() : "", style: .plain, target: nil, action: nil)
+                    back.accessibilityLabel =
+                        waiting > 0
+                        ? String(localized: "Workspaces, \(waiting) waiting") : String(localized: "Workspaces")
+                    list.navigationItem.backBarButtonItem = back
+                    list.navigationItem.backButtonDisplayMode = waiting > 0 ? .default : .minimal
+                }
+                next = controller.parent
+            }
         }
     }
 
     func makeUIViewController(context: Context) -> Probe { Probe() }
-    func updateUIViewController(_ probe: Probe, context: Context) { probe.attach() }
+    func updateUIViewController(_ probe: Probe, context: Context) {
+        probe.waiting = waiting
+        probe.attach()
+    }
 }

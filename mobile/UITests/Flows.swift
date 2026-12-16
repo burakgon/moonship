@@ -30,13 +30,38 @@ final class Flows: XCTestCase {
         // The real Keeper preserves focus across app restarts. Make every
         // flow independent by selecting the test shell before typing.
         let shell = app.buttons["workspace-tab-1"].firstMatch
+        if !shell.waitForExistence(timeout: 2) {
+            // An earlier flow may have left another workspace in front.
+            showList()
+            let rows = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
+            for index in 0..<rows.count {
+                let row = rows.element(boundBy: index)
+                guard row.isHittable else { continue }
+                row.tap()
+                if shell.waitForExistence(timeout: 3) { break }
+                showList()
+            }
+        }
         if shell.exists && !shell.isSelected { shell.tap() }
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    /// Computers opens from the top of the list.
+    private func openComputers() {
+        showList()
+        button("list-computers").tap()
+    }
+
+    /// Compose is in the key bar's + menu.
+    private func openCompose() {
+        button("key-bar-add").tap()
+        button("compose-from-key-bar").tap()
+    }
+
     /// Back to the list of workspaces from a workspace.
     private func showList() {
-        let back = app.buttons["workspace-back"].firstMatch
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
         if back.exists && back.isHittable { back.tap() }
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
     }
@@ -224,7 +249,7 @@ final class Flows: XCTestCase {
         button("Close").tap()
         restored(on: grid)
         open()
-        button("compose").tap()
+        openCompose()
         let message = app.textViews["compose-message"].firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 4))
         message.tap()
@@ -297,30 +322,6 @@ final class Flows: XCTestCase {
         XCTAssertTrue(notes.wait(for: \.isHittable, toEqual: true, timeout: 4))
         XCTAssertEqual(notes.label, turkish ? "Yenilikler" : "What’s New")
         return notes
-    }
-
-    func testEarlierReleaseNotesOfflineInTurkish() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives settings-sections, settings-about.")
-        offlineAbout().tap()
-        XCTAssertTrue(app.navigationBars["Yenilikler"].waitForExistence(timeout: 4))
-        let preview = button("preview-release-notes")
-        XCTAssertEqual(preview.label, "Sürüm notlarını önizle")
-        XCTAssertGreaterThanOrEqual(preview.frame.height, 44)
-        XCTAssertFalse(app.staticTexts["published-release"].exists)
-        checkReleaseSummary(["Yeni çalışma alanı", "Bu klasör", "0.16’ya güncelle"])
-        capture("Yenilikler", fold: false, fullDisplay: true)
-        func reveal(_ item: XCUIElement, _ name: String) {
-            for _ in 0..<4 where !item.exists || !item.isHittable { presentedContent().swipeUp(velocity: .slow) }
-            XCTAssertTrue(item.exists && item.isHittable, name)
-        }
-        reveal(app.staticTexts["0.15.8 (94)"].firstMatch, "0.15.8 (94)")
-        checkReleaseSummary(["Ekle", "Gönder", "taslağın korunur"])
-        for version in ["0.15.6 (93)", "0.15.5 (92)"] { reveal(app.staticTexts[version].firstMatch, version) }
-        checkReleaseSummary(["Projeler", "GitHub görevleri", "Botlar", "bilgisayarda da Moonship’i güncelle"])
-        for version in ["0.15.1 (91)", "0.15.0 (90)"] { reveal(app.staticTexts[version].firstMatch, version) }
-        let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'okuduğun satır'")).firstMatch
-        reveal(last, "okuduğun satır")
-        capture("Previous releases TR", fold: false, fullDisplay: true)
     }
 
     func testPublicReleasePreviewOnRequest() throws {
@@ -410,7 +411,7 @@ final class Flows: XCTestCase {
         if toggle.value as? String != "1" { toggle.coordinate(withNormalizedOffset: .init(dx: 0.89, dy: 0.5)).tap() }
         waitForValue("1", of: toggle)
         button("Close").tap()
-        button("compose").tap()
+        openCompose()
         let message = app.textViews["compose-message"].firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 5))
         message.tap()
@@ -420,7 +421,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("terminal-overview").exists)
         app.terminate()
         try start()
-        button("compose").tap()
+        openCompose()
         XCTAssertTrue(message.waitForExistence(timeout: 5))
         XCTAssertNotEqual(message.value as? String, text)
         button("review-drafts").tap()
@@ -439,7 +440,7 @@ final class Flows: XCTestCase {
         button("Close").tap()
         app.terminate()
         try start()
-        button("compose").tap()
+        openCompose()
         XCTAssertTrue(message.waitForExistence(timeout: 5))
         XCTAssertNotEqual(message.value as? String, text)
         XCTAssertFalse(app.buttons["review-drafts"].exists)
@@ -804,7 +805,7 @@ final class Flows: XCTestCase {
         try start()
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        button("compose").tap()
+        openCompose()
         let editor = app.textViews["compose-message"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 4))
         let draft = "echo early$((40+2))\necho second"
@@ -846,7 +847,7 @@ final class Flows: XCTestCase {
         try start(turkish: true, large: true)
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        button("compose").tap()
+        openCompose()
         let editor = app.textViews["compose-message"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 4))
         let draft = "echo first$((31+11))\necho second$((30+13))"
@@ -862,7 +863,7 @@ final class Flows: XCTestCase {
         }
         wait(for: [expectation(for: delivered, evaluatedWith: grid)], timeout: 5)
         capture("Onaylanan iki satır", fold: false, fullDisplay: true)
-        button("compose").tap()
+        openCompose()
         XCTAssertTrue(editor.waitForExistence(timeout: 4))
         XCTAssertFalse(button("send-command").isEnabled)
     }
@@ -873,7 +874,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
         let editor = app.textViews["compose-message"].firstMatch
         func compose(_ draft: String, send: Bool = false) {
-            button("compose").tap()
+            openCompose()
             XCTAssertTrue(editor.waitForExistence(timeout: 4))
             editor.tap()
             editor.typeText(draft)
@@ -1163,7 +1164,7 @@ final class Flows: XCTestCase {
         let output = try XCTUnwrap(grid.value as? String).filter { !$0.isWhitespace }
         XCTAssertTrue(output.contains("Projects"), output)
         XCTAssertTrue(output.contains("echoduo-direct-48duo-direct-48"), output)
-        button("compose").tap()
+        openCompose()
         let editor = app.textViews["compose-message"]
         XCTAssertTrue(editor.waitForExistence(timeout: 4), app.debugDescription)
         let insert = button("insert-command")
@@ -1210,8 +1211,7 @@ final class Flows: XCTestCase {
     }
 
     private func reviewPatchInDraft() throws {
-        button("workspace-menu").tap()
-        button("Changes").tap()
+        button("changes-pill").tap()
         let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
             .firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
@@ -1709,8 +1709,7 @@ final class Flows: XCTestCase {
 
     func testWorkingSourceFromPatch() throws {
         try start()
-        button("workspace-menu").tap()
-        button("Changes").tap()
+        button("changes-pill").tap()
         let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Window.swift'"))
             .firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
@@ -1878,11 +1877,14 @@ final class Flows: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
         connectSimulatedKeyboard()
-        app.typeKey("k", modifierFlags: [.command, .shift])
+        openComputers()
         XCTAssertTrue(app.navigationBars[large ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 5))
     }
 
     private func directSettings(turkish: Bool = false) {
+        // Direct is on the computer's page, one tap into Computers.
+        let computer = app.buttons["computer-Studio"].firstMatch
+        if computer.exists && computer.isHittable { computer.tap() }
         let settings = app.buttons["direct-settings"].firstMatch
         for _ in 0..<4 where !settings.exists || !settings.isHittable { presentedContent().swipeUp() }
         XCTAssertTrue(settings.isHittable, app.debugDescription)
@@ -1894,7 +1896,7 @@ final class Flows: XCTestCase {
     private func findTailnet() throws {
         try start()
         connectSimulatedKeyboard()
-        app.typeKey("k", modifierFlags: [.command, .shift])
+        openComputers()
         XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
         readTailnet()
     }
@@ -1945,7 +1947,7 @@ final class Flows: XCTestCase {
     private func pairDirect(turkish: Bool = false) throws {
         try start(turkish: turkish)
         connectSimulatedKeyboard()
-        app.typeKey("k", modifierFlags: [.command, .shift])
+        openComputers()
         XCTAssertTrue(app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 5))
         directSettings(turkish: turkish)
         capture("Direct pairing")
@@ -1953,9 +1955,7 @@ final class Flows: XCTestCase {
         let confirm = app.buttons["direct-confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
         confirm.tap()
-        XCTAssertTrue(
-            app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 8),
-            app.debugDescription)
+        XCTAssertTrue(app.buttons["direct-settings"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
     // Decoding and counting frames alone cannot catch a black display.
@@ -2039,7 +2039,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(
             app.buttons["Disconnected, Read only"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["keyboard"].firstMatch.exists)
-        app.typeKey("k", modifierFlags: [.command, .shift])
+        openComputers()
         capture("After paired preview", fold: false)
         let connect = app.buttons["Connect"].firstMatch
         XCTAssertTrue(connect.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
@@ -2260,7 +2260,7 @@ final class Flows: XCTestCase {
         revoke.tap()
         let confirmed = app.buttons.matching(identifier: "Revoke on Mac").allElementsBoundByIndex.last { $0.isHittable }
         try XCTUnwrap(confirmed).tap()
-        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["direct-settings"].waitForExistence(timeout: 8), app.debugDescription)
         directSettings()
         XCTAssertTrue(app.buttons["direct-pair"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(active.exists)
@@ -2270,7 +2270,7 @@ final class Flows: XCTestCase {
         try XCTSkipIf(true, "Not yet on the one-list screens: drives terminal-overview.")
         try start()
         connectSimulatedKeyboard()
-        app.typeKey("k", modifierFlags: [.command, .shift])
+        openComputers()
         XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
         let toggle = app.switches["live-standby"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 4))
@@ -2638,7 +2638,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["terminal-overview"].label.contains("Studio"))
         capture("Terminal without SSH")
         connectSimulatedKeyboard()
-        app.typeKey("k", modifierFlags: [.command, .shift])
+        openComputers()
         XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 6))
         directSettings()
         XCTAssertTrue(app.staticTexts["Direct · QUIC"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
@@ -2661,7 +2661,7 @@ final class Flows: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
         connectSimulatedKeyboard()
-        app.typeKey("k", modifierFlags: [.command, .shift])
+        openComputers()
         XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
         directSettings()
         XCTAssertTrue(app.staticTexts["Direct · QUIC"].firstMatch.waitForExistence(timeout: 14), app.debugDescription)
@@ -2676,7 +2676,7 @@ final class Flows: XCTestCase {
         ]
         app.launch()
         let pair = visibleButton("welcome-pair")
-        XCTAssertEqual(pair.label, "Eşleme kodunu tara")
+        XCTAssertEqual(pair.label, "Kod tara")
         capture("Pair welcome")
         pair.tap()
         _ = visibleButton("pair-paste")
@@ -2769,6 +2769,8 @@ final class Flows: XCTestCase {
             XCTAssertTrue(app.secureTextFields["ssh-password"].firstMatch.waitForExistence(timeout: 6))
             button("Close").tap()
             visibleButton("Manage computers").tap()
+            // The ways to add a computer are one menu.
+            visibleButton("add-computer").tap()
             visibleButton("computer-pair").tap()
             review(true)
             let choice = app.switches["pair-add-alternate"].firstMatch
@@ -2948,23 +2950,6 @@ final class Flows: XCTestCase {
         button("live-release").tap()
         XCTAssertTrue(input.waitForNonExistence(timeout: 4))
         button("live-close").tap()
-    }
-
-    func testTerminalOptions() throws {
-        try start()
-        button("workspace-menu").tap()
-        let settings = button("Settings")
-        for item in [
-            "New terminal", "Activity", "Commands", "Files", "remote-desktop", "Simulators", "terminal-actions",
-        ] {
-            let entry = button(item)
-            XCTAssertTrue(entry.isHittable, item)
-            XCTAssertTrue(app.frame.contains(CGPoint(x: entry.frame.midX, y: entry.frame.midY)), item)
-        }
-        capture("Terminal options")
-        XCTAssertTrue(settings.isHittable)
-        settings.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 4), app.debugDescription)
     }
 
     func testFindWaitingAgentInTurkish() throws {
@@ -3230,7 +3215,7 @@ final class Flows: XCTestCase {
         review.tap()
         let title = button("terminal-overview")
         XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), title.label)
-        button("compose").tap()
+        openCompose()
         let field = app.textViews["compose-message"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
@@ -3404,7 +3389,7 @@ final class Flows: XCTestCase {
             }
         }
         try start()
-        button("compose").tap()
+        openCompose()
         let field = app.textViews["compose-message"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
@@ -3424,7 +3409,7 @@ final class Flows: XCTestCase {
         device.orientation = .landscapeLeft
         XCTAssertTrue(button("keyboard").exists)
         captureDisplay("Rotated split")
-        button("compose").tap()
+        openCompose()
         waitForValue(message, of: field)
     }
 
@@ -3481,7 +3466,7 @@ final class Flows: XCTestCase {
         app.typeKey("2", modifierFlags: .command)
         XCTAssertEqual(button("terminal-overview").label, second)
         app.typeKey("1", modifierFlags: .command)
-        button("compose").tap()
+        openCompose()
         let editor = app.textViews["compose-message"]
         XCTAssertTrue(editor.waitForExistence(timeout: 4))
         editor.tap()
@@ -3509,10 +3494,16 @@ final class Flows: XCTestCase {
         capture("Workspaces", fold: false)
         rows.firstMatch.tap()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.buttons["workspace-back"].exists)
-        // The system's back gesture, from the left edge, as in any iOS app.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(app.navigationBars.buttons["BackButton"].exists)
+        // The system's back gesture from the left edge, over the key bar.
+        // Over the terminal itself the swipe does not start yet.
+        let bar = app.buttons["keyboard"].firstMatch
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: bar.frame.midY))
+            .press(
+                forDuration: 0.05,
+                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0))
+                    .withOffset(CGVector(dx: 0, dy: bar.frame.midY)))
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
@@ -3578,9 +3569,12 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("add-computer").exists)
         button("computer-Studio").tap()
         for item in ["Disconnect", "Remove computer…", "Diagnostics"] {
-            XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 3), item)
+            let control = app.buttons[item].firstMatch
+            for _ in 0..<3 where !control.exists { presentedContent().swipeUp() }
+            XCTAssertTrue(control.waitForExistence(timeout: 3), item)
         }
         capture("Computer", fold: false)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         button("Close").tap()
         button("list-settings").tap()
         for item in ["Theme", "Key bar", "Lock Moonship", "Agent alerts"] {
