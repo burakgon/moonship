@@ -61,7 +61,7 @@ final class Flows: XCTestCase {
 
     /// Back to the list of workspaces from a workspace.
     private func showList() {
-        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        let back = app.buttons["BackButton"].firstMatch
         if back.exists && back.isHittable { back.tap() }
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
     }
@@ -3494,7 +3494,7 @@ final class Flows: XCTestCase {
         capture("Workspaces", fold: false)
         rows.firstMatch.tap()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.navigationBars.buttons["BackButton"].exists)
+        XCTAssertTrue(app.buttons["BackButton"].exists)
         // The system's back gesture from the left edge, over the key bar.
         // Over the terminal itself the swipe does not start yet.
         let bar = app.buttons["keyboard"].firstMatch
@@ -3574,7 +3574,8 @@ final class Flows: XCTestCase {
             XCTAssertTrue(control.waitForExistence(timeout: 3), item)
         }
         capture("Computer", fold: false)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // The Duo's cover puts the back button in its side column.
+        button("BackButton").tap()
         button("Close").tap()
         button("list-settings").tap()
         for item in ["Theme", "Key bar", "Lock Moonship", "Agent alerts"] {
