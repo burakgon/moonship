@@ -273,6 +273,26 @@ fn a_closed_panel_tells_the_lines_and_never_asks_github() {
 }
 
 #[test]
+fn an_agent_keeps_eighty_columns_until_the_panel_is_asked_for() {
+    let mut ship = Ship::with(|_, folder| std::fs::write(folder.join("README.md"), "two\n").unwrap());
+    ship.see("\nship-file 0 ");
+    ship.app.ask("resize 1100 700");
+    let scene = ship.app.scene();
+    assert!(!scene.contains("\npanel ") && scene.contains("\nbutton panel "), "{scene}");
+    assert!(scene.contains(" +1 −1\n"), "the button tells the lines: {scene}");
+    ship.app.ask("command 67");
+    let [_, _, width, _] = rect_of(&ship.app.scene(), "card window ");
+    assert!(ship.app.scene().contains("\npanel right ") && width >= 2 * 420, "{}", ship.app.scene());
+    ship.app.ask("resize 860 700");
+    assert!(!ship.app.scene().contains("\npanel "), "{}", ship.app.scene());
+    ship.app.ask("resize 1100 700");
+    assert!(ship.app.scene().contains("\npanel right "), "{}", ship.app.scene());
+    ship.app.ask("command 67");
+    ship.app.ask("resize 1600 900");
+    assert!(!ship.app.scene().contains("\npanel "), "closed by hand it stays away: {}", ship.app.scene());
+}
+
+#[test]
 fn a_narrow_window_lays_the_panel_over_the_card() {
     let mut ship = Ship::with(|_, folder| std::fs::write(folder.join("README.md"), "two\n").unwrap());
     ship.see("\nship-file 0 ");

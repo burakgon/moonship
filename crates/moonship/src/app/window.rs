@@ -75,6 +75,7 @@ type Controls = Arc<Mutex<VecDeque<String>>>;
 /// The user's default that keeps the Sidebar put away, and the View
 /// menu's item's titles for what it does next.
 const PANEL_HIDDEN: &str = "InspectorHidden";
+const PANEL_OPEN: &str = "InspectorOpen";
 const SIDEBAR_HIDDEN: &str = "SidebarHidden";
 
 /// The user's default that keeps how wide the Sidebar's edge made it, in
@@ -284,7 +285,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     // must leave the user's defaults alone.
     if !control {
         bar.hide(native::remembered(SIDEBAR_HIDDEN));
-        bar.panel_hidden = native::remembered(PANEL_HIDDEN);
+        bar.panel_open = match (native::remembered(PANEL_HIDDEN), native::remembered(PANEL_OPEN)) {
+            (true, _) => Some(false),
+            (false, open) => open.then_some(true),
+        };
         if let Some(width) = native::remembered_number(PANEL_WIDTH).filter(|w| w.is_finite()) {
             bar.panel_width = Bar::remembered_panel(width);
         }
@@ -3256,6 +3260,7 @@ impl Viewer {
             }
             return;
         };
+        bar.cell = cell.0;
         bar.lay_out(self.size, scale);
         for pane in &mut self.panes {
             let Some(shown) = bar.panes().iter().find(|shown| shown.id == pane.id) else { continue };

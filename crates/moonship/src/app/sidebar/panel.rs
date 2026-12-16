@@ -42,8 +42,10 @@ impl Panel {
 pub const WIDTH: f64 = 304.0;
 const LEAST: f64 = 240.0;
 const MOST: f64 = 520.0;
-/// What the card keeps beside it.
-const CARD: f64 = 424.0;
+/// What the card keeps beside it, and the columns a Terminal has in that
+/// where the panel comes by itself.
+const CARD: f64 = 420.0;
+const COLUMNS: i32 = 80;
 const PILL_GAP: f64 = 8.0;
 
 impl Bar {
@@ -65,10 +67,12 @@ impl Bar {
     }
 
     pub(super) fn panel_beside(&self) -> Option<Rect> {
-        if self.panel_hidden || !self.panel_fits() {
-            return None;
-        }
-        Some(self.panel_column(self.panel_room()))
+        let panel = self.panel_column(self.panel_room());
+        let open = self.panel_open.unwrap_or_else(|| {
+            let left = self.panel_room() + self.px(CARD) - panel.width;
+            left - 2 * self.px(size::MAIN_X) >= COLUMNS * self.cell as i32
+        });
+        (open && self.panel_fits()).then_some(panel)
     }
 
     /// In a window too narrow for both, the panel lies over the card while

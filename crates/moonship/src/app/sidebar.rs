@@ -352,10 +352,14 @@ pub struct Bar {
     pub starting: Vec<starts::Row>,
     pub leaving: HashSet<String>,
     pub panel: Panel,
-    pub panel_hidden: bool,
+    /// Whether the user opened the panel or closed it. Until they do, it
+    /// comes by itself where there is room for it.
+    pub panel_open: Option<bool>,
     /// In a window too narrow for the panel it lies over the card.
     panel_peeking: bool,
     pub panel_width: f64,
+    /// How wide a Terminal's cell is, in pixels.
+    pub cell: usize,
     /// What is told of the changes while the panel is closed.
     pub pill: Option<super::shipping::Pill>,
     pub projects: super::projects::Projects,
@@ -433,9 +437,10 @@ impl Bar {
             starting: Vec::new(),
             leaving: HashSet::new(),
             panel: Panel::default(),
-            panel_hidden: false,
+            panel_open: None,
             panel_peeking: false,
             panel_width: panel::WIDTH,
+            cell: 0,
             pill: None,
             projects: Default::default(),
             tabs: Default::default(),
@@ -487,7 +492,7 @@ impl Bar {
         self.full_screen = old.full_screen;
         self.hidden = old.hidden;
         self.panel = old.panel;
-        self.panel_hidden = old.panel_hidden;
+        (self.panel_open, self.cell) = (old.panel_open, old.cell);
         self.panel_width = old.panel_width;
         self.list = std::mem::take(&mut old.list);
         self.list.reveal = true;
@@ -2381,14 +2386,35 @@ mod tests {
         assert!(bar.panel_grip(f64::from(panel.x - 3), 400.));
         assert!(bar.resize_panel(900.) && bar.panel_width == 520.);
         bar.lay_out((1200, 800), 1.0);
-        assert!(bar.card().width >= 424, "{:?}", bar.card());
+        assert!(bar.card().width >= 420, "{:?}", bar.card());
         bar.lay_out((900, 800), 1.0);
         assert!(bar.panel().is_none() && !bar.panel_fits() && place(&bar, "button changes").is_none());
         bar.lay_out((1280, 800), 1.0);
-        bar.panel_hidden = true;
+        bar.panel_open = Some(false);
         bar.lay_out((1280, 800), 1.0);
         assert!(bar.panel().is_none() && place(&bar, "button panel").is_some() && place(&bar, "button changes").is_none());
         assert_eq!(bar.card().x + bar.card().width, 1274);
+    }
+
+    #[test]
+    fn by_itself_the_panel_comes_only_where_a_terminal_keeps_eighty_columns() {
+        let mut bar = window(&[1], (1280, 800));
+        bar.cell = 8;
+        let mut lay = |open, width| {
+            bar.panel_open = open;
+            bar.lay_out((width, 800), 1.0);
+            (bar.panel().is_some(), bar.panes()[0].room.width / 8)
+        };
+        let shown: Vec<_> = (900..1600).filter(|&width| lay(None, width).0).collect();
+        // From one width on, and that is the least that has the room.
+        assert_eq!(shown.len(), 1600 - shown[0]);
+        assert_eq!((lay(None, shown[0]).1, lay(Some(true), shown[0] - 1).1), (80, 79));
+        assert!((1230..=1280).contains(&shown[0]), "{}", shown[0]);
+        // Opened by hand it stays as long as the card keeps its own least.
+        assert!(lay(Some(true), 1100).0 && !lay(Some(true), 900).0 && lay(Some(true), 1100).0);
+        assert!(!lay(Some(false), 1599).0);
+        // Where there is none, its button is there.
+        assert!(!lay(None, 1100).0 && place(&bar, "button panel").is_some());
     }
 
     #[test]
@@ -2423,7 +2449,7 @@ mod tests {
         bar.lay_out((1280, 800), 1.0);
         let plain = place(&bar, "button panel").unwrap();
         assert!(!bar.describe().contains("+42"), "an open panel says it itself");
-        bar.panel_hidden = true;
+        bar.panel_open = Some(false);
         bar.lay_out((1280, 800), 1.0);
         let pill = place(&bar, "button panel").unwrap();
         assert!(pill.width > plain.width + 50 && bar.describe().contains(" +42 −7\n"), "{}", bar.describe());

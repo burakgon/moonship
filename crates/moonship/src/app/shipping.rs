@@ -594,7 +594,7 @@ impl Shipping {
             Action::Next => return state.next.map_or(Outcome::Stay, |step| self.take(view, step)),
             Action::More => {
                 let steps = state.others(leaves).into_iter().map(|step| (step, state.says(step))).collect();
-                return scene.place(action).map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
+                return scene.place(Action::Next).map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
             }
             Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Url(pull.url.clone())),
             Action::Message => {}

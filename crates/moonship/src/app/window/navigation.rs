@@ -235,9 +235,11 @@ impl Viewer {
     pub(super) fn toggle_panel(&mut self, view: View) {
         let Some(bar) = &mut self.bar else { return };
         if bar.panel_fits() {
-            bar.panel_hidden = !bar.panel_hidden;
+            let open = bar.panel().is_none();
+            bar.panel_open = Some(open);
             if !self.control {
-                native::remember(PANEL_HIDDEN, bar.panel_hidden);
+                native::remember(PANEL_HIDDEN, !open);
+                native::remember(PANEL_OPEN, open);
             }
         } else {
             let shown = bar.panel_over().is_some();
