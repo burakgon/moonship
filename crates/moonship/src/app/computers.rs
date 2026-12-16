@@ -34,9 +34,20 @@ pub struct Machine {
     pub link: Link,
     /// The Moonship there, where it is before this one.
     pub older: Option<Version>,
+    /// Why that could not be updated the last time.
+    pub refused: Option<String>,
 }
 
 impl Machine {
+    /// Whether its row says what went wrong.
+    fn troubled(&self) -> bool {
+        match &self.link {
+            Link::Online => self.refused.is_some(),
+            Link::Failed(trouble) => !trouble.absent,
+            _ => false,
+        }
+    }
+
     /// The one thing to do about it, at the row's end.
     pub fn choice(&self) -> Option<(Choice, &'static str)> {
         Some(match &self.link {
@@ -583,7 +594,7 @@ impl Computers {
     /// The rows in their places: one that went stays as long as the
     /// pointer is on it or under it, and new ones come last.
     fn rows(&self, machines: &[Machine]) -> Vec<Machine> {
-        let gone = |name: &String| Machine { name: name.clone(), address: String::new(), route: String::new(), link: Link::Busy("Removed"), older: None };
+        let gone = |name: &String| Machine { name: name.clone(), address: String::new(), route: String::new(), link: Link::Busy("Removed"), older: None, refused: None };
         let mut rows: Vec<_> = self
             .order
             .iter()
@@ -606,9 +617,10 @@ impl Computers {
     fn status(machine: &Machine) -> String {
         let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
         match &machine.link {
-            Link::Online => match machine.older {
-                Some(version) => format!("Online · Moonship {version} · {}", machine.address),
-                None => format!("Online · {}", machine.address),
+            Link::Online => match (&machine.refused, machine.older) {
+                (Some(why), _) => why.clone(),
+                (None, Some(version)) => format!("Online · Moonship {version} · {}", machine.address),
+                (None, None) => format!("Online · {}", machine.address),
             },
             Link::Connecting => "Connecting…".into(),
             Link::Placing(now) => step(*now),
@@ -1283,7 +1295,7 @@ impl Computers {
                 p.fill(Rect { x, y: line.y + (line.height - side) / 2, width: side, height: side }, 3., tint(ink, 255));
                 text = Rect { x: x + p.px(11.), width: line.width - p.px(11.), ..line };
             }
-            let ink = if matches!(&machine.link, Link::Failed(trouble) if !trouble.absent) { theme.status_label("error") } else { c.secondary };
+            let ink = if machine.troubled() { theme.status_label("error") } else { c.secondary };
             p.text(text, &Self::status(machine), Style::Note, Align::Start, ink);
             if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.choice()) {
                 let spot = Spot::Button(name.clone());
@@ -1516,7 +1528,7 @@ mod tests {
     use super::*;
 
     fn machine(name: &str, link: Link) -> Machine {
-        Machine { name: name.into(), address: format!("dev@{name}.local"), route: format!("dev@{name}.local"), link, older: None }
+        Machine { name: name.into(), address: format!("dev@{name}.local"), route: format!("dev@{name}.local"), link, older: None, refused: None }
     }
 
     #[test]
@@ -1578,6 +1590,8 @@ mod tests {
         assert_eq!(row(Link::Failed(mac.clone()), None), ("Try Again", mac.says));
         assert_eq!(row(Link::Online, Some("0.5.0")), ("Update", "Online · Moonship 0.5.0 · dev@box.local".into()));
         assert_eq!(row(Link::Online, None), ("Disconnect", "Online · dev@box.local".into()));
+        let refused = Machine { older: Version::parse("0.5.0"), refused: Some("There is no room for Moonship on box. It needs 7 MB.".into()), ..machine("box", Link::Online) };
+        assert_eq!((refused.choice().unwrap().1, Computers::status(&refused), refused.troubled()), ("Update", "There is no room for Moonship on box. It needs 7 MB.".into(), true));
         assert_eq!(row(Link::Placing(Step::Sending(40)), Some("0.5.0")), ("Cancel", "Installing… 40 %".into()));
     }
 

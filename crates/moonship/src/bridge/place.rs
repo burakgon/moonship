@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -56,20 +56,21 @@ enum Kind {
     Alone,
     /// The Mac's app, or the Linux package with its window and browser.
     Package,
-    /// Outside the account's home: whoever put it there updates it.
+    /// Somewhere else: whoever put it there updates it.
     System,
 }
 
 /// Only these words are in a command, and no quote: it is read by the
 /// account's own shell first, which may be fish or csh. SSH itself, a
 /// banner or a shell's start-up file can say something before it.
-const LOOK: &str = r#"echo "system $(uname -sm)"; for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then echo "at $p"; "$p" --version; break; fi; done; if test -e "$HOME/.local/lib/moonship/client.txt"; then echo package; fi"#;
+const LOOK: &str = r#"echo "system $(uname -sm)"; for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then echo "at $p"; if test -L "$p"; then echo "to $(readlink "$p")"; fi; "$p" --version; break; fi; done; b="$HOME/.local/lib/moonship"; if test -e "$b/client.txt" || test -e "$b/share" || test -e "$b/lib"; then echo package; fi"#;
 
 /// A package knows its own releases.
 const UPDATE: &str = r#"for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship"; do if test -x "$p"; then exec "$p" update; fi; done; exit 1"#;
 
 /// It is whole and runs before it takes the place of what was there.
-const PUT: &str = r#"umask 022; b="$HOME/.local/lib/moonship"; l="$HOME/.local/bin"; echo writing; mkdir -p "$b/bin" "$l" || exit 1; t="$b/bin/new.$$"; clean() { rm -f "$t"; }; trap clean EXIT; trap "exit 1" HUP INT TERM; gzip -dc > "$t" || exit 1; chmod 755 "$t" || exit 1; echo running; "$t" --version || exit 1; echo placing; mv -f "$t" "$b/bin/moonship" || exit 1; "$b/bin/moonship" --version | cut -d " " -f 2 > "$b/VERSION"; ln -sf "$b/bin/moonship" "$l/moonship" || exit 1; "$l/moonship" handoff > /dev/null 2>&1; echo placed"#;
+/// Never over a package, whatever was found before.
+const PUT: &str = r#"umask 022; b="$HOME/.local/lib/moonship"; l="$HOME/.local/bin"; if test -e "$b/client.txt" || test -e "$b/share" || test -e "$b/lib"; then echo package; exit 1; fi; echo writing; mkdir -p "$b/bin" "$l" || exit 1; t="$b/bin/new.$$"; clean() { rm -f "$t"; }; trap clean EXIT; trap "exit 1" HUP INT TERM; gzip -dc > "$t" || exit 1; chmod 755 "$t" || exit 1; echo running; "$t" --version || exit 1; echo placing; mv -f "$t" "$b/bin/moonship" || exit 1; "$b/bin/moonship" --version | cut -d " " -f 2 > "$b/VERSION"; ln -sf "$b/bin/moonship" "$l/moonship" || exit 1; "$l/moonship" handoff > /dev/null 2>&1; echo placed"#;
 
 impl Found {
     fn read(said: &str) -> Result<Found, String> {
@@ -84,6 +85,11 @@ impl Found {
                     _ if at.ends_with("/.local/bin/moonship") => Kind::Alone,
                     _ => Kind::System,
                 };
+            } else if let Some(to) = line.strip_prefix("to ") {
+                // Somebody's own build, as a link in their folder.
+                if found.kind == Kind::Alone && !to.ends_with("/.local/lib/moonship/bin/moonship") {
+                    (found.at, found.kind) = (to.to_owned(), Kind::System);
+                }
             } else if let Some(version) = line.strip_prefix("Moonship ") {
                 found.version = Version::parse(version);
             } else if line == "package" && found.kind == Kind::Alone {
@@ -152,10 +158,14 @@ impl Servers {
             return Ok(path);
         }
         // Those of other versions are of no more use.
-        let _ = fs::remove_dir_all(&folder);
+        for other in fs::read_dir(&folder).into_iter().flatten().flatten().filter(|other| other.file_name() != env!("CARGO_PKG_VERSION")) {
+            let _ = fs::remove_dir_all(other.path());
+        }
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&version).map_err(|e| e.to_string())?;
         let url = format!("{RELEASES}/v{}/{file}", env!("CARGO_PKG_VERSION"));
-        let partial = version.join(format!("{file}.{}", std::process::id()));
+        // Two computers may wait for the same one.
+        static TRIES: AtomicU32 = AtomicU32::new(0);
+        let partial = version.join(format!("{file}.{}.{}", std::process::id(), TRIES.fetch_add(1, Ordering::Relaxed)));
         let mut curl = Command::new("/usr/bin/curl");
         curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location", "--retry", "2", "--proto", "=https", "--proto-redir", "=https"]);
         curl.args(["--connect-timeout", "10", "--max-time", "300", "--max-filesize"]).arg(size.to_string()).arg("--output").arg(&partial).arg("--url").arg(url);
@@ -256,7 +266,9 @@ fn there(host: &Host, script: &str, input: Option<&Path>, patience: Duration, st
 fn trouble(said: &str, host: &str) -> String {
     let reached = |word: &str| said.lines().any(|line| line.trim() == word);
     let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
-    if has(&["No space left", "Disk quota", "ENOSPC"]) {
+    if reached("package") {
+        format!("{host} has the whole Moonship. Open it there to update it, then try again.")
+    } else if has(&["No space left", "Disk quota", "ENOSPC"]) {
         format!("There is no room for Moonship on {host}. It needs 7 MB.")
     } else if reached("running") && !reached("placing") {
         if has(&["Permission denied", "cannot execute", "not permitted"]) {
@@ -269,7 +281,7 @@ fn trouble(said: &str, host: &str) -> String {
     } else {
         // What ssh or the shell there said last.
         let last = said.lines().rev().map(str::trim).find(|line| !line.is_empty() && !matches!(*line, "writing" | "running" | "placing"));
-        last.map_or_else(|| format!("{host} did not answer. Is it on, and can you reach it with ssh?"), str::to_owned)
+        last.map_or_else(|| format!("{host} did not answer. Is it on, and can you reach it with ssh?"), |last| last.strip_prefix("moonship: ").unwrap_or(last).to_owned())
     }
 }
 
@@ -316,6 +328,10 @@ mod tests {
         assert_eq!((none.version, none.kind), (None, Kind::Alone));
         let old = found("system Linux aarch64\nat /home/ada/.local/bin/moonship\nMoonship 0.5.0\npackage\n");
         assert_eq!((old.version, old.kind), (Version::parse("0.5.0"), Kind::Package));
+        let linked = found("system Linux x86_64\nat /home/ada/.local/bin/moonship\nto /home/ada/.local/lib/moonship/bin/moonship\nMoonship 0.17.2\n");
+        assert_eq!((linked.version, linked.kind), (Version::parse("0.17.2"), Kind::Alone));
+        let own = found("system Linux x86_64\nat /home/ada/.local/bin/moonship\nto /home/ada/moonship/target/release/moonship\nMoonship 0.5.0\n");
+        assert_eq!((own.at.as_str(), own.kind), ("/home/ada/moonship/target/release/moonship", Kind::System));
         assert_eq!(found("system Linux x86_64\nat /usr/bin/moonship\nMoonship 0.16.0\npackage\n").kind, Kind::System);
         assert_eq!(found("system Darwin arm64\nat /Applications/Moonship.app/Contents/MacOS/moonship\nMoonship 0.16.0\n").kind, Kind::Package);
         assert!(Found::read("").is_err() && Found::read("ada@box: Permission denied (publickey).\n").is_err());
@@ -342,6 +358,8 @@ mod tests {
             ("writing\nrunning\nsh: 1: /home/ada/.local/lib/moonship/bin/new.7: Permission denied\n", "box does not let programs run from ~/.local. Ask whoever looks after it."),
             ("writing\nrunning\nFATAL: kernel too old\n", "Moonship does not run on box. Its system may be too old."),
             ("", "box did not answer. Is it on, and can you reach it with ssh?"),
+            ("package\n", "box has the whole Moonship. Open it there to update it, then try again."),
+            ("moonship: cannot reach the update feed\n", "cannot reach the update feed"),
             ("ada@box: Permission denied (publickey).\n", "ada@box: Permission denied (publickey)."),
         ] {
             assert_eq!(trouble(said, "box"), says, "{said:?}");

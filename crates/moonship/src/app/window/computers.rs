@@ -19,6 +19,8 @@ pub(super) struct Fleet {
     scan: Option<mpsc::Receiver<Option<Scan>>>,
     jobs: HashMap<String, Job>,
     errors: HashMap<String, Trouble>,
+    /// Why the Moonship on a computer could not be updated.
+    refused: HashMap<String, String>,
     /// Those the user stopped while they connected: how that ends is no
     /// failure.
     stopped: HashSet<String>,
@@ -214,6 +216,7 @@ impl Fleet {
         let (stop, over) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(false)));
         let step = Arc::new(Mutex::new(None));
         self.errors.remove(&name);
+        self.refused.remove(&name);
         self.stopped.remove(&name);
         self.jobs.insert(name.clone(), Job { doing: doing.clone(), step: step.clone(), stop: stop.clone(), over: over.clone(), answer: rx });
         self.due = None;
@@ -325,7 +328,7 @@ impl Fleet {
                         None => Link::Failed(Trouble::read(&h.detail, &h.address)),
                     },
                 };
-                Machine { name: h.name.clone(), address: address(h), route: h.route.clone(), link, older: h.older() }
+                Machine { name: h.name.clone(), address: address(h), route: h.route.clone(), link, older: h.older(), refused: h.older().and_then(|_| self.refused.get(&h.name).cloned()) }
             })
             .collect();
         for (name, job) in &self.jobs {
@@ -333,10 +336,10 @@ impl Fleet {
                 && !self.hosts.iter().any(|h| &h.name == name)
             {
                 let address = route.split_whitespace().next().unwrap_or_default().to_owned();
-                machines.push(Machine { name: name.clone(), address, route: route.clone(), link: job.link(), older: None });
+                machines.push(Machine { name: name.clone(), address, route: route.clone(), link: job.link(), older: None, refused: None });
             }
         }
-        machines.extend(self.incoming.iter().map(|h| Machine { name: h.name.clone(), address: h.address.clone(), route: String::new(), link: Link::Incoming, older: None }));
+        machines.extend(self.incoming.iter().map(|h| Machine { name: h.name.clone(), address: h.address.clone(), route: String::new(), link: Link::Incoming, older: None, refused: None }));
         machines
     }
 
@@ -371,6 +374,9 @@ impl Fleet {
                 }
                 if matches!(doing, Doing::Connect | Doing::Install | Doing::Set(..)) {
                     self.errors.insert(name.clone(), reason.clone());
+                }
+                if doing == Doing::Install {
+                    self.refused.insert(name.clone(), reason.says.clone());
                 }
             }
             self.done.push((name.clone(), doing, result));
@@ -642,8 +648,8 @@ impl Viewer {
             }
             (Doing::Disconnect, Err(trouble)) => self.opening_failed(view, &format!("{name} did not disconnect: {}", trouble.says)),
             (Doing::Remove, Err(trouble)) => self.opening_failed(view, &format!("{name} was not removed: {}", trouble.says)),
-            // The Moonship that was there still is, and its row says online.
-            (Doing::Install, Err(trouble)) if self.fleet.connected(&name) == Some(true) => self.opening_failed(view, &trouble.says),
+            // Its row says it, where the card is still there.
+            (Doing::Install, Err(trouble)) if self.computers.is_none() => self.opening_failed(view, &trouble.says),
             _ => {}
         }
         view.request_frame();
