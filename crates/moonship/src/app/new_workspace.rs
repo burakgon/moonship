@@ -686,7 +686,7 @@ impl NewWorkspace {
         let form = self.form(size, scale);
         let reading = if matches!(self.known, Known::Reading(_)) { " reading" } else { "" };
         let _ = writeln!(out, "new-workspace card {}{reading}", form.card);
-        let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.words.field.describe(), visible(&self.words.field.value));
+        let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.words.field.describe(), visible(&self.words.field.value.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}", form.words, self.hint());
         for (part, rect) in form.chips {
             let name = ["project", "agent", "place"][part as usize - 1];
