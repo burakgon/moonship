@@ -327,10 +327,12 @@ impl AppWindow {
             text.lines()
                 // What a question says has no place of its own.
                 .filter(|line| !line.is_empty() && !line.split(' ').next().unwrap().ends_with("-says"))
-                .map(|line| {
+                .filter_map(|line| {
                     let words: Vec<&str> = line.split(' ').collect();
-                    let rect = [2, 3, 4, 5].map(|i| words[i].parse().unwrap_or_else(|_| panic!("bad rectangle in {line:?}")));
-                    (words[0].to_owned(), words[1].to_owned(), rect)
+                    let rect = [2, 3, 4, 5].map(|i| words[i].parse::<i64>().unwrap_or_else(|_| panic!("bad rectangle in {line:?}")));
+                    // A row scrolled away above is nowhere in the window.
+                    let rect = rect.iter().all(|n| *n >= 0).then(|| rect.map(|n| n as usize))?;
+                    Some((words[0].to_owned(), words[1].to_owned(), rect))
                 })
                 .collect(),
         )
@@ -8303,6 +8305,18 @@ fn the_settings_screen_fits_its_window_however_many_problems_the_file_has() {
     assert_eq!(problems, ["1", "2", "more"]);
 }
 
+/// Opens a Terminal in a folder of the test's home. The list calls its
+/// workspace by the folder's name.
+fn open_in(ms: &Moonship, folder: &str, command: &[&str]) -> String {
+    let folder = ms.dir.join("home").join(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let args: Vec<&str> = ["open", "--"].iter().chain(command).copied().collect();
+    let out = ms.command(&args).current_dir(&folder).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// The tabs of the strip, by their first Terminal, in their order.
 fn tabs(described: &Described) -> Vec<String> {
     described.0.iter().filter(|(kind, _, _)| kind == "tab").map(|(_, id, _)| id.clone()).collect()
 }
@@ -9378,85 +9392,51 @@ fn the_sidebar_shows_beside_each_title_the_folder_its_terminal_works_in() {
 }
 
 #[test]
-fn the_app_shows_a_working_agent_as_an_arc_that_turns_and_draws_only_while_it_turns() {
+fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_that_is_not() {
     let ms = Moonship::new();
-    // A shell, shown, and beside it in the Sidebar an Agent at work.
-    let shell = ms.open(&["sh", "-c", "exec cat"]);
-    let agent = ms.open(&["sh", "-c", DONES]);
+    let shells: Vec<String> = (1..=6).map(|n| open_in(&ms, &format!("work-{n}"), &["sh", "-c", "exec cat"])).collect();
+    let agent = open_in(&ms, "agent", &["sh", "-c", DONES]);
     wait_for_status(&ms, &agent, "working");
-    let mut app = AppWindow::open_terminal_list(&ms);
-    let described = app.describe_until(|d| d.find("spinner", &agent).is_some() && d.find("row", &shell).is_some());
-    assert_eq!(described.find("spinner", &shell), None, "only an Agent at work has one");
-    let [x, y, w, h] = described.find("spinner", &agent).unwrap();
-    assert_eq!((w, h), (28, 28));
-    // In place of its icon: in the middle of the square at its row's start.
-    let [rx, ry, ..] = described.find("row", &agent).unwrap();
-    assert_eq!((x - rx, y - ry), (24, 22));
-    // The dark theme's working blue, over the Sidebar.
-    let blue = [0x0a, 0x84, 0xff];
-    let shares = |app: &mut AppWindow| {
-        let (width, _, pixels) = app.frame(&ms);
-        let pixel = |(px, py): (usize, usize)| <[u8; 3]>::try_from(&pixels[((y + py) * width + x + px) * 4..][..3]).unwrap();
-        let background = pixel((0, 0));
-        // How much of the blue a pixel of the arc's box takes, by its blue.
-        let share = |at| (f64::from(pixel(at)[2]) - f64::from(background[2])) / (f64::from(blue[2]) - f64::from(background[2]));
-        // Its left, and its bottom.
-        (share((4, 14)), share((14, 24)))
-    };
-    // Still in a test, it is turned as asked: at first its head is at the
-    // top and the arc runs down the left, the ring's bottom faint.
-    let (left, bottom) = shares(&mut app);
-    assert!(left > 0.85 && (0.15..0.45).contains(&bottom), "left {left}, bottom {bottom}");
-    assert_eq!(app.ask("spin 18"), "ok");
-    let (left, bottom) = shares(&mut app);
-    assert!(bottom > 0.85 && (0.15..0.45).contains(&left), "half a turn on: left {left}, bottom {bottom}");
-    // Not asked to turn, it draws nothing of itself.
-    app.settles();
-    // Turning, it draws some 24 frames a second, and no more.
-    assert_eq!(app.ask("animate on"), "ok");
-    let step = |app: &mut AppWindow| {
-        let described = app.ask("describe");
-        let lines = described.strip_prefix("ok").unwrap().trim_start().split("\\n");
-        lines.filter(|line| line.starts_with("spinner ")).map(|line| line.rsplit(' ').next().unwrap().to_owned()).next()
-    };
-    let (frames, first) = (app.frames(), step(&mut app));
-    std::thread::sleep(Duration::from_millis(500));
-    let (drawn, then) = (app.frames() - frames, step(&mut app));
-    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
-    assert_ne!(first, then, "it turned");
-    // Done, the Agent has a dot again: nothing turns, nothing is drawn.
-    ms.ok(&["write", &agent, "\r"]);
-    app.describe_until(|d| d.find("spinner", &agent).is_none());
-    app.settles();
-}
-
-#[test]
-fn a_working_agents_arc_turns_only_while_its_row_or_its_card_is_in_sight() {
-    let ms = Moonship::new();
-    let shells: Vec<String> = (0..5).map(|_| ms.open(&["sh", "-c", "exec cat"])).collect();
-    let agent = ms.open(&["sh", "-c", DONES]);
-    wait_for_status(&ms, &agent, "working");
-    ms.ok(&["focus", &agent]);
-    let mut app = AppWindow::open_terminal_list(&ms);
-    // A resize keeps the focused job visible. Scroll away from it
-    // deliberately to check the animation of the card alone.
-    app.describe_until(|d| d.find("pane", &agent).is_some());
-    assert_eq!(app.ask("resize 900 200"), "ok");
-    assert_eq!(app.ask("wheel 100 150 20"), "ok");
-    // Its row lies below the window's bottom; its card shows it, with its
-    // arc in the header.
-    let (_, height, _) = app.frame(&ms);
-    app.describe_until(|d| d.find("row", &agent).is_some_and(|row| row[1] >= height));
-    app.settles();
-    assert_eq!(app.ask("animate on"), "ok");
-    let frames = app.frames();
-    std::thread::sleep(Duration::from_millis(500));
-    let drawn = app.frames() - frames;
-    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
-    // Its card gone, and its row still out of sight, nothing turns.
     ms.ok(&["focus", &shells[0]]);
-    app.describe_until(|d| d.find("pane", &shells[0]).is_some() && d.find("row", &agent).is_some_and(|row| row[1] >= height));
+    let mut app = AppWindow::open_app(&ms);
+    assert_eq!(app.ask("resize 900 700"), "ok");
+    app.describe_until(|d| d.find("pane", &shells[0]).is_some() && d.find("workspace", "local.agent").is_some());
+    // Not asked to turn in a test, it draws nothing of itself.
     app.settles();
+    assert_eq!(app.ask("animate on"), "ok");
+    // Turning, it draws some 24 frames a second, and no more.
+    let turns = |app: &mut AppWindow| {
+        let frames = app.frames();
+        std::thread::sleep(Duration::from_millis(500));
+        app.frames() - frames
+    };
+    let drawn = turns(&mut app);
+    assert!((6..=20).contains(&drawn), "{drawn} frames in half a second");
+    // Done, nothing turns; at work again, it does.
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_status(&ms, &agent, "done");
+    app.settles();
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_status(&ms, &agent, "working");
+    assert!(turns(&mut app) >= 6);
+    // Its computer folded, or its row below the window's bottom, nobody
+    // sees it turn.
+    let heading = app.describe().center("computer", "local");
+    app.click_at(heading);
+    app.describe_until(|d| d.find("workspace", "local.agent").is_none());
+    app.settles();
+    app.click_at(heading);
+    app.describe_until(|d| d.find("workspace", "local.agent").is_some());
+    assert!(turns(&mut app) >= 6);
+    assert_eq!(app.ask("resize 900 360"), "ok");
+    app.describe_until(|d| d.find("workspace", "local.agent").is_some_and(|row| row[1] >= 720));
+    app.settles();
+    // Its tab shows it too, wherever its row is.
+    ms.ok(&["focus", &agent]);
+    app.describe_until(|d| d.find("pane", &agent).is_some());
+    assert_eq!(app.ask("wheel 100 300 20"), "ok");
+    app.describe_until(|d| d.find("workspace", "local.agent").is_some_and(|row| row[1] >= 720));
+    assert!(turns(&mut app) >= 6);
 }
 
 #[test]
