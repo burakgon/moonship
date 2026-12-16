@@ -442,7 +442,8 @@ impl Composer {
         // its icon, then the model's name is cut.
         let model_o = option("model");
         let mode_o = option("mode");
-        let effort = option("effort").and_then(|e| e.str("shown").map(str::to_owned));
+        // An effort left as it is by default says nothing.
+        let effort = option("effort").and_then(|e| e.str("shown").filter(|s| !s.is_empty()).map(str::to_owned));
         let room = f64::from(card.x + card.width - px(10. + 32. + 8.) - x) / scale;
         let chip_w = |name: &str, effort: Option<&str>| 8. + text::wide(Style::Tab, name) + effort.map_or(0., |e| 6. + text::wide(Style::Entry, e)) + 6. + 11. + 8.;
         let model_name = model_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();

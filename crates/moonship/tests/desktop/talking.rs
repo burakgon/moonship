@@ -486,9 +486,21 @@ fn search_finds_an_agent_as_a_chat_and_in_a_terminal() {
     with_claude(&host);
     let mut app = open(&host);
     see(&mut app, "\nbutton new-tab ");
-    app.search("claude");
-    let picks = app.picks();
-    assert!(picks.iter().any(|p| p.starts_with("*Claude Code as a chat") || p.starts_with("Claude Code as a chat")), "{picks:?}");
+    // The window learns which agents can be a chat from its list of
+    // projects, a moment after it opens.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let picks = loop {
+        app.search("claude");
+        let picks = app.picks();
+        if picks.iter().any(|p| p.trim_start_matches('*').starts_with("Claude Code as a chat")) || std::time::Instant::now() > deadline {
+            break picks;
+        }
+        // Put away, to be opened again with what is known by then.
+        app.ask("go-to-terminal");
+        until(|| !app.scene().contains("\nsearch everything "));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    assert!(picks.iter().any(|p| p.trim_start_matches('*').starts_with("Claude Code as a chat")), "{picks:?}");
     assert!(picks.iter().any(|p| p.trim_start_matches('*').starts_with("Claude Code in a Terminal")), "{picks:?}");
     app.pick("Claude Code as a chat");
     until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
@@ -713,4 +725,15 @@ fn find_looks_in_the_whole_chat_and_opens_what_folds_the_match() {
     assert_eq!(composer(&mut app), "a draft");
     app.ask("commit !");
     assert_eq!(composer(&mut app), "a draft!");
+}
+
+#[test]
+fn an_approval_past_64_kb_is_fetched_whole_before_it_can_be_allowed() {
+    let host = Client::new();
+    let long = format!("printf '{}' && echo the-very-end", "a".repeat(70_000));
+    play(&host, &asking_to_run(&long));
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-code i3 ");
+    // The program sends its beginning, cut; the window asks for it whole.
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-code i3 ") && l.ends_with("echo the-very-end") && l.contains(" seen false ")));
 }

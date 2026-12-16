@@ -540,7 +540,8 @@ impl<'a> Builder<'a> {
                 };
                 // The line may cut what was allowed; a press shows it whole.
                 let whole = if item.str("of") == "allow" { item.str("code") } else { "" };
-                let code = text::as_is(whole).lines().next().unwrap_or_default().to_owned();
+                let line = item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole);
+                let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
                 let by = match answer.str("by").unwrap_or_default() {
                     "" => String::new(),
                     by if by == self.signature => "you, here".to_owned(),
@@ -641,7 +642,9 @@ impl<'a> Builder<'a> {
         let has = |k: &str| !item.str(k).is_empty();
         let opens = has("diff") || has("out");
         let open = opens && self.opened.steps.contains(&item.id);
-        let what = item.str("what").lines().next().unwrap_or_default().to_owned();
+        // A command's line leaves out the `cd` into the chat's own folder;
+        // opened, it is whole.
+        let what = item.j.str("short").filter(|s| !s.is_empty()).unwrap_or(item.str("what")).lines().next().unwrap_or_default().to_owned();
         let verb_text = item.j.str("title").unwrap_or("Step").to_owned();
         self.push(
             item,
@@ -902,6 +905,17 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built), ["fold Worked open", "step Thought ", "text"]);
+    }
+
+    #[test]
+    fn a_command_line_says_it_short_and_opens_whole() {
+        let c = conversation(&[r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0},{"id":"r","kind":"step","turn":"t","at":2,"verb":"run","title":"Ran","what":"cd \"/w/Moonship Workspaces/orbit\" && cargo test","short":"cargo test","state":"done","exit":0,"out":"ok"}]}"#]);
+        let mut opened = Opened::default();
+        let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(kinds(&built), ["step Ran cargo test"]);
+        opened.toggle(&Act::Step("r".into()));
+        let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(kinds(&built)[0], "step Ran cargo test");
     }
 
     #[test]

@@ -138,6 +138,8 @@ pub struct Talk {
     pub(super) plan_hidden: std::cell::Cell<bool>,
     /// Where the cards were drawn last: their column and their foot.
     pub(super) cards_place: Option<(Rect, i32)>,
+    /// The approval asked for whole, having come cut.
+    whole_asked: Option<String>,
     page: Option<String>,
     pub lost: Option<String>,
     pub hover: Option<Hit>,
@@ -211,6 +213,7 @@ impl Talk {
             code_room: std::cell::Cell::new(None),
             plan_hidden: std::cell::Cell::new(false),
             cards_place: None,
+            whole_asked: None,
             opened: feed::Opened::default(),
             cache: feed::Cache::default(),
             built: None,
@@ -336,6 +339,14 @@ impl Talk {
             self.follow = true;
         }
         self.follow_ask();
+        // An approval past 64 KB came as its beginning: it is fetched whole
+        // before anything can be allowed.
+        if let Some(ask) = self.open_ask().filter(|a| a.j.flag("cut")).map(|a| a.id.clone())
+            && self.whole_asked.as_deref() != Some(ask.as_str())
+        {
+            self.whole_asked = Some(ask.clone());
+            self.ask(J::obj().with("do", "item").with("id", ask));
+        }
         self.after_stop();
         for id in std::mem::take(&mut self.conv.stale) {
             self.ask(J::obj().with("do", "item").with("id", id));

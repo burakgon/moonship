@@ -75,6 +75,10 @@ pub struct Approval {
     beside: String,
     under: Vec<String>,
     pub code: Vec<String>,
+    /// It came cut, and the rest is on its way; what the agent says of
+    /// having given only part.
+    pub cut: bool,
+    partial: Vec<String>,
     /// An edit's rows, as an opened step's diff: a line's number and sign
     /// on its first row, and its words in the file's colours.
     diff: Vec<(String, i8, text::Pieces)>,
@@ -89,6 +93,9 @@ fn edit_of(ask: &super::model::Item) -> Option<(&str, bool)> {
         return Some((diff, true));
     }
     let code = ask.str("code");
+    if !ask.str("what").is_empty() && code.lines().any(|l| l.starts_with("@@ -")) {
+        return Some((code, true));
+    }
     let lines = || code.lines().filter(|l| !l.is_empty());
     let edit = !ask.str("what").is_empty() && lines().any(|l| l.starts_with(['+', '-'])) && lines().all(|l| l.starts_with(['+', '-', ' ']));
     edit.then_some((code, false))
@@ -132,7 +139,8 @@ impl Approval {
             text::wrap_code(&text::as_is(ask.str("code")), Style::Diff, inner - 24.)
         };
         let why = if ask.str("why").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("why")), Style::Entry, inner) };
-        Approval { title, beside, under, code, diff, why, rows: allow_rows(ask, inner) }
+        let partial = if ask.str("partial").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("partial")), Style::Entry, inner) };
+        Approval { title, beside, under, code, cut: ask.j.flag("cut"), partial, diff, why, rows: allow_rows(ask, inner) }
     }
 
     /// How many rows of the command are in sight, with room for at most
@@ -149,9 +157,12 @@ impl Approval {
         }
         if !self.code.is_empty() {
             h += 11. + 20. + ROW * shown as f64;
-            if shown < self.code.len() {
+            if shown < self.code.len() || self.cut {
                 h += 6. + 18.;
             }
+        }
+        if !self.partial.is_empty() {
+            h += 8. + 18. * self.partial.len() as f64;
         }
         if !self.why.is_empty() {
             h += 8. + 18. * self.why.len() as f64;
@@ -540,7 +551,8 @@ impl Talk {
                 let top = asking.code_top.clamp(0., most);
                 if let Some(state) = &mut self.asking {
                     (state.code_top, state.code_rows, state.code_shown) = (top, rows, shown);
-                    state.seen_end |= top + 0.01 >= most;
+                    // What came cut has no end to see until it is whole.
+                    state.seen_end |= top + 0.01 >= most && !a.cut;
                 }
                 for (k, words) in a.title.iter().enumerate() {
                     p.text(line(k, 20.), words, Style::Strong, Align::Start, c.label);
@@ -590,14 +602,23 @@ impl Talk {
                         fade_edges(p, sight, top, most, tint(super::view::composer_face(t), 0xff));
                     }
                     at = pre.y + pre.height;
-                    if shown < rows {
+                    if shown < rows || a.cut {
                         let below = rows - (top.ceil() as usize + shown).min(rows);
-                        if below > 0 {
-                            let says = format!("{below} more line{} ↓", if below == 1 { "" } else { "s" });
-                            p.text(Rect { x: inner.x, y: at + px(6.), width: inner.width, height: px(18.) }, &says, Style::Entry, Align::Start, c.label);
-                        }
+                        let says = match below {
+                            0 if a.cut => "The rest of it is on its way…".to_owned(),
+                            0 => String::new(),
+                            n => format!("{n} more line{} ↓", if n == 1 { "" } else { "s" }),
+                        };
+                        p.text(Rect { x: inner.x, y: at + px(6.), width: inner.width, height: px(18.) }, &says, Style::Entry, Align::Start, c.label);
                         at += px(6. + 18.);
                     }
+                }
+                if !a.partial.is_empty() {
+                    at += px(8.);
+                    for (k, words) in a.partial.iter().enumerate() {
+                        p.text(Rect { x: inner.x, y: at + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Entry, Align::Start, c.label);
+                    }
+                    at += px(18. * a.partial.len() as f64);
                 }
                 if !a.why.is_empty() {
                     at += px(8.);
