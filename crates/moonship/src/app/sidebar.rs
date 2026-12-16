@@ -217,7 +217,7 @@ mod size {
     pub const WORK: f64 = 268.0;
     /// Where the window's own buttons end, and the line through their
     /// middle: the tabs and the panel's sections are on it too.
-    pub const LIGHTS: f64 = 80.0;
+    pub const LIGHTS: f64 = 84.0;
     pub const LINE: f64 = 26.0;
     /// The margin round the card everything is worked on in, its corners,
     /// and the strip along its top.

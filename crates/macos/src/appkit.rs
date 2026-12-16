@@ -169,6 +169,11 @@ methods! {
     fn event_with_cg_event(event: *const c_void) -> Id = Class c"NSEvent" c"eventWithCGEvent:";
     fn convert_point_from_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:fromView:";
     fn convert_point_to_view(point: CGPoint, view: Id) -> CGPoint = Instance c"NSView" c"convertPoint:toView:";
+    fn standard_window_button(kind: usize) -> Id = Instance c"NSWindow" c"standardWindowButton:";
+    fn window_frame() -> CGRect = Instance c"NSWindow" c"frame";
+    fn superview() -> Id = Instance c"NSView" c"superview";
+    fn view_frame() -> CGRect = Instance c"NSView" c"frame";
+    fn set_view_frame(frame: CGRect) = Instance c"NSView" c"setFrame:";
     fn set_accepts_mouse_moved_events(accepts: bool) = Instance c"NSWindow" c"setAcceptsMouseMovedEvents:";
     fn arrow_cursor() -> Id = Class c"NSCursor" c"arrowCursor";
     fn ibeam_cursor() -> Id = Class c"NSCursor" c"IBeamCursor";
@@ -589,6 +594,7 @@ impl Window {
         let appearance = appearance(dark)?;
         // SAFETY: a live window, and an appearance or nil.
         unsafe { set_window_appearance(self.window.id(), appearance) };
+        place_lights(self.view.0);
         Ok(())
     }
 
@@ -608,12 +614,55 @@ impl Window {
 
     /// Shows the window in front, and makes it the key window.
     pub fn show(&self) {
+        place_lights(self.view.0);
         // SAFETY: a live window.
         unsafe { make_key_and_order_front(self.window.id(), std::ptr::null_mut()) }
     }
 
     pub fn view(&self) -> View {
         self.view
+    }
+}
+
+/// Where the first of the window's three buttons has its middle, from the
+/// left and from the top: in the middle of the line the App draws there.
+const LIGHTS: f64 = 26.0;
+
+/// Puts the window's buttons there. AppKit keeps them in a title bar lower
+/// than that line, so the bar is made as high as the line. It puts them back
+/// whenever it lays the bar out, as after a resize.
+fn place_lights(view: Id) {
+    // SAFETY: a live view in its live window; the buttons and the views
+    // around them are AppKit's own and only moved.
+    unsafe {
+        let window = view_window(view);
+        // Full screen has a bar of its own: NSWindowStyleMaskFullScreen. A
+        // window without the App's line keeps AppKit's.
+        if window.is_null() || style_mask(window) & (1 << 14 | 1 << 15) != 1 << 15 {
+            return;
+        }
+        let buttons = [0, 1, 2].map(|kind| standard_window_button(window, kind));
+        if buttons.iter().any(|button| button.is_null()) {
+            return;
+        }
+        let bar = superview(buttons[0]);
+        let holder = if bar.is_null() { bar } else { superview(bar) };
+        if holder.is_null() {
+            return;
+        }
+        let height = 2.0 * LIGHTS;
+        let [first, second] = [view_frame(buttons[0]), view_frame(buttons[1])];
+        let step = second.origin.x - first.origin.x;
+        let mut frame = view_frame(holder);
+        frame.origin.y = window_frame(window).size.height - height;
+        frame.size.height = height;
+        set_view_frame(holder, frame);
+        for (at, button) in buttons.into_iter().enumerate() {
+            let mut frame = view_frame(button);
+            frame.origin.x = LIGHTS - frame.size.width / 2.0 + at as f64 * step;
+            frame.origin.y = (height - frame.size.height) / 2.0;
+            set_view_frame(button, frame);
+        }
     }
 }
 
@@ -2315,6 +2364,7 @@ extern "C" fn character_index(_: Id, _: Sel, _: CGPoint) -> usize {
 }
 
 extern "C" fn window_did_resize(this: Id, _: Sel, _: Id) {
+    place_lights(this);
     fit(this);
 }
 
@@ -2340,6 +2390,7 @@ extern "C" fn view_did_change_effective_appearance(this: Id, _: Sel) {
 }
 
 extern "C" fn window_did_become_key(this: Id, _: Sel, _: Id) {
+    place_lights(this);
     deliver(this, Event::Focus(true));
 }
 
@@ -2365,6 +2416,7 @@ extern "C" fn window_will_exit_full_screen(this: Id, _: Sel, _: Id) {
 }
 
 extern "C" fn window_did_exit_full_screen(this: Id, _: Sel, _: Id) {
+    place_lights(this);
     deliver(this, Event::FullScreen(false));
     fit(this);
 }
