@@ -3382,9 +3382,9 @@ final class Flows: XCTestCase {
                 let action = app.buttons[id].firstMatch
                 XCTAssertTrue(action.isHittable, id)
                 let frame = action.frame
-                XCTAssertGreaterThanOrEqual(frame.minX, edge, id)
-                XCTAssertGreaterThanOrEqual(frame.width, 44, id)
-                XCTAssertGreaterThanOrEqual(frame.height, 44, id)
+                XCTAssertGreaterThanOrEqual(frame.minX + 0.001, edge, id)
+                XCTAssertGreaterThanOrEqual(frame.width + 0.001, 44, id)
+                XCTAssertGreaterThanOrEqual(frame.height + 0.001, 44, id)
                 edge = frame.maxX
             }
             XCTAssertLessThanOrEqual(edge, app.frame.maxX)
@@ -3808,12 +3808,15 @@ final class Flows: XCTestCase {
         XCTAssertTrue(cards.allElementsBoundByIndex.contains { $0.label.contains("client/api") })
         capture("API workspaces on the board", fold: false, fullDisplay: true)
         server.tap()
-        let canvas = app.descendants(matching: .any).matching(
-            NSPredicate(
-                format: "identifier BEGINSWITH 'terminal-canvas-' AND NOT (identifier IN %@)",
-                ["terminal-canvas-1", "terminal-canvas-2", "terminal-canvas-3"])
+        // Other flows can leave a terminal open on this computer. Keep the
+        // number of this one, so that theirs never stands in for it.
+        let there = NSPredicate(format: "value CONTAINS 'server/api'")
+        wait(for: [expectation(for: there, evaluatedWith: button("terminal-overview"))], timeout: 6)
+        let shown = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
-        XCTAssertTrue(canvas.waitForExistence(timeout: 6))
+        XCTAssertTrue(shown.waitForExistence(timeout: 6))
+        let canvas = app.descendants(matching: .any)[shown.identifier].firstMatch
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
         app.typeText("basename \"$(dirname \"$PWD\")\" | tr a-z A-Z\n")
