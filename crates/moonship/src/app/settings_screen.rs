@@ -1,62 +1,24 @@
-//! The settings screen: a card over the window with every setting. A
-//! change is written to the settings file, its own line and no other, as
-//! a person would write it, and applied at once. What a new Terminal runs
-//! and where it starts are typed, each in a field: return keeps what the
-//! field says, if the settings take it; escape, or a click away, leaves
-//! the setting as it was, as the card that names a Terminal does. A
-//! change that was not kept is told under the rows, with why.
-
-mod interaction;
-mod choices;
-use choices::{Picker,Values};
-
-pub(crate) use interaction::Action;
-use interaction::Hit;
-use crate::app::updater::Mode;
-use std::borrow::Cow;
-
-use super::glyphs::{Glyphs, Style};
-use super::renderer::{Align, Mark};
-use super::sidebar::Rect;
-use super::text_field::{Place, Shown, TextField};
-use super::theme::{self, Rgba, Theme};
-use crate::settings::{self, Settings};
-
-/// Sizes, in points.
-mod size {
-    pub const WIDTH: f64 = 400.0;
-    pub const PAD: f64 = 20.0;
-    /// The title's band, and its baseline.
-    pub const TITLE: f64 = 44.0;
-    pub const TITLE_BASE: f64 = 28.0;
-    /// A setting's row, and the labels' column; and the least a row is, in
-    /// a window too short for the rows as they are.
-    pub const ROW: f64 = 38.0;
-    pub const LABEL: f64 = 100.0;
-    pub const CLOSEST: f64 = 30.0;
-    /// A control: its height, its corners, its text's baseline, and the
-    /// width of a button at either end of a value.
-    pub const CONTROL: f64 = 26.0;
-    pub const CONTROL_RADIUS: f64 = 7.0;
-    pub const CONTROL_BASE: f64 = 17.5;
-    pub const BUTTON: f64 = 32.0;
-    /// How far the chosen segment sits inside its track.
-    pub const INSET: f64 = 2.0;
-    /// A field: how far its text is from its ends, the ring around it while
-    /// it is typed in, and its caret.
-    pub const FIELD_PAD: f64 = 9.0;
-    pub const RING: f64 = 1.5;
-    pub const CARET: (f64, f64) = (1.5, 16.0);
-    /// A problem's line, and the gap above them; and the most lines shown,
-    /// the last saying how many more there are when they do not all fit.
-    pub const PROBLEM: f64 = 18.0;
-    pub const MOST_PROBLEMS: usize = 3;
-    pub const PROBLEM_BASE: f64 = 13.0;
-    pub const PROBLEMS_GAP: f64 = 6.0;
-    /// The footer, and its baseline.
-    pub const FOOT: f64 = 44.0;
-    pub const FOOT_BASE: f64 = 26.0;
-}
+//! The settings card: every setting in three groups, a row each, its
+//! control at the right. A change is written to the settings file at once,
+//! its own line and no other, as a person would write it, and the window
+//! behind shows it. What a new Terminal runs and where it starts are typed:
+//! what a field says is kept when it loses the keyboard, on Return and when
+//! the card closes. What the settings would not take is said in red under
+//! its row, as is what is wrong in the file.
+use super::{
+    card::{self, Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    multiline, picker,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    text_field::{TextField, visible},
+    theme::{self, Theme},
+    updater::Mode,
+};
+use crate::settings::{self, Problem, Settings};
+use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, modifiers};
+use std::fmt::Write as _;
 
 /// How the App looks: as macOS does, or always light, or always dark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,1203 +28,1106 @@ pub enum Look {
     Dark,
 }
 
-/// What a control on the screen does.
+/// A control of the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Control {
+pub enum Part {
+    /// The Esc beside the title.
+    Close,
     Look(Look),
-    /// The light theme before or after the one chosen, as `theme::every`
-    /// lists them; and the dark one.
-    LightPrevious,
-    LightNext,
-    DarkPrevious,
-    DarkNext,
-    FontPrevious,
-    FontNext,
-    SizeDown,
-    SizeUp,
-    Sounds(bool),
-    Updates(Mode),
-    OptionPrevious,
-    OptionNext,
-    /// The field that says what a new Terminal runs, and the one that says
-    /// where it starts: a click opens it, to be typed in.
+    /// The theme while the system is light, and while it is dark.
+    Light,
+    Dark,
+    Font,
+    Smaller,
+    Larger,
+    /// The fields: what a new Terminal runs, and where it starts.
     Command,
     Folder,
-    OpenFile,
-    Done,
-    Values(Values),
-    Pick(usize),
-    Apply,
-    Back,
-    Earlier,
-    Later,
+    Option,
+    Sounds,
+    Updates,
+    Agents,
+    File,
 }
 
-impl Control {
-    /// Its name, as `describe` tells it.
-    fn name(self) -> Cow<'static, str> {
-        Cow::Borrowed(match self {
-            Control::Look(Look::Auto) => "appearance-auto",
-            Control::Look(Look::Light) => "appearance-light",
-            Control::Look(Look::Dark) => "appearance-dark",
-            Control::LightPrevious => "light-previous",
-            Control::LightNext => "light-next",
-            Control::DarkPrevious => "dark-previous",
-            Control::DarkNext => "dark-next",
-            Control::FontPrevious => "font-previous",
-            Control::FontNext => "font-next",
-            Control::SizeDown => "size-down",
-            Control::SizeUp => "size-up",
-            Control::Sounds(true) => "sounds-on",
-            Control::Sounds(false) => "sounds-off",
-            Control::Updates(mode) => return Cow::Owned(format!("updates-{}", mode.name())),
-            Control::OptionPrevious => "option-previous",
-            Control::OptionNext => "option-next",
-            Control::Command => "command",
-            Control::Folder => "folder",
-            Control::OpenFile => "open-file",
-            Control::Done => "done",
-            Control::Apply => "apply",
-            Control::Back => "back",
-            Control::Earlier=>"previous-page",
-            Control::Later=>"next-page",
-            Control::Values(values)=>values.id(),
-            Control::Pick(i)=>return Cow::Owned(format!("choice-{i}")),
+/// What the window is to do after an event.
+#[derive(Debug, Default, PartialEq)]
+pub enum Outcome {
+    #[default]
+    Stay,
+    Close,
+    /// The native menu of a control, under it.
+    Menu(Part, Rect),
+    /// The question about setting up the agents, over the card.
+    Agents,
+    /// The settings file, in the editor the system has for it.
+    File,
+}
+
+/// What an event asks of the window: settings to write, in order and as
+/// the file says them, then the rest. A setting that cannot be written
+/// stops what comes after it.
+#[derive(Debug, Default, PartialEq)]
+pub struct Answer {
+    pub writes: Vec<(&'static str, String)>,
+    pub then: Outcome,
+}
+
+impl From<Outcome> for Answer {
+    fn from(then: Outcome) -> Self {
+        Answer { writes: Vec::new(), then }
+    }
+}
+
+/// What the settings say now, and the themes chosen last of each kind.
+pub struct Now<'a> {
+    pub settings: &'a Settings,
+    pub chosen: (Theme, Theme),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Theme,
+    Light,
+    Dark,
+    Font,
+    Size,
+    Command,
+    Folder,
+    Option,
+    Sounds,
+    Updates,
+    Agents,
+}
+
+const GROUPS: [(&str, &[Row]); 3] = [
+    ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size]),
+    ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
+    ("Moonship", &[Row::Sounds, Row::Updates, Row::Agents]),
+];
+
+impl Row {
+    fn label(self) -> &'static str {
+        match self {
+            Row::Theme => "Theme",
+            Row::Light => "When light",
+            Row::Dark => "When dark",
+            Row::Font => "Font",
+            Row::Size => "Text size",
+            Row::Command => "Runs",
+            Row::Folder => "Opens in",
+            Row::Option if cfg!(target_os = "linux") => "Alt key",
+            Row::Option => "Option key",
+            Row::Sounds => "Sounds",
+            Row::Updates => "Updates",
+            Row::Agents => "Agents",
+        }
+    }
+
+    /// The row a setting of the file is shown in.
+    fn named(name: &str) -> Option<Row> {
+        Some(match name {
+            "theme" => Row::Theme,
+            "font" => Row::Font,
+            "font-size" => Row::Size,
+            "command" => Row::Command,
+            "folder" => Row::Folder,
+            "option" => Row::Option,
+            "sounds" => Row::Sounds,
+            "updates" => Row::Updates,
+            _ => return None,
         })
     }
 
-    /// Whether it is a field, to be typed in.
-    pub fn is_field(self) -> bool {
-        matches!(self, Control::Command | Control::Folder)
+    fn of(part: Part) -> Option<Row> {
+        Some(match part {
+            Part::Look(_) => Row::Theme,
+            Part::Light => Row::Light,
+            Part::Dark => Row::Dark,
+            Part::Font => Row::Font,
+            Part::Smaller | Part::Larger => Row::Size,
+            Part::Command => Row::Command,
+            Part::Folder => Row::Folder,
+            Part::Option => Row::Option,
+            Part::Sounds => Row::Sounds,
+            Part::Updates => Row::Updates,
+            Part::Agents => Row::Agents,
+            Part::Close | Part::File => return None,
+        })
     }
 }
 
-/// A field being typed in: which, and what it says, all of it selected when
-/// the field opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Typing {
-    pub field: Control,
-    pub text: TextField,
-}
-
-impl Typing {
-    /// The field that is not this one.
-    pub fn other(&self) -> Control {
-        if self.field == Control::Command { Control::Folder } else { Control::Command }
-    }
-}
-
-/// What became of what a field said when it was to be kept.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kept {
-    /// No field was open, or it said what its setting says: it is closed.
-    Nothing,
-    /// Its setting, and the value the file is to say: the field stays
-    /// open until the file says so, to be left then, or told why not.
-    Change(&'static str, String),
-    /// The settings would not take it: why is told under the rows, and the
-    /// field stays open.
-    Refused,
-}
-
-/// What a line under the rows tells of: a line of the file, how many more
-/// lines there are than fit, or a change that was not kept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Told {
-    Line(usize),
-    More,
-    Refused,
-}
-
-/// What Option does, as the settings screen tells it.
-fn option_label(option: desktop::window::OptionKey) -> &'static str {
-    use desktop::window::OptionKey;
+/// What Option does, as a person would say it.
+fn option_label(option: OptionKey) -> &'static str {
     match option {
-        OptionKey::AltOnUsLayouts => "Automatic",
-        OptionKey::Types => "Characters",
-        OptionKey::Alt => "Alt",
-        OptionKey::LeftAlt => "Left Alt",
-        OptionKey::RightAlt => "Right Alt",
+        OptionKey::AltOnUsLayouts => "Alt on U.S. keyboards",
+        OptionKey::Types => "Types characters",
+        OptionKey::Alt => "Works as Alt",
+        OptionKey::LeftAlt => "Left is Alt, right types",
+        OptionKey::RightAlt => "Right is Alt, left types",
     }
 }
 
-/// A row's control: segments to choose one of, a value with a button at
-/// either end, or a field to type in, with what its setting says and what
-/// it shows, faint, while it says nothing.
-enum Row {
-    Segments(Vec<(Control, &'static str, bool)>),
-    Value(Control, String, Control),
-    Field(Control, String, &'static str),
+fn updates_label(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Download => "Install by themselves",
+        Mode::Check => "Ask first",
+        Mode::Off => "Never",
+    }
 }
 
-/// The settings screen, as last laid out.
+/// How the settings say the App looks.
+fn look(settings: &Settings) -> Look {
+    match settings.theme {
+        (light, dark) if light != dark => Look::Auto,
+        (theme, _) if theme.is_dark() => Look::Dark,
+        _ => Look::Light,
+    }
+}
+
+/// The theme setting for a look, with the themes of each kind chosen.
+fn theme_value(look: Look, (light, dark): (Theme, Theme)) -> String {
+    match look {
+        Look::Auto => format!("{}/{}", light.name, dark.name),
+        Look::Light => light.name.to_owned(),
+        Look::Dark => dark.name.to_owned(),
+    }
+}
+
+/// Why a setting was not kept, from a capital.
+fn capitalized(why: &str) -> String {
+    why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
+}
+
+/// How a key leaves a field: Return and Tab stay while what it says cannot
+/// be kept; Escape, a click elsewhere and closing the card let it go when
+/// they come again after that was said.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leave {
+    Stay,
+    Go,
+}
+
+/// Sizes, in points.
+const TOP: f64 = 42.;
+const ROW: f64 = 40.;
+const LINE: f64 = 16.;
+const CONTROL: f64 = 28.;
+const FIELD: f64 = 250.;
+
 pub struct SettingsScreen {
-    /// The light and dark themes chosen last: each kept while the file
-    /// names none of its kind, as when the other alone is chosen.
-    chosen: (Theme, Theme),
     /// The monospaced fonts installed, listed when first wanted.
     fonts: Option<Vec<String>>,
-    scale: f64,
+    focus: Option<Part>,
+    hover: Option<Part>,
+    held: Option<Part>,
+    /// The field typed in, and what it says.
+    typing: Option<(Part, TextField)>,
+    /// What a field said when it was left to be written, until the window
+    /// says whether it was.
+    left: Option<(Part, String)>,
+    /// Why what was asked last was not kept, by its row; and what the field
+    /// said then.
+    refused: Option<(Option<Row>, String)>,
+    told: Option<String>,
+    /// The file's problems, each by the row of the setting its line names.
+    problems: Vec<(Option<Row>, String)>,
+    read: Vec<Problem>,
+    /// How far the rows are scrolled, in points.
+    top: f64,
+}
+
+struct Laid {
+    row: Row,
+    label: Rect,
+    controls: Vec<(Part, Rect)>,
+    /// The text size, between its buttons.
+    value: Option<Rect>,
+    says: Vec<(String, Rect)>,
+    rule: Rect,
+}
+
+struct Form {
     card: Rect,
-    /// Each row: its label, its control's place and its control.
-    rows: Vec<(&'static str, Rect, Row)>,
-    /// What is told under the rows: of what, its place, what it says.
-    problems: Vec<(Told, Rect, String)>,
-    foot: Rect,
-    /// Whether the light theme can be chosen, and the dark one: each not
-    /// while the other alone is.
-    shown: (bool, bool),
-    /// The field being typed in; and why a change was not kept, what a
-    /// field said or what a control chose, until another is begun.
-    typing: Option<Typing>,
-    refused: Option<String>,
-    hover: Option<Hit>,
-    pressed: Option<Hit>,
-    picker:Option<Picker>,
-    offset:usize,
-    page_len:usize,
-    wheel:f64,
+    title: Rect,
+    close: Rect,
+    /// What scrolls: all under the title.
+    view: Rect,
+    heads: Vec<(&'static str, Rect)>,
+    rows: Vec<Laid>,
+    end: Vec<(String, Rect)>,
+    file: Rect,
+    scrolled: i32,
+    most: i32,
+}
+
+impl Form {
+    fn controls(&self) -> impl Iterator<Item = (Part, Rect)> + '_ {
+        let rows = self.rows.iter().flat_map(|laid| laid.controls.iter().copied());
+        rows.chain([(Part::File, self.file)]).filter(|(_, r)| r.y >= self.view.y && r.y + r.height <= self.view.y + self.view.height)
+    }
+
+    fn rect(&self, part: Part) -> Option<Rect> {
+        let rows = self.rows.iter().flat_map(|laid| laid.controls.iter().copied());
+        rows.chain([(Part::File, self.file), (Part::Close, self.close)]).find(|(p, _)| *p == part).map(|(_, r)| r)
+    }
 }
 
 impl SettingsScreen {
-    /// The screen, remembering `chosen` as the light and dark themes
-    /// chosen last.
-    pub fn new(chosen: (Theme, Theme)) -> SettingsScreen {
-        SettingsScreen {
-            chosen,
-            fonts: None,
-            scale: 1.0,
-            card: Rect::default(),
-            rows: Vec::new(),
-            problems: Vec::new(),
-            foot: Rect::default(),
-            shown: (true, true),
-            typing: None,
-            refused: None,
-            hover: None,
-            pressed: None,
-            picker:None,
-            offset:0,
-            page_len:usize::MAX,
-            wheel:0.,
-        }
+    pub fn new() -> Self {
+        Self { fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0. }
     }
 
     /// The light and dark themes chosen last, `before` these `settings`.
     pub fn remembered(settings: &Settings, (light, dark): (Theme, Theme)) -> (Theme, Theme) {
-        match Self::look(settings) {
+        match look(settings) {
             Look::Auto => settings.theme,
             Look::Light => (settings.theme.0, dark),
             Look::Dark => (light, settings.theme.1),
         }
     }
 
-    /// How the settings say the App looks.
-    fn look(settings: &Settings) -> Look {
-        match settings.theme {
-            (light, dark) if light != dark => Look::Auto,
-            (theme, _) if theme.is_dark() => Look::Dark,
-            _ => Look::Light,
-        }
-    }
-
-    /// Lays the card out over a window `size` pixels, `scale` to a point,
-    /// showing `settings` and the file's `problems`.
-    pub fn lay_out(&mut self, size: (usize, usize), scale: f64, settings: &Settings, problems: &[settings::Problem]) {
-        let px = |points: f64| (points * scale).round() as i32;
-        let look = Self::look(settings);
-        self.chosen = Self::remembered(settings, self.chosen);
-        self.shown = (look != Look::Dark, look != Look::Light);
-        self.scale = scale;
-        let (width, height) = (size.0 as i32, size.1 as i32);
-        let inset = px(if width<px(432.){7.}else{size::PAD});
-        let card_width = px(size::WIDTH).min(width - 2 * inset).max(0);
-        let rows: Vec<(&'static str, Row)> = vec![
-            ("Appearance", Row::Segments([(Look::Auto, "Auto"), (Look::Light, "Light"), (Look::Dark, "Dark")].into_iter().map(|(choice, text)| (Control::Look(choice), text, look == choice)).collect())),
-            ("Light theme", Row::Value(Control::LightPrevious, self.chosen.0.label().to_owned(), Control::LightNext)),
-            ("Dark theme", Row::Value(Control::DarkPrevious, self.chosen.1.label().to_owned(), Control::DarkNext)),
-            ("Font", Row::Value(Control::FontPrevious, settings.font.clone(), Control::FontNext)),
-            ("Size", Row::Value(Control::SizeDown, format!("{} pt", settings.font_size), Control::SizeUp)),
-            (
-                "Sounds",
-                Row::Segments(vec![(Control::Sounds(true), "On", settings.sounds), (Control::Sounds(false), "Off", !settings.sounds)]),
-            ),
-            (
-                "Updates",
-                Row::Segments(
-                    [(Mode::Download, "Automatic"), (Mode::Check, "Ask"), (Mode::Off, "Off")]
-                        .into_iter()
-                        .map(|(mode, text)| (Control::Updates(mode), text, settings.updates == mode))
-                        .collect(),
-                ),
-            ),
-            (
-                if cfg!(target_os = "linux") { "Alt key" } else { "Option key" },
-                Row::Value(Control::OptionPrevious, option_label(settings.option).to_owned(), Control::OptionNext),
-            ),
-            ("Command", Row::Field(Control::Command, settings.command.clone(), "Login shell")),
-            ("Folder", Row::Field(Control::Folder, settings.folder.clone(), "~")),
-        ];
-        // A change that was not kept is told first, then the file's
-        // problems, by line.
-        let mut told: Vec<(Told, String)> = self.refused.iter().map(|why| (Told::Refused, format!("Not kept: {why}"))).collect();
-        told.extend(problems.iter().map(|(line, problem)| (Told::Line(*line), format!("Line {line}: {problem}"))));
-        let lines = |count: usize| if count == 0 { 0 } else { px(size::PROBLEMS_GAP) + px(size::PROBLEM) * count.min(size::MOST_PROBLEMS) as i32 };
-        let problems_height = lines(told.len());
-        // On short windows keep the title and footer fixed and show full
-        // rows only. Paging and the scroll wheel move through the same list.
-        let around = px(size::TITLE) + problems_height + px(size::FOOT);
-        let row = px(size::ROW).min((height - around) / rows.len() as i32).max(px(size::CLOSEST));
-        self.page_len=((height-around)/row.max(1)).max(1).min(rows.len() as i32) as usize;
-        self.offset=self.offset.min(rows.len()-self.page_len);
-        let card_height = (around + row * self.page_len as i32).min(height);
-        // What was not kept comes and goes as a field is typed in: the
-        // card is where it would be without that line, and reaches down
-        // for it, so that the rows stay where they are; higher only as
-        // far as the window has no room for that.
-        let calm = card_height - (problems_height - lines(problems.len()));
-        let top = ((height - calm) / 2).min(height - card_height).max(0);
-        self.card = Rect { x: (width - card_width) / 2, y: top, width: card_width, height: card_height };
-        let pad=px(if card_width<px(370.){11.}else{size::PAD});
-        let left = self.card.x + pad;
-        let control_x = left + px(if card_width<px(370.){82.}else{size::LABEL});
-        let control_width = (self.card.x + card_width - pad - control_x).max(0);
-        let mut y = self.card.y + px(size::TITLE)-row*self.offset as i32;
-        self.rows = rows
-            .into_iter()
-            .map(|(label, kind)| {
-                let place = Rect { x: control_x, y: y + (row - px(size::CONTROL)) / 2, width: control_width, height: px(size::CONTROL) };
-                y += row;
-                (label, place, kind)
-            })
-            .collect();
-        y=self.card.y+px(size::TITLE)+row*self.page_len as i32;
-        if !told.is_empty() {
-            y += px(size::PROBLEMS_GAP);
-        }
-        let mut place = || {
-            let place = Rect { x: left, y, width: (card_width-2*pad).max(0), height: px(size::PROBLEM) };
-            y += px(size::PROBLEM);
-            place
-        };
-        let whole = if told.len() > size::MOST_PROBLEMS { size::MOST_PROBLEMS - 1 } else { told.len() };
-        let more = told.len() - whole;
-        self.problems = told.into_iter().take(whole).map(|(of, text)| (of, place(), text)).collect();
-        if more > 0 {
-            self.problems.push((Told::More, place(), format!("And {more} more: the file tells them all.")));
-        }
-        self.foot = Rect { x: left, y, width:(card_width-2*pad).max(0), height: px(size::FOOT) };
-        self.reveal_field();
-    }
-
-    /// Opens a field, to be typed in: what its setting says, all of it
-    /// selected, so that what is typed replaces it. One open already stays
-    /// as it is; another that was open is left, its setting as it was, and
-    /// what was told as not kept is told no more.
-    pub fn open(&mut self, field: Control, settings: &Settings) {
-        if self.typing.as_ref().is_some_and(|typing| typing.field == field) {
+    /// Takes what is wrong in the file: each line's setting from the file,
+    /// for the row to say it under.
+    pub fn problems(&mut self, problems: &[Problem]) {
+        if self.read == problems {
             return;
         }
-        let text = match field {
-            Control::Command => &settings.command,
-            Control::Folder => &settings.folder,
-            _ => return,
-        };
-        self.typing = Some(Typing { field, text: TextField::new(text.clone(), true) });
-        self.reveal_field();
-        self.refused = None;
+        self.read = problems.to_vec();
+        let text = settings::path().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        self.problems = problems
+            .iter()
+            .map(|(line, problem)| {
+                let named = lines.get(line.wrapping_sub(1)).and_then(|text| text.split('#').next()?.split_once('=')).map(|(name, _)| name.trim());
+                (named.and_then(Row::named), format!("Line {line}: {problem}"))
+            })
+            .collect();
     }
 
-    /// The field being typed in, if one is.
-    pub fn typing(&self) -> Option<&Typing> {
-        self.typing.as_ref()
+    /// Whether a field has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.typing.is_some()
     }
 
-    /// Text typed or pasted goes in the field being typed in, where its
-    /// cursor is or in place of what is selected: one line, and no control
-    /// character. Whether a field took any.
-    pub fn type_in(&mut self, typed: &str, pasted: bool) -> bool {
-        self.edit(|text| text.insert(typed, pasted))
-    }
-
-    /// Changes what the field being typed in says, or moves in it. Whether
-    /// it says something else now: what was not kept is told no more then.
-    pub fn edit(&mut self, change: impl FnOnce(&mut TextField) -> bool) -> bool {
-        let changed = self.typing.as_mut().is_some_and(|typing| change(&mut typing.text));
-        if changed {
-            self.refused = None;
-        }
-        changed
-    }
-
-    /// Select All: all the field says is selected again.
-    pub fn select_all(&mut self) {
-        if let Some(typing) = &mut self.typing {
-            typing.text.select_all();
-        }
-    }
-
-    /// Leaves the field being typed in, its setting as it was, and tells
-    /// no more of what was not kept. Whether there was either.
-    pub fn leave(&mut self) -> bool {
-        let told = self.refused.take().is_some();
-        self.typing.take().is_some() || told
-    }
-
-    /// A click, on the control it began on or on none. On the field being
-    /// typed in it does no more than the press did there. Anywhere else, it
-    /// leaves the field, its setting as it was, and what was not kept is
-    /// told no more. Whether anything changed.
-    pub fn click(&mut self, control: Option<Control>) -> bool {
-        match &self.typing {
-            Some(typing) if Some(typing.field) == control => false,
-            _ => self.leave(),
-        }
-    }
-
-    /// The mouse in the field being typed in. Whether the field changed.
-    pub fn point_in(&mut self, glyphs: &mut Glyphs, mouse: &desktop::window::Mouse) -> bool {
-        let (Some(text), Some(field)) = (self.text(), self.field_place()) else { return false };
-        self.typing.as_mut().is_some_and(|typing| typing.text.mouse(glyphs, text, field, mouse))
-    }
-
-    /// What Copy copies: what is selected in the field being typed in.
+    /// What Copy copies.
     pub fn selected(&self) -> Option<&str> {
-        self.typing.as_ref()?.text.selected_text()
+        self.typing.as_ref()?.1.selected_text()
     }
 
-    /// What is to be kept of what the field being typed in says, the
-    /// spaces at its ends left out: its setting and the value the file is
-    /// to say, when the settings take it and it is not what they say
-    /// already; the field is left once the file says so. What says
-    /// nothing new leaves it at once. What the settings would not take is
-    /// told under the rows, and the field stays open, to be put right.
-    pub fn keep(&mut self, settings: &Settings) -> Kept {
-        let Some(typing) = &self.typing else { return Kept::Nothing };
-        let (name, now) = match typing.field {
-            Control::Command => ("command", &settings.command),
-            _ => ("folder", &settings.folder),
-        };
-        // Nothing changed is nothing to keep, whatever has become of what
-        // the setting says, as of a folder that is there no more.
-        let kept = if typing.text.value == *now { Ok(now.clone()) } else { settings::typed(name, &typing.text.value) };
-        match kept {
-            Ok(value) if value == *now => {
-                self.leave();
-                Kept::Nothing
-            }
-            Ok(value) => Kept::Change(name, value),
-            Err(why) => {
-                self.refuse(why);
-                Kept::Refused
-            }
+    pub fn select_all(&mut self) {
+        if let Some((_, field)) = &mut self.typing {
+            field.select_all();
         }
     }
 
-    /// Tells under the rows why a change was not kept: what a field said,
-    /// or what the file could not be written with. The field being typed
-    /// in stays open, its caret after what it says, to be put right.
-    pub fn refuse(&mut self, why: String) {
-        if let Some(typing) = &mut self.typing {
-            typing.text.set_cursor(typing.text.value.len(), false);
+    /// Says why a setting could not be written. A field left for it has
+    /// what it said again.
+    pub fn refuse(&mut self, name: &str, why: String) {
+        if let Some((part, text)) = self.left.take() {
+            self.told = Some(text.clone());
+            self.typing = Some((part, TextField::new(text, false)));
+            self.focus = Some(part);
         }
-        self.refused = Some(why);
+        self.refused = Some((Row::named(name), capitalized(&why)));
     }
 
-    /// The place of the field being typed in.
-    fn field_place(&self) -> Option<Rect> {
-        let typing = self.typing.as_ref()?;
-        self.rows.iter().find(|(_, _, row)| matches!(row, Row::Field(field, ..) if *field == typing.field)).map(|&(_, place, _)| place)
-    }
-
-    /// Where the text of the field being typed in is.
-    pub fn text(&self) -> Option<Place> {
-        let place = self.field_place()?;
-        let pad = (size::FIELD_PAD * self.scale).round() as i32;
-        Some(Place { x: place.x + pad, room: (place.width - 2 * pad).max(0), style: Style::Entry })
-    }
-
-    /// The caret at the start of the text of a field at `place`.
-    fn caret(&self, place: Rect) -> Rect {
-        let px = |points: f64| (points * self.scale).round() as i32;
-        let (width, height) = (px(size::CARET.0).max(1), px(size::CARET.1));
-        Rect { x: place.x + px(size::FIELD_PAD), y: place.y + (place.height - height) / 2, width, height }
-    }
-
-    /// Where input methods put their candidates: by the caret of the field
-    /// being typed in, which shows `typed`.
-    pub fn cursor(&self, typed: &Shown) -> Option<Rect> {
-        let caret = self.caret(self.field_place()?);
-        Some(Rect { x: caret.x + typed.caret, ..caret })
-    }
-
-    /// Every control, and its place: a segment, a button, the link.
-    fn controls(&self) -> Vec<(Control, Rect)> {
-        let px = |points: f64| (points * self.scale).round() as i32;
-        if self.picker.is_some(){return self.picker_controls();}
-        let mut controls = Vec::new();
-        for (label, place, row) in self.rows.iter().skip(self.offset).take(self.page_len) {
-            if !self.is_shown(label) {
-                continue;
+    /// What a menu of the card offers: each choice, whether it holds, and
+    /// the setting it writes.
+    pub fn menu(&mut self, part: Part, now: &Now) -> Vec<(String, bool, &'static str, String)> {
+        let (settings, chosen) = (now.settings, now.chosen);
+        match part {
+            Part::Light | Part::Dark => {
+                let dark = part == Part::Dark;
+                let held = if dark { chosen.1 } else { chosen.0 };
+                let kinds = theme::every().into_iter().filter(|theme| theme.is_dark() == dark);
+                kinds
+                    .map(|theme| {
+                        let both = if dark { (chosen.0, theme) } else { (theme, chosen.1) };
+                        (theme.label().to_owned(), theme.name == held.name, "theme", theme_value(look(settings), both))
+                    })
+                    .collect()
             }
-            match row {
-                Row::Segments(segments) => {
-                    let count = segments.len() as i32;
-                    for (i, (control, _, _)) in segments.iter().enumerate() {
-                        let (from, to) = (place.width * i as i32 / count, place.width * (i as i32 + 1) / count);
-                        controls.push((*control, Rect { x: place.x + from, y: place.y, width: to - from, height: place.height }));
-                    }
-                }
-                Row::Value(before, _, after) => {
-                    let button = px(size::BUTTON).min(place.width / 3);
-                    controls.push((*before, Rect { width: button, ..*place }));
-                    if let Some(kind)=Values::for_row(*before){
-                        controls.push((Control::Values(kind),Rect{x:place.x+button,width:place.width-button*2,..*place}));
-                    }
-                    controls.push((*after, Rect { x: place.x + place.width - button, width: button, ..*place }));
-                }
-                Row::Field(field, ..) => controls.push((*field, *place)),
+            Part::Font => self.families().iter().map(|font| (font.clone(), font.eq_ignore_ascii_case(&settings.font), "font", font.clone())).collect(),
+            Part::Option => {
+                settings::OPTION_KEYS.iter().map(|&(key, name)| (option_label(key).to_owned(), key == settings.option, "option", name.to_owned())).collect()
             }
+            Part::Updates => [Mode::Download, Mode::Check, Mode::Off]
+                .into_iter()
+                .map(|mode| (updates_label(mode).to_owned(), mode == settings.updates, "updates", mode.name().to_owned()))
+                .collect(),
+            _ => Vec::new(),
         }
-        let link = Rect { y: self.foot.y + px(size::FOOT_BASE) - px(15.0), height: px(20.0), width: px(170.0).min(self.foot.width/2), ..self.foot };
-        controls.push((Control::OpenFile, link));
-        controls.push((Control::Done, self.done()));
-        self.page_controls(&mut controls);
-
-        controls
     }
 
-    fn done(&self) -> Rect {
-        let px = |n: f64| (n * self.scale).round() as i32;
-        let width = px(62.).min(self.foot.width.max(0));
-        Rect { x: self.foot.x + self.foot.width - width, y: self.card.y + px(8.), width, height: px(28.) }
+    /// The fonts a Terminal can use: the system's first, then every
+    /// monospaced family installed.
+    fn families(&mut self) -> &[String] {
+        self.fonts.get_or_insert_with(|| {
+            let mut fonts = desktop::font::monospaced_families().unwrap_or_default();
+            fonts.retain(|font| !font.eq_ignore_ascii_case(settings::SYSTEM_FONT));
+            fonts.insert(0, settings::SYSTEM_FONT.to_owned());
+            fonts
+        })
     }
 
-    /// Whether a row can be changed: a theme's not while the other kind
-    /// alone is chosen.
-    fn is_shown(&self, label: &str) -> bool {
-        match label {
-            "Light theme" => self.shown.0,
-            "Dark theme" => self.shown.1,
+    /// Whether a control can be used now: a theme of a kind the App does
+    /// not show cannot.
+    fn usable(part: Part, now: &Now) -> bool {
+        match part {
+            Part::Light => look(now.settings) != Look::Dark,
+            Part::Dark => look(now.settings) != Look::Light,
             _ => true,
         }
     }
 
-    /// The control at a pixel of the window, if there is one.
-    pub fn control_at(&self, x: f64, y: f64) -> Option<Control> {
-        self.controls().into_iter().find(|(_, place)| place.contains(x, y)).map(|(control, _)| control)
-    }
-
-    /// Whether a pixel of the window is the card's.
-    pub fn inside(&self, x: f64, y: f64) -> bool {
-        self.card.contains(x, y)
-    }
-
-    /// The setting a control changes, and its new value, as the file says
-    /// it; None for a control that changes none.
-    pub fn change(&mut self, control: Control, settings: &Settings) -> Option<(&'static str, String)> {
-        let look = Self::look(settings);
-        let size = |size: f64| Some(("font-size", size.clamp(6.0, 72.0).to_string()));
-        if let Some(kind @ (Values::Light | Values::Dark)) = Values::for_row(control)
-            && theme::every().iter().filter(|t| t.is_dark() == (kind == Values::Dark)).count() == 1
-        {
-            self.open_values(kind, settings);
-            return None;
+    /// What a control shows.
+    fn shows(part: Part, now: &Now) -> String {
+        let settings = now.settings;
+        match part {
+            Part::Light => now.chosen.0.label().into(),
+            Part::Dark => now.chosen.1.label().into(),
+            Part::Font => visible(&settings.font),
+            Part::Option => option_label(settings.option).into(),
+            Part::Updates => updates_label(settings.updates).into(),
+            Part::Agents => "Set Up…".into(),
+            Part::Command => visible(&settings.command),
+            Part::Folder => visible(&settings.folder),
+            Part::Smaller | Part::Larger => settings.font_size.to_string(),
+            Part::Look(_) | Part::Sounds | Part::Close | Part::File => String::new(),
         }
-        // The theme of a kind before or after the one chosen, round.
-        let step = |now: Theme, dark: bool, on: bool| {
-            let themes: Vec<Theme> = theme::every().into_iter().filter(|theme| theme.is_dark() == dark).collect();
-            let at = themes.iter().position(|theme| theme.name == now.name);
-            let count = themes.len();
-            match (at, on) {
-                (Some(at), true) => themes[(at + 1) % count],
-                (Some(at), false) => themes[(at + count - 1) % count],
-                (None, _) => themes[0],
+    }
+
+    /// The red sentences under a row, or at the end.
+    fn says(&self, row: Option<Row>) -> Vec<String> {
+        let refused = self.refused.iter().filter(|(of, _)| *of == row).map(|(_, why)| why.clone());
+        let mut problems = self.problems.iter().filter(|(of, _)| *of == row).map(|(_, text)| text.clone());
+        match row {
+            // One for a row: the file tells the rest.
+            Some(_) => refused.chain(problems.next()).take(1).collect(),
+            None => {
+                let mut all: Vec<String> = refused.chain(problems.by_ref().take(3)).collect();
+                let more = problems.count();
+                if more > 0 {
+                    all.push(format!("And {more} more. Open the settings file to see them all."));
+                }
+                all
             }
+        }
+    }
+
+    fn form(&self, now: &Now, size: (usize, usize), scale: f64) -> Form {
+        let px = |n: f64| (n * scale).round() as i32;
+        let wide = |style: Style, text: &str| (style.wide(text) * scale).ceil() as i32;
+        let width = picker::place(size, scale, px(100.)).width;
+        let pad = px(if width < px(400.) { 14. } else { 22. });
+        let inner = (width - 2 * pad).max(0);
+        let right = pad + inner;
+        let wrap = |texts: Vec<String>| -> Vec<String> {
+            let room = f64::from(inner) / scale;
+            texts.iter().flat_map(|text| multiline::display_lines(text, room).into_iter().map(|range| text[range].trim_end().to_owned()).collect::<Vec<_>>()).collect()
         };
-        match control {
-            Control::Look(_) | Control::LightPrevious | Control::LightNext | Control::DarkPrevious | Control::DarkNext => {
-                // A row of the kind not shown has no controls to change it.
-                let (light, dark) = match (control, self.chosen) {
-                    (Control::LightPrevious | Control::LightNext, (light, dark)) => (step(light, false, control == Control::LightNext), dark),
-                    (Control::DarkPrevious | Control::DarkNext, (light, dark)) => (light, step(dark, true, control == Control::DarkNext)),
-                    (_, chosen) => chosen,
-                };
-                self.chosen = (light, dark);
-                let look = if let Control::Look(look) = control { look } else { look };
-                Some(("theme", match look {
-                    Look::Auto => format!("{}/{}", light.name, dark.name),
-                    Look::Light => light.name.to_owned(),
-                    Look::Dark => dark.name.to_owned(),
-                }))
-            }
-            Control::FontPrevious | Control::FontNext => {
-                let fonts = self.families();
-                if fonts.len() == 1 {
-                    self.open_values(Values::Font, settings);
-                    return None;
+        // From the card's top, before it scrolls.
+        let mut y = px(TOP);
+        let (mut heads, mut rows) = (Vec::new(), Vec::new());
+        for (name, group) in GROUPS {
+            y += px(16.);
+            heads.push((name, Rect { x: pad, y, width: inner, height: px(16.) }));
+            y += px(20.);
+            for &row in group {
+                let mid = y + px(ROW / 2.);
+                let room = (inner - wide(Style::Title, row.label()) - px(12.)).max(px(40.));
+                let at = |end: i32, width: i32, height: f64| Rect { x: end - width, y: mid - px(height) / 2, width, height: px(height) };
+                let pop = |part: Part| (part, at(right, (wide(Style::Tab, &Self::shows(part, now)) + px(37.)).min(room), CONTROL));
+                let (mut controls, mut value) = (Vec::new(), None);
+                match row {
+                    Row::Theme => {
+                        let looks = [(Look::Auto, "Auto"), (Look::Light, "Light"), (Look::Dark, "Dark")];
+                        let mut x = right - px(2.) - looks.iter().map(|(_, word)| wide(Style::Tab, word) + px(28.)).sum::<i32>();
+                        for (look, word) in looks {
+                            let width = wide(Style::Tab, word) + px(28.);
+                            controls.push((Part::Look(look), Rect { x, y: mid - px(12.), width, height: px(24.) }));
+                            x += width;
+                        }
+                    }
+                    Row::Size => {
+                        let larger = at(right, px(CONTROL), CONTROL);
+                        let number = at(larger.x - px(2.), px(44.), CONTROL);
+                        controls.extend([(Part::Smaller, at(number.x - px(2.), px(CONTROL), CONTROL)), (Part::Larger, larger)]);
+                        value = Some(number);
+                    }
+                    Row::Command => controls.push((Part::Command, at(right, px(FIELD).min(room), CONTROL))),
+                    Row::Folder => controls.push((Part::Folder, at(right, px(FIELD).min(room), CONTROL))),
+                    Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
+                    Row::Agents => controls.push((Part::Agents, at(right, wide(Style::Tab, "Set Up…") + px(24.), CONTROL))),
+                    Row::Light => controls.push(pop(Part::Light)),
+                    Row::Dark => controls.push(pop(Part::Dark)),
+                    Row::Font => controls.push(pop(Part::Font)),
+                    Row::Option => controls.push(pop(Part::Option)),
+                    Row::Updates => controls.push(pop(Part::Updates)),
                 }
-                let now = fonts.iter().position(|font| font.eq_ignore_ascii_case(&settings.font)).unwrap_or(0);
-                let next = if control == Control::FontNext { (now + 1) % fonts.len() } else { (now + fonts.len() - 1) % fonts.len() };
-                Some(("font", fonts[next].clone()))
+                let first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
+                let label = Rect { x: pad, y, width: first - pad - px(12.), height: px(ROW) };
+                let lines = wrap(self.says(Some(row)));
+                let says: Vec<_> = lines.into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + px(ROW - 4. + LINE * i as f64), width: inner, height: px(LINE) })).collect();
+                let high = px(ROW) + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(2.) };
+                let rule = Rect { x: pad, y: y + high - px(1.), width: inner, height: px(1.) };
+                rows.push(Laid { row, label, controls, value, says, rule });
+                y += high;
             }
-            Control::SizeDown => size(settings.font_size - 1.0),
-            Control::SizeUp => size(settings.font_size + 1.0),
-            Control::Sounds(on) => Some(("sounds", if on { "on" } else { "off" }.to_owned())),
-            Control::Updates(mode) => Some(("updates", mode.name().to_owned())),
-            Control::OptionPrevious | Control::OptionNext => {
-                let count = settings::OPTION_KEYS.len();
-                let now = settings::OPTION_KEYS.iter().position(|(key, _)| *key == settings.option).unwrap_or(0);
-                let next = if control == Control::OptionNext { (now + 1) % count } else { (now + count - 1) % count };
-                Some(("option", settings::OPTION_KEYS[next].1.to_owned()))
-            }
-            Control::Values(v)=>{self.open_values(v,settings);None}
-            Control::Pick(i)=>self.pick(i,settings),
-            Control::Apply => self.pick(self.selected_choice()?, settings),
-            Control::Back => { self.picker = None; None }
-            Control::Earlier | Control::Later=>{self.page(control==Control::Later);None}
-            Control::Command | Control::Folder | Control::OpenFile | Control::Done => None,
+        }
+        let end: Vec<_> = wrap(self.says(None)).into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + px(8. + LINE * i as f64), width: inner, height: px(LINE) })).collect();
+        if !end.is_empty() {
+            y += px(8.) + px(LINE) * end.len() as i32;
+        }
+        let file = Rect { x: pad, y: y + px(10.), width: wide(Style::Message, "Open the settings file") + px(2.), height: px(18.) };
+        let natural = file.y + file.height + px(14.);
+        let card = picker::place(size, scale, natural);
+        let most = (natural - card.height).max(0);
+        let scrolled = px(self.top).clamp(0, most);
+        let place = |r: Rect| Rect { x: card.x + r.x, y: card.y + r.y - scrolled, ..r };
+        for laid in &mut rows {
+            laid.label = place(laid.label);
+            laid.rule = place(laid.rule);
+            laid.value = laid.value.map(place);
+            laid.controls.iter_mut().for_each(|(_, r)| *r = place(*r));
+            laid.says.iter_mut().for_each(|(_, r)| *r = place(*r));
+        }
+        let close = Rect { x: card.x + right - px(40.), y: card.y + px(18.), width: px(40.), height: px(24.) };
+        Form {
+            card,
+            title: Rect { x: card.x + pad, y: card.y + px(18.), width: inner - px(48.), height: px(24.) },
+            close,
+            view: Rect { x: card.x, y: card.y + px(TOP), width: card.width, height: card.height - px(TOP) },
+            heads: heads.into_iter().map(|(name, r)| (name, place(r))).collect(),
+            rows,
+            end: end.into_iter().map(|(text, r)| (text, place(r))).collect(),
+            file: place(file),
+            scrolled,
+            most,
         }
     }
 
-    /// Where the screen is, a line each: the card, every control, every
-    /// problem, by its line, what was not kept, with what is told of it,
-    /// and the field being typed in, with whether all of it is selected,
-    /// or where its caret is if not at its end, and what it says.
-    pub fn describe(&self) -> String {
-        let mut text = format!("setting card {}\n", self.card);
-        for (control, place) in self.controls() {
-            text += &format!("setting {} {place}\n", control.name());
+    /// The control at a pixel, of those in sight.
+    fn at(form: &Form, now: &Now, x: f64, y: f64) -> Option<Part> {
+        if form.close.contains(x, y) {
+            return Some(Part::Close);
         }
-        if self.picker.is_some(){return text;}
-        for (of, place, said) in &self.problems {
-            match of {
-                Told::Line(line) => text += &format!("problem {line} {place}\n"),
-                Told::More => text += &format!("problem more {place}\n"),
-                Told::Refused => text += &format!("problem refused {place} {said}\n"),
+        form.controls().find(|(part, r)| r.contains(x, y) && Self::usable(*part, now)).map(|(part, _)| part)
+    }
+
+    /// The controls Tab goes through, in their order.
+    fn stops(now: &Now) -> Vec<Part> {
+        let order = [
+            Part::Look(look(now.settings)),
+            Part::Light,
+            Part::Dark,
+            Part::Font,
+            Part::Smaller,
+            Part::Larger,
+            Part::Command,
+            Part::Folder,
+            Part::Option,
+            Part::Sounds,
+            Part::Updates,
+            Part::Agents,
+            Part::File,
+        ];
+        order.into_iter().filter(|part| Self::usable(*part, now)).collect()
+    }
+
+    /// The text of a field, inside it.
+    fn text_rect(field: Rect, scale: f64) -> Rect {
+        let pad = (10. * scale).round() as i32;
+        Rect { x: field.x + pad, width: field.width - 2 * pad, ..field }
+    }
+
+    /// Scrolls the control with the keyboard into sight.
+    fn reveal(&mut self, now: &Now, size: (usize, usize), scale: f64) {
+        let form = self.form(now, size, scale);
+        let Some(r) = self.focus.and_then(|part| form.rect(part)) else { return };
+        let (top, bottom) = (form.view.y + (8. * scale) as i32, form.view.y + form.view.height - (12. * scale) as i32);
+        let by = if r.y < top { r.y - top } else if r.y + r.height > bottom { r.y + r.height - bottom } else { 0 };
+        self.top = f64::from((form.scrolled + by).clamp(0, form.most)) / scale;
+    }
+
+    /// Opens a field to be typed in, all it says selected.
+    fn open(&mut self, part: Part, now: &Now) {
+        let value = match part {
+            Part::Command => &now.settings.command,
+            _ => &now.settings.folder,
+        };
+        self.typing = Some((part, TextField::new(value.clone(), true)));
+        self.focus = Some(part);
+        self.told = None;
+    }
+
+    /// Keeps what the field typed in says: the setting to write, if it is
+    /// not what the settings say already. What they would not take is said
+    /// under its row and the field stays, but for a second leaving that
+    /// lets it go.
+    fn keep(&mut self, now: &Now, leave: Leave) -> Result<Option<(&'static str, String)>, ()> {
+        let Some((part, field)) = &self.typing else { return Ok(None) };
+        let (name, held) = if *part == Part::Command { ("command", &now.settings.command) } else { ("folder", &now.settings.folder) };
+        let text = field.value.clone();
+        let kept = if text == *held { Ok(held.clone()) } else { settings::typed(name, &text) };
+        match kept {
+            Err(why) if leave == Leave::Stay || self.told.as_ref() != Some(&text) => {
+                self.refused = Some((Row::of(*part), capitalized(&why)));
+                self.told = Some(text);
+                Err(())
+            }
+            Err(_) => {
+                self.typing = None;
+                (self.refused, self.told) = (None, None);
+                Ok(None)
+            }
+            Ok(value) => {
+                self.left = Some((*part, text));
+                self.typing = None;
+                (self.refused, self.told) = (None, None);
+                Ok((value != *held).then_some((name, value)))
             }
         }
-        if let (Some(typing), Some(place)) = (&self.typing, self.field_place()) {
-            let said = typing.text.describe();
-            let state = match said.trim_start() {
-                _ if typing.text.all_selected() => "selected",
-                "" => "caret",
-                inside => inside,
+    }
+
+    /// What closing the card keeps: a field's value to write. While it
+    /// cannot be kept, the card stays the first time and says why.
+    pub fn closing(&mut self, now: &Now) -> Result<Option<(&'static str, String)>, ()> {
+        self.keep(now, Leave::Go)
+    }
+
+    /// What a press on a control does.
+    fn press(&mut self, part: Part, form: &Form, now: &Now) -> Answer {
+        let settings = now.settings;
+        let write = |name: &'static str, value: String| Answer { writes: vec![(name, value)], then: Outcome::Stay };
+        match part {
+            Part::Close => Outcome::Close.into(),
+            Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates => match form.rect(part) {
+                Some(r) => Outcome::Menu(part, r).into(),
+                None => Answer::default(),
+            },
+            Part::Smaller | Part::Larger => {
+                let by = if part == Part::Larger { 1. } else { -1. };
+                write("font-size", (settings.font_size + by).clamp(6., 72.).to_string())
+            }
+            Part::Command | Part::Folder => {
+                if self.typing.as_ref().is_none_or(|(open, _)| *open != part) {
+                    self.open(part, now);
+                }
+                Answer::default()
+            }
+            Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
+            Part::Agents => Outcome::Agents.into(),
+            Part::File => Outcome::File.into(),
+        }
+    }
+
+    pub fn input(&mut self, view: View, event: &Event, now: &Now, size: (usize, usize), scale: f64) -> Answer {
+        self.left = None;
+        let form = self.form(now, size, scale);
+        let answer = match event {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => self.key(view, key, &form, now),
+            Event::Text(text) | Event::Paste(text) => {
+                if let Some((_, field)) = &mut self.typing {
+                    field.clear_composing();
+                    if field.insert(text, matches!(event, Event::Paste(_))) {
+                        (self.refused, self.told) = (None, None);
+                    }
+                }
+                Answer::default()
+            }
+            Event::Marked { text, selected } => {
+                if let Some((_, field)) = &mut self.typing {
+                    field.composing.clone_from(text);
+                    field.composing_cursor = *selected;
+                }
+                Answer::default()
+            }
+            Event::Scroll(scroll) if form.card.contains(scroll.x, scroll.y) => {
+                let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
+                self.top = (self.top - by).clamp(0., f64::from(form.most) / scale);
+                self.hover = None;
+                Answer::default()
+            }
+            Event::Left => {
+                (self.hover, self.held) = (None, None);
+                Answer::default()
+            }
+            Event::Mouse(mouse) => self.mouse(mouse, &form, now, scale),
+            _ => Answer::default(),
+        };
+        if matches!(event, Event::Key(_)) {
+            self.reveal(now, size, scale);
+        }
+        answer
+    }
+
+    fn mouse(&mut self, mouse: &window::Mouse, form: &Form, now: &Now, scale: f64) -> Answer {
+        let part = Self::at(form, now, mouse.x, mouse.y);
+        let field = self.typing.as_ref().and_then(|(open, _)| form.rect(*open));
+        match mouse.kind {
+            MouseKind::Moved => {
+                window::set_pointer(match part {
+                    Some(Part::Command | Part::Folder) => Pointer::Text,
+                    Some(_) => Pointer::Link,
+                    None => Pointer::Arrow,
+                });
+                self.hover = part;
+            }
+            MouseKind::Down if mouse.button == 0 => {
+                if !form.card.contains(mouse.x, mouse.y) {
+                    return Outcome::Close.into();
+                }
+                if let (Some(r), Some((_, text))) = (field, &mut self.typing)
+                    && r.contains(mouse.x, mouse.y)
+                {
+                    let shift = mouse.modifiers & modifiers::SHIFT != 0;
+                    text.locate_in(Style::Entry, mouse.x, Self::text_rect(r, scale), scale, shift, mouse.clicks);
+                    text.dragging = true;
+                    return Answer::default();
+                }
+                // Elsewhere, a field typed in keeps what it says.
+                let Ok(kept) = self.keep(now, Leave::Go) else { return Answer::default() };
+                let mut answer = Answer { writes: kept.into_iter().collect(), then: Outcome::Stay };
+                self.focus = part;
+                match part {
+                    // A menu opens on the press, as everywhere.
+                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates)) => {
+                        answer.then = self.press(menu, form, now).then;
+                    }
+                    Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
+                    _ => self.held = part,
+                }
+                return answer;
+            }
+            MouseKind::Dragged => {
+                if let (Some(r), Some((_, text))) = (field, &mut self.typing)
+                    && text.dragging
+                {
+                    text.locate_in(Style::Entry, mouse.x, Self::text_rect(r, scale), scale, true, 1);
+                }
+            }
+            MouseKind::Up if mouse.button == 0 => {
+                if let Some((_, text)) = &mut self.typing {
+                    text.dragging = false;
+                }
+                if let Some(held) = self.held.take().filter(|held| Some(*held) == part) {
+                    return self.press(held, form, now);
+                }
+            }
+            _ => {}
+        }
+        Answer::default()
+    }
+
+    fn key(&mut self, view: View, key: &Key, form: &Form, now: &Now) -> Answer {
+        self.held = None;
+        let back = key.modifiers & modifiers::SHIFT != 0;
+        if let Some((part, field)) = &mut self.typing {
+            let part = *part;
+            if key.composing {
+                field.edit_key(view, key);
+                return Answer::default();
+            }
+            let leave = match key.code {
+                0x35 if key.repeat => return Answer::default(),
+                0x35 => Leave::Go,
+                0x24 | 0x4c | 0x30 => Leave::Stay,
+                _ => {
+                    if field.edit_key(view, key) {
+                        (self.refused, self.told) = (None, None);
+                    }
+                    return Answer::default();
+                }
             };
-            text += &format!("field {} {place} {state} {}\n", typing.field.name(), typing.text.value);
+            let Ok(kept) = self.keep(now, leave) else { return Answer::default() };
+            if key.code == 0x30 {
+                self.step(part, back, now);
+            }
+            return Answer { writes: kept.into_iter().collect(), then: Outcome::Stay };
         }
-        text
+        if key.repeat && matches!(key.code, 0x35 | 0x24 | 0x4c | 0x31) {
+            return Answer::default();
+        }
+        match (key.code, self.focus) {
+            (0x35, _) => Outcome::Close.into(),
+            (0x30, _) => {
+                let from = self.focus.unwrap_or(if back { Part::Look(Look::Auto) } else { Part::File });
+                self.step(from, back, now);
+                Answer::default()
+            }
+            (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
+            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates))) => self.press(part, form, now),
+            (0x7b | 0x7c, Some(Part::Look(held))) => {
+                let looks = [Look::Auto, Look::Light, Look::Dark];
+                let at = looks.iter().position(|l| *l == held).unwrap_or(0);
+                let to = if key.code == 0x7b { at.saturating_sub(1) } else { (at + 1).min(2) };
+                self.focus = Some(Part::Look(looks[to]));
+                if to == at { Answer::default() } else { self.press(Part::Look(looks[to]), form, now) }
+            }
+            _ => Answer::default(),
+        }
     }
 
-    /// What the screen draws: the card over the window, which is not
-    /// dimmed, so that what changes shows as it changes. The field being
-    /// typed in shows `typed`, in a ring: behind it what is selected, else
-    /// the caret.
-    pub fn marks<'a>(&'a self, theme: &Theme, typed: Option<Shown>, marks: &mut Vec<Mark<'a>>) {
-        let px = |points: f64| (points * self.scale).round() as i32;
-        let chrome = &theme.chrome;
-        let filled = |rect: Rect, radius: f64, color: Rgba| Mark::Rect { x: rect.x, y: rect.y, width: rect.width.max(0) as u16, height: rect.height.max(0) as u16, radius: px(radius).max(0) as u16, color };
-        let label = |text: Cow<'a, str>, style: Style, x: i32, y: i32, width: i32, align: Align, color| Mark::Label { text, style, x, y, width: width.max(0) as u16, align, color };
-        let card = self.card;
-        super::card::frame(card, self.scale, theme, marks);
-        if self.picker.is_some(){self.draw_picker(theme,marks);return;}
-        let left=self.foot.x;
-        marks.push(label(Cow::Borrowed("Settings"), Style::Heading, left, card.y + px(size::TITLE_BASE), card.width - 2 * px(size::PAD), Align::Start, chrome.label));
-        let [r, g, b] = chrome.chosen;
-        let chosen_color = [r, g, b, 255];
-        let done = self.done();
-        marks.push(filled(done, size::CONTROL_RADIUS, chrome.rule));
-        marks.push(label(Cow::Borrowed("Done"), Style::Entry, done.x, card.y + px(size::TITLE_BASE), done.width, Align::Center, chrome.status[1]));
-        let mut typed = typed;
-        for (name, place, row) in self.rows.iter().skip(self.offset).take(self.page_len) {
-            let shown = self.is_shown(name);
-            let text_color = if shown { chrome.label } else { chrome.secondary };
-            let baseline = place.y + px(size::CONTROL_BASE);
-            marks.push(label(Cow::Borrowed(name), Style::Entry, left, baseline, place.x-left-px(5.), Align::Start, chrome.secondary));
-            if !shown {
-                let hint = if *name == "Light theme" { "Use Auto or Light" } else { "Use Auto or Dark" };
-                marks.push(label(Cow::Borrowed(hint), Style::Entry, place.x, baseline, place.width, Align::Center, chrome.secondary));
-                continue;
-            }
-            let open = matches!(row, Row::Field(field, ..) if self.typing.as_ref().is_some_and(|typing| typing.field == *field));
-            if open {
-                // The ring, and the card's face again inside it, under the
-                // track every control has.
-                let (ring, [r, g, b], [cr, cg, cb]) = (px(size::RING).max(1), chrome.status[1], chrome.card);
-                let around = Rect { x: place.x - ring, y: place.y - ring, width: place.width + 2 * ring, height: place.height + 2 * ring };
-                marks.push(filled(around, size::CONTROL_RADIUS + size::RING, [r, g, b, 255]));
-                marks.push(filled(*place, size::CONTROL_RADIUS, [cr, cg, cb, 255]));
-            }
-            marks.push(filled(*place, size::CONTROL_RADIUS, chrome.rule));
-            match row {
-                Row::Segments(segments) => {
-                    let count = segments.len() as i32;
-                    for (i, (_, text, chosen)) in segments.iter().enumerate() {
-                        let (from, to) = (place.width * i as i32 / count, place.width * (i as i32 + 1) / count);
-                        let segment = Rect { x: place.x + from, y: place.y, width: to - from, height: place.height };
-                        if *chosen && shown {
-                            let inset = px(size::INSET);
-                            let inner = Rect { x: segment.x + inset, y: segment.y + inset, width: segment.width - 2 * inset, height: segment.height - 2 * inset };
-                            marks.push(filled(inner, size::CONTROL_RADIUS - size::INSET, chosen_color));
-                        }
-                        let color = if *chosen && shown { chrome.label } else { chrome.secondary };
-                        let text=if *text=="Automatic" && segment.width<px(71.){"Auto"}else{text};
-                        marks.push(label(Cow::Borrowed(text), Style::Entry, segment.x, baseline, segment.width, Align::Center, color));
-                    }
-                }
-                Row::Value(before, value, _) => {
-                    let button = px(size::BUTTON).min(place.width / 3);
-                    let (less, more) = if *before == Control::SizeDown { ("−", "+") } else { ("‹", "›") };
-                    marks.push(label(Cow::Borrowed(less), Style::Entry, place.x, baseline, button, Align::Center, text_color));
-                    marks.push(label(Cow::Borrowed(value), Style::Entry, place.x + button, baseline, place.width - 2 * button, Align::Center, text_color));
-                    marks.push(label(Cow::Borrowed(more), Style::Entry, place.x + place.width - button, baseline, button, Align::Center, text_color));
-                }
-                Row::Field(_, value, empty) => {
-                    let pad = px(size::FIELD_PAD);
-                    let (x, room) = (place.x + pad, (place.width - 2 * pad).max(0));
-                    let faint = |marks: &mut Vec<Mark<'a>>| marks.push(label(Cow::Borrowed(*empty), Style::Entry, x, baseline, room, Align::Start, chrome.secondary));
-                    match if open { typed.take() } else { None } {
-                        None if value.is_empty() => faint(marks),
-                        None => marks.push(label(Cow::Borrowed(value.as_str()), Style::Entry, x, baseline, room, Align::Start, chrome.label)),
-                        Some(typed) => {
-                            let caret = self.caret(*place);
-                            typed.behind(caret, self.scale, theme, marks);
-                            if typed.text.is_empty() {
-                                faint(marks);
-                            } else {
-                                marks.push(label(Cow::Owned(typed.text.clone()), Style::Entry, x, baseline, room, Align::Start, chrome.label));
-                            }
-                            typed.caret(caret, self.scale, theme, marks);
-                        }
-                    }
-                }
-            }
+    /// The keyboard to the next control, or the one before: a field is
+    /// opened to be typed in.
+    fn step(&mut self, from: Part, back: bool, now: &Now) {
+        let stops = Self::stops(now);
+        let same = |a: Part, b: Part| a == b || matches!((a, b), (Part::Look(_), Part::Look(_)));
+        let at = stops.iter().position(|part| same(*part, from));
+        let next = match (at, back) {
+            (Some(at), false) => stops[(at + 1) % stops.len()],
+            (Some(at), true) => stops[(at + stops.len() - 1) % stops.len()],
+            (None, false) => stops[0],
+            (None, true) => stops[stops.len() - 1],
+        };
+        self.focus = Some(next);
+        if matches!(next, Part::Command | Part::Folder) {
+            self.open(next, now);
         }
-        if let Some(Hit::Button(hover)) = self.hover
-            && !hover.is_field()
-            && let Some((_, area)) = self.controls().into_iter().find(|(control, _)| *control == hover)
-        {
-            let [r, g, b] = chrome.status[1];
-            let opacity = if self.pressed == self.hover { 57 } else { 25 };
-            marks.push(filled(area, size::CONTROL_RADIUS, [r, g, b, opacity]));
-        }
-        for (_, place, text) in &self.problems {
-            marks.push(label(Cow::Borrowed(text), Style::Note, place.x, place.y + px(size::PROBLEM_BASE), place.width, Align::Start, chrome.status[4]));
-        }
-        let foot = self.foot;
-        let link=if foot.width<px(320.){"Settings file"}else{"Open the settings file"};
-        marks.push(label(Cow::Borrowed(link),Style::Entry,foot.x,foot.y+px(size::FOOT_BASE),foot.width/2,Align::Start,chrome.status[1]));
-        if self.rows.len()>self.page_len{self.draw_pages(theme,marks);return;}
-        let keys = if self.typing.is_some() { "return keeps · esc leaves" } else { "esc" };
-        marks.push(label(Cow::Borrowed(keys), Style::Note, foot.x + foot.width / 2, foot.y + px(size::FOOT_BASE), foot.width / 2, Align::End, chrome.secondary));
     }
+
+    /// Draws it over the window, and tells where the caret is.
+    pub fn draw(&self, now: &Now, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let c = &theme.chrome;
+        let form = self.form(now, size, scale);
+        picker::behind(size, theme, marks);
+        card::frame(form.card, scale, theme, marks);
+        let mut p = Paint { marks, scale };
+        p.text(form.title, "Settings", Style::Dialog, Align::Start, c.label);
+        let close = if self.hover == Some(Part::Close) { c.secondary } else { c.tertiary };
+        p.text(form.close, "Esc", Style::Message, Align::End, close);
+        if form.scrolled > 0 {
+            p.fill(Rect { y: form.view.y - p.px(1.), height: p.px(1.), ..form.view }, 0., c.rule);
+        }
+        p.marks.push(Mark::Clip(Some(form.view)));
+        for (name, r) in &form.heads {
+            p.text(*r, name, Style::Section, Align::Start, c.secondary);
+        }
+        let mut caret = None;
+        let red = theme.status_label("error");
+        for laid in &form.rows {
+            let usable = laid.controls.iter().all(|(part, _)| Self::usable(*part, now));
+            p.text(laid.label, laid.row.label(), Style::Title, Align::Start, if usable { c.label } else { c.tertiary });
+            p.fill(laid.rule, 0., c.rule);
+            for (text, r) in &laid.says {
+                p.text(*r, text, Style::Entry, Align::Start, red);
+            }
+            if laid.row == Row::Theme {
+                let (first, last) = (laid.controls[0].1, laid.controls[laid.controls.len() - 1].1);
+                let track = Rect { x: first.x - p.px(2.), y: first.y - p.px(2.), width: last.x + last.width - first.x + p.px(4.), height: first.height + p.px(4.) };
+                if matches!(self.focus, Some(Part::Look(_))) {
+                    ring(&mut p, track, 9., theme);
+                }
+                p.fill(track, 9., tint(c.label, 0x14));
+            }
+            for &(part, r) in &laid.controls {
+                if self.focus == Some(part) && !matches!(part, Part::Look(_)) {
+                    ring(&mut p, r, if part == Part::Sounds { 10. } else { 8. }, theme);
+                }
+                if let Some(at) = self.control(part, r, now, theme, &mut p) {
+                    caret = Some(at);
+                    p.marks.push(Mark::Clip(Some(form.view)));
+                }
+            }
+            if let Some(r) = laid.value {
+                p.text(r, &Self::shows(Part::Smaller, now), Style::Tab, Align::Center, c.label);
+            }
+        }
+        for (text, r) in &form.end {
+            p.text(*r, text, Style::Entry, Align::Start, red);
+        }
+        if self.focus == Some(Part::File) {
+            ring(&mut p, form.file, 4., theme);
+            p.fill(form.file, 4., tint(c.card, 0xff));
+        }
+        let over = self.hover == Some(Part::File);
+        p.text(form.file, "Open the settings file", Style::Message, Align::Start, if over { c.label } else { c.secondary });
+        p.marks.push(Mark::Clip(None));
+        if form.most > 0 {
+            let track = form.view;
+            let height = (track.height * track.height / (track.height + form.most)).max(p.px(24.));
+            let y = track.y + (track.height - height) * form.scrolled / form.most;
+            p.fill(Rect { x: form.card.x + form.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
+        }
+        caret
+    }
+
+    /// Draws a control; a field typed in tells where its caret is.
+    fn control(&self, part: Part, r: Rect, now: &Now, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
+        let c = &theme.chrome;
+        let usable = Self::usable(part, now);
+        let face = tint(c.label, if !usable { 0x08 } else if self.hover == Some(part) || self.held == Some(part) { 0x20 } else { 0x12 });
+        match part {
+            Part::Look(choice) => {
+                let on = look(now.settings) == choice;
+                if on {
+                    let face = if theme.is_dark() {
+                        let mix = |i: usize| ((u16::from(c.card[i]) * 84 + u16::from(c.label[i]) * 16) / 100) as u8;
+                        [mix(0), mix(1), mix(2), 0xff]
+                    } else {
+                        let soft = p.px(3.) as u16;
+                        p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(1.), width: r.width as u16, height: r.height as u16, radius: p.px(7.) as u16, soft, color: [0, 0, 0, 0x22] });
+                        [0xff; 4]
+                    };
+                    p.fill(r, 7., face);
+                } else if self.hover == Some(part) {
+                    p.fill(r, 7., tint(c.label, 0x0c));
+                }
+                let word = match choice {
+                    Look::Auto => "Auto",
+                    Look::Light => "Light",
+                    Look::Dark => "Dark",
+                };
+                p.text(r, word, Style::Tab, Align::Center, if on { c.label } else { c.secondary });
+            }
+            Part::Command | Part::Folder => {
+                p.fill(r, 8., face);
+                let text = Self::text_rect(r, p.scale);
+                let empty = if part == Part::Command { "Login shell" } else { "~" };
+                if let Some((_, field)) = self.typing.as_ref().filter(|(open, _)| *open == part) {
+                    return field.paint_in(Style::Entry, p, theme, text, true, empty);
+                }
+                let value = Self::shows(part, now);
+                let (shown, ink) = if value.is_empty() { (empty.to_owned(), c.tertiary) } else { (value, c.label) };
+                p.text(text, &shown, Style::Entry, Align::Start, ink);
+            }
+            Part::Sounds => {
+                let on = now.settings.sounds;
+                p.fill(r, 10., if on { tint(theme.accent(), 0xff) } else { tint(c.label, 0x26) });
+                let side = p.px(16.);
+                let x = if on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
+                p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
+            }
+            Part::Smaller | Part::Larger => {
+                p.fill(r, 8., face);
+                p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
+            }
+            Part::Agents => {
+                p.fill(r, 8., face);
+                p.text(r, "Set Up…", Style::Tab, Align::Center, c.label);
+            }
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates => {
+                p.fill(r, 8., face);
+                let ink = if usable { c.label } else { c.tertiary };
+                let text = Rect { x: r.x + p.px(11.), width: r.width - p.px(37.) + 1, ..r };
+                p.text(text, &Self::shows(part, now), Style::Tab, Align::Start, ink);
+                p.sized(Rect { x: r.x + r.width - p.px(20.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
+            }
+            Part::Close | Part::File => {}
+        }
+        None
+    }
+
+    /// Where everything is, as the window's tests read it.
+    pub fn describe(&self, now: &Now, size: (usize, usize), scale: f64) -> String {
+        let form = self.form(now, size, scale);
+        let mut out = format!("setting card {}{}\n", form.card, if form.most > 0 { " scrolls" } else { "" });
+        let _ = writeln!(out, "setting close {}", form.close);
+        for (part, r) in form.controls() {
+            let name = match part {
+                Part::Look(Look::Auto) => "theme-auto",
+                Part::Look(Look::Light) => "theme-light",
+                Part::Look(Look::Dark) => "theme-dark",
+                Part::Light => "light",
+                Part::Dark => "dark",
+                Part::Font => "font",
+                Part::Smaller => "smaller",
+                Part::Larger => "larger",
+                Part::Command => "command",
+                Part::Folder => "folder",
+                Part::Option => "option",
+                Part::Sounds => "sounds",
+                Part::Updates => "updates",
+                Part::Agents => "agents",
+                Part::File => "open-file",
+                Part::Close => "close",
+            };
+            let shown = match part {
+                Part::Look(choice) if look(now.settings) == choice => "on".into(),
+                Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
+                // The text size is said once, beside the larger.
+                Part::Smaller => String::new(),
+                _ if !Self::usable(part, now) => format!("off {}", Self::shows(part, now)),
+                _ => Self::shows(part, now),
+            };
+            let focus = if self.focus == Some(part) { " focus" } else { "" };
+            let _ = writeln!(out, "setting {name} {r}{focus} {shown}");
+        }
+        let says = form.rows.iter().flat_map(|laid| laid.says.iter().map(move |(text, r)| (laid.row.label(), text, r)));
+        for (row, text, r) in says.chain(form.end.iter().map(|(text, r)| ("end", text, r))) {
+            let _ = writeln!(out, "setting-says {} {r} {text}", row.to_lowercase().replace(' ', "-"));
+        }
+        if let Some((part, field)) = &self.typing
+            && let Some(r) = form.rect(*part)
+        {
+            let state = match field.describe() {
+                _ if field.all_selected() && !field.value.is_empty() => "selected".to_owned(),
+                said if said.is_empty() => "caret".to_owned(),
+                said => said.trim_start().to_owned(),
+            };
+            let _ = writeln!(out, "field {} {r} {state} {}", if *part == Part::Command { "command" } else { "folder" }, field.value);
+        }
+        out
+    }
+}
+
+/// The keyboard's ring around a control: a larger shape behind it, the
+/// card's face inside, and the control over that.
+fn ring(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
+    let edge = p.px(2.);
+    p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, radius + 2., tint(theme.accent(), 0xc0));
+    p.fill(r, radius, tint(theme.chrome.card, 0xff));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::theme::{DARK, LIGHT};
+    use crate::app::theme::{DARK, LIGHT, OLED};
 
-    /// A screen laid out over a window `size` pixels, two to a point,
-    /// showing `settings` and a file with `problems` problems.
-    fn screen(size: (usize, usize), settings: &Settings, problems: usize) -> SettingsScreen {
-        let mut screen = SettingsScreen::new((LIGHT, DARK));
-        screen.lay_out(size, 2.0, settings, &file_problems(problems));
-        screen
-    }
-
-    fn file_problems(count: usize) -> Vec<settings::Problem> {
-        (1..=count).map(|line| (line, "not a setting".to_owned())).collect()
-    }
-
-    /// The place of a control, by its name.
-    fn place(screen: &SettingsScreen, name: &str) -> Rect {
-        screen.controls().into_iter().find(|(control, _)| control.name() == name).unwrap_or_else(|| panic!("no control {name}")).1
-    }
-
-    /// What the screen tells under its rows.
-    fn told(screen: &SettingsScreen) -> Vec<(Told, &str)> {
-        screen.problems.iter().map(|(of, _, text)| (*of, text.as_str())).collect()
-    }
-
-    fn typing(screen: &SettingsScreen) -> (Control, &str, bool) {
-        let typing = screen.typing().expect("a field being typed in");
-        (typing.field, typing.text.value.as_str(), typing.text.all_selected())
-    }
-
-    /// Delete: a character, with Option a word, with Command all of it.
-    fn delete(screen: &mut SettingsScreen, word: bool, all: bool) {
-        screen.edit(|text| text.backspace(word, all));
-    }
-
-    /// An arrow, which puts the cursor after what was selected.
-    fn arrow(screen: &mut SettingsScreen) {
-        screen.edit(|text| {
-            text.move_right(false, false, false);
-            false
-        });
-    }
-
-    /// The labels a screen draws, with their colors, and its rectangles.
-    type Drawn<'a> = (Vec<(&'a str, [u8; 3])>, Vec<(Rect, Rgba)>);
-
-    /// What the screen draws, with its open field showing `typed`, `width`
-    /// pixels wide.
-    fn drawn<'a>(screen: &'a SettingsScreen, theme: &Theme, typed: Option<(&'a str, i32)>) -> Drawn<'a> {
-        let mut marks = Vec::new();
-        let typed = typed.map(|(text, caret)| {
-            let all = screen.typing().is_some_and(|typing| typing.text.all_selected());
-            Shown { text: text.into(), caret, selected: all.then_some((-4, caret + 4)) }
-        });
-        screen.marks(theme, typed, &mut marks);
-        let (mut labels, mut rects) = (Vec::new(), Vec::new());
-        for mark in marks {
-            match mark {
-                Mark::Label { text: Cow::Borrowed(text), color, .. } => labels.push((text, color)),
-                Mark::Label { text: Cow::Owned(text), color, .. } => labels.push((text.leak(), color)),
-                Mark::Rect { x, y, width, height, color, .. } => rects.push((Rect { x, y, width: i32::from(width), height: i32::from(height) }, color)),
-                _ => {}
-            }
-        }
-        (labels, rects)
+    fn now(settings: &Settings) -> Now<'_> {
+        Now { settings, chosen: SettingsScreen::remembered(settings, (LIGHT, OLED)) }
     }
 
     #[test]
-    fn every_setting_has_a_row_and_the_two_typed_are_fields_none_open() {
-        let settings = Settings { command: "tmux new -A".into(), ..Settings::default() };
-        let screen = screen((2200, 1400), &settings, 0);
-        let rows: Vec<&str> = screen.rows.iter().map(|(label, _, _)| *label).collect();
-        assert_eq!(
-            rows,
-            [
-                "Appearance",
-                "Light theme",
-                "Dark theme",
-                "Font",
-                "Size",
-                "Sounds",
-                "Updates",
-                if cfg!(target_os = "linux") { "Alt key" } else { "Option key" },
-                "Command",
-                "Folder"
-            ]
-        );
-        // A field is one control, all its row's place, and none is open
-        // until asked for.
-        let (command, folder) = (place(&screen, "command"), place(&screen, "folder"));
-        assert_eq!((command.width, command.height), (place(&screen, "sounds-on").width * 2, 52));
-        assert_eq!((folder.x, folder.y - command.y), (command.x, 76));
-        assert!(Control::Command.is_field() && Control::Folder.is_field() && !Control::OpenFile.is_field() && !Control::SizeUp.is_field());
-        assert_eq!(screen.typing(), None);
-        assert_eq!((screen.text(), screen.cursor(&Shown::default())), (None, None));
-        assert!(!screen.describe().contains("field "), "{}", screen.describe());
-        // Each shows what its setting says; nothing is typed in either, and
-        // a click on one changes no setting by itself.
-        let (labels, rects) = drawn(&screen, &DARK, None);
-        assert!(labels.contains(&("tmux new -A", DARK.chrome.label)) && labels.contains(&("~", DARK.chrome.label)), "{labels:?}");
-        assert!(labels.contains(&("esc", DARK.chrome.secondary)) && !labels.iter().any(|(text, _)| text.starts_with("return")), "{labels:?}");
-        let [r, g, b] = DARK.chrome.status[1];
-        assert!(!rects.iter().any(|(_, color)| *color == [r, g, b, 255]), "a ring with no field open");
-        let mut screen = screen;
-        assert_eq!((screen.change(Control::Command, &settings), screen.change(Control::Folder, &settings)), (None, None));
-        // With no command, the field says faintly what runs then.
-        screen.lay_out((2200, 1400), 2.0, &Settings::default(), &[]);
-        let (labels, _) = drawn(&screen, &DARK, None);
-        assert!(labels.contains(&("Login shell", DARK.chrome.secondary)), "{labels:?}");
+    fn the_card_stands_where_the_drawing_has_it() {
+        let settings = Settings { theme: (LIGHT, OLED), ..Settings::default() };
+        let (card, now) = (SettingsScreen::new(), now(&settings));
+        let form = card.form(&now, (1280, 800), 1.);
+        // `rest.html`: 620 wide, 18 and 14 points at its ends, three groups
+        // of 40-point rows; nothing to scroll in a window 800 high.
+        assert_eq!(form.card, Rect { x: 330, y: 56, width: 620, height: 632 });
+        assert_eq!(form.most, 0);
+        assert_eq!((form.title.x, form.title.y), (352, 74));
+        let first = &form.rows[0];
+        assert_eq!((first.label.x, first.label.y, first.label.height), (352, 56 + 78, 40));
+        let runs = form.rect(Part::Command).unwrap();
+        assert_eq!(runs, Rect { x: 928 - 250, y: 56 + 314 + 6, width: 250, height: 28 });
+        assert_eq!(form.rect(Part::Larger).unwrap().x + 28, 928);
+        assert_eq!(form.rect(Part::Sounds).unwrap(), Rect { x: 928 - 34, y: 56 + 470 + 10, width: 34, height: 20 });
+        assert_eq!(form.file.y, 56 + 600);
+        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship"]));
+        assert_eq!(form.heads[1].1.y, 56 + 294);
     }
 
     #[test]
-    fn a_field_opens_with_all_it_says_selected_and_is_typed_in_as_the_card_that_names_a_terminal() {
-        let settings = Settings { command: "fish -l".into(), folder: "/".into(), ..Settings::default() };
-        let mut screen = screen((2200, 1400), &settings, 0);
-        // Nothing typed, deleted or kept goes anywhere while no field is open.
-        assert!(!screen.type_in("x", false) && !screen.leave() && !screen.click(Some(Control::Command)) && !screen.click(None));
-        assert_eq!(screen.selected(), None);
-        delete(&mut screen, false, false);
-        arrow(&mut screen);
-        screen.select_all();
-        assert_eq!((screen.keep(&settings), screen.typing()), (Kept::Nothing, None));
-        // No control but a field opens one.
-        screen.open(Control::OpenFile, &settings);
-        screen.open(Control::SizeUp, &settings);
-        assert_eq!(screen.typing(), None);
-        screen.open(Control::Command, &settings);
-        assert_eq!(typing(&screen), (Control::Command, "fish -l", true));
-        assert_eq!(screen.typing().unwrap().other(), Control::Folder);
-        // All of it selected is what Copy copies.
-        assert_eq!(screen.selected(), Some("fish -l"));
-        // What is typed first replaces it, and then goes at the end: only
-        // the first line, and no control character.
-        assert!(screen.type_in("tm", false));
-        assert!(screen.type_in("ux\tnew\nsecond line", false));
-        assert_eq!(typing(&screen), (Control::Command, "tmuxnew", false));
-        assert_eq!(screen.selected(), None, "nothing is selected, so nothing is copied");
-        assert!(!screen.type_in("", false) && !screen.type_in("\n", false) && !screen.type_in("\u{1b}", false));
-        assert_eq!(typing(&screen), (Control::Command, "tmuxnew", false));
-        // Delete takes a character, with Option a word, with Command all.
-        assert!(screen.type_in(" -A main", false));
-        delete(&mut screen, false, false);
-        assert_eq!(typing(&screen).1, "tmuxnew -A mai");
-        delete(&mut screen, true, false);
-        assert_eq!(typing(&screen).1, "tmuxnew -A ");
-        delete(&mut screen, false, true);
-        assert_eq!(typing(&screen), (Control::Command, "", false));
-        // Selected again, all of it goes with one delete, or is replaced;
-        // an arrow keeps it and types after it.
-        screen.select_all();
-        assert_eq!(screen.selected(), None, "all of nothing is nothing to copy");
-        assert!(screen.type_in("zsh", false));
-        screen.select_all();
-        assert_eq!(typing(&screen), (Control::Command, "zsh", true));
-        assert_eq!(screen.selected(), Some("zsh"));
-        delete(&mut screen, false, false);
-        assert_eq!(typing(&screen), (Control::Command, "", false));
-        assert!(screen.type_in("zsh", false));
-        screen.select_all();
-        arrow(&mut screen);
-        assert!(screen.type_in(" -l", false));
-        assert_eq!(typing(&screen), (Control::Command, "zsh -l", false));
-        // A click on it does what its press did, and no more.
-        screen.select_all();
-        assert!(!screen.click(Some(Control::Command)));
-        assert_eq!(typing(&screen), (Control::Command, "zsh -l", true));
-        // Opened again while open, it stays as it is.
-        screen.open(Control::Command, &settings);
-        assert_eq!(typing(&screen), (Control::Command, "zsh -l", true));
-        // A click anywhere else leaves it, its setting as it was; so does
-        // the other field opened, which says what its own setting does.
-        assert!(screen.click(Some(Control::Folder)));
-        assert_eq!(screen.typing(), None);
-        screen.open(Control::Folder, &settings);
-        assert_eq!(typing(&screen), (Control::Folder, "/", true));
-        assert_eq!(screen.typing().unwrap().other(), Control::Command);
-        screen.open(Control::Command, &settings);
-        assert_eq!(typing(&screen), (Control::Command, "fish -l", true));
-        assert!(screen.click(None));
-        assert_eq!(screen.typing(), None);
-        screen.open(Control::Command, &settings);
-        assert!(screen.click(Some(Control::Sounds(false))), "a click on another control leaves it too");
-        assert_eq!(screen.typing(), None);
-        screen.open(Control::Folder, &settings);
-        assert!(screen.leave());
-        assert_eq!(screen.typing(), None);
-    }
-
-    #[test]
-    fn a_field_keeps_what_the_settings_take_and_tells_what_they_do_not_staying_open() {
-        let size = (2200, 1400);
-        let settings = Settings { command: "fish".into(), ..Settings::default() };
-        let mut screen = screen(size, &settings, 2);
-        // What it says already is nothing to keep: the field closes.
-        screen.open(Control::Command, &settings);
-        assert_eq!((screen.keep(&settings), screen.typing()), (Kept::Nothing, None));
-        screen.open(Control::Command, &settings);
-        arrow(&mut screen);
-        assert!(screen.type_in("  ", false));
-        assert_eq!((screen.keep(&settings), screen.typing()), (Kept::Nothing, None), "the spaces at its ends are not its");
-        // What the settings take is the file's to say, without the spaces
-        // at its ends; the field stays as it is until the file says so,
-        // and is left then.
-        screen.open(Control::Command, &settings);
-        assert!(screen.type_in("  /bin/zsh -l ", false));
-        assert_eq!(screen.keep(&settings), Kept::Change("command", "/bin/zsh -l".into()));
-        assert_eq!(typing(&screen), (Control::Command, "  /bin/zsh -l ", false));
-        assert!(screen.leave());
-        assert_eq!(screen.typing(), None);
-        // Nothing at all is the login shell.
-        screen.open(Control::Command, &settings);
-        delete(&mut screen, false, false);
-        assert_eq!(screen.keep(&settings), Kept::Change("command", String::new()));
-        // What the file could not be written with is told as what the
-        // settings would not take: the field stays open, nothing selected.
-        screen.select_all();
-        screen.refuse("cannot write the settings: no room".into());
-        assert_eq!(typing(&screen), (Control::Command, "", false));
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen)[0], (Told::Refused, "Not kept: cannot write the settings: no room"));
-        // A click on the field leaves that told; one anywhere else takes
-        // it back with the field.
-        assert!(!screen.click(Some(Control::Command)));
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen).len(), 3);
-        assert!(screen.click(Some(Control::Folder)));
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!((told(&screen).len(), screen.typing()), (2, None));
-        // With no field open, what a control chose that the file could not
-        // be written with is told too, until the next click or field.
-        screen.refuse("cannot write the settings: no room".into());
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!((told(&screen)[0].0, screen.typing()), (Told::Refused, None));
-        assert!(screen.click(Some(Control::Sounds(true))), "what was told is told no more");
-        assert!(!screen.click(Some(Control::Sounds(true))));
-        screen.refuse("cannot write the settings: no room".into());
-        assert!(screen.leave() && !screen.leave());
-        screen.refuse("cannot write the settings: no room".into());
-        screen.open(Control::Folder, &settings);
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!((told(&screen).len(), typing(&screen)), (2, (Control::Folder, "~", true)));
-        screen.leave();
-        // What they would not take is told first under the rows, before
-        // the file's problems, and the field stays open, nothing selected,
-        // to be put right.
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        let (card, command) = (screen.card, place(&screen, "command"));
-        assert_eq!(told(&screen), [(Told::Line(1), "Line 1: not a setting"), (Told::Line(2), "Line 2: not a setting")]);
-        screen.open(Control::Command, &settings);
-        assert!(screen.type_in("/nowhere/at/all -l", false));
-        assert_eq!(screen.keep(&settings), Kept::Refused);
-        assert_eq!(typing(&screen), (Control::Command, "/nowhere/at/all -l", false));
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(
-            told(&screen),
-            [
-                (Told::Refused, "Not kept: /nowhere/at/all is not executable on this computer"),
-                (Told::Line(1), "Line 1: not a setting"),
-                (Told::Line(2), "Line 2: not a setting")
-            ]
-        );
-        // The card is a line taller for it, downwards: the rows stay where
-        // they are as it comes, and as it goes.
-        assert_eq!((screen.card.height - card.height, screen.card.y), (36, card.y));
-        assert_eq!(place(&screen, "command"), command);
-        let described = screen.describe();
-        assert!(
-            described.lines().any(|line| line.starts_with("problem refused ")
-                && line.ends_with(" Not kept: /nowhere/at/all is not executable on this computer")),
-            "{described}"
-        );
-        assert!(described.contains("\nfield command "), "{described}");
-        // Still not taken, it is told again, as it is now.
-        assert!(screen.type_in("x", false));
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen).len(), 2, "what is typed takes back what was told");
-        assert_eq!(screen.keep(&settings), Kept::Refused);
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen)[0], (Told::Refused, "Not kept: /nowhere/at/all is not executable on this computer"));
-        // A delete takes it back too, and so does leaving the field.
-        delete(&mut screen, false, false);
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!((told(&screen).len(), typing(&screen).1), (2, "/nowhere/at/all -l"));
-        assert_eq!(screen.keep(&settings), Kept::Refused);
-        assert!(screen.leave());
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!((told(&screen).len(), screen.typing()), (2, None));
-        // And so does opening a field, the other or the same again.
-        screen.open(Control::Command, &settings);
-        assert!(screen.type_in("'", false));
-        assert_eq!(screen.keep(&settings), Kept::Refused);
-        screen.open(Control::Folder, &settings);
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!((told(&screen).len(), typing(&screen)), (2, (Control::Folder, "~", true)));
-        // Put right, it is kept, and nothing is told of it any more.
-        assert!(screen.type_in("nowhere", false));
-        assert_eq!(screen.keep(&settings), Kept::Refused);
-        delete(&mut screen, false, true);
-        assert!(screen.type_in(" / ", false));
-        assert_eq!(screen.keep(&settings), Kept::Change("folder", "/".into()));
-        screen.lay_out(size, 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen).len(), 2);
-        screen.leave();
-        // A folder field that says nothing is the home folder, as by
-        // default: nothing to keep where the setting says so already.
-        screen.open(Control::Folder, &settings);
-        delete(&mut screen, false, false);
-        assert_eq!(screen.keep(&settings), Kept::Nothing);
-        let elsewhere = Settings { folder: "/".into(), ..Settings::default() };
-        screen.open(Control::Folder, &elsewhere);
-        delete(&mut screen, false, false);
-        assert_eq!(screen.keep(&elsewhere), Kept::Change("folder", "~".into()));
-        screen.leave();
-        // A setting that says what the settings would take no more, as a
-        // folder that has gone, is nothing to keep while it is not changed.
-        let gone = Settings { folder: "/nowhere/at/all".into(), ..Settings::default() };
-        screen.open(Control::Folder, &gone);
-        assert_eq!((screen.keep(&gone), screen.typing()), (Kept::Nothing, None));
-        screen.open(Control::Folder, &gone);
-        assert!(screen.type_in("/nowhere/at", false));
-        assert_eq!(screen.keep(&gone), Kept::Refused);
-        assert_eq!(typing(&screen), (Control::Folder, "/nowhere/at", false));
-        // What was told of a field goes with it when it is left as saying
-        // nothing new: as when the settings came to say, by the file, what
-        // the App could not write there.
-        screen.open(Control::Command, &settings);
-        assert!(screen.type_in("cat", false));
-        screen.refuse("cannot write the settings: no room".into());
-        let said = Settings { command: "cat".into(), ..Settings::default() };
-        assert_eq!((screen.keep(&said), screen.typing()), (Kept::Nothing, None));
-        screen.lay_out(size, 2.0, &said, &file_problems(2));
-        assert_eq!(told(&screen).len(), 2);
-    }
-
-    #[test]
-    fn what_a_field_said_that_was_not_kept_is_always_told_however_many_problems_the_file_has() {
+    fn in_a_small_window_the_rows_scroll_and_the_one_with_the_keyboard_stays_in_sight() {
         let settings = Settings::default();
-        let mut screen = screen((2200, 1400), &settings, 30);
-        assert_eq!(told(&screen), [(Told::Line(1), "Line 1: not a setting"), (Told::Line(2), "Line 2: not a setting"), (Told::More, "And 28 more: the file tells them all.")]);
-        let card = screen.card;
-        screen.open(Control::Folder, &settings);
-        assert!(screen.type_in("code", false));
-        assert_eq!(screen.keep(&settings), Kept::Refused);
-        screen.lay_out((2200, 1400), 2.0, &settings, &file_problems(30));
-        let lines = told(&screen);
-        assert!(lines[0].0 == Told::Refused && lines[0].1.starts_with("Not kept: folder is ~, a path from it"), "{lines:?}");
-        assert_eq!(lines[1..], [(Told::Line(1), "Line 1: not a setting"), (Told::More, "And 29 more: the file tells them all.")]);
-        assert_eq!(screen.card, card, "no taller than with the file's alone");
-        // With two of the file's, all three fit; with none, it is told alone.
-        screen.lay_out((2200, 1400), 2.0, &settings, &file_problems(2));
-        assert_eq!(told(&screen).iter().map(|(of, _)| *of).collect::<Vec<_>>(), [Told::Refused, Told::Line(1), Told::Line(2)]);
-        screen.lay_out((2200, 1400), 2.0, &settings, &[]);
-        assert_eq!(told(&screen).iter().map(|(of, _)| *of).collect::<Vec<_>>(), [Told::Refused]);
-        let described = screen.describe();
-        assert_eq!(described.lines().filter(|line| line.starts_with("problem ")).count(), 1, "{described}");
-        assert!(described.contains("\nproblem refused "), "{described}");
-    }
-
-    #[test]
-    fn the_rows_stay_where_they_are_as_what_was_not_kept_comes_and_goes_while_the_window_has_room() {
-        let settings = Settings::default();
-        let tops = |screen: &SettingsScreen| screen.rows.iter().map(|(_, place, _)| place.y).collect::<Vec<i32>>();
-        let refused = |size: (usize, usize), problems: usize| {
-            let mut screen = screen(size, &settings, problems);
-            screen.refuse("no".into());
-            screen.lay_out(size, 2.0, &settings, &file_problems(problems));
-            screen
-        };
-        // With room under the card, its line is added downwards: a gap and
-        // a line where nothing was told, a line where the file's problems
-        // were, nothing where they fill the lines there are.
-        for (problems, taller) in [(0, 12 + 36), (1, 36), (2, 36), (3, 0), (30, 0)] {
-            let (calm, told) = (screen((2200, 1400), &settings, problems), refused((2200, 1400), problems));
-            assert_eq!((told.card.y, told.card.height - calm.card.height), (calm.card.y, taller), "{problems} problems");
-            assert_eq!(tops(&told), tops(&calm), "{problems} problems");
-            assert_eq!(told.foot.y - calm.foot.y, taller, "{problems} problems");
-        }
-        // With less room under the card than the line takes, the card is
-        // as much higher as it must be, and no more: it ends where the
-        // window does.
-        let (calm, told) = (screen((1400, 1000), &settings, 0), refused((1400, 1000), 0));
-        assert_eq!((calm.card.y, calm.card.height), (32, 936));
-        assert_eq!((told.card.y, told.card.height), (16, 984));
-        assert_eq!(tops(&told)[0], tops(&calm)[0] - 16);
-        // In a window too short for the rows as they are with the line,
-        // they draw closer, and the card ends where the window does still.
-        let (calm, told) = (screen((1400, 960), &settings, 0), refused((1400, 960), 0));
-        assert_eq!((calm.card.y, calm.card.height), (12, 936));
-        assert_eq!((told.card.y, told.card.height), (6, 954));
-        assert!(tops(&told).windows(2).all(|pair| pair[1] - pair[0] == 73), "{:?}", tops(&told));
-        // The shorter window retains the validation line and footer,
-        // and the rest of the settings are accessible on another page.
-        let tiny=refused((1400,600),0);
-        assert!(tiny.foot.y+tiny.foot.height<=600);
-        assert_eq!(tiny.problems[0].0,Told::Refused);
-        assert!(tiny.describe().contains("setting next-page "));
-    }
-
-    #[test]
-    fn the_rows_draw_closer_in_a_window_too_short_for_them_as_far_as_their_controls_let_them() {
-        let settings = Settings::default();
-        let tops = |screen: &SettingsScreen| screen.rows.iter().map(|(_, place, _)| place.y).collect::<Vec<i32>>();
-        // With room, a row is 38 points: 76 pixels.
-        let roomy = screen((2200, 1400), &settings, 30);
-        assert!(tops(&roomy).windows(2).all(|pair| pair[1] - pair[0] == 76), "{:?}", tops(&roomy));
-        assert_eq!(roomy.card.height, 88 + 760 + 12 + 3 * 36 + 88);
-        assert_eq!(roomy.card.y, (1400 - roomy.card.height) / 2);
-        // In a window 480 points high, with three lines of problems, the
-        // rows are closer, and the card fits.
-        let short = screen((1400, 960), &settings, 30);
-        assert!(tops(&short).windows(2).all(|pair| pair[1] - pair[0] == 66), "{:?}", tops(&short));
-        assert_eq!((short.card.height, short.card.y), (956, 2));
-        assert!(short.foot.y + short.foot.height == short.card.y + short.card.height);
-        // Each control in the middle of its row's height: under the title,
-        // 7 pixels of the row's 66 above its 52, and as much below.
-        assert_eq!(tops(&short)[0], short.card.y + 88 + 7);
-        assert_eq!(told(&short).len(), 3);
-        assert_eq!(short.problems[0].1.y, tops(&short)[9] + 52 + 7 + 12, "the lines begin a gap under the last row");
-        assert_eq!(tops(&roomy)[0], roomy.card.y + 88 + 12);
-        // Without problems it has room for them as they are.
-        let short = screen((1400, 960), &settings, 0);
-        assert!(tops(&short).windows(2).all(|pair| pair[1] - pair[0] == 76), "{:?}", tops(&short));
-        assert_eq!((short.card.height, short.card.y), (936, 12));
-        // In one shorter yet, they are never closer than 30 points: a
-        // control's 26 and 4 between. Only whole rows are visible at the bottom.
-        for height in [700, 400, 0] {
-            let tiny = screen((1400, height), &settings, 30);
-            let rows = tops(&tiny);
-            assert!(rows.windows(2).all(|pair| pair[1] - pair[0] == 60), "{rows:?}");
-            assert!(tiny.card.y>=0 && tiny.card.y+tiny.card.height<=height as i32);
-            assert!(tiny.page_len<tiny.rows.len());
-            assert!(tiny.rows.iter().all(|(_, place, _)| place.height == 52), "a control keeps its height");
-        }
-    }
-
-    #[test]
-    fn an_open_field_is_drawn_in_a_ring_with_its_selection_or_its_caret() {
-        let settings = Settings { command: "fish".into(), ..Settings::default() };
-        let mut screen = screen((2200, 1400), &settings, 0);
-        let field = place(&screen, "command");
-        let (x, room) = (field.x + 18, field.width - 36);
-        for theme in [&LIGHT, &DARK] {
-            screen.leave();
-            screen.open(Control::Command, &settings);
-            assert_eq!(screen.text(), Some(Place { x, room, style: Style::Entry }));
-            // The caret: a point and a half wide, sixteen high, in the
-            // middle of the field's height, after the text.
-            let after = Shown { caret: 60, ..Shown::default() };
-            assert_eq!(screen.cursor(&after), Some(Rect { x: x + 60, y: field.y + 10, width: 3, height: 32 }));
-            let ring = { let [r, g, b] = theme.chrome.status[1]; [r, g, b, 255] };
-            let face = { let [r, g, b] = theme.chrome.card; [r, g, b, 255] };
-            let selection = { let [r, g, b] = theme.selection; [r, g, b, 255] };
-            let caret = { let [r, g, b] = theme.cursor; [r, g, b, 255] };
-            // All selected: the ring around the field, the card's face
-            // inside it under the track, the selection behind the text,
-            // and no caret.
-            let (labels, rects) = drawn(&screen, theme, Some(("fish", 60)));
-            let around = Rect { x: field.x - 3, y: field.y - 3, width: field.width + 6, height: field.height + 6 };
-            let at = |wanted: Rect, color: Rgba| rects.iter().position(|&(rect, c)| rect == wanted && c == color);
-            let (ring_at, face_at, track_at) = (at(around, ring), at(field, face), at(field, theme.chrome.rule));
-            assert!(ring_at.is_some() && ring_at < face_at && face_at < track_at, "{ring_at:?} {face_at:?} {track_at:?}");
-            assert!(at(Rect { x: x - 4, y: field.y + 10, width: 68, height: 32 }, selection).is_some(), "{rects:?}");
-            assert!(!rects.iter().any(|&(rect, color)| color == caret && rect.width == 3), "a caret beside a selection");
-            assert!(labels.contains(&("fish", theme.chrome.label)), "{labels:?}");
-            assert!(labels.contains(&("return keeps · esc leaves", theme.chrome.secondary)) && !labels.iter().any(|(text, _)| *text == "esc"), "{labels:?}");
-            // The other field has no ring, and shows what its setting says.
-            let folder = place(&screen, "folder");
-            assert!(!rects.iter().any(|&(rect, color)| color == ring && rect.y == folder.y - 3), "a ring around the field not open");
-            assert!(labels.contains(&("~", theme.chrome.label)), "{labels:?}");
-            // Nothing selected: the caret after the text, and no selection.
-            arrow(&mut screen);
-            let (_, rects) = drawn(&screen, theme, Some(("fish", 60)));
-            assert!(rects.contains(&(Rect { x: x + 60, y: field.y + 10, width: 3, height: 32 }, caret)), "{rects:?}");
-            assert!(!rects.iter().any(|&(rect, color)| color == selection && rect.height == 32), "a selection beside a caret");
-            // Saying nothing: faintly what runs then, and the caret before
-            // it, selected or not.
-            for selected in [false, true] {
-                delete(&mut screen, false, true);
-                if selected {
-                    screen.select_all();
+        let now = now(&settings);
+        let mut card = SettingsScreen::new();
+        for scale in [1., 2.] {
+            let size = ((320. * scale) as usize, (240. * scale) as usize);
+            let form = card.form(&now, size, scale);
+            assert!(form.card.x >= 0 && form.card.y >= 0 && form.card.x + form.card.width <= size.0 as i32 && form.card.y + form.card.height <= size.1 as i32);
+            assert!(form.most > 0);
+            // Every control fits in its row beside its label.
+            for laid in &form.rows {
+                for (_, r) in &laid.controls {
+                    assert!(r.x >= laid.label.x + laid.label.width && r.x + r.width <= form.card.x + form.card.width, "{:?}", laid.row);
                 }
-                let (labels, rects) = drawn(&screen, theme, Some(("", 0)));
-                assert!(labels.contains(&("Login shell", theme.chrome.secondary)) && !labels.iter().any(|(text, _)| *text == "fish"), "{labels:?}");
-                assert!(rects.contains(&(Rect { x, y: field.y + 10, width: 3, height: 32 }, caret)), "{rects:?}");
-                assert!(!rects.iter().any(|&(rect, color)| color == selection && rect.height == 32), "nothing is there to select");
+            }
+            for _ in 0..12 {
+                card.step(card.focus.unwrap_or(Part::File), false, &now);
+                card.reveal(&now, size, scale);
+                let form = card.form(&now, size, scale);
+                let r = form.rect(card.focus.unwrap()).unwrap();
+                assert!(r.y >= form.view.y && r.y + r.height <= form.view.y + form.view.height, "{:?}", card.focus);
+            }
+            card.typing = None;
+        }
+    }
+
+    #[test]
+    fn a_field_keeps_what_was_typed_and_says_in_its_row_what_cannot_be() {
+        let settings = Settings { command: "fish".into(), ..Settings::default() };
+        let now = now(&settings);
+        let mut card = SettingsScreen::new();
+        card.open(Part::Command, &now);
+        assert_eq!(card.selected(), Some("fish"));
+        // Nothing new: nothing to write, and the field is left.
+        assert_eq!(card.keep(&now, Leave::Stay), Ok(None));
+        assert!(!card.typing());
+        card.open(Part::Command, &now);
+        card.typing.as_mut().unwrap().1 = TextField::new("  /bin/sh -l ".into(), false);
+        assert_eq!(card.keep(&now, Leave::Stay), Ok(Some(("command", "/bin/sh -l".into()))));
+        // The file could not be written: the field again, as it was.
+        card.refuse("command", "cannot write the settings: no room".into());
+        assert_eq!(card.typing.as_ref().map(|(part, f)| (*part, f.value.as_str())), Some((Part::Command, "  /bin/sh -l ")));
+        assert_eq!(card.says(Some(Row::Command)), ["Cannot write the settings: no room"]);
+        // What the settings do not take stays, said under its row, however
+        // often Return is pressed.
+        card.typing.as_mut().unwrap().1 = TextField::new("/nowhere/at/all".into(), false);
+        for _ in 0..2 {
+            assert_eq!(card.keep(&now, Leave::Stay), Err(()));
+        }
+        assert_eq!(card.says(Some(Row::Command)), ["/nowhere/at/all is not executable on this computer"]);
+        assert!(card.typing());
+        // Escape or closing lets it go once that was said.
+        assert_eq!(card.closing(&now), Ok(None));
+        assert!(!card.typing() && card.says(Some(Row::Command)).is_empty());
+        // Said first, when Escape is the first to leave it.
+        card.open(Part::Folder, &now);
+        card.typing.as_mut().unwrap().1 = TextField::new("/nowhere".into(), false);
+        assert_eq!(card.keep(&now, Leave::Go), Err(()));
+        assert_eq!(card.says(Some(Row::Folder)), ["There is no folder at /nowhere"]);
+        assert_eq!(card.keep(&now, Leave::Go), Ok(None));
+    }
+
+    #[test]
+    fn tab_goes_through_every_control_that_can_be_used_and_opens_the_fields() {
+        let settings = Settings { theme: (DARK, DARK), ..Settings::default() };
+        let now = now(&settings);
+        let mut card = SettingsScreen::new();
+        let mut seen = Vec::new();
+        for _ in 0..13 {
+            card.step(card.focus.unwrap_or(Part::File), false, &now);
+            seen.push(card.focus.unwrap());
+            if card.typing() {
+                assert_eq!(card.keep(&now, Leave::Stay), Ok(None));
             }
         }
-        // The folder's field, open and emptied, says faintly where an
-        // empty one starts.
-        screen.open(Control::Folder, &settings);
-        delete(&mut screen, false, false);
-        let (labels, rects) = drawn(&screen, &DARK, Some(("", 0)));
-        assert!(labels.contains(&("~", DARK.chrome.secondary)) && labels.contains(&("fish", DARK.chrome.label)), "{labels:?}");
-        let folder = place(&screen, "folder");
-        let [r, g, b] = DARK.chrome.status[1];
-        assert!(rects.iter().any(|&(rect, color)| color == [r, g, b, 255] && rect.y == folder.y - 3));
-        assert!(!rects.iter().any(|&(rect, color)| color == [r, g, b, 255] && rect.y == field.y - 3));
-        assert_eq!(screen.text(), Some(Place { x: folder.x + 18, room, style: Style::Entry }));
-        // It is described with what it says, last, after whether all of it
-        // is selected.
-        assert!(screen.type_in("~/my code", false));
-        assert!(screen.describe().ends_with(&format!("field folder {folder} caret ~/my code\n")), "{}", screen.describe());
-        screen.select_all();
-        assert!(screen.describe().ends_with(&format!("field folder {folder} selected ~/my code\n")), "{}", screen.describe());
+        // Always dark: no light theme to choose.
+        assert_eq!(seen[..4], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller]);
+        assert_eq!(seen[11], Part::File);
+        assert_eq!(seen[12], Part::Look(Look::Dark));
+        assert!(!seen.contains(&Part::Light));
+        card.step(Part::Folder, true, &now);
+        assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
+    }
+
+    #[test]
+    fn each_menu_ticks_what_holds_and_writes_as_the_file_says_it() {
+        let settings = Settings { theme: (LIGHT, OLED), updates: Mode::Check, option: OptionKey::LeftAlt, ..Settings::default() };
+        let now = now(&settings);
+        let mut card = SettingsScreen::new();
+        let dark = card.menu(Part::Dark, &now);
+        assert!(dark.iter().any(|item| *item == ("OLED".into(), true, "theme", "light/oled".into())), "{dark:?}");
+        assert!(dark.iter().any(|item| *item == ("Dark".into(), false, "theme", "light/dark".into())), "{dark:?}");
+        let updates: Vec<_> = card.menu(Part::Updates, &now).into_iter().map(|(title, holds, _, value)| (title, holds, value)).collect();
+        assert_eq!(updates, [("Install by themselves".into(), false, "download".into()), ("Ask first".into(), true, "check".into()), ("Never".into(), false, "off".into())]);
+        let option = card.menu(Part::Option, &now);
+        assert_eq!(option.iter().filter(|item| item.1).map(|item| item.3.as_str()).collect::<Vec<_>>(), ["left-alt"]);
+        let font = card.menu(Part::Font, &now);
+        assert_eq!((font[0].0.as_str(), font[0].1), (settings::SYSTEM_FONT, true));
+    }
+
+    #[test]
+    fn the_files_problems_are_said_under_their_rows_and_the_rest_at_the_end() {
+        let mut card = SettingsScreen::new();
+        card.problems = vec![
+            (Some(Row::Size), "Line 2: font-size is a size in points from 6 to 72, not \"99\"".into()),
+            (Some(Row::Size), "Line 5: font-size is a size in points from 6 to 72, not \"0\"".into()),
+            (None, "Line 3: no setting called \"colour\"".into()),
+        ];
+        assert_eq!(card.says(Some(Row::Size)).len(), 1);
+        assert_eq!(card.says(None), ["Line 3: no setting called \"colour\""]);
+        let settings = Settings::default();
+        let form = card.form(&now(&settings), (1280, 800), 1.);
+        let size = form.rows.iter().find(|laid| laid.row == Row::Size).unwrap();
+        assert_eq!(size.says.len(), 1);
+        assert!(size.rule.y > size.says[0].1.y && form.end.len() == 1 && form.end[0].1.y > size.rule.y);
+        assert_eq!(form.card.height, 632 + (16 + 2) + (8 + 16));
     }
 }

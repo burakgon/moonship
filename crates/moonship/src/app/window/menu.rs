@@ -52,6 +52,8 @@ enum Offer {
     Preview(Rc<previews::Preview>, previews::Open),
     /// Whether development servers are asked by HTTPS.
     Secure(bool),
+    /// A setting, and its value as the file says it.
+    Setting(&'static str, String),
 }
 
 #[derive(Default)]
@@ -156,6 +158,15 @@ impl Viewer {
             }
         }
         self.offer_at(view, menu, Some(chip));
+    }
+
+    /// What a control of the settings card chooses from.
+    pub(super) fn settings_menu(&mut self, view: View, part: crate::app::settings_screen::Part, under: Rect) {
+        let mut menu = Menu::new();
+        for (title, holds, name, value) in self.settings_choices(part) {
+            menu.choose(title, holds, Offer::Setting(name, value));
+        }
+        self.offer_at(view, menu, Some(under));
     }
 
     /// What a button opens when it is pressed: what goes in a new tab, or
@@ -450,6 +461,7 @@ impl Viewer {
                 self.open_preview(view, &preview, how);
             }
             Offer::Secure(secure) => self.secure_previews = secure,
+            Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::Pin(ids, pinned) => {
                 for id in ids.into_iter().filter(there) {
                     let _ = self.requests.send((Request::Pin { id, pinned }, None));
