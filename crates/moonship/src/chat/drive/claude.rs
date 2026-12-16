@@ -92,6 +92,11 @@ pub struct Claude {
     notes: u64,
     /// The process ended at its start: a resume that found nothing.
     tried_fresh: bool,
+    /// The same, for a session Claude says it has already.
+    tried_resume: bool,
+    /// Claude has taken a message of this conversation: it keeps a
+    /// transcript of it, wherever its files are, and is resumed from now on.
+    begun: bool,
     /// Begin under the session's id however Claude's files look.
     fresh: bool,
     limit_until: Option<f64>,
@@ -141,11 +146,27 @@ impl Claude {
             used: 0.0,
             notes: 0,
             tried_fresh: false,
+            tried_resume: false,
+            begun: false,
             fresh: false,
             limit_until: None,
             after: None,
             after_since: None,
             background: false,
+        }
+    }
+
+    /// Claude has a transcript of this conversation already: the journal
+    /// says so.
+    pub fn begun(&mut self, begun: bool) {
+        self.begun = begun;
+    }
+
+    /// The conversation has begun at Claude's: kept in the journal's head.
+    fn taken(&mut self) {
+        if !self.begun {
+            self.begun = true;
+            self.events.push(Event::Chosen("begun", "yes".into()));
         }
     }
 
@@ -176,7 +197,9 @@ impl Claude {
         let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
         // Claude keeps its transcript once a message went: from then on it
         // is resumed, and `--session-id` would collide (orca.md, trap 2).
-        self.resume = !self.fresh && transcript(&self.session).is_some();
+        // Resumed once Claude has taken a message of it, which the journal
+        // knows wherever Claude keeps its files; its files tell the rest.
+        self.resume = !self.fresh && (self.begun || transcript(&self.session).is_some());
         let mut command = crate::agents::command(&path);
         command.args([
             "-p",
@@ -484,6 +507,7 @@ impl Claude {
                 let item = item.clone();
                 self.events.push(Event::Sent(item));
                 self.own_turn(uuid);
+                self.taken();
             }
             "cancelled" | "discarded" | "refused" if !*started => {
                 // Never read: it goes back to the head of the queue.
@@ -508,6 +532,7 @@ impl Claude {
                 let item = item.clone();
                 self.events.push(Event::Sent(item));
                 self.own_turn(&uuid);
+                self.taken();
             }
             return;
         }
@@ -940,6 +965,8 @@ impl Claude {
     /// given is sent again.
     fn lost(&mut self) {
         let Some(process) = self.process.take() else { return };
+        // Whether Claude got as far as reading what it was given.
+        let was_ready = self.ready;
         let said = String::from_utf8_lossy(&process.said).into_owned();
         let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned();
         self.ready = false;
@@ -948,12 +975,26 @@ impl Claude {
             self.events.push(Event::Set(ask.item.with("state", "gone")));
         }
         let unconfirmed: Vec<(String, String)> = self.sent.drain().filter(|(_, (_, started))| !started).map(|(uuid, (item, _))| (uuid, item)).collect();
-        if last.contains("No conversation found") && !self.tried_fresh {
+        // Claude refused the session as it was named: it is started again
+        // the other way, with what it was given, as it says.
+        let again = if last.contains("No conversation found") && !self.tried_fresh {
             // A resume that found no transcript: begin again under the same
             // id, and say that what came before is not known to Claude.
             self.tried_fresh = true;
             self.fresh = true;
+            self.begun = false;
             self.note("warn", "Claude Code has no record of this conversation on this computer: it goes on without what was said before.", None);
+            true
+        } else if last.contains("is already in use") && !self.tried_resume {
+            // Claude has it already: it is resumed.
+            self.tried_resume = true;
+            self.fresh = false;
+            self.taken();
+            true
+        } else {
+            false
+        };
+        if again {
             let held = std::mem::take(&mut self.held);
             if self.start().is_ok() {
                 self.held = held;
@@ -963,24 +1004,33 @@ impl Claude {
                 return;
             }
         }
+        // Before it was ready nothing was written to it: what it was given
+        // was not sent. After, it may have arrived.
+        let started = was_ready;
         for (_, item) in unconfirmed {
-            self.events.push(Event::Unsure(item));
+            self.events.push(if started { Event::Unsure(item) } else { Event::NotSent(item) });
         }
         self.held.clear();
         if self.stopping && self.working {
             self.end("stopped");
             return;
         }
-        if self.working {
+        if !started && process.status.is_some_and(|s| s != 0) {
+            // One failure, one note: what happened, and what to do.
+            let said = if last.is_empty() { String::new() } else { format!(" It said: {last}") };
+            self.note("bad", &format!("Claude Code did not start ({}).{said}\nSend Again to try once more.", process.exit_words()), None);
+            if self.working {
+                self.end("failed");
+            } else {
+                self.events.push(Event::State(J::obj().with("phase", J::Null)));
+            }
+        } else if self.working {
             let mut words = format!("Claude Code ended unexpectedly ({}).", process.exit_words());
             if !last.is_empty() {
                 words = format!("{words} It said: {last}");
             }
-            self.note("bad", &words, None);
+            self.note("bad", &format!("{words}\nWhat it did so far is kept: your next message starts it again."), None);
             self.end("failed");
-        } else if !self.ready && process.status.is_some_and(|s| s != 0) && !last.is_empty() {
-            self.note("bad", &format!("Claude Code did not start: {last}"), None);
-            self.events.push(Event::State(J::obj().with("phase", J::Null)));
         } else {
             self.events.push(Event::State(J::obj().with("phase", J::Null)));
         }
@@ -1252,10 +1302,11 @@ impl Driver for Claude {
         self.ready = false;
         let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
         let mut command = crate::agents::command(&path);
-        match transcript(&self.session) {
-            Some(_) => command.args(["--resume", &self.session]),
-            None => command.args(["--session-id", &self.session]),
-        };
+        if self.begun || transcript(&self.session).is_some() {
+            command.args(["--resume", &self.session]);
+        } else {
+            command.args(["--session-id", &self.session]);
+        }
         if let Some(model) = &self.model {
             command.args(["--model", model]);
         }

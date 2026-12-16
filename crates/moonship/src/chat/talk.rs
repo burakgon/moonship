@@ -661,6 +661,7 @@ impl Talk {
             Event::Gone(ids) => self.remove(&ids),
             Event::Sent(id) => self.user_state(&id, "sent", None),
             Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
+            Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
             Event::Unread(id) => {
                 let first = self.queue().first().and_then(|q| self.entries.get(self.ids[q]).map(|e| e.at));
                 if let Some(mut item) = self.memory(&id).cloned() {
@@ -811,8 +812,10 @@ impl Talk {
             state.set("options", options.clone());
         }
         state.set("asks", J::Arr(asks.into_iter().map(J::Str).collect()));
+        let waiting = !queue.is_empty();
         state.set("queue", J::Arr(queue.into_iter().map(J::Str).collect()));
-        if let Some(held) = &self.held {
+        // Held is told only while something waits to go.
+        if let Some(held) = self.held.as_ref().filter(|_| waiting) {
             state.set("held", held.as_str());
         }
         let mut can = self.told.arr("can").to_vec();

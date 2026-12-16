@@ -10,6 +10,7 @@ mod codex;
 mod earlier;
 mod forms;
 mod review;
+mod second;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
 /// or a phone's rights. It speaks through `moonship chat connect`, as a
