@@ -80,4 +80,5 @@
         <item quantity="one">Sekmesi kapanır.</item>
         <item quantity="other">%1$d sekmesi kapanır.</item>
     </plurals>
+    <string name="wide_choose">Bir çalışma alanı seç</string>
 </resources>

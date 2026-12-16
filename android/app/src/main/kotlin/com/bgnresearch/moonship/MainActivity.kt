@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -171,7 +172,7 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     }
     BackHandler(!fleet.locked && (page != null || host != null)) { fleet.back() }
     // A workspace is one surface with its terminal, up to the status bar.
-    val surface = if (fleet.below == null && host != null && !fleet.locked) androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt())
+    val surface = if (fleet.below == null && host != null && !fleet.locked && LocalConfiguration.current.screenWidthDp < 840) androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt())
         else ink.base
     Box(Modifier.fillMaxSize().background(surface).windowInsetsPadding(WindowInsets.safeDrawing)) {
         when {
@@ -181,9 +182,9 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                 ErrorNote(if (error) t(R.string.storage_error) else null) { fleet.app.readProfiles() }
                 if (fleet.loaded) Box(Modifier.weight(1f)) {
                     val below = fleet.below
-                    key(below, host) {
+                    key(below) {
                         when (below) {
-                            null -> if (host == null) Home(fleet) else Workspace(fleet, host)
+                            null -> Window(fleet, host)
                             Panel.Computers -> Computers(fleet)
                             Panel.Add -> Add(fleet)
                             Panel.Settings -> SettingsScreen(fleet)

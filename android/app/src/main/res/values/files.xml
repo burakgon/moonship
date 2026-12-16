@@ -62,4 +62,6 @@
     <string name="file_drop">Drop a file to review it</string>
     <string name="picture_zoom_in">Zoom in</string>
     <string name="picture_zoom_out">Zoom out</string>
+    <string name="desktop_collapsed">Collapsed</string>
+    <string name="desktop_expanded">Expanded</string>
 </resources>

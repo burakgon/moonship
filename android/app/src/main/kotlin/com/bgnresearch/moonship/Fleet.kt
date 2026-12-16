@@ -102,6 +102,9 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     /** Counts what the user did, so a start only takes them along if nothing else happened. */
     var moves = 0L
         private set
+    /** A wide screen's panel: open or put away, and which of Changes | Files it shows. */
+    var panelOpen by mutableStateOf(true)
+    var panelFiles by mutableStateOf(false)
     /** The page under a sheet. */
     val below get() = pages.lastOrNull { it !is Overlay }
     var searchFocus by mutableStateOf(false)

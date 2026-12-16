@@ -1,0 +1,198 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.ProjectDocuments
+import com.bgnresearch.moonship.bridge.RemoteFile
+import kotlinx.coroutines.launch
+
+/** The panel of a wide screen: Changes | Files of the workspace in front,
+ * as the desktop's right panel. It can be put away. */
+@Composable
+internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifier) {
+    val session = host.selectedSession ?: return
+    val row = host.projects.active
+    Column(modifier.testTag("side-panel")) {
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            for ((files, label) in listOf(false to R.string.changes, true to R.string.files)) {
+                val on = fleet.panelFiles == files
+                Box(Modifier.height(36.dp).clip(RoundedCornerShape(10.dp)).background(if (on) activeTab else Color.Transparent)
+                    .clickable(role = Role.Tab) { fleet.panelFiles = files }.semantics { selected = on }
+                    .testTag(if (files) "panel-files" else "panel-changes").padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
+                    Text(t(label), fontSize = 15.sp, color = if (on) ink.text else ink.muted)
+                }
+            }
+        }
+        key(session.id) {
+            if (fleet.panelFiles) {
+                val folder = session.workspaceFolder
+                if (folder.startsWith('/') && host.canUseFiles) PanelFiles(fleet, session, host.projects.inspector(row?.folder ?: folder))
+                else CopyText(t(R.string.file_sftp_missing), Modifier.padding(14.dp))
+            } else if (!session.raw) {
+                val page = remember(session) { ReviewPage(session) }
+                DisposableEffect(page) { onDispose { page.close() } }
+                ChangesList(fleet, page, panel = true)
+            }
+        }
+    }
+}
+
+private class FileRow(val browser: FileBrowser, val depth: Int, val file: RemoteFile? = null)
+
+/** Open directories own their read-only listing. The tree sits outside the
+ * lazy list so scrolling or selecting a tab doesn't fetch those folders again. */
+@Composable
+private fun fileRows(host: Computer, inspector: WorkspaceInspector, path: String, depth: Int = 0): List<FileRow> {
+    val browser = remember(path) { FileBrowser(host, null, path) }
+    DisposableEffect(browser) { onDispose { browser.close() } }
+    val directory = browser.listing
+    val files = remember(directory) {
+        directory?.files.orEmpty().filterNot { it.name.startsWith('.') }.sortedBy { !it.directory }
+    }
+    val open by remember(files) {
+        derivedStateOf { files.filter { it.directory && it.path in inspector.expanded } }
+    }
+    val children = open.associate { file ->
+        file.path to key(file.path) { fileRows(host, inspector, file.path, depth + 1) }
+    }
+    return remember(browser, files, children) {
+        buildList {
+            add(FileRow(browser, depth))
+            for (file in files) {
+                add(FileRow(browser, depth, file))
+                children[file.path]?.let { addAll(it) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PanelFiles(fleet: Fleet, terminal: Session, inspector: WorkspaceInspector) {
+    val folder = inspector.root
+    var reload by remember { mutableIntStateOf(0) }
+    val rows = key(reload) { fileRows(terminal.host, inspector, folder) }
+    val root = rows.first().browser
+    val selected = remember(rows, inspector.folder) { rows.find { it.browser.initial == inspector.folder }?.browser ?: root }
+    if (root.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val scroll = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val selectedPath = terminal.document?.absolute
+    val selectedIndex = remember(rows, selectedPath) {
+        if (selectedPath == null) -1 else rows.indexOfFirst { it.file?.path == selectedPath }
+    }
+    LaunchedEffect(selectedPath, selectedIndex >= 0) {
+        if (selectedIndex < 0) return@LaunchedEffect
+        val layout = scroll.layoutInfo
+        val item = layout.visibleItemsInfo.find { it.key == selectedPath }
+        if (item == null || item.offset < 0 || item.offset + item.size > layout.viewportEndOffset)
+            scroll.scrollToItem(selectedIndex)
+    }
+    LazyColumn(Modifier.fillMaxSize().testTag("context-tree"), state = scroll,
+        contentPadding = PaddingValues(horizontal = 6.dp)) {
+        items(rows, key = { it.file?.path ?: "folder:${it.browser.initial}" }) { row ->
+            val browser = row.browser
+            val file = row.file
+            if (file == null) {
+                if (browser === root) ContextRow(G.FolderOpen, folder.substringAfterLast('/').ifBlank { "/" }) {
+                    root.forTerminal(terminal)?.let { fleet.open(it) }
+                }
+                when {
+                    browser.problem != null -> ErrorNote(browser.problem?.let { t(it) }) { browser.visit(browser.initial) }
+                    browser.busy && browser !== root -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    browser.listing?.files?.none { !it.name.startsWith('.') } == true ->
+                        CopyText(t(R.string.folder_empty), Modifier.padding(12.dp))
+                }
+            } else {
+                val editable = file.regular && file.icon != G.Image && terminal.canFindFiles &&
+                    file.path.startsWith(folder.trimEnd('/') + "/") && (file.size ?: Long.MAX_VALUE) <= ProjectDocuments.MAX_TEXT
+                fun preview() {
+                    browser.forTerminal(terminal)?.let { page ->
+                        if (file.regular) page.open(file) else page.selected = file
+                        fleet.open(page)
+                    }
+                }
+                InspectorFile(file, row.depth, inspector, terminal.document?.absolute == file.path, editable,
+                    preview = ::preview) {
+                    if (terminal.active && browser.online && terminal.workspaceFolder == folder) {
+                        if (file.directory) {
+                            inspector.toggle(file)
+                            val layout = scroll.layoutInfo
+                            val item = layout.visibleItemsInfo.find { it.key == file.path }
+                            if (item != null && file.path in inspector.expanded &&
+                                item.offset + 2 * item.size > layout.viewportEndOffset
+                            ) scope.launch { scroll.animateScrollToItem(item.index) }
+                        } else if (editable) terminal.openFileTab(file.path.removePrefix(folder.trimEnd('/') + "/"))
+                        else preview()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InspectorFile(
+    file: RemoteFile, depth: Int, inspector: WorkspaceInspector, active: Boolean, editable: Boolean,
+    preview: () -> Unit, open: () -> Unit,
+) {
+    val label = visibleText(file.name)
+    val expanded = file.directory && file.path in inspector.expanded
+    val status = if (file.directory) t(if (expanded) R.string.desktop_expanded else R.string.desktop_collapsed) else null
+    val path = file.path.removePrefix(inspector.root.trimEnd('/') + "/")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(if (active) ink.raised else Color.Transparent),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).semantics {
+            if (status != null) stateDescription = status else selected = active
+        }.clickable(role = Role.Button, onClick = open).padding(start = (4 + depth.coerceAtMost(5) * 14).dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (file.directory) Glyph(if (expanded) G.ChevronDown else G.ChevronRight, tint = ink.muted, size = 14.dp)
+            else Spacer(Modifier.width(14.dp))
+            Glyph(if (expanded) G.FolderOpen else file.icon, tint = ink.muted, size = 16.dp)
+            Text(label, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (editable) {
+            val hint = t(R.string.file_preview) + " · " + label
+            Box(Modifier.size(48.dp).testTag("context-preview-$path").semantics { contentDescription = hint }
+                .clickable(role = Role.Button, onClick = preview), contentAlignment = Alignment.Center) {
+                Glyph(G.Eye, tint = ink.quiet, size = 16.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContextRow(
+    icon: G, title: String, modifier: Modifier = Modifier, enabled: Boolean = true, trailing: String? = null,
+    open: () -> Unit,
+) {
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp))
+        .clickable(enabled, role = Role.Button, onClick = open).padding(horizontal = 9.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(icon, tint = ink.muted, size = 16.dp)
+        Text(visibleText(title), Modifier.weight(1f), color = ink.text, fontSize = 13.sp, lineHeight = 18.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (trailing != null) Text(trailing, color = ink.muted, fontSize = 12.sp)
+    }
+}

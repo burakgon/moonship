@@ -10,4 +10,6 @@
     <string name="workspace_repo_changed">The GitHub project changed. Refresh Tasks before creating a workspace.</string>
     <string name="workspace_save_failed">Git created the worktree, but Moonship couldn’t save it. Check the folder before trying again.</string>
     <string name="workspace_full">Projects is full. Forget a closed workspace first.</string>
+    <string name="project_hide_tools">Hide tools</string>
+    <string name="project_show_tools">Show tools</string>
 </resources>

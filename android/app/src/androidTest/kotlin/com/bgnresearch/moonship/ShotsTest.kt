@@ -197,4 +197,18 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(500)
         capture("browser-menu-$theme")
     }
+
+    @Test fun wide() {
+        home()
+        capture("wide-home-$theme")
+        openMain()
+        Thread.sleep(1_500)
+        capture("wide-workspace-$theme")
+        press("panel-files")
+        Thread.sleep(6_000)
+        capture("wide-files-$theme")
+        press("panel-toggle")
+        Thread.sleep(800)
+        capture("wide-closed-$theme")
+    }
 }

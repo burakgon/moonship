@@ -73,8 +73,8 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
             item("branch") { BranchLine(page) }
             ship?.pr?.let { pr -> item("pr") { PullLine(pr) } }
             if (desk.supported && ship != null) item("next") { NextStep(fleet, page) }
-            if (changed.isNotEmpty()) files(page, changed)
-            commits(page)
+            if (changed.isNotEmpty()) files(fleet, page, changed, panel)
+            commits(fleet, page, panel)
             if (nothing) item("none") {
                 Box(Modifier.fillMaxWidth().padding(top = 120.dp), contentAlignment = Alignment.Center) {
                     Text(t(R.string.ship_none), color = ink.quiet, fontSize = 15.sp)
@@ -291,7 +291,7 @@ private fun FileName(file: ChangedFile, modifier: Modifier) {
     }
 }
 
-private fun LazyListScope.files(page: ReviewPage, changed: List<ChangedFile>) {
+private fun LazyListScope.files(fleet: Fleet, page: ReviewPage, changed: List<ChangedFile>, panel: Boolean) {
     item("files") {
         val ship = page.desk.status
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 6.dp)) {
@@ -303,7 +303,11 @@ private fun LazyListScope.files(page: ReviewPage, changed: List<ChangedFile>) {
     items(changed, key = { "file/" + it.path }) { file ->
         val counts = page.desk.counts[file.path]
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = page.ready, role = Role.Button) { page.preview(file.changes.first { !it.staged || file.changes.size == 1 }) }
+            .clickable(enabled = page.ready, role = Role.Button) {
+                // From a wide screen's panel the diff opens over the card.
+                if (panel) fleet.open(ReviewPage(page.terminal, focus = file.path))
+                else page.preview(file.changes.first { !it.staged || file.changes.size == 1 })
+            }
             .background(if (page.detail?.file?.path == file.path) activeTab else Color.Transparent)
             .padding(horizontal = 10.dp).testTag("change-${file.path}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -314,7 +318,7 @@ private fun LazyListScope.files(page: ReviewPage, changed: List<ChangedFile>) {
     }
 }
 
-private fun LazyListScope.commits(page: ReviewPage) {
+private fun LazyListScope.commits(fleet: Fleet, page: ReviewPage, panel: Boolean) {
     val list = page.desk.commits ?: return
     if (list.isEmpty()) return
     item("commits") {
@@ -325,7 +329,9 @@ private fun LazyListScope.commits(page: ReviewPage) {
     }
     items(list, key = { "commit/" + it.key }) { commit ->
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = page.ready, role = Role.Button) { page.refresh(commit) }
+            .clickable(enabled = page.ready, role = Role.Button) {
+                if (panel) fleet.open(ReviewPage(page.terminal, start = commit)) else page.refresh(commit)
+            }
             .padding(horizontal = 10.dp).testTag("commit-${commit.short}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Sign(S.Commit, tint = ink.quiet, size = 15.dp)

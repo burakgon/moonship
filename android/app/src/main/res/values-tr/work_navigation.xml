@@ -10,4 +10,6 @@
     <string name="workspace_repo_changed">GitHub projesi değişti. Çalışma alanı oluşturmadan önce Görevler’i yenileyin.</string>
     <string name="workspace_save_failed">Git çalışma ağacını oluşturdu ancak Moonship kaydedemedi. Yeniden denemeden önce klasörü kontrol edin.</string>
     <string name="workspace_full">Projeler dolu. Önce kapalı bir çalışma alanını listeden kaldırın.</string>
+    <string name="project_hide_tools">Araçları gizle</string>
+    <string name="project_show_tools">Araçları göster</string>
 </resources>

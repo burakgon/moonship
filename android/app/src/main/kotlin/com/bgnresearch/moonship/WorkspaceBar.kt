@@ -32,6 +32,11 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
     val current = host.selectedSession
     val row = host.projects.active
     var more by remember { mutableStateOf(false) }
+    // On a wide screen the list names the workspace: the card has only its strip.
+    if (!back) {
+        TabStrip(state, wide = true)
+        return
+    }
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp).testTag("workspace-heading"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (back) {
@@ -92,6 +97,33 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
     TabStrip(state)
 }
 
+/** What the strip of a wide screen ends with: "…", the changes when the panel
+ * is put away, and the panel's switch. */
+@Composable
+private fun RowScope.WideTools(state: WorkspaceState) {
+    val host = state.host
+    val fleet = state.fleet
+    val current = host.selectedSession ?: return
+    var more by remember { mutableStateOf(false) }
+    val ship = host.projects.active?.id?.let { host.ships.answers[it] }
+    if (!fleet.panelOpen && ship != null && ship.files > 0 && ship.linesComplete) {
+        Row(Modifier.height(32.dp).clip(RoundedCornerShape(9.dp)).clickable { fleet.panelOpen = true; fleet.panelFiles = false }
+            .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("+${ship.added}", color = ink.good, fontSize = 13.sp)
+            Text("−${ship.removed}", color = ink.danger, fontSize = 13.sp)
+        }
+    }
+    Box {
+        Tool(G.Ellipsis, t(R.string.more), Modifier.testTag("workspace-tools"), color = ink.muted) { more = true }
+        MoreMenu(state, Target(current), more) { more = false }
+    }
+    val panel = t(if (fleet.panelOpen) R.string.project_hide_tools else R.string.project_show_tools)
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { fleet.panelOpen = !fleet.panelOpen }
+        .semantics { contentDescription = panel }.testTag("panel-toggle"), contentAlignment = Alignment.Center) {
+        Sign(S.Panel, tint = if (fleet.panelOpen) ink.text else ink.muted, size = 20.dp)
+    }
+}
+
 internal val activeTab: Color @Composable get() = when {
     !ink.dark -> ink.text.copy(alpha = .07f)
     ink.base == Color.Black -> Color(0xFF1C1C1E)
@@ -99,7 +131,7 @@ internal val activeTab: Color @Composable get() = when {
 }
 
 @Composable
-private fun TabStrip(state: WorkspaceState) {
+private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
     val host = state.host
     val focus = LocalFocusManager.current
     val scroll = rememberLazyListState()
@@ -116,7 +148,9 @@ private fun TabStrip(state: WorkspaceState) {
         if (visible == null || visible.offset < 0 || visible.offset + visible.size > scroll.layoutInfo.viewportEndOffset)
             scroll.animateScrollToItem(at)
     }
-    LazyRow(Modifier.fillMaxWidth().height(44.dp).testTag("workspace-tabs"), state = scroll,
+    Row(Modifier.fillMaxWidth().height(if (wide) 52.dp else 44.dp).padding(end = if (wide) 6.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+    LazyRow(Modifier.weight(1f).height(44.dp).testTag("workspace-tabs"), state = scroll,
         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         items(ids, key = { it }) { id ->
@@ -177,6 +211,8 @@ private fun TabStrip(state: WorkspaceState) {
                 NewTabMenu(state, adding) { adding = false }
             }
         }
+    }
+    if (wide) WideTools(state)
     }
 }
 

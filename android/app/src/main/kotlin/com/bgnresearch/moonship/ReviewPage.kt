@@ -22,7 +22,9 @@ internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPat
     val source get() = ReviewSource(file.path, file.staged, repo.revision?.key)
 }
 
-internal class ReviewPage(val terminal: Session) : TaskPanel() {
+internal class ReviewPage(
+    val terminal: Session, private val focus: String? = null, private val start: ReviewRevision? = null,
+) : TaskPanel() {
     val host = terminal.host
     private val projectFolder = terminal.facts.folder
     private var rawFolder by mutableStateOf(projectFolder.ifEmpty { "." })
@@ -62,7 +64,7 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
     var lastPull by mutableStateOf<com.bgnresearch.moonship.bridge.PullRequest?>(null)
 
     init {
-        refresh()
+        refresh(start)
         desk.read()
     }
 
@@ -113,6 +115,9 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
             anchor.check()
             repo = list
             if (selection == null) desk.details(files(list.changes))
+            // Opened at a file from the panel of a wide screen.
+            list.changes.firstOrNull { it.path == focus && !it.staged }?.let { preview(it) }
+                ?: list.changes.firstOrNull { it.path == focus }?.let { preview(it) }
         }
     }
 
@@ -136,7 +141,7 @@ internal class ReviewPage(val terminal: Session) : TaskPanel() {
                 problem = null
                 if (uncertain) refresh()
             }
-            source != null -> if (!busy) refresh(null)
+            source != null && start == null -> if (!busy) refresh(null)
             else -> fleet.back()
         }
     }

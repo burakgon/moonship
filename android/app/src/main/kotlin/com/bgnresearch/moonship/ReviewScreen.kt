@@ -78,7 +78,7 @@ private fun ChangeList(fleet: Fleet, page: ReviewPage) {
     val repo = page.repo
     val commit = page.source
     Column(Modifier.fillMaxSize()) {
-        Top(visibleText(commit?.name.orEmpty()), commit?.short, { Tool(G.ArrowLeft, t(R.string.back)) { page.refresh(null) } }) {
+        Top(visibleText(commit?.name.orEmpty()), commit?.short, { Tool(G.ArrowLeft, t(R.string.back)) { page.back(fleet) } }) {
             NotesTool(page)
         }
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
