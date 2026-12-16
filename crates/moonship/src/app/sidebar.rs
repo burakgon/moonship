@@ -19,6 +19,7 @@ use super::glyphs::{Glyphs, Style};
 use super::icons::{self, Icon};
 use super::renderer::{Align, Mark};
 use super::theme::{HUES, Rgb, Theme};
+use super::naming::Named;
 use super::starts;
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
@@ -216,7 +217,7 @@ mod size {
     pub const WORK: f64 = 268.0;
     /// Where the window's own buttons end, and the line through their
     /// middle: the tabs and the panel's sections are on it too.
-    pub const LIGHTS: f64 = 80.0;
+    pub const LIGHTS: f64 = 84.0;
     pub const LINE: f64 = 26.0;
     /// The margin round the card everything is worked on in, its corners,
     /// and the strip along its top.
@@ -346,8 +347,10 @@ pub struct Bar {
     list: list::List,
     /// What a computer said about the last one it made.
     pub word: Option<String>,
-    /// Workspaces asked for on this computer that are not made yet.
+    /// Workspaces asked for on this computer that are not made yet, and
+    /// those that are being deleted.
     pub starting: Vec<starts::Row>,
+    pub leaving: HashSet<String>,
     pub panel: Panel,
     pub panel_hidden: bool,
     /// In a window too narrow for the panel it lies over the card.
@@ -412,6 +415,8 @@ pub struct Bar {
     /// The user's home folder, as the system finds it: through any link on
     /// the way, as a program's folder is told.
     home: String,
+    /// Whether it lists another computer, which does not tell its home.
+    pub away: bool,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -426,6 +431,7 @@ impl Bar {
             list: list::List::default(),
             word: None,
             starting: Vec::new(),
+            leaving: HashSet::new(),
             panel: Panel::default(),
             panel_hidden: false,
             panel_peeking: false,
@@ -462,6 +468,7 @@ impl Bar {
             pointer: None,
             spin: 0,
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
+            away: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -1044,16 +1051,11 @@ impl Bar {
     }
 
     pub fn abbreviate(&self, path: &str) -> String {
-        std::path::Path::new(path).strip_prefix(&self.home).ok().filter(|_| !self.home.is_empty()).map_or_else(
+        let home = if self.away { home_of(path) } else { &self.home };
+        std::path::Path::new(path).strip_prefix(home).ok().filter(|_| !home.is_empty()).map_or_else(
             || path.to_owned(),
             |tail| if tail.as_os_str().is_empty() { "~".into() } else { format!("~/{}", tail.display()) },
         )
-    }
-
-    pub fn folder_label(&self, id: u32) -> String {
-        self.works_in(id)
-            .map(|path| folder_name(path, &self.home))
-            .unwrap_or_default()
     }
 
     pub fn inbox_revision(&self) -> u64 { self.sidebar.inbox_revision }
@@ -1529,13 +1531,24 @@ impl Bar {
         if let Some(icon) = self.state(id).icon(self.guessed(id), self.spin, theme) {
             return icon;
         }
+        let kind = self.kind(id);
+        (kind, if kind == Icon::Browser { c.secondary } else { c.tertiary })
+    }
+
+    /// What it is, whatever goes on in it.
+    pub fn kind(&self, id: u32) -> Icon {
         if self.browsers.anchor(id).is_some() {
-            (Icon::Browser, c.secondary)
+            Icon::Browser
         } else if self.agent(id).is_some() || self.conversation(id) {
-            (Icon::Agent, c.tertiary)
+            Icon::Agent
         } else {
-            (Icon::Prompt, c.tertiary)
+            Icon::Prompt
         }
+    }
+
+    /// The Terminal a Helper was opened from, or itself.
+    pub fn root(&self, id: u32) -> u32 {
+        self.sidebar.helpers.root(id)
     }
 
     pub fn conversation(&self, id: u32) -> bool {
@@ -1613,9 +1626,10 @@ impl Bar {
         self.facts.get(&id).filter(|facts| !facts.status.is_empty())
     }
 
-    /// Whether an Agent's Status was guessed, not reported.
-    fn guessed(&self, id: u32) -> bool {
-        self.agent(id).is_some_and(|facts| facts.inferred)
+    /// Whether an Agent's Status was guessed, not reported. A question seen
+    /// on its screen is as good as its word.
+    pub fn guessed(&self, id: u32) -> bool {
+        self.agent(id).is_some_and(|facts| facts.inferred && facts.message != crate::core::TRUST_QUESTION)
     }
 
     /// What an Agent last said.
@@ -1684,6 +1698,29 @@ impl Bar {
         let end = header.x + header.width - p.px(30.);
         let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
         p.text(Rect { x, width: end - x, ..header }, &self.pane_title(shown.id), Style::Helper, Align::Start, ink);
+    }
+
+    /// Where a name is written while it is changed: in its row, on its tab or
+    /// on the line over its Pane, with room for a longer one.
+    pub fn name_place(&self, what: &Named) -> Option<(Rect, Style)> {
+        let least = self.px(150.);
+        match what {
+            Named::Workspace(id) => Some((self.row_name(id)?, Style::Name)),
+            Named::Tab(id) => {
+                let line = self.shown.iter().find(|shown| shown.id == *id && shown.header.height >= self.px(size::HEADER));
+                if let Some(shown) = line {
+                    let r = shown.header;
+                    let x = r.x + self.px(26.);
+                    let width = (r.width - self.px(34.)).min(self.px(260.));
+                    return Some((Rect { x, y: r.y + self.px(2.), width, height: r.height - self.px(4.) }, Style::Helper));
+                }
+                let tab = self.tab_rect(*id)?;
+                let x = tab.x + self.px(26.);
+                let most = self.main_area().x + self.main_area().width - self.px(8.) - x;
+                let width = (tab.width - self.px(30.)).max(least).min(most);
+                Some((Rect { x, y: tab.y + self.px(2.), width, height: tab.height - self.px(4.) }, Style::Tab))
+            }
+        }
     }
 
     /// A window with nothing open says what can be started.
@@ -1816,6 +1853,17 @@ impl Bar {
     }
 }
 
+/// Where the home folder of `path` most likely is, on a computer that does
+/// not tell it.
+fn home_of(path: &str) -> &str {
+    let deep = match path.split('/').nth(1) {
+        Some("root") => 2,
+        Some("Users" | "home") if path.split('/').nth(2).is_some_and(|name| !name.is_empty() && name != "Shared") => 3,
+        _ => return "",
+    };
+    path.match_indices('/').nth(deep - 1).map_or(path, |(end, _)| &path[..end])
+}
+
 /// The card everything is worked on in: a hairline edge, then its face, of
 /// the Terminals' background.
 fn card_face(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -1823,15 +1871,6 @@ fn card_face(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     let ring = Rect { x: card.x - edge, y: card.y - edge, width: card.width + 2 * edge, height: card.height + 2 * edge };
     marks.push(filled(ring, size::RADIUS + 0.5, scale, theme.chrome.edge));
     marks.push(filled(card, size::RADIUS, scale, tint(theme.background, 255)));
-}
-
-/// What a row calls a folder: the last part of its path, as a shell's
-/// prompt does; the home folder `~`.
-fn folder_name(folder: &str, home: &str) -> String {
-    if folder == home {
-        return "~".into();
-    }
-    folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("/").into()
 }
 
 /// The innermost row (`across`) or column holding Terminal `id` in `node`:

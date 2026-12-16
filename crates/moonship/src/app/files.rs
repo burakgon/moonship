@@ -1,4 +1,4 @@
-//! File picker and editor. All I/O is off the event loop, bound to the
+//! The file editor. All I/O is off the event loop, bound to the
 //! originating terminal. Only a deliberate Save can modify a document.
 mod code;
 mod editor;
@@ -8,7 +8,7 @@ mod opening;
 mod preview;
 mod search;
 pub(super) mod syntax;
-use super::{connection::Connection, menus::Command, text_field::TextField};
+use super::{connection::Connection, menus::Command};
 use crate::review::files::{self, Answer, Call, Catalog, Document, Issue};
 use desktop::window::View;
 use editor::Editor;
@@ -26,11 +26,7 @@ pub(super) fn next_tab() -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Close,
-    Back,
-    Filter,
-    Clear,
     Refresh,
-    Pick(usize),
     Code,
     Preview,
     Source,
@@ -75,7 +71,6 @@ struct Pending {
 }
 pub enum Outcome {
     Stay,
-    Selected(String, usize),
     Opened(Option<Box<Files>>,usize),
     Close,
     Command(isize),
@@ -100,14 +95,6 @@ pub struct Files {
     check_before_save: bool,
     notice: Option<&'static str>,
     opening: Option<Box<Opening>>,
-    search: Option<Search>,
-    recents: Vec<usize>,
-    query: TextField,
-    results: Vec<usize>,
-    chosen: usize,
-    scroll: f64,
-    queued: bool,
-    picking: bool,
     editor: Option<Editor>,
     preview: Option<preview::Preview>,
     outside: Option<Editor>,
@@ -123,13 +110,13 @@ impl Files {
         id: u32,
         folder: String,
         connection: Connection,
-        initial: Option<(String, usize)>,
-        tree: Option<(Arc<Catalog>, &Recent)>,
+        (path, line): (String, usize),
+        tree: Option<Arc<Catalog>>,
     ) -> Self {
         let mut this=Self::empty(id,folder,connection);
-        this.opening = initial.map(|(path, line)| Opening::new(view, path, line));
-        if let Some((catalog,recent))=tree {
-            this.catalog_ready(view,catalog,recent);
+        this.opening = Some(Opening::new(view, path, line));
+        if let Some(catalog)=tree {
+            this.catalog_ready(view,catalog);
         }else{
             this.request(view,Job::Catalog);
         }
@@ -155,14 +142,6 @@ impl Files {
             check_before_save: false,
             notice: None,
             opening: None,
-            search: None,
-            recents: vec![],
-            query: TextField::default(),
-            results: vec![],
-            chosen: 0,
-            scroll: 0.,
-            queued: false,
-            picking: true,
             editor: None,
             preview: None,
             outside: None,
@@ -180,21 +159,20 @@ impl Files {
         previous.split=self.split;
         previous.attached=self.attached;
         previous.catalog=self.catalog.clone();
-        previous.recents.clone_from(&self.recents);
         previous.editor=Some(editor);
         previous.preview=self.preview.take();
         previous.outside=self.outside.take();
         previous.on_disk=self.on_disk;
-        previous.picking=false;
         previous.check_before_save=self.check_before_save;
         previous.shelve();
         Some(previous)
     }
-    pub fn picking(&self) -> bool {
-        self.picking || self.visible_opening().is_some()
+    /// Whether it shows that it is still on its way, over the window.
+    pub fn arriving(&self) -> bool {
+        self.visible_opening().is_some()
     }
     pub fn alongside_tree(&self) -> bool {
-        !self.picking && self.opening.is_none() && self.dialog == Dialog::None && self.pressed.is_none()
+        self.opening.is_none() && self.dialog == Dialog::None && self.pressed.is_none()
     }
     pub fn can_switch(&self) -> bool {
         self.alongside_tree() && (!self.busy() || self.checking()) && self.editor.is_some()
@@ -222,12 +200,9 @@ impl Files {
     }
 
     pub fn shelve(&mut self) {
-        // Keep the editor and its undo history. Rebuild the picker index
-        // only when needed. Hidden files own no search threads.
-        self.search = None;
+        // Keep the editor and its undo history.
         self.stop_checking();
         self.terminal_focus=false;
-        self.results = Vec::new();
         self.hover = None;
         self.pressed = None;
         if let Some(e) = self.current_mut() {
@@ -240,32 +215,33 @@ impl Files {
     pub fn close_tab(&mut self,view:View) -> Outcome {
         self.activate(view,Action::Close)
     }
+    /// Its path in the project, and from the root of its computer.
+    pub fn places(&self) -> Option<(String, String)> {
+        let root = self.catalog.as_ref().map_or(&self.folder, |catalog| &catalog.root);
+        let path = self.path()?;
+        Some((path.to_owned(), format!("{}/{path}", root.trim_end_matches('/'))))
+    }
     pub fn path(&self) -> Option<&str> {
         self.current().map(|editor| editor.doc.path.as_str())
     }
-    /// A second selection uses the exact same draft and save guard as
-    /// Open File. A refreshed directory can introduce new paths, but never
-    /// rebind the active editor to a different project.
-    pub fn select(&mut self, view: View, tree: Arc<Catalog>, recent: &Recent, initial: Option<(&str,usize)>) {
+    /// Another file in its place. A refreshed directory can introduce new
+    /// paths, but never rebind the active editor to a different project.
+    pub fn select(&mut self, view: View, tree: Arc<Catalog>, path: &str, line: usize) {
         self.stop_checking();
         if !self.alongside_tree() || self.busy() || !self.attached {
             return;
         }
         if self.catalog.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &tree)) {
-            self.catalog_ready(view, tree, recent);
+            self.catalog_ready(view, tree);
             if self.issue.is_some() {
                 return;
             }
         }
-        if let Some((path,line)) = initial {
-            if self.path() == Some(path) {
-                if line>1 {self.goto(line);}
-                return;
-            }
-            self.open_path(view, path.to_owned(), line);
-        } else {
-            self.show_picker(view);
+        if self.path() == Some(path) {
+            if line>1 {self.goto(line);}
+            return;
         }
+        self.open_path(view, path.to_owned(), line);
     }
     pub fn open_path(&mut self, view: View, path: String, line: usize) {
         self.opening = Some(Opening::new(view, path, line));
@@ -274,7 +250,6 @@ impl Files {
     }
     fn read_path(&mut self, view: View) {
         let Some(o) = &self.opening else { return };
-        self.search = None;
         if let Some(i) = self.catalog.as_ref().and_then(|c| c.paths.binary_search(&o.path).ok()) {
             self.request(view, Job::Read(i, o.line));
         } else {
@@ -349,9 +324,6 @@ impl Files {
     fn busy(&self) -> bool {
         self.pending.is_some()
     }
-    fn waiting(&self) -> bool {
-        self.search.as_ref().is_some_and(|s| s.waiting)
-    }
     pub fn unsaved(&self) -> bool {
         self.dirty() || self.opening.as_ref().is_some_and(|o| o.edited())
             || matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)))
@@ -394,28 +366,7 @@ impl Files {
             self.editor.as_mut()
         }
     }
-    fn show_picker(&mut self, view:View) {
-        self.picking = true;
-        self.query.select_all();
-        self.notice = None;
-        self.issue = None;
-        self.pressed = None;
-        self.hover = None;
-        if self.search.is_none() && let Some(catalog) = self.catalog.clone() {
-            self.search=Search::new(view,catalog);
-            if self.search.is_some() {self.filter()} else {self.issue=Some(Issue::Busy);}
-        }
-    }
-    fn filter(&mut self) {
-        self.queued = false;
-        self.notice = None;
-        self.hover = None;
-        self.pressed = None;
-        if let Some(index) = &mut self.search {
-            self.issue = (!index.filter(&self.query.value, &self.recents)).then_some(Issue::Busy);
-        }
-    }
-    fn catalog_ready(&mut self, view: View, c: Arc<Catalog>, recent: &Recent) {
+    fn catalog_ready(&mut self, view: View, c: Arc<Catalog>) {
         if let Some(old) = &self.catalog
             && old.project != c.project
             && (self.editor.is_some() || self.opening.is_some())
@@ -424,22 +375,10 @@ impl Files {
             return;
         }
         self.issue = None;
-        self.recents = recent.in_project(&c);
-        self.catalog = Some(c.clone());
-        // A direct link has already chosen its file. Starting the search
-        // worker here used to put the user's first edits into a search box.
+        self.catalog = Some(c);
         if self.opening.is_some() {
             self.read_path(view);
-            return;
         }
-        self.search = Search::new(view, c.clone());
-        if self.search.is_none() {
-            self.issue = Some(Issue::Busy);
-            return;
-        }
-        let queued = self.queued;
-        self.filter();
-        self.queued = queued;
     }
     fn received(&mut self, job: Job, d: Document, recent: &mut Recent) -> Outcome {
         match job {
@@ -461,15 +400,11 @@ impl Files {
                 self.tab=next_tab();
                 if let Some(c) = &self.catalog {
                     recent.opened(c.project, &next.doc.path);
-                    self.recents = recent.in_project(c);
                 }
                 self.check_before_save = false;
                 self.editor = Some(next);
-                self.picking = false;
                 self.on_disk = false;
                 self.outside = None;
-                self.query = TextField::default();
-                self.filter();
                 if rejected {
                     self.notice = Some("Input too large while opening. Paste again.");
                 }
@@ -545,7 +480,7 @@ impl Files {
                 view.request_frame();
                 match reply {
                     Ok(Answer::List(c)) if job == Job::Catalog => {
-                        self.catalog_ready(view, Arc::new(c), recent)
+                        self.catalog_ready(view, Arc::new(c))
                     }
                     Ok(Answer::File(d)) => {
                         let action = self.received(job, d, recent);
@@ -554,55 +489,17 @@ impl Files {
                         }
                     }
                     Err(err) => {
-                        self.queued = false;
                         self.issue = Some(err);
                         if matches!(job, Job::Save(_)) {
                             self.check_before_save =
                                 matches!(err, Issue::Unknown | Issue::Conflict);
-                            self.picking = false
                         }
                     }
                     _ => self.issue = Some(Issue::Update),
                 }
             }
         }
-        if let Some(paths) = self.search.as_mut().and_then(Search::ready) {
-            self.results = paths;
-            self.chosen = 0;
-            self.scroll = 0.;
-            self.hover = None;
-            self.pressed = None;
-            view.request_frame();
-            if std::mem::take(&mut self.queued) && self.picking && self.opening.is_none() {
-                return self.pick(0);
-            }
-        }
         Outcome::Stay
-    }
-    fn pick(&mut self, at: usize) -> Outcome {
-        if self.waiting() || matches!(self.pending.as_ref().map(|w| w.job), Some(Job::Catalog)) {
-            self.queued = true;
-            return Outcome::Stay;
-        }
-        let Some(path) = self.results.get(at).and_then(|&i| self.catalog.as_ref()?.paths.get(i)) else {
-            return Outcome::Stay;
-        };
-        self.chosen = at;
-        let (_, line) = search::parse(&self.query.value);
-        self.picking = false;
-        self.hover = None;
-        self.pressed = None;
-        self.query = TextField::default();
-        self.search = None;
-        if let Some(e) = &mut self.editor && path == &e.doc.path {
-            if let Some(line) = line {
-                e.goto(line)
-            }
-            self.on_disk = false;
-            return Outcome::Stay;
-        }
-        // Give the window a chance to focus a parked draft before doing I/O.
-        Outcome::Selected(path.clone(), line.unwrap_or(1))
     }
     fn leave(&mut self, goal: Goal) -> Outcome {
         if self.dirty() {
@@ -636,34 +533,19 @@ impl Files {
             self.pending = None;
         }
         self.notice = None;
-        if self.picking {
-            self.issue = None
-        } else if self.check_before_save && a == Save {
+        if self.check_before_save && a == Save {
             self.request(view, Job::Check);
             return Outcome::Stay;
         }
         match a {
             Close | Cancel if self.dialog != Dialog::None => self.dialog = Dialog::None,
-            Close | Cancel if self.picking && self.editor.is_some() => {
-                self.picking = false;
-                self.queued = false;
-                self.query = TextField::default();
-                self.filter();
-            }
             Cancel if self.current().is_some_and(|e| e.find.is_some()) => {
                 self.current_mut().unwrap().find = None;
             }
             // Escape puts away what is only being read, never a draft.
             Cancel if self.unsaved() => {}
             Close | Cancel => return self.leave(Goal::Close),
-            Back => self.show_picker(view),
-            Clear => {
-                self.query = TextField::default();
-                self.filter()
-            }
-            Filter => self.query.select_all(),
             Refresh => self.request(view, Job::Catalog),
-            Pick(at) => return self.pick(at),
             Code => {}
             Preview => self.show_preview(),
             Source => self.show_source(None),
@@ -707,7 +589,6 @@ impl Files {
             Discard if let Dialog::Confirm(goal) = self.dialog => return self.proceed(goal),
             SaveThen if let Dialog::Confirm(goal) = self.dialog => {
                 self.dialog = Dialog::None;
-                self.picking = false;
                 self.request(view, Job::Save(Some(goal)))
             }
             Discard | SaveThen => {}

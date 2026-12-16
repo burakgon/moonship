@@ -75,10 +75,9 @@ impl Viewer {
         self.starting.in_front()
             || self.computers.is_some()
             || self.screen.is_some()
-            || self.switching.is_some()
+            || self.finding.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()
-            || self.closing.is_some()
             || self.notes.is_some()
             || self.confirmation.is_some()
     }
@@ -114,7 +113,6 @@ impl Viewer {
                 Some(
                     Command::WhatsNew
                         | Command::CheckForUpdates
-                        | Command::OpenFile
                         | Command::OpenFolder
                         | Command::Settings
                         | Command::Review
@@ -169,7 +167,7 @@ impl Viewer {
                     return true;
                 }
                 if !left {
-                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some();
+                    let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some() || bar.document_at(m.x, m.y).is_some();
                     return on_chrome && (self.context_menu(view, m.x, m.y, m.modifiers) || hit.is_some());
                 }
                 if let Some(Held::Button(button)) = hit

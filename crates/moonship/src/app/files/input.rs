@@ -1,4 +1,4 @@
-use super::{Action, Dialog, Files, Job, Outcome, editor::By, layout::Bounds};
+use super::{Action, Dialog, Files, Outcome, editor::By, layout::Bounds};
 use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers::*};
 
@@ -42,32 +42,16 @@ impl Files {
         self.opening.is_none() && self.previewing()
     }
     fn field(&mut self) -> Option<&mut TextField> {
-        if self.picking {
-            Some(&mut self.query)
-        } else {
-            self.current_mut()?
-                .find
-                .as_mut()
-                .filter(|f| f.focus)
-                .map(|f| &mut f.query)
-        }
+        self.current_mut()?
+            .find
+            .as_mut()
+            .filter(|f| f.focus)
+            .map(|f| &mut f.query)
     }
     fn field_changed(&mut self) {
-        if self.picking {
-            self.filter()
-        } else if let Some(e) = self.current_mut() {
+        if let Some(e) = self.current_mut() {
             e.reindex(true)
         }
-    }
-    fn go(&mut self, delta: isize, b: Bounds) {
-        self.chosen = self
-            .chosen
-            .saturating_add_signed(delta)
-            .min(self.results.len().saturating_sub(1));
-        let row = self.chosen as f64;
-        self.scroll = self
-            .scroll
-            .clamp((row + 1. - b.page().floor()).max(0.), row)
     }
     fn modify(&mut self, t: &str) {
         if self.on_disk {
@@ -171,13 +155,12 @@ impl Files {
                     return None;
                 }
                 "w" => return Some(Close),
-                "o" => return Some(if self.picking { Filter } else { Back }),
-                "f" => return Some(if self.picking { Filter } else { Find }),
-                "s" if !self.picking => return Some(Save),
-                "z" | "y" if !self.picking && self.field().is_none() => {
+                "f" => return Some(Find),
+                "s" => return Some(Save),
+                "z" | "y" if self.field().is_none() => {
                     return Some(if shift || base == "y" { Redo } else { Undo });
                 }
-                "g" if !self.picking => return Some(if shift { Prev } else { Next }),
+                "g" => return Some(if shift { Prev } else { Next }),
                 _ => {}
             }
         }
@@ -193,22 +176,7 @@ impl Files {
         }
         let page = b.page().floor() as isize;
         let enter = matches!(k.code, 0x24 | 0x4c);
-        if self.picking {
-            if enter {
-                return Some(Pick(self.chosen));
-            }
-            let step = match k.code {
-                0x7e => Some(-1),
-                0x7d => Some(1),
-                0x74 => Some(-page),
-                0x79 => Some(page),
-                _ => None,
-            };
-            if let Some(delta) = step {
-                self.go(delta, b);
-                return None;
-            }
-        } else if self.field().is_some() {
+        if self.field().is_some() {
             if enter {
                 return Some(if shift { Prev } else { Next });
             }
@@ -283,7 +251,7 @@ impl Files {
         match m.kind {
             MouseKind::Moved => {
                 window::set_pointer(match at {
-                    Some(Filter | Find) if scene.field.is_some() => Pointer::Text,
+                    Some(Find) if scene.field.is_some() => Pointer::Text,
                     Some(Code) => Pointer::Text,
                     Some(_) => Pointer::Link,
                     None => Pointer::Arrow,
@@ -311,12 +279,10 @@ impl Files {
                     if let Some(e) = self.current_mut() {
                         e.locate(b, m.x, m.y, false, shift, m.clicks)
                     }
-                } else if matches!(at, Some(Filter | Find))
+                } else if at == Some(Find)
                     && let Some(r) = scene.field
                 {
-                    if !self.picking
-                        && let Some(f) = self.current_mut()?.find.as_mut()
-                    {
+                    if let Some(f) = self.current_mut()?.find.as_mut() {
                         f.focus = true
                     }
                     if let Some(f) = self.field() {
@@ -401,10 +367,7 @@ impl Files {
                 self.hover = None;
                 self.pressed = None;
                 if self.dialog == Dialog::None && b.body.contains(s.x, s.y) {
-                    if self.picking {
-                        self.scroll = (self.scroll + d)
-                            .clamp(0., (self.results.len() as f64 - b.page()).max(0.))
-                    } else if let Some(preview)=&mut self.preview{
+                    if let Some(preview)=&mut self.preview{
                         preview.scroll(if s.precise{-s.dy*scale}else{-s.dy*22.*scale},b);
                     } else if let Some(e) = self.current_mut() {
                         e.scroll(d, b.page())
@@ -418,13 +381,8 @@ impl Files {
                     }
                 } else {
                     match Command::numbered(*n) {
-                        Some(Command::OpenFile) => {
-                            a = Some(if self.picking { Filter } else { Back })
-                        }
                         Some(Command::CloseTerminal) => a = Some(Close),
-                        Some(Command::Find | Command::UseSelectionForFind) => {
-                            a = Some(if self.picking { Filter } else { Find })
-                        }
+                        Some(Command::Find | Command::UseSelectionForFind) => a = Some(Find),
                         Some(Command::FindPrevious) => a = Some(Prev),
                         Some(Command::FindNext) => a = Some(Next),
                         Some(Command::SelectAll) => self.select_all(),
@@ -437,7 +395,7 @@ impl Files {
                             | Command::PageUp
                             | Command::PageDown
                             | Command::ScrollToBottom),
-                        ) if !self.picking => {
+                        ) => {
                             if let Some(e) = self.current_mut() {
                                 let rows = match command {
                                     Command::ScrollToTop => f64::NEG_INFINITY,
@@ -458,20 +416,7 @@ impl Files {
             }
             _ => {}
         }
-        let result = if let Some(a) = a {
-            if self.picking
-                && matches!(a, Pick(_))
-                && (self.waiting()
-                    || matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Catalog)))
-            {
-                self.queued = true;
-                Outcome::Stay
-            } else {
-                self.activate(view, a)
-            }
-        } else {
-            Outcome::Stay
-        };
+        let result = a.map_or(Outcome::Stay, |a| self.activate(view, a));
         view.request_frame();
         result
     }

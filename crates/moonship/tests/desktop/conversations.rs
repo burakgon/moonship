@@ -43,55 +43,6 @@ fn background(c: &Client, parent: &str, text: &str) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-fn interactive_tools(c: &Client, name: &str) {
-    let bin = c.0.join(".local/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let cmd = bin.join(name);
-    std::fs::write(
-        &cmd,
-        r#"#!/bin/sh
-printf '%s\n' "$@" > "$HOME/launch-options"
-pwd > "$HOME/launch-path"
-echo "$MOONSHIP_TERMINAL" >> "$HOME/launch-count"
-echo "Interactive client ready"
-exec cat
-"#,
-    )
-    .unwrap();
-    std::fs::set_permissions(cmd, std::fs::Permissions::from_mode(0o700)).unwrap();
-}
-
-#[test]
-fn new_agent_tab_from_a_remote_terminal_never_substitutes_a_local_program() {
-    let pair = Pair::new();
-    interactive_tools(&pair.here, "claude");
-    interactive_tools(&pair.there, "codex");
-    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
-    std::fs::write(pair.here.0.join("config/settings"), "theme = light\n").unwrap();
-    let id = pair.there.ok(&["open", "--", "cat"]);
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    app.ask("resize 965 690");
-    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    let button = "button nav-new-task";
-    see(&mut app, button);
-    app.right_click(button);
-    app.ask("context-choose New Agent Tab…");
-    see(&mut app, "inbox choose codex ");
-    assert!(!app.scene().contains("inbox choose claude "));
-    maybe_save_frame(&mut app, &pair.here.0, "launch-remote");
-    send_key(&mut app, 0x24, 0);
-    see(&mut app, "pane 2 ");
-    until(|| pair.there.ok(&["read", "2"]).contains("Interactive client ready"));
-    assert!(!pair.here.0.join("launch-count").exists());
-    let flags = std::fs::read_to_string(pair.there.0.join("launch-options")).unwrap();
-    assert!(flags.contains("moonship_tab"));
-    assert!(!flags.contains("codex-question") && !flags.contains("--browser"));
-    assert_eq!(
-        std::fs::read_to_string(pair.there.0.join("launch-count")).unwrap(),
-        "2\n"
-    );
-}
-
 #[test]
 fn core_rechecks_the_project_after_submit_even_when_the_sidebar_is_behind() {
     use std::io::{Read, Write};
@@ -227,7 +178,7 @@ fn quitting_does_not_drop_an_unsent_chat_reply_or_send_keys_behind_the_warning()
     app.ask("command 7"); // Close Terminal
     until(|| app.scene().contains("close confirm ") || !c.ok(&["layout"]).contains("tab 2"));
     let close = app.scene();
-    assert!(close.contains("close unsent "), "{close}");
+    assert!(close.contains("close-says Lost The reply you did not send is lost."), "{close}");
     app.click("close cancel");
     see(&mut app, "chat 2.draft ");
     app.click("chat 2.send");
@@ -255,7 +206,7 @@ fn quit_checks_the_file_and_the_unsent_reply_separately() {
     see(&mut app, "chat 2.reply ");
     app.ask("commit Tablet");
     see(&mut app, "chat 2.draft ");
-    see(&mut app, "explorer-file notes.txt ");
+    app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     see(&mut app, "files-lines ");
     app.ask("select-all");
@@ -393,30 +344,27 @@ fn resume_a_question_from_another_project_before_ever_opening_the_conversation()
     c.ok(&["focus",&atlas]);
     let mut app=App::start(&c,&["app","--control"]);
     app.ask("resize 1280 800");
-    see(&mut app, "project-terminal 2 ");
     see(&mut app, &format!("pane {atlas} "));
-    see(&mut app, "Which platform should I check first?");
-    assert!(app.scene().lines().any(|l|l.starts_with("project-terminal 2 ") && l.contains("Review the layout") && l.contains("Which platform")));
+    // Its row asks the question, whoever is in front.
+    until(|| app.row("local.Orbit").is_some_and(|row| row.state == "waiting" && !row.front && row.says == "Which platform should I check first?" && row.terminal == "2"));
     maybe_save_frame(&mut app,&c.0,"resume-atlas");
-    app.ask("go-to-terminal");
-    app.ask("commit orbit platform");
-    see(&mut app,"choice 2 ");
-    let s=app.scene();
-    assert_eq!(s.lines().filter(|r|r.starts_with("choice ")).count(),1,"{s}");
+    // Search finds it by what it asks.
+    app.search("orbit platform");
+    assert_eq!(app.picks(), ["[Workspaces]", "*Orbit"]);
     maybe_save_frame(&mut app,&c.0,"resume-search");
     send_key(&mut app,0x24,0);
     see(&mut app,"chat 2.reply ");
     app.ask("commit Tablet");
     see(&mut app,"chat 2.draft ");
     app.ask("resize 820 620");
-    app.click("project-row Atlas");
+    app.click("workspace local.Atlas");
     see(&mut app,&format!("pane {atlas} "));
-    app.click("project-terminal 2");
+    app.click("workspace local.Orbit");
     see(&mut app,"chat 2.draft ");
     maybe_save_frame(&mut app,&c.0,"resume-narrow");
     app.click("chat 2.send");
     see(&mut app,"chat 2.answered.2");
     assert!(c.ok(&["history","--json",&receipt]).contains("Tablet layout passed"));
-    until(||!app.scene().lines().any(|l| l.starts_with("project-terminal 2 ") && l.contains("Which platform")));
+    until(|| app.row("local.Orbit").is_some_and(|row| row.state != "waiting"));
     for id in [atlas,parent]{assert!(c.ok(&["read",&id]).trim().is_empty());}
 }

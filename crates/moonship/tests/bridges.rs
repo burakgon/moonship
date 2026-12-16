@@ -360,7 +360,7 @@ mod desktop;
 
 struct App {
     child: std::process::Child,
-    output: std::io::BufReader<std::process::ChildStdout>,
+    answers: std::sync::mpsc::Receiver<String>,
 }
 impl App {
     fn start(client: &Client, args: &[&str]) -> Self {
@@ -372,22 +372,26 @@ impl App {
     }
 
     fn launch(command: &mut Command) -> Self {
-        use std::process::Stdio;
+        use std::{io::BufRead, process::Stdio};
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let output = std::io::BufReader::new(child.stdout.take().unwrap());
-        Self { child, output }
+        let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let (tell, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || lines.map_while(Result::ok).try_for_each(|line| tell.send(line)));
+        Self { child, answers }
     }
+    /// Gives the window a line, and returns its answer. One that gives none
+    /// fails the test instead of holding up all the others.
+    #[track_caller]
     fn ask(&mut self, command: &str) -> String {
-        use std::io::{BufRead, Write};
+        use std::io::Write;
         writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
-        let mut s = String::new();
-        self.output.read_line(&mut s).unwrap();
-        assert!(s.starts_with("ok"), "{command}: {s}");
-        s
+        let answer = self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"));
+        assert!(answer.starts_with("ok"), "{command}: {answer}");
+        answer + "\n"
     }
 }
 impl Drop for App {
@@ -1041,6 +1045,44 @@ impl App {
         self.click("button files");
         see(self, &format!("\nexplorer-{wanted} "));
     }
+    /// Opens Search and types in it.
+    #[track_caller]
+    fn search(&mut self, words: &str) {
+        self.ask("go-to-terminal");
+        see(self, "\nsearch everything ");
+        self.ask(&format!("commit {words}"));
+    }
+    /// The rows of a list to choose from as they read, its headings in
+    /// brackets and a star before the one that is chosen.
+    fn picks(&mut self) -> Vec<String> {
+        let scene = self.scene();
+        let rows = scene.lines().filter_map(|line| {
+            if let Some(head) = line.strip_prefix("pick-head ") {
+                return Some(format!("[{}]", head.splitn(6, ' ').nth(5)?));
+            }
+            let reads = line.strip_prefix("pick ")?.splitn(6, ' ').nth(5)?;
+            Some(reads.strip_prefix("chosen ").map_or_else(|| reads.to_owned(), |reads| format!("*{reads}")))
+        });
+        rows.collect()
+    }
+    /// Waits for the row that reads so, or begins with this name, and
+    /// presses it.
+    #[track_caller]
+    fn pick(&mut self, reads: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        let wanted = |row: &String| row.trim_start_matches('*').strip_prefix(reads).is_some_and(|rest| rest.is_empty() || rest.starts_with(" | "));
+        let at = loop {
+            if let Some(at) = self.picks().iter().filter(|row| !row.starts_with('[')).position(wanted) {
+                break at;
+            }
+            assert!(std::time::Instant::now() < deadline, "no {reads:?} in {:?}", self.picks());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let scene = self.scene();
+        let line = scene.lines().filter_map(|line| line.strip_prefix("pick ")).nth(at).unwrap();
+        let r: Vec<i32> = line.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
+        self.ask(&format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2));
+    }
     /// A workspace in the list, by its computer and its name.
     fn row(&mut self, name: &str) -> Option<Row> {
         let scene = self.scene();
@@ -1619,94 +1661,6 @@ fn sidebar_switches_computers_without_confusing_identical_terminal_numbers() {
 }
 
 #[test]
-fn terminal_search_can_open_a_backlog_without_covering_the_sidebar() {
-    let here = Client::new();
-    here.ok(&["open", "--", "cat"]);
-    for n in 0..7 {
-        let state = match n {
-            1 | 4 => "blocked:kind=permission",
-            3 => "blocked:kind=question",
-            _ => "done",
-        };
-        let script = format!(
-            r"printf '\033]7501;state=working:app=codex\033\\'; read x; printf '\033]7501;state={state}\033\\'; exec cat"
-        );
-        let id = here.ok(&["open", "--", "sh", "-c", &script]);
-        let title = [
-            "Sync docs",
-            "Deploy preview",
-            "Build release",
-            "Review changes",
-            "Run tests",
-            "Archive",
-            "Publish docs",
-        ][n];
-        here.ok(&["rename", id.trim(), title]);
-    }
-    here.ok(&["focus", "1"]);
-    let mut app = App::start(&here, &["app", "--control"]);
-    assert_eq!(app.ask("terminal-list").trim(), "ok");
-    app.ask("resize 960 544");
-    until(|| app.scene().contains("\nrow 8 "));
-    for id in 2..=8 {
-        here.ok(&["write", &id.to_string(), "\r"]);
-    }
-    until(|| app.ask("badge").trim() == "ok 7");
-    for (w, h, preview) in [(960, 544, 3), (520, 348, 2), (520, 239, 1)] {
-        app.ask(&format!("resize {w} {h}"));
-        let scene = app.scene();
-        let layout = scene.trim_start_matches("ok ");
-        assert_eq!(
-            layout.lines().filter(|s| s.starts_with("strip ")).count(),
-            preview,
-            "{scene}"
-        );
-        let [_, y, _, height] = rect_of(layout, "row 1 ");
-        let [_, toolbar, _, _] = rect_of(layout, "add-computer sidebar ");
-        assert!(y + height <= toolbar, "{scene}");
-        maybe_save_frame(&mut app, &here.0, &format!("jump_backlog_{w}_{h}"));
-    }
-    app.ask("resize 490 239");
-    let narrow = app.scene();
-    assert!(!narrow.contains("row 1 ") && narrow.contains("button terminals "), "{narrow}");
-    app.click("button terminals");
-    app.ask("commit izin");
-    let compact = app.scene();
-    assert_eq!(compact.matches("\nchoice ").count(), 2, "{compact}");
-    assert!(compact.contains("choice 3 ") && compact.contains("choice 6 "), "{compact}");
-    maybe_save_frame(&mut app, &here.0, "jump_backlog_compact");
-    send_key(&mut app, 0x35, 0);
-    app.ask("resize 960 544");
-    let scene = app.scene();
-    let ids: Vec<_> = scene
-        .trim_start_matches("ok ")
-        .lines()
-        .filter_map(|s| s.strip_prefix("strip ")?.split_whitespace().next())
-        .collect();
-    assert_eq!(ids, ["3", "5", "6"], "{scene}");
-    app.click("button unread");
-    let list = app.scene();
-    maybe_save_frame(&mut app, &here.0, "jump_backlog_all");
-    assert!(
-        list.lines()
-            .any(|s| s.starts_with("choice 3 ") && s.ends_with(" chosen")),
-        "{list}"
-    );
-    assert!(!list.contains("choice 1 "));
-    app.ask("commit izin");
-    let filtered = app.scene();
-    assert!(
-        filtered.contains("choice 3 ") && filtered.contains("choice 6 "),
-        "{filtered}"
-    );
-    assert_eq!(filtered.matches("\nchoice ").count(), 2);
-    app.click("choice 6");
-    until(|| app.scene().contains("\npane 6 "));
-    app.ask("show-waiting-agent");
-    until(|| app.scene().contains("\npane 3 "));
-}
-
-#[test]
 fn the_first_keystrokes_after_switching_computers_wait_for_the_selected_screen() {
     struct Paused(String);
     impl Drop for Paused {
@@ -1738,186 +1692,6 @@ fn the_first_keystrokes_after_switching_computers_wait_for_the_selected_screen()
     until(|| read().contains("first-İkinci-last"));
     assert_eq!(read().matches("first-").count(), 1);
     assert!(!pair.here.ok(&["read", "1"]).contains("first-"));
-}
-
-#[test]
-fn terminal_search_prioritizes_a_remote_question_over_a_local_completion() {
-    let pair = Pair::new();
-    pair.here.ok(&["open", "--", "cat"]);
-    for (client, state) in [(&pair.here, "done"), (&pair.there, "blocked:kind=question")] {
-        let script = format!(
-            r"printf '\033]7501;state=working:app=codex\033\\'; read x; printf '\033]7501;state={state}\033\\'; exec cat"
-        );
-        client.ok(&["open", "--", "sh", "-c", &script]);
-    }
-    pair.here.ok(&["focus", "1"]);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains("machine-row studio.1 "));
-    app.click("machine-fold studio");
-    pair.here.ok(&["write", "2", "\r"]);
-    pair.there.ok(&["write", "1", "\r"]);
-    until(|| app.ask("badge").trim() == "ok 2");
-    app.ask("show-waiting-agent");
-    until(|| app.scene().contains("active-computer studio "));
-    app.ask("commit remote-answer");
-    until(|| pair.there.ok(&["read", "1"]).contains("remote-answer"));
-    assert!(!pair.here.ok(&["read", "2"]).contains("remote-answer"));
-    until(|| app.ask("badge").trim() == "ok 1");
-    app.ask("show-waiting-agent");
-    until(|| app.scene().contains("active-computer local ") && app.scene().contains("\npane 2 "));
-}
-
-#[test]
-fn terminal_search_fits_short_and_narrow_windows_at_each_scale() {
-    let here = Client::new();
-    let runner = r"printf '\033]7501;state=working:app=codex\033\\'; exec cat";
-    let waiting = r"printf '\033]7501;state=blocked:kind=question:app=claude\033\\'; exec cat";
-    for (title, script) in [
-        ("Check iPhone layout", runner),
-        ("Review build", waiting),
-        ("Test the new search on Linux and macOS", runner),
-    ] {
-        let id = here.ok(&["open", "--", "sh", "-c", script]);
-        here.ok(&["rename", id.trim(), title]);
-    }
-    std::fs::create_dir_all(here.0.join("config")).unwrap();
-    std::fs::write(here.0.join("config/settings"), "theme = light\n").unwrap();
-    let mut app = App::start(&here, &["app", "--control"]);
-    assert_eq!(app.ask("terminal-list").trim(), "ok");
-    until(|| app.scene().contains("row 3 "));
-    app.ask("go-to-terminal");
-    for (w, h) in [
-        (960, 544),
-        (640, 318),
-        (492, 620),
-        (332, 480),
-        (320, 220),
-        (278, 215),
-        (720, 185),
-    ] {
-        app.ask(&format!("resize {w} {h}"));
-        let scene = app.scene();
-        maybe_save_frame(&mut app, &here.0, &format!("jump_{w}_{h}"));
-        let [x, y, width, height] = rect_of(&scene, "switcher card ");
-        for choice in scene.lines().filter(|s| s.starts_with("choice ")) {
-            let [left, top, wide, high] = rect_of(choice, "choice ");
-            assert!(
-                left >= x
-                    && left + wide <= x + width
-                    && wide > 0
-                    && high > 0
-                    && top >= y
-                    && top + high <= y + height,
-                "{scene}"
-            );
-        }
-        send_key(&mut app, 0x77, 0);
-        assert!(
-            app.scene()
-                .lines()
-                .any(|s| s.starts_with("choice 3 ") && s.ends_with(" chosen"))
-        );
-        send_key(&mut app, 0x73, 0);
-    }
-    app.ask("commit waiting");
-    let filtered = app.scene();
-    assert_eq!(filtered.matches("\nchoice ").count(), 1, "{filtered}");
-    assert!(filtered.contains("choice 2 "), "{filtered}");
-    app.ask("commit  soru");
-    assert!(app.scene().contains("choice 2 "));
-    app.ask("resize 320 220");
-    app.ask("commit  a long search across computers and agents #275");
-    let scene = app.scene();
-    assert!(
-        scene.contains("agents #275") && !scene.contains("choice "),
-        "{scene}"
-    );
-    maybe_save_frame(&mut app, &here.0, "jump_tail");
-    send_key(&mut app, 0x35, 0);
-    assert!(!app.scene().contains("switcher card "));
-    app.ask("command 57"); // Commands
-    let scene = app.scene();
-    assert!(scene.contains("choice "), "{scene}");
-    let [_, _, width, _] = rect_of(&scene, "switcher card ");
-    assert!(width > 215, "{scene}");
-    maybe_save_frame(&mut app, &here.0, "jump_commands");
-}
-
-#[test]
-fn terminal_search_crosses_computers_without_retargeting_equal_numbers() {
-    let pair = Pair::new();
-    let this = pair.here.ok(&["open", "--", "cat"]);
-    let there = pair.there.ok(&[
-        "open",
-        "--",
-        "sh",
-        "-c",
-        r"printf '\033]7501;state=blocked:kind=question:app=codex\033\\'; exec cat",
-    ]);
-    let (a, b) = (this.trim(), there.trim());
-    assert_eq!(a, b);
-    pair.here.ok(&["rename", a, "Payment review"]);
-    pair.there.ok(&["rename", b, "Ödeme review"]);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains(&format!("machine-row studio.{b} ")));
-    app.click("machine-fold studio");
-    app.ask("resize 990 600");
-    app.ask("go-to-terminal");
-    let list = app.scene();
-    assert!(list.contains(&format!("choice {a} ")), "{list}");
-    assert!(list.contains(&format!("choice studio.{b} ")), "{list}");
-    maybe_save_frame(&mut app, &pair.here.0, "jump_all");
-    app.ask(&format!("commit studio codex bekliyor odeme #{b}"));
-    let matching = app.scene();
-    assert_eq!(matching.matches("\nchoice ").count(), 1, "{matching}");
-    assert!(
-        matching.contains(&format!("choice studio.{b} ")),
-        "{matching}"
-    );
-    maybe_save_frame(&mut app, &pair.here.0, "jump_waiting");
-    send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("active-computer studio "));
-    app.ask("commit on-studio");
-    until(|| pair.there.ok(&["read", b]).contains("on-studio"));
-    assert!(pair.here.ok(&["read", a]).trim().is_empty());
-    assert!(!pair.there.ok(&["read", b]).contains("bekliyor"));
-    app.ask("go-to-terminal");
-    let remote = app.scene();
-    assert!(remote.find("choice local.").unwrap() < remote.find(&format!("choice {b} ")).unwrap());
-    app.ask("commit local payment");
-    app.click(&format!("choice local.{a}"));
-    until(|| app.scene().contains("active-computer local "));
-    app.ask("commit on-local");
-    until(|| pair.here.ok(&["read", a]).contains("on-local"));
-    assert!(!pair.there.ok(&["read", b]).contains("on-local"));
-    app.ask("go-to-terminal");
-    app.ask("commit review");
-    send_key(&mut app, 0x7d, 0);
-    assert!(
-        app.scene()
-            .lines()
-            .any(|l| l.starts_with("choice studio.") && l.ends_with(" chosen"))
-    );
-    pair.run(&["bridge", "disconnect", "studio"]);
-    until(|| {
-        app.scene()
-            .lines()
-            .any(|l| l.starts_with("machine studio ") && l.contains("offline"))
-    });
-    send_key(&mut app, 0x24, 0);
-    assert!(app.scene().contains("switcher card "));
-    assert!(app.scene().contains("active-computer local "));
-    maybe_save_frame(&mut app, &pair.here.0, "jump_disconnected");
-    send_key(&mut app, 0x35, 0);
-    app.ask("go-to-terminal");
-    app.ask("commit studio");
-    let offline = app.scene();
-    assert!(!offline.contains("choice studio."), "{offline}");
-    assert!(
-        pair.here
-            .ok(&["bridge", "status", "studio"])
-            .contains("offline")
-    );
 }
 
 #[test]

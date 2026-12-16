@@ -367,7 +367,16 @@ pub(super) fn stopping(t: &Turn) -> bool {
     stopping
 }
 
-fn status(t: &Turn, state: &str) {
+/// The first line of what is asked or answered, without the marks of its
+/// Markdown.
+fn gist(text: &str) -> String {
+    let line = |line: &str| line.trim().trim_start_matches(['#', '>', '-', '*', ' ']).replace("**", "").replace('`', "");
+    clean(text).lines().map(line).find(|line| !line.is_empty()).unwrap_or_default().chars().take(200).collect()
+}
+
+/// Reports what goes on, with `says` for the lists that show it: what it
+/// works on, what it asks or what it came to.
+fn status(t: &Turn, state: &str, says: &str) {
     let mut draft = DRAFT.lock().unwrap();
     draft.running = (state == "working").then(|| t.id.clone());
     draft.started = draft.running.as_ref().map(|_| Instant::now());
@@ -388,17 +397,17 @@ fn status(t: &Turn, state: &str) {
             draft.error("Question closed · Kept as Ask · Ctrl-U restores your previous draft");
         }
     }
-    let activity = if t.question.task { "Task" } else { "Ask" };
-    let label = match state {
-        "working" => "Working",
-        "blocked" => "Blocked",
-        "idle" => "Stopped",
-        "done" if t.question.task => "Done",
-        "done" => "Replied",
-        _ => "Failed",
-    };
-    let detail = format!("{activity} · {label} · Turn {}", t.number);
-    let msg = crate::resume::encoded(detail.as_bytes());
+    let says = Some(gist(says)).filter(|says| !says.is_empty() && state != "idle").unwrap_or_else(|| {
+        let word = match state {
+            "working" => "Working",
+            "blocked" => "Needs your answer",
+            "idle" => "Stopped",
+            "done" => "Done",
+            _ => "Failed",
+        };
+        word.into()
+    });
+    let msg = crate::resume::encoded(says.as_bytes());
     print!("\x1b]7501;state={state}:app={}:msg={msg}\x1b\\", t.question.agent);
     let _ = io::stdout().flush();
 }
@@ -443,7 +452,7 @@ pub fn helper() -> Result<(), String> {
             (false, false) => (36, "Ask · Advice only"),
         };
         let started = Instant::now();
-        status(turn, "working");
+        status(turn, "working", &q.text);
         note(&format!("\n\x1b[1;{color}m{from}\x1b[0m   {kind}  \x1b[2m·  Turn {}\x1b[0m\n{}", turn.number, prose(&clean(&q.text))));
         let mut ran = false;
         let (state, answer) = provider::run(&turns, &mut ran).unwrap_or_else(|e| (State::Failed, clean(&e)));
@@ -462,7 +471,7 @@ pub fn helper() -> Result<(), String> {
             n => format!("{n}s"),
         };
 
-        status(turn, signal);
+        status(turn, signal, answer);
         let check = if q.task && state == State::Answered { " · Verify changes and tests" } else { "" };
         let display = prose(answer);
         let author = if q.agent == directory::ANTIGRAVITY { "Antigravity" } else { name(&q.agent) };
@@ -477,7 +486,7 @@ pub fn helper() -> Result<(), String> {
             }
             if waiting && !pending.iter().any(|t| t.state == State::NeedsInput) {
                 waiting = false;
-                status(turn, "idle");
+                status(turn, "idle", "");
                 note("Question dismissed");
             }
             let seen: Vec<_> = pending.iter().map(|t| t.id.clone()).collect();

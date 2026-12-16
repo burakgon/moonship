@@ -71,7 +71,7 @@ fn an_explicit_tab_on_first_launch_does_not_also_create_an_automatic_shell() {
     app.ask(r#"commit printf ready > "$HOME/received""#);
     send_key(&mut app, 0x24, 0);
     until(|| std::fs::read_to_string(host.0.join("received")).is_ok_and(|s| s == "ready"));
-    until(|| app.scene().contains("project-row "));
+    see(&mut app, "\nworkspace local.");
     assert_eq!(host.ok(&["layout"]).trim(), "tab 1\nfocus 1");
 }
 
@@ -234,7 +234,7 @@ fn studio(pair: &Pair) -> App {
     }
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 820 620");
-    until(|| app.scene().contains("project-row Atlas ") && app.scene().contains("tab 1 "));
+    until(|| app.row("studio.Atlas").is_some() && app.scene().contains("\ntab 1 "));
     app.ask("commit old-draft");
     until(|| pair.there.ok(&["read", "1"]).contains("old-draft"));
     app
@@ -264,18 +264,17 @@ fn type_ahead(open: impl FnOnce(&mut App)) {
 }
 
 #[test]
-fn quick_open_of_a_saved_project_keeps_the_first_keys_out_of_the_previous_shell() {
+fn a_saved_project_opened_from_search_keeps_the_first_keys_out_of_the_previous_shell() {
     type_ahead(|app| {
-        app.ask("go-to-terminal");
-        app.ask("commit studio Atlas");
-        assert!(app.scene().contains("choice workspace-"));
+        app.search("studio Atlas");
+        assert!(app.picks().contains(&"*Atlas | studio".to_owned()), "{:?}", app.picks());
         send_key(app, 0x24, 0);
     });
 }
 
 #[test]
 fn clicking_a_project_without_a_running_terminal_keeps_early_input() {
-    type_ahead(|app| app.click("project-row Atlas"));
+    type_ahead(|app| app.click("workspace studio.Atlas"));
 }
 
 #[test]
@@ -290,11 +289,6 @@ fn a_new_split_keeps_early_input() {
     type_ahead(|app| {
         app.ask("new-pane-right");
     });
-}
-
-#[test]
-fn a_new_helper_keeps_early_input() {
-    type_ahead(|app| send_key(app, 0x11, 0x180000));
 }
 
 #[test]
@@ -349,7 +343,7 @@ fn clicking_a_saved_project_while_a_split_opens_routes_input_to_the_project() {
     let paused = pause_bridge(&pair);
     app.ask("new-pane-right");
     app.ask("commit DO-NOT-SEND");
-    app.click("project-row Atlas");
+    app.click("workspace studio.Atlas");
     app.ask("commit printf new > received");
     send_key(&mut app, 0x24, 0);
     drop(paused);
@@ -370,7 +364,7 @@ fn a_quick_return_runs_once_in_the_intended_folder() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("project-row Atlas");
+    app.click("workspace studio.Atlas");
     app.ask("commit printf done >> received");
     send_key(&mut app, 0x24, 0);
     drop(paused);
@@ -388,7 +382,7 @@ fn escape_discards_held_input_and_keeps_focus() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("project-row Atlas");
+    app.click("workspace studio.Atlas");
     app.ask("paste DO-NOT-SEND");
     send_key(&mut app, 0x24, 0);
     send_key(&mut app, 0x35, 0);
@@ -405,11 +399,11 @@ fn escape_discards_held_input_and_keeps_focus() {
 fn switching_computers_discards_input_even_with_matching_terminal_numbers() {
     let pair = Pair::new();
     let mut app = studio(&pair);
-    until(|| app.scene().contains("machine-workspace local.Orbit "));
+    until(|| app.scene().contains("workspace local.Orbit "));
     let paused = pause_bridge(&pair);
-    app.click("project-row Atlas");
+    app.click("workspace studio.Atlas");
     app.ask("paste DO-NOT-SEND");
-    app.click("machine-workspace local.Orbit");
+    app.click("workspace local.Orbit");
     until(|| app.scene().contains("active-computer local ") && app.scene().contains("pane 1 "));
     drop(paused);
     until(|| pair.there.ok(&["layout"]).lines().any(|line| line == "tab 2"));
@@ -425,7 +419,7 @@ fn a_failed_open_cannot_submit_an_old_draft() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("project-row Atlas");
+    app.click("workspace studio.Atlas");
     app.ask("commit next");
     std::fs::rename(pair.there.0.join("Atlas"), pair.there.0.join("Moved")).unwrap();
     drop(paused);
@@ -461,7 +455,7 @@ fn a_disconnected_open_cannot_replay_after_reconnect() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("project-row Atlas");
+    app.click("workspace studio.Atlas");
     app.ask("commit NEVER-REPLAY");
     let connections = || std::fs::read_to_string(pair.here.0.join("connections")).unwrap();
     paused.disconnect();
@@ -481,7 +475,7 @@ fn a_long_wait_never_submits_stale_or_partial_text() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     let paused = pause_bridge(&pair);
-    app.click("project-row Atlas");
+    app.click("workspace studio.Atlas");
     app.ask("paste DO-NOT-SEND");
     until(|| app.scene().contains("opening failed "));
     send_key(&mut app, 0x24, 0);
@@ -495,7 +489,7 @@ fn a_long_wait_never_submits_stale_or_partial_text() {
 }
 
 #[test]
-fn reconnecting_to_open_a_new_tab_never_writes_to_local_or_replays_on_the_host() {
+fn what_is_typed_while_a_computer_connects_reaches_neither_computer() {
     let pair = Pair::new();
     pair.run(&["bridge", "disconnect", "studio"]);
     let local = terminal_in(&pair.here, "Orbit", "Console");
@@ -508,23 +502,25 @@ fn reconnecting_to_open_a_new_tab_never_writes_to_local_or_replays_on_the_host()
     );
     std::fs::write(ssh, script).unwrap();
     let mut app = App::start(&pair.here, &["app", "--control"]);
-    until(|| app.scene().contains("machine-new studio ") && app.scene().contains("pane 1 "));
+    until(|| app.scene().contains("\ncomputer studio ") && app.scene().contains("\npane 1 "));
     app.ask("commit local-draft");
     until(|| pair.here.ok(&["read", &local]).contains("local-draft"));
-    app.click("machine-new studio");
+    // Its heading connects to it and goes there.
+    app.click("computer studio");
     app.ask("commit DO-NOT-SEND");
     send_key(&mut app, 0x24, 0);
     std::fs::write(gate, []).unwrap();
     until(|| pair.here.ok(&["bridge", "status", "studio"]).contains("online"));
     assert_eq!(pair.here.ok(&["read", &local]).trim(), "local-draft");
-    until(|| app.scene().contains("active-computer studio ") && app.scene().contains("pane 2 "));
-    assert!(app.scene().contains("opening failed "));
+    see(&mut app, "active-computer studio ");
+    until(|| app.row("studio.Atlas").is_some_and(|row| row.front));
+    // It says that nothing was sent, until the user has seen it.
+    see(&mut app, "\nopening failed ");
     send_key(&mut app, 0x35, 0);
     app.ask("commit ready");
-    until(|| pair.there.ok(&["read", "2"]).contains("ready"));
-    for id in ["1", "2"] {
-        assert!(!pair.there.ok(&["read", id]).contains("DO-NOT-SEND"));
-    }
+    until(|| pair.there.ok(&["read", "1"]).contains("ready"));
+    assert!(!pair.there.ok(&["read", "1"]).contains("DO-NOT-SEND"));
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 1);
 }
 
 #[test]
@@ -555,57 +551,21 @@ fn a_late_reply_respects_a_deliberate_return_to_the_same_project() {
     let pair = Pair::new();
     let mut app = studio(&pair);
     terminal_in(&pair.there, "Labs", "Other");
-    until(|| app.scene().contains("project-row Labs "));
+    until(|| app.scene().contains("workspace studio.Labs "));
     let paused = pause_bridge(&pair);
-    app.click("project-row Atlas");
+    app.click("workspace studio.Atlas");
     app.ask("commit DO-NOT-SEND");
-    app.click("project-row Labs");
+    app.click("workspace studio.Labs");
     until(|| app.scene().contains("pane 2 "));
-    app.click("project-row Orbit");
+    app.click("workspace studio.Orbit");
     until(|| app.scene().contains("pane 1 "));
     drop(paused);
     until(|| pair.there.ok(&["layout"]).lines().any(|l| l == "tab 3"));
-    until(|| {
-        app.scene()
-            .lines()
-            .any(|s| s.starts_with("project-row Atlas ") && s.ends_with(" 3"))
-    });
+    until(|| app.row("studio.Atlas").is_some_and(|row| row.terminal == "3"));
     app.ask("commit -back");
     until(|| pair.there.ok(&["read", "1"]).contains("-back"));
     assert_eq!(pair.there.ok(&["read", "1"]).trim(), "old-draft-back");
     for id in ["2", "3"] {
         assert!(!pair.there.ok(&["read", id]).contains("DO-NOT-SEND"));
     }
-}
-
-#[test]
-fn quick_open_finds_commands_after_the_places_that_have_the_same_words() {
-    let host = Client::new();
-    terminal_in(&host, "Orbit", "Review notes");
-    terminal_in(&host, "Atlas", "Console");
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1000 700");
-    until(|| app.scene().contains("project-row Orbit ") && app.scene().contains("project-row Atlas "));
-    let choices = |app: &mut App, typed: &str| -> Vec<String> {
-        app.ask("select-all");
-        app.ask(&format!("commit {typed}"));
-        let scene = app.scene();
-        let rows = scene.lines().filter_map(|line| line.strip_prefix("choice "));
-        rows.map(|line| line.split(' ').next().unwrap().to_owned()).collect()
-    };
-    app.ask("go-to-terminal");
-    assert!(!app.scene().contains("choice command-"), "{}", app.scene());
-    let found = choices(&mut app, "review");
-    assert_eq!(found[0], "1", "{found:?}");
-    assert!(found[1..].contains(&"command-67".to_owned()), "{found:?}");
-    maybe_save_frame(&mut app, &host.0, "quick-open-review");
-    assert_eq!(choices(&mut app, "#1"), ["1"]);
-    // Letters that are only somewhere in a command's words find nothing.
-    let found = choices(&mut app, "ntsk");
-    assert!(found.is_empty(), "{found:?}");
-    assert_eq!(choices(&mut app, "new work")[0], "command-81");
-    maybe_save_frame(&mut app, &host.0, "quick-open-new-workspace");
-    send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("workspace title "));
-    assert!(!app.scene().contains("switcher card "));
 }

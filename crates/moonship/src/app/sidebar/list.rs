@@ -19,6 +19,17 @@ pub enum State {
 }
 
 impl State {
+    /// What it is looked for by, in the languages of those who do.
+    pub fn words(self) -> &'static str {
+        match self {
+            State::Quiet => "idle boşta",
+            State::Done => "done finished completed bitti tamamlandı",
+            State::Working => "working running çalışıyor",
+            State::Waiting => "waiting blocked attention question approval bekliyor soru onay",
+            State::Failed => "failed error hata başarısız",
+        }
+    }
+
     fn word(self) -> &'static str {
         match self {
             State::Quiet => "quiet",
@@ -31,7 +42,7 @@ impl State {
 
     /// Its icon and ink: none for one that asks nothing. A state that was
     /// only guessed is drawn as quietly as the text beside it.
-    pub(super) fn icon(self, inferred: bool, step: u8, theme: &Theme) -> Option<(Icon, Rgb)> {
+    pub fn icon(self, inferred: bool, step: u8, theme: &Theme) -> Option<(Icon, Rgb)> {
         let status = &theme.chrome.status;
         let (icon, ink) = match self {
             State::Quiet => return None,
@@ -76,6 +87,20 @@ pub struct Entry {
     pub waiting: usize,
     /// It was asked for here and is not made yet.
     pub start: Option<u64>,
+}
+
+impl Entry {
+    pub fn aside(&self) -> &str {
+        &self.aside
+    }
+
+    pub fn line(&self) -> &str {
+        &self.line
+    }
+
+    pub fn guessed(&self) -> bool {
+        self.inferred
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,7 +272,7 @@ fn first_line(text: &str) -> &str {
 }
 
 impl Bar {
-    pub(super) fn state(&self, id: u32) -> State {
+    pub fn state(&self, id: u32) -> State {
         let Some(facts) = self.agent(id).filter(|facts| facts.exited.is_none()) else { return State::Quiet };
         match facts.attention_status() {
             "working" => State::Working,
@@ -271,10 +296,12 @@ impl Bar {
             return "Ended".into();
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
-        if !message.is_empty() && !facts.inferred {
+        if !message.is_empty() {
             return message.to_owned();
         }
         match (facts.attention_status(), facts.attention_kind()) {
+            // A bell says no more than that.
+            ("blocked", _) if facts.inferred => "Wants your attention".into(),
             ("blocked", "auth") => "Sign in to continue".into(),
             ("blocked", "permission") => "Needs your approval".into(),
             ("blocked", _) => "Needs your answer".into(),
@@ -361,8 +388,10 @@ impl Bar {
         // a press goes there. Of two that ask the same, the last used does.
         let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
+        // Those a Helper opened are among its opener's already.
         let helpers = open
             .iter()
+            .filter(|&&id| self.parent(id).is_none_or(|parent| !open.contains(&parent)))
             .flat_map(|&id| self.helpers_of(id))
             .filter(|&id| self.helper_shows(id))
             .map(|id| {
@@ -375,17 +404,24 @@ impl Bar {
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
         let main = ws.main() || ws.name == ws.project;
+        let leaving = self.leaving.contains(&ws.id);
+        // The folder a shell starts in is no project of that name.
+        let home = main && self.abbreviate(&ws.folder) == "~";
         Entry {
             workspace: ws.id.clone(),
             terminal: if state == State::Quiet { last } else { speaks },
-            letters: letters(&ws.project),
+            letters: if home { "~".into() } else { letters(&ws.project) },
             hue,
-            name: if main { ws.project.clone() } else { ws.name.clone() },
+            name: if home { "Home".into() } else if main { ws.project.clone() } else { ws.name.clone() },
             shared: if main { ws.shared_prefix } else { 0 },
             aside: if main { ws.branch.clone() } else { ws.project.clone() },
             folder: self.abbreviate(&ws.folder),
-            line: speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder)),
-            state,
+            line: if leaving {
+                "Deleting…".into()
+            } else {
+                speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder))
+            },
+            state: if leaving { State::Working } else { state },
             inferred: speaks.is_some_and(|id| self.guessed(id)),
             helpers,
             waiting,
@@ -476,10 +512,11 @@ impl Bar {
         fixed
     }
 
-    /// The rows the keys ⌘1 to ⌘9 go to, as they stand in the list.
+    /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. Folding a
+    /// computer gives no other row its number.
     pub fn row_action(&self, number: usize) -> Option<Action> {
-        let rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
-        self.list.action(rows.into_iter().nth(number)?)
+        let mut rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
+        self.list.action(rows.nth(number)?)
     }
 
     pub(super) fn lay_out_list(&mut self) {
@@ -767,6 +804,30 @@ impl Bar {
         p.text(Rect { y: r.y + p.px(27.), height: p.px(15.), ..upper }, &entry.line, Style::Note, Align::Start, ink);
     }
 
+    /// The agents at work in a workspace, by name.
+    pub fn working_in(&self, workspace: &str) -> Vec<String> {
+        let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return vec![] };
+        let all = ws.terminals.iter().flat_map(|&id| std::iter::once(id).chain(self.helpers_of(id)));
+        all.filter(|&id| matches!(self.state(id), State::Working | State::Waiting)).map(|id| self.worker(id)).collect()
+    }
+
+    /// The agent in a Terminal by its own name, not by its tab's.
+    fn worker(&self, id: u32) -> String {
+        match self.facts.get(&id) {
+            Some(facts) if crate::agents::interactive(&facts.program) => crate::app::new_workspace::title(&facts.program).to_owned(),
+            _ => self.name(id).into_owned(),
+        }
+    }
+
+    /// Where the name of a workspace of the computer in front stands.
+    pub(super) fn row_name(&self, id: &str) -> Option<Rect> {
+        let place = self.list.places.iter().find(|place| {
+            matches!(place.kind, Kind::Entry(..)) && self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && entry.workspace == id)
+        })?;
+        let x = place.rect.x + self.px(46.);
+        Some(Rect { x, y: place.rect.y + self.px(7.), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(20.) })
+    }
+
     fn fixed_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale: self.scale };
@@ -904,6 +965,7 @@ mod tests {
                 branch: branch.into(),
                 git: !branch.is_empty(),
                 own: true,
+                deletable: false,
                 terminals: terminals.to_vec(),
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
@@ -1059,6 +1121,14 @@ mod tests {
         assert!(helpers(&bar).is_empty());
         bar.look_at(2);
         assert_eq!(helpers(&bar), [(2, "Looks right".into())]);
+        // One that a Helper asks is listed once, though both are in the
+        // workspace.
+        layout.add_helper(3, 2);
+        bar.sidebar.helpers = layout.sidebar().helpers;
+        bar.projects.workspaces[0].terminals = vec![1, 2, 3];
+        bar.sidebar.rows.extend([Node::Terminal(2), Node::Terminal(3)]);
+        agent(&mut bar, 3, "working", "Running the tests");
+        assert_eq!(helpers(&bar), [(2, "Looks right".into()), (3, "Running the tests".into())]);
     }
 
     #[test]

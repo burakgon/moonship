@@ -103,14 +103,13 @@ pub enum Command {
     PairPhone = 66,
     Review = 67,
     OpenFolder = 69,
-    OpenFile = 72,
     ToggleInspector = 79,
     WhatsNew = 80,
     NewWorkspace = 81,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 68] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -176,7 +175,6 @@ impl Command {
         Command::PairPhone,
         Command::Review,
         Command::OpenFolder,
-        Command::OpenFile,
         Command::ToggleInspector,
         Command::WhatsNew,
         Command::NewWorkspace,
@@ -198,6 +196,18 @@ impl Command {
         Command::ALL.into_iter().find(|&command| command as isize == number)
     }
 
+    /// Whether it does its work while the computer in front cannot be
+    /// reached: it is about the window, or leads to another computer.
+    pub fn without_computer(self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | Direct | PairPhone | GoToTerminal | Commands
+                | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6 | Terminal7
+                | Terminal8 | LastTerminal
+        )
+    }
+
     /// What it does while a file or a review is in front. Each command is
     /// named here, with no arm for the rest: one forgotten would close the
     /// file, or work unseen on the Terminal behind it.
@@ -216,7 +226,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | Direct | PairPhone | OpenFolder | OpenFile | NewWorkspace => Reach::Front,
+            | Direct | PairPhone | OpenFolder | NewWorkspace => Reach::Front,
         }
     }
 }
@@ -342,8 +352,7 @@ pub const APP: [Menu; 7] = [
             Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
-            Do("Open File…", Command::OpenFile as isize, "o", COMMAND),
-            Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND | OPTION),
+            Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),

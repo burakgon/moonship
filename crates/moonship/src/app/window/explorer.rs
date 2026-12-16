@@ -745,7 +745,7 @@ impl Viewer {
                             tree.rebuild();
                             tree.offset = layout.offset(tree) as f64;
                         } else {
-                            self.open_file(view, id, Some((path, 1)));
+                            self.open_file(view, id, path, 1);
                         }
                     }
                 }

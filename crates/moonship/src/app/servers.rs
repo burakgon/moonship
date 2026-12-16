@@ -1,22 +1,20 @@
-//! Server picker for the selected computer. Network and inventory work
-//! stays off the event loop.
-use super::super::{icons::Icon, search};
-use super::{Align, Connection, Rect, Style, Theme, card};
+//! The development servers of a computer. Network and inventory work stays
+//! off the event loop.
+use super::{connection::Connection, search};
 use crate::bridge::preview::{self, Report, Server, inventory};
 use std::sync::mpsc;
 const READ_ERROR: &str = "Could not read servers";
 
 #[derive(Default)]
-pub(super) struct Servers {
+pub struct Servers {
     rows: Vec<Server>,
     pending: Option<mpsc::Receiver<Report>>,
     error: Option<&'static str>,
-    pub(super) secure: bool,
-    pub(super) route: Connection,
+    pub route: Connection,
 }
 
 impl Servers {
-    pub(super) fn new(
+    pub fn new(
         route: Connection,
         unavailable: Option<&'static str>,
         wake: impl FnOnce() + Send + 'static,
@@ -59,11 +57,7 @@ impl Servers {
         }
     }
 
-    pub(super) fn can_reload(&self) -> bool {
-        self.pending.is_none()
-    }
-
-    pub(super) fn poll(&mut self) -> bool {
+    pub fn poll(&mut self) -> bool {
         let Some(pending) = &self.pending else {
             return false;
         };
@@ -77,16 +71,16 @@ impl Servers {
         true
     }
 
-    pub(super) fn match_port(&self, port: u16) -> Vec<u32> {
-        self.rows
-            .iter()
-            .position(|s| s.port == port)
-            .map(|i| i as u32)
-            .into_iter()
-            .collect()
+    /// The one that listens on a port.
+    pub fn on(&self, port: u16) -> Option<Server> {
+        self.rows.iter().find(|server| server.port == port).copied()
     }
 
-    pub(super) fn matches(&self, query: &str) -> Vec<u32> {
+    pub fn waits(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn matches(&self, query: &str) -> Vec<usize> {
         let query = search::fold(query);
         self.rows
             .iter()
@@ -102,15 +96,16 @@ impl Servers {
                 query
                     .split_whitespace()
                     .all(|word| name.contains(word))
-                    .then_some(index as u32)
+                    .then_some(index)
             })
             .collect()
     }
 
-    pub(super) fn row(&self, id: u32) -> Option<&Server> {
-        self.rows.get(id as usize)
+    pub fn row(&self, at: usize) -> Option<&Server> {
+        self.rows.get(at)
     }
-    pub(super) fn empty(&self) -> &'static str {
+
+    pub fn empty(&self) -> &'static str {
         if let Some(error) = self.error {
             error
         } else if self.pending.is_some() {
@@ -127,102 +122,6 @@ impl Servers {
             }
         } else {
             "No matching servers"
-        }
-    }
-
-    pub(super) fn scheme(&self) -> &'static str {
-        if self.secure { "HTTPS" } else { "HTTP" }
-    }
-}
-
-impl Server {
-    pub(super) fn draw(
-        &self,
-        rect: Rect,
-        route: &Connection,
-        chosen: bool,
-        theme: &Theme,
-        p: &mut card::Paint<'_, '_>,
-    ) {
-        let c = &theme.chrome;
-        let tint = c.status[1];
-        if chosen {
-            p.fill(rect, 9., card::tint(tint, 33));
-        }
-        let mut inner = p.inset(rect, 10., 0.);
-        if inner.width >= p.px(230.) {
-            let d = p.px(28.);
-            let icon = Rect {
-                x: inner.x,
-                y: rect.y + (rect.height - d) / 2,
-                width: d,
-                height: d,
-            };
-            p.fill(icon, 8., card::tint(tint, 24));
-            p.icon(icon, Icon::Server, tint);
-            inner.x += d + p.px(9.);
-            inner.width -= d + p.px(9.);
-        }
-        let h = p.px(18.);
-        let middle = rect.y + rect.height / 2;
-        let title = Rect {
-            y: middle - h,
-            height: h,
-            ..inner
-        };
-        let detail = Rect {
-            y: middle,
-            height: h,
-            ..inner
-        };
-        let label = if route.remote() {
-            format!("{}  ·  {}", route.name(), self.runtime)
-        } else {
-            self.runtime.to_owned()
-        };
-        let indicator = chosen && inner.width > p.px(190.);
-        let text_width = if indicator {
-            inner.width - p.px(68.)
-        } else {
-            inner.width
-        };
-        p.text(
-            Rect {
-                width: text_width,
-                ..title
-            },
-            &label,
-            Style::Title,
-            Align::Start,
-            c.label,
-        );
-        p.text(
-            Rect {
-                width: text_width,
-                ..detail
-            },
-            &self.endpoint(),
-            Style::Code,
-            Align::Start,
-            c.secondary,
-        );
-        if indicator {
-            let w = p.px(64.);
-            p.text(
-                Rect {
-                    x: inner.x + inner.width - w,
-                    width: w,
-                    ..inner
-                },
-                if route.remote() {
-                    "Next  ›"
-                } else {
-                    "Open  ↗"
-                },
-                Style::Note,
-                Align::End,
-                c.label,
-            );
         }
     }
 }

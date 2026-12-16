@@ -33,6 +33,15 @@ impl Editors {
         self.parked.iter().any(|f| f.unsaved())
     }
 
+    pub fn files(&self) -> impl Iterator<Item = &Files> {
+        self.parked.iter().map(|file| &**file)
+    }
+
+    pub fn forget(&mut self, route: &Connection, folder: &str) {
+        self.parked.retain(|file| !file.connection.same(route) || file.folder != folder);
+        self.reviews.retain(|review| !review.connection.same(route) || review.folder != folder);
+    }
+
     /// Puts another document, or none, behind what is in front. A review
     /// keeps what it has read only while it is in view.
     fn set_behind(&mut self, next: Option<Behind>) {
@@ -431,7 +440,7 @@ impl Viewer {
         }
     }
 
-    fn document_action(&mut self, view: View, a: Action) {
+    pub(super) fn document_action(&mut self, view: View, a: Action) {
         match a {
             Action::Split(key) => {
                 if let Some(f) = &mut self.files
@@ -549,7 +558,6 @@ impl Viewer {
                     return true;
                 }
                 // Each puts away again what it opened.
-                Command::OpenFile if self.changes.is_none() => Reach::Document,
                 _ => command.reach(),
             };
             if reach == Reach::Document {

@@ -170,7 +170,7 @@ impl Viewer {
     /// The file itself, as it is on disk.
     pub(super) fn open_changed_file(&mut self, view: View, path: String) {
         if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-            self.open_file(view, id, Some((path, 1)));
+            self.open_file(view, id, path, 1);
         }
     }
 
@@ -191,10 +191,6 @@ impl Viewer {
         }
         view.request_frame();
     }
-
-    /// The card that asks before a workspace goes. Another part of the
-    /// window has it.
-    fn delete_workspace(&mut self, _view: View, _id: &str) {}
 
     fn open_pull_request(&mut self, _view: View) {}
 }

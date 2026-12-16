@@ -170,6 +170,13 @@ impl Viewer {
         }
     }
 
+    /// Tells the control channel what a Copy left on the pasteboard.
+    pub(super) fn copy_told(&mut self, view: View, event: &Event) {
+        if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
+            reply_text(&view.pasteboard_text().unwrap_or_default());
+        }
+    }
+
     /// The card, or the folders over it, get every event that is for what
     /// is in front.
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
@@ -199,6 +206,8 @@ impl Viewer {
                     },
                     Some(Command::CloseTerminal) if self.starting.folders.take().is_none() => self.put_card_away(view),
                     Some(Command::CloseTerminal) => {}
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     Some(_) => {
                         self.starting.folders = None;
@@ -212,7 +221,9 @@ impl Viewer {
             _ => return false,
         }
         if let Some(folders) = &mut self.starting.folders {
-            match folders.input(view, event, size, scale) {
+            let outcome = folders.input(view, event, size, scale);
+            self.copy_told(view, event);
+            match outcome {
                 folders::Outcome::Stay => {}
                 folders::Outcome::Close => {
                     self.starting.folders = None;
@@ -224,6 +235,8 @@ impl Viewer {
         }
         let Some(card) = &mut self.starting.card else { return true };
         let outcome = card.input(view, event, size, scale);
+        self.copy_told(view, event);
+        let Some(card) = &mut self.starting.card else { return true };
         if let Event::Mouse(mouse) = event
             && mouse.kind == MouseKind::Moved
         {
@@ -398,7 +411,7 @@ impl Viewer {
         }
     }
 
-    fn bar_of(&mut self, route: &Connection) -> Option<&mut Bar> {
+    pub(super) fn bar_of(&mut self, route: &Connection) -> Option<&mut Bar> {
         if self.connection.same(route) { self.bar.as_mut() } else { self.fleet.bar_mut(route) }
     }
 

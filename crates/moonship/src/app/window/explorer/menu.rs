@@ -46,7 +46,7 @@ impl Viewer {
         items.push(MenuItem::Choice("Copy Path".into(), FULL));
         if !source.computer.remote() {
             let label = if cfg!(target_os = "macos") {
-                "Reveal in Finder"
+                "Show in Finder"
             } else {
                 "Show in File Manager"
             };
@@ -98,7 +98,7 @@ impl Viewer {
             }
             ENTER if target.directory => self.find_in_tree(view, Some(format!("{}/", target.path))),
             OPEN | SIDE if !target.directory => {
-                self.open_file(view, id, Some((target.path, 1)));
+                self.open_file(view, id, target.path, 1);
                 if *n == SIDE
                     && let Some(file) = &mut self.files
                 {

@@ -1,257 +1,42 @@
-//! Only the selected action runs. Both confirmations keep private text
-//! out of the card, control descriptions and diagnostics.
+//! What is asked before something that cannot be taken back, and what then
+//! happens. No question shows private text: neither what is pasted nor a
+//! draft.
 use super::*;
-use crate::app::card::{self, Paint};
+use crate::app::question::{Part, Question, Tone, Words};
 use pane::{Input, PasteResult, Subscription};
 
-enum Question {
-    Quit {
-        location: Option<String>,
-    },
+pub(super) enum Matter {
+    Quit,
     Paste {
         terminal: u32,
         focused: usize,
         pane: usize,
         subscription: Subscription,
         inputs: Vec<Input>,
-        computer: String,
     },
+    /// The Terminals of a tab, with work in them, or with Helpers the user
+    /// saw counted.
+    Close { ids: Vec<u32>, helpers: Vec<u32> },
+    /// A workspace: its folder, or its place in the list.
+    Delete(upkeep::Deletion),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Choice {
-    Stay,
-    Accept,
-}
-
-pub(super) struct Prompt {
-    question: Question,
-    selected: Choice,
-    pressed: Option<Choice>,
-}
-
-struct Layout {
-    card: Rect,
-    stay: Rect,
-    accept: Rect,
-}
-
-impl Layout {
-    fn new(size: (usize, usize), scale: f64) -> Self {
-        let px = |n: f64| (scale * n).round() as i32;
-        let w = (size.0 as i32 - px(16.)).clamp(0, px(364.));
-        let h = (size.1 as i32 - px(12.)).clamp(0, px(138.));
-        let x = (size.0 as i32 - w) / 2;
-        let y = (size.1 as i32 - h) / 2;
-        let card = Rect {
-            x,
-            y,
-            width: w,
-            height: h,
-        };
-        let pad = if w < px(260.) { px(8.) } else { px(16.) };
-        let gap = px(8.);
-        let width = (w - 2 * pad - gap).max(0);
-        let height = px(30.).min(h / 3);
-        let button = Rect {
-            x: x + pad,
-            y: y + h - height - pad.min(h / 10),
-            width: (width / 2).min((width - px(118.)).max(width * 2 / 5)),
-            height,
-        };
-        let accept = Rect {
-            x: button.x + button.width + gap,
-            width: width - button.width,
-            ..button
-        };
-        Self {
-            card,
-            stay: button,
-            accept,
-        }
-    }
-
-    fn at(&self, x: f64, y: f64) -> Option<Choice> {
-        if self.stay.contains(x, y) {
-            Some(Choice::Stay)
-        } else if self.accept.contains(x, y) {
-            Some(Choice::Accept)
-        } else {
-            None
-        }
-    }
-}
-
-impl Prompt {
-    pub(super) fn describe(&self, size: (usize, usize), scale: f64, rows: &mut String) {
-        let l = Layout::new(size, scale);
-        let Question::Quit { .. } = &self.question else {
-            let focus = if self.selected == Choice::Stay {
-                "cancel"
-            } else {
-                "paste"
-            };
-            rows.push_str(&format!(
-                "paste review {} {focus}\npaste cancel {}\npaste confirm {}\n",
-                l.card, l.stay, l.accept
-            ));
-            return;
-        };
-        let focus = if self.selected == Choice::Stay {
-            "stay"
-        } else {
-            "discard"
-        };
-        rows.push_str(&format!(
-            "quit conversations {} {focus}\nquit stay {}\nquit discard {}\n",
-            l.card, l.stay, l.accept
-        ));
-    }
-
-    pub(super) fn draw(
-        &self,
-        size: (usize, usize),
-        scale: f64,
-        theme: &Theme,
-        marks: &mut Vec<Mark<'_>>,
-    ) {
-        let l = Layout::new(size, scale);
-        marks.push(card::filled(
-            Rect {
-                x: 0,
-                y: 0,
-                width: size.0 as i32,
-                height: size.1 as i32,
-            },
-            0.,
-            scale,
-            [0, 0, 0, 72],
-        ));
-        card::frame(l.card, scale, theme, marks);
-        let c = &theme.chrome;
-        let mut p = Paint { scale, marks };
-        let narrow = l.card.width < p.px(275.);
-        let paste = matches!(self.question, Question::Paste { .. });
-        let (title, action) = if paste {
-            (
-                if l.card.width < p.px(185.) {
-                    "Paste lines?"
-                } else {
-                    "Paste multiple lines?"
-                },
-                "Paste",
-            )
-        } else {
-            ("Quit Moonship?", "Discard & Quit")
-        };
-        let bounds = p.inset(l.card, if narrow { 8. } else { 16. }, 0.);
-        let line = |top: i32, height: i32| Rect {
-            y: bounds.y + top,
-            height,
-            ..bounds
-        };
-        let room = l.stay.y - bounds.y;
-        p.text(
-            line(0, room / 2),
-            title,
-            Style::Heading,
-            Align::Start,
-            c.label,
-        );
-        let (message, detail) = match &self.question {
-            Question::Paste {
-                terminal, computer, ..
-            } => (
-                if narrow {
-                    "May run commands."
-                } else {
-                    "Commands may run immediately."
-                }
-                .to_owned(),
-                Some(if narrow {
-                    format!("#{terminal} · {computer}")
-                } else {
-                    format!("Terminal #{terminal} · {computer}")
-                }),
-            ),
-            Question::Quit { location } => {
-                if narrow {
-                    ("Unsent agent drafts".into(), Some("will be lost.".into()))
-                } else if let Some(location) = location {
-                    (
-                        "Your unsent reply will be lost.".into(),
-                        Some(location.clone()),
-                    )
-                } else {
-                    ("Unsent agent drafts will be lost.".into(), None)
-                }
-            }
-        };
-        if let Some(detail) = detail {
-            let adjust = p.px(if narrow { 5. } else { 7. });
-            p.text(
-                line(room / 2 - adjust, room / 4),
-                &message,
-                if narrow { Style::Message } else { Style::Entry },
-                Align::Start,
-                if narrow && !paste {
-                    c.secondary
-                } else {
-                    c.label
-                },
-            );
-            p.text(
-                line(3 * room / 4 - adjust, room / 4),
-                &detail,
-                Style::Message,
-                Align::Start,
-                c.secondary,
-            );
-        } else {
-            p.text(
-                line(room / 2 - p.px(4.), room / 3),
-                &message,
-                Style::Entry,
-                Align::Start,
-                c.secondary,
-            );
-        }
-        for (choice, rect, label) in [
-            (Choice::Stay, l.stay, "Cancel"),
-            (Choice::Accept, l.accept, action),
-        ] {
-            let accent = if choice == Choice::Stay {
-                theme.accent()
-            } else {
-                theme.status_label("error")
-            };
-            let ink = if self.selected == choice {
-                p.fill(rect, 7., card::tint(accent, 255));
-                c.card
-            } else {
-                p.fill(rect, 7., c.rule);
-                if choice == Choice::Accept {
-                    theme.status_label("error")
-                } else {
-                    c.label
-                }
-            };
-            p.text(
-                rect,
-                label,
-                if narrow { Style::Message } else { Style::Entry },
-                Align::Center,
-                ink,
-            );
-        }
-    }
+pub(super) struct Asked {
+    pub matter: Matter,
+    pub question: Question,
 }
 
 impl Viewer {
+    pub(super) fn ask(&mut self, view: View, matter: Matter, question: Question) {
+        self.confirmation = Some(Asked { matter, question });
+        self.pressed = None;
+        native::set_pointer(Pointer::Arrow);
+        self.forget_pointer(view);
+        view.request_frame();
+    }
+
     pub(super) fn terminal_paste(&mut self, view: View, index: usize, text: String) {
-        let Some(pane) = self.panes.get_mut(index) else {
-            return;
-        };
+        let Some(pane) = self.panes.get_mut(index) else { return };
         pane.leave_history(view);
         if text.contains(['\r', '\n']) {
             self.paste_batch(view, index, vec![Input::Paste(text)], None);
@@ -260,38 +45,23 @@ impl Viewer {
         }
     }
 
-    pub(super) fn paste_batch(
-        &mut self,
-        view: View,
-        index: usize,
-        inputs: Vec<Input>,
-        approved: Option<Subscription>,
-    ) {
-        let Some(pane) = self.panes.get_mut(index) else {
-            return;
-        };
+    pub(super) fn paste_batch(&mut self, view: View, index: usize, inputs: Vec<Input>, approved: Option<Subscription>) {
+        let Some(pane) = self.panes.get_mut(index) else { return };
         match pane.paste_batch(inputs, approved) {
             PasteResult::Review(subscription, inputs) => {
-                self.confirmation = Some(Prompt {
-                    question: Question::Paste {
-                        terminal: pane.id,
-                        focused: self.focused,
-                        pane: index,
-                        subscription,
-                        inputs,
-                        computer: match self.connection.name() {
-                            "local" if cfg!(target_os = "macos") => "This Mac",
-                            "local" => "Local",
-                            name => name,
-                        }
-                        .into(),
-                    },
-                    selected: Choice::Stay,
-                    pressed: None,
-                });
-                self.pressed = None;
-                native::set_pointer(Pointer::Arrow);
-                view.request_frame();
+                let terminal = pane.id;
+                let place = match self.connection.name() {
+                    "local" => "this computer",
+                    name => name,
+                };
+                let name = self.bar.as_ref().map(|bar| bar.name(terminal).into_owned()).unwrap_or_else(|| format!("Terminal {terminal}"));
+                let lines = vec![(Tone::Plain, format!("Each line may run as a command, in {name} on {place}."))];
+                let words = Words { card: "paste review", cancel: "cancel", accept: "confirm" };
+                let mut question = Question::new(words, "Paste several lines?".into(), lines, "Paste");
+                // A Return that was meant for the Terminal pastes nothing.
+                question.hesitate();
+                let matter = Matter::Paste { terminal, focused: self.focused, pane: index, subscription, inputs };
+                self.ask(view, matter, question);
             }
             PasteResult::Gone => self.opening_failed(view, "Terminal changed · nothing pasted"),
             PasteResult::Sent => {}
@@ -301,95 +71,131 @@ impl Viewer {
     // The same terminal number can name different shells across computers
     // or a reconnect. A paste approval belongs to exactly one subscription.
     pub(super) fn check_paste_target(&mut self, view: View) {
-        if let Some(Prompt {
-            question:
-                Question::Paste {
-                    focused,
-                    pane,
-                    terminal,
-                    subscription,
-                    ..
-                },
-            ..
-        }) = &self.confirmation
+        if let Some(Asked { matter: Matter::Paste { focused, pane, terminal, subscription, .. }, .. }) = &self.confirmation
             && (self.focused != *focused
-                || self.panes.get(*pane).is_none_or(|p| {
-                    p.id != *terminal || lock(&p.live).subscription() != Some(*subscription)
-                }))
+                || self.panes.get(*pane).is_none_or(|p| p.id != *terminal || lock(&p.live).subscription() != Some(*subscription)))
         {
             self.confirmation = None;
             self.opening_failed(view, "Terminal changed · nothing pasted");
         }
     }
 
-    pub(super) fn confirmation_input(&mut self, view: View, event: &Event) -> bool {
-        let quitting = matches!(event, Event::Close)
-            || matches!(event, Event::Command(n) if Command::numbered(*n) == Some(Command::Quit));
-        // Dismissing a paste must still allow Quit to check for drafts.
-        if matches!(
-            self.confirmation.as_ref().map(|p| &p.question),
-            Some(Question::Paste { .. })
-        ) && matches!(
-            event,
-            Event::Focus(false) | Event::Visible(false) | Event::Close | Event::Command(_)
-        ) {
-            self.confirmation = None;
-            view.request_frame();
+    /// Closes Terminals as asked, now that the Core has told what runs in
+    /// each: at once, unless that would end a program's work or leave
+    /// Helpers behind; then the user is asked first, once for all of them.
+    pub(super) fn close_or_ask(&mut self, view: View, mut told: Vec<(u32, Option<(String, bool)>)>) {
+        let Some(bar) = &self.bar else { return };
+        told.retain(|(id, _)| bar.ids().contains(id));
+        if told.is_empty() {
+            return;
         }
-        let Some(prompt) = &mut self.confirmation else {
+        let ids: Vec<u32> = told.iter().map(|&(id, _)| id).collect();
+        let helpers: Vec<u32> = ids.iter().flat_map(|&id| bar.helpers_of(id)).collect();
+        let mut lines = Vec::new();
+        for (_, answer) in told {
+            let line = match answer {
+                Some((_, false)) => continue,
+                Some((name, true)) if !name.is_empty() => (Tone::Busy, format!("{name} is still running.")),
+                // Not knowing what runs, the App says so.
+                _ => (Tone::Busy, "A program is still running.".into()),
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        if ids.iter().any(|&id| bar.browsers.key(id).is_some()) {
+            lines.push((Tone::Plain, "Its browser pages close too, wherever they are.".into()));
+        } else if helpers.iter().any(|&helper| bar.browsers.key(helper).is_some()) {
+            lines.push((Tone::Plain, "The browser pages of its helpers close with them.".into()));
+        }
+        let drafts: Vec<_> = self.chats.drafts().filter(|(computer, _)| computer.same(&self.connection)).map(|(_, terminal)| terminal).collect();
+        if ids.iter().any(|id| drafts.contains(id)) {
+            lines.push((Tone::Lost, "The reply you did not send is lost.".into()));
+        }
+        if helpers.iter().any(|helper| drafts.contains(helper)) {
+            lines.push((Tone::Lost, "A reply to a helper that you did not send is lost.".into()));
+        }
+        if lines.is_empty() && helpers.is_empty() {
+            for id in ids {
+                let _ = self.requests.send((Request::Close { id, helpers: false }, None));
+            }
+            return;
+        }
+        let title = ids.iter().map(|&id| bar.name(id)).collect::<Vec<_>>().join(" · ");
+        let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
+        let mut question = Question::new(words, format!("Close “{title}”?"), lines, "Close");
+        // As decided, its Helpers close with it unless the user says
+        // otherwise.
+        question.check = match helpers.len() {
+            0 => None,
+            1 => Some(("Close its helper too".into(), true)),
+            n => Some((format!("Close its {n} helpers too"), true)),
+        };
+        // The question is answered before a file or a review has the keys
+        // again.
+        self.set_aside();
+        self.ask(view, Matter::Close { ids, helpers }, question);
+        self.place();
+    }
+
+    /// A Terminal gone while it was asked about needs no asking.
+    pub(super) fn check_closing(&mut self) {
+        if let Some(Asked { matter: Matter::Close { ids, .. }, .. }) = &mut self.confirmation {
+            ids.retain(|id| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id)));
+            if ids.is_empty() {
+                self.confirmation = None;
+            }
+        }
+    }
+
+    /// Whether quitting now would lose something nobody else has.
+    fn quit_costs(&self) -> Vec<(Tone, String)> {
+        let mut lines = Vec::new();
+        if self.unsent() {
+            let place = self.draft_location().map(|place| format!(" {place}")).unwrap_or_default();
+            lines.push((Tone::Lost, format!("A reply you did not send is lost.{place}")));
+        }
+        if self.starting.underway() {
+            lines.push((Tone::Busy, "A workspace is still being made. It would stay half done.".into()));
+        }
+        if self.deleting() {
+            lines.push((Tone::Busy, "A workspace is still being deleted.".into()));
+        }
+        lines
+    }
+
+    pub(super) fn confirmation_input(&mut self, view: View, event: &Event) -> bool {
+        let command = if let Event::Command(number) = event { Command::numbered(*number) } else { None };
+        let quitting = matches!(event, Event::Close) || command == Some(Command::Quit);
+        let Some(asked) = &mut self.confirmation else {
             // Finish any outstanding document prompts first. Their final
             // action routes Quit back here. Cancel always leaves drafts intact.
-            if quitting
-                && !self.changes.as_ref().is_some_and(Changes::writing)
-                && !self.unsaved_files()
-                && self.unsent()
-            {
-                self.confirmation = Some(Prompt {
-                    question: Question::Quit { location: self.draft_location() },
-                    selected: Choice::Stay,
-                    pressed: None,
-                });
-                native::set_pointer(Pointer::Arrow);
-                view.request_frame();
-                return true;
+            if !quitting || self.changes.as_ref().is_some_and(Changes::writing) || self.unsaved_files() {
+                return false;
             }
-            return false;
+            let costs = self.quit_costs();
+            if costs.is_empty() {
+                return false;
+            }
+            let words = Words { card: "quit conversations", cancel: "stay", accept: "discard" };
+            self.ask(view, Matter::Quit, Question::new(words, "Quit Moonship?".into(), costs, "Quit"));
+            return true;
         };
-        let action = match event {
-            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.repeat && !k.composing => {
-                prompt.pressed = None;
-                match k.code {
-                    ESCAPE => Some(Choice::Stay),
-                    TAB if k.modifiers & !modifiers::SHIFT == 0 => {
-                        prompt.selected = if prompt.selected == Choice::Stay {
-                            Choice::Accept
-                        } else {
-                            Choice::Stay
-                        };
-                        None
-                    }
-                    LEFT | RIGHT if k.modifiers == 0 => {
-                        prompt.selected = if k.code == LEFT {
-                            Choice::Stay
-                        } else {
-                            Choice::Accept
-                        };
-                        None
-                    }
-                    RETURN | ENTER | 0x31 if k.modifiers == 0 => Some(prompt.selected),
-                    _ => None,
+        match event {
+            // Only the question about quitting holds it up.
+            Event::Close | Event::Command(_) => {
+                if matches!(asked.matter, Matter::Quit) || command == Some(Command::CloseTerminal) && matches!(asked.matter, Matter::Close { .. }) {
+                    return true;
                 }
+                self.confirmation = None;
+                view.request_frame();
+                return matches!(command, Some(Command::CloseTerminal)) || matches!(event, Event::Command(_)) && command.is_none();
             }
-            Event::Mouse(m) if m.button == 0 => {
-                let at = Layout::new(self.size, self.glyphs.scale).at(m.x, m.y);
-                match m.kind {
-                    MouseKind::Down => {
-                        prompt.pressed = at;
-                        None
-                    }
-                    MouseKind::Up => prompt.pressed.take().filter(|pressed| Some(*pressed) == at),
-                    _ => return true,
-                }
+            // A paste is of the moment it was asked for.
+            Event::Focus(false) | Event::Visible(false) if matches!(asked.matter, Matter::Paste { .. }) => {
+                self.confirmation = None;
+                view.request_frame();
+                return false;
             }
             Event::Copy => {
                 if std::mem::take(&mut self.copy_wanted) {
@@ -397,52 +203,40 @@ impl Viewer {
                 }
                 return true;
             }
-            Event::Focus(false)
-            | Event::Visible(false)
-            | Event::Resized { .. }
-            | Event::Command(_)
-            | Event::Close => {
-                prompt.pressed = None;
-                prompt.selected = Choice::Stay;
-                view.request_frame();
-                return quitting || matches!(event, Event::Command(_));
-            }
-            Event::Key(_)
-            | Event::Mouse(_)
-            | Event::Text(_)
-            | Event::Marked { .. }
-            | Event::Drop { .. }
-            | Event::Scroll(_)
-            | Event::Paste(_) => return true,
+            Event::Key(_) | Event::Mouse(_) | Event::Left => {}
+            Event::Text(_) | Event::Marked { .. } | Event::Drop { .. } | Event::Scroll(_) | Event::Paste(_) => return true,
             _ => return false,
-        };
-        if let Some(choice) = action
-            && let Some(prompt) = self.confirmation.take()
-            && choice == Choice::Accept
+        }
+        let answer = asked.question.input(event, self.size, self.glyphs.scale);
+        view.request_frame();
+        let Some(answer) = answer else { return true };
+        if let Some(asked) = self.confirmation.take()
+            && answer == Part::Accept
         {
-            match prompt.question {
-                Question::Quit { .. }
-                    if !self.unsaved_files()
-                        && !self.changes.as_ref().is_some_and(Changes::writing) =>
-                {
-                    self.quit(view)
-                }
-                Question::Paste {
-                    pane,
-                    terminal,
-                    focused,
-                    subscription,
-                    inputs,
-                    ..
-                } if focused == self.focused
-                    && self.panes.get(pane).is_some_and(|p| p.id == terminal) =>
-                {
+            self.go_on(view, asked);
+        }
+        true
+    }
+
+    fn go_on(&mut self, view: View, Asked { matter, question }: Asked) {
+        match matter {
+            Matter::Quit if !self.unsaved_files() && !self.changes.as_ref().is_some_and(Changes::writing) => self.quit(view),
+            Matter::Quit => {}
+            Matter::Paste { pane, terminal, focused, subscription, inputs } => {
+                if focused == self.focused && self.panes.get(pane).is_some_and(|p| p.id == terminal) {
                     self.paste_batch(view, pane, inputs, Some(subscription));
                 }
-                _ => {}
             }
+            Matter::Close { ids, helpers } => {
+                for id in ids {
+                    let request = match question.check {
+                        Some((_, true)) => Request::CloseWith { id, helpers: helpers.clone() },
+                        _ => Request::Close { id, helpers: false },
+                    };
+                    let _ = self.requests.send((request, None));
+                }
+            }
+            Matter::Delete(deletion) => self.delete_now(view, deletion),
         }
-        view.request_frame();
-        true
     }
 }

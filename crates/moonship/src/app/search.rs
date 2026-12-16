@@ -26,6 +26,35 @@ pub(super) fn fold(value: &str) -> String {
         .collect()
 }
 
+/// How well `word` is found in a name, where it belongs or what else is said
+/// of it, all folded: the less, the better; None if it is not.
+pub(super) fn score(word: &str, name: &str, place: &str, more: &str) -> Option<usize> {
+    let starts_a_word = |text: &str| text.split(|c: char| !c.is_alphanumeric()).any(|part| part.starts_with(word));
+    if name.starts_with(word) {
+        Some(0)
+    } else if starts_a_word(name) {
+        Some(1)
+    } else if name.contains(word) {
+        Some(2)
+    } else if starts_a_word(place) || starts_a_word(more) {
+        Some(3)
+    } else if place.contains(word) || more.contains(word) {
+        Some(4)
+    } else if in_order(word, name) {
+        Some(5)
+    } else if in_order(word, place) {
+        Some(6)
+    } else {
+        None
+    }
+}
+
+/// Whether the letters of `word` come in `text` in their order.
+fn in_order(word: &str, text: &str) -> bool {
+    let mut letters = text.chars();
+    word.chars().all(|wanted| letters.any(|c| c == wanted))
+}
+
 /// Retain grapheme boundaries when matching normalized Unicode.
 pub(super) fn search_line(
     text: &str,

@@ -204,10 +204,8 @@ impl Viewer {
         self.explorer.filter = Filter::new(view, catalog, scope, &self.recent_files);
         self.explorer.pressed = None;
         self.explorer.hover = None;
-        if self.explorer.filter.is_none()
-            && let Some(source) = &self.explorer.source
-        {
-            self.open_file(view, source.terminal, None);
+        if self.explorer.filter.is_none() {
+            self.search(view, crate::app::finder::Scope::Everything);
         }
         view.request_frame();
     }
@@ -370,7 +368,7 @@ impl Viewer {
             let line = parse(&f.field.value).1.unwrap_or(1);
             tree.filter = None;
             tree.reveal(&l, &path);
-            self.open_file(view, id, Some((path, line)));
+            self.open_file(view, id, path, line);
             view.request_frame();
         } else if close {
             tree.filter = None;

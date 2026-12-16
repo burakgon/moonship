@@ -8,7 +8,7 @@ use super::{
     glyphs::Style,
     icons::Icon,
     multiline::Editor,
-    picker::{self, Item, Pick, Picker},
+    picker::{self, Face, Item, Pick, Picker},
     projects::Workspace,
     renderer::{Align, Mark},
     sidebar::{Bar, Rect},
@@ -731,10 +731,11 @@ fn ring(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
 fn branch(base: &Base) -> Item<'_> {
     let detached = base.name == "HEAD";
     Item {
-        icon: Icon::Branch,
+        face: Face::Icon(Icon::Branch),
         name: if detached { "Current commit".into() } else { base.name.as_str().into() },
         aside: if detached { base.short.as_str().into() } else { "".into() },
         end: if base.detail == "Local branch" { "".into() } else { base.detail.as_str().into() },
+        state: None,
     }
 }
 

@@ -20,18 +20,13 @@ pub struct Workspace {
     pub git: bool,
     /// The folder's own workspace: not one that shares it with another.
     pub own: bool,
+    /// It has a folder and a branch that Moonship made for it, or shares
+    /// another's. What the user made only leaves the list.
+    pub deletable: bool,
     pub terminals: Vec<u32>,
 }
 
 impl Workspace {
-    pub fn title(&self) -> String {
-        if self.name == self.project {
-            self.project.clone()
-        } else {
-            format!("{} · {}", self.project, self.name)
-        }
-    }
-
     /// The project's own folder, with the Terminals that were always
     /// there. It goes by the project's name.
     pub fn main(&self) -> bool {
@@ -199,6 +194,7 @@ fn decode(body: &str) -> Option<Directory> {
                 branch,
                 git,
                 own: true,
+                deletable: v.get("deletable").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -308,6 +304,7 @@ impl Projects {
                     branch: String::new(),
                     git: false,
                     own: true,
+                    deletable: false,
                     terminals: vec![],
                 });
                 rows.len() - 1
@@ -377,6 +374,11 @@ impl Projects {
     // and the full listing. Several folders may become one workspace.
     pub fn last_used(&self, ws: &Workspace) -> Option<u32> {
         self.most_recent(&ws.terminals)
+    }
+
+    /// When it was used last, of this window's times: the greater, the later.
+    pub fn used(&self, ws: &Workspace) -> u64 {
+        ws.terminals.iter().filter_map(|id| self.last_used.get(id)).max().map_or(0, |used| used + 1)
     }
 
     pub fn remember(&mut self, id: u32) {

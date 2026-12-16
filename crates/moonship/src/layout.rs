@@ -542,7 +542,6 @@ impl Layout {
         }
     }
 
-    /// How many times an Agent came to need the user.
     /// A program that reports no Status asked for attention: its Agent
     /// waits for the user, as far as anyone can tell, for what it asked.
     /// Each time marks it unseen and counts, unless it already waited
@@ -592,6 +591,7 @@ impl Layout {
         self.inferred.get(&id).map(|(status, asked)| (*status, asked.as_str()))
     }
 
+    /// How many times an Agent came to need the user.
     pub fn marks(&self, id: u32) -> u64 {
         self.marks.get(&id).copied().unwrap_or(0)
     }

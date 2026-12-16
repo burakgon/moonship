@@ -3,7 +3,7 @@
 use super::{
     connection::Connection,
     icons::Icon,
-    picker::{Item, Pick, Picker},
+    picker::{Face, Item, Pick, Picker},
     renderer::Mark,
     sidebar::Rect,
     theme::Theme,
@@ -168,5 +168,5 @@ impl Folders {
 }
 
 fn item((name, git): &(String, bool)) -> Item<'_> {
-    Item { icon: Icon::Folder, name: name.as_str().into(), aside: "".into(), end: if *git { "Git".into() } else { "".into() } }
+    Item { face: Face::Icon(Icon::Folder), name: name.as_str().into(), aside: "".into(), end: if *git { "Git".into() } else { "".into() }, state: None }
 }
