@@ -146,6 +146,10 @@ public final class ChatSession {
 
     public func item(_ id: String) -> ChatItem? { items.first { $0.id == id } }
 
+    /// The keys of requests with no answer yet, in the order they were made:
+    /// they go again when the stream opens.
+    public var waiting: [String] { order }
+
     /// Opens the chat's stream and says hello; what this side held is named
     /// with `since`, and requests that had no answer go again with their keys.
     public func connect(_ bridge: Bridge) throws {

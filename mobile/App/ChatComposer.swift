@@ -50,8 +50,11 @@ extension ChatFeed {
         }
     }
 
-    /// After the app started again: what waited goes, with its keys.
+    /// After the app started again: what waited goes, with its keys. Once
+    /// for the tab; what is written later goes by itself.
     func resume(chat: String) {
+        guard !resumed else { return }
+        resumed = true
         outbox = ChatOutbox.entries(chat)
         for entry in outbox { deliver(entry, chat: chat) }
     }
@@ -199,7 +202,16 @@ struct ChatComposer: View {
         .frame(maxWidth: 720)
         .onAppear {
             text = UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? ""
-            feed.resume(chat: chat)
+            #if DEBUG
+                // Pictures: -MoonshipTestDraft WORDS writes in the composer, the keyboard up.
+                if let words = UserDefaults.standard.string(forKey: "MoonshipTestDraft") {
+                    text = words
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        focused.wrappedValue = true
+                    }
+                }
+            #endif
         }
         .onChange(of: text) { UserDefaults.standard.set(text, forKey: "chat-draft-" + chat) }
         .photosPicker(isPresented: $picking, selection: $photos, maxSelectionCount: 4, matching: .images)

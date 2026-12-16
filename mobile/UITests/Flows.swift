@@ -1210,7 +1210,8 @@ final class Flows: XCTestCase {
         capture("Keyboard")
         if visible {
             for key in ["p", "w", "d"] { app.keys[key].tap() }
-            app.buttons["Return"].tap()
+            // The keyboard's own; the key bar above it has a Return too.
+            app.keyboards.buttons["Return"].tap()
         } else {
             app.typeText("pwd\n")
         }
@@ -3586,6 +3587,227 @@ final class Flows: XCTestCase {
         )
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 10), app.debugDescription)
         capture("Started", fold: false)
+    }
+
+    /// A chat started on the phone, with the engine's stand-in for Claude Code
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1): its answer streams, it asks,
+    /// Allow on the phone ends the turn; the list's waiting row opens on the
+    /// question; the chat goes on as a Terminal, and back as a chat.
+    func testAChatStartedOnThePhoneAsksAndGoesOnAsATerminalAndBack() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture(list: true)
+        button("new-workspace").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        button("new-workspace-agent").tap()
+        button("Claude Code").tap()
+        let form = element("new-workspace-form")
+        XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
+        form.buttons["Chat"].tap()
+        field.tap()
+        field.typeText("Hello from the phone")
+        capture("New chat", fold: false)
+        button("start-workspace").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        // A new folder: the agent asks to be trusted, and the first words wait
+        // behind the question; only its buttons answer it.
+        let allow = element("ask-allow")
+        XCTAssertTrue(allow.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(said("Do you trust this folder?").exists, app.debugDescription)
+        XCTAssertEqual(allow.label, "Trust and Go On")
+        XCTAssertTrue(button("ask-deny").label == "Don’t Trust")
+        capture("Trust", fold: false)
+        press(allow)
+        XCTAssertTrue(said("Trusted Projects · " + you).waitForExistence(timeout: 10), app.debugDescription)
+        // The first words go as the first message; the answer streams in.
+        XCTAssertTrue(said("You said: Hello from the phone").waitForExistence(timeout: 30), app.debugDescription)
+        let message = element("chat-field")
+        XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Answered", fold: false)
+
+        // It asks; Allow on the phone, and the turn ends.
+        write("approve the bench", in: message)
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("cargo bench idle_frames").exists, app.debugDescription)
+        capture("Asks", fold: false)
+        press(allow)
+        XCTAssertTrue(said("Finished.").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said(you).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(allow.exists)
+
+        // An edit: answered, its line opens to the change, as a step's.
+        write("edit the renderer", in: message)
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
+        press(allow)
+        let finished = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Finished."))
+        XCTAssertTrue(finished.element(boundBy: 1).waitForExistence(timeout: 20), app.debugDescription)
+        // The ended turn folds its steps and answers: opened, the answer's line.
+        let folds = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Worked for"))
+        folds.element(boundBy: folds.count - 1).tap()
+        let edited = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'ask-line-' AND label CONTAINS %@", "render.rs")
+        ).firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["+c"].exists)
+        edited.tap()
+        XCTAssertTrue(app.staticTexts["+c"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("Edit answered", fold: false)
+
+        // It asks again: the list's row waits, and opens on the question.
+        write("approve once more", in: message)
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
+        showList()
+        let row = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-row-' AND label CONTAINS %@", "Hello from the phone")
+        ).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        let waiting = NSPredicate(format: "value CONTAINS %@", "cargo bench")
+        XCTAssertTrue(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: waiting, object: row)], timeout: 10)
+                == .completed, row.debugDescription)
+        capture("Waiting row", fold: false)
+        row.tap()
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(allow.isHittable, app.debugDescription)
+        press(allow)
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Finished.")).element(
+                boundBy: 2
+            ).waitForExistence(timeout: 20), app.debugDescription)
+
+        // On as the agent's own program in a Terminal, and back.
+        let options = button("workspace-menu")
+        options.tap()
+        button("Continue as Terminal").tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20), app.debugDescription)
+        let terminal = NSPredicate(format: "value CONTAINS %@", "Stand-in Claude Code in a terminal")
+        XCTAssertTrue(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: terminal, object: grid)], timeout: 20)
+                == .completed, grid.debugDescription)
+        capture("As a Terminal", fold: false)
+        options.tap()
+        button("Continue as Chat").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("You said: Hello from the phone").waitForExistence(timeout: 20), app.debugDescription)
+        capture("Back as a chat", fold: false)
+    }
+
+    /// "What you write without a connection waits on the phone and is sent
+    /// once" (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1), where the chat stays in
+    /// view beside the list's Disconnect: written while the computer is
+    /// disconnected, it waits; the app closed and opened again, it goes once.
+    /// (Back on the same connection: ChatWithAnAgentOverABridge. Connect after
+    /// Disconnect asks this fixture to sign in again: its key is the test's.)
+    func testAMessageWrittenWithoutAConnectionGoesOnceAlsoAfterTheAppOpensAgain() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture(list: true)
+        guard app.windows.firstMatch.frame.width >= 700 else {
+            throw XCTSkip("Only a wide screen keeps a chat in view beside the list's Disconnect.")
+        }
+        startChat("Before the trip")
+        let message = element("chat-field")
+
+        disconnectStudio()
+        XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
+        write("Written offline", in: message)
+        XCTAssertTrue(said("Waits for the connection").waitForExistence(timeout: 5), app.debugDescription)
+        capture("Waits offline", fold: false)
+        sleep(2)
+        XCTAssertEqual(count("You said: Written offline"), 0)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
+        if !message.waitForExistence(timeout: 10) {
+            app.buttons.matching(
+                NSPredicate(format: "identifier BEGINSWITH 'workspace-row-' AND label CONTAINS %@", "Before the trip")
+            ).firstMatch.tap()
+        }
+        XCTAssertTrue(said("You said: Written offline").waitForExistence(timeout: 30), app.debugDescription)
+        sleep(2)
+        XCTAssertEqual(count("You said: Written offline"), 1)
+        XCTAssertEqual(count("Written offline"), 1)
+        XCTAssertFalse(said("Waits for the connection").exists)
+        capture("Sent once", fold: false)
+    }
+
+    /// New workspace as a chat with Claude Code: its folder trusted, its first
+    /// words answered.
+    private func startChat(_ words: String) {
+        button("new-workspace").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        button("new-workspace-agent").tap()
+        button("Claude Code").tap()
+        let form = element("new-workspace-form")
+        XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
+        form.buttons["Chat"].tap()
+        field.tap()
+        field.typeText(words)
+        button("start-workspace").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        // A folder not yet trusted asks first; one trusted before goes on.
+        let allow = element("ask-allow")
+        let answer = said("You said: " + words)
+        for _ in 0..<60 where !allow.exists && !answer.exists { usleep(500_000) }
+        if allow.exists && !answer.exists { press(allow) }
+        XCTAssertTrue(answer.waitForExistence(timeout: 30), app.debugDescription)
+    }
+
+    /// How a chat names this device's own answers.
+    private var you: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "you, on the iPad" : "you, on the iPhone"
+    }
+
+    /// The fixture computer disconnected from Computers, back where it was.
+    private func disconnectStudio() {
+        button("list-computers").tap()
+        button("computer-Studio").tap()
+        let disconnect = app.buttons["Disconnect"].firstMatch
+        for _ in 0..<3 where !disconnect.exists { presentedContent().swipeUp() }
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 3), app.debugDescription)
+        disconnect.tap()
+        button("BackButton").tap()
+        button("Close").tap()
+        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// How many texts in the chat say exactly these words: the list's rows,
+    /// which show a workspace's last line, aside.
+    private func count(_ words: String) -> Int {
+        let exact = NSPredicate(format: "label == %@", words)
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
+        return app.staticTexts.matching(exact).count - rows.descendants(matching: .staticText).matching(exact).count
+    }
+
+    /// Allow as a person does: once the card takes presses, a card whose end
+    /// is out of sight (the keyboard up) shows its end on the first press,
+    /// and the second allows.
+    private func press(_ allow: XCUIElement) {
+        // A card that comes while one types takes nothing for a moment.
+        XCTAssertTrue(allow.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+        allow.tap()
+        if !allow.waitForNonExistence(timeout: 2) { allow.tap() }
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// Text in view whose words contain these.
+    private func said(_ words: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
+    /// Writes in the chat's field and sends.
+    private func write(_ words: String, in field: XCUIElement) {
+        field.tap()
+        field.typeText(words)
+        button("chat-send").tap()
     }
 
     func testChangesNamesTheNextStepAndCommitsWhatIsStaged() throws {

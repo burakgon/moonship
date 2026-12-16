@@ -145,3 +145,66 @@ struct ChatOverABridge {
         #expect(chat.item("i25")?.text.contains("**0 frames**") == true)
     }
 }
+
+/// With the engine's stand-in for Claude Code on the computer (MS_TEST_CHAT_AGENT=1).
+@MainActor @Suite(.enabled(if: env["MS_TEST_PORT"] != nil && env["MS_TEST_CHAT_AGENT"] == "1"))
+struct ChatWithAnAgentOverABridge {
+    private func until(_ seconds: Int = 20, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw BridgeFailure.timeout }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// "A message you write without a connection waits on the phone and is
+    /// sent once": written while the connection is gone, it goes when the
+    /// connection is back; and when the app was closed in between, the new
+    /// one sends it again with the same key and the chat takes it once.
+    @Test func aMessageWrittenWithoutAConnectionGoesOnceAlsoAfterTheAppWasClosed() async throws {
+        let link = try await Link.connect()
+        defer { link.stop() }
+        let bin = try #require(env["MS_TEST_BIN"])
+        // A real chat, with the engine's stand-in for Claude Code.
+        let opened = try await link.session.run("'\(bin)' open -- '\(bin)' chat --agent claude")
+        let id = try #require(
+            TerminalID(String(decoding: opened, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        try await link.wait { link.sidebar?.chats[id] != nil }
+        func sent(_ chat: ChatSession, _ text: String) -> Int {
+            chat.items.filter { $0.kind == "user" && $0.text == text }.count
+        }
+
+        // Written while the connection is gone: it waits, then goes once.
+        let first = ChatSession(terminal: id, app: "iphone test", by: "Test iPhone")
+        try first.connect(link.client)
+        try await until { first.ready }
+        first.disconnect()
+        let waiting = Task { try await first.request(["do": "send", "text": "Written offline"], key: "offline-1") }
+        try await Task.sleep(for: .milliseconds(500))
+        try first.connect(link.client)
+        _ = try await waiting.value
+        try await until { sent(first, "Written offline") == 1 }
+
+        // Written while gone, and the app closed before the connection came back: the
+        // phone kept it with its key, and the app started again, on a connection of its
+        // own, sends it once more; twice even, as a restart that lost the answer would.
+        first.disconnect()
+        let lost = Task { try await first.request(["do": "send", "text": "Kept on the phone"], key: "offline-2") }
+        try await Task.sleep(for: .milliseconds(300))
+        lost.cancel()
+        link.stop()
+        let relaunched = try await Link.connect()
+        defer { relaunched.stop() }
+        try await relaunched.wait { relaunched.sidebar?.chats[id] != nil }
+        let again = ChatSession(terminal: id, app: "iphone test", by: "Test iPhone")
+        try again.connect(relaunched.client)
+        try await until { again.ready }
+        _ = try await again.request(["do": "send", "text": "Kept on the phone"], key: "offline-2")
+        _ = try await again.request(["do": "send", "text": "Kept on the phone"], key: "offline-2")
+        _ = try await again.request(["do": "send", "text": "Written offline"], key: "offline-1")
+        try await until { sent(again, "Kept on the phone") >= 1 }
+        try await Task.sleep(for: .seconds(1))
+        #expect(sent(again, "Kept on the phone") == 1)
+        #expect(sent(again, "Written offline") == 1)
+    }
+}

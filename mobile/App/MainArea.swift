@@ -43,7 +43,8 @@ struct MainArea: View {
                     .padding(12).background(.bar)
                 }
                 // The bar with esc, tab and ctrl belongs to the terminal, not a chat.
-                if terminal.keepsControls && !terminal.isFinding && !terminal.showingChat && terminal.chatID == nil
+                if terminal.keepsControls && !terminal.isFinding
+                    && (terminal.chatForm == "terminal" || !terminal.showingChat && terminal.chatID == nil)
                     && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
                         || terminal.showingHistory || terminal.needsScreenRefresh)
                 {
@@ -576,10 +577,10 @@ struct PaneView: View {
                     }
                 }.font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44).background(.bar)
             }
-            if terminal.chatID != nil {
+            if terminal.chatForm == "chat" {
                 ChatView(host: host, terminal: terminal, feed: terminal.chatFeed())
                     .id(ObjectIdentifier(terminal))
-            } else if terminal.showingChat {
+            } else if terminal.showingChat && terminal.chatID == nil {
                 ConversationTab(host: host, terminal: terminal)
                     .id(ObjectIdentifier(terminal))
             } else {

@@ -23,6 +23,8 @@ final class ChatFeed {
     var outbox: [ChatOutbox.Entry] = []
     /// Why the last message wasn't taken, in the chat's words.
     var problemWithSend: String?
+    /// What this phone kept from before the app closed was sent again.
+    @ObservationIgnored var resumed = false
 
     @ObservationIgnored private var openSteps = false
     @ObservationIgnored let session: ChatSession
@@ -204,7 +206,39 @@ final class ChatFeed {
     }
 }
 
+extension ChatFeed {
+    /// Busy with a turn, as the desktop counts it: a running turn, or a
+    /// phase that ends in one.
+    var busy: Bool {
+        items.contains { $0.kind == "turn" && $0["end"] == nil }
+            || ["working", "asking", "compacting", "stopping", "starting"].contains(state?.phase ?? "")
+    }
+
+    /// Goes on as the agent's own program in the Terminal ("terminal") or
+    /// back as a chat. A turn that runs is stopped first, as on the desktop.
+    func continueAs(_ form: String) {
+        Task {
+            do {
+                if form == "terminal" && busy {
+                    try await session.request(["do": "stop"])
+                    for _ in 0..<100 where busy { try await Task.sleep(for: .milliseconds(100)) }
+                }
+                try await session.request(["do": "form", "form": form])
+            } catch ChatFailure.refused(let words) {
+                problemWithSend = words
+            } catch {}
+        }
+    }
+}
+
 extension Terminal {
     /// The chat this Terminal's program holds, as the computer names it.
     var chatID: String? { host?.layout.chats[id] }
+
+    /// The form of the chat it holds: "chat" covers the Terminal, "terminal"
+    /// shows the agent's own program in it. Until the chat says, a chat.
+    var chatForm: String? {
+        guard chatID != nil else { return nil }
+        return chatFeed().state?.form ?? "chat"
+    }
 }

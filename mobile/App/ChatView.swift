@@ -14,12 +14,13 @@ struct ChatView: View {
     @State private var hold = ChatHold()
     @State private var position = ScrollPosition(edge: .bottom)
     @FocusState private var composing: Bool
-    /// The chat's height: a card leaves the feed at least 120 points.
-    @State private var height: CGFloat = 800
+    /// The feed's height and the card's under it: together they fill the
+    /// same room whatever size the card takes, the keyboard up or down.
+    @State private var feedHeight: CGFloat = 600
+    @State private var cardHeight: CGFloat = 0
     /// Someone is writing: a card that comes now waits before it takes a press.
     private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @State private var above: CGFloat = 0
-    @State private var composer: CGFloat = 120
     #if DEBUG
         @State private var measure = ChatMeasure()
     #endif
@@ -43,7 +44,9 @@ struct ChatView: View {
                             .onDisappear { hold.gone(row.id) }
                     }
                 }
-                .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
+                // Twelve points of air under the last row, over the composer,
+                // the waiting messages or a card, as in the window.
+                .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 12)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
                 .coordinateSpace(.named("feed"))
@@ -55,6 +58,11 @@ struct ChatView: View {
                 }
             }
             .scrollPosition($position)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                feedHeight = $0
+            }
             // Reading puts the keyboard away: a scroll or a tap in the feed.
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { composing = false })
@@ -128,34 +136,41 @@ struct ChatView: View {
                 above = $0
             }
             // The oldest open card: an approval over the composer, a question in its
-            // place. Whatever its size, the feed keeps 120 points.
+            // place. The feed keeps 120 points while the card has what it needs.
             let ask = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
                 .first
             if let ask, ask["of"]?.string == "choose" {
-                ChatQuestionCard(item: ask, feed: feed, room: height - 120 - above, typing: typing)
-                    .frame(maxWidth: 720).id(ask.id)
+                ChatQuestionCard(item: ask, feed: feed, room: feedHeight + cardHeight - 120, typing: typing)
+                    .frame(maxWidth: 720).id(ask.id).modifier(Measured(height: $cardHeight))
+                    .layoutPriority(1)
             } else {
                 if let ask {
-                    ChatApprovalCard(item: ask, feed: feed, room: height - 120 - above - composer, typing: typing)
-                        .frame(maxWidth: 720).id(ask.id)
+                    ChatApprovalCard(item: ask, feed: feed, room: feedHeight + cardHeight, typing: typing)
+                        .frame(maxWidth: 720).id(ask.id).modifier(Measured(height: $cardHeight))
+                        // The card has the room before the feed: the feed gives way to nothing.
+                        .layoutPriority(1)
                 }
                 ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.size.height
-                    } action: {
-                        composer = $0
-                    }
             }
         }
         .background(Color(rgb: theme.background))
-        // What is in view: the feed runs under the glass at its top.
-        .onGeometryChange(for: CGFloat.self) {
-            $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom
-        } action: {
-            height = $0
+        .onAppear {
+            feed.attach(host.bridge)
+            // What waited on this phone goes, also where a question stands in
+            // the composer's place.
+            if let chat = terminal.chatID { feed.resume(chat: chat) }
         }
-        .onAppear { feed.attach(host.bridge) }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
+        .onChange(of: terminal.chatID) {
+            if let chat = terminal.chatID { feed.resume(chat: chat) }
+        }
+        // A card that comes while nothing is written gets the room the
+        // keyboard took; words being written keep it up.
+        .onChange(of: feed.state?.asks.first) {
+            if feed.state?.asks.first != nil && feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                composing = false
+            }
+        }
     }
 }
 
@@ -214,7 +229,7 @@ struct ChatRowView: View {
         case .note(let item):
             ChatNote(item: item, feed: feed)
         case .ask(let item):
-            ChatAskLine(item: item, said: feed.said[item.id], me: feed.session.by)
+            ChatAskLine(item: item, said: feed.said[item.id], me: feed.session.by, host: host, terminal: terminal)
         case .files(let turn):
             Button {
                 fleet.panel = .changes(host.id, terminal.id)
@@ -406,24 +421,7 @@ struct ChatStep: View {
 
     @ViewBuilder private var detail: some View {
         if let diff = item["diff"]?.string, !diff.isEmpty {
-            let lines = diff.split(separator: "\n", omittingEmptySubsequences: false)
-                .filter { !$0.hasPrefix("---") && !$0.hasPrefix("+++") && !$0.hasPrefix("@@") }
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.prefix(12).enumerated()), id: \.offset) { _, line in
-                    Text(verbatim: String(line)).chatFont(size: 12.5, design: .monospaced)
-                        .foregroundStyle(line.hasPrefix("+") ? Ink.added : line.hasPrefix("-") ? Ink.removed : .primary)
-                        .lineLimit(1).fixedSize()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            line.hasPrefix("+")
-                                ? Ink.added.opacity(0.12) : line.hasPrefix("-") ? Ink.removed.opacity(0.12) : .clear)
-                }
-                if lines.count > 12 {
-                    Button("\(lines.count - 12) more lines") { fleet.panel = .changes(host.id, terminal.id) }
-                        .chatFont(size: 13).padding(.top, 6)
-                }
-            }
-            .padding(10).background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 10))
+            ChatDiff(diff: diff, host: host, terminal: terminal)
         } else if let out = item["out"]?.string, !out.isEmpty {
             ScrollView {
                 Text(verbatim: out).chatFont(size: 12.5, design: .monospaced)
@@ -433,6 +431,38 @@ struct ChatStep: View {
             .frame(maxHeight: 240).fixedSize(horizontal: false, vertical: true)
             .padding(10).background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 10))
         }
+    }
+}
+
+/// A change as a step shows it: its first lines, coloured, and the rest in
+/// Changes.
+struct ChatDiff: View {
+    let diff: String
+    let host: Computer
+    let terminal: Terminal
+    @Environment(\.theme) private var theme
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        let lines = (diff.hasSuffix("\n") ? diff.dropLast() : Substring(diff))
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix("---") && !$0.hasPrefix("+++") && !$0.hasPrefix("@@") }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines.prefix(12).enumerated()), id: \.offset) { _, line in
+                Text(verbatim: String(line)).chatFont(size: 12.5, design: .monospaced)
+                    .foregroundStyle(line.hasPrefix("+") ? Ink.added : line.hasPrefix("-") ? Ink.removed : .primary)
+                    .lineLimit(1).fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        line.hasPrefix("+")
+                            ? Ink.added.opacity(0.12) : line.hasPrefix("-") ? Ink.removed.opacity(0.12) : .clear)
+            }
+            if lines.count > 12 {
+                Button("\(lines.count - 12) more lines") { fleet.panel = .changes(host.id, terminal.id) }
+                    .chatFont(size: 13).padding(.top, 6)
+            }
+        }
+        .padding(10).background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 10))
     }
 }
 
@@ -556,30 +586,42 @@ struct ChatAskLine: View {
     let said: String?
     /// The name this device gives the chat: its own answers say "you".
     let me: String
+    let host: Computer
+    let terminal: Terminal
     @State private var whole = false
 
     var body: some View {
         if item.state == "answered" || item.state == "gone" {
-            Button {
-                whole.toggle()
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: item.state == "gone" ? "minus.circle" : "checkmark.circle")
-                        .chatFont(size: 13).foregroundStyle(item.state == "gone" ? Ink.tertiary : Ink.done)
-                        .frame(width: 18)
-                    Text(
-                        verbatim: ChatAsk.line(
-                            item, said: said, me: me,
-                            device: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
-                    )
-                    .chatFont(size: 14.5).lineLimit(whole ? nil : 1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                line
+                // An edit's answer opens to its change, as the step shows it.
+                if whole, let diff = item["diff"]?.string, !diff.isEmpty {
+                    ChatDiff(diff: diff, host: host, terminal: terminal)
                 }
-                .foregroundStyle(Ink.secondary).frame(minHeight: 34).contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("ask-line-" + item.id)
         }
+    }
+
+    private var line: some View {
+        Button {
+            whole.toggle()
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: item.state == "gone" ? "minus.circle" : "checkmark.circle")
+                    .chatFont(size: 13).foregroundStyle(item.state == "gone" ? Ink.tertiary : Ink.done)
+                    .frame(width: 18)
+                Text(
+                    verbatim: ChatAsk.line(
+                        item, said: said, me: me,
+                        device: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+                )
+                .chatFont(size: 14.5).lineLimit(whole ? nil : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .foregroundStyle(Ink.secondary).frame(minHeight: 34).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("ask-line-" + item.id)
     }
 }
 
@@ -603,5 +645,20 @@ struct ChatQueue: View {
             .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
             .padding(.horizontal, 12).padding(.bottom, 6)
         }
+    }
+}
+
+/// A card's height, and none once it has gone.
+private struct Measured: ViewModifier {
+    @Binding var height: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                height = $0
+            }
+            .onDisappear { height = 0 }
     }
 }

@@ -83,6 +83,15 @@ printf 'SetEnv XDG_CONFIG_HOME=%s/.config MOONSHIP_RUNTIME_DIR=%s/run MOONSHIP_S
 # Keep desktop skill and hook reads and writes in the disposable HOME.
 printf ' HOME=%s ZDOTDIR=%s CODEX_HOME=%s/.codex CLAUDE_CONFIG_DIR=%s/.claude OPENCODE_CONFIG_DIR=%s/.config/opencode PI_CODING_AGENT_DIR=%s/.pi/agent' \
     "$dir" "$dir" "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
+if [[ "${MS_TEST_CHAT_AGENT:-}" == 1 ]]; then
+    # The engine's stand-in for Claude Code (claude.pl) speaks its protocol: a
+    # chat started here talks with it, and no real agent runs.
+    mkdir -p "$dir/.local/bin"
+    install -m 700 crates/moonship/tests/chat/claude.pl "$dir/.local/bin/claude"
+    fixture_path="$dir/.local/bin:"
+    export PATH="$fixture_path$PATH"
+    [[ "$(command -v claude)" == "$dir/.local/bin/claude" ]] || exit 2
+fi
 if [[ -n "${MS_TEST_MUX_BIN:-}" ]]; then
     [[ -x "$MS_TEST_MUX_BIN/tmux" && -x "$MS_TEST_MUX_BIN/zellij" ]] || exit 2
     mkdir -p "$dir/.config/tmux"

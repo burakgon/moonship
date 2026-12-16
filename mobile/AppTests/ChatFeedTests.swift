@@ -266,6 +266,38 @@ import Testing
                 + String(localized: "(withdrawn)"))
     }
 
+    /// "What you write without a connection waits on the phone and is sent
+    /// once", on the phone's side: kept with its key while nothing answers,
+    /// and after the app started again shown and given once more with that
+    /// key, once however often the chat appears. (The chat taking a key once
+    /// is ChatWithAnAgentOverABridge's.)
+    @Test func aMessageWrittenOfflineIsKeptAndGoesAgainWithItsKey() async throws {
+        let chat = "offline-test-" + UUID().uuidString
+        defer { ChatOutbox.save([], chat) }
+        let before = ChatFeed(terminal: TerminalID(41))
+        before.send("Written offline", after: false, chat: chat)
+        let kept = ChatOutbox.entries(chat)
+        #expect(kept.map(\.text) == ["Written offline"])
+        #expect(before.outbox == kept)
+        // The request waits for the stream with the kept key.
+        try await waitFor { before.session.waiting == kept.map(\.key) }
+
+        // The app closed and started again: a new feed for the same chat.
+        let after = ChatFeed(terminal: TerminalID(41))
+        #expect(after.outbox.isEmpty && after.session.waiting.isEmpty)
+        after.resume(chat: chat)
+        after.resume(chat: chat)
+        #expect(after.outbox == kept)
+        try await waitFor { after.session.waiting == kept.map(\.key) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(after.session.waiting == kept.map(\.key))
+    }
+
+    private func waitFor(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition())
+    }
+
     @Test func languagesOverCodeAreNamed() {
         #expect(ChatCode.name("rs") == "Rust" && ChatCode.name("ts") == "TypeScript" && ChatCode.name("sh") == "Shell")
         #expect(ChatCode.name("zig") == "zig")
