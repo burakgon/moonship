@@ -1570,6 +1570,7 @@ struct EngineTests {
         try await f.until { f.terminal.canType }
         let original = f.terminal.keyBarSession
         #expect(f.terminal.acceptsKeyBar(in: fleet, session: original))
+        f.terminal.showsArrowKeys = true
         fleet.panel = .connections
         #expect(!f.terminal.acceptsKeyBar(in: fleet, session: original))
         fleet.panel = nil
@@ -1578,6 +1579,7 @@ struct EngineTests {
         let fresh = try #require(try f.views().last)
         f.screen(fresh)
         try await f.until { f.terminal.canType }
+        #expect(f.terminal.showsArrowKeys)
         #expect(!f.terminal.acceptsKeyBar(in: fleet, session: original))
         let next = f.terminal.keyBarSession
         #expect(f.terminal.acceptsKeyBar(in: fleet, session: next))

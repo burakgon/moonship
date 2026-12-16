@@ -103,12 +103,11 @@ enum StripKey: Hashable, Identifiable {
 
 struct KeyBarLayout: Equatable, Codable {
     static let standard = Self()
-    /// What a person reaches for first: esc, tab, ctrl, the arrows and
-    /// return, which answers a question asked with a list. The rest come by
-    /// scrolling.
+    /// What a person reaches for first. The rest come by scrolling. The
+    /// arrows have a key of their own beside the row, always in sight
+    /// (``DirectionKey``); one that is wanted in the row can be added.
     private(set) var left =
-        ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8, 2].map { StripKey.code($0) }
-        + [.modifier(2), .modifier(1)]).map(\.id)
+        [StripKey.code(1), .code(3), .modifier(4), .code(2), .modifier(2), .modifier(1)].map(\.id)
     private(set) var right =
         ("CDZL".map { StripKey.control(String($0)).id }
             + StripKey.characters.prefix(15).map(\.id))
@@ -147,6 +146,10 @@ struct KeyBarLayout: Equatable, Codable {
             copy.left = Self.standard.left
             copy.right = Self.standard.right
         }
+        // The row as 0.17 came has the arrows that have their own key again.
+        // One that somebody arranged stays as it is.
+        let before = ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8, 2].map { .code($0) })
+        if copy.left == (before + [.modifier(2), .modifier(1)]).map(\.id) { copy.left = Self.standard.left }
         copy.delay = min(800, max(150, delay))
         copy.horizontal = min(220, max(30, horizontal))
         copy.vertical = min(220, max(30, vertical))
