@@ -628,7 +628,7 @@ impl Layout {
 
     /// Each Terminal whose program reported that it is a chat, with the
     /// chat.
-    fn chats(&self) -> Vec<(u32, String)> {
+    pub fn chats(&self) -> Vec<(u32, String)> {
         self.resumes
             .iter()
             .filter_map(|(&id, by)| by.values().find_map(|r| crate::chat::opened_by(&r.argv)).map(|chat| (id, chat.to_owned())))

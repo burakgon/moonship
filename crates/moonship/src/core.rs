@@ -423,6 +423,7 @@ impl Core {
             return;
         }
         let top = t.pid;
+        let chats = self.layout.chats();
         let changed = match heard.report {
             // A report that is no good takes back whatever its program
             // told before.
@@ -446,8 +447,9 @@ impl Core {
         if changed {
             self.memory_changed = true;
             self.restore_changed = true;
-            // A chat says it is one in its report: the Sidebar tells.
-            self.layout_changed = true;
+            // A chat says it is one in its report: the Sidebar tells, and
+            // only then.
+            self.layout_changed |= self.layout.chats() != chats;
         }
     }
 
@@ -506,10 +508,11 @@ impl Core {
                 self.keep_layout();
             }
         }
+        let chats = self.layout.chats();
         if self.layout.forget_resumes(pid, |r| Some(r.started) != running) {
             self.memory_changed = true;
             self.restore_changed = true;
-            self.layout_changed = true;
+            self.layout_changed |= self.layout.chats() != chats;
         }
     }
 
