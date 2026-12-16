@@ -2,12 +2,14 @@
 //! in their own programs before they read a folder's settings, hooks and
 //! servers, which can run commands; started without their interface they do
 //! not ask. So a chat asks first, unless the agent's own record or
-//! Moonship's says yes. Never laxer than the agent: for Claude Code a yes
-//! for a folder covers the folders in it, a yes for a repository covers all
-//! of it and its worktrees, and the home folder's yes is its own only (its
-//! trust "is never recorded", 2.1.349); for Antigravity only the folder it
-//! names. The agents' files are only ever read; a yes is written to
-//! `<state>/trusted`, one folder a line.
+//! Moonship's says yes. An agent's own record is never read laxer than the
+//! agent reads it: for Claude Code a yes for a folder covers the folders in
+//! it, a yes for a repository covers all of it and its worktrees, and the
+//! home folder's yes is its own only (its trust "is never recorded",
+//! 2.1.349); for Antigravity only the folder it names. A yes given here is
+//! for the repository that the card names, with its worktrees, whichever
+//! agent works there. The agents' files are only ever read; that yes is
+//! written to `<state>/trusted`, one folder a line.
 
 use super::js::J;
 use std::path::{Path, PathBuf};
@@ -78,13 +80,10 @@ pub fn repository(folder: &Path) -> Option<PathBuf> {
 }
 
 /// What the person is asked about, and what a yes is kept for: the
-/// repository's main folder for Claude Code, else the folder.
-pub fn shown(agent: Agent, folder: &Path) -> PathBuf {
+/// repository's main folder, else the folder.
+pub fn shown(folder: &Path) -> PathBuf {
     let folder = real(folder);
-    match agent {
-        Agent::Claude => repository(&folder).unwrap_or(folder),
-        Agent::Antigravity => folder,
-    }
+    repository(&folder).unwrap_or(folder)
 }
 
 /// Where Moonship keeps its yes.
@@ -138,20 +137,18 @@ fn antigravitys() -> Vec<PathBuf> {
 /// Claude Code's `.claude.json` as its program would find it.
 pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     let folder = real(folder);
-    let home = home();
-    match agent {
-        Agent::Claude => {
-            let records: Vec<PathBuf> = claudes(config).into_iter().chain(ours()).collect();
-            let repository = repository(&folder);
-            records.iter().any(|record| {
-                let record = real(record);
-                // The home folder's own trust is never recorded by Claude
-                // Code: a record of it counts for nothing but itself.
-                covers(&record, &folder, home.as_deref()) || repository.as_deref().is_some_and(|repo| record == repo)
-            })
+    let (home, repository) = (home(), repository(&folder));
+    // The home folder's own trust is never recorded by Claude Code: a
+    // record of it counts for nothing but itself.
+    let whole = |record: &PathBuf| {
+        let record = real(record);
+        covers(&record, &folder, home.as_deref()) || repository.as_deref().is_some_and(|repo| record == repo)
+    };
+    ours().iter().any(whole)
+        || match agent {
+            Agent::Claude => claudes(config).iter().any(whole),
+            Agent::Antigravity => antigravitys().iter().any(|record| real(record) == folder),
         }
-        Agent::Antigravity => antigravitys().into_iter().chain(ours()).any(|record| real(&record) == folder),
-    }
 }
 
 #[cfg(test)]

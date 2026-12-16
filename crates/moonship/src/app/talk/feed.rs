@@ -3,7 +3,7 @@
 //! folded to one line and their last words. Built from the items, laid out
 //! to the column's width, and kept until either changes.
 
-use super::asking::beforehand;
+use super::asking::of_trust;
 use super::model::{Conversation, Item};
 use super::text::{self, Ink, Laid, Line, Run};
 use crate::app::{glyphs::Style, icons::Icon};
@@ -615,7 +615,7 @@ impl<'a> Builder<'a> {
                 let yes = named.as_ref().is_none_or(|c| !c.flag("no"));
                 let said = if item.str("state") == "gone" {
                     format!("{} (withdrawn)", item.str("title"))
-                } else if item.str("of") == "allow" && beforehand(item) {
+                } else if item.str("of") == "allow" && of_trust(item) {
                     if yes { "Trusted" } else { "Not trusted:" }.into()
                 } else if item.str("of") == "allow" {
                     match named.as_ref().and_then(|c| c.str("name")) {
@@ -633,7 +633,7 @@ impl<'a> Builder<'a> {
                 let change = item.j.str("diff").filter(|diff| !diff.is_empty() && !whole.is_empty());
                 let line = match change {
                     Some(_) => item.str("what"),
-                    None if beforehand(item) => item.str("what").trim_end_matches('/').rsplit('/').next().unwrap_or_default(),
+                    None if of_trust(item) => item.str("what").trim_end_matches('/').rsplit('/').next().unwrap_or_default(),
                     None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
                 };
                 let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
@@ -994,14 +994,14 @@ mod tests {
 
     #[test]
     fn a_trusted_folder_goes_by_its_name() {
-        let ask = |choice: &str| format!(r#"{{"n":1,"set":[{{"id":"trust-1","kind":"ask","at":1,"of":"allow","title":"Do you trust this folder?","what":"/Users/ada/Developer/orbit","state":"answered","answer":{{"by":"Ada","choice":"{choice}"}},"choices":[{{"id":"trust","name":"Trust and Go On","main":true}},{{"id":"deny","name":"Don’t Trust","no":true}}]}}]}}"#);
+        let ask = |choice: &str| format!(r#"{{"n":1,"set":[{{"id":"trust-1","kind":"ask","at":1,"of":"allow","trust":true,"title":"Do you trust this folder?","what":"/Users/ada/Developer/orbit","state":"answered","answer":{{"by":"Ada","choice":"{choice}"}},"choices":[{{"id":"trust","name":"Trust and Go On","main":true}},{{"id":"deny","name":"Don’t Trust","no":true}}]}}]}}"#);
         let said = |choice: &str| build(&conversation(&[&ask(choice)]), &mut Cache::default(), &Opened::default(), 600., 0.).rows.iter().map(words).collect::<Vec<_>>();
         assert_eq!((said("trust"), said("deny")), (vec!["Trusted orbit · you, on Ada".to_owned()], vec!["Not trusted: orbit · you, on Ada".to_owned()]));
     }
 
     #[test]
     fn an_allowed_change_goes_by_its_files_name_and_opens_to_the_change() {
-        let ask = |id: &str, rest: &str| format!(r#"{{"id":"{id}","kind":"ask","turn":"t","of":"allow","state":"answered","answer":{{"by":"Ada","choice":"allow"}},"choices":[{{"id":"allow","name":"Allow","main":true}}],{rest}}}"#);
+        let ask = |id: &str, rest: &str| format!(r#"{{"id":"{id}","kind":"ask","of":"allow","state":"answered","answer":{{"by":"Ada","choice":"allow"}},"choices":[{{"id":"allow","name":"Allow","main":true}}],{rest}}}"#);
         let diff = r#"--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,2 @@\n+One\n+Two\n"#;
         let file = ask("a1", &format!(r#""at":1,"title":"Write this file?","what":"notes.md","code":"{diff}","diff":"{diff}""#));
         let run = ask("a2", r#""at":2,"title":"Run this command?","code":"cd /tmp/orbit && cargo test","short":"cargo test""#);

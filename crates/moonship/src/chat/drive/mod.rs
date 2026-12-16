@@ -130,13 +130,14 @@ impl Gate {
         self.asked += 1;
         let id = format!("trust-{}-{}", self.asked, &crate::chat::journal_id()[..8]);
         self.card = Some(id.clone());
-        let shown = crate::chat::trust::shown(self.agent, &self.folder);
+        let shown = crate::chat::trust::shown(&self.folder);
         Some(
             J::obj()
                 .with("id", id)
                 .with("kind", "ask")
                 .with("of", "allow")
                 .with("title", "Do you trust this folder?")
+                .with("trust", true)
                 .with("what", shown.display().to_string())
                 .with("why", format!("{} can read, change and run files here, and settings kept in the folder can run commands without asking.", self.name))
                 .with("choices", J::Arr(vec![J::obj().with("id", "trust").with("name", "Trust and Go On").with("main", true), J::obj().with("id", "deny").with("name", "Don’t Trust").with("no", true)]))
@@ -153,7 +154,7 @@ impl Gate {
         self.card = None;
         let yes = choice == "trust";
         if yes {
-            let _ = crate::chat::trust::remember(&crate::chat::trust::shown(self.agent, &self.folder));
+            let _ = crate::chat::trust::remember(&crate::chat::trust::shown(&self.folder));
             self.open = true;
         }
         Some(yes)

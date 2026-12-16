@@ -410,7 +410,7 @@ fn what_is_written_while_trust_is_asked_waits_for_the_agent_and_answers_nothing(
     let host = Client::new();
     let script = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
-{"after":0,"hold":true,"set":[{"id":"trust-1","kind":"ask","of":"allow","title":"Do you trust this folder?","what":"/Users/ada/orbit","why":"Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.","choices":[{"id":"trust","name":"Trust and Go On","main":true},{"id":"deny","name":"Don’t Trust","no":true}],"state":"open"}]}
+{"after":0,"hold":true,"set":[{"id":"trust-1","kind":"ask","of":"allow","trust":true,"title":"Do you trust this folder?","what":"/Users/ada/orbit","why":"Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.","choices":[{"id":"trust","name":"Trust and Go On","main":true},{"id":"deny","name":"Don’t Trust","no":true}],"state":"open"}]}
 {"after":0,"set":[{"id":"i4","kind":"text","text":"Here."}]}
 "#;
     let id = play(&host, script);
