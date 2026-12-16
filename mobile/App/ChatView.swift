@@ -27,6 +27,7 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollPosition($position)
+            .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height - geometry.visibleRect.maxY < 48
@@ -93,21 +94,26 @@ struct ChatRowView: View {
             ChatMarkdownView(blocks: ChatMarkdown.blocks(item.text, open: item.open))
         case .thought(let item):
             ChatThought(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
-        case .step(let item):
-            ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal) {
-                toggle(item.id)
-            }
-        case .folded(let id, let steps):
-            Button {
-                toggle("fold-" + id)
-            } label: {
-                HStack(spacing: 4) {
-                    Text(ChatTime.summary(steps))
-                    Image(systemName: "chevron.forward").font(.system(size: 11, weight: .semibold))
+        case .steps(let id, let folded, let shown):
+            VStack(alignment: .leading, spacing: 0) {
+                if !folded.isEmpty {
+                    Button {
+                        toggle("fold-" + id)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(ChatTime.summary(folded))
+                            Image(systemName: "chevron.forward").font(.system(size: 11, weight: .semibold))
+                        }
+                        .font(.system(size: 14.5)).foregroundStyle(Ink.secondary).frame(minHeight: 34)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .font(.system(size: 14.5)).foregroundStyle(Ink.secondary).frame(minHeight: 34)
+                ForEach(shown) { item in
+                    ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal) {
+                        toggle(item.id)
+                    }
+                }
             }
-            .buttonStyle(.plain)
         case .plan(let item):
             ChatPlan(item: item)
         case .note(let item):
@@ -193,13 +199,13 @@ enum ChatTime {
         var counts = [String: Int]()
         for step in steps { counts[step["verb"]?.string ?? "tool", default: 0] += 1 }
         let parts: [(String, (Int) -> String)] = [
-            ("read", { String(localized: "read \($0) files") }),
-            ("edit", { String(localized: "edited \($0) files") }),
-            ("run", { String(localized: "ran \($0) commands") }),
-            ("search", { String(localized: "searched \($0) times") }),
-            ("fetch", { String(localized: "fetched \($0) pages") }),
-            ("agent", { String(localized: "ran \($0) agents") }),
-            ("tool", { String(localized: "used \($0) tools") }),
+            ("read", { $0 == 1 ? String(localized: "read 1 file") : String(localized: "read \($0) files") }),
+            ("edit", { $0 == 1 ? String(localized: "edited 1 file") : String(localized: "edited \($0) files") }),
+            ("run", { $0 == 1 ? String(localized: "ran 1 command") : String(localized: "ran \($0) commands") }),
+            ("search", { $0 == 1 ? String(localized: "searched once") : String(localized: "searched \($0) times") }),
+            ("fetch", { $0 == 1 ? String(localized: "fetched 1 page") : String(localized: "fetched \($0) pages") }),
+            ("agent", { $0 == 1 ? String(localized: "ran 1 agent") : String(localized: "ran \($0) agents") }),
+            ("tool", { $0 == 1 ? String(localized: "used 1 tool") : String(localized: "used \($0) tools") }),
         ]
         let text = parts.compactMap { verb, words in counts[verb].map(words) }.joined(separator: ", ")
         return text.prefix(1).uppercased() + text.dropFirst()
@@ -247,6 +253,9 @@ struct ChatStep: View {
                     Group {
                         if running {
                             ProgressView().controlSize(.mini)
+                        } else if item["verb"]?.string == "run" {
+                            Text(verbatim: "›_").font(.system(size: 13, weight: .medium, design: .monospaced))
+                                .foregroundStyle(item.state == "failed" ? Ink.failed : Ink.secondary)
                         } else {
                             Image(systemName: icon).font(.system(size: 13))
                                 .foregroundStyle(item.state == "failed" ? Ink.failed : Ink.secondary)

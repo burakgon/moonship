@@ -98,9 +98,9 @@ final class ChatFeed {
         case turn(ChatItem, open: Bool)
         case text(ChatItem)
         case thought(ChatItem)
-        case step(ChatItem)
-        /// Steps folded into one line, "Read 3 files, ran 2 commands ›".
-        case folded(id: String, [ChatItem])
+        /// Steps in a row: those folded into one line, "Read 3 files, ran 2
+        /// commands ›", then the ones shown.
+        case steps(id: String, folded: [ChatItem], shown: [ChatItem])
         case plan(ChatItem)
         case note(ChatItem)
         case ask(ChatItem)
@@ -109,11 +109,10 @@ final class ChatFeed {
 
         var id: String {
             switch self {
-            case .user(let item), .text(let item), .thought(let item), .step(let item), .plan(let item),
-                .note(let item), .ask(let item):
+            case .user(let item), .text(let item), .thought(let item), .plan(let item), .note(let item), .ask(let item):
                 item.id
             case .turn(let item, _): "turn-" + item.id
-            case .folded(let id, _): "fold-" + id
+            case .steps(let id, _, _): "steps-" + id
             case .files(let item): "files-" + item.id
             }
         }
@@ -136,10 +135,9 @@ final class ChatFeed {
             defer { steps = [] }
             let id = steps[0].id
             if !open && steps.count > 3 && !opened.contains("fold-" + id) {
-                rows.append(.folded(id: id, Array(steps.dropLast(3))))
-                rows += steps.suffix(3).map(Row.step)
+                rows.append(.steps(id: id, folded: Array(steps.dropLast(3)), shown: Array(steps.suffix(3))))
             } else {
-                rows += steps.map(Row.step)
+                rows.append(.steps(id: id, folded: [], shown: steps))
             }
         }
         for item in items {

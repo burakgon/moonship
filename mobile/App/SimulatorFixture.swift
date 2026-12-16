@@ -112,6 +112,20 @@
             show(host)
             if ProcessInfo.processInfo.arguments.contains("-MoonshipTestList") { compactColumn = .sidebar }
             host.connect(credential: login)
+            // -MoonshipTestChat: open the first Terminal that holds a chat, once it is listed.
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestChat") {
+                Task { @MainActor [weak self, weak host] in
+                    for _ in 0..<100 {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        guard let self, let host else { return }
+                        if let chat = host.layout.chats.keys.sorted().first, host.terminals[chat] != nil {
+                            self.select(host, chat)
+                            self.compactColumn = .detail
+                            return
+                        }
+                    }
+                }
+            }
             return true
         }
     }
