@@ -89,8 +89,8 @@ impl Bar {
                     "New Pane Below (⇧⌘D)"
                 }
             }
-            Button::Tool(tool) => tool.tip(),
-            Button::Terminals => "Find a terminal or project",
+            Button::Tool(tool) => return Some(self.tool_tip(tool)),
+            Button::Terminals => "Find a terminal, project or command",
             Button::NewTerminal => "Open a terminal, chat, file or browser tab",
             Button::Computers => "Computers",
             Button::Unread => "Show all unread terminals on this computer",

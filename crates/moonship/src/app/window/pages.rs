@@ -232,41 +232,43 @@ impl Pages {
 impl Viewer {
     pub(super) fn new_selected_workspace(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
+        let id = bar.focus().unwrap_or(0);
         if let Some(ws) = bar.creation_source() {
-            self.new_workspace(view, ws.id.clone());
-        } else if bar.projects.workspaces.is_empty() {
-            self.open_workspaces(view, bar.focus().unwrap_or(0), true);
-        } else {
-            self.show_page(view, Tool::Board);
+            self.compose_workspace(view, ws.id.clone(), None, false);
+        } else if bar.projects.ready || bar.projects.error.is_some() {
+            // No project yet, or a computer that does not keep any: there
+            // the branches of the folder in front have a list.
+            self.open_workspaces(view, id, bar.projects.ready || id == 0);
         }
     }
 
     pub(super) fn new_project_workspace(&mut self, view: View, root: String) {
         let Some(bar) = &self.bar else { return };
-        if let Some(ws) = bar.projects.workspaces.iter()
-            .filter(|ws| ws.root == root)
-            .min_by_key(|ws| ws.folder != root)
-        {
-            self.new_workspace(view, ws.id.clone());
+        if let Some(ws) = bar.projects.main(&root) {
+            self.compose_workspace(view, ws.id.clone(), None, false);
         }
     }
 
+    /// From a row: a checkout of its own goes on from its branch. The
+    /// project's own folder starts where the project does.
     pub(super) fn new_workspace(&mut self, view: View, id: String) {
-        self.compose_workspace(view, id, None);
+        let Some(bar) = &self.bar else { return };
+        let here = bar.projects.workspaces.iter().any(|ws| ws.id == id && ws.linked());
+        self.compose_workspace(view, id, None, here);
     }
 
-    fn compose_workspace(&mut self, view: View, id: String, task: Option<LinkedTask>) {
+    fn compose_workspace(&mut self, view: View, id: String, task: Option<LinkedTask>, here: bool) {
         let Some(bar) = &self.bar else { return };
         if self.connection.stale() || self.connection.retired() || !bar.projects.ready {
             return;
         }
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
         if let Some(w) = &mut self.workspaces
-            && w.connection.same(&self.connection) && w.starting()
+            && w.connection.same(&self.connection) && w.making().is_some()
         {
             w.visible = true;
         } else {
-            self.workspaces = Some(Workspaces::create(view, ws, self.connection.clone(), task, &bar.projects));
+            self.workspaces = Some(Workspaces::create(view, bar, ws, self.connection.clone(), task, here));
         }
         self.pressed = None;
         self.pages.pressed = None;

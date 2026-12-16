@@ -78,6 +78,12 @@ pub struct List {
     pub(super) unread: bool,
     inset: i32,
 }
+impl List {
+    /// Whether there is another computer to go to.
+    pub(super) fn several(&self) -> bool {
+        self.groups.len() > 1
+    }
+}
 impl Default for List {
     fn default() -> Self {
         Self {

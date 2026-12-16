@@ -562,6 +562,11 @@ impl Captions<'_> {
             ws.issue.rfind('#').map_or(ws.issue.as_str(), |at| &ws.issue[at..])
         };
         let space = if link.is_empty() { room } else { room.saturating_sub(link.len() + 2) };
+        // Every project has a "main". Its own folder goes by its name.
+        if ws.main() {
+            let title = projects::project_name(&ws.project, ws.shared_prefix, ((width - 5.) / 7.8) as usize);
+            return (title, Cow::Borrowed(&ws.name), link);
+        }
         let project = projects::project_name(&ws.project, ws.shared_prefix, space);
         (Cow::Borrowed(&ws.name), project, link)
     }

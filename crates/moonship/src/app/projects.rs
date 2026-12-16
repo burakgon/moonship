@@ -32,6 +32,17 @@ impl Workspace {
         }
     }
 
+    /// The project's own folder, with the Terminals that were always
+    /// there. It goes by the project's name.
+    pub fn main(&self) -> bool {
+        self.folder == self.root && !self.shared
+    }
+
+    /// A checkout beside the project's own folder, with its own branch.
+    pub fn linked(&self) -> bool {
+        self.git && self.folder != self.root
+    }
+
     pub fn matches(&self, lower: &str) -> bool {
         [&self.project, &self.name, &self.branch, &self.issue, &self.folder].iter()
             .any(|s| s.to_lowercase().contains(lower))
@@ -270,6 +281,16 @@ fn decode(body: &str) -> Option<Directory> {
     })
 }
 
+/// Save a folder on this computer, and tell its workspace: of the checkout
+/// it is in, if it is inside one.
+pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
+    let body = request(computer, &["add", path])?;
+    let listed = decode(&body).map(|listing| listing.workspaces).unwrap_or_default();
+    // Those that share a folder come after the one it belongs to.
+    let owner = listed.into_iter().rev().filter(|ws| std::path::Path::new(path).starts_with(&ws.folder));
+    owner.max_by_key(|ws| ws.folder.len()).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
+}
+
 pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
     if computer.stale() || computer.retired() {
         return Err("Reconnect to this computer.".into());
@@ -354,6 +375,24 @@ impl Projects {
         self.by_terminal = index;
         self.last_used.retain(|id, _| self.by_terminal.contains_key(id));
         true
+    }
+
+    /// The workspace that stands for a project: its own folder, or else the
+    /// first checkout Moonship knows of it.
+    pub fn main(&self, root: &str) -> Option<&Workspace> {
+        self.workspaces.iter().filter(|ws| ws.root == root).min_by_key(|ws| (ws.folder != root, ws.shared))
+    }
+
+    /// Each project once, in the order of the list.
+    pub fn mains(&self) -> impl Iterator<Item = &Workspace> {
+        let mut seen = HashSet::new();
+        self.workspaces.iter().filter(move |ws| seen.insert(&ws.root)).filter_map(|ws| self.main(&ws.root))
+    }
+
+    /// Where the user worked last, of the Terminals still open.
+    pub fn latest(&self) -> Option<&Workspace> {
+        let (&id, _) = self.last_used.iter().max_by_key(|&(id, &used)| (used, *id))?;
+        self.workspace(id)
     }
 
     pub fn grouped(&self) -> bool {

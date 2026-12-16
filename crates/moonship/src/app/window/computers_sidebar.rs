@@ -373,6 +373,7 @@ impl Viewer {
             }
         }
         entries.extend(saved);
+        entries.extend(super::super::switcher::Jump::commands(&self.connection));
         Some(Switcher::terminals(entries))
     }
 

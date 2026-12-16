@@ -15,6 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 pub const REQUEST_LIMIT: usize = 32 << 10;
+pub(crate) use catalog::FULL;
 pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
 const REPLY_LIMIT: usize = 8 << 20;
 const UNKNOWN: &str = "Unknown Projects command.";

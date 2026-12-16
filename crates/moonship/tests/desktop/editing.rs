@@ -329,6 +329,11 @@ fn the_text_of_every_tool_answers_them_and_the_file_behind_does_not() {
             until(|| app.scene().lines().any(|l| l.starts_with(&format!("{clicked} "))));
             app.click(clicked);
         }
+        if tool == "a new workspace" {
+            // It suggests a name, all of it selected.
+            until(|| app.scene().contains("workspace-title Workspace 1\n"));
+            press(&mut app, 0, BACKSPACE);
+        }
         // Until what it read has arrived.
         let mut empty = Vec::new();
         until(|| {

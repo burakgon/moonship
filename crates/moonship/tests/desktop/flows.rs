@@ -199,10 +199,25 @@ fn relaunch_after_explicitly_closing_all_work_does_not_invent_a_home_project() {
     until(|| app.scene().contains("project-row Orbit "));
     let scene = app.scene();
     assert!(
-        !scene.contains("pane ") && scene.contains("empty workspaces ") && scene.contains("empty folder "),
+        !scene.contains("pane ") && scene.contains("empty new-workspace ") && scene.contains("empty open-folder "),
         "{scene}"
     );
-    app.click("empty workspaces");
+    // The form knows the only project. Escape leaves the window as it was.
+    app.click("empty new-workspace");
+    until(|| app.scene().contains("workspace-project Orbit"));
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains("empty open-folder "));
+    app.click("empty open-folder");
+    until(|| app.scene().contains("workspace openfolder "));
+    send_key(&mut app, 0x35, 0);
+    // Without the Sidebar the saved workspaces are a step away.
+    app.ask("resize 389 620");
+    let narrow = app.scene();
+    assert!(
+        !narrow.contains("project-row ") && narrow.contains("empty new-workspace ") && narrow.contains(" Quick open\n"),
+        "{narrow}"
+    );
+    app.click("empty board");
     until(|| app.scene().contains("board-card Orbit "));
     app.click("board-card Orbit");
     app.click("board open");

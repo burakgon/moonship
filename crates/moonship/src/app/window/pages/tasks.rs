@@ -381,7 +381,7 @@ impl Viewer {
                 let kind = if item.pr { "PR" } else { "Issue" };
                 let name = format!("{kind} {n} {}", item.title);
                 let task = LinkedTask { link, name, pr: item.pr };
-                self.compose_workspace(view, ws.id.clone(), Some(task));
+                self.compose_workspace(view, ws.id.clone(), Some(task), false);
             }
             Intent::Browse => {
                 let url = item.url.clone();

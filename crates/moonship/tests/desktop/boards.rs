@@ -482,7 +482,7 @@ fn github_tasks_can_target_a_saved_workspace_without_opening_a_terminal_or_chang
     assert!(app.scene().contains(&format!("pane {other} ")));
     assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
     host.ok(&["close", &other]);
-    until(|| app.scene().contains("empty workspaces "));
+    until(|| app.scene().contains("empty new-workspace "));
     app.ask("github-tasks");
     until(|| app.scene().contains("task-workspace main "));
     app.click("task-workspace main");

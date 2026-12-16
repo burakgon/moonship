@@ -307,6 +307,45 @@ fn describe(root: &str, home: &Path) -> Result<Project> {
     })
 }
 
+/// What a base says instead of where it is, when a separate task starts
+/// there whatever is checked out.
+pub const DEFAULT: &str = "Default branch";
+
+/// The branch the repository is cloned at, or one of the usual names. Its
+/// remote copy is taken once the local one is behind it: nobody has to
+/// pull in the main folder while the work is in others.
+fn mark_default(root: &str, bases: &mut [Base]) {
+    let dir = Path::new(root);
+    let ask = |args: &[&str]| git(dir, args, None, super::FAILED).ok();
+    let cloned = ask(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+        .and_then(|out| String::from_utf8(out).ok())
+        .and_then(|name| name.trim().strip_prefix("refs/remotes/origin/").map(str::to_owned));
+    let names = cloned.as_deref().into_iter().chain(["main", "master"]);
+    let place = |name: &str, remote: bool| {
+        bases.iter().position(|b| (b.detail == "Remote branch") == remote && b.name == name)
+    };
+    let found = names.map(|name| (name, place(name, false), place(&format!("origin/{name}"), true)));
+    let default = match found.into_iter().find(|(_, local, remote)| local.is_some() || remote.is_some()) {
+        Some((name, Some(local), Some(remote))) => {
+            let newer = bases[local].short != bases[remote].short
+                && ask(&[
+                    "merge-base",
+                    "--is-ancestor",
+                    &format!("refs/heads/{name}"),
+                    &format!("refs/remotes/origin/{name}"),
+                ])
+                .is_some();
+            if newer { remote } else { local }
+        }
+        Some((_, local, remote)) => local.or(remote).unwrap_or(0),
+        None => 0,
+    };
+    // The first is the branch checked out here, and says so.
+    if default > 0 {
+        bases[default].detail = DEFAULT.into();
+    }
+}
+
 fn ensure_parent(project: &Project, home: &Path) -> Result<()> {
     let path = Path::new(&project.destination);
     let parent = path.parent().ok_or(Issue::NoAccess)?;

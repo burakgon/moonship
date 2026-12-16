@@ -197,7 +197,7 @@ impl Scene {
                     .workspaces
                     .iter()
                     .find(|ws| ws.id == bot.workspace)
-                    .map_or("", |ws| if ws.root == ws.folder { &ws.project } else { &ws.name });
+                    .map_or("", |ws| if ws.main() { &ws.project } else { &ws.name });
                 let status = if state_label.is_some() { label(bot) } else { frequency(bot.minutes) };
                 p.text(
                     Rect { y: r.y + px(20.), ..r },

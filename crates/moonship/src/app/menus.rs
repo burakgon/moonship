@@ -370,6 +370,7 @@ pub const APP: [Menu; 8] = [
         title: "File",
         items: &[
             Do("New Terminal", Command::NewTerminal as isize, "t", COMMAND),
+            Do("New Workspace…", Command::NewWorkspace as isize, "", 0),
             Do("New Helper", Command::NewHelper as isize, "t", COMMAND | OPTION),
             Do("New Pane to the Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("New Pane Below", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),

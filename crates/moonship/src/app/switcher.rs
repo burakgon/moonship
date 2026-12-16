@@ -18,6 +18,7 @@ pub(super) use terminals::{Destination, Jump};
 
 use super::card;
 use super::glyphs::Style;
+use super::menus::{self, Command};
 use super::renderer::{Align, Mark};
 use super::sidebar::{Bar, Rect};
 use super::text_field::{Place, Shown, TextField};
@@ -46,8 +47,8 @@ mod size {
 }
 
 /// What the field says with nothing typed, and the list with nothing found.
-const PROMPT: &str = "Find a terminal or project";
-const NONE: &str = "No matching terminal or project";
+const PROMPT: &str = "Find a terminal, project or command";
+const NONE: &str = "No matching terminal, project or command";
 
 /// The switcher's state: what is typed, and which of what it matches is
 /// chosen, counted from the first.
@@ -692,10 +693,8 @@ impl Card {
                     "Go to a Helper"
                 } else if switcher.unread {
                     "Search unread terminals"
-                } else if room < self.px(315.) {
-                    PROMPT
                 } else {
-                    "Find a terminal by computer, agent, folder or status"
+                    PROMPT
                 };
                 marks.push(label(Cow::Borrowed(hint), chrome.secondary));
             }
@@ -782,7 +781,7 @@ impl Card {
         }
         for &(id, rect) in &self.rows {
             if self.commands {
-                if let Some(action) = actions().find(|a| a.id == id) {
+                if let Some(action) = actions().find(|a| a.command as u32 == id) {
                     self.action_row(action, rect, Some(id) == chosen, theme, marks);
                 }
             } else if let Some(choice)=switcher.launcher.as_ref().and_then(|l|l.choices.get(id as usize)){
@@ -833,21 +832,40 @@ impl Card {
 /// Commands come from the menus so the labels and keyboard equivalents
 /// stay in sync. A choice never forwards the search query to a Terminal.
 struct Action {
-    id: u32,
+    command: Command,
     title: &'static str,
     key: &'static str,
     flags: usize,
     menu: &'static str,
 }
 
+/// What the palette offers before anything is typed, and the order of
+/// commands that match as well as each other.
+const FIRST: [Command; 10] = [
+    Command::GoToTerminal,
+    Command::NewWorkspace,
+    Command::NewTerminal,
+    Command::NewTask,
+    Command::NewHelper,
+    Command::Browser,
+    Command::NewPaneRight,
+    Command::NewPaneBelow,
+    Command::ShowWaitingAgent,
+    Command::Settings,
+];
+
+fn priority(command: Command) -> usize {
+    FIRST.iter().position(|&first| first == command).unwrap_or(FIRST.len())
+}
+
 fn actions() -> impl Iterator<Item = Action> {
-    use super::menus::{APP, Command};
-    APP.into_iter().flat_map(|menu| {
+    menus::APP.into_iter().flat_map(|menu| {
         menu.items.iter().filter_map(move |item| {
             let &desktop::window::MenuItem::Command(mut title, tag, key, flags) = item else {
                 return None;
             };
-            match Command::numbered(tag)? {
+            let command = Command::numbered(tag)?;
+            match command {
                 Command::Commands
                 | Command::Quit
                 | Command::ClearScrollback
@@ -859,7 +877,7 @@ fn actions() -> impl Iterator<Item = Action> {
                 _ => {}
             }
             Some(Action {
-                id: tag as u32,
+                command,
                 title,
                 menu: menu.title,
                 key,
@@ -869,54 +887,53 @@ fn actions() -> impl Iterator<Item = Action> {
     })
 }
 
+/// Other words a command is looked for by.
+fn aliases(command: Command) -> &'static str {
+    match command {
+        Command::Browser => "chromium chrome web split panel",
+        Command::BrowserTab => "chromium web open link url",
+        Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python",
+        Command::ForwardedPorts => "manage open copy stop close port forwards remote ssh tunnels",
+        Command::OpenFile => "open file quick find project source code edit lines text search recent path",
+        Command::Projects => "folders workspace tree projects jobs projeler",
+        Command::TerminalList => "list tree helpers sessions pin order terminals",
+        Command::Board => "kanban projects board stage review tasks durum pano",
+        Command::Tasks => "github tasks issues pull requests board",
+        Command::Bots => "bots assistants routines local schedules recurring",
+        Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",
+        Command::OpenFolder => "browse directory files project open new terminal path git",
+        Command::NewTask => "new task ask an agent send message assign compose prompt question ajan sor yeni görev",
+        Command::NewWorkspace => "create start worktree branch project separate task agent yeni çalışma alanı dal",
+        Command::AgentTab => "new agent tab interactive tools mcp claude codex opencode pi ajan araçları yeni sekme",
+        Command::AgentInbox => {
+            "agents replies reply pending questions tasks results alerts attention approval sorular yanıt bekleyen görevler"
+        }
+        Command::Workspaces => "git worktree project new workspace folder branch start agent switch",
+        Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare",
+        Command::Direct => "quic sharing access permissions devices settings iphone mobile wifi tailscale",
+        Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device",
+        Command::Computers => "bridge remote ssh connect network machines",
+        Command::MarkupBrowser => "annotate feedback capture draw",
+        Command::RestoreBrowser => "recover session group",
+        Command::NewPaneBelow => "split bottom horizontal",
+        Command::NewPaneRight => "split side vertical",
+        Command::SetUpAgents => "skill install codex claude",
+        Command::GoToTerminal => "switch search quick open saved project workspace",
+        Command::Settings => "preferences theme font",
+        _ => "",
+    }
+}
+
 pub fn matching_actions(query: &str) -> Vec<u32> {
-    use super::menus::Command;
-    let rows: Vec<_> = actions()
-        .map(|a| {
-            let aliases = match Command::numbered(a.id as isize) {
-                Some(Command::Browser) => "chromium chrome web split panel",
-                Some(Command::BrowserTab) => "chromium web open link url",
-                Some(Command::DevelopmentServers) => {
-                    "find local remote dev servers localhost port preview vite node python"
-                }
-                Some(Command::ForwardedPorts) => "manage open copy stop close port forwards remote ssh tunnels",
-                Some(Command::OpenFile) => "open file quick find project source code edit lines text search recent path",
-                Some(Command::Projects) => "folders workspace tree projects jobs projeler",
-                Some(Command::TerminalList) => "list tree helpers sessions pin order terminals",
-                Some(Command::Board) => "kanban projects board stage review tasks durum pano",
-                Some(Command::Tasks) => "github tasks issues pull requests board",
-                Some(Command::Bots) => "bots assistants routines local schedules recurring",
-                Some(Command::WhatsNew) => "what's new whats new changelog release notes version updates yenilikler sürüm",
-                Some(Command::OpenFolder) => "browse directory files project open new terminal path git",
-                Some(Command::NewTask) => "new task ask an agent send message assign compose prompt question ajan sor yeni görev",
-                Some(Command::AgentTab) => "new agent tab interactive tools mcp claude codex opencode pi ajan araçları yeni sekme",
-                Some(Command::AgentInbox) => "agents replies reply pending questions tasks results alerts attention approval sorular yanıt bekleyen görevler",
-                Some(Command::Workspaces) => "git worktree project new workspace folder branch start agent switch",
-                Some(Command::Review) => "git diff changes staged unstaged files patch review hunk history commit notes compare",
-                Some(Command::Direct) => "quic sharing access permissions devices settings iphone mobile wifi tailscale",
-                Some(Command::PairPhone) => "direct qr pair scan ios ipad iphone mobile device",
-                Some(Command::Computers) => "bridge remote ssh connect network machines",
-                Some(Command::MarkupBrowser) => "annotate feedback capture draw",
-                Some(Command::RestoreBrowser) => "recover session group",
-                Some(Command::NewPaneBelow) => "split bottom horizontal",
-                Some(Command::NewPaneRight) => "split side vertical",
-                Some(Command::SetUpAgents) => "skill install codex claude",
-                Some(Command::GoToTerminal) => "switch search quick open saved project workspace",
-                Some(Command::Settings) => "preferences theme font",
-                _ => "",
-            };
-            (a.id, a.title, a.menu, format!("{} {aliases}", a.key))
-        })
-        .collect();
+    let rows: Vec<_> =
+        actions().map(|a| (a.command as u32, a.title, a.menu, format!("{} {}", a.key, aliases(a.command)))).collect();
     let mut matches = rank(
         query,
         rows.iter()
             .map(|&(id, title, menu, ref keys)| (id, title, menu, keys.as_str())),
     );
     if query.trim().is_empty() {
-        let first = [Command::GoToTerminal, Command::NewTerminal, Command::NewHelper, Command::Browser,
-                     Command::NewPaneRight, Command::NewPaneBelow, Command::ShowWaitingAgent, Command::Settings];
-        matches.sort_by_key(|&id| first.iter().position(|&cmd| cmd as u32 == id).unwrap_or(first.len()));
+        matches.sort_by_key(|&id| Command::numbered(id as isize).map_or(FIRST.len(), priority));
     }
     matches
 }

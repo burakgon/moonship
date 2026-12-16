@@ -141,6 +141,50 @@ fn a_workspace_never_repairs_existing_folders_or_follows_a_replaced_parent() {
 }
 
 #[test]
+fn a_separate_task_starts_from_the_newest_copy_of_the_default_branch_whatever_is_checked_out() {
+    let ex = Example::new(true);
+    let default = || {
+        let mut bases = ex.list().bases;
+        mark_default(&ex.root, &mut bases);
+        assert_eq!(bases[0].detail, "Current branch");
+        assert!(bases.iter().filter(|b| b.detail == DEFAULT).count() <= 1);
+        let found = bases.iter().find(|b| b.detail == DEFAULT).unwrap_or(&bases[0]);
+        found.name.clone()
+    };
+    assert_eq!(default(), "main");
+    let first = ex.git(&["rev-parse", "HEAD"]);
+    ex.git(&["update-ref", "refs/remotes/origin/main", first.trim()]);
+    assert_eq!(default(), "main", "the same commit");
+    ex.git(&["switch", "-qc", "login"]);
+    ex.save("title", "login");
+    ex.git(&["commit", "-qam", "Login"]);
+    assert_eq!(default(), "main", "not the unfinished work in this folder");
+    // Somebody else's work, fetched and not pulled.
+    ex.git(&["update-ref", "refs/remotes/origin/main", "login"]);
+    assert_eq!(default(), "origin/main");
+    ex.git(&["switch", "-q", "main"]);
+    assert_eq!(default(), "origin/main", "main is checked out, and behind");
+    ex.save("title", "mine");
+    ex.git(&["commit", "-qam", "Not pushed"]);
+    assert_eq!(default(), "main", "both have work of their own");
+    // The remote says which one it is.
+    ex.git(&["update-ref", "refs/remotes/origin/develop", "login"]);
+    ex.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop"]);
+    assert_eq!(default(), "origin/develop");
+    ex.git(&["branch", "develop", "login"]);
+    assert_eq!(default(), "develop");
+    // No usual name: what is checked out here.
+    for name in ["main", "develop"] {
+        ex.git(&["update-ref", "-d", &format!("refs/remotes/origin/{name}")]);
+    }
+    ex.git(&["branch", "-m", "main", "trunk"]);
+    ex.git(&["branch", "-D", "develop"]);
+    assert_eq!(default(), "trunk");
+    ex.git(&["switch", "-q", "--detach"]);
+    assert_eq!(default(), "HEAD");
+}
+
+#[test]
 fn an_unborn_project_can_be_opened_without_inventing_a_base() {
     let ex = Example::new(false);
     let p = ex.list();
@@ -157,6 +201,7 @@ fn a_saved_workspace_on_the_bridge_cannot_browse_or_relink_existing_checkouts() 
     let saved = Call::saved(id, folder, "team/Orbit#8");
     let valid = [
         saved.clone(),
+        saved.clone().with_default(),
         saved.clone().launch(Launch {
             target: Target::New { base: [2; 32], name: "orbit".into() },
             agent: "codex".into(),

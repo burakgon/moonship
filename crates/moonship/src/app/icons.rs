@@ -47,6 +47,8 @@ pub enum Icon {
     Power,
     More,
     Search,
+    /// Rows of one kind: every Terminal, one under another.
+    List,
     Browser,
     PaneRight,
     PaneBelow,
@@ -148,6 +150,7 @@ pub fn size(icon: Icon) -> (f64, f64) {
         | Icon::Workspace | Icon::Board | Icon::Tasks | Icon::Bot | Icon::Inspector | Icon::Ports | Icon::Phone | Icon::Settings
         | Icon::Power | Icon::More
         | Icon::Search
+        | Icon::List
         | Icon::Browser
         | Icon::Plus
         | Icon::Prompt
@@ -390,6 +393,10 @@ fn shape(icon: Icon) -> ((f64, f64), Vec<Part>) {
             Part { form: Form::Arc { center: (5.9, 5.9), radius: 4.55, from: 0.0, to: TAU, width: 1.45 }, ink: 1.0 },
             line((9.3, 9.3), (12.9, 12.9), 1.65),
         ],
+        Icon::List => [3., 7., 11.]
+            .into_iter()
+            .flat_map(|y| [line((1.9, y), (1.95, y), 1.9), line((5., y), (12.9, y), 1.3)])
+            .collect(),
         Icon::Browser => {
             let ring = Part { form: Form::Arc { center: (7.0,7.0), radius: 5.8, from: 0.0, to: TAU, width: 1.15 }, ink: 1.0 };
             let mut globe = vec![ring, line((1.5,7.0), (12.5,7.0), 1.05)];

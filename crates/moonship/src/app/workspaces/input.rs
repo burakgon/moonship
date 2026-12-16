@@ -32,24 +32,29 @@ impl Workspaces {
     }
     pub fn describe(&self, bar: &Bar, size: (usize, usize), scale: f64, theme: &Theme) -> String {
         if !self.visible {
-            return String::new();
+            return self.making().map(|making| format!("workspace-away {making:?}\n")).unwrap_or_default();
         }
         let mut out = self.scene(bar, size, scale, theme)
             .describe(self.id, self.page, self.problem);
         if let Some(source) = &self.source {
             out.push_str(&format!("workspace-source {}\n", source.id));
-            if source.same_folder {
+            out.push_str(&format!("workspace-project {}\n", crate::app::text_field::visible(&source.label)));
+            if source.sharing() {
                 out.push_str(&format!("workspace-shared {}\n", source.id));
             }
             if let Some(task) = &source.task {
                 out.push_str(&format!("workspace-link {}\n", task.link));
             }
         }
-        if let Some(base) = self.project.as_ref().and_then(|p| self.starting_point(p)) {
+        let start = self.project.as_ref().and_then(|p| self.starting_point(p));
+        if let Some(base) = start.filter(|_| !self.sharing()) {
             out.push_str(&format!("workspace-base {}\n", crate::app::text_field::visible(&base.name)));
+            if self.page == Page::Create && let Ok(name) = self.name(bar) {
+                out.push_str(&format!("workspace-branch ms/{name}\n"));
+            }
         }
-        if self.page == Page::Create && let Ok(name) = self.valid_name() {
-            out.push_str(&format!("workspace-branch ms/{name}\n"));
+        if self.page == Page::Create && !self.title.value.is_empty() {
+            out.push_str(&format!("workspace-title {}\n", crate::app::text_field::visible(&self.title.value)));
         }
         out
     }
@@ -78,13 +83,14 @@ impl Workspaces {
         if self.page != Page::Create {
             return;
         }
-        let cycle: &[Action] = if self.sharing() && self.source.as_ref().is_some_and(|s| s.git) {
-            &[Title, Refresh, Create]
-        } else if self.sharing() {
-            &[Title, Create]
-        } else {
-            &[Title, Base, Program, Create]
-        };
+        let mut cycle = vec![Title];
+        if self.source.as_ref().is_some_and(|source| source.task.is_none()) {
+            cycle.push(Project)
+        }
+        if self.project.as_ref().is_some_and(|p| !p.bases.is_empty()) {
+            cycle.push(Base)
+        }
+        cycle.extend([Program, if self.stuck() { Refresh } else { Create }]);
         let i = cycle.iter().position(|f| *f == self.focus).unwrap_or(0);
         self.focus = cycle[(i + if back { cycle.len() - 1 } else { 1 }) % cycle.len()];
     }
@@ -99,35 +105,28 @@ impl Workspaces {
         if primary && !k.repeat {
             match k.base.to_ascii_lowercase().as_str() {
                 "n" if self.page == Page::List => return Some(New),
-                "r" if matches!(self.page, Page::List | Page::Browse) || self.project.is_none() => return Some(Refresh),
+                "r" if matches!(self.page, Page::List | Page::Browse | Page::Create) => return Some(Refresh),
                 _ => {}
             }
         }
         match k.code {
             0x35 if !k.repeat => {
-                return Some(if self.pending.is_some() {
-                    Close
-                } else {
-                    self.back()
-                });
+                return Some(self.back());
             }
             0x30 => self.tab(k.modifiers & modifiers::SHIFT != 0),
             0x24 | 0x4c if !k.repeat => {
                 if self.page == Page::Browse && primary {
                     return Some(OpenFolder);
                 }
-                if self.project.is_none() && self.page != Page::Browse && !self.sharing() {
-                    return Some(if self.source.is_none() && self.problem == Some(super::Issue::NotRepo) {
-                        Browse
-                    } else {
-                        Refresh
-                    });
+                if self.page == Page::List && self.project.is_none() {
+                    return Some(Refresh);
                 }
                 if self.page == Page::Create {
-                    return Some(if primary || self.focus == Title {
-                        Create
-                    } else {
-                        self.focus
+                    return Some(match self.focus {
+                        _ if self.stuck() => Refresh,
+                        Title => Create,
+                        _ if primary => Create,
+                        other => other,
                     });
                 }
                 return scene
@@ -232,19 +231,19 @@ impl Workspaces {
                 }
             }
             Event::Key(k) if k.kind == Some(KeyKind::Down) => {
-                if self.pending.is_some() {
+                if self.waits() {
                     if k.code == 0x35 && !k.composing {
-                        act = Some(Close)
+                        act = Some(if self.saved() && !self.starting() { Back } else { Close })
                     }
                 } else {
                     let scene = self.scene(bar, size, scale, theme);
                     act = self.key(view, k, &scene)
                 }
             }
-            Event::Text(t) | Event::Paste(t) if self.pending.is_none() => {
+            Event::Text(t) | Event::Paste(t) if !self.waits() => {
                 self.insert(t, matches!(event, Event::Paste(_)))
             }
-            Event::Marked { text, selected } if self.pending.is_none() => {
+            Event::Marked { text, selected } if !self.waits() => {
                 if let Some(f) = self.field() {
                     f.composing = text.clone();
                     f.composing_cursor = *selected
@@ -264,7 +263,7 @@ impl Workspaces {
                 }
                 _ => {}
             },
-            Event::Scroll(s) if self.pending.is_none() && self.page != Page::Create => {
+            Event::Scroll(s) if !self.waits() && self.page != Page::Create => {
                 let scene = self.scene(bar, size, scale, theme);
                 if scene.list.contains(s.x, s.y) {
                     self.scroll = (self.scroll

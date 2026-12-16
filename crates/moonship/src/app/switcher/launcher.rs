@@ -286,6 +286,20 @@ impl Launcher {
                 Icon::Browser,
             ),
             (
+                "workspace",
+                NewWorkspace,
+                "New workspace",
+                "A separate task with its own terminals",
+                Icon::Workspace,
+            ),
+            (
+                "folder",
+                OpenFolder,
+                "Open folder",
+                "Open a project, or a terminal in a folder",
+                Icon::Folder,
+            ),
+            (
                 "right",
                 NewPaneRight,
                 "Split right",
@@ -298,13 +312,6 @@ impl Launcher {
                 "Split down",
                 "Terminal below the current pane",
                 Icon::PaneBelow,
-            ),
-            (
-                "workspaces",
-                Workspaces,
-                "Workspaces",
-                "Open a folder or create a worktree",
-                Icon::Workspace,
             ),
             ("review", Review, "Changes", "Review the Git diff", Icon::Branch),
         ];

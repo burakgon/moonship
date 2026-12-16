@@ -2,14 +2,16 @@
 //! Freeze the order and the connection identity until the card closes.
 //! Partial queries only filter this snapshot. No requests go to a Core.
 
-use super::{Align, Rect, Style, Theme, card, score};
-use crate::app::{connection::Connection, icons::Icon, search::fold, sidebar::Bar};
+use super::{Align, Rect, Style, Theme, actions, aliases, card, priority, score};
+use crate::app::{connection::Connection, icons::Icon, menus::Command, search::fold, sidebar::Bar};
 use crate::app::{projects::Workspace, sidebar::documents::Document};
 
 pub enum Destination {
     Terminal(u32),
     Workspace(String),
     Document { terminal: u32, key: u64 },
+    /// A command of the menus, for those who look for it here.
+    Command(Command),
 }
 
 pub struct Jump {
@@ -266,8 +268,38 @@ impl Jump {
         }
     }
 
+    /// What can be done, beside where to go. A computer elsewhere has no
+    /// browser here.
+    pub fn commands(route: &Connection) -> Vec<Self> {
+        let mut found: Vec<_> = actions()
+            .filter(|a| a.command != Command::GoToTerminal)
+            .filter(|a| !route.remote() || a.command.browser_action().is_none())
+            .collect();
+        found.sort_by_key(|a| priority(a.command));
+        found
+            .into_iter()
+            .map(|a| {
+                let key = a.shortcut();
+                Self {
+                    route: route.clone(),
+                    destination: Destination::Command(a.command),
+                    index: Index::new(a.title, a.menu, "", aliases(a.command), ""),
+                    title: a.title.to_owned(),
+                    folder: if key.is_empty() { a.menu.to_owned() } else { format!("{}  ·  {key}", a.menu) },
+                    app: String::new(),
+                    status: String::new(),
+                    status_label: "",
+                    icon: Icon::Palette,
+                    unread: false,
+                    resume: None,
+                }
+            })
+            .collect()
+    }
+
     pub fn available(&self, bar: &Bar) -> bool {
         match &self.destination {
+            Destination::Command(_) => true,
             Destination::Terminal(id) | Destination::Document { terminal: id, .. } => bar.has_terminal(*id),
             Destination::Workspace(id) => bar.projects.ready && bar.projects.workspaces.iter().any(|ws| ws.id == *id),
         }
@@ -278,6 +310,7 @@ impl Jump {
             Destination::Terminal(id) => id.to_string(),
             Destination::Workspace(id) => format!("workspace-{id}"),
             Destination::Document { key, .. } => format!("document-{key}"),
+            Destination::Command(command) => format!("command-{}", *command as u32),
         };
         if self.route.same(active) {
             key
@@ -294,12 +327,15 @@ impl Jump {
         let normalized = fold(query);
         let phrase = normalized.trim();
         // With no filter preserve the sidebar order and the selected row.
-        // A recent document is an additional result only while searching.
+        // A recent document or a command is an additional result only while
+        // searching.
         if phrase.is_empty() {
             return items
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| !matches!(entry.destination, Destination::Document { .. }))
+                .filter(|(_, entry)| {
+                    !matches!(entry.destination, Destination::Document { .. } | Destination::Command(_))
+                })
                 .map(|(i, _)| i as u32)
                 .collect();
         }
@@ -328,7 +364,14 @@ impl Jump {
                 if required.is_some_and(|id| !matches!(entry.destination, Destination::Terminal(key) if id == key)) {
                     return None;
                 }
-                let total: usize = words.iter().map(|word| entry.index.score(word)).sum::<Option<_>>()?;
+                // Places come first. A command is found by its own words,
+                // not by letters somewhere in them.
+                let (most, after) = match entry.destination {
+                    Destination::Command(_) => (3, 3),
+                    _ => (usize::MAX, 0),
+                };
+                let scores = words.iter().map(|word| entry.index.score(word).filter(|n| *n <= most));
+                let total = after + scores.sum::<Option<usize>>()?;
                 // A project can exist on more than one computer. Keep their
                 // sidebar order even if one resumes a document and one a shell.
                 let resume = required.is_none()
@@ -415,7 +458,10 @@ impl Jump {
                 tint,
             );
         }
-        let mut parts = vec![computer(&self.route).to_owned()];
+        let mut parts = match self.destination {
+            Destination::Command(_) => vec![],
+            _ => vec![computer(&self.route).to_owned()],
+        };
         if let Destination::Terminal(id) = self.destination {
             parts.push(format!("#{id}"));
         }

@@ -1,6 +1,7 @@
 //! The rail, inspector and status bar share geometry with the terminal
 //! viewport. Hiding a surface removes its pointer targets too.
-use super::{Bar, Button, Icon, Mark, Rect, Style, Theme, size};
+use super::{Bar, Button, Icon, Making, Mark, Rect, Rgb, Style, Theme, size};
+use std::borrow::Cow;
 use crate::app::{
     card::{Paint, tint},
     menus::Command,
@@ -87,7 +88,7 @@ impl Tool {
             Self::Agents => "View agents, reply to questions and review results",
             Self::NewAgent => "Ask a question or start a new task in this project",
             Self::Workspaces => "Switch worktrees or open a folder",
-            Self::NewWorkspace => "Create a workspace in the current project",
+            Self::NewWorkspace => "Start a separate task",
             Self::Files => "Find or edit a project file",
             Self::Changes => "Review changes and give feedback to an agent",
             Self::Servers => "Preview a running development server",
@@ -95,7 +96,7 @@ impl Tool {
             Self::Settings => "Open Settings",
             Self::Phone => "Connect a phone with Moonship Direct",
             Self::Panel => "Show or hide the right panel",
-            Self::Search => "Find a terminal or project across computers",
+            Self::Search => "Find a terminal or project on any computer, or a command",
             Self::Projects => "Show project folders and workspaces",
             Self::TerminalList => "Show all terminals and helpers in order",
             Self::Board => "Organize workspaces by stage",
@@ -122,7 +123,7 @@ impl Tool {
             Self::Panel => Icon::Inspector,
             Self::Search => Icon::Search,
             Self::Projects => Icon::Workspace,
-            Self::TerminalList => Icon::Prompt,
+            Self::TerminalList => Icon::List,
             Self::Board => Icon::Board,
             Self::Tasks => Icon::Tasks,
             Self::Bots => Icon::Bot,
@@ -253,7 +254,7 @@ impl Bar {
                 push(TerminalList, Rect { x: to - px(93.), ..button(1) });
             } else {
                 push(AddFolder, button(1));
-                push(Workspaces, button(2));
+                push(NewWorkspace, button(2));
                 push(TerminalList, button(3));
             }
             if head >= px(70.) {
@@ -336,17 +337,16 @@ impl Bar {
             let actions = self.list_top() >= px(130.);
             if actions && tool == Tool::NewWorkspace {
                 let group = Rect { width: r.width + px(29.), ..r };
-                p.fill(group, 6., if hover { c.tile } else { c.group });
+                let lit = self.section == Some(tool);
+                p.fill(group, 6., if hover && !lit { c.tile } else { c.group });
+                if lit {
+                    p.fill(r, 6., tint(accent, 32));
+                }
                 p.fill(Rect { x: r.x + r.width, y: r.y + px(6.), width: line, height: r.height - px(12.) }, 0., c.rule);
-                let (icon, label) = if self.creation_source().is_some() {
-                    (Icon::Plus, "New workspace")
-                } else if self.projects.workspaces.is_empty() {
-                    (Icon::Folder, "Open folder")
-                } else {
-                    (Icon::Board, "Choose project")
-                };
-                p.icon(Rect { x: r.x + px(4.), width: px(24.), ..r }, icon, accent);
-                p.text(Rect { x: r.x + px(31.), width: r.width - px(33.), ..r }, label, Style::Title, Align::Start, c.label);
+                let (icon, label) = self.creation();
+                let (mark, ink) = self.creation_inks(theme);
+                p.icon(Rect { x: r.x + px(4.), width: px(24.), ..r }, icon, mark);
+                p.text(Rect { x: r.x + px(31.), width: r.width - px(33.), ..r }, label, Style::Title, Align::Start, ink);
                 continue;
             }
             let active = if matches!(tool,Tool::Files|Tool::Servers|Tool::Ports|Tool::Changes) && self.inspector().is_some()
@@ -383,6 +383,10 @@ impl Bar {
                 p.text(Rect { x: r.x + px(25.), width: r.width - px(25.), ..r }, "Open", Style::Caption, Align::Start, ink);
                 continue;
             }
+            if tool == Tool::NewWorkspace && self.making.is_some() {
+                p.icon(r, self.creation().0, self.creation_inks(theme).0);
+                continue;
+            }
             let icon = if actions && tool == Tool::Workspaces { Icon::Down } else { tool.icon() };
             p.icon(r, icon, ink);
             if tool == Tool::Agents {
@@ -397,6 +401,48 @@ impl Bar {
 }
 
 impl Bar {
+    /// Nothing to make a workspace in yet: a folder comes first.
+    fn no_projects(&self) -> bool {
+        self.projects.ready && self.projects.workspaces.is_empty()
+    }
+
+    /// What the button for a new workspace does now. A form that was put
+    /// away is shown again by it.
+    pub(super) fn creation(&self) -> (Icon, &'static str) {
+        match self.making {
+            Some(Making::Underway) => (Icon::Plus, "Creating…"),
+            Some(Making::Failed) => (Icon::Problem, "Not created"),
+            None if self.no_projects() => (Icon::Folder, Tool::AddFolder.label()),
+            None => (Icon::Plus, Tool::NewWorkspace.label()),
+        }
+    }
+
+    /// Of its icon and its label.
+    pub(super) fn creation_inks(&self, theme: &Theme) -> (Rgb, Rgb) {
+        let c = &theme.chrome;
+        let loading = !self.projects.ready && self.projects.error.is_none();
+        match self.making {
+            Some(Making::Failed) => (theme.status_label("error"), c.label),
+            None if !loading => (theme.accent(), c.label),
+            _ => (c.secondary, c.secondary),
+        }
+    }
+
+    pub(super) fn tool_tip(&self, tool: Tool) -> Cow<'static, str> {
+        if tool != Tool::NewWorkspace {
+            return Cow::Borrowed(tool.tip());
+        }
+        Cow::Borrowed(match self.making {
+            Some(Making::Underway) => "Creating a workspace. Click to see its details",
+            Some(Making::Failed) => "The workspace was not created. Click to see why",
+            None if self.no_projects() => Tool::AddFolder.tip(),
+            None => match self.creation_source() {
+                Some(ws) => return Cow::Owned(format!("New workspace in {}", ws.project)),
+                None => tool.tip(),
+            },
+        })
+    }
+
     pub(super) fn row_subtitle(&self, id: u32) -> &str {
         let message = self.message(id);
         let Some(facts) = self

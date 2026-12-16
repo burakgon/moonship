@@ -182,6 +182,14 @@ impl Connection {
     pub fn last_model(&self, agent: &str) -> Option<String> {
         self.0.selections.lock().unwrap().get(agent).cloned()
     }
+    /// What a new workspace was last opened with: no agent is the shell.
+    /// It is kept beside the models, where no agent has its name.
+    pub fn remember_program(&self, agent: &str) {
+        self.remember_model("", agent.to_owned());
+    }
+    pub fn last_program(&self) -> Option<String> {
+        self.last_model("")
+    }
     /// Called only by a background worker for the provider the user chose.
     /// Older bridges close an unknown channel. Never substitute a local list.
     pub fn models(&self, agent: &str) -> crate::models::Catalog {

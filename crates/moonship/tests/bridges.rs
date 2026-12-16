@@ -1830,8 +1830,7 @@ fn terminal_search_fits_short_and_narrow_windows_at_each_scale() {
     maybe_save_frame(&mut app, &here.0, "jump_tail");
     send_key(&mut app, 0x35, 0);
     assert!(!app.scene().contains("switcher card "));
-    let [x, y, w, h] = rect_of(&app.scene(), "button commands ");
-    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
+    app.ask("command 57"); // Commands
     let scene = app.scene();
     assert!(scene.contains("choice "), "{scene}");
     let [_, _, width, _] = rect_of(&scene, "switcher card ");
@@ -2768,7 +2767,7 @@ fn the_submit_action_stays_inside_short_windows_including_after_validation() {
     let mut app=App::start(&here,&["app","--control"]);
     until(||app.scene().contains("pane 1 "));
     app.ask("resize 320 240");
-    app.click("button computers");
+    app.ask("computers");
     app.click("add computer");
     for expected in [" add\n","map error "]{
         let s=app.scene();
@@ -2908,10 +2907,8 @@ fn workspace_browse_on_another_computer_without_typing_a_path_or_command(){
     let mut app=App::start(&pair.here,&["--on","studio","app","--control"]);
     app.ask("resize 1050 689");
     until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    // A plain folder has no checkouts to switch between.
     app.ask("workspaces");
-    until(||app.scene().contains("workspace browse "));
-    maybe_save_frame(&mut app,&pair.here.0,"ws-before-project");
-    app.click("workspace browse");
     until(||app.scene().contains("workspace folder 1 "));
     maybe_save_frame(&mut app,&pair.here.0,"ws-home");
     app.ask("commit developer");
@@ -2926,8 +2923,13 @@ fn workspace_browse_on_another_computer_without_typing_a_path_or_command(){
     until(||app.scene().contains("pane 2 "));
     app.ask("workspaces");
     until(||app.scene().contains("workspace row 0 "));
-    assert!(!app.scene().contains("workspace new "));
     maybe_save_frame(&mut app,&pair.here.0,"ws-unborn");
+    // There is no commit to branch from. Its files can still be shared.
+    app.click("workspace new");
+    until(||app.scene().contains("workspace-shared "));
+    assert!(!app.scene().contains("workspace-base "));
+    send_key(&mut app,0x35,0);
+    assert!(app.scene().contains("workspace row 0 "));
     app.click("workspace close");
     app.ask("resize 1000 720");
     app.ask("browse-folders");

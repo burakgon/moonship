@@ -26,6 +26,7 @@ use super::alerts::Heard;
 use super::icons::{self, Icon};
 use super::renderer::{Align, Mark};
 use super::theme::{Rgb, Rgba, Theme};
+use super::workspaces::Making;
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
 
@@ -78,7 +79,7 @@ impl Button {
     fn icon(self) -> Icon {
         match self {
             Button::Tool(tool) => tool.icon(),
-            Button::Terminals => Icon::Prompt,
+            Button::Terminals => Icon::List,
             Button::NewTerminal => Icon::Plus,
             Button::Computers => Icon::Computers,
             Button::Commands => Icon::Palette,
@@ -458,6 +459,7 @@ pub enum Update {
 pub struct Bar {
     machines: machines::List,
     pub section: Option<Tool>,
+    pub making: Option<Making>,
     pub inspector_hidden: bool,
     pub inspector_width: f64,
     pub projects: super::projects::Projects,
@@ -559,6 +561,7 @@ impl Bar {
         Bar {
             machines: machines::List::default(),
             section: None,
+            making: None,
             inspector_hidden: false,
             inspector_width: 248.,
             projects: Default::default(),
@@ -983,6 +986,10 @@ impl Bar {
         };
         if button == Button::Terminals {
             self.compact_switcher(at, over, theme, marks);
+            return;
+        }
+        if button == Button::Tool(Tool::NewWorkspace) {
+            self.compact_create(at, over, theme, marks);
             return;
         }
         if let Button::Workspaces(id) = button {
@@ -2591,6 +2598,9 @@ impl Bar {
         // `button <name> ...`: a button at the head.
         for (button, at) in self.compact_actions() {
             text += &format!("button {} {at}\n", button.name());
+            if button == Button::Terminals {
+                text += &format!("bar-info place {at} {}\n", self.place(at.width));
+            }
         }
         for button in self.head_buttons() {
             text += &format!("button {} {}\n", button.name(), self.button(button));
@@ -2851,7 +2861,7 @@ mod tests {
                 .iter()
                 .map(|&i| match card.target(i).unwrap().destination {
                     Destination::Terminal(id) => id,
-                    Destination::Workspace(_) | Destination::Document { .. } => panic!("only terminals here"),
+                    _ => panic!("only terminals here"),
                 })
                 .collect();
             assert_eq!(hits, ids, "{query}");

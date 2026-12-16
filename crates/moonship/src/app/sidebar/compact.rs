@@ -1,9 +1,11 @@
 //! In a narrow window keep the terminal usable without changing saved
 //! sidebar preferences. The same picker includes collapsed computers.
-use super::{Bar, Button, Icon, Mark, Rect, Theme, size};
-use crate::app::card::Paint;
+use super::{Bar, Button, Icon, Mark, Rect, Theme, Tool, size};
+use crate::app::card::{Paint, tint};
 use crate::app::glyphs::Style;
 use crate::app::renderer::Align;
+use crate::app::text_field::measure;
+use std::borrow::Cow;
 
 pub(super) const WORKING_WIDTH: f64 = 280.0;
 
@@ -34,22 +36,22 @@ impl Bar {
         };
         // Keep at least a single switcher reachable. Prefer the full label
         // over lower-priority shortcuts on an unusually narrow display.
+        // The same picker finds what there is no room for.
         let wide = space >= px(272.) || (space < px(132.) && space >= px(102.));
-        let secondary = if self.tabs.actions.iter().any(|(b, _)| *b == Button::NewTerminal) {
-            Button::Tool(super::Tool::Board)
-        } else {
-            Button::NewTerminal
-        };
-        let mut actions = [None; 6];
+        let named = space >= px(282.);
+        let tabs = self.tabs.actions.iter().any(|(b, _)| *b == Button::NewTerminal);
+        let mut actions = [None; 7];
         for (index, (button, width)) in [
-            (Button::Terminals, if wide { 102. } else { 30. }),
-            (secondary, 30.),
-            (Button::Tool(super::Tool::Agents), 30.),
-            (Button::Computers, 30.),
-            (Button::Commands, 30.),
-            (Button::Tool(super::Tool::Files), 30.),
+            Some((Button::Terminals, if wide { 102. } else { 30. })),
+            Some((Button::Tool(Tool::NewWorkspace), if named { 100. } else { 30. })),
+            (!tabs).then_some((Button::NewTerminal, 30.)),
+            Some((Button::Tool(Tool::Agents), 30.)),
+            Some((Button::Tool(Tool::Board), 30.)),
+            self.machines.several().then_some((Button::Computers, 30.)),
+            Some((Button::Tool(Tool::Files), 30.)),
         ]
         .into_iter()
+        .flatten()
         .enumerate()
         {
             if space < px(width) {
@@ -67,11 +69,47 @@ impl Bar {
             ));
             space -= side + px(4.);
         }
+        // The name of the place has what is left.
+        if wide && let Some((_, rect)) = &mut actions[0] {
+            rect.width += space.max(0);
+        }
         for (_, rect) in actions.iter_mut().rev().flatten() {
             rect.x = end - rect.width;
             end = rect.x - px(4.);
         }
         actions.into_iter().flatten()
+    }
+
+    /// Where the Terminal in front works. A window without the Sidebar
+    /// shows it on the button that leads elsewhere.
+    pub(super) fn place(&self, room: i32) -> Cow<'_, str> {
+        let front = self.focus().map(|id| self.sidebar.helpers.root(id));
+        let Some(ws) = front.and_then(|id| self.projects.workspace(id)) else {
+            return Cow::Borrowed("Quick open");
+        };
+        if ws.main() {
+            return Cow::Borrowed(&ws.project);
+        }
+        let title = ws.title();
+        if measure(&title, self.scale) <= room { Cow::Owned(title) } else { Cow::Borrowed(&ws.name) }
+    }
+
+    pub(super) fn compact_create(&self, at: Rect, over: bool, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let mut p = Paint { marks, scale: self.scale };
+        if self.section == Some(Tool::NewWorkspace) {
+            p.fill(at, 7., tint(theme.accent(), 32));
+        } else if !over {
+            p.fill(p.inset(at, 0., 1.), 7., theme.chrome.group);
+        }
+        let (icon, label) = self.creation();
+        let (mark, ink) = self.creation_inks(theme);
+        if at.width < p.px(90.) {
+            return p.icon(at, icon, mark);
+        }
+        p.icon(Rect { width: p.px(27.), ..at }, icon, mark);
+        let text = Rect { x: at.x + p.px(26.), width: at.width - p.px(28.), ..at };
+        let label = if label == Tool::NewWorkspace.label() { "Workspace" } else { label };
+        p.text(text, label, Style::Message, Align::Start, ink);
     }
 
     pub(super) fn compact_switcher(
@@ -90,13 +128,14 @@ impl Bar {
             p.fill(p.inset(at, 0., 1.), 7., chrome.group);
         }
         if at.width >= p.px(90.) {
+            let room = at.width - p.px(32.);
             p.text(
                 Rect {
                     x: at.x + p.px(8.),
-                    width: at.width - p.px(30.),
+                    width: room,
                     ..at
                 },
-                "Terminals",
+                &self.place(room),
                 Style::Message,
                 Align::Start,
                 chrome.label,
@@ -111,7 +150,7 @@ impl Bar {
                 chrome.secondary,
             );
         } else {
-            p.icon(at, Icon::Prompt, chrome.label);
+            p.icon(at, Icon::List, chrome.label);
         }
         if !self.sidebar.unseen.is_empty() {
             let side = p.px(7.);

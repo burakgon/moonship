@@ -23,17 +23,17 @@ enum Kind {
 }
 
 impl Bar {
+    /// The project a new workspace is offered for first: the one in front,
+    /// or else the one used last. A separate task starts where the project
+    /// does, not from the work that happens to be open.
     pub fn creation_source(&self) -> Option<&Workspace> {
-        if !self.projects.ready {
+        let projects = &self.projects;
+        if !projects.ready {
             return None;
         }
-        if let Some(id) = self.focus() {
-            return self.projects.workspace(self.sidebar.helpers.root(id));
-        }
-        match &self.projects.workspaces[..] {
-            [only] => Some(only),
-            _ => None,
-        }
+        let here = self.focus().and_then(|id| projects.workspace(self.sidebar.helpers.root(id)));
+        let ws = here.or_else(|| projects.latest()).or_else(|| projects.workspaces.first())?;
+        projects.main(&ws.root)
     }
 
     /// Layout notifications can precede the workspace listing. Use the
@@ -74,6 +74,8 @@ impl Bar {
         changed
     }
 
+    /// What a window without a Terminal offers. The saved workspaces are
+    /// beside it, or a step away where there is no room for them.
     pub fn empty_projects(&self) -> Option<[(Tool, Rect); 2]> {
         if !self.sidebar.rows.is_empty() || !self.projects.ready || self.projects.workspaces.is_empty() {
             return None;
@@ -91,16 +93,9 @@ impl Bar {
             width,
             height: px(32.),
         };
-        Some([
-            (Tool::Board, open),
-            (
-                Tool::AddFolder,
-                Rect {
-                    x: open.x + width + gap,
-                    ..open
-                },
-            ),
-        ])
+        let [first, second] =
+            if self.shelved() { [Tool::Board, Tool::NewWorkspace] } else { [Tool::NewWorkspace, Tool::AddFolder] };
+        Some([(first, open), (second, Rect { x: open.x + width + gap, ..open })])
     }
 
     pub fn empty_project_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -128,27 +123,11 @@ impl Bar {
             Align::Center,
             c.label,
         );
-        for (action, r) in buttons {
-            let board = action == Tool::Board;
+        for (i, (action, r)) in buttons.into_iter().enumerate() {
             let hover = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-            p.fill(
-                r,
-                6.,
-                if hover {
-                    c.focus
-                } else if board {
-                    c.tile
-                } else {
-                    c.group
-                },
-            );
-            p.text(
-                r,
-                if board { "Workspaces" } else { "Open folder" },
-                Style::Title,
-                Align::Center,
-                c.label,
-            );
+            p.fill(r, 6., if hover { c.focus } else if i == 0 { c.tile } else { c.group });
+            let label = if action == Tool::Board { "Workspaces" } else { action.label() };
+            p.text(r, label, Style::Title, Align::Center, c.label);
         }
     }
 
@@ -621,7 +600,11 @@ impl Bar {
         Some(if let Kind::Terminal(id) = row.kind {
             Cow::Owned(self.tab_summary(id).tip())
         } else if self.create_button(row).is_some_and(|r| r.contains(x, y)) {
-            Cow::Owned(format!("New workspace in {}", ws.project))
+            Cow::Owned(if row.kind != Kind::Project && ws.linked() {
+                format!("New workspace from {}", ws.name)
+            } else {
+                format!("New workspace in {}", ws.project)
+            })
         } else if row.expandable && self.disclosure(row).contains(x, y) {
             Cow::Borrowed(if self.projects.collapsed_tabs.contains(&ws.id) {
                 "Show tabs"

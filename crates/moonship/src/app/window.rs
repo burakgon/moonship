@@ -1357,8 +1357,10 @@ impl Viewer {
         }
         let mut handled = false;
         let result = match event {
-            Event::Wake => w.wake(view),
+            Event::Wake => w.wake(view, self.bar.as_ref().unwrap()),
             _ if !w.visible => return false,
+            // It is open already, with what was written in it.
+            Event::Command(n) if w.creating() && Command::numbered(*n) == Some(Command::NewWorkspace) => return true,
             Event::Command(n) if !matches!(Command::numbered(*n), Some(Command::Workspaces | Command::Find | Command::SelectAll | Command::CloseTerminal)) => WorkspaceOutcome::Close,
             _ if interactive => {
                 handled = true;
@@ -1368,8 +1370,22 @@ impl Viewer {
         };
         match result {
             WorkspaceOutcome::Stay => return handled,
+            WorkspaceOutcome::Reload => {
+                if let Some(bar) = &mut self.bar {
+                    bar.projects.refresh();
+                }
+                view.waker().wake();
+                return handled;
+            }
             WorkspaceOutcome::Close if w.starting() => w.visible = false,
             WorkspaceOutcome::Close => self.workspaces = None,
+            WorkspaceOutcome::Made => {
+                self.workspaces = None;
+                if let Some(bar) = &mut self.bar {
+                    bar.projects.refresh();
+                }
+                view.waker().wake();
+            }
             WorkspaceOutcome::Files(id) => {
                 self.workspaces = None;
                 self.open_file(view, id, None);
@@ -3827,8 +3843,8 @@ impl Viewer {
             .collect();
         let screen = self.screen.as_ref().map(SettingsScreen::describe).unwrap_or_default();
         let mut hint = self.hint().map(|hint| format!("hint new-terminal {hint}\n")).unwrap_or_default();
-        if let Some([(_, a), (_, b)]) = self.bar.as_ref().and_then(Bar::empty_projects) {
-            hint.push_str(&format!("empty workspaces {a}\nempty folder {b}\n"));
+        for (tool, at) in self.bar.as_ref().and_then(Bar::empty_projects).into_iter().flatten() {
+            hint.push_str(&format!("empty {} {at}\n", tool.label().to_lowercase().replace(' ', "-")));
         }
         let closing = self.closing.as_ref().map(CloseCard::describe).unwrap_or_default();
         let hooking = self.hooking.as_ref().map(HookCard::describe).unwrap_or_default();
@@ -4272,6 +4288,7 @@ impl Viewer {
                             self.show_document(view, *key);
                         }
                     }
+                    Destination::Command(command) => self.run_from_search(view, *command as isize),
                 }
             } else {
                 self.switching = Some(switcher);
@@ -4283,13 +4300,18 @@ impl Viewer {
         match id {
             Some(id) if commands => {
                 view.request_frame();
-                // It does what its shortcut does from the same place.
-                self.return_to_document(view);
-                self.handle(view, Event::Command(id as isize));
+                self.run_from_search(view, id as isize);
             }
             Some(id) => self.look_at(view, id),
             None => view.request_frame(),
         }
+    }
+
+    /// A command that was looked for does what its shortcut does from the
+    /// same place.
+    fn run_from_search(&mut self, view: View, command: isize) {
+        self.return_to_document(view);
+        self.handle(view, Event::Command(command));
     }
 
     /// A key pressed while the switcher shows: up and down, or ⌃P and ⌃N,
@@ -4484,6 +4506,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             use sidebar::Tool;
             let previous = bar.section;
+            bar.making = self.workspaces.as_ref().and_then(Workspaces::making);
             // A review has the Inspector, behind a tool as well.
             bar.inspector_section = if reviewing { Some(Tool::Changes) } else { self.services.tool() };
             bar.section = if self.pages.visible() { self.pages.active }
@@ -4491,7 +4514,9 @@ impl Viewer {
                 else if self.files.is_some() { Some(Tool::Files) }
                 else if self.changes.is_some() { Some(Tool::Changes) }
                 else if self.screen.is_some() { Some(Tool::Settings) }
-                else if self.workspaces.as_ref().is_some_and(|w| w.visible) { Some(Tool::Workspaces) }
+                else if let Some(w) = self.workspaces.as_ref().filter(|w| w.visible) {
+                    Some(if w.creating() { Tool::NewWorkspace } else { Tool::Workspaces })
+                }
                 else if self.switching.as_ref().is_some_and(|s| s.has_servers()) { Some(Tool::Servers) }
                 else if self.switching.as_ref().is_some_and(|s| s.has_ports()) { Some(Tool::Ports) }
                 else { None };

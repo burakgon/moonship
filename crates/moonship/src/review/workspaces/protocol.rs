@@ -19,6 +19,8 @@ struct Saved {
     id: String,
     link: String,
     title: String,
+    /// Whether to tell where a separate task starts.
+    main: bool,
 }
 
 impl Call {
@@ -33,9 +35,17 @@ impl Call {
     }
     pub fn saved(id: &str, folder: &str, link: &str) -> Self {
         Self {
-            saved: Some(Saved { id: id.into(), link: link.into(), title: String::new() }),
+            saved: Some(Saved { id: id.into(), link: link.into(), title: String::new(), main: false }),
             ..Self::list(0, folder)
         }
+    }
+    /// Ask for [`DEFAULT`] on one of the bases. Only a computer that keeps
+    /// the names of workspaces understands it.
+    pub fn with_default(mut self) -> Self {
+        if let Some(source) = &mut self.saved {
+            source.main = true;
+        }
+        self
     }
     pub fn browse(mut self, browse: Browse) -> Self {
         self.browse = Some(browse);
@@ -60,7 +70,8 @@ impl Call {
         w.u32(self.terminal).bytes(&self.folder);
         if let Some(source) = &self.saved {
             let named = !source.title.is_empty();
-            w.u32(if named { 5 } else { 4 }).str(&source.id).str(&source.link);
+            let kind = if named { 5 } else if source.main && self.launch.is_none() { 6 } else { 4 };
+            w.u32(kind).str(&source.id).str(&source.link);
             if named {
                 w.str(&source.title);
             }
@@ -86,17 +97,18 @@ impl Call {
         let terminal = r.u32()?;
         let folder = r.bytes()?.try_into().ok()?;
         let mut number = r.u32()?;
-        let saved = if number == 4 || number == 5 {
+        let saved = if let 4..=6 = number {
+            let main = number == 6;
             let id = r.str()?;
             let link = r.str()?;
             let title = if number == 5 { r.str()? } else { String::new() };
             number = r.u32()?;
             if terminal != 0 || !crate::projects::valid_source(&id, &link)
-                || number > 2 || number == 1 && !link.is_empty()
+                || number > 2 || number == 1 && !link.is_empty() || main && number != 0
             {
                 return None;
             }
-            Some(Saved { id, link, title })
+            Some(Saved { id, link, title, main })
         } else {
             None
         };
@@ -409,8 +421,11 @@ fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
     if let Some(saved) = &call.saved && !saved.link.is_empty() {
         crate::projects::check_link(&root, &saved.link).map_err(|_| Issue::Repository)?;
     }
-    let project = describe(&root, &home)?;
+    let mut project = describe(&root, &home)?;
     let Some(plan) = call.launch else {
+        if call.saved.is_some_and(|saved| saved.main) {
+            mark_default(&root, &mut project.bases);
+        }
         return Ok(Answer::Project(project));
     };
     if !plan.agent.is_empty() && !project.agents.contains(&plan.agent) {

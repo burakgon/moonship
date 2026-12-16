@@ -40,7 +40,8 @@ const FIND: &str = "Find…";
 const FULL_SCREEN: &str = "Enter Full Screen";
 
 /// Commands opened most often stay on the first page.
-const HEAD: &[&[&str]] = &[&["New Terminal", "New Helper", "New Pane to the Right", "New Pane Below"]];
+const HEAD: &[&[&str]] =
+    &[&["New Terminal", "New Workspace…", "New Helper", "New Pane to the Right", "New Pane Below"]];
 
 /// The pages the first one leads to, each a group of related commands.
 const PAGES: &[(&str, &[&[&str]])] = &[
@@ -987,6 +988,7 @@ pub(super) mod sample {
             "File",
             &[
                 Do("New Terminal", 2, "t", COMMAND),
+                Do("New Workspace…", 81, "", 0),
                 Do("New Helper", 54, "t", COMMAND | OPTION),
                 Do("New Pane to the Right", 19, "d", COMMAND),
                 Do("New Pane Below", 20, "d", COMMAND | SHIFT),
@@ -1152,7 +1154,7 @@ mod tests {
         assert_eq!(
             first,
             [
-                vec!["New Terminal", "New Helper", "New Pane to the Right", "New Pane Below"],
+                vec!["New Terminal", "New Workspace…", "New Helper", "New Pane to the Right", "New Pane Below"],
                 vec!["Edit >", "View >", "Terminal >", "Agents >", "Project >", "Panes >", "Browser >"],
                 vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
                 vec!["Help", "What’s New…", "About Moonship"],

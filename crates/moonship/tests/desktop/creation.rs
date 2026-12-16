@@ -87,8 +87,7 @@ fn visible_workspace_action_opens_the_selected_project_and_preserves_the_written
     let scene = app.scene();
     assert!(scene.contains("project-create Orbit ") && !scene.contains("project-add Orbit "), "{scene}");
     app.click("button nav-new-workspace");
-    until(|| app.scene().contains("workspace title "));
-    assert!(app.scene().contains("workspace-base main\n"));
+    until(|| app.scene().contains("workspace-base main\n"));
     app.ask("commit Sidebar review");
     assert!(app.scene().contains("workspace-branch ms/sidebar-review"));
     app.click("workspace create");
@@ -99,7 +98,13 @@ fn visible_workspace_action_opens_the_selected_project_and_preserves_the_written
     until(|| app.scene().contains("pane 1 "));
     app.click("workspace-row Sidebar review");
     until(|| app.scene().contains("pane 2 "));
+    // A separate task starts where the project does. Only the row of a
+    // checkout goes on from its branch.
     app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-base main\n"));
+    send_key(&mut app, 0x35, 0);
+    hover(&mut app, "workspace-row Sidebar review");
+    app.click("workspace-create Sidebar review");
     until(|| app.scene().contains("workspace-base ms/sidebar-review\n"));
     send_key(&mut app, 0x35, 0);
     assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 2);
@@ -121,7 +126,7 @@ fn cancelling_a_pull_request_workspace_keeps_tasks_and_creates_no_checkout_or_te
     app.click("task 8");
     assert!(app.scene().contains("task-action new "), "{}", app.scene());
     app.click("task-action new");
-    until(|| app.scene().contains("workspace create "));
+    until(|| app.scene().contains("workspace-base main\n"));
     let scene = app.scene();
     assert!(scene.contains("workspace-link team/Orbit#8") && scene.contains("workspace-branch ms/pr-8-group-worktrees"), "{scene}");
     maybe_save_frame(&mut app, &host.0, "create-pull-request");
@@ -145,7 +150,7 @@ fn an_issue_starts_and_resumes_its_own_workspace_from_the_main_checkout() {
     until(|| app.scene().contains("\ntask 5 "));
     app.click("task 5");
     app.click("task-action new");
-    until(|| app.scene().contains("workspace create "));
+    until(|| app.scene().contains("workspace-base main\n"));
     assert!(app.scene().contains("workspace-branch ms/issue-5-keep-the-first-workspace"));
     // The shortcut submits even when Tab moved keyboard focus to the base.
     send_key(&mut app, 0x30, 0);
@@ -248,7 +253,7 @@ fn a_moved_base_requires_an_explicit_retry_and_keeps_the_selected_branch_agent_a
     // A local preview row can precede the host's Git workspace.
     until(|| app.scene().contains("project-create Orbit "));
     app.click("project-create Orbit");
-    until(|| app.scene().contains("workspace title "));
+    until(|| app.scene().contains("workspace-base main\n"));
     app.ask("commit Launch notes");
     app.click("workspace base");
     app.ask("commit Release");
@@ -265,9 +270,9 @@ fn a_moved_base_requires_an_explicit_retry_and_keeps_the_selected_branch_agent_a
     assert!(!host.0.join("Moonship Workspaces").exists());
     assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
     app.click("workspace refresh");
-    until(|| app.scene().contains("workspace create "));
+    until(|| app.scene().contains("workspace-base release\n"));
     let scene = app.scene();
-    assert!(scene.contains("workspace-branch ms/launch-notes") && scene.contains("workspace-base release"), "{scene}");
+    assert!(scene.contains("workspace-branch ms/launch-notes"), "{scene}");
     assert_eq!(git(&host, &["worktree", "list"]).lines().count(), 1);
     app.click("workspace create");
     until(|| app.scene().contains("pane 2 "));
@@ -302,10 +307,9 @@ fn a_saved_project_starts_an_agent_on_the_selected_computer_and_base_after_cd() 
     until(|| app.scene().contains(source));
     hover(&mut app, "project-row Orbit");
     app.click("project-create Orbit");
-    until(|| app.scene().contains("workspace title "));
+    until(|| app.scene().contains("workspace-branch ms/workspace-2\n"));
     let scene = app.scene();
     assert!(scene.contains(&format!("workspace-source {source}")), "{scene}");
-    assert!(scene.contains("workspace-branch ms/workspace-2"), "{scene}");
     app.ask("commit Better search");
     app.click("workspace base");
     app.ask("commit Release");
@@ -425,10 +429,9 @@ fn the_project_header_uses_the_saved_root_and_each_row_uses_its_own_checkout() {
     ] {
         hover(&mut app, row);
         app.click(action);
-        until(|| app.scene().contains("workspace create "));
+        until(|| app.scene().contains(&format!("workspace-base {base}\n")));
         let scene = app.scene();
         assert!(scene.contains(&format!("workspace-source {id}")), "{scene}");
-        assert!(scene.contains(&format!("workspace-base {base}\n")), "{scene}");
         app.click("workspace back");
         assert!(!app.scene().contains("workspace create "));
     }
@@ -556,4 +559,183 @@ fn a_short_tasks_window_keeps_the_selected_card_and_the_confirmation_visible() {
     maybe_save_frame(&mut app, &host.0, "short-confirm");
     app.click("task-action cancel");
     assert!(!host.0.join("5.closed").exists());
+}
+
+/// Keeps every reader of the repository waiting until it is opened: Git
+/// reads a pipe that nobody has written to.
+struct Gate(std::path::PathBuf);
+
+impl Gate {
+    fn close(host: &Client) -> Self {
+        let pipe = host.0.join("gate");
+        let _ = std::fs::remove_file(&pipe);
+        // A file that is not there is no error, and the next Git waits.
+        git(host, &["config", "include.path", pipe.to_str().unwrap()]);
+        assert!(Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
+        Self(pipe)
+    }
+
+    fn open(self) {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK of each system: it opens once there is a reader.
+        let flag = if cfg!(target_os = "macos") { 0x4 } else { 0o4000 };
+        let mut pipe = None;
+        until(|| {
+            pipe = std::fs::OpenOptions::new().write(true).custom_flags(flag).open(&self.0).ok();
+            pipe.is_some()
+        });
+        // Those that come now find an empty file.
+        std::fs::remove_file(&self.0).unwrap();
+        std::fs::write(&self.0, "").unwrap();
+    }
+}
+
+#[test]
+fn a_name_and_return_need_not_wait_until_the_branches_are_read() {
+    let host = Client::new();
+    github_fixture(&host);
+    commit(&host);
+    git(&host, &["branch", "ms/workspace-1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 900 620");
+    until(|| app.scene().contains("project-row Orbit "));
+    let gate = Gate::close(&host);
+    app.click("button nav-new-workspace");
+    let scene = app.scene();
+    assert!(scene.contains("workspace-title Workspace 1\n") && !scene.contains("workspace-base "), "{scene}");
+    app.ask("commit Quick fix");
+    send_key(&mut app, 0x24, 0);
+    let scene = app.scene();
+    assert!(scene.contains("workspace-title Quick fix\n") && scene.contains("workspace create "), "{scene}");
+    // Whoever goes on writing has not decided yet.
+    app.ask("commit es");
+    maybe_save_frame(&mut app, &host.0, "reading-branches");
+    gate.open();
+    until(|| app.scene().contains("workspace-branch ms/quick-fixes\n"));
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
+    send_key(&mut app, 0x35, 0);
+
+    let gate = Gate::close(&host);
+    app.click("button nav-new-workspace");
+    send_key(&mut app, 0x24, 0);
+    assert!(app.scene().contains("workspace-title Workspace 1\n"), "{}", app.scene());
+    gate.open();
+    // The suggested name gives way to a branch nobody could see yet.
+    until(|| app.scene().contains("pane 2 ") && !app.scene().contains("workspace title "));
+    assert!(host.ok(&["projects", "list"]).contains("ms/workspace-2"));
+    assert_eq!(git(&host, &["branch", "--list", "ms/*"]).lines().count(), 2);
+}
+
+#[test]
+fn another_project_takes_the_written_name_and_agent_and_files_are_shared_when_asked() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/codex", "#!/bin/sh\npwd\nexec cat\n");
+    github_fixture(&host);
+    commit(&host);
+    terminal_in(&host, "Atlas", "Other");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1100 700");
+    until(|| app.scene().contains("project-row Orbit ") && app.scene().contains("project-row Atlas "));
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-base main\n"));
+    assert!(app.scene().contains("workspace-project Orbit\n"));
+    app.ask("commit Release notes");
+    app.click("workspace program");
+    maybe_save_frame(&mut app, &host.0, "new-workspace-programs");
+    app.click("workspace use 1");
+    app.click("workspace project");
+    maybe_save_frame(&mut app, &host.0, "new-workspace-projects");
+    // It opens on the project it is for, so Return changes nothing.
+    send_key(&mut app, 0x24, 0);
+    assert!(app.scene().contains("workspace-branch ms/release-notes\n"), "{}", app.scene());
+    app.click("workspace project");
+    app.ask("commit atl");
+    send_key(&mut app, 0x24, 0);
+    let scene = app.scene();
+    for line in ["workspace-project Atlas\n", "workspace-title Release notes\n", "workspace-shared "] {
+        assert!(scene.contains(line), "{line}: {scene}");
+    }
+    maybe_save_frame(&mut app, &host.0, "new-workspace-plain-folder");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("workspace-row Release notes ") && app.scene().contains("pane 3 "));
+    let folder = host.0.join("Atlas").canonicalize().unwrap();
+    until(|| host.ok(&["read", "3"]).replace('\n', "").contains(folder.to_str().unwrap()));
+
+    // A repository can be shared as well, and is not touched.
+    app.click("project-row Orbit");
+    until(|| app.scene().contains("pane 1 "));
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-base main\n"));
+    app.ask("commit Reading");
+    app.click("workspace base");
+    maybe_save_frame(&mut app, &host.0, "new-workspace-start-from");
+    app.click("workspace share");
+    let scene = app.scene();
+    assert!(scene.contains("workspace-shared ") && !scene.contains("workspace-branch "), "{scene}");
+    maybe_save_frame(&mut app, &host.0, "new-workspace-same-folder");
+    app.click("workspace create");
+    until(|| app.scene().contains("workspace-row Reading ") && app.scene().contains("pane 4 "));
+    assert_eq!(git(&host, &["worktree", "list"]).lines().count(), 1);
+    assert_eq!(git(&host, &["branch"]).lines().count(), 1);
+    // The agent chosen last is offered again.
+    let folder = host.0.join("Orbit").canonicalize().unwrap();
+    until(|| host.ok(&["read", "4"]).replace('\n', "").contains(folder.to_str().unwrap()));
+}
+
+#[test]
+fn a_folder_opened_from_the_form_becomes_its_project_and_escape_goes_back_one_step() {
+    let host = Client::new();
+    github_fixture(&host);
+    commit(&host);
+    host.ok(&["close", "1"]);
+    std::fs::create_dir(host.0.join("Studio")).unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 900 640");
+    until(|| app.scene().contains("project-row Orbit "));
+    // No Terminal is in front, so the project used last or the first one is.
+    app.click("button nav-new-workspace");
+    until(|| app.scene().contains("workspace-base main\n"));
+    app.ask("commit Sketches");
+    app.click("workspace project");
+    app.click("workspace browse");
+    until(|| app.scene().contains("workspace openfolder ") && app.scene().contains("workspace folder "));
+    maybe_save_frame(&mut app, &host.0, "new-workspace-open-folder");
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains("workspace take 0 "), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    assert!(app.scene().contains("workspace-branch ms/sketches\n"), "{}", app.scene());
+    app.click("workspace project");
+    app.click("workspace browse");
+    until(|| app.scene().contains("workspace folder "));
+    app.ask("commit Studio");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("workspace up ") && app.scene().contains("workspace openfolder "));
+    app.click("workspace openfolder");
+    until(|| app.scene().contains("workspace-project Studio\n"));
+    let scene = app.scene();
+    assert!(scene.contains("workspace-title Sketches\n") && scene.contains("workspace-shared "), "{scene}");
+    app.click("workspace create");
+    until(|| app.scene().contains("workspace-row Sketches ") && app.scene().contains("pane 2 "));
+    assert_eq!(std::fs::read_dir(host.0.join("Studio")).unwrap().count(), 0);
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
+}
+
+#[test]
+fn the_list_of_branches_leads_to_the_same_form_and_back() {
+    let host = Client::new();
+    github_fixture(&host);
+    commit(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 900 640");
+    until(|| app.scene().contains("project-row Orbit "));
+    app.click("button nav-workspaces");
+    until(|| app.scene().contains("workspace new "));
+    app.click("workspace new");
+    until(|| app.scene().contains("workspace-base main\n"));
+    assert!(app.scene().contains("workspace-project Orbit\n"));
+    send_key(&mut app, 0x35, 0);
+    until(|| app.scene().contains("workspace row 0 "));
+    send_key(&mut app, 0x35, 0);
+    assert!(!app.scene().contains("\nworkspaces "), "{}", app.scene());
 }
