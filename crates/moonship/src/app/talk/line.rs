@@ -150,7 +150,7 @@ fn hear(shared: &Shared, heard: Heard, waker: &desktop::window::Waker) {
 fn connect(route: &Connection, terminal: u32) -> Result<UnixStream, String> {
     if route.remote() {
         let mut stream = route.stream(false).map_err(|_| "This computer is not connected.".to_owned())?;
-        wire::send(&mut stream, &Request::Chat { id: terminal }.encode()).map_err(|_| "This computer is not connected.".to_owned())?;
+        wire::send(&mut stream, &Request::Chat { id: terminal, inside: false }.encode()).map_err(|_| "This computer is not connected.".to_owned())?;
         Ok(stream)
     } else {
         let path = crate::runtime::Runtime::locate().dir.join("chat").join(format!("{terminal}.sock"));
