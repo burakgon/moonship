@@ -7,9 +7,8 @@ enum StripKey: Hashable, Identifiable {
     case modifier(UInt8)
     case control(String)
     case character(String)
-    case draw
 
-    static let common: [Self] = [.code(1), .code(3), .modifier(4), .modifier(2), .modifier(1), .draw]
+    static let common: [Self] = [.code(1), .code(3), .modifier(4), .modifier(2), .modifier(1)]
     static let navigation = [7, 8, 9, 10, 13, 14, 11, 12, 5, 6, 4, 2].map { Self.code(UInt16($0)) }
     static let functions = (21...55).map { Self.code(UInt16($0)) }
     static let controls = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { Self.control(String($0)) }
@@ -17,6 +16,12 @@ enum StripKey: Hashable, Identifiable {
     private static let all = Dictionary(
         uniqueKeysWithValues: (common + navigation + controls + characters + functions).map { ($0.id, $0) })
     static func named(_ name: String) -> Self? { all[name] }
+    private static let special = [
+        "", "esc", "↩", "tab", "⌫", "Ins", "⌦", "←", "→", "↑", "↓", "PgUp", "PgDn", "Home", "End",
+    ]
+    static func title(_ code: Int) -> String {
+        special.indices.contains(code) ? special[code] : "F" + String(code - 20)
+    }
 
     var id: String {
         switch self {
@@ -24,7 +29,6 @@ enum StripKey: Hashable, Identifiable {
         case .modifier(let bit): "mod-\(bit)"
         case .control(let letter): "ctrl-" + letter
         case .character(let text): "char-" + text
-        case .draw: "draw"
         }
     }
 
@@ -33,7 +37,7 @@ enum StripKey: Hashable, Identifiable {
     func icon(symbols: Bool) -> String? {
         switch self {
         case .code(2): "arrow.turn.down.left"
-        case .code(3): "arrow.right.to.line"
+        case .code(3) where symbols: "arrow.right.to.line"
         case .code(4): "delete.left"
         case .code(6): "delete.right"
         case .code(7): "arrow.left"
@@ -41,7 +45,6 @@ enum StripKey: Hashable, Identifiable {
         case .code(9): "arrow.up"
         case .code(10): "arrow.down"
         case .modifier(1): "shift"
-        case .draw: "scribble.variable"
         case .code(1) where symbols: "escape"
         case .code(11) where symbols: "arrow.up.to.line"
         case .code(12) where symbols: "arrow.down.to.line"
@@ -59,14 +62,13 @@ enum StripKey: Hashable, Identifiable {
         case .modifier(2): symbols ? "⌥" : "opt"
         case .modifier: "⇧"
         case .control(let letter): "⌃" + letter
-        case .draw: "✎"
         case .character(let text): text == " " ? "␣" : text
         case .code(1) where symbols: "⎋"
         case .code(11) where symbols: "⇞"
         case .code(12) where symbols: "⇟"
         case .code(13) where symbols: "↖"
         case .code(14) where symbols: "↘"
-        case .code(let code): KeyChord.title(Int(code))
+        case .code(let code): StripKey.title(Int(code))
         }
     }
     var name: String {
@@ -75,7 +77,6 @@ enum StripKey: Hashable, Identifiable {
         case .modifier(2): String(localized: "Option")
         case .modifier: String(localized: "Shift")
         case .control(let letter): String(localized: "Control \(letter)")
-        case .draw: String(localized: "Draw shortcut")
         case .code(1): String(localized: "Escape")
         case .code(2): String(localized: "Return")
         case .code(3): String(localized: "Tab")
@@ -102,7 +103,11 @@ enum StripKey: Hashable, Identifiable {
 
 struct KeyBarLayout: Equatable, Codable {
     static let standard = Self()
-    private(set) var left = StripKey.common.map(\.id)
+    /// What a person reaches for first: esc, tab, ctrl and the arrows. The
+    /// rest come by scrolling.
+    private(set) var left =
+        ([1, 3].map { StripKey.code($0) } + [.modifier(4)] + [9, 10, 7, 8].map { StripKey.code($0) }
+        + [.modifier(2), .modifier(1)]).map(\.id)
     private(set) var right =
         ("CDZL".map { StripKey.control(String($0)).id }
             + StripKey.characters.prefix(15).map(\.id))

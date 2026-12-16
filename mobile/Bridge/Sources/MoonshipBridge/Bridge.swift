@@ -80,14 +80,13 @@ public final class Bridge {
         let blocksRecovery: Bool
         let blocksUpgrade: Bool
         enum Payload {
-            case terminal, review, workspace, projects, document, commit
+            case terminal, review, workspace, projects, document
             var limit: Int {
                 switch self {
                 case .terminal: 64 << 20
                 case .review, .workspace: 6 << 20
                 case .projects: 8 << 20
                 case .document: 9 << 20
-                case .commit: 1 << 20
                 }
             }
         }
@@ -151,7 +150,6 @@ public final class Bridge {
             case .workspace: payload = .workspace
             case .projects: payload = .projects
             case .document: payload = .document
-            case .commit: payload = .commit
             default: payload = .terminal
             }
             // Fresh subscriptions re-offer size and focus. A speculative
@@ -165,9 +163,6 @@ public final class Bridge {
                 blocksRecovery = false
                 blocksUpgrade = single
             case .document(let call) where call.update == nil:
-                blocksRecovery = false
-                blocksUpgrade = single
-            case .commit(let call) where call.readOnly:
                 blocksRecovery = false
                 blocksUpgrade = single
             case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox:
@@ -185,7 +180,6 @@ public final class Bridge {
                     case .terminal: 20
                     case .review, .projects: 35
                     case .workspace: 125
-                    case .commit: 95
                     case .document: 42
                     }
                 deadline = .now + .seconds(seconds)
@@ -551,7 +545,6 @@ public final class Bridge {
                     case .workspace: result = .workspace(frame)
                     case .projects: result = .projects(frame)
                     case .document: result = .document(frame)
-                    case .commit: result = .commit(frame)
                     }
                     stream.tail.removeFirst(4 + size)
                     pendingBytes -= size + 4

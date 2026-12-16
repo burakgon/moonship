@@ -111,7 +111,7 @@ final class ProgramScroll {
             && self.painter === painter && self.area == area && terminal.canType
             && terminal.inputGeneration == sent && terminal.scrollGeneration == generation
             && terminal.host?.selectedTerminal === terminal && terminal.selection == nil
-            && !terminal.showingHistory && !terminal.isFinding && !terminal.drawing && grid.alternate == alternate
+            && !terminal.showingHistory && !terminal.isFinding && grid.alternate == alternate
             && grid.tracksMouse
     }
 

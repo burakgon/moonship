@@ -43,6 +43,7 @@ fn work(here: State, there: Option<State>) -> Work {
         id: ID.into(),
         terminal: 1,
         folder: "/orbit".into(),
+        leaves: true,
         pulse: Pulse::default(),
         panel: true,
         active: true,

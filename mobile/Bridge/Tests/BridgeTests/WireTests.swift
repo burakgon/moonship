@@ -85,14 +85,13 @@ private let sharedFolder = #"""
     return try await result.value
 }
 
-@Test @MainActor func workspacesOfOneFolderAreReadOneByOneWithTheirOwnTerminalsAndBots() async throws {
+@Test @MainActor func workspacesOfOneFolderAreReadOneByOneWithTheirOwnTerminals() async throws {
     let list = try await catalog(sharedFolder)
     #expect(list.named)
     #expect(list.workspaces.map(\.name) == ["main", "Fix login", "Reading list", "東京"])
     #expect(list.workspaces.map(\.terminals) == [[3], [], [7], [9]])
     #expect(list.workspaces.map(\.sharesFolder) == [true, false, true, true])
     #expect(Set(list.workspaces.map(\.id.key)).count == 4)
-    #expect(list.bots.map(\.workspace) == [list.workspaces[2].id])
     // The flag stands in the list itself where nothing is shared.
     let alone = #"{"version":1,"workspaces":[],"bots":[],"agents":[],"sharedWorkspaces":true}"#
     #expect(try await catalog(alone).named)
@@ -106,11 +105,15 @@ private let sharedFolder = #"""
     let twice = sharedFolder.replacingOccurrences(of: #""terminals":[7]"#, with: #""terminals":[3]"#)
     let nested = sharedFolder.replacingOccurrences(
         of: #""sharedWorkspaces":true}}"#, with: #""sharedWorkspaces":true,"workspaceCatalog":{}}}"#)
-    let absent = sharedFolder.replacingOccurrences(of: #""workspace":"b""#, with: #""workspace":"z""#)
-    for json in [quiet, twice, nested, absent] {
+    for json in [quiet, twice, nested] {
         #expect(json != sharedFolder)
         await #expect(throws: BridgeFailure.malformed) { try await catalog(json) }
     }
+    // Bots left in 0.17. A list that still names one, even of a workspace
+    // that is gone, reads as its workspaces alone.
+    let absent = sharedFolder.replacingOccurrences(of: #""workspace":"b""#, with: #""workspace":"z""#)
+    #expect(absent != sharedFolder)
+    #expect(try await catalog(absent).workspaces.count == 4)
 }
 
 @Test @MainActor func aNewWorkspaceTellsItsNameOnlyToAComputerThatKeepsIt() async throws {
@@ -122,7 +125,7 @@ private let sharedFolder = #"""
         return [data.little(UInt32.self, at: 4 + 1 + 4 + 4 + 32)]
     }
     for (named, listing, creating) in [(false, UInt32(4), UInt32(4)), (true, 6, 5)] {
-        var call = try WorkspaceRequest(workspace, issue: "", named: named, greeting: Greeting(hello))
+        var call = try WorkspaceRequest(workspace, named: named, greeting: Greeting(hello))
         #expect(try bytes(call) == [listing])
         call.selection = .create(base, "fix-login", .claude)
         if named { call.title = "Fix login" }
@@ -168,18 +171,6 @@ private let sharedFolder = #"""
     #expect(after.problem("workspace 1", sharing: false) == .conflict)
 }
 
-@Test func aTaskNamesItsWorkspaceInOneReadableLine() throws {
-    func title(_ kind: GitHubTask.Kind, _ text: String) throws -> String {
-        let url = try #require(URL(string: "https://github.com/moon/ship/issues/5"))
-        return WorkspaceNames.title(
-            for: .init(kind: kind, state: .open, number: 5, title: text, author: "ay", url: url))
-    }
-    #expect(try title(.issue, "Fix login") == "Issue 5 Fix login")
-    #expect(try title(.pr, " Keep\n\u{202e}the\ttitle ") == "PR 5 Keep the title")
-    #expect(try title(.issue, String(repeating: "Fix login ", count: 12)).count <= 100)
-    #expect(try title(.issue, "\u{2068}") == "Issue 5")
-}
-
 @Test @MainActor func aFolderIsSharedByNameAndEveryRefusalIsExplained() async throws {
     var sent = [Data]()
     let bridge = Bridge(send: { sent.append($0) }, stop: {})
@@ -218,37 +209,6 @@ private let sharedFolder = #"""
     #expect(sent.count == before)
 }
 
-@Test @MainActor func githubNavigationMustMatchTheRepositoryKindAndNumberShown() async throws {
-    let bridge = Bridge(send: { _ in }, stop: {})
-    try bridge.receive(hello)
-    let result = Task.immediate { try await bridge.projects() }
-    let json = #"""
-        {"version":1,"workspaces":[{"id":"w","project":"A","root":"/a","name":"A",
-         "folder":"/a","branch":"","issue":"","stage":"doing","terminals":[]}],"bots":[],"agents":[]}
-        """#
-    try bridge.receive(Packet.make(2, 1, frame(Data([18]) + frame(Data(json.utf8)))))
-    let list = try await result.value
-    let item = try #require(list.workspaces.first)
-    let invalid = [
-        ("team/Orbit", "https://github.com.example.org/team/Orbit/issues/5"),
-        ("team/Orbit", "https://github.com/team/Other/issues/5"),
-        ("team/Orbit", "https://github.com/team/Orbit/pull/5"),
-        ("team/Orbit", "https://github.com/team/Orbit/issues/6"),
-        ("team/Orbit", "https://github.com/team/Orbit/issues/5?other"),
-        ("-team/Orbit", "https://github.com/-team/Orbit/issues/5"),
-    ]
-    for (index, pair) in invalid.enumerated() {
-        let query = Task.immediate { try await bridge.github(item.id) }
-        let reply = #"""
-            {"version":1,"repo":"\#(pair.0)","items":[{"number":5,"kind":"issue","state":"open",
-             "title":"Details","author":"dev","url":"\#(pair.1)"}]}
-            """#
-        try bridge.receive(Packet.make(2, UInt32(index + 2), frame(Data([18]) + frame(Data(reply.utf8)))))
-        await #expect(throws: BridgeFailure.malformed) { try await query.value }
-    }
-    #expect(bridge.ready)
-}
-
 @Test func aRetainedLoginNeedsBothTheSameUserAndAPinnedKey() {
     let account = SSHSession.Account(user: "dev", fingerprint: "verified")
     var route = Endpoint(host: "localhost", user: "dev")
@@ -271,21 +231,6 @@ private let sharedFolder = #"""
         let output = Data("R  current\0\(source)\0".utf8)
         #expect(throws: BridgeFailure.malformed) { try Repository.parse(output, root: "/tmp") }
     }
-}
-
-@Test func simulatorListShowsOnlyAvailableRunningDevices() throws {
-    let data = Data(
-        #"""
-        {"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4":[
-          {"udid":"DB20FE8D-CFFA-4C57-B175-8C686C5B6955","name":"Desk","state":"Booted","isAvailable":true,"deviceTypeIdentifier":"DeviceType.iPhone-Duo"},
-          {"udid":"DB20FE8D-CFFA-4C57-B175-8C686C5B6956","name":"Pad","state":"Shutdown","isAvailable":true},
-          {"udid":"DB20FE8D-CFFA-4C57-B175-8C686C5B6957","name":"Phone","state":"Booted","isAvailable":false}
-        ]}}
-        """#.utf8)
-    let devices = try RemoteSimulator.parse(data)
-    #expect(devices.count == 1)
-    let device = try #require(devices.first)
-    #expect(device.name == "Desk" && device.runtime == "iOS 27.2" && device.hasHinge)
 }
 
 @Test func desktopRequestBytes() throws {
@@ -758,25 +703,6 @@ private let sharedFolder = #"""
     try bridge.receive(Packet.make(2, 3, frame(Data([3]))))
     for _ in 0..<20 where !cancelled { try await Task.sleep(for: .milliseconds(5)) }
     #expect(cancelled && bridge.ready)
-}
-
-@Test func previewRejectsChangesOutsideTheRequestedScope() throws {
-    let marker = "\nNothing was changed: --dry-run tells what would be.\n"
-    let sample = "pi\tskill\tto create\t/home/agent/.agents/skills/moonship/SKILL.md"
-    func parse(_ body: String) throws -> [AgentSetup.Step] {
-        try AgentSetup.decodePreview(Data(body.utf8), program: .pi, action: .setup)
-    }
-    #expect(try parse(sample + marker).map(\.change) == [.create])
-    for invalid in [
-        sample, sample + "\n" + sample + marker,
-        sample.replacingOccurrences(of: "pi\t", with: "claude\t") + marker,
-        sample.replacingOccurrences(of: "to create", with: "to remove") + marker,
-        sample.replacingOccurrences(of: "to create", with: "to replace") + marker,
-        sample + "\u{202e}txt" + marker,
-    ] {
-        #expect(throws: BridgeFailure.self) { try parse(invalid) }
-    }
-    #expect(throws: BridgeFailure.self) { try AgentSetup.decodeStatus(Data()) }
 }
 
 @Test @MainActor func hiddenComputerProbesLessOften() throws {

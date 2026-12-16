@@ -24,7 +24,6 @@ struct DiscoverComputers: View {
     @State private var verifiedOnly = false
     @State private var request: Task<Void, Never>?
     @State private var origin: UUID?
-    var forScreen = false
     let choose: (ComputerHint) -> Void
 
     private var candidates: [Computer] {
@@ -70,7 +69,7 @@ struct DiscoverComputers: View {
                 Button("Stop looking", systemImage: "stop.circle") { nearby.stop() }
             } else {
                 Button {
-                    nearby.start(forScreen: forScreen)
+                    nearby.start()
                 } label: {
                     Label("Search this network", systemImage: "dot.radiowaves.left.and.right").labelStyle(
                         FormActionLabel())
@@ -81,11 +80,7 @@ struct DiscoverComputers: View {
                 Text(verbatim: error).font(.footnote).foregroundStyle(StatusInk.waiting.color)
             }
         } footer: {
-            if forScreen {
-                Text("Find nearby computers that announce Screen Sharing or VNC over Bonjour.")
-            } else {
-                Text("Find nearby Macs and SSH servers that announce themselves over Bonjour. No VPN is required.")
-            }
+            Text("Find nearby Macs and SSH servers that announce themselves over Bonjour. No VPN is required.")
         }
         if nearby.busy {
             let search = CommandSearch(query)
@@ -106,8 +101,7 @@ struct DiscoverComputers: View {
                         HStack {
                             if !type.isAccessibilitySize {
                                 Image(
-                                    systemName: forScreen
-                                        ? "display" : offer.direct ? "bolt.horizontal.circle" : "terminal"
+                                    systemName: offer.direct ? "bolt.horizontal.circle" : "terminal"
                                 )
                                 .font(.title2).foregroundStyle(StatusInk.working.color)
                             }
@@ -131,7 +125,7 @@ struct DiscoverComputers: View {
     }
 
     private func service(_ offer: Nearby.Offer) -> String {
-        forScreen ? "OpenScreens · VNC" : offer.direct ? "Moonship Direct" : "SSH"
+        offer.direct ? "Moonship Direct" : "SSH"
     }
 
     @ViewBuilder private var tailSection: some View {
@@ -140,11 +134,6 @@ struct DiscoverComputers: View {
             let search = CommandSearch(query)
             let rows = list.filter { item in
                 search.matches(item) && (!verifiedOnly || verified(item) != nil)
-            }
-            // Never include a hidden computer when the user requests
-            // development servers from the filtered directory.
-            let connected = candidates.filter { host in
-                rows.contains { confirmation($0, on: host) != nil }
             }
             Section {
                 HStack(spacing: 12) {
@@ -176,15 +165,8 @@ struct DiscoverComputers: View {
                         }.accessibilityIdentifier("tailnet-refresh")
                     }
                 }.buttonStyle(.borderless).listRowInsets(.init(top: 0, leading: 18, bottom: 0, trailing: 8))
-                if !forScreen && !connected.isEmpty {
-                    Button("Find development servers", systemImage: "server.rack") {
-                        fleet.panel = .servers(connected.map(\.id))
-                    }.accessibilityIdentifier("tailnet-servers")
-                }
-            }.listSectionSpacing(12)
-            Section {
-                if !list.isEmpty && origin != nil && !forScreen {
-                    Toggle("Verified servers only", isOn: $verifiedOnly)
+                if !list.isEmpty && origin != nil {
+                    Toggle("Verified servers only", isOn: $verifiedOnly).toggleStyle(GreenSwitch())
                         .accessibilityIdentifier("verified-servers")
                 }
                 if rows.isEmpty {
@@ -202,8 +184,6 @@ struct DiscoverComputers: View {
             } footer: {
                 if origin == nil {
                     Text("Imported results reflect the time of export. No services have been checked.")
-                } else if forScreen {
-                    Text("Online means connected to Tailscale. Verify screen sharing when you open the desktop.")
                 } else {
                     Text(
                         "Online means connected to Tailscale. A verified server has an authenticated session or answered a signed-in Direct check. An SSH key alone doesn’t confirm availability."
@@ -262,7 +242,7 @@ struct DiscoverComputers: View {
     }
 
     private func confirmation(_ item: TailComputer, on host: Computer) -> String? {
-        guard !forScreen, let origin, host.canInspectServices else { return nil }
+        guard let origin, host.canInspectServices else { return nil }
         if item.source && origin == host.id { return host.serviceName }
         if host.canInteract && item.matches(host.address) { return host.transportName }
         if let response = checked[host.id], response.peer == item.id,
@@ -274,7 +254,7 @@ struct DiscoverComputers: View {
     }
 
     private func verified(_ item: TailComputer) -> String? {
-        guard !forScreen, origin != nil else { return nil }
+        guard origin != nil else { return nil }
         for host in candidates {
             if let value = confirmation(item, on: host) { return value }
         }
@@ -286,7 +266,7 @@ struct DiscoverComputers: View {
         return Button {
             select(
                 .init(
-                    name: item.name, address: item.address, shell: !forScreen && confirmed == nil && item.publishedSSH,
+                    name: item.name, address: item.address, shell: confirmed == nil && item.publishedSSH,
                     system: item.system))
         } label: {
             HStack(alignment: .top, spacing: 12) {
@@ -303,7 +283,7 @@ struct DiscoverComputers: View {
                     if let confirmed {
                         Text("Verified · \(confirmed)").font(.caption.weight(.semibold))
                             .foregroundStyle(StatusInk.finished.color)
-                    } else if !forScreen && item.publishedSSH {
+                    } else if item.publishedSSH {
                         Text("SSH key advertised").font(.caption).foregroundStyle(.secondary)
                     } else {
                         Text("Online · service unverified").font(.caption).foregroundStyle(.secondary)
@@ -353,7 +333,7 @@ struct DiscoverComputers: View {
                 // Never make network requests based on untrusted files.
                 // Only check saved addresses for which we already hold a
                 // pinned mutual TLS pairing.
-                guard let source, !forScreen else { return }
+                guard let source else { return }
                 var targets = [(UUID, String, DirectDestination)]()
                 for host in candidates where host.id != source.id {
                     for route in host.pairedDestinations {

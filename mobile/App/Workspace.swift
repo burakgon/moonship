@@ -10,7 +10,6 @@ struct Workspace: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(Preferences.self) private var preferences
-    @Environment(TerminalZoom.self) private var zoom
     @State private var movement: CGFloat = 0
 
     private var presentsSheet: Bool {
@@ -45,18 +44,6 @@ struct Workspace: View {
                         height: max(1, size.height - (horizontal ? 0 : space))
                     )
                     .clipped()
-                    .opacity(zoom.paths.isEmpty ? 1 : 0)
-                    .onGeometryChange(for: CGRect.self) {
-                        $0.frame(in: .global)
-                    } action: {
-                        zoom.workspace = $0
-                    }
-                    .onGeometryChange(for: DisplayDivision?.self) {
-                        DisplayDivision.active(in: $0, minimum: PaneFrames.minimum)
-                    } action: {
-                        zoom.division = $0
-                    }
-                    .onChange(of: preferences.type.cellAdvance, initial: true) { _, value in zoom.advance = value }
                     .offset(x: horizontal && leading ? space : 0, y: !horizontal && leading ? space : 0)
                 if show {
                     BrowserView(host: host, embedded: true)

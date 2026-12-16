@@ -1372,6 +1372,11 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        // A field out of sight, as its tab can go behind the dots, would
+        // still take the keys: what is written by now is the name.
+        if matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Mouse(_)) && self.renaming.is_some() && self.name_field().is_none() {
+            self.keep_name(view);
+        }
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
@@ -1475,7 +1480,7 @@ impl Viewer {
                 // of the switcher or the card that names a Terminal.
                 Some(Command::Settings) => {
                     self.put_away_hook(view);
-                    self.renaming = None;
+                    self.keep_name(view);
                     self.toggle_settings(view);
                 }
                 // While a card is typed in, Select All is the card's, as in
@@ -2039,14 +2044,15 @@ impl Viewer {
 
     /// Puts the cards away: a question, except the one about quitting, and
     /// what the user opened. Whether one of them was in front, or the one
-    /// about a hook. Search answers its own keys (`finding_input`).
+    /// about a hook. A name being written is kept, as after a click beside
+    /// it. Search answers its own keys (`finding_input`).
     fn put_away_cards(&mut self, view: View) -> bool {
         let in_front = self.hooking.is_some() || self.renaming.is_some() || self.screen.is_some();
         if !matches!(self.confirmation, Some(confirm::Asked { matter: confirm::Matter::Quit, .. })) {
             self.confirmation = None;
         }
         self.put_away_hook(view);
-        self.renaming = None;
+        self.keep_name(view);
         self.close_settings(view, true);
         if in_front {
             view.request_frame();
@@ -2099,11 +2105,11 @@ impl Viewer {
             view.set_option(settings.option);
         }
         self.settings = settings;
-        if self.theme.chrome.window != theme.chrome.window && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty()) {
-            let [r, g, b] = theme.chrome.window;
-            let _ = self.browser(view, &format!("color {r} {g} {b}"));
-        }
+        let repaint = self.theme.background != theme.background && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty());
         self.theme = theme;
+        if repaint {
+            self.paint_pages(view);
+        }
         self.place();
         view.request_frame();
     }
@@ -2627,9 +2633,9 @@ impl Viewer {
     /// Another shell in the workspace in front, in its own folder.
     fn new_tab(&mut self, view: View) {
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready)
-            && let Some(workspace) = bar.focus().and_then(|id| bar.projects.workspace(id))
+            && let Some(workspace) = bar.selection().and_then(|id| bar.workspace_id(id)).map(str::to_owned)
         {
-            self.open_workspace_tab(view, workspace.id.clone());
+            self.open_workspace_tab(view, workspace);
         } else {
             self.new_terminal(view);
         }
@@ -2927,7 +2933,8 @@ impl Viewer {
 
     /// The name as it is written by now is the new one.
     fn keep_name(&mut self, view: View) {
-        match self.renaming.take().and_then(|name| name.given()) {
+        let Some(renaming) = self.renaming.take() else { return };
+        match renaming.given() {
             Some((Named::Tab(id), name)) => {
                 let _ = self.requests.send((Request::Rename { id, name }, None));
             }
@@ -3662,6 +3669,9 @@ impl Viewer {
                 match Theme::named(&name) {
                     Some(theme) => {
                         self.theme = theme;
+                        if self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty()) {
+                            self.paint_pages(view);
+                        }
                         view.request_frame();
                         reply(Ok(()));
                     }

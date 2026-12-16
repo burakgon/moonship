@@ -6,22 +6,7 @@ import UserNotifications
 /// Outside events can request navigation only. A terminal number can be
 /// reused after a Keeper restart, so don't route using the number alone.
 enum Destination: Hashable {
-    case activity, overview, commands
     case notification(String)
-
-    init(_ screen: LaunchScreen) {
-        switch screen {
-        case .terminals: self = .overview
-        case .commands: self = .commands
-        case .activity: self = .activity
-        }
-    }
-
-    init?(url: URL) {
-        let text = url.absoluteString.lowercased()
-        guard let screen = LaunchScreen.allCases.first(where: { $0.link?.absoluteString == text }) else { return nil }
-        self.init(screen)
-    }
 
     static func token(profile: Profile, id: TerminalID) -> String? {
         guard let keeper = profile.keeper else { return nil }
@@ -60,7 +45,8 @@ final class Incoming {
             return false
         }
         destination = nil
-        fleet.panel = .activity
+        fleet.panel = nil
+        fleet.compactColumn = .sidebar
         return true
     }
 }
@@ -70,7 +56,6 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         _ application: UIApplication,
         didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        PageClip.cleanPreviousLaunch()
         StagedDocument.cleanPreviousLaunch()
         UNUserNotificationCenter.current().delegate = self
         return true
@@ -81,7 +66,7 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     ) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
         let token = response.notification.request.content.userInfo["target"] as? String
-        await MainActor.run { Incoming.shared.destination = token.map(Destination.notification) ?? .activity }
+        await MainActor.run { Incoming.shared.destination = token.map(Destination.notification) }
     }
 }
 
@@ -96,11 +81,7 @@ struct NavigationEvents: View {
             guard let pending, !Task.isCancelled, incoming.destination == pending, !fleet.finished, !fleet.locked else {
                 return
             }
-            switch pending {
-            case .activity: fleet.panel = .activity
-            case .overview: fleet.panel = .overview
-            case .commands: fleet.panel = .commands
-            case .notification(let token):
+            if case .notification(let token) = pending {
                 // On cold launch the verified sidebar may still be arriving.
                 let end = ContinuousClock.now + .seconds(4)
                 await Task.yield()
@@ -112,5 +93,48 @@ struct NavigationEvents: View {
             }
             incoming.destination = nil
         }
+    }
+}
+
+/// The workspace screen has its own back button, with how many others wait.
+/// Hiding the system one also stops its swipes back; this keeps them.
+/// Titles the system back button of a workspace on a phone with the number
+/// of other workspaces that wait, as a messaging app does. The system's
+/// button keeps the system's edge swipe; a hidden one turns it off.
+struct BackTitle: UIViewControllerRepresentable {
+    let waiting: Int
+
+    final class Probe: UIViewController {
+        var waiting = 0
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            attach()
+        }
+
+        /// The list is the first screen of the stack the workspace was pushed on.
+        func attach() {
+            var next = parent
+            while let controller = next {
+                if let navigation = controller as? UINavigationController, navigation.viewControllers.count > 1,
+                    let list = navigation.viewControllers.first
+                {
+                    let back = UIBarButtonItem(
+                        title: waiting > 0 ? waiting.formatted() : "", style: .plain, target: nil, action: nil)
+                    back.accessibilityLabel =
+                        waiting > 0
+                        ? String(localized: "Workspaces, \(waiting) waiting") : String(localized: "Workspaces")
+                    list.navigationItem.backBarButtonItem = back
+                    list.navigationItem.backButtonDisplayMode = waiting > 0 ? .default : .minimal
+                }
+                next = controller.parent
+            }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Probe { Probe() }
+    func updateUIViewController(_ probe: Probe, context: Context) {
+        probe.waiting = waiting
+        probe.attach()
     }
 }

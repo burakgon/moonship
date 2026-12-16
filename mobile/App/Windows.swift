@@ -151,7 +151,6 @@ extension Computer {
         facts = [:]
         layout = Sidebar()
         selected = nil
-        floating = nil
         zoomed = false
         fullScreen = false
         providers = []

@@ -29,14 +29,6 @@ public struct WorkspaceNames: Sendable {
         }
     }
 
-    /// What a workspace for this task is called until somebody renames it.
-    public static func title(for task: GitHubTask) -> String {
-        let words = task.title.split { $0.isWhitespace || $0.unicodeScalars.contains(where: WorkspaceProject.unseen) }
-        let kind = task.kind == .issue ? "Issue" : "PR"
-        return String("\(kind) \(task.number) \(words.joined(separator: " "))".prefix(100))
-            .trimmingCharacters(in: .whitespaces)
-    }
-
     /// A name that is free, so that starting needs no typing. A hint is the
     /// title of a task. Its second workspace gets a number.
     public func suggestion(_ hint: String = "") -> String {

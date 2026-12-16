@@ -7,6 +7,28 @@ public struct ReviewRevision: Sendable, Identifiable, Hashable {
     public let detail: String
     public let short: String
     public let isBranch: Bool
+
+    public init(id: Data, name: String, detail: String, short: String, isBranch: Bool) {
+        self.id = id
+        self.name = name
+        self.detail = detail
+        self.short = short
+        self.isBranch = isBranch
+    }
+
+    /// A revision a computer named by its key in 64 hex digits.
+    init?(key: String, name: String) {
+        guard key.utf8.count == 64 else { return nil }
+        var bytes = Data()
+        var at = key.startIndex
+        while at < key.endIndex {
+            let next = key.index(at, offsetBy: 2)
+            guard let byte = UInt8(key[at..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            at = next
+        }
+        self.init(id: bytes, name: name, detail: "", short: "", isBranch: false)
+    }
 }
 
 public struct ReviewHistory: Sendable {
