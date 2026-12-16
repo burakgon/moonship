@@ -364,19 +364,22 @@ private fun Line(words: String, action: String?, tag: String, act: () -> Unit) {
 internal fun FormQuestion(room: ChatRoom, form: String) {
     val doing = room.state?.doing?.let { said(it) }
     val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
+    FormQuestion(form, if (doing != null) t(R.string.chat_form_stops_doing, name, doing) else t(R.string.chat_form_stops, name),
+        room.formProblem, room.formStopping, { room.formQuestion = null }) { room.form(form) }
+}
+
+@Composable
+internal fun FormQuestion(form: String, stops: String, problem: String?, stopping: Boolean, cancel: () -> Unit, go: () -> Unit) {
     androidx.compose.material3.AlertDialog(
-        onDismissRequest = { room.formQuestion = null },
+        onDismissRequest = cancel,
         containerColor = ink.card,
         title = { Text(t(if (form == "terminal") R.string.chat_as_terminal_title else R.string.chat_as_chat_title)) },
-        text = {
-            Text(room.formProblem?.let { said(it) } ?: if (doing != null) t(R.string.chat_form_stops_doing, name, doing) else t(R.string.chat_form_stops, name),
-                color = if (room.formProblem != null) ink.danger else ink.muted)
-        },
+        text = { Text(problem?.let { said(it) } ?: stops, color = if (problem != null) ink.danger else ink.muted) },
         confirmButton = {
-            androidx.compose.material3.TextButton({ room.form(form) }, Modifier.testTag("form-confirm"), enabled = !room.formStopping) {
+            androidx.compose.material3.TextButton(go, Modifier.testTag("form-confirm"), enabled = !stopping) {
                 Text(t(if (form == "terminal") R.string.chat_as_terminal else R.string.chat_as_chat), color = ink.danger)
             }
         },
-        dismissButton = { androidx.compose.material3.TextButton({ room.formQuestion = null }) { Text(t(R.string.cancel), color = ink.text) } },
+        dismissButton = { androidx.compose.material3.TextButton(cancel) { Text(t(R.string.cancel), color = ink.text) } },
     )
 }

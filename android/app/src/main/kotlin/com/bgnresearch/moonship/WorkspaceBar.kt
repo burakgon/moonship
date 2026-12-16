@@ -22,7 +22,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.pluralStringResource
 import com.bgnresearch.moonship.bridge.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The bar of a workspace: back with the number of other workspaces that
  * wait, its name and branch, the changes, and "…"; then its tabs. */
@@ -239,7 +242,7 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
 /** A tab is called by its name, else by its agent, else as its program calls it. */
 internal val Session.stripTitle: String
     get() = facts.name.ifBlank {
-        val agent = AgentProgram.named(facts.app) ?: AgentProgram.named(facts.program.substringAfterLast('/'))
+        val agent = AgentProgram.told(facts.app, facts.program)
         if (agent != null && !facts.conversation) agent.label else tabTitle
     }
 
@@ -308,15 +311,15 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         }
         Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }
         // A Claude Code Terminal not started as a chat goes on as one, in its place.
-        val claude = target.session.facts.let { AgentProgram.named(it.app) ?: AgentProgram.named(it.program.substringAfterLast('/')) } == AgentProgram.Claude
+        val claude = target.session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude
         if (claude && host.chat(target.id) == null && AgentProgram.Claude.chatName in host.projects.listing.chatAgents)
-            Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target.id) }
+            Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target) }
         // A chat goes on as the agent's own program in the Terminal, and back.
         host.chat(target.id)?.let { room ->
             val terminal = room.state?.form == "terminal"
             Choice(if (terminal) G.MessagesSquare else G.SquareTerminal,
                 if (terminal) R.string.chat_as_chat else R.string.chat_as_terminal, "chat-form") {
-                dismiss(); room.changeForm(if (terminal) "chat" else "terminal")
+                dismiss(); if (terminal) state.continueAsChat(target) else room.changeForm("terminal")
             }
         }
         HorizontalDivider(color = ink.hairline)
@@ -357,19 +360,61 @@ internal fun WorkspaceState.launchChat(program: AgentProgram) {
     }
 }
 
-/** The Core puts a chat in the Terminal's place that goes on with its Claude Code conversation (tag 60). */
-internal fun WorkspaceState.continueAsChat(terminal: Int) {
-    val opening = host.beginOpening() ?: return
-    // The computer closes this Terminal once the chat is in its place.
-    val old = host.sessions[terminal]?.also { it.closing = true }
+/** An agent in a Terminal that goes on as a chat: asked about first while it works or waits for an answer, and why it did
+ * not go on, in the engine's words. */
+internal class ChatIntent(val target: Target) {
+    var problem by mutableStateOf<String?>(null)
+    var stopping by mutableStateOf(false)
+}
+
+private val Session.atWork get() = signal == Signal.Working || signal == Signal.Waiting
+
+internal fun WorkspaceState.continueAsChat(target: Target) {
+    if (!target.valid) return
+    val intent = ChatIntent(target)
+    if (target.session.atWork) asChat = intent else continueAsChat(intent)
+}
+
+/** The Core puts a chat in the Terminal's place that goes on with its Claude Code conversation (tag 60); one that was a
+ * chat before comes back. What still works is stopped first, by one Esc as at its own keys: a second would open Claude
+ * Code's list of messages. */
+internal fun WorkspaceState.continueAsChat(intent: ChatIntent) {
+    val target = intent.target
     host.scope.launch {
+        intent.problem = null
+        intent.stopping = true
         try {
-            val reply = host.request(Request.asChat(terminal))
-            host.selectOpened((reply as Reply.Opened).id, opening)
+            target.check()
+            if (target.session.atWork) {
+                target.session.write(byteArrayOf(0x1b))
+                withTimeoutOrNull(8_000) { snapshotFlow { target.session.atWork }.first { !it } }
+                    ?: throw LinkException(Failure.Remote, "Claude Code is working: stop it first.")
+            }
+            target.check()
+            val room = host.chat(target.id)
+            if (room != null) room.form("chat")
+            else {
+                val opening = host.beginOpening() ?: throw LinkException(Failure.Conflict)
+                // The computer closes this Terminal once the chat is in its place.
+                target.session.closing = true
+                try {
+                    host.selectOpened((host.request(Request.asChat(target.id)) as Reply.Opened).id, opening)
+                } catch (error: Exception) {
+                    target.session.closing = false
+                    opening.finish()
+                    throw error
+                }
+            }
+            asChat = null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            old?.closing = false
-            opening.finish()
-            host.notice = error.projectMessage()
+            val words = (error as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail
+            intent.problem = words
+            asChat = intent.takeIf { words != null }
+            if (words == null) host.notice = error.projectMessage()
+        } finally {
+            intent.stopping = false
         }
     }
 }
