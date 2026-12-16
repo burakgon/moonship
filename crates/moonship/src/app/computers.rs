@@ -1572,22 +1572,26 @@ mod tests {
         let linux = read("Linux x86_64");
         assert!(linux.absent && linux.says.starts_with("Moonship is not on box.local yet."), "{linux:?}");
         let mac = read("Darwin arm64");
-        assert!(!mac.absent && mac.says.starts_with("box.local is a Mac without Moonship."), "{mac:?}");
+        assert!(mac.absent && mac.says.starts_with("Moonship is not on box.local yet."), "{mac:?}");
+        // Nothing is made for it.
+        let other = read("FreeBSD amd64");
+        assert!(!other.absent && !other.says.is_empty(), "{other:?}");
         assert!(!Trouble::read("SSH handshake timed out", "dev@box").absent);
         let mut form = Form::adding();
         let label = |form: &Form| form.main_label(&[]);
         assert_eq!(label(&form), "Connect");
         form.failed(linux.clone());
         assert_eq!((label(&form).as_str(), form.hint()), ("Install and Connect", (linux.says.clone(), false)));
-        form.failed(mac.clone());
-        assert_eq!((label(&form).as_str(), form.hint()), ("Try Again", (mac.says.clone(), true)));
+        form.failed(other.clone());
+        assert_eq!((label(&form).as_str(), form.hint()), ("Try Again", (other.says.clone(), true)));
         // In the rows: what to do about it is at the end of each.
         let row = |link: Link, older: Option<&str>| {
             let machine = Machine { older: older.and_then(Version::parse), ..machine("box", link) };
             (machine.choice().unwrap().1, Computers::status(&machine))
         };
         assert_eq!(row(Link::Failed(linux), None), ("Install", "Moonship is not there yet".into()));
-        assert_eq!(row(Link::Failed(mac.clone()), None), ("Try Again", mac.says));
+        assert_eq!(row(Link::Failed(mac), None), ("Install", "Moonship is not there yet".into()));
+        assert_eq!(row(Link::Failed(other.clone()), None), ("Try Again", other.says));
         assert_eq!(row(Link::Online, Some("0.5.0")), ("Update", "Online · Moonship 0.5.0 · dev@box.local".into()));
         assert_eq!(row(Link::Online, None), ("Disconnect", "Online · dev@box.local".into()));
         let refused = Machine { older: Version::parse("0.5.0"), refused: Some("There is no room for Moonship on box. It needs 8 MB.".into()), ..machine("box", Link::Online) };

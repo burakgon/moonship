@@ -1,6 +1,6 @@
 # Moonship release notes
 
-## 0.19.0
+## 0.19.0 · 2026-12-17
 
 ### A new workspace that can run the project
 
