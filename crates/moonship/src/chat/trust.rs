@@ -8,8 +8,14 @@
 //! home folder's yes is its own only (its trust "is never recorded",
 //! 2.1.349); for Antigravity only the folder it names. A yes given here is
 //! for the repository that the card names, with its worktrees, whichever
-//! agent works there. The agents' files are only ever read; that yes is
-//! written to `<state>/trusted`, one folder a line.
+//! agent works there. Codex asks only in a Git repository (outside one it
+//! does not ask and its server reads no folder's settings), its yes is for
+//! the repository's main folder with its subfolders and worktrees, and a
+//! yes it keeps for a folder inside one is for that folder alone (measured
+//! on 0.178). Its server says yes by itself to a repository it starts a
+//! conversation in, so the card comes before that. The agents' files are
+//! only ever read; that yes is written to `<state>/trusted`, one folder a
+//! line.
 
 use super::js::J;
 use std::path::{Path, PathBuf};
@@ -19,6 +25,7 @@ use std::path::{Path, PathBuf};
 pub enum Agent {
     Claude,
     Antigravity,
+    Codex,
 }
 
 fn home() -> Option<PathBuf> {
@@ -133,8 +140,131 @@ fn antigravitys() -> Vec<PathBuf> {
     settings.arr("trustedWorkspaces").iter().filter_map(J::as_str).map(PathBuf::from).collect()
 }
 
+/// The folders Codex's own record trusts: `[projects."FOLDER"]` with
+/// `trust_level = "trusted"` in its `config.toml` (`file`). Read by its
+/// lines, as Codex writes them, and also a `[projects]` table of inline
+/// tables; a line that cannot be read in a project's table trusts nothing
+/// there.
+fn codexs(file: Option<&Path>) -> Vec<PathBuf> {
+    let Some(text) = file.and_then(|file| std::fs::read_to_string(file).ok()) else { return Vec::new() };
+    let (mut found, mut table): (Vec<PathBuf>, Option<Option<String>>) = (Vec::new(), None);
+    for line in text.lines() {
+        let line = uncommented(line);
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            table = project(line);
+            continue;
+        }
+        match &table {
+            Some(Some(folder)) => {
+                if trusts(line) {
+                    found.push(PathBuf::from(folder));
+                }
+            }
+            // `"/a/b" = { trust_level = "trusted" }`
+            Some(None) => {
+                let Some((folder, rest)) = quoted(line) else { continue };
+                let Some(inline) = rest.trim_start().strip_prefix('=').map(str::trim).and_then(|v| v.strip_prefix('{')).and_then(|v| v.strip_suffix('}')) else { continue };
+                if inline.split(',').any(trusts) {
+                    found.push(PathBuf::from(folder));
+                }
+            }
+            None => {}
+        }
+    }
+    found
+}
+
+/// Of a table's header, the project it is for: `[projects."/a/b"]` is the
+/// folder's, `[projects]` holds them inline (Some(None)), and any other is
+/// none of them.
+fn project(header: &str) -> Option<Option<String>> {
+    let name = header.strip_prefix('[')?.strip_suffix(']')?.trim();
+    match name.strip_prefix("projects")? {
+        "" => Some(None),
+        rest => {
+            let (folder, after) = quoted(rest.trim_start().strip_prefix('.')?.trim_start())?;
+            after.trim().is_empty().then_some(Some(folder))
+        }
+    }
+}
+
+/// A line without the comment at its end, outside quotes.
+fn uncommented(line: &str) -> &str {
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, c) in line.char_indices() {
+        match (quote, c) {
+            (Some('"'), '\\') if !escaped => {
+                escaped = true;
+                continue;
+            }
+            (Some(q), c) if c == q && !escaped => quote = None,
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '#') => return line[..at].trim(),
+            _ => {}
+        }
+        escaped = false;
+    }
+    line.trim()
+}
+
+/// Whether `pair` is `trust_level = "trusted"`.
+fn trusts(pair: &str) -> bool {
+    let Some((key, value)) = pair.split_once('=') else { return false };
+    let key = key.trim();
+    (key == "trust_level" || key == "\"trust_level\"") && quoted(value.trim()).is_some_and(|(value, rest)| value == "trusted" && rest.trim().is_empty())
+}
+
+/// The TOML string `text` begins with, basic or literal, and what follows
+/// it; None for one that cannot be read.
+fn quoted(text: &str) -> Option<(String, &str)> {
+    if let Some(rest) = text.strip_prefix('\'') {
+        let end = rest.find('\'')?;
+        return Some((rest[..end].to_owned(), &rest[end + 1..]));
+    }
+    let rest = text.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '"' => return Some((out, &rest[at + 1..])),
+            '\\' => match chars.next()?.1 {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                wide @ ('u' | 'U') => {
+                    let count = if wide == 'u' { 4 } else { 8 };
+                    let digits: String = chars.by_ref().take(count).map(|(_, c)| c).collect();
+                    out.push(u32::from_str_radix(&digits, 16).ok().filter(|_| digits.len() == count).and_then(char::from_u32)?);
+                }
+                't' => out.push('\t'),
+                _ => return None,
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// Where Codex keeps its settings for this person: `CODEX_HOME`, else the
+/// home folder's `.codex`.
+pub fn codex_config() -> Option<PathBuf> {
+    let home = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()).map(PathBuf::from).or_else(|| Some(home()?.join(".codex")))?;
+    Some(home.join("config.toml"))
+}
+
+/// Whether `folder` or one above it holds a `.git`, as Codex looks for the
+/// repository whose trust it asks for: any, also one around the home
+/// folder.
+fn in_git(folder: &Path) -> bool {
+    folder.ancestors().any(|dir| dir.join(".git").symlink_metadata().is_ok())
+}
+
 /// Whether `agent` may start in `folder` without asking. `config` is
-/// Claude Code's `.claude.json` as its program would find it.
+/// Claude Code's `.claude.json` or Codex's `config.toml` as its program
+/// would find it.
 pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     let folder = real(folder);
     let (home, repository) = (home(), repository(&folder));
@@ -148,6 +278,7 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
         || match agent {
             Agent::Claude => claudes(config).iter().any(whole),
             Agent::Antigravity => antigravitys().iter().any(|record| real(record) == folder),
+            Agent::Codex => !in_git(&folder) || codexs(config).iter().map(|record| real(record)).any(|record| record == folder || repository.as_deref() == Some(record.as_path())),
         }
 }
 
@@ -180,6 +311,25 @@ mod tests {
         assert_eq!(repository(&real(&other)), None);
         std::fs::write(other.join(".git"), format!("gitdir: {}\n", main.join(".git").display())).unwrap();
         assert_eq!(repository(&real(&other)), None);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn codexs_record_is_read_as_codex_writes_it_and_nothing_it_cannot_read_trusts() {
+        let base = std::env::temp_dir().join(format!("ms-trust-codex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let file = base.join("config.toml");
+        let read = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            codexs(Some(&file)).into_iter().map(|p| p.display().to_string()).collect::<Vec<_>>()
+        };
+        let written = "model = \"gpt\" # the [projects.\"/no\"] of a comment\n\n[projects.\"/w/orbit\"]\ntrust_level = \"trusted\"\n\n[projects.\"/w/fresh\"]\ntrust_level = \"untrusted\"\n[projects.'/w/one \\ two']\n  trust_level=\"trusted\" # yes\n[projects.\"/w/caf\\u00e9 \\\"q\\\"\"]\ntrust_level = \"trusted\"\n[tui]\ntrust_level = \"trusted\"\n";
+        assert_eq!(read(written), ["/w/orbit", "/w/one \\ two", "/w/café \"q\""]);
+        assert_eq!(read("[projects]\n\"/w/a\" = { trust_level = \"trusted\" }\n'/w/b' = { trust_level = \"untrusted\" }\n[projects.\"/w/c\"]\ntrust_level = \"trusted\" trailing\n"), ["/w/a"]);
+        // What Codex could not read either.
+        assert!(read("[projects.\"/w/a\\q\"]\ntrust_level = \"trusted\"\n[projects.\"/w/b\"\ntrust_level = \"trusted\"\n[projects.\"/w/c\\u00\"]\ntrust_level = \"trusted\"\n").is_empty());
+        assert!(codexs(Some(&base.join("none.toml"))).is_empty() && codexs(None).is_empty());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
