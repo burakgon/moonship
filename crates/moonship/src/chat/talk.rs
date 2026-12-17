@@ -317,6 +317,12 @@ impl Talk {
         self.pictures.fill();
     }
 
+    /// What the agent has of the conversation by its own ids, as the
+    /// journal has it: each message that went, with its key, and each turn.
+    pub fn known(&self) -> Vec<J> {
+        self.entries.iter().filter(|e| matches!(e.kind.as_str(), "user" | "turn")).filter_map(|e| self.item(&e.id)).collect()
+    }
+
     /// Waits until the pictures of a conversation that came from a Terminal
     /// are kept.
     pub fn kept(&mut self) {
@@ -331,9 +337,15 @@ impl Talk {
         })
     }
 
-    /// The agent goes on as its own program in the Terminal: messages wait.
+    /// The agent goes on as its own program in the Terminal.
     fn in_terminal(&self) -> bool {
         self.told.str("form") == Some("terminal")
+    }
+
+    /// Messages wait while the agent's own program has the conversation,
+    /// unless it shares it with this one's: what is said here is there.
+    fn holds(&self, driver: &dyn Driver) -> bool {
+        self.in_terminal() && !driver.keeps()
     }
 
     /// Whether a turn runs.
@@ -678,7 +690,7 @@ impl Talk {
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
         // A message waits while the last agent process is not proven gone.
-        if self.running.is_some() || self.held.is_some() || self.in_terminal() || driver.blocked() {
+        if self.running.is_some() || self.held.is_some() || self.holds(driver) || driver.blocked() {
             return;
         }
         if let Some(id) = self.queue().first().cloned() {
@@ -1119,7 +1131,7 @@ impl Talk {
         let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || self.in_terminal() || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             self.put(item);
         } else if driver.blocked() {

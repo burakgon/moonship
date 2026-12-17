@@ -1,11 +1,13 @@
-//! The conversation a Codex in a Terminal has, shown as a chat without
-//! stopping it (ADR 0023). Every Codex of a user speaks with one server in
-//! the background, and this joins the Terminal's conversation there as one
-//! more client: what is said and done comes to both as it happens, and what
-//! a person says, answers or chooses in the chat is so in the Terminal, too.
-//! Nothing is typed there.
+//! A conversation of Codex's at the server in the background that every
+//! Codex of a user speaks with (ADR 0023), joined as one more client: what
+//! is said and done comes to all as it happens, and what a person says,
+//! answers or chooses in the chat is so for the others, too. It is the one
+//! a Codex in a Terminal has, shown as a chat without stopping it, or a
+//! chat's own (`own`), which Codex's own program joins in the Terminal when
+//! the person wants it there. Nothing is typed into a Terminal.
 
 use super::items;
+use super::own::{self, Chosen, Own};
 use crate::chat::drive::claude::uuid_of;
 use crate::chat::drive::follow::said_with;
 use crate::chat::drive::join::{AGAIN, AWAY, BYTES, Elsewhere, ITEMS, JOIN, Outbox, READ, ask_there, only_there};
@@ -27,6 +29,8 @@ const ASKS: &str = "Codex asks something in the Terminal.";
 /// One that was started to run without the server, where another runs.
 const ALONE: &str = "This Codex runs by itself, so its conversation is in the Terminal only.";
 const OLD: &str = "This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.";
+/// How often a server that went is looked for once it was away long.
+const SLOWER: Duration = Duration::from_secs(5);
 /// What Codex's own program sends for a yes to its plan.
 const IMPLEMENT: &str = "Implement the plan.";
 /// Commands of that program, which the server knows nothing of.
@@ -104,10 +108,22 @@ struct Open {
     told: bool,
 }
 
+/// Who holds the conversation: Codex's own program in a Terminal, which
+/// this follows, or this chat.
+#[derive(Debug)]
+enum Holder {
+    Terminal { watch: Watch, pid: i32 },
+    Chat(Box<Own>),
+}
+
 #[derive(Debug)]
 pub struct Joined {
-    watch: Watch,
-    told: Told,
+    holder: Holder,
+    /// Codex's id of the conversation; none before a chat's own begins.
+    session: String,
+    /// What the cards of this connection are told by: the server's numbers
+    /// for what it asks begin again when it does.
+    tag: String,
     folder: String,
     socket: Option<Socket>,
     /// Since when the server is away, and when it is looked for next.
@@ -154,10 +170,53 @@ pub struct Joined {
 impl Joined {
     /// Joins the conversation the Core `told` of, and reads what was said.
     pub fn open(watch: Watch, told: Told) -> Result<Joined, String> {
-        let mut joined = Joined {
-            watch,
-            folder: told.folder.clone(),
-            told,
+        let mut joined = Joined::with(Holder::Terminal { watch, pid: told.pid }, &told.session, &told.folder);
+        joined.join()?;
+        Ok(joined)
+    }
+
+    /// A chat's own conversation in `folder`: `session`, else one that
+    /// begins with its first message, as `chosen`. `known` is what the
+    /// journal has of it, its messages and turns: what the server tells of
+    /// them again is not new. Nothing happens before `start`.
+    pub fn own(chat: &str, folder: &str, session: &str, chosen: Chosen, known: &[J]) -> Joined {
+        let mut joined = Joined::with(Holder::Chat(Box::new(Own::new(chat, folder, chosen))), session, folder);
+        for item in known {
+            match (item.str("kind"), item.str("id")) {
+                (Some("user"), _) => {
+                    let Some(key) = item.str("key") else { continue };
+                    let unsure = !matches!(item.str("state"), Some("sent"));
+                    if matches!(item.str("state"), Some("sent" | "sending" | "unsure")) {
+                        joined.out.went(uuid_of(key), item.clone(), unsure, None);
+                    }
+                }
+                (Some("turn"), Some(id)) if !matches!(item.str("end"), None | Some("unknown")) => {
+                    joined.over_turns.extend(id.strip_prefix("t-").map(str::to_owned));
+                }
+                _ => {}
+            }
+        }
+        joined
+    }
+
+    /// Asks about the folder where it must, else finds the server: what
+    /// was said comes, and what can be chosen.
+    pub fn start(&mut self) {
+        let Holder::Chat(own) = &mut self.holder else { return };
+        if let Some(card) = own.gate.ask() {
+            self.events.push(Event::Set(card));
+        }
+        if own.gate.open() && self.socket.is_none() {
+            own.find();
+        }
+    }
+
+    fn with(holder: Holder, session: &str, folder: &str) -> Joined {
+        Joined {
+            holder,
+            session: session.to_owned(),
+            tag: String::new(),
+            folder: folder.to_owned(),
             socket: None,
             away: None,
             next: 0,
@@ -187,9 +246,27 @@ impl Joined {
             state: J::obj(),
             over: false,
             notes: 0,
-        };
-        joined.join()?;
-        Ok(joined)
+        }
+    }
+
+    fn own_mut(&mut self) -> Option<&mut Own> {
+        match &mut self.holder {
+            Holder::Chat(own) => Some(own),
+            Holder::Terminal { .. } => None,
+        }
+    }
+
+    fn own_ref(&self) -> Option<&Own> {
+        match &self.holder {
+            Holder::Chat(own) => Some(own),
+            Holder::Terminal { .. } => None,
+        }
+    }
+
+    /// Whether what a sub-agent asks is answered in the Terminal: Codex's
+    /// own program there keeps asking what was answered elsewhere.
+    fn answered_there(&self) -> bool {
+        self.own_ref().is_none_or(|own| own.beside)
     }
 
     pub fn folder(&self) -> &str {
@@ -201,19 +278,41 @@ impl Joined {
     fn join(&mut self) -> Result<(), String> {
         let begun = Instant::now();
         let until = begun + JOIN;
-        let path = crate::codex::server(self.told.pid).ok_or(GONE)?;
-        self.socket = Some(Socket::connect(&path).map_err(|_| GONE)?);
+        let path = match &self.holder {
+            Holder::Terminal { pid, .. } => crate::codex::server(*pid),
+            Holder::Chat(own) => own.path.clone(),
+        };
+        self.socket = Some(Socket::connect(&path.ok_or(GONE)?).map_err(|_| GONE)?);
         (self.pending, self.early) = (HashMap::new(), Vec::new());
+        self.tag = crate::chat::journal_id()[..8].to_owned();
         let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
         self.exchange("initialize", J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true)), until)?;
         self.say(&J::obj().with("method", "initialized"));
-        // One the server does not have open goes on elsewhere: opened here,
-        // two would write it.
+        if self.own_ref().is_some() {
+            self.signed_in(until)?;
+        }
         let open = self.exchange("thread/loaded/list", J::obj(), until)?;
-        if !open.arr("data").iter().any(|id| id.as_str() == Some(&self.told.session)) {
+        // One the server does not have open goes on elsewhere: opened here,
+        // two would write it. A chat's own is opened from Codex's record.
+        if self.own_ref().is_none() && !open.arr("data").iter().any(|id| id.as_str() == Some(&self.session)) {
             return Err(ALONE.into());
         }
-        let joined = self.exchange("thread/resume", self.thread().with("excludeTurns", true), until)?;
+        if self.session.is_empty() {
+            return self.ready(until);
+        }
+        let joined = match self.exchange("thread/resume", self.thread().with("excludeTurns", true), until) {
+            Ok(joined) => joined,
+            // Codex no longer has it: the next message begins another.
+            Err(why) if self.own_ref().is_some() && why.contains("no rollout found") => {
+                self.session.clear();
+                self.events.push(Event::Session(String::new()));
+                self.notes += 1;
+                let id = format!("lost-{}-{}", self.notes, self.tag);
+                self.note(&id, "bad", own::LOST);
+                return self.ready(until);
+            }
+            Err(why) => return Err(why),
+        };
         let thread = joined.get("thread").cloned().unwrap_or_default();
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.active = thread.get("status").and_then(|s| s.str("type")) == Some("active");
@@ -252,7 +351,7 @@ impl Joined {
         self.here = None;
         self.call("model/list", J::obj(), For::Models);
         self.join_kin(open.arr("data"), until);
-        self.away = None;
+        self.back();
         for message in std::mem::take(&mut self.early) {
             self.hear(&message);
         }
@@ -262,19 +361,110 @@ impl Joined {
         Ok(())
     }
 
+    /// A chat's own, before its conversation begins: what Codex would
+    /// begin it with, unless the person chose otherwise.
+    fn ready(&mut self, until: Instant) -> Result<(), String> {
+        let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
+        let config = config.get("config").cloned().unwrap_or_default();
+        let chosen = |own: &Own| (own.chosen.model.clone(), own.chosen.effort.clone(), own.chosen.mode.clone());
+        let (model, effort, mode) = self.own_ref().map(chosen).unwrap_or_default();
+        self.model = model.or_else(|| config.str("model").map(str::to_owned)).unwrap_or_default();
+        self.effort = effort.or_else(|| config.str("model_reasoning_effort").map(str::to_owned)).unwrap_or_default();
+        self.base = config.get("model_reasoning_effort").cloned().unwrap_or_default();
+        self.mode = if mode.as_deref() == Some("plan") { "plan" } else { "default" }.to_owned();
+        self.call("model/list", J::obj(), For::Models);
+        self.back();
+        for message in std::mem::take(&mut self.early) {
+            self.hear(&message);
+        }
+        self.give(Instant::now());
+        self.tell_state();
+        Ok(())
+    }
+
+    /// The server is there again: what said it was away goes.
+    fn back(&mut self) {
+        self.away = None;
+        if let Some(note) = self.own_mut().and_then(|own| own.away.take()) {
+            self.events.push(Event::Gone(vec![note]));
+        }
+    }
+
+    /// Whether the person's Codex is signed in, as its server says without
+    /// a word of the account: told in the state, which a window shows with
+    /// the way to sign in.
+    fn signed_in(&mut self, until: Instant) -> Result<bool, String> {
+        let auth = self.exchange("getAuthStatus", J::obj().with("includeToken", false).with("refreshToken", false), until)?;
+        let out = auth.get("authMethod").is_none_or(|m| *m == J::Null) && auth.flag("requiresOpenaiAuth");
+        let Some(own) = self.own_mut() else { return Ok(true) };
+        if own.signin != out {
+            own.signin = out;
+            self.events.push(Event::State(J::obj().with("signin", if out { J::from(true) } else { J::Null })));
+        }
+        Ok(!out)
+    }
+
+    /// Begins a chat's own conversation at the server, with what the person
+    /// chose for it; the rest is Codex's own settings (rule 7).
+    fn begin(&mut self, now: Instant) -> bool {
+        let until = now + JOIN;
+        let mut params = J::obj().with("cwd", self.folder.as_str());
+        if let Some(model) = self.own_ref().and_then(|own| own.chosen.model.clone()) {
+            params.set("model", model);
+        }
+        let started = match self.exchange("thread/start", params, until) {
+            Ok(started) => started,
+            Err(why) => {
+                if why == GONE {
+                    self.lost(now);
+                } else {
+                    let why = format!("Codex did not take it: {why}");
+                    self.events.extend(self.out.refuse(&why));
+                }
+                return false;
+            }
+        };
+        let thread = started.get("thread").cloned().unwrap_or_default();
+        self.session = thread.str("id").unwrap_or_default().to_owned();
+        self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
+        self.events.push(Event::Session(self.session.clone()));
+        self.chosen(&started, started.str("reasoningEffort"));
+        let Some(own) = self.own_mut() else { return true };
+        let (effort, plan) = (own.chosen.effort.take(), own.chosen.mode.take().is_some_and(|mode| mode == "plan"));
+        own.chosen = Chosen::default();
+        let mut settings = self.thread();
+        if let Some(effort) = effort {
+            settings.set("effort", effort.as_str());
+            self.base = J::from(effort.as_str());
+            self.effort = effort;
+        }
+        if plan {
+            settings.set("collaborationMode", self.mode_of("plan"));
+        }
+        // Taken before the first turn, which begins with them.
+        if settings.members().len() > 1
+            && let Err(why) = self.exchange("thread/settings/update", settings, until)
+        {
+            self.notes += 1;
+            let id = format!("{}-{}", self.notes, self.tag);
+            self.note(&id, "bad", &format!("Codex did not take it: {why}"));
+        }
+        true
+    }
+
     /// Joins the sub-agents that are at work already, of the conversations
     /// the server has `open`: what they ask is asked here, too. Those begun
     /// later tell by themselves.
     fn join_kin(&mut self, open: &[J], until: Instant) {
         let mut others = Vec::new();
         for id in open.iter().filter_map(J::as_str).take(KIN) {
-            if id == self.told.session {
+            if id == self.session {
                 continue;
             }
             let Ok(read) = self.exchange("thread/read", J::obj().with("threadId", id), until) else { return };
             others.extend(read.get("thread").cloned());
         }
-        while let Some(at) = others.iter().position(|thread| parent(thread).is_some_and(|of| of == self.told.session || self.kin.contains_key(of))) {
+        while let Some(at) = others.iter().position(|thread| parent(thread).is_some_and(|of| of == self.session || self.kin.contains_key(of))) {
             let thread = others.swap_remove(at);
             let id = thread.str("id").unwrap_or_default().to_owned();
             if thread.get("status").and_then(|s| s.str("type")) == Some("active") {
@@ -285,7 +475,7 @@ impl Joined {
     }
 
     fn thread(&self) -> J {
-        J::obj().with("threadId", self.told.session.as_str())
+        J::obj().with("threadId", self.session.as_str())
     }
 
     fn say(&mut self, message: &J) -> bool {
@@ -519,7 +709,7 @@ impl Joined {
             (id, Some(method)) => {
                 // It tells of every conversation begun while this is here.
                 let thread = params.str("threadId").unwrap_or_default().to_owned();
-                if thread != self.told.session {
+                if thread != self.session || thread.is_empty() {
                     return self.beside(thread, id, method, params);
                 }
                 match id {
@@ -627,7 +817,7 @@ impl Joined {
         let thread = read.get("thread").cloned().unwrap_or_default();
         let name = beside.name.get_or_insert_with(|| nick(&thread)).clone();
         let Some(of) = parent(&thread) else { return };
-        if of == self.told.session || self.kin.contains_key(of) {
+        if of == self.session || self.kin.contains_key(of) {
             self.kin.insert(beside.thread, name.clone());
             self.asked(&beside.request, &beside.method, beside.params, Some(&name));
         } else {
@@ -720,10 +910,11 @@ impl Joined {
     /// Closes the same question of Codex's own program, if the Terminal
     /// shows it: a yes there later would start on the plan again.
     fn close_question(&mut self) {
-        let shows = crate::screen_of(&self.watch.terminal.to_string()).is_ok_and(|screen| screen.rows().iter().any(|row| row.trim() == "Implement this plan?"));
+        let Holder::Terminal { watch, .. } = &mut self.holder else { return };
+        let shows = crate::screen_of(&watch.terminal.to_string()).is_ok_and(|screen| screen.rows().iter().any(|row| row.trim() == "Implement this plan?"));
         if shows {
-            let session = self.told.session.clone();
-            self.watch.write(b"\x1b", |told| told.session == session);
+            let session = self.session.clone();
+            watch.write(b"\x1b", |told| told.session == session);
         }
     }
 
@@ -737,8 +928,8 @@ impl Joined {
             return;
         }
         let key = match request {
-            J::Num(n) => format!("ask-{n}"),
-            other => format!("ask-{}", items::id(other.as_str().unwrap_or_default())),
+            J::Num(n) => format!("ask-{}-{n}", self.tag),
+            other => format!("ask-{}-{}", self.tag, items::id(other.as_str().unwrap_or_default())),
         };
         let change = params.str("itemId").and_then(|id| self.open.get(id).map(|open| &open.item).or_else(|| self.edits.get(id))).and_then(|item| items::item(item, false, &self.folder));
         let mut item = items::card(&key, method, &params, change.as_ref()).unwrap_or_else(|| {
@@ -747,13 +938,15 @@ impl Joined {
         });
         if let Some(name) = kin {
             // Its steps are not here. And Codex's own program keeps asking
-            // what was answered elsewhere for a sub-agent: it is answered
-            // there.
+            // what was answered elsewhere for a sub-agent: where it shows
+            // the conversation, it is answered there.
             item.remove("step");
-            item.remove("questions");
             let why = item.str("why").map_or_else(String::new, |why| format!("\n{why}"));
             item.set("why", format!("For a sub-agent: {name}{why}"));
-            item = only_there(item.with("of", "allow"));
+            if self.answered_there() {
+                item.remove("questions");
+                item = only_there(item.with("of", "allow"));
+            }
         }
         self.asks.insert(key, Ask { request: Some(request.clone()), method: method.to_owned(), params, item: item.clone() });
         self.set(item);
@@ -778,6 +971,9 @@ impl Joined {
     /// Gives the server what waits for it: a message read in a turn that
     /// runs, or beginning one.
     fn give(&mut self, now: Instant) {
+        if self.own_ref().is_some() && self.out.waits() && !self.beginning(now) {
+            return;
+        }
         if self.away.is_some() || self.socket.is_none() {
             return;
         }
@@ -787,6 +983,42 @@ impl Joined {
                 params.set("collaborationMode", self.mode_of(mode));
             }
             self.call("turn/start", params, For::Message(going.uuid));
+        }
+    }
+
+    /// Whether a chat's own conversation is there for what waits: else the
+    /// server is looked for, or why it cannot be is told.
+    fn beginning(&mut self, now: Instant) -> bool {
+        let Some(signin) = self.own_ref().map(|own| own.signin) else { return true };
+        if self.socket.is_none() {
+            // Looked for anew: Codex may have been installed or updated
+            // since.
+            if self.away.is_none()
+                && let Some(own) = self.own_mut()
+            {
+                own.find();
+            }
+            return false;
+        }
+        if signin && !self.signed_in(now + JOIN).unwrap_or(false) {
+            self.events.extend(self.out.refuse(own::SIGNIN));
+            return false;
+        }
+        !self.session.is_empty() || self.begin(now)
+    }
+
+    /// The server was looked for: joined, or what waits fails for why not.
+    fn found(&mut self, now: Instant) {
+        let Some(found) = self.own_mut().and_then(Own::found) else { return };
+        let away = self.away.is_some();
+        match found.and_then(|_| self.join()) {
+            Ok(()) => {}
+            Err(_) if away => self.lost(now),
+            Err(why) => {
+                self.socket = None;
+                let why = if why == GONE { own::DOWN.to_owned() } else { why };
+                self.events.extend(self.out.refuse(&why));
+            }
         }
     }
 
@@ -808,16 +1040,19 @@ impl Joined {
             self.events.push(Event::Set(ask.item.with("state", "gone")));
         }
         self.away.get_or_insert((now, now));
-        if let Some((_, next)) = self.away.as_mut() {
-            *next = now + AGAIN;
+        // A chat's own is looked for slower once it was away long.
+        let slower = self.own_ref().is_some();
+        if let Some((since, next)) = self.away.as_mut() {
+            *next = now + if slower && now >= *since + AWAY { SLOWER } else { AGAIN };
         }
     }
 
     /// Asks the Core what the Terminal shows: another conversation is another
     /// chat's.
     fn look(&mut self, now: Instant) {
-        match self.watch.hear(now) {
-            Some(Ok(told)) if (told.pid, &told.session) == (self.told.pid, &self.told.session) => {
+        let Holder::Terminal { watch, pid } = &mut self.holder else { return };
+        match watch.hear(now) {
+            Some(Ok(told)) if (told.pid, &told.session) == (*pid, &self.session) => {
                 // As for a sub-agent.
                 let asks = told.status == "blocked" && self.asks.values().all(|ask| ask.request.is_none()) && self.away.is_none();
                 self.events.extend(self.elsewhere.tell(asks, ASKS, now));
@@ -829,7 +1064,16 @@ impl Joined {
 
     fn tell_state(&mut self) {
         let mut can = ["images", "queue", "steer"].map(J::from).to_vec();
-        can.push(J::from(if self.active { "stop" } else { "compact" }));
+        // A chat's own goes on in its Terminal at any time, a turn and all.
+        let own = self.own_ref().is_some();
+        if own {
+            can.push(J::from("terminal"));
+        }
+        if self.active {
+            can.push(J::from("stop"));
+        } else if !self.session.is_empty() {
+            can.push(J::from("compact"));
+        }
         let phase = match self.active {
             true if self.compacting => "compacting",
             true => "working",
@@ -839,7 +1083,12 @@ impl Joined {
         let choice = |id: &str, name: &str, about: &str| J::obj().with("id", id).with("name", name).with("about", about);
         let modes = vec![choice("default", "Default", "Does what you ask"), choice("plan", "Plan", "Plans first and changes nothing")];
         options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", self.mode.as_str()).with("shown", if self.mode == "plan" { "Plan" } else { "Default" }).with("choices", J::Arr(modes)));
-        let mut state = J::obj().with("follows", true).with("form", "chat").with("phase", phase).with("can", J::Arr(can)).with("options", J::Arr(options));
+        // The form of a chat's own is its program's to tell.
+        let mut state = J::obj().with("phase", phase).with("can", J::Arr(can)).with("options", J::Arr(options));
+        if !own {
+            state.set("follows", true);
+            state.set("form", "chat");
+        }
         if let Some(context) = &self.context {
             state.set("context", context.clone());
         }
@@ -862,18 +1111,48 @@ fn nick(thread: &J) -> String {
 }
 
 impl Driver for Joined {
+    /// Codex's own program joins a chat's own conversation, whatever it
+    /// does: the chat stays joined meanwhile.
     fn terminal(&mut self) -> Result<std::process::Command, String> {
-        Err("It goes on in its Terminal already.".into())
+        let (folder, session) = (self.folder.clone(), self.session.clone());
+        let own = self.own_mut().ok_or("It goes on in its Terminal already.")?;
+        let command = own.terminal(&folder, &session)?;
+        own.beside = true;
+        Ok(command)
+    }
+
+    /// Back from the Terminal: what was said there came as it was said.
+    /// The person may have signed in there.
+    fn reader(&mut self, _after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
+        let signin = self.own_mut().is_some_and(|own| {
+            own.beside = false;
+            own.signin
+        });
+        if signin && self.socket.is_some() {
+            let _ = self.signed_in(Instant::now() + JOIN);
+        }
+        Box::new(Vec::new)
+    }
+
+    fn keeps(&self) -> bool {
+        self.own_ref().is_some()
+    }
+
+    fn busy(&self) -> bool {
+        self.active
     }
 
     fn follows(&self) -> bool {
-        true
+        self.own_ref().is_none()
     }
 
     /// What its Terminal shows now, not a moment ago.
     fn serves(&mut self, session: &str) -> bool {
+        if self.own_ref().is_some() {
+            return true;
+        }
         self.look(Instant::now());
-        session == self.told.session && !self.over
+        session == self.session && !self.over
     }
 
     fn over(&self) -> bool {
@@ -881,11 +1160,20 @@ impl Driver for Joined {
     }
 
     fn clients(&mut self, count: usize) {
-        self.watch.clients(count);
+        if let Holder::Terminal { watch, .. } = &mut self.holder {
+            watch.clients(count);
+        }
     }
 
+    /// A chat's own does not begin in a folder the person has not trusted.
     fn blocked(&self) -> bool {
-        false
+        self.own_ref().is_some_and(|own| !own.gate.open())
+    }
+
+    fn waiting(&mut self) {
+        if let Some(card) = self.own_mut().and_then(|own| own.gate.ask()) {
+            self.events.push(Event::Set(card));
+        }
     }
 
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
@@ -903,23 +1191,48 @@ impl Driver for Joined {
     }
 
     fn wake(&self) -> Option<Instant> {
-        [Some(self.watch.wake()), self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
+        let watched = match &self.holder {
+            Holder::Terminal { watch, .. } => Some(watch.wake()),
+            // While the server is looked for.
+            Holder::Chat(own) => own.finding().then(|| Instant::now() + Duration::from_millis(20)),
+        };
+        [watched, self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
-        if self.watch.left(now) && !self.out.under_way() {
-            self.over = true;
-            return;
-        }
-        if self.watch.due(now, false) {
-            self.look(now);
-        }
-        if let Some((since, next)) = self.away.filter(|_| !self.over) {
-            if now >= since + AWAY {
+        if let Holder::Terminal { watch, .. } = &self.holder {
+            if watch.left(now) && !self.out.under_way() {
                 self.over = true;
-            } else if now >= next && self.join().is_err() {
-                self.lost(now);
+                return;
             }
+            if watch.due(now, false) {
+                self.look(now);
+            }
+            if let Some((since, next)) = self.away.filter(|_| !self.over) {
+                if now >= since + AWAY {
+                    self.over = true;
+                } else if now >= next && self.join().is_err() {
+                    self.lost(now);
+                }
+            }
+        } else {
+            // A chat's own never ends with the server: it is looked for
+            // again, slower once it was away long, which is said.
+            if let Some((since, next)) = self.away {
+                let say = now >= since + AWAY && self.own_ref().is_some_and(|own| own.away.is_none());
+                if let Some(own) = self.own_mut().filter(|_| now >= next) {
+                    own.find();
+                }
+                if say {
+                    self.notes += 1;
+                    let id = format!("away-{}-{}", self.notes, &crate::chat::journal_id()[..8]);
+                    self.note(&id, "bad", GONE);
+                    if let Some(own) = self.own_mut() {
+                        own.away = Some(format!("note-{id}"));
+                    }
+                }
+            }
+            self.found(now);
         }
         self.events.extend(self.out.late(GONE, now));
         self.tell_state();
@@ -948,6 +1261,19 @@ impl Driver for Joined {
 
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let id = ask.str("id").unwrap_or_default();
+        let choice = answer.str("choice").unwrap_or_default();
+        if let Some(own) = self.own_mut()
+            && let Some(yes) = own.gate.answer(id, choice)
+        {
+            if yes {
+                own.find();
+            } else {
+                let refused = own.gate.refused();
+                self.events.push(Event::Set(refused));
+                self.events.push(Event::NotStarted);
+            }
+            return Ok(false);
+        }
         if self.away.is_some() {
             return Err(GONE.into());
         }
@@ -986,6 +1312,25 @@ impl Driver for Joined {
 
     fn option(&mut self, id: &str, value: &J) -> Result<(), String> {
         let value = value.as_str().ok_or("Choose one of the choices.")?;
+        // Before a chat's own conversation begins: kept for its start.
+        if self.session.is_empty()
+            && let Some(own) = self.own_mut()
+        {
+            let kept = Some(value.to_owned());
+            match id {
+                "model" => own.chosen.model = kept,
+                "effort" => own.chosen.effort = kept,
+                "mode" => own.chosen.mode = kept,
+                _ => return Err("Codex has no such option.".into()),
+            }
+            match id {
+                "model" => self.model = value.to_owned(),
+                "effort" => self.effort = value.to_owned(),
+                _ => self.mode = if value == "plan" { "plan" } else { "default" }.to_owned(),
+            }
+            self.tell_state();
+            return Ok(());
+        }
         if self.away.is_some() {
             return Err(GONE.into());
         }

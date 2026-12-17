@@ -270,6 +270,12 @@ pub trait Driver {
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         Err("This agent cannot go on as a Terminal.".into())
     }
+    /// Whether its turn goes on through a change of form: the agent's own
+    /// program joins the conversation where it is, so nobody is asked to
+    /// stop it first, and what it does comes here either way.
+    fn keeps(&self) -> bool {
+        false
+    }
     /// Back from the Terminal: how to read what was said there since the
     /// message with key `after`, as items; it runs on a thread of its own.
     fn reader(&mut self, _after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {

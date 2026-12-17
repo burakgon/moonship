@@ -54,9 +54,7 @@
 "Claude Code is working: stop it first." = "Claude Code çalışıyor: önce durdurun.";
 "Claude Code asks something: answer it first." = "Claude Code bir şey soruyor: önce yanıtlayın.";
 "This Terminal tells of no Claude Code conversation to go on with." = "Bu Terminal sürdürülecek bir Claude Code konuşması bildirmiyor.";
-"Codex is working: stop it first." = "Codex çalışıyor: önce durdurun.";
 "Claude Code does not do that here yet." = "Claude Code bunu burada henüz yapmıyor.";
-"Codex does not do that here yet." = "Codex bunu burada henüz yapmıyor.";
 "It does not do that here yet." = "Bunu burada henüz yapmıyor.";
 "It does not do that here." = "Bunu burada yapmıyor.";
 "Claude Code has no such option." = "Claude Code’un böyle bir seçeneği yok.";
@@ -72,15 +70,9 @@
 "Claude Code has no record of this conversation on this computer: it goes on without what was said before." = "Claude Code’un bu bilgisayarda bu konuşmaya dair kaydı yok: daha önce söylenenler olmadan sürüyor.";
 "Claude is overloaded right now. Try again in a moment." = "Claude şu an çok yoğun. Biraz sonra yeniden deneyin.";
 "Claude Code ended unexpectedly (%@)." = "Claude Code beklenmedik biçimde sona erdi (%@).";
-"Codex ended unexpectedly (%@)." = "Codex beklenmedik biçimde sona erdi (%@).";
 "Claude Code did not start (%@)." = "Claude Code başlamadı (%@).";
-"Codex did not start (%@)." = "Codex başlamadı (%@).";
 "It did not start (%@)." = "Başlamadı (%@).";
 "Claude Code reported %@." = "Claude Code şunu bildirdi: %@.";
-"Codex reported an error." = "Codex bir hata bildirdi.";
-"Codex could not open this conversation: %@" = "Codex bu konuşmayı açamadı: %@";
-"Codex did not take the message: %@" = "Codex mesajı almadı: %@";
-"Codex has no turn to read it in." = "Codex’in bunu okuyacağı bir turu yok.";
 "It refused." = "Reddetti.";
 "It ran out of room for its answer." = "Yanıtına yer kalmadı.";
 "It took as many steps as it may." = "Atabileceği kadar adım attı.";
@@ -268,6 +260,10 @@
 "Plans first and changes nothing" = "Önce plan yapar, hiçbir şeyi değiştirmez";
 "Codex asks something in the Terminal." = "Codex Terminalde bir şey soruyor.";
 "Codex’s server does not answer." = "Codex’in sunucusu yanıt vermiyor.";
+"This Codex is too old to start as a chat. Update Codex, or start it as a Terminal." = "Bu Codex sohbet olarak başlayamayacak kadar eski. Codex’i güncelleyin ya da Terminal olarak başlatın.";
+"Codex’s server did not start. Start Codex as a Terminal." = "Codex’in sunucusu başlamadı. Codex’i Terminal olarak başlatın.";
+"Codex is not signed in on this computer." = "Codex bu bilgisayarda oturum açmamış.";
+"Codex no longer has this conversation. What was said stays here; the next message begins a new one." = "Codex’te bu konuşma artık yok. Söylenenler burada kalıyor; sonraki mesaj yenisini başlatır.";
 "This Codex runs by itself, so its conversation is in the Terminal only." = "Bu Codex tek başına çalışıyor; konuşması yalnızca Terminalde.";
 "This version of Codex shows its conversation in the Terminal only. Update Codex to see it here." = "Codex’in bu sürümü konuşmasını yalnızca Terminalde gösteriyor. Burada görmek için Codex’i güncelleyin.";
 "Codex takes %@ in the Terminal only." = "Codex %@ komutunu yalnızca Terminalde alır.";

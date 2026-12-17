@@ -52,8 +52,14 @@ fn home(pid: sys::Pid) -> Option<PathBuf> {
 /// The socket of the server the Codex in process `pid` speaks with, this
 /// user's own.
 pub fn server(pid: sys::Pid) -> Option<PathBuf> {
-    // It is a link to a place whose name is short enough for a socket's.
-    let path = std::fs::canonicalize(home(pid)?.join("app-server-control/app-server-control.sock")).ok()?;
+    socket(&home(pid)?.join("app-server-control/app-server-control.sock"))
+}
+
+/// The server's socket at `path`, if it is one, and this user's own: where
+/// it lies. It is a link to a place whose name is short enough for a
+/// socket's.
+pub fn socket(path: &Path) -> Option<PathBuf> {
+    let path = std::fs::canonicalize(path).ok()?;
     let meta = std::fs::metadata(&path).ok()?;
     (meta.file_type().is_socket() && meta.uid() == sys::uid()).then_some(path)
 }

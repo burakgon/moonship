@@ -1,0 +1,167 @@
+//! What a chat of its own with Codex has that one following a Terminal
+//! does not (ADR 0023). It finds the server every Codex of the person
+//! shares, or starts it as Codex's own program does (`codex app-server
+//! daemon start`, since 0.156), asks about the folder before the server
+//! reads it, and begins the conversation with the first message. Codex's
+//! own program joins the same conversation for the Terminal, while a turn
+//! runs too: the server goes on with it whoever comes and goes.
+
+use super::super::process::MARK;
+use crate::chat::drive::Gate;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+pub const MISSING: &str = "Codex is not installed on this computer.";
+pub const OLD: &str = "This Codex is too old to start as a chat. Update Codex, or start it as a Terminal.";
+pub const DOWN: &str = "Codex’s server did not start. Start Codex as a Terminal.";
+pub const SIGNIN: &str = "Codex is not signed in on this computer.";
+pub const LOST: &str = "Codex no longer has this conversation. What was said stays here; the next message begins a new one.";
+/// How long the server may take to start: a first start may set it up.
+const COMING: Duration = Duration::from_secs(30);
+
+/// What was chosen before the conversation began: for its start.
+#[derive(Debug, Default)]
+pub struct Chosen {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct Own {
+    pub chat: String,
+    pub gate: Gate,
+    pub chosen: Chosen,
+    /// `daemon start` under way: where the server listens, or why it does
+    /// not.
+    coming: Option<Receiver<Result<PathBuf, String>>>,
+    /// Where it listened when it was found last.
+    pub path: Option<PathBuf>,
+    /// The person's Codex is signed in to no account.
+    pub signin: bool,
+    /// Codex's own program shows the conversation in the Terminal now: what
+    /// sub-agents ask is answered there, as for one this follows.
+    pub beside: bool,
+    /// The note that the server does not answer, while it is shown.
+    pub away: Option<String>,
+}
+
+impl Own {
+    pub fn new(chat: &str, folder: &str, chosen: Chosen) -> Own {
+        let gate = Gate::new(crate::chat::trust::Agent::Codex, "Codex", folder, crate::chat::trust::codex_config());
+        Own { chat: chat.to_owned(), gate, chosen, coming: None, path: None, signin: false, beside: false, away: None }
+    }
+
+    /// Starts looking for the server, unless that is under way: on a
+    /// thread, as a first start may take a while.
+    pub fn find(&mut self) {
+        if self.coming.is_some() {
+            return;
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("codex-server".into()).spawn(move || {
+            let _ = tell.send(server());
+        });
+        self.coming = spawned.is_ok().then_some(told);
+    }
+
+    pub fn finding(&self) -> bool {
+        self.coming.is_some()
+    }
+
+    /// The server found, or why there is none, once that is known.
+    pub fn found(&mut self) -> Option<Result<PathBuf, String>> {
+        let result = match self.coming.as_ref()?.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err(DOWN.to_owned()),
+        };
+        self.coming = None;
+        if let Ok(path) = &result {
+            self.path = Some(path.clone());
+        }
+        Some(result)
+    }
+
+    /// Codex's own program for the Terminal, in the conversation's folder:
+    /// it joins `thread` at the server; before there is one, it begins as
+    /// chosen. Options of its own (`-c`) would give it a server of its own.
+    pub fn terminal(&self, folder: &str, thread: &str) -> Result<Command, String> {
+        let program = crate::agents::Agent::Codex.program().ok_or(MISSING)?;
+        let mut command = crate::agents::command(&program);
+        match (thread, &self.chosen.model) {
+            ("", Some(model)) => {
+                command.args(["-m", model]);
+            }
+            ("", None) => {}
+            (thread, _) => {
+                command.args(["resume", thread]);
+            }
+        }
+        command.current_dir(folder).env("PWD", folder).env(MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID");
+        Ok(command)
+    }
+}
+
+/// `codex app-server daemon start`: the server that runs, or the one it
+/// starts, as its one line of JSON says; warnings go to its errors.
+fn server() -> Result<PathBuf, String> {
+    let program = crate::agents::Agent::Codex.program().ok_or(MISSING)?;
+    let mut command = crate::agents::command(&program);
+    // Not the chat's: it outlives it, as it does Codex's own program.
+    command.args(["app-server", "daemon", "start"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID").env_remove(MARK);
+    let mut child = command.spawn().map_err(|_| DOWN)?;
+    let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
+    use std::os::fd::AsRawFd;
+    for fd in [out.as_ref().map(AsRawFd::as_raw_fd), err.as_ref().map(AsRawFd::as_raw_fd)].into_iter().flatten() {
+        let _ = crate::sys::set_nonblocking(fd);
+    }
+    let (mut said, mut errors) = (Vec::new(), Vec::new());
+    let until = Instant::now() + COMING;
+    let mut ended = None;
+    let status = loop {
+        let open = drain(&mut out, &mut said) | drain(&mut err, &mut errors);
+        if ended.is_none() {
+            ended = child.try_wait().ok().flatten().map(|status| (status, Instant::now()));
+        }
+        match ended {
+            // The server it started may hold its pipes: a moment for what is
+            // left in them.
+            Some((status, at)) if !open || at.elapsed() >= Duration::from_millis(300) => break status,
+            _ if Instant::now() >= until => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(DOWN.into());
+            }
+            _ => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    let (said, errors) = (String::from_utf8_lossy(&said), String::from_utf8_lossy(&errors));
+    let path = said.lines().rev().filter_map(crate::chat::js::J::parse).find_map(|line| line.str("socketPath").map(PathBuf::from));
+    match path.and_then(|path| crate::codex::socket(&path)) {
+        Some(path) if status.success() => Ok(path),
+        // One older than 0.156 knows no such command.
+        _ if errors.contains("unrecognized subcommand") => Err(OLD.into()),
+        _ => Err(DOWN.into()),
+    }
+}
+
+/// Reads what `pipe` has now into `into`, 64 KiB at most: whether it is
+/// still open.
+fn drain(pipe: &mut Option<impl std::io::Read>, into: &mut Vec<u8>) -> bool {
+    let Some(reader) = pipe.as_mut() else { return false };
+    let mut buffer = [0u8; 4096];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => into.extend_from_slice(&buffer[..n.min((1usize << 16).saturating_sub(into.len()))]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    *pipe = None;
+    false
+}

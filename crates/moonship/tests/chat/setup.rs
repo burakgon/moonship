@@ -5,7 +5,7 @@ use super::claude::{log, STAND_IN};
 use super::*;
 
 /// The process whose command line is `words` exactly: its number.
-fn process(words: &str) -> Option<String> {
+pub(super) fn process(words: &str) -> Option<String> {
     let out = Command::new("ps").args(["-A", "-o", "pid=,command="]).output().unwrap();
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
         let (pid, command) = line.trim().split_once(' ')?;
@@ -186,4 +186,24 @@ fn an_update_renews_the_program_only_once_its_setup_is_done_and_it_never_runs_ag
     assert!(renewed.contains(r#""id":"setup""#) && renewed.contains("installed"), "{renewed}");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1, "{}", log(&ms));
+}
+
+#[test]
+fn a_codex_chats_setup_runs_before_codex_is_asked_anything() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let log = ms.dir.join("home/codex.log");
+    let command = format!("echo 'setup ran' >> '{}'; echo installed", log.display());
+    let exe = ms.dir.join("moonship");
+    let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
+    let program = [exe, "chat", "--agent", "codex", "--unproven", "--first", "Count the frames", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the frames"];
+    let id = ms.open(&program);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    client.until(|l| l.contains("You said: Count the frames"));
+    let log = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    let at = |wanted: &str| lines.iter().position(|line| line.starts_with(wanted)).unwrap_or_else(|| panic!("no {wanted}: {log}"));
+    assert!(at("setup ran") < at("argv app-server daemon start") && at("argv app-server daemon start") < at("thread/start"), "{log}");
+    assert_eq!(log.matches("setup ran").count(), 1, "{log}");
 }

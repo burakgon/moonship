@@ -309,7 +309,7 @@ impl Host {
     }
 
     /// Changes the form: the agent's own program in the Terminal, or the
-    /// chat; only while nothing runs.
+    /// chat; only while nothing runs, unless the turn goes on through it.
     fn form(&mut self, request: &J) -> String {
         let key = request.str("key").unwrap_or_default();
         let result = match request.str("form") {
@@ -334,7 +334,7 @@ impl Host {
         if self.front.is_some() {
             return Ok(());
         }
-        if self.talk.working() {
+        if self.talk.working() && !self.driver.keeps() {
             return Err("It works now: stop it first.".into());
         }
         if self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() {

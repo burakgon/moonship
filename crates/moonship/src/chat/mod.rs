@@ -304,7 +304,12 @@ fn program(start: Start) -> Result<(), String> {
             }
             // A turn the program lost is finished from Claude's own
             // transcript, where it has one (rule 8); else it ends unknown.
+            // Codex's server tells it, but for what the chat has already.
+            let mut known = Vec::new();
             let talk = talk::Talk::open_then(chat, |talk| {
+                if talk.head.str("agent") == Some("codex") {
+                    known = talk.known();
+                }
                 if talk.head.str("agent") != Some("claude") || talk.head.flag("play") {
                     return;
                 }
@@ -334,7 +339,14 @@ fn program(start: Start) -> Result<(), String> {
                 Some("codex") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
-                    Box::new(drive::codex::Codex::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"), mode))
+                    let chosen = drive::codex::own::Chosen { model: chosen("model"), effort: chosen("effort"), mode };
+                    let mut joined = drive::codex::joined::Joined::own(&talk.chat, &place, &session, chosen, &known);
+                    // A turn may go on at the server, and Codex may ask:
+                    // joined at once, unless a setup is to run first.
+                    if !session.is_empty() || talk.head.get("setup").is_none() {
+                        joined.start();
+                    }
+                    Box::new(joined)
                 }
                 Some(agent @ "antigravity") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
@@ -351,8 +363,9 @@ fn program(start: Start) -> Result<(), String> {
                 return Err("a chat with Codex comes once a real turn has run through it; Codex goes on as a Terminal".into());
             }
             let chat = journal::new_id()?;
+            // A conversation of Codex's found again goes on here.
             let session = new.resume.clone().unwrap_or_default();
-            let head = J::obj()
+            let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", "codex")
                 .with("name", "Codex")
@@ -360,16 +373,22 @@ fn program(start: Start) -> Result<(), String> {
                 .with("session", session.as_str())
                 .with("version", env!("CARGO_PKG_VERSION"))
                 .with("created", js::now_ms());
-            let talk = talk::Talk::create(&chat, with_setup(head))?;
-            let mut codex = drive::codex::Codex::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
-            first = new.message.filter(|m| !m.trim().is_empty());
-            if first.is_none()
-                && setup.is_none()
-                && let Err(why) = codex.start()
-            {
-                eprintln!("moonship: {why}");
+            for (id, chosen) in [("model", &new.model), ("effort", &new.effort), ("mode", &new.mode)] {
+                if let Some(chosen) = chosen {
+                    head.set(id, chosen.as_str());
+                }
             }
-            (talk, Box::new(codex))
+            let talk = talk::Talk::create(&chat, with_setup(head))?;
+            let chosen = drive::codex::own::Chosen { model: new.model.clone(), effort: new.effort.clone(), mode: new.mode.clone() };
+            let mut joined = drive::codex::joined::Joined::own(&chat, &folder, &session, chosen, &[]);
+            first = new.message.filter(|m| !m.trim().is_empty());
+            // Begun empty, it finds the server at once, for what can be
+            // chosen, and one found again for what was said; first words
+            // and a setup come first.
+            if (first.is_none() || !session.is_empty()) && setup.is_none() {
+                joined.start();
+            }
+            (talk, Box::new(joined))
         }
         Start::New(new) if new.agent == "antigravity" => {
             if !drive::acp::PROVEN.contains(&new.agent) && !new.unproven {

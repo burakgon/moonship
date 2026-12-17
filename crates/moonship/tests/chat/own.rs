@@ -1,0 +1,380 @@
+//! A chat of its own with Codex: begun at the server in the background that
+//! every Codex of the person shares, started for it where none runs, and the
+//! same conversation as `codex resume` shows in a Terminal (ADR 0023).
+//! `shared.pl` stands in for Codex, its program and its server.
+use super::claude::send;
+use super::joined::{answer, card, turn};
+use super::setup::process;
+use super::*;
+
+fn stand_in(ms: &Moonship) {
+    write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
+}
+
+fn log(ms: &Moonship) -> String {
+    std::fs::read_to_string(ms.dir.join("home/codex.log")).unwrap_or_default()
+}
+
+/// Waits until the stand-in logged a line with `wanted` in it.
+fn logs(ms: &Moonship, wanted: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !log(ms).lines().any(|line| line.contains(wanted)) {
+        assert!(Instant::now() < deadline, "no {wanted}:\n{}", log(ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn folder(ms: &Moonship) -> std::path::PathBuf {
+    ms.dir.join("folder").canonicalize().unwrap()
+}
+
+/// The program of a chat with Codex in `folder`, begun with `args`.
+fn program(ms: &Moonship, args: &[&str]) -> Vec<String> {
+    let exe = ms.dir.join("moonship");
+    [exe.to_str().unwrap(), "chat", "--agent", "codex", "--unproven"].iter().chain(args).map(|word| word.to_string()).collect()
+}
+
+/// A chat with Codex in `folder`, begun with `args`, and a client of it.
+fn chat_in(ms: &Moonship, folder: &std::path::Path, args: &[&str]) -> (String, Client, Vec<String>) {
+    let words: Vec<String> = program(ms, args).iter().map(|word| format!("'{word}'")).collect();
+    let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec {}", folder.display(), words.join(" "))]);
+    let (client, lines) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
+    (id, client, lines)
+}
+
+fn chat(ms: &Moonship, args: &[&str]) -> (String, Client, Vec<String>) {
+    chat_in(ms, &folder(ms), args)
+}
+
+/// The conversation of Codex's that a chat's messages went to.
+fn thread(ms: &Moonship) -> String {
+    logs(ms, "turn/start ");
+    log(ms).lines().rev().find_map(|line| line.strip_prefix("turn/start ")?.split(' ').next().map(str::to_owned)).unwrap()
+}
+
+/// What a chat's journal says, every line of it.
+fn journal(ms: &Moonship, chat: &str) -> String {
+    std::fs::read_to_string(ms.dir.join(format!("home/.local/state/moonship/chats/{chat}.jsonl"))).unwrap()
+}
+
+/// What a client that comes now is told of the chat in Terminal `id`.
+fn shown(ms: &Moonship, id: &str) -> String {
+    Client::hello(ms, id, r#"{"hello":1,"app":"test","last":200}"#).1.join("\n")
+}
+
+/// Lines until the state says `wanted`, from those read already on.
+fn state(client: &mut Client, lines: &[String], wanted: &str) -> String {
+    match lines.iter().rev().find(|l| l.contains(r#""state":{"#) && l.contains(wanted)) {
+        Some(line) => line.clone(),
+        None => client.until(|l| l.contains(r#""state":{"#) && l.contains(wanted)).pop().unwrap(),
+    }
+}
+
+/// The server the stand-in started in the background: its number.
+fn server(ms: &Moonship) -> String {
+    std::fs::read_to_string(ms.dir.join("home/.codex/stand-in-server.pid")).unwrap().trim().to_owned()
+}
+
+#[test]
+fn codex_is_not_offered_until_a_real_turn_has_run_through_it() {
+    let ms = agents();
+    let out = ms.run(&["chat", "--agent", "codex"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("once a real turn has run"), "{out:?}");
+}
+
+#[test]
+fn a_chat_with_codex_begins_its_conversation_at_the_server_it_starts_with_the_first_words_or_the_next() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, first) = chat(&ms, &["--first", "hello codex"]);
+    let said = first.join("\n") + &turn(&mut client, "done");
+    assert!(said.contains(r#""text":"hello codex""#) && said.contains("You said: hello codex"), "{said}");
+    assert!(!said.contains(r#""by":"Terminal""#), "the chat's own: {said}");
+    let quiet = state(&mut client, &[], r#""compact""#);
+    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","compact"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
+    // Started in the background, in the chat's folder, with nothing chosen
+    // for it: Codex's own settings say how it may work.
+    let folder = folder(&ms);
+    assert_eq!(log(&ms).matches("argv app-server daemon start").count(), 1, "{}", log(&ms));
+    logs(&ms, &format!("thread/start  cwd={}", folder.display()));
+    assert!(!log(&ms).contains("approvalPolicy=") && !log(&ms).contains("sandbox=") && !log(&ms).contains("model="), "{}", log(&ms));
+    let first_thread = thread(&ms);
+    let kept = field(&first[0], "chat").unwrap();
+    assert!(journal(&ms, &kept).contains(&format!(r#"{{"session":"{first_thread}"}}"#)), "{}", journal(&ms, &kept));
+    // Another, begun empty, joins the server that runs; its conversation
+    // begins with the first message.
+    let (_, mut client, first) = chat(&ms, &[]);
+    let options = state(&mut client, &first, r#""shown":"GPT-6.3-Astra""#);
+    assert!(options.contains(r#""value":"gpt-6.3-astra","shown":"GPT-6.3-Astra""#) && options.contains(r#""id":"effort","name":"Effort","value":"high""#), "{options}");
+    assert!(options.contains(r#""id":"mode","name":"Mode","value":"default""#), "{options}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(log(&ms).matches("thread/start").count(), 1, "nothing begins before a message: {}", log(&ms));
+    assert_eq!(log(&ms).matches("argv app-server daemon start").count(), 2, "{}", log(&ms));
+    send(&mut client, "and then");
+    assert!(turn(&mut client, "done").contains("You said: and then"));
+    assert_eq!(log(&ms).matches("thread/start").count(), 2, "{}", log(&ms));
+    assert_ne!(thread(&ms), first_thread);
+}
+
+#[test]
+fn what_was_chosen_before_the_first_message_is_codexs_from_the_start_of_the_conversation() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, first) = chat(&ms, &["--model", "gpt-6-mini", "--effort", "low"]);
+    let options = state(&mut client, &first, r#""shown":"GPT-6-Mini""#);
+    assert!(options.contains(r#""id":"effort","name":"Effort","value":"low""#), "{options}");
+    // Chosen while nothing has begun: kept for the start.
+    let chose = client.ask_lines(r#"{"do":"option","id":"mode","value":"plan"}"#);
+    assert!(chose.last().unwrap().contains(r#""ok":true"#), "{chose:?}");
+    state(&mut client, &chose, r#""value":"plan","shown":"Plan""#);
+    send(&mut client, "plan the frames");
+    turn(&mut client, "done");
+    logs(&ms, "thread/start  model=gpt-6-mini cwd=");
+    let settings = log(&ms).lines().find(|line| line.starts_with("thread/settings/update ")).map(str::to_owned).unwrap_or_default();
+    assert!(settings.contains(r#"collaborationMode={"mode":"plan","settings":{"developer_instructions":null,"model":"gpt-6-mini","reasoning_effort":"low"}}"#) && settings.contains("effort=low"), "{}", log(&ms));
+    // Then it is the conversation's, as Codex's server tells it.
+    assert!(client.ask(r#"{"do":"option","id":"model","value":"gpt-6.3-astra"}"#).contains(r#""ok":true"#));
+    logs(&ms, "model=gpt-6.3-astra");
+}
+
+#[test]
+fn codex_asks_about_a_repository_nobody_trusted_and_reads_its_own_record_as_strictly_as_it_does() {
+    let ms = agents();
+    stand_in(&ms);
+    let git = |at: &std::path::Path, args: &[&str]| {
+        let done = Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args).current_dir(at).output().unwrap();
+        assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+    };
+    let repo = ms.dir.join("orbit");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let repo = repo.canonicalize().unwrap();
+    // Asked first; a no starts nothing.
+    let (_, mut client, first) = chat_in(&ms, &repo.join("src"), &["--first", "first words"]);
+    let asked = state(&mut client, &first, r#""asks":["trust-"#);
+    assert!(asked.contains(r#""queue":["#), "the words wait: {asked}");
+    let shown = first.join("\n");
+    assert!(shown.contains(&format!(r#""what":"{}""#, repo.display())) && shown.contains("Codex can read, change and run files here"), "{shown}");
+    let ask = asked.split(r#""asks":[""#).nth(1).unwrap().split('"').next().unwrap().to_owned();
+    let refused = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny"}}"#)).join("\n");
+    assert!(refused.contains("Codex was not started. Its folder is not trusted.") && refused.contains(r#""state":"failed","why":"It was not sent.""#), "{refused}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!log(&ms).contains("thread/start"), "{}", log(&ms));
+    // A yes lets them go once.
+    let (_, mut client, first) = chat_in(&ms, &repo, &["--first", "now trusted"]);
+    let asked = state(&mut client, &first, r#""asks":["trust-"#);
+    let ask = asked.split(r#""asks":[""#).nth(1).unwrap().split('"').next().unwrap().to_owned();
+    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
+    assert!(turn(&mut client, "done").contains("You said: now trusted"));
+    assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
+    // Codex's own yes for the repository is for all of it and its
+    // worktrees; one for a folder inside it, for that folder alone.
+    std::fs::remove_file(ms.dir.join("home/.local/state/moonship/trusted")).unwrap();
+    let tree = ms.dir.join("trees/idle");
+    git(&repo, &["worktree", "add", "-q", "-b", "idle", tree.to_str().unwrap()]);
+    std::fs::create_dir_all(tree.join("deep")).unwrap();
+    let config = ms.dir.join("home/.codex/config.toml");
+    let records = |text: String| std::fs::write(&config, text).unwrap();
+    records(format!("model = \"gpt-6.3-astra\"\n\n[projects.\"{}\"]\ntrust_level = \"trusted\"\n", repo.join("src").display()));
+    let asks = |folder: &std::path::Path| {
+        let (_, mut client, first) = chat_in(&ms, folder, &["--first", "hi"]);
+        let found = |l: &str| l.contains(r#""asks":["trust-"#) || l.contains(r#""end":"done""#);
+        let last = first.iter().find(|l| found(l)).cloned().unwrap_or_else(|| client.until(found).pop().unwrap());
+        last.contains(r#""asks":["trust-"#)
+    };
+    assert!(!asks(&repo.join("src")));
+    assert!(asks(&repo));
+    records(format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", repo.display()));
+    assert!(!asks(&repo.join("src")) && !asks(&tree.join("deep")) && !asks(&repo));
+    records(format!("[projects.\"{}\"]\ntrust_level = \"untrusted\"\n", repo.display()));
+    assert!(asks(&repo));
+    // Outside a repository Codex asks nothing, nor does the chat.
+    assert!(!asks(&folder(&ms)));
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), format!("[projects.\"{}\"]\ntrust_level = \"untrusted\"\n", repo.display()), "never written here");
+}
+
+#[test]
+fn a_chat_killed_in_the_middle_of_a_turn_opens_again_with_nothing_twice_and_nothing_lost() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, first) = chat(&ms, &["--first", "approve cargo bench"]);
+    let chat = field(&first[0], "chat").unwrap();
+    let (_, before) = card(&mut client);
+    assert!(before.contains(r#""code":"cargo bench""#), "{before}");
+    let pid = process(&program(&ms, &["--first", "approve cargo bench"]).join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    drop(client);
+    let exe = ms.dir.join("moonship");
+    let again = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &chat]);
+    let (mut client, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":100}"#);
+    // What Codex still asks is asked again, and the turn goes on.
+    let open = |l: &str| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#) && l.contains("cargo bench");
+    let mut lines = first;
+    if !lines.iter().any(|l| open(l)) {
+        lines.extend(client.until(open));
+    }
+    let (ask, _) = card_in(&lines);
+    assert!(answer(&mut client, &ask, r#""choice":"allow""#).contains(r#""ok":true"#));
+    let ran = turn(&mut client, "done");
+    assert!(ran.contains(r#""out":"ran cargo bench\n""#) && ran.contains("Finished."), "{ran}");
+    logs(&ms, r#"answer chat {"decision":"accept"}"#);
+    // Nothing twice: the message is the chat's own, and once; one turn.
+    let all = shown(&ms, &again);
+    assert_eq!(all.matches(r#""text":"approve cargo bench""#).count(), 1, "{all}");
+    assert!(!all.contains(r#""by":"Terminal""#) && all.contains(r#""state":"sent""#), "{all}");
+    assert_eq!(all.matches(r#""kind":"turn""#).count(), 1, "{all}");
+    assert_eq!(all.matches("Finished.").count(), 1, "{all}");
+    // And it goes on in the same conversation.
+    let thread = thread(&ms);
+    send(&mut client, "after that");
+    assert!(turn(&mut client, "done").contains("You said: after that"));
+    assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
+    assert!(log(&ms).contains(&format!("thread/resume {thread}")), "{}", log(&ms));
+}
+
+/// The open card among `lines`: its id and line.
+fn card_in(lines: &[String]) -> (String, String) {
+    let line = lines.iter().rev().find(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#)).unwrap().clone();
+    let id = line.split(r#"{"id":""#).find(|part| part.contains(r#""kind":"ask""#) && part.contains(r#""state":"open""#)).and_then(|part| part.split('"').next()).unwrap().to_owned();
+    (id, line)
+}
+
+#[test]
+fn a_server_that_went_is_started_again_and_the_conversation_goes_on_where_it_was() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, _) = chat(&ms, &["--first", "slow words"]);
+    client.until(|l| l.contains("word3"));
+    let first = server(&ms);
+    Command::new("kill").args(["-9", &first]).status().unwrap();
+    // The turn it ran is over; the server is there again.
+    let ended = turn(&mut client, "stopped");
+    assert!(!ended.contains(r#""end":"unknown""#), "{ended}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while server(&ms) == first {
+        assert!(Instant::now() < deadline, "started again: {}", log(&ms));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    send(&mut client, "after that");
+    assert!(turn(&mut client, "done").contains("You said: after that"));
+    assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
+}
+
+#[test]
+fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back() {
+    let ms = agents();
+    stand_in(&ms);
+    // Before a message: Codex's own program as it was chosen.
+    let (id, mut client, first) = chat(&ms, &["--model", "gpt-6-mini"]);
+    let options = state(&mut client, &first, r#""shown":"GPT-6-Mini""#);
+    assert!(options.contains(r#""can":["images","queue","steer","terminal"]"#), "{options}");
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
+    logs(&ms, "argv -m gpt-6-mini");
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    state(&mut client, &[], r#""form":"chat""#);
+    // While it works: nobody is asked to stop it, and it goes on.
+    send(&mut client, "slow words");
+    client.until(|l| l.contains("word3"));
+    let thread = thread(&ms);
+    let went = client.ask(r#"{"do":"form","form":"terminal"}"#);
+    assert!(went.contains(r#""ok":true"#), "{went}");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {thread}"))));
+    logs(&ms, &format!("argv resume {thread}"));
+    logs(&ms, &format!("cwd {}", folder(&ms).display()));
+    client.until(|l| l.contains("word40"));
+    // What is said meanwhile goes to Codex, which the Terminal shows, too.
+    send(&mut client, "meanwhile");
+    assert!(turn(&mut client, "done").contains("You said: meanwhile"));
+    send(&mut client, "slow again");
+    client.until(|l| l.contains("word3"));
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    client.until(|l| l.contains("word40"));
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
+    turn(&mut client, "stopped");
+    assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
+}
+
+#[test]
+fn what_a_sub_agent_asks_is_answered_in_a_chat_of_its_own() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, _) = chat(&ms, &["--first", "spawn approve cargo bench"]);
+    let (ask, shown) = card(&mut client);
+    assert!(shown.contains(r#""why":"For a sub-agent: Turing\nTo measure it""#) && shown.contains(r#"{"id":"allow","name":"Allow","main":true}"#), "{shown}");
+    assert!(!shown.contains(r#""action":{"id":"terminal""#), "{shown}");
+    assert!(answer(&mut client, &ask, r#""choice":"allow""#).contains(r#""ok":true"#));
+    logs(&ms, r#"answer chat {"decision":"accept"}"#);
+}
+
+#[test]
+fn a_codex_that_cannot_begin_says_why_in_one_sentence_and_the_next_message_tries_again() {
+    let ms = agents();
+    let home = ms.dir.join("home");
+    let fails = |client: &mut Client, words: &str, why: &str| {
+        let lines = client.ask_lines(&format!(r#"{{"do":"send","text":"{words}","when":"now"}}"#));
+        let failed = lines.join("\n") + &client.until(|l| l.contains(r#""state":"failed""#)).join("\n");
+        assert!(failed.contains(&format!(r#""why":"{why}""#)), "{failed}");
+    };
+    std::fs::remove_file(ms.dir.join("bin/codex")).unwrap();
+    let (_, mut client, _) = chat(&ms, &[]);
+    fails(&mut client, "one", "Codex is not installed on this computer.");
+    stand_in(&ms);
+    std::fs::write(home.join("codex-old"), "").unwrap();
+    fails(&mut client, "two", "This Codex is too old to start as a chat. Update Codex, or start it as a Terminal.");
+    std::fs::remove_file(home.join("codex-old")).unwrap();
+    std::fs::write(home.join("codex-down"), "").unwrap();
+    fails(&mut client, "three", "Codex’s server did not start. Start Codex as a Terminal.");
+    std::fs::remove_file(home.join("codex-down")).unwrap();
+    std::fs::write(home.join("codex-signed-out"), "").unwrap();
+    fails(&mut client, "four", "Codex is not signed in on this computer.");
+    state(&mut client, &[], r#""signin":true"#);
+    assert!(!log(&ms).contains("thread/start"), "{}", log(&ms));
+    std::fs::remove_file(home.join("codex-signed-out")).unwrap();
+    send(&mut client, "five");
+    let done = turn(&mut client, "done");
+    assert!(done.contains("You said: five") && !done.contains("You said: four"), "{done}");
+}
+
+#[test]
+fn a_conversation_of_codexs_found_again_goes_on_as_a_chat_of_its_own() {
+    let ms = agents();
+    stand_in(&ms);
+    // Begun in Codex's own program, which serves it.
+    let id = ms.open(&["codex"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
+    super::follow::say(&ms, &id, "from there", "• You said: from there", 1);
+    let session = records(&ms);
+    let (_, mut client, first) = chat(&ms, &["--resume", &session]);
+    let mut said = first.join("\n");
+    if !said.contains("You said: from there") {
+        said += &client.until(|l| l.contains("You said: from there")).join("\n");
+    }
+    assert_eq!(said.matches(r#""text":"from there""#).count(), 1, "{said}");
+    send(&mut client, "from the chat");
+    assert!(turn(&mut client, "done").contains("You said: from the chat"));
+    assert!(log(&ms).contains(&format!("turn/start {session} ")), "{}", log(&ms));
+    assert!(!log(&ms).contains("thread/start"), "{}", log(&ms));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "› from the chat"));
+    // One Codex no longer has: said, and the next message begins anew.
+    let (_, mut client, first) = chat(&ms, &["--resume", "01a28565-0000-7000-8000-000000000000"]);
+    let mut said = first.join("\n");
+    if !said.contains("Codex no longer has this conversation.") {
+        said += &client.until(|l| l.contains("Codex no longer has this conversation.")).join("\n");
+    }
+    assert!(said.contains("Codex no longer has this conversation. What was said stays here; the next message begins a new one."), "{said}");
+    send(&mut client, "anew");
+    assert!(turn(&mut client, "done").contains("You said: anew"));
+    assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
+}
+
+/// The id of the one conversation Codex keeps on the disk.
+fn records(ms: &Moonship) -> String {
+    let mut at = ms.dir.join("home/.codex/sessions");
+    for _ in 0..3 {
+        at = std::fs::read_dir(&at).unwrap().flatten().next().unwrap().path();
+    }
+    let name = std::fs::read_dir(&at).unwrap().flatten().next().unwrap().file_name().into_string().unwrap();
+    name.trim_end_matches(".jsonl").rsplit('-').take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("-")
+}

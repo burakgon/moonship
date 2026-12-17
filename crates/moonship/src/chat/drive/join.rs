@@ -86,6 +86,25 @@ impl<T: Clone> Outbox<T> {
         self.0.insert(uuid, Out { item, text: text.to_owned(), with, after, since: Instant::now(), way: Way::Waits });
     }
 
+    /// Puts in one that went before this program began, as the journal has
+    /// it: in the conversation, or `unsure` whether it arrived. Found there,
+    /// it is not told again as another's.
+    pub fn went(&mut self, uuid: String, item: J, unsure: bool, with: T) {
+        let way = if unsure { Way::Unsure } else { Way::There };
+        self.0.insert(uuid, Out { item, text: String::new(), with, after: false, since: Instant::now(), way });
+    }
+
+    /// Whether one waits to go.
+    pub fn waits(&self) -> bool {
+        self.0.values().any(|out| out.way == Way::Waits)
+    }
+
+    /// Those that wait fail, for `why`.
+    pub fn refuse(&mut self, why: &str) -> Vec<Event> {
+        let waiting: Vec<String> = self.0.iter().filter(|(_, out)| out.way == Way::Waits).map(|(uuid, _)| uuid.clone()).collect();
+        waiting.iter().filter_map(|uuid| self.failed(uuid, why)).collect()
+    }
+
     /// Those that go now, while no turn runs or also while one does.
     pub fn next(&mut self, idle: bool, now: Instant) -> Vec<Going<T>> {
         let goes = |(uuid, out): (&String, &mut Out<T>)| {

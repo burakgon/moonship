@@ -2,14 +2,18 @@
 # A stand-in for the `codex` a person runs in a Terminal and for the server in the background it shares, in
 # one program: for whoever joins, JSON-RPC over a WebSocket on the Unix socket under CODEX_HOME, as Codex
 # 0.178 answered in the lab; in the Terminal its own keys, words and reports. What a message begins with says
-# what it does; lines that begin with a slash drive the stand-in itself.
+# what it does; lines that begin with a slash drive the stand-in itself. `app-server daemon start` starts the
+# server alone in the background, as a chat of its own does; files in HOME make it a Codex nobody signed in
+# to (codex-signed-out), one older than the daemon (codex-old), or one whose server does not come (codex-down).
 use strict;
 use warnings;
+use Cwd;
 use Digest::SHA;
 use IO::Select;
 use IO::Socket::UNIX;
 use JSON::PP;
 use MIME::Base64;
+use POSIX;
 use Time::HiRes;
 $| = 1;
 $SIG{PIPE} = 'IGNORE';
@@ -17,9 +21,15 @@ my $json = JSON::PP->new->canonical->utf8;
 my ($yes, $no) = (JSON::PP::true, JSON::PP::false);
 sub logged { open my $log, '>>', "$ENV{HOME}/codex.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
-if (grep { $_ eq 'app-server' } @ARGV) { exit 1 }
+logged('cwd', getcwd());
+my $daemon = "@ARGV" eq 'app-server daemon start';
+if (!$daemon && grep { $_ eq 'app-server' } @ARGV) { exit 1 }
 my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
+my $socket = "$home/app-server-control/app-server-control.sock";
 my $alone = grep { $_ eq '--no-daemon' } @ARGV;
+# Where the server runs in the background already, its program is one more client of it: it shows, and serves
+# nothing.
+my $joins = !$daemon && !$alone && -e "$home/stand-in-server.pid" && IO::Socket::UNIX->new(Peer => $socket);
 # Started with other options it does not tell how to resume what it shows.
 my $mute = grep { /^-/ && $_ ne '--no-daemon' } @ARGV;
 my ($project) = $ENV{PWD} =~ m{([^/]+)/*$};
@@ -223,7 +233,7 @@ sub page {
     my @page = @all[$at .. ($at + $limit - 1 > $#all ? $#all : $at + $limit - 1)];
     return { data => \@page, nextCursor => $at + $limit > $#all ? undef : '' . ($at + $limit) };
 }
-sub thread_of { my ($t) = @_; return { id => $t->{id}, cwd => $ENV{PWD}, name => $t->{name}, status => activity($t), parentThreadId => $t->{parent}, agentNickname => $t->{nick}, source => 'vscode' } }
+sub thread_of { my ($t) = @_; return { id => $t->{id}, cwd => $t->{cwd} // $ENV{PWD}, name => $t->{name}, status => activity($t), parentThreadId => $t->{parent}, agentNickname => $t->{nick}, source => 'vscode' } }
 
 sub hear {
     my ($client, $in) = @_;
@@ -233,14 +243,26 @@ sub hear {
     my $not = sub { give($client, { id => $id, error => { code => $_[0], message => $_[1] } }) };
     if ($method eq 'initialize') { $client->{up} = 1; $client->{since} = $count + 1; return $ok->({ userAgent => "stand-in/0.178.0 ($params->{clientInfo}{name}; $params->{clientInfo}{version})" }) }
     if ($method eq 'initialized') { return }
-    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(clientUserMessageId input collaborationMode model effort turnId limit)) unless $method =~ m{^thread/(items|turns)/list$};
+    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox)) unless $method =~ m{^thread/(items|turns)/list$};
     if ($method eq 'thread/loaded/list') { return $ok->({ data => [map { $_->{id} } sort { $a->{n} <=> $b->{n} } grep { $_->{loaded} } values %threads], nextCursor => undef }) }
     if ($method eq 'model/list') {
         my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
         return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low' }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
     }
     if ($method eq 'config/read') { return $ok->({ config => { model => 'gpt-6.3-astra', model_reasoning_effort => 'high' } }) }
-    my $t = $threads{ $params->{threadId} // '' } or return defined $id ? $not->(-32600, 'thread not found') : undef;
+    if ($method eq 'getAuthStatus') { return $ok->({ authMethod => -e "$ENV{HOME}/codex-signed-out" ? undef : 'chatgpt', authToken => undef, requiresOpenaiAuth => $yes }) }
+    if ($method eq 'thread/start') {
+        $next = uuid();
+        my $t = begun(undef, cwd => $params->{cwd} // getcwd());
+        $t->{model} = $params->{model} if defined $params->{model};
+        $client->{joined}{ $t->{id} } = 1;
+        $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });
+        return note($t, 'thread/started', thread => thread_of($t));
+    }
+    # A conversation is on the disk from its first turn on.
+    my $t = $threads{ $params->{threadId} // '' };
+    $t = undef if $t && $method eq 'thread/resume' && !@{ $t->{turns} } && !$client->{joined}{ $t->{id} };
+    $t or return defined $id ? $not->(-32600, $method eq 'thread/resume' ? "no rollout found for thread id $params->{threadId}" : 'thread not found') : undef;
     if ($method eq 'thread/read') { return $ok->({ thread => thread_of($t) }) }
     if ($method eq 'thread/resume') {
         $client->{joined}{ $t->{id} } = 1;
@@ -279,7 +301,7 @@ sub hear {
     $not->(-32601, "unknown method $method") if defined $id;
 }
 sub opens {
-    my $path = "$home/app-server-control/app-server-control.sock";
+    my $path = $socket;
     mkdir $_ for $home, "$home/app-server-control";
     # Codex keeps the socket where its path is short, and a link to it here.
     my $short = "/tmp/codex-stand-in-$$";
@@ -290,9 +312,53 @@ sub opens {
 sub away { close $_->{sock} for @clients; @clients = (); if ($listener) { close $listener; $listener = undef } unlink "/tmp/codex-stand-in-$$"; shown('the server is away') }
 END { unlink "/tmp/codex-stand-in-$$" if $listener }
 
+# The server alone. What it has said is on the disk, so that it is there when it is started again; a turn it
+# did not end then was interrupted, as Codex's is. It ends with the test's home.
+my $kept = "$home/stand-in-threads.json";
+sub keep {
+    my @all = map { { %$_, loaded => 0 } } grep { @{ $_->{turns} } } values %threads;
+    open my $file, '>', "$kept.new" or return;
+    print $file $json->encode(\@all);
+    close $file;
+    rename "$kept.new", $kept;
+}
+sub kept {
+    open my $file, '<', $kept or return;
+    local $/;
+    for my $t (@{ $json->decode(<$file>) }) {
+        if (my $turn = delete $t->{turn}) {
+            @$_{qw(status completedAt durationMs)} = ('interrupted', time, ms() - $turn->{began}) for grep { $_->{id} eq $turn->{id} } @{ $t->{turns} };
+        }
+        $t->{open} = {};
+        $count = $t->{n} if $t->{n} > $count;
+        $threads{ $t->{id} } = $t;
+    }
+}
+sub serve {
+    if (-e "$ENV{HOME}/codex-old") { print STDERR "error: unrecognized subcommand 'daemon'\n\nUsage: codex app-server [OPTIONS]\n"; exit 2 }
+    if (IO::Socket::UNIX->new(Peer => $socket)) { print $json->encode({ status => 'alreadyRunning', backend => 'pid', socketPath => $socket }), "\n"; exit 0 }
+    if (-e "$ENV{HOME}/codex-down") { print STDERR "Error: the app server did not become ready\n"; exit 1 }
+    print STDERR "WARNING: a stand-in\n";
+    my $pid = fork // die "no fork: $!";
+    if ($pid) {
+        my $until = Time::HiRes::time() + 5;
+        Time::HiRes::sleep(0.01) until IO::Socket::UNIX->new(Peer => $socket) || Time::HiRes::time() > $until;
+        print $json->encode({ status => 'started', backend => 'pid', pid => $pid, socketPath => $socket }), "\n";
+        exit 0;
+    }
+    POSIX::setsid();
+    open STDIN, '<', '/dev/null';
+    open STDOUT, '>', '/dev/null';
+    open STDERR, '>', '/dev/null';
+    kept();
+    opens();
+    if (open my $file, '>', "$home/stand-in-server.pid") { print $file $$; close $file }
+}
+
 # Its Terminal's side.
 sub line {
     my ($line) = @_;
+    if ($joins) { exit 0 if $line eq '/quit'; return shown("typed: $line") }
     if ($line =~ m{^/new}) { report('clear=1'); $thread = undef; $next = uuid(); status('idle'); return shown('a new conversation') }
     if ($line =~ m{^/open (\d+)}) { report('clear=1'); ($thread) = (grep { !$_->{parent} } sort { $a->{n} <=> $b->{n} } values %threads)[$1]; titled_anew(); tells($thread); status('idle'); return shown('opened') }
     if ($line eq '/rewind') {
@@ -349,14 +415,19 @@ sub key {
     $typed .= $key;
 }
 
-system 'stty', '-icanon', '-echo', 'min', '1' if -t STDIN;
-opens() unless $alone;
+if ($daemon) { serve() }
+else {
+    system 'stty', '-icanon', '-echo', 'min', '1' if -t STDIN;
+    opens() unless $alone || $joins;
+}
 $next = uuid();
 shown('Stand-in Codex in a terminal');
+shown("resumed $ARGV[-1]") if $joins && grep { $_ eq 'resume' } @ARGV;
 status('idle');
 while (1) {
     my $wait = @later ? $later[0][0] - Time::HiRes::time() : 60;
-    my $select = IO::Select->new(\*STDIN, $listener ? $listener : (), map { $_->{sock} } @clients);
+    if ($daemon) { exit 0 if !-d $home; $wait = 1 if $wait > 1 }
+    my $select = IO::Select->new($daemon ? () : \*STDIN, $listener ? $listener : (), map { $_->{sock} } @clients);
     for my $ready ($select->can_read($wait > 0 ? $wait : 0)) {
         if ($ready == \*STDIN) {
             sysread(STDIN, my $keys, 4096) or exit 0;
@@ -393,4 +464,5 @@ while (1) {
         }
     }
     while (@later && $later[0][0] <= Time::HiRes::time()) { (shift @later)->[1]->() }
+    keep() if $daemon;
 }
