@@ -160,6 +160,10 @@ pub struct Talk {
     page: Option<String>,
     pub lost: Option<String>,
     pub hover: Option<Hit>,
+    /// The item the pointer is over, where it can be copied; and what was
+    /// copied last, which says so for a moment.
+    pub over: Option<String>,
+    copied: Option<(String, Instant)>,
     pressed: Option<Hit>,
     pub selection: Option<(Point, Point)>,
     selecting: bool,
@@ -274,6 +278,8 @@ impl Talk {
             page: None,
             lost: None,
             hover: None,
+            over: None,
+            copied: None,
             pressed: None,
             selection: None,
             selecting: false,
@@ -344,8 +350,10 @@ impl Talk {
 
     /// Takes what the line heard; whether anything changed.
     pub fn poll(&mut self) -> bool {
-        // A picture made meanwhile is drawn.
-        let made = self.pictures.poll();
+        // A picture made meanwhile is drawn; what was copied is a button
+        // again.
+        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some();
+        let made = self.pictures.poll() || again;
         let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() {
@@ -644,6 +652,33 @@ impl Talk {
         !self.follow && end - self.top > FAR
     }
 
+    /// Puts words into the clipboard; the button of `what` says so.
+    fn copy(&mut self, what: String, text: String) {
+        self.wants.push(Want::Clipboard(text));
+        self.copied = Some((what, Instant::now()));
+        self.waker.wake_after(COPIED + std::time::Duration::from_millis(5));
+    }
+
+    /// The item at a point whose words can be copied: what was said, what a
+    /// turn came to, a step with a command or a file.
+    pub fn over_at(&mut self, frame: &Frame, x: f64, y: f64) -> Option<String> {
+        if !rect_has(frame.feed, x, y) {
+            return None;
+        }
+        let (height, _) = self.settle(frame);
+        let at = y / frame.scale - self.origin(frame, height);
+        let rows = &self.built.as_ref()?.1.rows;
+        let first = rows.partition_point(|r| r.y + r.height < at);
+        let row = rows.get(first).filter(|r| r.y <= at)?;
+        match &row.body {
+            Body::Step { what, .. } if !what.is_empty() => Some(row.id.clone()),
+            Body::Bubble { .. } | Body::Text { .. } | Body::Foot => Some(row.id.clone()),
+            // The foot beside what it changed.
+            Body::Summary { .. } => rows.get(first + 1).filter(|r| matches!(r.body, Body::Foot)).map(|r| r.id.clone()),
+            _ => None,
+        }
+    }
+
     /// Does what a press on `hit` does.
     pub fn press(&mut self, hit: &Hit) {
         match hit {
@@ -656,6 +691,11 @@ impl Talk {
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
                     Act::Note(id, action) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
+                    }
+                    Act::Copy(id) => {
+                        if let Some(text) = self.conv.get(id).map(|item| feed::copied(item).to_owned()).filter(|t| !t.is_empty()) {
+                            self.copy(id.clone(), text);
+                        }
                     }
                     // What may have arrived goes once more, as a message of
                     // its own: the person chose to.
@@ -681,7 +721,7 @@ impl Talk {
                     None => self.wants.push(Want::File(self.terminal, path.clone(), *line)),
                 }
             }
-            Hit::Copy(text) => self.wants.push(Want::Clipboard(text.clone())),
+            Hit::Copy(text) => self.copy(text.clone(), text.clone()),
             Hit::Picture(id, n) => self.look(id, *n),
             Hit::Jump => self.follow_end(),
             Hit::Text(_) => {}
@@ -759,7 +799,7 @@ impl Talk {
         }
         let built = &self.built.as_ref()?.1;
         let mut out: Vec<String> = vec![];
-        for (k, row) in built.rows.iter().enumerate().take(b.row + 1).skip(a.row) {
+        for (k, row) in built.rows.iter().enumerate().take(b.row + 1).skip(a.row).filter(|(_, row)| !matches!(row.body, Body::Foot)) {
             let from = if k == a.row { Some((a.line, a.char)) } else { None };
             let to = if k == b.row { Some((b.line, b.char)) } else { None };
             let item = self.conv.get(&row.id);
@@ -830,6 +870,10 @@ impl Talk {
         let current = self.find.as_ref().and_then(|f| f.current().cloned());
         let mut drawn = 0;
         let Some((_, built)) = &self.built else { return };
+        let copied = self.copied.as_ref().map(|(what, _)| what.as_str());
+        // The last answer can be copied at a glance, those before it once the
+        // pointer is over them.
+        let newest = built.rows.iter().rposition(|r| matches!(r.body, Body::Foot | Body::Bubble { .. })).filter(|&k| matches!(built.rows[k].body, Body::Foot));
         p.marks.push(Mark::Clip(Some(frame.feed)));
         let top = (f64::from(frame.feed.y) / scale - origin).max(0.);
         let first = built.rows.partition_point(|r| r.y + r.height < top);
@@ -853,11 +897,14 @@ impl Talk {
                 let (w, h) = (w.max(0) as usize, h.max(0) as usize);
                 pictures.want(waker, &source, w, h, feed::THUMB_RADIUS * scale).ok_or_else(|| pictures.never(&source, w, h))
             };
-            let hovered = match &hover {
-                Some(Hit::Act(h)) => Some(h),
-                _ => None,
+            let near = Near {
+                lit,
+                act: if let Some(Hit::Act(act)) = &hover { Some(act) } else { None },
+                code: if let Some(Hit::Copy(text)) = &hover { Some(text) } else { None },
+                over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
+                copied,
             };
-            drawn += paint_row(row, k, p, t, x, y, frame, spin, (lit, hovered), (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
+            drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
         }
         self.found_drawn = drawn;
         p.marks.push(Mark::Clip(None));
@@ -894,6 +941,9 @@ impl Talk {
             let at = find.current().map_or(String::new(), |(id, n)| format!(" at {id} {n}"));
             let count = count.map_or(if missing { "missing".to_owned() } else { "nothing".to_owned() }, |(k, n)| format!("{k} of {n}"));
             let _ = writeln!(out, "talk-find {} 0 0 0 0 {count}{at} drawn {}", self.terminal, self.found_drawn);
+        }
+        if let Some(Hit::Act(Act::Copy(id))) = &self.hover {
+            let _ = writeln!(out, "talk-copies {id} 0 0 0 0");
         }
         let ready = self.ready.map_or("no".to_owned(), |d| format!("{:.1}", d.as_secs_f64() * 1000.));
         let _ = writeln!(
@@ -938,6 +988,7 @@ impl Talk {
                 Body::Note { .. } => "note",
                 Body::Answered { .. } | Body::Given { .. } => "answered",
                 Body::Summary { .. } => "changes",
+                Body::Foot => "foot",
                 Body::Other { .. } => "other",
                 Body::Files { .. } => "files",
             };
@@ -1106,7 +1157,34 @@ fn note_button(actions: &[(String, String)], x: f64) -> Option<&str> {
     None
 }
 
+/// How long a button says that it copied.
+const COPIED: std::time::Duration = std::time::Duration::from_millis(1600);
+
+/// Where the button that copies a row's words is, in points from the row's
+/// corner: after a step's command, left of what a person said, in a foot.
+/// It is `feed::FOOT` wide and high.
+fn copy_place(row: &Row) -> Option<(f64, f64)> {
+    match &row.body {
+        Body::Foot => Some((0., (row.height - feed::FOOT) / 2.)),
+        Body::Bubble { .. } => Some((-feed::FOOT - 4., (row.height.min(39.) - feed::FOOT) / 2.)),
+        Body::Step { verb, what, right, .. } if !what.is_empty() => {
+            let (at, end) = feed::step_room(row.width, verb, right);
+            Some((at + text::wide(Style::Mono, what).min(end - at - feed::FOOT).max(0.) + 1., 0.))
+        }
+        _ => None,
+    }
+}
+
 fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
+    if let Some((left, top)) = copy_place(row)
+        && (left..=left + feed::FOOT).contains(&x)
+        && (top..=top + feed::FOOT).contains(&y)
+    {
+        return Some(Hit::Act(Act::Copy(row.id.clone())));
+    }
+    if matches!(row.body, Body::Foot) {
+        return None;
+    }
     // A file sent with a message opens as Files opens it, where the chat's
     // computer said where it is.
     if let Body::Files { chips } = &row.body {
@@ -1168,8 +1246,19 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
 /// selected, and what is looked for with the match shown, if in this row.
 type Marked<'s> = (Option<&'s (Point, Point)>, Option<(&'s str, Option<usize>)>);
 
+/// What of a row the pointer is over: what a press does there, the code it
+/// would copy, whether the row shows its own button to copy; and what was
+/// just copied.
+struct Near<'s> {
+    lit: bool,
+    act: Option<&'s Act>,
+    code: Option<&'s str>,
+    over: bool,
+    copied: Option<&'s str>,
+}
+
 #[allow(clippy::too_many_arguments)]
-fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, (lit, hovered): (bool, Option<&Act>), (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&feed::Chip, i32, i32) -> Result<u64, bool>) -> usize {
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, near: &Near<'_>, (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&feed::Chip, i32, i32) -> Result<u64, bool>) -> usize {
     let mut shown = 0;
     let c = &t.chrome;
     let scale = frame.scale;
@@ -1177,7 +1266,19 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
     let w = px(row.width);
     let h = px(row.height);
     let clip = frame.feed;
-    let hover = None;
+    let (lit, hovered, hover) = (near.lit, near.act, (near.code, near.copied));
+    if near.over && let Some((left, top)) = copy_place(row) {
+        let r = Rect { x: x + px(left), y: y + px(top), width: px(feed::FOOT), height: px(feed::FOOT) };
+        let pressed = matches!(hovered, Some(Act::Copy(id)) if *id == row.id);
+        if pressed {
+            p.fill(r, 8., tint(c.label, 0x10));
+        }
+        if near.copied == Some(row.id.as_str()) {
+            p.sized(r, Icon::Check, 14., c.label);
+        } else {
+            p.sized(r, Icon::Copy, 14., if pressed { c.label } else { c.tertiary });
+        }
+    }
     match &row.body {
         Body::Bubble { laid, width, unsure, failed } => {
             let bubble = Rect { x, y, width: px(*width), height: px(laid.height + 18.) };
@@ -1217,16 +1318,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             } else {
                 p.sized(icon_box, *icon, 15., ink.rgb(t));
             }
-            let mut at = x + px(15. + 9.);
-            let verb_w = text::wide(Style::Tab, verb);
-            p.text(Rect { x: at, width: px(verb_w) + 2, ..r }, verb, Style::Tab, Align::Start, c.label);
-            at += px(verb_w + 9.);
-            let right_w: f64 = right.iter().map(|(s, _)| text::wide(Style::Figure, s)).sum::<f64>() + 6. * right.len().saturating_sub(1) as f64;
-            let end = x + w - px(right_w);
+            let (from, to) = feed::step_room(row.width, verb, right);
+            p.text(Rect { x: x + px(15. + 9.), width: px(from - 33.) + 2, ..r }, verb, Style::Tab, Align::Start, c.label);
             if !what.is_empty() {
-                p.text(Rect { x: at, width: (end - px(12.) - at).max(0), ..r }, what, Style::Mono, Align::Start, if lit { c.label } else { c.secondary });
+                // The button that copies it stands after it.
+                let to = if near.over { to - feed::FOOT } else { to };
+                p.text(Rect { x: x + px(from), width: px(to - from).max(0), ..r }, what, Style::Mono, Align::Start, if lit { c.label } else { c.secondary });
             }
-            let mut rx = end;
+            let mut rx = x + px(to + 12.);
             for (s, ink) in right {
                 let sw = px(text::wide(Style::Figure, s));
                 p.text(Rect { x: rx, width: sw + 2, ..r }, s, Style::Figure, Align::Start, ink.rgb(t));
@@ -1263,13 +1362,24 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.marks.push(Mark::Clip(Some(clip)));
             } else {
                 p.fill(r, 11., tint(c.label, 0x0d));
+                let row = |y: i32| Rect { x: r.x + px(13.), y, width: r.width - px(26.), height: px(18.) };
                 let mut ly = r.y + px(10.);
-                if let Some(more) = more {
-                    p.text(Rect { x: r.x + px(13.), y: ly, width: r.width - px(26.), height: px(18.) }, more, Style::Note, Align::Start, c.tertiary);
+                // What ran, whole, then what it printed.
+                let ran = lines.iter().take_while(|line| line.sign == feed::RAN).count();
+                for line in &lines[..ran] {
+                    p.text(row(ly), &line.text, Style::Mono, Align::Start, c.label);
                     ly += px(18.);
                 }
-                for line in lines {
-                    p.text(Rect { x: r.x + px(13.), y: ly, width: r.width - px(26.), height: px(18.) }, &line.text, Style::Mono, Align::Start, c.secondary);
+                if ran > 0 && (more.is_some() || lines.len() > ran) {
+                    p.fill(Rect { y: ly + px(feed::RAN_GAP / 2.), height: 1.max(px(0.5)), ..row(ly) }, 0., c.rule);
+                    ly += px(feed::RAN_GAP);
+                }
+                if let Some(more) = more {
+                    p.text(row(ly), more, Style::Note, Align::Start, c.tertiary);
+                    ly += px(18.);
+                }
+                for line in &lines[ran..] {
+                    p.text(row(ly), &line.text, Style::Mono, Align::Start, c.secondary);
                     ly += px(18.);
                 }
             }
@@ -1377,6 +1487,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r }, &chip.name, Style::Entry, Align::Start, c.label);
             }
         }
+        Body::Foot => {}
         Body::Summary { files, add, del } => {
             let r = Rect { x, y, width: w, height: h };
             p.fill(r, 9., tint(c.label, if lit { 0x1c } else { 0x0f }));

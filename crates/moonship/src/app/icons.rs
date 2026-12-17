@@ -28,6 +28,9 @@ pub enum Icon {
     /// A working Agent: a quarter of a ring going round it, at one of
     /// `TURN` steps of its turn. At the first, it starts at the top.
     Spinner(u8),
+    /// How full something is: a ring, so many of `TURN` steps of it drawn
+    /// strong from its top.
+    Room(u8),
     /// What an Agent came to: a question or a problem, each cut out of a
     /// disc, or an end.
     Question,
@@ -252,6 +255,11 @@ fn shape(icon: Icon) -> Vec<Part> {
             let track = Part { ink: 0.22, ..ring((8.0, 8.0), 5.6) };
             vec![track, stroke(arc((8.0, 8.0), 5.6, from, from + 0.25))]
         }
+        Icon::Room(step) => {
+            let full = f64::from(step.min(TURN)) / f64::from(TURN);
+            let track = Part { ink: 0.28, ..ring((8.0, 8.0), 5.6) };
+            vec![track, thick(stroke(arc((8.0, 8.0), 5.6, -0.25, full - 0.25)), 2.0)]
+        }
         Icon::Question => {
             let mut mark = arc((8.05, 6.53), 1.75, 0.503, 1.159);
             mark.extend(curve((9.0, 8.0), (8.3, 8.4), (8.0, 8.7), (8.0, 9.3)));
@@ -362,7 +370,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 40] = [
+    const ALL: [Icon; 41] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -397,6 +405,7 @@ mod tests {
         Icon::Up,
         Icon::Down,
         Icon::Spinner(9),
+        Icon::Room(12),
         Icon::Thought,
         Icon::Picture,
         Icon::Send,

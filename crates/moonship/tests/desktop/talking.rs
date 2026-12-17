@@ -96,6 +96,54 @@ fn a_selection_is_copied_as_it_was_written() {
     assert!(copied.contains("Skip the frames nothing changed in") && copied.contains("[the notes](https://example.com/notes)"), "{copied}");
 }
 
+/// What a turn came to, what a step ran and what one said are copied by a
+/// button beside each, as they were written, and the button says so for a
+/// moment. How full the conversation is stands beside Send, where the agent
+/// tells it.
+#[test]
+fn an_answer_a_command_and_what_was_said_are_copied_by_the_buttons_beside_them() {
+    let host = Client::new();
+    let full = r#","context":{"used":84000,"of":1000000}}}"#;
+    play(&host, &DONE.replacen("}}\n", &format!("{full}\n"), 1).replace(r#""verb":"read","title":"Read","what":"src/render.rs""#, r#""verb":"run","title":"Ran","what":"cargo test --workspace""#));
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-foot i5 ");
+    let pasted = |app: &mut App| app.ask("pasteboard").trim().to_owned();
+    // Beside what the turn changed, on one line with it.
+    let scene = app.scene();
+    let ([_, y, _, h], [foot, at, w, high]) = (rect_of(&scene, "talk-changes i2 "), rect_of(&scene, "talk-foot i5 "));
+    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 80, "{scene}");
+    app.click("talk-foot i5");
+    until(|| pasted(&mut app).contains("Idle frames cost **nothing** now. Each pane keeps a `dirty` flag."));
+    assert!(pasted(&mut app).contains("[the notes](https://example.com/notes)"), "{}", pasted(&mut app));
+    // One's own words, left of them, once the pointer is there.
+    let [x, y, _, h] = rect_of(&app.scene(), "talk-said i1 ");
+    let scale = f64::from(h) / 39.;
+    let beside = |x: i32, y: i32| format!("{} {}", x - (18. * scale) as i32, y + (19. * scale) as i32);
+    app.ask(&format!("mouse move 0 {}", beside(x, y)));
+    app.ask(&format!("click {}", beside(x, y)));
+    until(|| pasted(&mut app) == "ok Skip the frames nothing changed in");
+    // A command as its line shows it, after it; the step stays closed.
+    app.click("talk-fold i2");
+    see(&mut app, "\ntalk-step i3 ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-step i3 ");
+    let mut found = None;
+    for step in 0..w / 4 {
+        let (at, mid) = (x + step * 4, y + h / 2);
+        app.ask(&format!("mouse move 0 {at} {mid}"));
+        if app.scene().contains("\ntalk-copies i3") {
+            found = Some((at, mid));
+            break;
+        }
+    }
+    let (at, mid) = found.expect("a button after the command");
+    assert!(at > x + w / 12 && at < x + w / 2, "{at} in {x} {w}");
+    app.ask(&format!("click {at} {mid}"));
+    until(|| pasted(&mut app) == "ok cargo test --workspace");
+    assert!(!app.scene().contains("talk-box i3"), "{}", app.scene());
+    // How full it is.
+    assert!(app.scene().contains("talk-dock room ") && app.scene().contains("84K of 1M tokens · 8%"), "{}", app.scene());
+}
+
 #[test]
 fn a_chat_on_another_computer_keeps_what_was_seen_while_it_is_lost() {
     let pair = Pair::new();

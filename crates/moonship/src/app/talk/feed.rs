@@ -41,6 +41,8 @@ pub enum Body {
     Given { laid: Rc<Laid>, tops: Vec<f64> },
     /// What a finished turn changed: a button that opens Changes.
     Summary { files: u64, add: u64, del: u64 },
+    /// The button that copies what a turn came to.
+    Foot,
     /// An item of a kind this window does not know, by its title.
     Other { title: String },
     /// What was sent with a message, a chip for each file and a tile for
@@ -174,6 +176,18 @@ pub fn edge(p: &mut crate::app::card::Paint<'_, '_>, r: crate::app::sidebar::Rec
     p.fill(around, THUMB_RADIUS + 0.5, crate::app::card::tint(label, 0x24));
 }
 
+/// How wide the button that copies is.
+pub const FOOT: f64 = 28.;
+
+/// What is copied of an item: its words as they were written, or what a
+/// step ran or looked at, as its line shows it.
+pub fn copied(item: &Item) -> &str {
+    match item.kind.as_str() {
+        "step" => item.j.str("short").filter(|s| !s.is_empty()).unwrap_or(item.str("what")),
+        _ => item.str("text"),
+    }
+}
+
 /// How many files a turn changed, in words.
 pub fn of_files(n: u64) -> String {
     format!("{n} file{}", if n == 1 { "" } else { "s" })
@@ -189,8 +203,21 @@ fn reach(chips: &[Chip]) -> (f64, f64) {
 pub struct BoxLine {
     pub number: String,
     pub text: String,
-    /// +1 added, -1 removed, 0 neither.
+    /// +1 added, -1 removed, 0 neither; `RAN` what a step ran, over what
+    /// came of it.
     pub sign: i8,
+}
+
+/// A line of the command a step ran, in its box.
+pub const RAN: i8 = 2;
+
+/// What stands between a command and what it printed.
+pub const RAN_GAP: f64 = 13.;
+
+/// Where the words after a step's verb begin, and where they end at most.
+pub fn step_room(width: f64, verb: &str, right: &[(String, Ink)]) -> (f64, f64) {
+    let told: f64 = right.iter().map(|(s, _)| text::wide(Style::Figure, s)).sum::<f64>() + 6. * right.len().saturating_sub(1) as f64;
+    (15. + 9. + text::wide(Style::Tab, verb) + 9., width - told - 12.)
 }
 
 /// How a row's words are laid out, for laying them out again when the
@@ -242,6 +269,8 @@ pub enum Act {
     More(String),
     Note(String, String),
     SendAgain(String),
+    /// Its words, or a step's command, into the clipboard.
+    Copy(String),
 }
 
 #[derive(Debug, Clone)]
@@ -402,6 +431,7 @@ enum Kind {
     Step,
     Box,
     Summary,
+    Foot,
     Note,
     Files,
     Pictures,
@@ -457,7 +487,9 @@ impl<'a> Builder<'a> {
         let Some(last) = self.last else { return 0. };
         match (last, kind) {
             (Files, Bubble) => 6.,
+            (Foot, Bubble | Files) => 8.,
             (_, Bubble | Files) => 22.,
+            (_, Foot) => 4.,
             (_, Pictures) => 6.,
             (Pictures, Step) => 8.,
             (Bubble, Fold) => 16.,
@@ -467,7 +499,7 @@ impl<'a> Builder<'a> {
             (_, Text) => 8.,
             (Bubble, Step) => 14.,
             (Text | Fold, Step) => 4.,
-            (Note | Summary, Step) => 8.,
+            (Note | Summary | Foot, Step) => 8.,
             (_, Step) => 0.,
             (_, Box) => 0.,
             (_, Summary) => 14.,
@@ -561,6 +593,18 @@ impl<'a> Builder<'a> {
                 let label = of_files(files as u64);
                 let width = 11. + 14. + 8. + text::wide(Style::Entry, &label) + 8. + text::wide(Style::Entry, &format!("+{add}")) + 8. + text::wide(Style::Entry, &format!("−{del}")) + 11.;
                 self.push(turn, 2, Kind::Summary, 30., 0., width, Body::Summary { files: files as u64, add: add as u64, del: del as u64 }, Some(Act::Changes(turn.id.clone())));
+            }
+            // What it came to can be copied: beside what it changed, else
+            // right under its words.
+            let last = inside.iter().rfind(|i| i.kind == "text" && i.inside.is_none());
+            if let (Some(last), Some(row)) = (last, self.rows.last()) {
+                let act = Some(Act::Copy(last.id.clone()));
+                if matches!(row.body, Body::Summary { .. }) {
+                    let (y, x) = (row.y, row.width + 6.);
+                    self.rows.push(Row { id: last.id.clone(), part: 6, y, height: 30., x, width: FOOT, body: Body::Foot, act, lay: None });
+                } else if row.id == last.id {
+                    self.push(last, 6, Kind::Foot, 24., -6., FOOT, Body::Foot, act);
+                }
             }
         } else {
             self.run_of(inside, true);
@@ -913,15 +957,19 @@ impl<'a> Builder<'a> {
             right.push((found(item.str("out")), Ink::Tertiary));
         }
         let has = |k: &str| !item.str(k).is_empty();
-        let opens = has("diff") || has("out") || !kids.is_empty();
+        let verb_text = item.j.str("title").unwrap_or("Step").to_owned();
+        // A command's line leaves out the `cd` into the chat's own folder,
+        // and what has no room on it: opened, that stands over its output.
+        let whole = copied(item).trim_end();
+        let what = whole.lines().next().unwrap_or_default().to_owned();
+        let (from, to) = step_room(width - indent, &verb_text, &right);
+        let across = || if what.is_ascii() { what.len() as f64 * text::wide(Style::Mono, "0") } else { text::wide(Style::Mono, &what) };
+        let cut = verb == "run" && (what.len() < whole.len() || across() > to - from);
+        let opens = has("diff") || has("out") || cut || !kids.is_empty();
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
         let shown = item.id == crate::chat::SETUP_STEP && matches!(state, "doing" | "failed");
         let open = opens && self.opened.steps.contains(&item.id) != shown;
-        // A command's line leaves out the `cd` into the chat's own folder;
-        // opened, it is whole.
-        let what = item.j.str("short").filter(|s| !s.is_empty()).unwrap_or(item.str("what")).lines().next().unwrap_or_default().to_owned();
-        let verb_text = item.j.str("title").unwrap_or("Step").to_owned();
         self.push(
             item,
             0,
@@ -947,18 +995,29 @@ impl<'a> Builder<'a> {
                 self.y += 5.;
                 self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: true, path: item.str("what").lines().next().unwrap_or_default().to_owned() }, Some(Act::More(item.id.clone())));
                 self.y += 7.;
-            } else if has("out") && !kids.iter().any(|k| k.kind == "text") {
-                let out = item.str("out");
-                let all: Vec<&str> = out.trim_end_matches('\n').split('\n').collect();
+            } else if cut || (has("out") && !kids.iter().any(|k| k.kind == "text")) {
                 let fit = 12;
-                let cut = j.num("cut").unwrap_or(0.) as usize;
-                let skipped = all.len().saturating_sub(fit);
-                let lines = all[skipped..]
-                    .iter()
-                    .map(|l| BoxLine { number: String::new(), text: (*l).to_owned(), sign: 0 })
-                    .collect::<Vec<_>>();
-                let more = (skipped > 0 || cut > 0).then(|| if cut > 0 { format!("{} earlier bytes", cut) } else { format!("{skipped} earlier lines") });
-                let height = 20. + lines.len() as f64 * 18. + if more.is_some() { 18. } else { 0. };
+                let mut lines = vec![];
+                if cut {
+                    let mut ran: Vec<String> = whole.lines().flat_map(|line| text::wrap_code(&text::as_is(line), Style::Mono, room - 26.)).collect();
+                    let more = ran.len().saturating_sub(fit);
+                    if more > 1 {
+                        ran.truncate(fit);
+                        ran.push(format!("… {more} more lines"));
+                    }
+                    lines.extend(ran.into_iter().map(|text| BoxLine { number: String::new(), text, sign: RAN }));
+                }
+                let mut more = None;
+                let mut gap = 0.;
+                if has("out") && !kids.iter().any(|k| k.kind == "text") {
+                    gap = if cut { RAN_GAP } else { 0. };
+                    let all: Vec<&str> = item.str("out").trim_end_matches('\n').split('\n').collect();
+                    let dropped = j.num("cut").unwrap_or(0.) as usize;
+                    let skipped = all.len().saturating_sub(fit);
+                    lines.extend(all[skipped..].iter().map(|l| BoxLine { number: String::new(), text: (*l).to_owned(), sign: 0 }));
+                    more = (skipped > 0 || dropped > 0).then(|| if dropped > 0 { format!("{dropped} earlier bytes") } else { format!("{skipped} earlier lines") });
+                }
+                let height = 20. + gap + lines.len() as f64 * 18. + if more.is_some() { 18. } else { 0. };
                 self.y += 5.;
                 self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: false, path: String::new() }, None);
                 self.y += 7.;
@@ -1150,6 +1209,7 @@ pub fn words(row: &Row) -> String {
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
+        Body::Foot => String::new(),
         Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
     }
 }
@@ -1182,6 +1242,7 @@ mod tests {
                 Body::Fold { label, open } => format!("fold {label}{}", if *open { " open" } else { "" }),
                 Body::Step { verb, what, .. } => format!("step {verb} {what}"),
                 Body::Summary { files, .. } => format!("summary {files}"),
+                Body::Foot => "foot".into(),
                 other => format!("{other:?}").split_whitespace().next().unwrap_or_default().to_owned(),
             })
             .collect()
@@ -1241,10 +1302,12 @@ mod tests {
         let c = conversation(&[DONE]);
         let mut opened = Opened::default();
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
-        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s", "text", "summary 4"]);
+        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s", "text", "summary 4", "foot"]);
+        // What it changed and what copies its words are one line.
+        assert!(built.rows[3].y == built.rows[4].y && built.rows[4].x > built.rows[3].width && built.height == built.rows[3].y + 30.);
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
-        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4"]);
+        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4", "foot"]);
     }
 
     #[test]
@@ -1286,7 +1349,7 @@ mod tests {
         let mut opened = Opened::default();
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
-        assert_eq!(kinds(&built), ["fold Worked open", "step Thought ", "text"]);
+        assert_eq!(kinds(&built), ["fold Worked open", "step Thought ", "text", "foot"]);
     }
 
     #[test]
@@ -1306,17 +1369,17 @@ mod tests {
             let line = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0{ms},"end":"{end}"}},{{"id":"x","kind":"text","turn":"t","at":2,"text":"Half an ans"}}]}}"#);
             kinds(&build(&conversation(&[&line]), &mut Cache::default(), &Opened::default(), 600., 0.))
         };
-        assert_eq!(ends("done", r#","ms":8000"#), ["text"]);
-        assert_eq!(ends("stopped", r#","ms":8000"#), ["fold Stopped after 8 s", "text"]);
-        assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text"]);
-        assert_eq!(ends("unknown", ""), ["fold Ended unseen", "text"]);
+        assert_eq!(ends("done", r#","ms":8000"#), ["text", "foot"]);
+        assert_eq!(ends("stopped", r#","ms":8000"#), ["fold Stopped after 8 s", "text", "foot"]);
+        assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text", "foot"]);
+        assert_eq!(ends("unknown", ""), ["fold Ended unseen", "text", "foot"]);
     }
 
     #[test]
     fn a_message_that_waits_between_a_turns_items_keeps_the_turn_whole() {
         let c = conversation(&[r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":5000,"end":"done"},{"id":"s1","kind":"step","turn":"t","at":2,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"w","kind":"user","at":3,"text":"Later","state":"waiting"},{"id":"s2","kind":"step","turn":"t","at":4,"verb":"read","title":"Read","what":"b.rs","state":"done"},{"id":"x","kind":"text","turn":"t","at":5,"text":"Done."}]}"#]);
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
-        assert_eq!(kinds(&built), ["fold Worked for 5 s", "text"]);
+        assert_eq!(kinds(&built), ["fold Worked for 5 s", "text", "foot"]);
     }
 
     #[test]
@@ -1354,11 +1417,36 @@ mod tests {
         };
         let rows = |state: &str| kinds(&build(&conversation(&[&line(state)]), &mut Cache::default(), &Opened::default(), 600., 0.));
         assert_eq!(rows("doing"), ["fold Worked for 11 s", "text", "step Asking a sub-agent Look around"]);
-        assert_eq!(rows("done"), ["fold Worked for 11 s", "text"]);
+        assert_eq!(rows("done"), ["fold Worked for 11 s", "text", "foot"]);
         // What the sub-agent says afterwards is never the turn's last word.
         let later = r#"{"n":2,"set":[{"id":"y","kind":"text","turn":"t","in":"a","at":9,"text":"Two callers."}]}"#;
         let built = build(&conversation(&[&line("done"), later]), &mut Cache::default(), &Opened::default(), 600., 0.);
-        assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Worked for 11 s", "It runs."]);
+        assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Worked for 11 s", "It runs.", ""]);
+    }
+
+    #[test]
+    fn a_command_its_line_cuts_stands_whole_over_what_it_printed() {
+        let build_of = |what: &str, out: &str, width: f64| {
+            let item = J::obj().with("id", "s").with("kind", "step").with("verb", "run").with("title", "Ran").with("what", what).with("state", "done").with("out", out);
+            let mut opened = Opened::default();
+            opened.steps.insert("s".into());
+            let set = J::obj().with("n", 1.).with("set", J::Arr(vec![item])).text();
+            let built = build(&conversation(&[&set]), &mut Cache::default(), &opened, width, 0.);
+            built.rows.iter().filter_map(|row| if let Body::Box { lines, .. } = &row.body { Some((row.height, lines.iter().map(|l| (l.sign, l.text.clone())).collect::<Vec<_>>())) } else { None }).next()
+        };
+        let line = |sign: i8, text: &str| (sign, text.to_owned());
+        // Its line says it all: opened, there is what it printed.
+        assert_eq!(build_of("cargo test", "ok\n", 600.), Some((38., vec![line(0, "ok")])));
+        assert_eq!(build_of("cargo test", "", 600.), None);
+        // More lines than one, or a longer one than has room.
+        assert_eq!(build_of("cargo test\ncargo bench", "ok\n", 600.), Some((74. + RAN_GAP, vec![line(RAN, "cargo test"), line(RAN, "cargo bench"), line(0, "ok")])));
+        assert_eq!(build_of("cargo test\ncargo bench\n", "", 600.), Some((56., vec![line(RAN, "cargo test"), line(RAN, "cargo bench")])));
+        let (_, lines) = build_of(&"word ".repeat(40), "ok\n", 300.).unwrap();
+        assert!(lines.len() > 3 && lines[0].0 == RAN && lines.last() == Some(&line(0, "ok")), "{lines:?}");
+        // A script's beginning, and how much more there is.
+        let script = (1..=40).map(|n| format!("echo {n}")).collect::<Vec<_>>().join("\n");
+        let (_, lines) = build_of(&script, "", 600.).unwrap();
+        assert_eq!((lines.len(), lines[12].1.as_str()), (13, "… 28 more lines"));
     }
 
     #[test]
@@ -1369,9 +1457,9 @@ mod tests {
             );
             kinds(&build(&conversation(&[&set]), &mut Cache::default(), &Opened::default(), 600., 0.))
         };
-        assert_eq!(turn(1200, "done"), ["text"]);
-        assert_eq!(turn(9000, "done"), ["fold Worked for 4 s", "text"]);
-        assert_eq!(turn(1200, "stopped"), ["fold Stopped after 4 s", "text"]);
+        assert_eq!(turn(1200, "done"), ["text", "foot"]);
+        assert_eq!(turn(9000, "done"), ["fold Worked for 4 s", "text", "foot"]);
+        assert_eq!(turn(1200, "stopped"), ["fold Stopped after 4 s", "text", "foot"]);
     }
 
     #[test]

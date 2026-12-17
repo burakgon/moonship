@@ -789,9 +789,11 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
 
 /// Draws laid out text with its top left at (`x`, `y`) pixels, only what
 /// lies between `clip`'s top and bottom; a table that moves sideways moved
-/// by `pans`, its edges fading where more of it lies beyond.
+/// by `pans`, its edges fading where more of it lies beyond. Of its code,
+/// `copying` is what the pointer is over the copying of, and what was just
+/// copied.
 #[allow(clippy::too_many_arguments)]
-pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip: Rect, hover: Option<(f64, f64)>, pans: &[f64]) {
+pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip: Rect, copying: (Option<&str>, Option<&str>), pans: &[f64]) {
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
     let shift = |pan: u8| if pan == 0 { 0 } else { px(pans.get(usize::from(pan) - 1).copied().unwrap_or(0.)) };
@@ -841,15 +843,16 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                         p.fill(r, 4., tint(t.chrome.label, 0x1a));
                     }
                 }
-                Deco::Copy { x: dx, y: dy, width, height, .. } if pan == 0 => {
+                Deco::Copy { x: dx, y: dy, width, height, text } if pan == 0 => {
                     let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
                     if !visible(r.y, r.height) {
                         continue;
                     }
-                    let lit = hover.is_some_and(|(hx, hy)| hx >= *dx && hx <= dx + width && hy >= *dy && hy <= dy + height);
-                    let ink = if lit { t.chrome.label } else { t.chrome.secondary };
-                    p.sized(Rect { width: px(16.), ..r }, crate::app::icons::Icon::Copy, 14., ink);
-                    p.text(Rect { x: r.x + px(20.), width: r.width - px(20.), ..r }, "Copy", Style::Note, Align::Start, ink);
+                    let done = copying.1 == Some(text.as_str());
+                    let ink = if done || copying.0 == Some(text.as_str()) { t.chrome.label } else { t.chrome.secondary };
+                    let (icon, word) = if done { (crate::app::icons::Icon::Check, "Copied") } else { (crate::app::icons::Icon::Copy, "Copy") };
+                    p.sized(Rect { width: px(16.), ..r }, icon, 14., ink);
+                    p.text(Rect { x: r.x + px(20.), width: r.width - px(20.), ..r }, word, Style::Note, Align::Start, ink);
                 }
                 _ => {}
             }

@@ -275,6 +275,18 @@ pub enum Press {
     Menu(usize),
     /// The held queue, sent.
     Go,
+    /// How full the conversation is: it only says so.
+    Room,
+}
+
+/// How full a conversation is, in words: `84K of 1M tokens · 8%`.
+pub fn fullness(used: f64, of: f64) -> String {
+    let short = |n: f64| match n {
+        n if n >= 999_500. => format!("{}M", (n / 100_000.).round() / 10.),
+        n if n >= 1000. => format!("{}K", (n / 1000.).round()),
+        n => format!("{n}"),
+    };
+    format!("{} of {} tokens · {}%", short(used), short(of), (used / of * 100.).round())
 }
 
 /// What the dock shows, as the chat knows it.
@@ -289,6 +301,8 @@ pub struct Shown<'a> {
     pub can_send: bool,
     pub stop: bool,
     pub options: &'a J,
+    /// The tokens the conversation holds, and how many it may.
+    pub full: Option<(f64, f64)>,
     pub lost: Option<&'a str>,
     pub placeholder: &'a str,
 }
@@ -390,7 +404,10 @@ impl Composer {
         let mode_o = option("mode");
         // An effort left as it is by default says nothing.
         let effort = option("effort").and_then(|e| e.str("shown").filter(|s| !s.is_empty()).map(str::to_owned));
-        let room = f64::from(card.x + card.width - px(10. + 32. + 8.) - x) / scale;
+        // How full the conversation is, where the agent tells it and there
+        // is room for it.
+        let full = shown.full.filter(|_| width >= 340.);
+        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + if full.is_some() { 30. } else { 0. }) - x) / scale;
         // What cannot be chosen here says what it is, with no arrow.
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
@@ -448,6 +465,13 @@ impl Composer {
             x += r.width + px(4.);
         }
         let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
+        if let Some((used, of)) = full {
+            let r = Rect { x: send.x - px(6. + 28.), y: send.y + px(2.), width: px(28.), height: px(28.) };
+            let step = (used / of * f64::from(crate::app::icons::TURN)).round().clamp(1., f64::from(crate::app::icons::TURN)) as u8;
+            let ink = if used >= of * 0.8 { c.status[2] } else if hover == Some(&Press::Room) { c.label } else { c.secondary };
+            p.sized(r, Icon::Room(step), 16., ink);
+            hits.push((Press::Room, r));
+        }
         let button = c.label;
         if shown.stop {
             p.fill(send, 16., tint(button, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));

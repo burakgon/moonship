@@ -209,7 +209,8 @@ impl Talks {
             Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Command(_) | Event::Marked { .. } => None,
             Event::Focus(false) | Event::Left => {
                 for t in self.talks.get_mut() {
-                    if t.hover.take().is_some() | t.dock_hover.take().is_some() {
+                    if t.hover.take().is_some() | t.dock_hover.take().is_some() | t.over.take().is_some() {
+                        view.tool_tip(None);
                         view.request_frame();
                     }
                 }
@@ -255,9 +256,20 @@ impl Talks {
                     });
                     let lit = hit.filter(|h| !matches!(h, Hit::Text(_)));
                     let dock = dock.filter(|d| *d != composer::Press::Field);
+                    let over = if dock.is_some() || in_dock { None } else { talk.over_at(&frame, m.x, m.y) };
                     if talk.hover != lit || talk.dock_hover != dock {
+                        // The picture of a button says little: it has words.
+                        view.tool_tip(match (&dock, &lit) {
+                            (Some(composer::Press::Room), _) => talk.fullness(),
+                            (_, Some(Hit::Act(feed::Act::Copy(_)))) => Some("Copy".to_owned()),
+                            _ => None,
+                        }.as_deref());
                         talk.hover = lit;
                         talk.dock_hover = dock;
+                        view.request_frame();
+                    }
+                    if talk.over != over {
+                        talk.over = over;
                         view.request_frame();
                     }
                     return Some(None);

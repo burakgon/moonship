@@ -146,6 +146,7 @@ impl Talk {
             can_send: !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.text().trim().is_empty()),
             stop: working && empty && self.can("stop") && !approval,
             options: &state,
+            full: self.full(),
             lost: self.lost.as_deref(),
             placeholder,
         };
@@ -215,6 +216,7 @@ impl Talk {
                 Press::Unfile(n) => format!("unfile-{n}"),
                 Press::Menu(n) => format!("menu-{n}"),
                 Press::Go => "go".to_owned(),
+                Press::Room => "room".to_owned(),
                 Press::Field => continue,
             };
             let said = match press {
@@ -223,6 +225,7 @@ impl Talk {
                     let id = if *press == Press::Model { "model" } else { "mode" };
                     self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned()
                 }
+                Press::Room => self.fullness().unwrap_or_default(),
                 _ => String::new(),
             };
             let _ = writeln!(out, "talk-dock {name} {} {} {} {} {said}", r.x, r.y, r.width, r.height);
@@ -233,6 +236,18 @@ impl Talk {
     }
 
     /// What in the dock is at a point, in pixels.
+    /// The tokens the conversation holds, and how many it may, where the
+    /// agent tells both.
+    fn full(&self) -> Option<(f64, f64)> {
+        let context = self.conv.state.get("context")?;
+        Some((context.num("used")?, context.num("of")?)).filter(|(used, of)| *used > 0. && *of > 0.)
+    }
+
+    /// How full it is, in words.
+    pub fn fullness(&self) -> Option<String> {
+        self.full().map(|(used, of)| super::composer::fullness(used, of))
+    }
+
     pub fn dock_at(&self, x: f64, y: f64) -> Option<Press> {
         self.dock_hits.iter().find(|(_, r)| r.contains(x, y)).map(|(press, _)| press.clone())
     }
@@ -591,7 +606,7 @@ impl Talk {
 
     fn dock_press(&mut self, press: Press) {
         match press {
-            Press::Field => {}
+            Press::Field | Press::Room => {}
             Press::Plus => self.wants.push(Want::Choose),
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
