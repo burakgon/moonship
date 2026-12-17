@@ -1444,6 +1444,18 @@ internal class ShotsTest : ProjectClient() {
         assertTrue(ui.runOnUiThread { fleet.panel is ResumeSheet })
         Thread.sleep(800)
         capture("resume-back-$theme")
+        // The list's search, typed while the computer is away, finds them once it is back.
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("the sheet away") { fleet.panel == null }
+        val again = ui.runOnUiThread { host.connectionId }
+        ui.runOnUiThread { host.disconnect() }
+        waitFor("offline") { !host.interactive }
+        ui.onNodeWithTag("workspace-search").performTextInput("flaky")
+        ui.runOnUiThread { host.start() }
+        waitFor("connected once more", 30_000) { host.interactive && host.connectionId != again }
+        ui.waitUntil(40_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().size == 1 }
+        keyboardAway()
+        capture("resume-search-back-$theme")
     }
 
     /** How it looks: the list's search, a computer's menu and its sheet with no project in front, "+" and the sheet. */

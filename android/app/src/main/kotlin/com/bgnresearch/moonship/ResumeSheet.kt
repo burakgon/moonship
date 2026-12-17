@@ -57,7 +57,9 @@ internal fun ResumeSheetScreen(fleet: Fleet, sheet: ResumeSheet) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             ResumeField(sheet.query)
-            if (book.reading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("resume-reading"))
+            // Also while a computer that is back has not yet told what it can.
+            val waiting = book.reading || host.interactive && book.rows == null && book.unread == null
+            if (waiting) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("resume-reading"))
             val note = sheet.note ?: book.unread
             if (!host.interactive) Box(Modifier.padding(start = 13.dp, end = 13.dp, top = 10.dp).testTag("resume-offline")) {
                 ErrorNote(t(R.string.project_offline))

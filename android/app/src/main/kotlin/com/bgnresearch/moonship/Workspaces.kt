@@ -235,8 +235,9 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
 @Composable
 private fun WorkspaceList(fleet: Fleet, size: ListSize, modifier: Modifier) {
     val query = fleet.search.trim()
-    // The conversations a search finds are read once, and again when it is used anew after a minute.
-    LaunchedEffect(query.isNotEmpty()) {
+    // The conversations a search finds are read once, and again when it is used anew after a minute or a computer is back.
+    val askable = fleet.saved.filter { it.conversations.able }.map { it.connectionId }
+    LaunchedEffect(query.isNotEmpty(), askable) {
         if (query.isNotEmpty()) for (host in fleet.saved) if (host.conversations.able) host.conversations.freshen()
     }
     // Why a conversation found here did not go on, for as long as the same words are there.
