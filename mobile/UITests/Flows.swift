@@ -3612,7 +3612,7 @@ final class Flows: XCTestCase {
         // The first words of an answer are one element to the test, so a
         // finger goes to where each link stands after "You said: ".
         func tap(_ link: CGFloat) {
-            said("You said: Guide Notes").coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            said("Claude Code said, You said: Guide Notes").coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
                 .withOffset(CGVector(dx: link, dy: 0)).tap()
         }
         tap(106)
@@ -3624,7 +3624,7 @@ final class Flows: XCTestCase {
         app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Claude Code'")
         ).firstMatch.tap()
-        XCTAssertTrue(said("You said: Guide Notes").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("Claude Code said, You said: Guide Notes").waitForExistence(timeout: 10), app.debugDescription)
         tap(154)
         XCTAssertTrue(app.staticTexts["This file is not in the project."].waitForExistence(timeout: 10), app.debugDescription)
         capture("A file elsewhere", fold: false)
