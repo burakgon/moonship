@@ -25,6 +25,8 @@ const PAGE: usize = 100;
 const KIN: usize = 64;
 
 const GONE: &str = "Codex’s server does not answer.";
+/// A turn its server ended by going: Codex calls it interrupted.
+const CUT: &str = "Codex’s server stopped in the middle of this turn. What it did so far is kept.";
 const ASKS: &str = "Codex asks something in the Terminal.";
 /// One that was started to run without the server, where another runs.
 const ALONE: &str = "This Codex runs by itself, so its conversation is in the Terminal only.";
@@ -565,10 +567,17 @@ impl Joined {
                 let began = item.num("startedAtMs").or_else(|| entry.num("startedAtMs")).or_else(|| Some(turn.num("startedAt")? * 1000.0)).unwrap_or_else(js::now_ms);
                 let mut how = None;
                 if !runs {
-                    let (end, why) = items::ended(&turn);
+                    let (end, why) = match items::ended(&turn) {
+                        // Nobody stopped the one that ran when the server went.
+                        ("stopped", _) if self.here.as_deref() == Some(id) => ("failed", Some(CUT.to_owned())),
+                        ended => ended,
+                    };
                     let end = if turn.str("status").is_none_or(|s| s == "inProgress") { "unknown" } else { end };
                     failed = why.filter(|_| end == "failed").map(|why| (id.to_owned(), why));
-                    how = Some((end, turn.num("durationMs").unwrap_or(0.0)));
+                    // Codex does not time one cut short: it lasted until the server went.
+                    let went = self.away.map(|(since, _)| js::now_ms() - since.elapsed().as_millis() as f64);
+                    let cut = went.filter(|_| self.here.as_deref() == Some(id)).map(|went| (went - began).max(0.0));
+                    how = Some((end, turn.num("durationMs").or(cut).unwrap_or(0.0)));
                     self.over_turns.insert(id.to_owned());
                 }
                 // Joined again, a turn that was here goes on from what is.
@@ -610,7 +619,8 @@ impl Joined {
     }
 
     /// What a person said: ours is here already, what came from the Terminal
-    /// is new.
+    /// is new. A chat's own was said in its Terminal only while that shows
+    /// it; of the rest, where is not known.
     fn person(&mut self, item: &J, turn: &str) {
         let opens = self.turn.as_ref().is_some_and(|now| now.id == turn && !now.told);
         if let Some(told) = item.str("clientId").and_then(|uuid| self.out.found(uuid)) {
@@ -621,7 +631,9 @@ impl Joined {
                 return;
             }
             user.set("id", items::id(item.str("id").unwrap_or_default()));
-            user.set("by", "Terminal");
+            if self.answered_there() {
+                user.set("by", "Terminal");
+            }
             if !opens {
                 user.set("turn", named(turn));
             }

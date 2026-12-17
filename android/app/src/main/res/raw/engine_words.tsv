@@ -259,6 +259,7 @@ Does what you ask	İstediğinizi yapar
 Plans first and changes nothing	Önce plan yapar, hiçbir şeyi değiştirmez
 Codex asks something in the Terminal.	Codex Terminalde bir şey soruyor.
 Codex’s server does not answer.	Codex’in sunucusu yanıt vermiyor.
+Codex’s server stopped in the middle of this turn. What it did so far is kept.	Codex’in sunucusu bu turun ortasında durdu. O ana kadar yaptıkları duruyor.
 This Codex is too old to start as a chat. Update Codex, or start it as a Terminal.	Bu Codex sohbet olarak başlayamayacak kadar eski. Codex’i güncelleyin ya da Terminal olarak başlatın.
 Codex’s server did not start. Start Codex as a Terminal.	Codex’in sunucusu başlamadı. Codex’i Terminal olarak başlatın.
 Codex is not signed in on this computer.	Codex bu bilgisayarda oturum açmamış.

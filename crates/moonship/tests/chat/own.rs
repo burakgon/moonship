@@ -248,9 +248,15 @@ fn a_server_that_went_is_started_again_and_the_conversation_goes_on_where_it_was
     client.until(|l| l.contains("word3"));
     let first = server(&ms);
     Command::new("kill").args(["-9", &first]).status().unwrap();
-    // The turn it ran is over; the server is there again.
-    let ended = turn(&mut client, "stopped");
-    assert!(!ended.contains(r#""end":"unknown""#), "{ended}");
+    // The turn it ran is over, and nobody stopped it: it says so. The
+    // server is there again.
+    let mut ended = turn(&mut client, "failed");
+    // As long as it ran, though Codex does not say.
+    assert!(!ended.contains(r#""end":"failed","ms":0"#), "{ended}");
+    if !ended.contains("Codex’s server stopped") {
+        ended = client.until(|l| l.contains("Codex’s server stopped")).join("\n");
+    }
+    assert!(ended.contains("Codex’s server stopped in the middle of this turn. What it did so far is kept."), "{ended}");
     let deadline = Instant::now() + Duration::from_secs(10);
     while server(&ms) == first {
         assert!(Instant::now() < deadline, "started again: {}", log(&ms));
@@ -352,6 +358,8 @@ fn a_conversation_of_codexs_found_again_goes_on_as_a_chat_of_its_own() {
         said += &client.until(|l| l.contains("You said: from there")).join("\n");
     }
     assert_eq!(said.matches(r#""text":"from there""#).count(), 1, "{said}");
+    // Where it was said is not known here: in this chat's Terminal it was not.
+    assert!(!said.contains(r#""by":"Terminal""#), "{said}");
     send(&mut client, "from the chat");
     assert!(turn(&mut client, "done").contains("You said: from the chat"));
     assert!(log(&ms).contains(&format!("turn/start {session} ")), "{}", log(&ms));

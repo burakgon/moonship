@@ -327,7 +327,8 @@ sub kept {
     local $/;
     for my $t (@{ $json->decode(<$file>) }) {
         if (my $turn = delete $t->{turn}) {
-            @$_{qw(status completedAt durationMs)} = ('interrupted', time, ms() - $turn->{began}) for grep { $_->{id} eq $turn->{id} } @{ $t->{turns} };
+            # As Codex 0.178 keeps one its server's end cut: neither end nor length.
+            @$_{qw(status completedAt durationMs)} = ('interrupted', undef, undef) for grep { $_->{id} eq $turn->{id} } @{ $t->{turns} };
         }
         $t->{open} = {};
         $count = $t->{n} if $t->{n} > $count;
