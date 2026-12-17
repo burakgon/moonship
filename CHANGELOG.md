@@ -1,5 +1,33 @@
 # Moonship release notes
 
+## 0.23.0 · 2026-12-18
+
+### Go on with any conversation
+
+- Choose **Resume a Conversation…** under the **+** beside the tabs, in the File menu or in Search, or press ⌘Y (Ctrl+Shift+Y on Linux). It lists the conversations you had with Claude Code, Codex and Antigravity on that computer, in Moonship or in any other terminal, those of the project in front first. Type to find one.
+- Press Return, and it goes on in its own folder, as a chat or in a terminal. One that is open already takes you to its tab, and one that runs somewhere else is left alone, so none is started twice.
+- On the iPhone, iPad and Android it is under the **+** as well, in a computer’s menu, and in the search of the list.
+
+### Codex starts as a chat
+
+- Choose **As a Chat** for Codex on the New workspace card or under the **+**, as with Claude Code and Antigravity. It keeps your own Codex settings and writes word by word. Pick the model, effort and plan mode before the first message, or change them under the field.
+- **Terminal** puts Codex’s own program in its place with the same conversation, and **Chat** takes it back, also while Codex works. Nothing is stopped and nothing is asked. A message you take back there is gone from the chat, too.
+- What its sub-agents ask is answered in the chat. In a repository you have not trusted, Codex asks first.
+- Close its tab, and Codex stops, with its sub-agents and what its commands left running. Close the window, update, or restart the computer, and the chat goes on where it was.
+- It needs Codex 0.156 or later.
+
+### Tabs say what they are about
+
+- A tab is called by its conversation, whichever agent it is with, as a chat and in a terminal. Four tabs with Codex used to be four times “Codex”. A name you give a tab yourself still goes first.
+- Tabs keep enough room to be read. Those that do not fit are behind the arrow beside them.
+
+### Put right
+
+- Antigravity is under the **+** and in Search as the other agents are.
+- When Codex, or a Claude Code in the background, uses the `moonship` command, Moonship knows the right tab again: a helper it opens comes under its own.
+- The question before closing a chat that still works names its agent, not “moonship”.
+- On Android the **+** stays in sight however many tabs there are, and a menu stands apart from what it opens over.
+
 ## 0.22.0 · 2026-12-17
 
 ### A Codex with your own options shows as a chat, too
