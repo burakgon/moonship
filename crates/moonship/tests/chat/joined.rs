@@ -23,7 +23,7 @@ fn joined(ms: &Moonship) -> (String, Client) {
 }
 
 pub(super) fn listed(ms: &Moonship, id: &str) -> bool {
-    ms.ok(&["layout"]).lines().any(|line| line == format!("talks {id}"))
+    ms.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("talks ")).any(|ids| ids.split(' ').any(|of| of == id))
 }
 
 /// Waits until the Sidebar names Terminal `id` as one whose conversation a

@@ -598,7 +598,7 @@ impl Core {
             return;
         }
         let top = t.pid;
-        let kept = self.layout.resumes_by(id).filter(|(_, told)| told.time == 0).find_map(|(pid, told)| Some((pid, antigravity::resumes(&told.argv)?)));
+        let kept = self.layout.resumes_by(id).filter(|&(pid, told)| told.time == 0 && sys::process(pid).is_some()).find_map(|(pid, told)| Some((pid, antigravity::resumes(&told.argv)?)));
         let (known, pid) = match kept {
             Some((pid, known)) => (Some(known), pid),
             None => {
@@ -613,16 +613,22 @@ impl Core {
         };
         let talks = self.layout.talks();
         let (shows, server) = antigravity::shows(pid).unzip();
-        if known != shows {
-            self.memory_changed = true;
-            self.restore_changed = true;
-            self.layout.forget_resumes(pid, |_| true);
-            if let (Some(shows), Some(process)) = (shows, sys::process(pid))
-                && self.hear_end(pid)
-            {
-                let (argv, folder) = (antigravity::resumed(&shows), sys::folder(pid).unwrap_or_default());
-                self.layout.set_resume(id, pid, Resume { started: process.started, depth: depth_below(pid, top), uid: sys::uid(), time: 0, argv, cwd: String::new(), folder });
+        match shows {
+            // It leaves: no chat any more, but what it showed is kept for its
+            // grace, should the computer go down.
+            None => self.layout.serves(pid, false),
+            Some(shows) if known.as_ref() != Some(&shows) => {
+                self.memory_changed = true;
+                self.restore_changed = true;
+                self.layout.forget_resumes(pid, |_| true);
+                if let Some(process) = sys::process(pid)
+                    && self.hear_end(pid)
+                {
+                    let (argv, folder) = (antigravity::resumed(&shows), sys::folder(pid).unwrap_or_default());
+                    self.layout.set_resume(id, pid, Resume { started: process.started, depth: depth_below(pid, top), uid: sys::uid(), time: 0, argv, cwd: String::new(), folder });
+                }
             }
+            Some(_) => {}
         }
         // Its server may be heard a moment after. Once it was, the chat says
         // itself when it does not answer.
@@ -863,8 +869,11 @@ impl Core {
             (sys::EVFILT_WRITE, Some(Source::Keeper)) => self.flush_keeper(),
             (sys::EVFILT_VNODE, _) => self.projects.head_event(&self.kq, fd),
             // A program that told how to resume it ended; once the grace
-            // is over, it is forgotten.
+            // is over, it is forgotten. Nobody joins it any more.
             (sys::EVFILT_PROC, _) => {
+                let talks = self.layout.talks();
+                self.layout.serves(ev.ident as Pid, false);
+                self.layout_changed |= self.layout.talks() != talks;
                 let _ = self.kq.after(ev.ident, GRACE);
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),

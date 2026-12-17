@@ -198,9 +198,11 @@ fn what_a_sub_agent_of_antigravity_asks_is_answered_here_or_there() {
         assert!(shown.contains(r#""title":"Run this command?","code":"cargo bench","why":"For a sub-agent: Command Runner\nTo measure it""#) && !shown.contains(r#""step""#), "{shown}");
         let mut told = if there {
             ms.ok(&["write", &id, "y"]);
-            let answered = client.until(|l| l.contains(r#""state":"answered""#)).pop().unwrap();
+            // What comes of it may be told before that.
+            let lines = client.until(|l| l.contains(r#""state":"answered""#));
+            let answered = lines.last().unwrap();
             assert!(answered.contains(&ask) && answered.contains(r#""answer":{"by":"Terminal","choice":"allow"}"#), "{answered}");
-            answered
+            lines.join("\n")
         } else {
             let answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#)).join("\n");
             assert!(answered.contains(r#""ok":true"#), "{answered}");
@@ -311,6 +313,47 @@ fn an_antigravity_comes_back_with_the_conversation_it_showed_after_a_reboot() {
     talks(&ms, &back);
     let (_, first) = Client::reach(&ms, &back);
     assert!(first.join("\n").contains("You said: hello"));
+}
+
+/// As a computer goes down, an Antigravity may end before Moonship does: what
+/// it showed is kept for a moment. Its chat ends with it at once.
+#[test]
+fn the_chat_of_an_antigravity_ends_with_it_and_what_it_showed_is_kept_for_a_moment() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/agy"), include_str!("agy.pl").as_bytes());
+    let [one, other]: [String; 2] = std::array::from_fn(|k| {
+        let id = ms.open(&["sh", "-i"]);
+        ms.wait_for_screen(&id, at_prompt);
+        ms.ok(&["write", &id, "agy\r"]);
+        shows(&ms, &id, "Stand-in Antigravity in a terminal");
+        say(&ms, &id, &format!("hello from {k}"), &format!("• You said: hello from {k}"), 1);
+        talks(&ms, &id);
+        id
+    });
+    let leave = |id: &str| {
+        let (mut client, _) = Client::reach(&ms, id);
+        ms.ok(&["write", id, "/exit\r"]);
+        assert!(client.ends() && !listed(&ms, id));
+    };
+    // Opened again at once, it is a chat again at once.
+    leave(&one);
+    let mut kept = std::fs::read_dir(ms.dir.join("home/.gemini/antigravity-cli/conversations")).unwrap().map(|entry| entry.unwrap().path());
+    let first = kept.find(|path| std::fs::read_to_string(path).unwrap().contains("hello from 0")).unwrap();
+    ms.ok(&["write", &one, &format!("agy --conversation {}\r", first.file_stem().unwrap().to_str().unwrap())]);
+    shows(&ms, &one, "resumed with 2 steps");
+    talks(&ms, &one);
+    // One ends as a person ends it, the other a moment before a reboot.
+    leave(&one);
+    std::thread::sleep(Duration::from_millis(2500));
+    leave(&other);
+    ms.reboot();
+    let back: Vec<_> = ms.ok(&["restore"]).split_whitespace().map(str::to_owned).collect();
+    assert_eq!(back.len(), 2);
+    ms.wait_for_screen(&back[0], at_prompt);
+    shows(&ms, &back[1], "resumed with 2 steps");
+    talks(&ms, &back[1]);
+    let (_, first) = Client::reach(&ms, &back[1]);
+    assert!(first.join("\n").contains("You said: hello from 1") && !listed(&ms, &back[0]));
 }
 
 #[test]
