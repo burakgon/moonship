@@ -109,10 +109,13 @@ pub enum Command {
     ToggleInspector = 79,
     WhatsNew = 80,
     NewWorkspace = 81,
+    /// Show the conversation of the Pane in front as a chat, or its
+    /// Terminal again.
+    SwitchForm = 82,
 }
 
 impl Command {
-    const ALL: [Command; 66] = [
+    const ALL: [Command; 67] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -179,6 +182,7 @@ impl Command {
         Command::ToggleInspector,
         Command::WhatsNew,
         Command::NewWorkspace,
+        Command::SwitchForm,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -216,7 +220,7 @@ impl Command {
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
-            CopyMode | Browser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
@@ -325,6 +329,7 @@ const APP_VIEW: Menu = view!(
     Hidden(Command::ToggleSidebar as isize, "/", COMMAND),
     Do("Toggle Right Panel", Command::ToggleInspector as isize, "", 0),
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
+    Do("Switch Between Chat and Terminal", Command::SwitchForm as isize, "t", COMMAND | OPTION),
     Separator,
     Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
     Do("New Browser Page", Command::BrowserTab as isize, "", 0),

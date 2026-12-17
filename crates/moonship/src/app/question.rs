@@ -508,11 +508,11 @@ mod tests {
                 }
                 assert!(cancel.x + cancel.width <= layout.accept.x);
                 // A long answer is whole beside a short one, where there is room.
-                let long = Question::new(WORDS, "Not done yet.".into(), vec![], "Stop and Continue as Terminal").lay_out(size, scale);
+                let long = Question::new(WORDS, "Not done yet.".into(), vec![], "Stop and Show Terminal").lay_out(size, scale);
                 let between = long.cancel.unwrap();
                 assert!(between.x >= long.card.x && between.x + between.width <= long.accept.x, "{w}x{h}");
                 if w > 400. {
-                    assert!(long.accept.width >= ((Style::Heading.wide("Stop and Continue as Terminal") + 28.) * scale) as i32, "{w}x{h}");
+                    assert!(long.accept.width >= ((Style::Heading.wide("Stop and Show Terminal") + 28.) * scale) as i32, "{w}x{h}");
                 }
                 // A third answer keeps its distance too.
                 let three = asked(&[(Tone::Plain, "In Orbit.")]).with_other("Don't Save", "discard").lay_out(size, scale);

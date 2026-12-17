@@ -155,7 +155,9 @@ has no `turn`; a message sent into a running turn has it.
             `"action":{"id":"terminal","name":"Show Terminal"}`: it is answered there, and the client shows that
             Terminal; it ends `answered` by "Terminal" once it no longer asks.
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
-    note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"}}
+    note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
+            More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for
+            clients that know only that.
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer

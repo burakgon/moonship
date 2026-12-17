@@ -93,6 +93,8 @@ pub enum Hit {
 
 pub struct Talk {
     pub terminal: u32,
+    /// Whether the conversation goes on in the Terminal's own program.
+    pub followed: bool,
     pub route: Connection,
     line: Option<Line>,
     pub conv: Conversation,
@@ -176,6 +178,10 @@ pub struct Talk {
     pub(super) waker: desktop::window::Waker,
 }
 
+/// The action of a card or a note that the window does itself: it shows the
+/// Terminal.
+pub(super) const TERMINAL: &str = "terminal";
+
 /// What a chat asks the window to do.
 #[derive(Debug, Clone)]
 pub enum Want {
@@ -187,17 +193,22 @@ pub enum Want {
     /// A file of the folder of the chat in a Terminal, at a line.
     File(u32, String, usize),
     Changes,
+    /// The Terminal of the conversation shown, in its place.
+    Terminal(u32),
     Clipboard(String),
 }
 
 impl Talk {
-    pub fn new(view: View, route: &Connection, terminal: u32, chat: Option<&str>) -> Talk {
+    /// `name` is what its unsent words are kept by; `followed` whether the
+    /// conversation goes on in the Terminal's own program.
+    pub fn new(view: View, route: &Connection, terminal: u32, name: Option<&str>, followed: bool) -> Talk {
         Talk {
             terminal,
+            followed,
             route: route.clone(),
-            line: Some(Line::open(view, route, terminal)),
+            line: Some(Line::open(view, route, terminal, followed)),
             conv: Conversation::default(),
-            composer: super::composer::Composer::new(chat),
+            composer: super::composer::Composer::new(name),
             dock: Default::default(),
             dock_hits: vec![],
             dock_hover: None,
@@ -254,7 +265,7 @@ impl Talk {
     /// Opens the line again after it was let go.
     pub fn wake(&mut self, view: View) {
         if self.line.is_none() {
-            let line = Line::open(view, &self.route, self.terminal);
+            let line = Line::open(view, &self.route, self.terminal, self.followed);
             line.hold(&self.conv.epoch, self.conv.n);
             self.line = Some(line);
         }
@@ -599,6 +610,7 @@ impl Talk {
                 }
                 match act {
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
+                    Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
                     Act::Note(id, action) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }

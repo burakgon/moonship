@@ -61,7 +61,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "View",
         &[
-            &["Hide Sidebar", "Toggle Right Panel", "Changes"],
+            &["Hide Sidebar", "Toggle Right Panel", "Changes", "Switch Between Chat and Terminal"],
             &["Bigger", "Smaller", "Actual Size"],
             &["Scroll to Top", "Page Up", "Page Down", "Scroll to Bottom"],
             &[FULL_SCREEN],
