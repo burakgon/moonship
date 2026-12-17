@@ -576,6 +576,18 @@ struct Reader {
                 else { throw BridgeFailure.malformed }
             }
         }
+        // Since when each agent is as it is, and the clock that says so (0.24).
+        // What comes after the clock is of a computer to come, and left unread.
+        if available > 0 {
+            for _ in 0..<(try count(stride: 12)) {
+                let id = try u32()
+                let since = try u64()
+                // One the list hasn't is gone already: the rest still holds.
+                guard ids.contains(id) else { continue }
+                guard layout.since.updateValue(since, forKey: id) == nil else { throw BridgeFailure.malformed }
+            }
+            layout.clock = try u64()
+        }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
         return layout
     }
