@@ -10,9 +10,12 @@ use crate::app::{
     icons::Icon,
     multiline::Editor,
     renderer::{Align, Mark},
+    text_field::TextField,
     sidebar::Rect,
     theme::Theme,
 };
+pub use crate::app::attached::{File, THUMB};
+use crate::app::attached;
 use crate::chat::js::J;
 use std::path::PathBuf;
 
@@ -20,71 +23,10 @@ use std::path::PathBuf;
 const ROW: f64 = 21.;
 const ROWS_LEAST: f64 = 2.;
 const ROWS_MOST: f64 = 8.;
-/// A file's tile over the field, and a picture's own in it.
-const TILE: f64 = 52.;
-pub const THUMB: f64 = 44.;
 /// A queued message's row over the composer, and the menu's rows.
 const QUEUED: f64 = 34.;
 const MENU_ROW: f64 = 30.;
 const MENU_WIDTH: f64 = 430.;
-/// The largest part of a file said at once: under 3 MB once in base64.
-const PART: usize = 2 << 20;
-
-/// A file that goes with the next message.
-#[derive(Debug, Clone)]
-pub struct File {
-    pub name: String,
-    pub kind: String,
-    pub bytes: u64,
-    pub path: PathBuf,
-    /// Its id in the chat, once the program took it, and how much of it is
-    /// there.
-    pub id: Option<String>,
-    pub sent: u64,
-    pub failed: Option<String>,
-    /// The key of the request under way for it.
-    pub asking: Option<String>,
-}
-
-impl File {
-    pub fn of(path: &str) -> Option<File> {
-        let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
-        let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
-        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None })
-    }
-
-    pub fn ready(&self) -> bool {
-        self.id.is_some() && self.sent >= self.bytes && self.failed.is_none()
-    }
-
-    pub fn picture(&self) -> bool {
-        self.kind.starts_with("image/")
-    }
-
-    /// The next part of it to say, from where it got to.
-    pub fn part(&self) -> Option<String> {
-        use std::io::{Read, Seek};
-        let mut f = std::fs::File::open(&self.path).ok()?;
-        f.seek(std::io::SeekFrom::Start(self.sent)).ok()?;
-        let mut buf = vec![0; PART.min((self.bytes - self.sent) as usize)];
-        f.read_exact(&mut buf).ok()?;
-        Some(crate::resume::encoded(&buf))
-    }
-}
-
-/// The type a file is said to be of, by its name.
-fn kind_of(name: &str) -> &'static str {
-    match name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "heic" => "image/heic",
-        "pdf" => "application/pdf",
-        "txt" | "md" | "rs" | "swift" | "kt" | "py" | "js" | "ts" | "json" | "toml" | "yaml" | "yml" | "sh" | "log" | "csv" => "text/plain",
-        _ => "application/octet-stream",
-    }
-}
 
 /// A menu over the field: files to name, or the agent's commands.
 #[derive(Debug, Clone, PartialEq)]
@@ -194,20 +136,7 @@ impl Composer {
     /// after an "@" that begins a word, a command after a "/" that begins
     /// the field.
     pub fn token(&self) -> Option<(bool, usize, String)> {
-        let f = &self.editor.field;
-        if !f.composing.is_empty() || f.selection().is_some() {
-            return None;
-        }
-        let before = &f.value[..f.cursor.min(f.value.len())];
-        let start = before.rfind(|c: char| c.is_whitespace()).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
-        let word = &before[start..];
-        if let Some(query) = word.strip_prefix('@') {
-            return Some((true, start, query.to_owned()));
-        }
-        if start == 0 && let Some(query) = word.strip_prefix('/') {
-            return Some((false, 0, query.to_owned()));
-        }
-        None
+        token_in(&self.editor.field)
     }
 
     /// The menu for what is written now, from the files of the workspace and
@@ -219,32 +148,7 @@ impl Composer {
         };
         let lower = query.to_lowercase();
         let items: Vec<(String, String, String)> = if is_files {
-            let mut found: Vec<(usize, &String)> = files
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|path| {
-                    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-                    let rank = if name.starts_with(&lower) {
-                        0
-                    } else if name.contains(&lower) {
-                        1
-                    } else if path.to_lowercase().contains(&lower) {
-                        2
-                    } else {
-                        return None;
-                    };
-                    Some((rank * 10_000 + path.len(), path))
-                })
-                .collect();
-            found.sort();
-            found
-                .into_iter()
-                .take(8)
-                .map(|(_, path)| {
-                    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-                    (name.to_owned(), folder.to_owned(), format!("@{path} "))
-                })
-                .collect()
+            files_named(files.unwrap_or_default(), &lower)
         } else {
             self.commands
                 .iter()
@@ -284,8 +188,58 @@ impl Composer {
 
     /// The composer's card, in points.
     pub fn card_height(&self, width: f64, scale: f64) -> f64 {
-        13. + if self.files.is_empty() { 0. } else { TILE + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
+        13. + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
     }
+}
+
+/// The "@" or "/" being written at the cursor of a field, if one is: a
+/// file's name after an "@" that begins a word, a command after a "/" that
+/// begins the field.
+pub fn token_in(f: &TextField) -> Option<(bool, usize, String)> {
+    if !f.composing.is_empty() || f.selection().is_some() {
+        return None;
+    }
+    let before = &f.value[..f.cursor.min(f.value.len())];
+    let start = before.rfind(|c: char| c.is_whitespace()).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+    let word = &before[start..];
+    if let Some(query) = word.strip_prefix('@') {
+        return Some((true, start, query.to_owned()));
+    }
+    if start == 0 && let Some(query) = word.strip_prefix('/') {
+        return Some((false, 0, query.to_owned()));
+    }
+    None
+}
+
+/// The files whose names have what was written after "@", in lower case:
+/// those that begin so first, the shortest first; at most eight. What each
+/// shows, beside it, and what goes in the field.
+pub fn files_named(files: &[String], lower: &str) -> Vec<(String, String, String)> {
+    let mut found: Vec<(usize, &String)> = files
+        .iter()
+        .filter_map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+            let rank = if name.starts_with(lower) {
+                0
+            } else if name.contains(lower) {
+                1
+            } else if path.to_lowercase().contains(lower) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank * 10_000 + path.len(), path))
+        })
+        .collect();
+    found.sort();
+    found
+        .into_iter()
+        .take(8)
+        .map(|(_, path)| {
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            (name.to_owned(), folder.to_owned(), format!("@{path} "))
+        })
+        .collect()
 }
 
 /// Where the parts of the dock are, in pixels.
@@ -400,31 +354,9 @@ impl Composer {
         let mut inner_y = card.y + px(13.);
         // Files over the field.
         if !self.files.is_empty() {
-            let mut x = card.x + px(12.);
-            for (n, file) in self.files.iter().enumerate() {
-                let label = file.name.clone();
-                let size = if let Some(why) = &file.failed { why.clone() } else if file.ready() { bytes(file.bytes) } else { format!("{} %", (file.sent * 100).checked_div(file.bytes.max(1)).unwrap_or(0)) };
-                // A picture is itself, 44 points square; another file its
-                // symbol.
-                let thumb = shown.thumbs.get(n).copied().flatten();
-                let lead = if thumb.is_some() { 4. + THUMB + 9. } else { 11. + 15. + 9. };
-                let w = px((text::wide(Style::Entry, &label).max(text::wide(Style::Note, &size)) + lead + 8.).min(240.));
-                let tile = Rect { x, y: inner_y, width: w, height: px(TILE) };
-                p.fill(tile, 11., tint(c.label, 0x14));
-                match thumb {
-                    Some(key) => p.marks.push(Mark::Picture { key, x: tile.x + px(4.), y: tile.y + px(4.), width: px(THUMB) as u16, height: px(THUMB) as u16 }),
-                    None => p.sized(Rect { x: tile.x + px(11.), width: px(15.), ..tile }, if file.picture() { Icon::Picture } else { Icon::File }, 15., c.secondary),
-                }
-                let words = Rect { x: tile.x + px(lead), y: tile.y + px(9.), width: tile.width - px(lead + 8.), height: px(18.) };
-                p.text(words, &label, Style::Entry, Align::Start, c.label);
-                p.text(Rect { y: words.y + px(18.), height: px(14.), ..words }, &size, Style::Note, Align::Start, if file.failed.is_some() { c.status[4] } else { c.tertiary });
-                let x_box = Rect { x: tile.x + tile.width - px(12.), y: tile.y - px(5.), width: px(17.), height: px(17.) };
-                p.fill(x_box, 8.5, tint(c.label, 0xff));
-                p.sized(x_box, Icon::Close, 11., t.background);
-                hits.push((Press::Unfile(n), x_box));
-                x += w + px(7.);
-            }
-            inner_y += px(TILE + 9.);
+            let boxes = attached::paint(p, t, &self.files, &shown.thumbs, card.x + px(12.), inner_y, card.width - px(24.));
+            hits.extend(boxes.into_iter().map(|(n, x_box)| (Press::Unfile(n), x_box)));
+            inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
         }
         let rows = self.field_rows(width, scale);
         let field = Rect { x: card.x + px(16.), y: inner_y, width: card.width - px(26.), height: px(rows * ROW) };
@@ -539,18 +471,32 @@ impl Composer {
     /// is, and its rows.
     pub fn paint_menu(&self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32) -> Option<(Rect, Vec<(Press, Rect)>)> {
         let menu = self.menu.as_ref()?;
+        let px = |v: f64| (v * p.scale).round() as i32;
+        let (w, h) = menu_size(menu, column.width, p.scale);
+        let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
+        let none = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "The agent has no such command." };
+        Some((r, paint_menu_in(p, t, menu, r, none)))
+    }
+}
+
+/// How wide and high a menu over a field is, in pixels, in a column so wide.
+pub fn menu_size(menu: &Menu, column: i32, scale: f64) -> (i32, i32) {
+    let px = |v: f64| (v * scale).round() as i32;
+    (px(MENU_WIDTH).min(column), px(12. + MENU_ROW * menu.items.len().max(1) as f64))
+}
+
+/// Draws a menu of files or commands in `r`, as the composer and the New
+/// Workspace card show one; where its rows are. `none` is said where it
+/// has none.
+pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, none: &str) -> Vec<(Press, Rect)> {
+    {
         let scale = p.scale;
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
-        let mut hits = vec![];
-        let shown_items = menu.items.len().max(1);
-        let h = px(12. + MENU_ROW * shown_items as f64);
-        let w = px(MENU_WIDTH).min(column.width);
-        let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
+        let mut hits: Vec<(Press, Rect)> = vec![];
         crate::app::card::small(r, 12., scale, t, p.marks);
         if menu.items.is_empty() {
-            let words = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "The agent has no such command." };
-            p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, words, Style::Entry, Align::Start, c.tertiary);
+            p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, none, Style::Entry, Align::Start, c.tertiary);
         }
         for (n, (name, aside, _)) in menu.items.iter().enumerate() {
             let row = Rect { x: r.x + px(6.), y: r.y + px(6. + MENU_ROW * n as f64), width: r.width - px(12.), height: px(MENU_ROW) };
@@ -569,16 +515,7 @@ impl Composer {
             p.text(Rect { x: at + nw + px(10.), width: row.x + row.width - at - nw - px(18.), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
             hits.push((Press::Menu(n), row));
         }
-        Some((r, hits))
-    }
-}
-
-/// A file's size, as people say it.
-pub fn bytes(n: u64) -> String {
-    match n {
-        0..1000 => format!("{n} bytes"),
-        1000..1_000_000 => format!("{} KB", n.div_ceil(1000)),
-        _ => format!("{:.1} MB", n as f64 / 1e6),
+        hits
     }
 }
 
@@ -607,11 +544,5 @@ mod tests {
         assert_eq!(c.menu.as_ref().unwrap().items.len(), 1);
         assert!(c.accept());
         assert_eq!(c.text(), "/compact ");
-    }
-
-    #[test]
-    fn sizes_read_as_people_say_them() {
-        assert_eq!(bytes(412_000), "412 KB");
-        assert_eq!(bytes(1_500_000), "1.5 MB");
     }
 }

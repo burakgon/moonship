@@ -27,6 +27,41 @@ pub struct Catalog {
     pub sign_in: bool,
 }
 
+/// What an agent is told at its start: a model of its list and a level of
+/// effort it has, as its command line takes them. Empty is as set in the
+/// agent: a start option, never a change of its own settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Choice {
+    pub model: String,
+    pub effort: String,
+}
+
+/// Whether a model and an effort can be told: a name as a list has it,
+/// never a flag or words, and a level only with a model.
+pub fn told(model: &str, effort: &str) -> bool {
+    let named = !model.is_empty() && !model.starts_with('-') && model.len() <= 160 && !model.chars().any(|c| c.is_whitespace() || c.is_control());
+    named && (effort.is_empty() || EFFORTS.contains(&effort))
+}
+
+/// The flags that tell `agent` a model and its effort at its start, as its
+/// own command line takes them and an Ask passes them.
+pub fn flags(agent: &str, model: &str, effort: &str) -> Vec<String> {
+    let mut flags = vec!["--model".to_owned(), model.to_owned()];
+    match (agent, effort) {
+        (_, "") => {}
+        ("codex", level) => flags.extend(["-c".to_owned(), format!("model_reasoning_effort=\"{level}\"")]),
+        ("claude" | directory::ANTIGRAVITY, level) => flags.extend(["--effort".to_owned(), level.to_owned()]),
+        ("pi", level) => flags.extend(["--thinking".to_owned(), level.to_owned()]),
+        _ => {}
+    }
+    flags
+}
+
+/// The agents whose models can be asked for.
+pub fn asked(agent: &str) -> bool {
+    matches!(agent, "agy" | "codex" | "claude" | "opencode" | "pi")
+}
+
 const LIMIT: usize = 1024;
 const EFFORTS: [&str; 10] = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 
@@ -75,6 +110,21 @@ pub fn encode(catalog: &Catalog) -> String {
         .take(LIMIT)
         .map(|m| format!("{}\t{}\t{}\t{}\n", m.id, m.label, m.default, m.efforts.join(",")))
         .collect()
+}
+
+/// The rows of `encode`, as another computer sent them: only those that
+/// are names go.
+pub fn decode(text: &str) -> Catalog {
+    if text == "sign-in" {
+        return Catalog { models: Vec::new(), sign_in: true };
+    }
+    let row = |line: &str| {
+        let mut fields = line.split('\t');
+        let (id, label, default, efforts) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
+        let efforts = efforts.split(',').filter(|e| !e.is_empty()).map(str::to_owned).collect();
+        Some(Model { id: id.into(), label: label.into(), efforts, default: default.into() }).filter(Model::valid)
+    };
+    Catalog { models: text.lines().take(LIMIT).filter_map(row).collect(), sign_in: false }
 }
 
 fn array<'a>(v: &'a Value, key: &str) -> Option<&'a [Value]> {
@@ -287,7 +337,7 @@ pub fn discover(agent: &str) -> Catalog {
     static ACTIVE: Mutex<Vec<String>> = Mutex::new(Vec::new());
     {
         let mut active = ACTIVE.lock().unwrap();
-        if !matches!(agent, "agy" | "codex" | "claude" | "opencode" | "pi") || active.iter().any(|a| a == agent) {
+        if !asked(agent) || active.iter().any(|a| a == agent) {
             return Catalog::default();
         }
         active.push(agent.into());
@@ -316,6 +366,32 @@ mod tests {
         }
         list[0].id = "-bad".into();
         assert_eq!(encode(&Catalog { models: list, sign_in: false }).lines().count(), 1);
+    }
+
+    #[test]
+    fn a_list_from_another_computer_reads_as_it_was_sent_and_only_names_go() {
+        let list = vec![
+            Model { id: "claude-haiku-5-5".into(), label: "Haiku 5.5".into(), efforts: vec!["low".into(), "high".into()], default: "high".into() },
+            Model { id: "anthropic/x".into(), label: "anthropic / x".into(), efforts: vec![], default: String::new() },
+        ];
+        let sent = encode(&Catalog { models: list.clone(), sign_in: false });
+        assert_eq!(decode(&sent).models, list);
+        assert!(decode("sign-in").sign_in);
+        assert!(decode("-flag\tBad\t\t\nok\tWords\tloud\tloud\n").models.is_empty());
+    }
+
+    #[test]
+    fn each_agent_is_told_a_model_and_its_effort_by_its_own_flags() {
+        let flags = |agent, model, effort| flags(agent, model, effort).join(" ");
+        assert_eq!(flags("claude", "claude-haiku-5-5", "high"), "--model claude-haiku-5-5 --effort high");
+        assert_eq!(flags("claude", "claude-haiku-5-5", ""), "--model claude-haiku-5-5");
+        assert_eq!(flags("codex", "gpt-6", "low"), "--model gpt-6 -c model_reasoning_effort=\"low\"");
+        assert_eq!(flags("agy", "gemini-4-neon-xhigh", "xhigh"), "--model gemini-4-neon-xhigh --effort xhigh");
+        assert_eq!(flags("pi", "anthropic/x", "minimal"), "--model anthropic/x --thinking minimal");
+        assert_eq!(flags("opencode", "anthropic/x", ""), "--model anthropic/x");
+        // Only a name of a list, and a level of effort with a model.
+        assert!(told("claude-haiku-5-5", "high") && told("anthropic/x", ""));
+        assert!(!told("--dangerously-skip-permissions", "") && !told("two words", "") && !told("", "high") && !told("x", "loud"));
     }
 
     #[test]

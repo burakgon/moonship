@@ -26,10 +26,28 @@ in the list. The **+** beside a computer does the same there.
   agent’s first message, and the workspace takes its name from the first line.
   Shift+Return makes a new line. Leave the field empty to open the agent and
   talk to it there.
+- **Pictures and files.** Drop them anywhere on the card, or paste a
+  picture with ⌘V (Ctrl+Shift+V on Linux). They stand over
+  the field as in a chat, each with an × to take it off. A chat gets them
+  with its first message. An agent in a terminal gets their paths after
+  your words, written as a drop into a terminal writes them. On another
+  computer they go over first, and the agent gets their paths there. One
+  with Moonship before 0.19 takes them with a chat only.
+- **@ for a file.** Type @ and a part of a name: the menu names the
+  project’s files as they are on the branch the workspace starts from, or
+  in the folder when you work there. Return or Tab writes the one chosen,
+  Esc closes the menu.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
 - **The agent.** It is the one you used last for this project’s computer.
-  Choose **Terminal** for a shell. Then the field is the name.
+  Choose **Terminal only** for a shell. Then the field is the name. Where
+  the agent can also be a chat, its menu has **As a Chat** and **In a
+  Terminal**, and the chip says which, such as “Claude Code as a Chat”.
+  Under **Model** are the models the agent lists on that computer, and under
+  **Effort** the levels of the one you chose; the chip then says them, such
+  as “Opus 5.5 · High”. They are kept for each agent and computer while the
+  window is open, and **+** beside the tabs starts the agent the same way.
+  **As Set** leaves it to the agent’s own settings.
 - **Where it starts.** A new branch starts from the latest commit of the
   project’s main branch on your Git server. If the server doesn’t answer
   within three seconds, it starts from the copy on this computer. Choose
@@ -40,7 +58,8 @@ The card closes at once, and the list says **Starting…** until the workspace
 is there. Start another one or go on with something else: you are taken to
 the new one only if you stayed. What you type meanwhile goes to it. If it
 can’t be made, the row says why. Choose it to get the card back with
-everything you wrote. Escape closes the card and keeps the words for next time.
+everything you wrote. Escape closes the card and keeps the words for next time,
+and the pictures and files until the window closes.
 
 **New Workspace from Here…** in the menu of a row goes on from that branch.
 
@@ -173,7 +192,7 @@ same computer for the whole job.
 moonship projects list
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
-moonship projects create WORKSPACE "" --agent claude --task - < task.txt
+moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --effort high --task - < task.txt
 moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship projects open WORKSPACE
 moonship projects rename WORKSPACE "New name"
@@ -182,6 +201,9 @@ moonship projects setup FOLDER
 moonship projects setup FOLDER --on
 moonship projects setup FOLDER --set 'pnpm install && pnpm db:migrate'
 moonship projects setup FOLDER --clear
+moonship projects files WORKSPACE [KEY]
+moonship projects upload NAME BYTES
+moonship projects upload-part ID OFFSET BASE64
 ```
 
 - `bases` lists the branches to start from, each with a key, and the agents
@@ -195,6 +217,10 @@ moonship projects setup FOLDER --clear
   bytes. The agent gets it in its command line, so keep secrets out of it.
   Moonship never sends it twice. With `""` as the name, the computer makes one
   from the first line.
+- `--model` and `--effort` start the agent with a model of its own list and
+  a level of effort that model has, with the agent's own flags, or as a chat
+  with `chat:` before its name. They change none of the agent's settings.
+  `list` says `"agentModels":true` where the computer takes them.
 - `share` starts a workspace in the same folder.
 - `delete` shows what would happen, with a key. Run it again with the key to
   confirm.
@@ -205,6 +231,14 @@ moonship projects setup FOLDER --clear
   own command ticked, and `--clear` goes back to what the project proposes.
   `list` has the same as `setup` on the row of a project’s own folder, and
   `"setups":true` where the computer runs them.
+- `files` lists the project’s files, one to a line: in its folder, or as
+  they are on the branch of a key from `bases`. The card’s @ reads them.
+- `upload` begins a file for an agent on that computer, at most 50 MB, and
+  answers its ID. `upload-part` adds its next part in base64, at most 600 KB
+  at a time from where it got to, and answers `got BYTES` or, at the end,
+  `done PATH`. A window of another computer sends a file so before it writes
+  the path there. Only a person sends one, never a program in a Terminal.
+  `list` says `"uploads":true` where the computer takes them.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked
@@ -221,6 +255,8 @@ or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
 within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
 the workspaces that share a folder. `restore.setup` holds each project’s setup
 command, whether it is ticked, and the SHA-256 of what it was proposed from.
+`files` holds the files another computer sent, each in a folder of its own,
+readable by you alone. They go after 30 days, as a chat’s files do.
 
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a

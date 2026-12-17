@@ -300,12 +300,8 @@ impl Talk {
     pub fn attach(&mut self, paths: &[String]) {
         for path in paths {
             let Some(file) = File::of(path) else { continue };
-            if self.composer.files.len() >= 20 {
-                self.composer.warning = Some("A message takes at most 20 files.".into());
-                break;
-            }
-            if file.bytes > 50 << 20 {
-                self.composer.warning = Some(format!("{} is larger than 50 MB.", file.name));
+            if let Err(why) = crate::app::attached::admit(&self.composer.files, &file) {
+                self.composer.warning = Some(why);
                 continue;
             }
             let request = J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes);

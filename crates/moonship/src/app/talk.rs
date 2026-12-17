@@ -5,11 +5,11 @@
 //! whose program it is shows as its chat while the chat's form is a chat.
 
 mod asking;
-mod composer;
+pub(crate) mod composer;
 mod feed;
 mod find;
 mod forms;
-mod pictures;
+pub(crate) mod pictures;
 mod line;
 pub mod markdown;
 mod model;

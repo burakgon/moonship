@@ -20,6 +20,7 @@ mod explorer;
 mod projects;
 mod shipping;
 mod starting;
+mod dropping;
 mod finding;
 mod upkeep;
 mod link;
@@ -501,6 +502,7 @@ fn open(
         changes: None,
         shipping: Default::default(),
         starting: Default::default(),
+        dropping: Default::default(),
         stopping: None,
         chats: Default::default(),
         talks: Default::default(),
@@ -832,7 +834,7 @@ fn a_second_cut_during_resize_cannot_silence_the_window_or_repeat_a_command() {
 /// A path as a shell reads it, one word, as Ghostty writes a file dropped
 /// on it (`Ghostty.Shell.escape`): a backslash before each character a
 /// shell would take otherwise.
-fn shell_escaped(path: &str) -> String {
+pub(crate) fn shell_escaped(path: &str) -> String {
     const SPECIAL: &str = "\\ ()[]{}<>\"'`!#$&;|*?\t";
     let mut escaped = String::with_capacity(path.len());
     for c in path.chars() {
@@ -1105,6 +1107,7 @@ struct Viewer {
     changes: Option<Changes>,
     shipping: super::shipping::Shipping,
     starting: starting::Starting,
+    dropping: dropping::Dropping,
     /// An agent told to stop so that its conversation goes on as a chat.
     stopping: Option<forms::Stopping>,
     chats: super::chat::Chats,
@@ -1501,6 +1504,7 @@ impl Viewer {
                     self.place();
                 }
                 self.tend_starts(view);
+                self.tend_drops(view);
                 self.tend_requests(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
@@ -1531,6 +1535,17 @@ impl Viewer {
                 if let Some(bar) = &self.bar {
                     self.talks.attach(&self.connection, bar, &paths);
                     view.request_frame();
+                }
+            }
+            // A pasted picture goes with the message, as a dropped one does.
+            Event::Picture(path) => {
+                if let Some(bar) = &self.bar
+                    && self.talks.typing(&self.connection, bar)
+                {
+                    self.talks.attach(&self.connection, bar, &[path]);
+                    view.request_frame();
+                } else if self.renaming.is_none() {
+                    self.paste_picture_into(view, path);
                 }
             }
             Event::FullScreen(full) => {
@@ -2031,14 +2046,7 @@ impl Viewer {
                     Some(Pressed::Pane(i)) => i,
                     _ => self.focused,
                 };
-                let text: Vec<String> = items
-                    .into_iter()
-                    .map(|item| match item {
-                        Dropped::File(path) => shell_escaped(&path),
-                        Dropped::Text(text) => text,
-                    })
-                    .collect();
-                self.terminal_paste(view, target, text.join(" "));
+                self.drop_into(view, target, items);
             }
             Event::Paste(text) => {
                 self.terminal_paste(view, self.focused, text);
@@ -2691,11 +2699,19 @@ impl Viewer {
         let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
         let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
         let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
+        // The model and effort chosen on the card for this agent here.
+        let choice = if bar.projects.agent_models { self.connection.told(agent.name()) } else { Default::default() };
         if program.starts_with("chat:") {
             // The computer makes its own chat program of the one word.
             argv = vec![program];
-        } else if self.connection.remote() {
-            argv.push(agent.name().to_owned());
+            argv.extend(crate::chat::told(&choice));
+        } else {
+            if self.connection.remote() {
+                argv.push(agent.name().to_owned());
+            }
+            if !choice.model.is_empty() {
+                argv.extend(crate::models::flags(agent.name(), &choice.model, &choice.effort));
+            }
         }
         let request = match workspace {
             Some(ws) if named => Request::WorkspaceProgram { workspace: ws.id, argv, cwd: ws.folder, env },
@@ -2935,6 +2951,7 @@ impl Viewer {
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
         self.describe_link(&mut rows);
+        self.describe_drops(&mut rows);
         if let Some(bar) = &self.bar {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
@@ -3149,6 +3166,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
+            bar.covered = self.starting.in_front();
         }
         let page = self.review_area();
         let reads = !self.writing_message();
@@ -3161,6 +3179,7 @@ impl Viewer {
         }
         let mut over = Vec::new();
         self.fade_lost(&mut over);
+        self.draw_drops(&mut over);
         if let Some(bar) = &self.bar {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,
@@ -3542,6 +3561,8 @@ impl Viewer {
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
+            // A picture on the pasteboard, alone, from a PNG file, and Paste.
+            ["paste-picture", ..] => reply(std::fs::read(line.split_once(' ').map_or("", |(_, path)| path)).map_err(|e| e.to_string()).and_then(|png| view.paste_picture(&png))),
             // A path given to the App from outside its window, as the Dock
             // and Finder give one.
             ["open-path", ..] => {

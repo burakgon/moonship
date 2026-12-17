@@ -67,6 +67,9 @@ library!(c"libgtk-4.so.1",
     gdk_clipboard_set_text(clipboard:Ptr,s:*const c_char);
     gdk_clipboard_read_text_async(clipboard:Ptr,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
     gdk_clipboard_read_text_finish(clipboard:Ptr,result:Ptr,error:Ptr) -> *mut c_char;
+    gdk_clipboard_read_texture_async(clipboard:Ptr,cancel:Ptr,callback:extern "C" fn(Ptr,Ptr,Ptr),data:Ptr);
+    gdk_clipboard_read_texture_finish(clipboard:Ptr,result:Ptr,error:Ptr) -> Ptr;
+    gdk_texture_save_to_png(texture:Ptr,filename:*const c_char) -> i32;
     gtk_gl_area_new() -> Ptr;
     gtk_gl_area_set_auto_render(area:Ptr,enabled:i32);
     gtk_gl_area_set_allowed_apis(area:Ptr,apis:u32);
@@ -744,6 +747,17 @@ impl View {
         emit(Event::Paste(s.into()));
         Ok(())
     }
+    /// A PNG picture pasted from a pasteboard of its own that holds no
+    /// text: for tests.
+    pub fn paste_picture(self, png: &[u8]) -> Result<(), String> {
+        if state().clipboard.borrow().is_none() {
+            return Err("no pasteboard of its own".into());
+        }
+        let path = picture_path().ok_or("no folder for pictures")?;
+        std::fs::write(&path, png).map_err(|e| e.to_string())?;
+        emit(Event::Picture(path.display().to_string()));
+        Ok(())
+    }
     pub fn copy(self) {
         emit(Event::Copy);
     }
@@ -876,6 +890,9 @@ extern "C" fn pasted(clipboard: Ptr, result: Ptr, ticket: Ptr) {
             s.after_paste.borrow_mut().clear();
         } else if let Some(text) = content {
             emit(Event::Paste(text));
+        } else if !opening {
+            // No text: a picture, if there is one.
+            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, ptr::null_mut()) };
         }
         for event in s.after_paste.take() {
             emit(event);
@@ -888,6 +905,19 @@ extern "C" fn pasted(clipboard: Ptr, result: Ptr, ticket: Ptr) {
     }
     unsafe {
         g_free(value.cast());
+    }
+}
+
+extern "C" fn pasted_picture(clipboard: Ptr, result: Ptr, _: Ptr) {
+    let texture = unsafe { gdk_clipboard_read_texture_finish(clipboard, result, ptr::null_mut()) };
+    if texture.is_null() {
+        return;
+    }
+    let path = picture_path();
+    let saved = path.as_ref().is_some_and(|path| unsafe { gdk_texture_save_to_png(texture, name(&path.display().to_string()).as_ptr()) != 0 });
+    unsafe { g_object_unref(texture) };
+    if let (true, Some(path)) = (saved, path) {
+        emit(Event::Picture(path.display().to_string()));
     }
 }
 

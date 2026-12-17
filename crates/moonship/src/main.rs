@@ -36,6 +36,7 @@ mod review;
 mod runtime;
 mod settings;
 mod sys;
+mod uploads;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "linux")]

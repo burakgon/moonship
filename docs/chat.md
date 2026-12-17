@@ -35,7 +35,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, installed there
 and proven by a real turn (`"chatAgents":["claude","antigravity"]`; `codex` once its own turn has run); a computer without the field has none. Wherever a
 client names the agent to start (`projects create` and `share` with `--agent`, the program of `+` in a workspace, an
-argv of one word in `Open` or `WorkspaceProgram`, here or over a Bridge), `chat:claude` means Claude Code as a chat. The
+argv of one word in `Open` or `WorkspaceProgram`, here or over a Bridge), `chat:claude` means Claude Code as a chat. It
+may be followed by the model and effort chosen (`--model M [--effort E]`, since 0.19), which the chat starts with. The
 first words of a new workspace become its first message, written into the journal before the agent starts, and are
 sent once. An agent not in `chatAgents` named this way is refused in plain words, and nothing is made.
 

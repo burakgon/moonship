@@ -72,22 +72,51 @@ pub fn refused(agent: &str) -> String {
     }
 }
 
+/// What a chat is told at its start of the model and effort chosen, as
+/// `moonship chat` takes them.
+pub fn told(choice: &crate::models::Choice) -> Vec<String> {
+    let mut told = Vec::new();
+    if !choice.model.is_empty() {
+        told.extend(["--model".to_owned(), choice.model.clone()]);
+        if !choice.effort.is_empty() {
+            told.extend(["--effort".to_owned(), choice.effort.clone()]);
+        }
+    }
+    told
+}
+
 /// The program of a Terminal a client named as `chat:AGENT`, alone or with
-/// its first words (`--first TEXT`): `moonship chat --agent AGENT`, the
-/// words taken literally. None for any other program.
+/// the model and effort chosen (`--model M [--effort E]`) and its first
+/// words (`--first TEXT`): `moonship chat --agent AGENT`, the words taken
+/// literally. None for any other program.
 pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, String>> {
     let agent = named(argv.first()?)?;
     if !agents().contains(&agent) {
         return Some(Err(refused(agent)));
     }
     let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
-    match &argv[1..] {
+    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort and --first and the first words.", argv[0])));
+    let mut rest = &argv[1..];
+    let mut choice = crate::models::Choice::default();
+    for (name, value) in [("--model", &mut choice.model), ("--effort", &mut choice.effort)] {
+        if let [flag, chosen, more @ ..] = rest
+            && flag == name
+        {
+            value.clone_from(chosen);
+            rest = more;
+        }
+    }
+    if choice != crate::models::Choice::default() && !crate::models::told(&choice.model, &choice.effort) {
+        return wrong();
+    }
+    program.extend(told(&choice));
+    match rest {
         [] => {}
         // The words as they are, even "-".
         [flag, text] if flag == "--first" && !text.trim().is_empty() && text.len() <= talk::TEXT_MAX => {
             program.extend([flag.clone(), text.clone()]);
         }
-        _ => return Some(Err(format!("Name {} alone, or with --first and the first words.", argv[0]))),
+        _ => return wrong(),
     }
     Some(Ok(program))
 }

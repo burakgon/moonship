@@ -1,6 +1,7 @@
 //! The App: Moonship's window onto its Terminals, drawn with Metal.
 
 mod alerts;
+mod attached;
 mod boxes;
 mod browser_pane;
 pub mod glyphs;
@@ -18,6 +19,7 @@ mod starts;
 mod projects;
 mod pull_request;
 mod files;
+mod first_message;
 mod chat;
 mod question;
 mod computers;
@@ -38,6 +40,7 @@ mod sidebar;
 pub mod sounds;
 mod sprites;
 mod talk;
+mod sending;
 mod servers;
 mod trail;
 pub mod updater;

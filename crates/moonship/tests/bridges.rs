@@ -83,6 +83,7 @@ use strict; my ($way, $version) = @ARGV; binmode STDIN; binmode STDOUT; $| = 1;
 sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
 my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks taskAgents deletable);
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
+if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
@@ -98,8 +99,8 @@ impl Pair {
     fn new() -> Self {
         Self::through("", "")
     }
-    /// A window here, and over there a computer that still runs 0.15 or
-    /// 0.16, as far as the Bridge tells.
+    /// A window here, and over there a computer that still runs 0.15, 0.16
+    /// or 0.18, as far as the Bridge tells.
     fn earlier(version: &str) -> Self {
         let filter = |way: &str| format!("/usr/bin/perl -e '{}' {way} {version}", EARLIER.replace('\'', r"'\''"));
         Self::through(&format!("{} | ", filter("ask")), &format!(" | {}", filter("tell")))

@@ -4,10 +4,13 @@
 use crate::{
     agents::Agent,
     bridge, cli, directory,
+    models::{Choice, Model},
     settings::Settings,
     wire::{self, Reply, Request},
 };
+use desktop::window::Waker;
 use std::{
+    collections::HashMap,
     io,
     net::Shutdown,
     os::unix::net::UnixStream,
@@ -34,6 +37,11 @@ struct Inner {
     /// What a new workspace was last opened with on this computer: no agent
     /// is the shell.
     program: Mutex<Option<String>>,
+    /// Each agent's models, asked for once in the window's life: none
+    /// while they are asked for. And the one chosen for each agent, with
+    /// its effort.
+    models: Mutex<HashMap<String, Option<Arc<Vec<Model>>>>>,
+    chosen: Mutex<HashMap<String, Choice>>,
     reader: Mutex<Option<UnixStream>>,
 }
 
@@ -169,6 +177,74 @@ impl Connection {
     }
     pub fn last_program(&self) -> Option<String> {
         self.0.program.lock().unwrap().clone()
+    }
+    /// Asks this computer for the models of these agents, those not asked
+    /// for yet, each on its own: what comes wakes the window.
+    pub fn ask_models(&self, agents: &[String], waker: &Waker) {
+        for agent in agents.iter().filter(|agent| crate::models::asked(agent)) {
+            {
+                let mut models = self.0.models.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if models.contains_key(agent) {
+                    continue;
+                }
+                models.insert(agent.clone(), None);
+            }
+            let (route, agent, waker) = (self.clone(), agent.clone(), waker.clone());
+            let _ = std::thread::Builder::new().name("models".into()).spawn(move || {
+                match route.models_of(&agent) {
+                    Some(models) => route.listed(&agent, models),
+                    // Asked again with the next card.
+                    None => drop(route.0.models.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&agent)),
+                }
+                waker.wake();
+            });
+        }
+    }
+    /// The models the agent lists on this computer: there, as a phone asks
+    /// for them, or here.
+    fn models_of(&self, agent: &str) -> Option<Vec<Model>> {
+        if !self.remote() {
+            return Some(crate::models::discover(agent).models);
+        }
+        let mut stream = self.stream(false).ok()?;
+        stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
+        wire::send(&mut stream, &Request::Models { agent: agent.to_owned() }.encode()).ok()?;
+        let Reply::Text { text } = Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).ok()?)? else {
+            return None;
+        };
+        Some(crate::models::decode(&text).models)
+    }
+    pub fn listed(&self, agent: &str, models: Vec<Model>) {
+        self.0.models.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(agent.to_owned(), Some(Arc::new(models)));
+    }
+    /// The agent's models, once they are known.
+    pub fn models(&self, agent: &str) -> Option<Arc<Vec<Model>>> {
+        self.0.models.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(agent).cloned().flatten()
+    }
+    pub fn choose(&self, agent: &str, choice: Choice) {
+        self.0.chosen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(agent.to_owned(), choice);
+    }
+    /// The model and effort chosen for the agent, as long as its list has
+    /// them: one that is gone is as set again.
+    pub fn chosen(&self, agent: &str) -> Choice {
+        let kept = self.0.chosen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(agent).cloned().unwrap_or_default();
+        let Some(model) = self.models(agent).and_then(|models| models.iter().find(|m| m.id == kept.model).cloned()) else { return Choice::default() };
+        let effort = if model.efforts.contains(&kept.effort) { kept.effort } else { String::new() };
+        Choice { model: model.id, effort }
+    }
+    /// What the agent is told at its start: Antigravity names each level
+    /// of a model as a model of its own, as its list has them.
+    pub fn told(&self, agent: &str) -> Choice {
+        let chosen = self.chosen(agent);
+        if agent != directory::ANTIGRAVITY || chosen.model.is_empty() {
+            return chosen;
+        }
+        let Some(model) = self.models(agent).and_then(|models| models.iter().find(|m| m.id == chosen.model).cloned()) else { return chosen };
+        let level = [chosen.effort, model.default].into_iter().chain(model.efforts.first().cloned()).find(|level| !level.is_empty());
+        match level {
+            Some(level) => Choice { model: format!("{}-{level}", model.id), effort: level },
+            None => Choice { model: model.id, effort: String::new() },
+        }
     }
     pub fn available(&self, agent: Agent) -> bool {
         if self.remote() {

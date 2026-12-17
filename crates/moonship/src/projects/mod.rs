@@ -10,7 +10,7 @@ pub(crate) mod setup;
 mod shipping;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
-pub(crate) use creation::{First, creation_slot, open_created};
+pub(crate) use creation::{First, creation_slot, first_after, open_created};
 pub(crate) use deletion::Facts;
 pub(crate) use shipping::{CHANGED, TEXT, UNSURE};
 pub(crate) use names::first_line;
@@ -78,6 +78,10 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         --on COMMAND ticks it only if it is that one
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
+  files ID [KEY]                        the project's files, one to a line: in its
+                                        folder, or on the branch of KEY from bases
+  upload NAME BYTES                     begin a file for an agent here: its ID
+  upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
 
 Commands return JSON. Use workspace IDs from list on the same computer.
 Use --base to pin the listed commit or --latest to refresh a remote branch.
@@ -150,7 +154,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -183,8 +187,28 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             };
         }
     }
+    // Files go to another computer only from a person, never from a
+    // program in one of the Terminals: checked here, before the first part.
+    if matches!(args, ["upload" | "upload-part", ..]) {
+        let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
+        if let Some(local) = &mut local {
+            exchange(local, false, &["upload-access"])?;
+        }
+        if !remote {
+            return match args {
+                ["upload", name, bytes] => crate::uploads::begin(name, bytes),
+                ["upload-part", id, offset, data] => crate::uploads::part(id, offset, data),
+                _ => Err("Use projects upload NAME BYTES, then projects upload-part ID OFFSET BASE64.".into()),
+            };
+        }
+    }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
+    }
+    if !remote && let ["files", id, key @ ..] = args
+        && key.len() <= 1
+    {
+        return creation::files(stream, id, key.first().copied());
     }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
@@ -244,11 +268,11 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
-        (true, ["ship" | "pr" | "bases" | "delete", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;
@@ -290,7 +314,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if command == Some("commit") { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "upload-part")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

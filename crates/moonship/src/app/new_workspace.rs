@@ -3,6 +3,7 @@
 //! filled in already. Starting it is the window's work, so that the next one
 //! can be written while the last is still being made.
 use super::{
+    attached::{self, File},
     card::{self, Paint, tint},
     connection::Connection,
     glyphs::Style,
@@ -12,15 +13,21 @@ use super::{
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
     sidebar::{Bar, Rect},
+    talk::{
+        composer::{self, Menu},
+        pictures::Pictures,
+    },
     text_field::visible,
     theme::Theme,
 };
 use crate::{
     agents::Agent,
+    models::{Choice, effort_label},
     review::workspaces::{self, Answer, Base, Call, DEFAULT, Issue, Project},
 };
 use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::{
+    cell::RefCell,
     collections::HashMap,
     fmt::Write as _,
     sync::mpsc,
@@ -97,6 +104,10 @@ pub struct Order {
     pub task: bool,
     /// Whether it opens as a chat, where the agent can be one.
     pub chat: bool,
+    /// The model and effort the agent is told at its start.
+    pub choice: Choice,
+    /// The pictures and files that go with the words, by their paths here.
+    pub files: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,13 +117,12 @@ pub enum Part {
     Agent,
     Place,
     Start,
-    /// A chat or a Terminal, for an agent that can be both: a press
-    /// switches it.
-    Form,
     /// The line of the project's setup, under the chips: a press ticks it.
     Setup,
     /// Its "Edit…", and the field that opens in its place.
     Edit,
+    /// The × of a file over the field.
+    Unfile(usize),
 }
 
 /// What an item of its menus does.
@@ -125,12 +135,20 @@ pub enum Change {
     Place(Place),
     /// The list of all branches.
     Branches,
+    /// As a chat, or in a Terminal, for an agent that can be both.
+    Form(bool),
+    /// A model of the agent's list, or its own where empty; and a level of
+    /// the model's effort.
+    Model(String),
+    Effort(String),
 }
 
 /// A line of one of its menus: what it says, whether it holds now, and what
 /// it does.
 pub enum Line {
     Choice(String, bool, Change),
+    /// What the lines under it have in common.
+    Heading(String),
     Rule,
 }
 
@@ -139,8 +157,6 @@ pub enum Outcome {
     Close,
     Start,
     Menu(Part, Rect),
-    /// The form was switched: the settings follow it.
-    Form(bool),
 }
 
 enum Known {
@@ -177,10 +193,14 @@ pub struct NewWorkspace {
     hover: Option<Part>,
     held: Option<Part>,
     focus: Part,
+    /// Whether the computer tells an agent a model at its start.
+    models: bool,
     /// Whether the computer runs a project's setup in a new workspace, and
     /// each project's as it was told; what is shown of this one, and what
     /// the computer said of it last, to go back to where a change fails.
     setups: bool,
+    /// The computer takes files for its Terminals from this one.
+    uploads: bool,
     known_setups: HashMap<String, Setup>,
     setup: Option<Setup>,
     told: Option<Setup>,
@@ -193,6 +213,16 @@ pub struct NewWorkspace {
     /// The field its command is written in, while it is open.
     command: Option<Editor>,
     waker: Option<Waker>,
+    /// The pictures and files that go with the words, and their
+    /// thumbnails.
+    pub files: Vec<File>,
+    pictures: RefCell<Pictures>,
+    /// The menu of "@", and the files it names: of the project and the
+    /// branch it starts from, or the folder, by their keys; and those asked
+    /// for.
+    menu: Option<Menu>,
+    named: Option<(Naming, Result<Vec<String>, String>)>,
+    naming: Option<(Naming, mpsc::Receiver<Result<String, String>>)>,
 }
 
 /// What the line says of a setup: the command by its first words, and "…"
@@ -219,8 +249,16 @@ pub fn title(program: &str) -> &str {
     }
 }
 
+/// A project's id and the key of a branch of it, or "" for its folder.
+type Naming = (String, String);
+
 struct Form {
     card: Rect,
+    /// The menu of "@" and its rows.
+    menu: Option<(Rect, Vec<Rect>)>,
+    /// The files over the field, and where each one's × is.
+    files: Vec<Rect>,
+    unfile: Vec<Rect>,
     words: Rect,
     chips: Vec<(Part, Rect)>,
     start: Rect,
@@ -238,7 +276,7 @@ const GAP: f64 = 6.;
 const CHIP: f64 = 30.;
 
 impl NewWorkspace {
-    pub fn open(view: View, bar: &Bar, connection: Connection, source: Source, here: bool, words: String) -> Self {
+    pub fn open(view: View, bar: &Bar, connection: Connection, source: Source, here: bool, (words, files): (String, Vec<String>)) -> Self {
         let agents = bar.projects.task_agents.clone();
         let agent = connection
             .last_program()
@@ -266,6 +304,8 @@ impl NewWorkspace {
             held: None,
             focus: Part::Words,
             setups: bar.projects.setups,
+            uploads: bar.projects.uploads,
+            models: bar.projects.agent_models,
             known_setups,
             told: setup.clone(),
             setup,
@@ -274,15 +314,25 @@ impl NewWorkspace {
             kept: false,
             command: None,
             waker: Some(view.waker()),
+            files: files.iter().filter_map(|path| File::of(path)).collect(),
+            pictures: RefCell::default(),
+            menu: None,
+            named: None,
+            naming: None,
         };
         card.read(view);
         card.read_setup();
+        // Asked for as the card opens, once in the window's life: the menu
+        // has them once they are there, and nothing waits for them.
+        if card.models {
+            card.connection.ask_models(&card.agents, &view.waker());
+        }
         card
     }
 
     /// With what was asked for before, and why it came to nothing.
     pub fn again(view: View, bar: &Bar, connection: Connection, order: Order, says: String) -> Self {
-        let mut card = Self::open(view, bar, connection, order.source, false, order.words);
+        let mut card = Self::open(view, bar, connection, order.source, false, (order.words, order.files));
         (card.agent, card.place, card.says, card.chat) = (order.agent, order.place, Some(says), order.chat);
         card
     }
@@ -293,20 +343,15 @@ impl NewWorkspace {
         self
     }
 
-    /// Whether the agent chosen can be a chat here: only then is its form
-    /// a chip.
+    /// Whether the agent chosen can be a chat here: only then does its
+    /// menu offer the form.
     fn can_chat(&self) -> bool {
         !self.agent.is_empty() && self.chat_agents.contains(&self.agent)
     }
 
     /// The chips, in their order.
     fn parts(&self) -> Vec<Part> {
-        let mut parts = vec![Part::Project, Part::Agent];
-        if self.can_chat() {
-            parts.push(Part::Form);
-        }
-        parts.push(Part::Place);
-        parts
+        vec![Part::Project, Part::Agent, Part::Place]
     }
 
     pub fn order(&self) -> Order {
@@ -315,9 +360,47 @@ impl NewWorkspace {
             words: self.words.field.value.trim().to_owned(),
             agent: self.agent.clone(),
             place: if self.branching() { self.place.clone() } else { Place::Folder },
-            task: self.takes_task() && !self.words.field.value.trim().is_empty(),
+            task: self.takes_task() && (!self.words.field.value.trim().is_empty() || !self.files.is_empty()),
             chat: self.chat && self.can_chat(),
+            choice: if self.models && !self.agent.is_empty() { self.connection.told(&self.agent) } else { Choice::default() },
+            files: self.paths(),
         }
+    }
+
+    /// Where the files are, on this computer.
+    pub fn paths(&self) -> Vec<String> {
+        self.files.iter().map(|f| f.path.display().to_string()).collect()
+    }
+
+    /// Takes pictures and files to go with the words, as a chat's composer
+    /// takes them; whether each could be. A folder is not one: its path is
+    /// written instead.
+    fn attach(&mut self, path: &str) -> bool {
+        let Some(file) = File::of(path) else { return false };
+        match attached::admit(&self.files, &file) {
+            Ok(()) => self.files.push(file),
+            Err(why) => self.says = Some(why),
+        }
+        true
+    }
+
+    /// The thumbnails of the pictures, as far as they are made.
+    fn thumbs(&self, scale: f64) -> Vec<Option<u64>> {
+        let Some(waker) = &self.waker else { return vec![None; self.files.len()] };
+        let side = (attached::THUMB * scale).round() as usize;
+        let mut pictures = self.pictures.borrow_mut();
+        self.files.iter().map(|f| if f.picture() { pictures.want(waker, &f.path.to_string_lossy(), side, side, 6. * scale) } else { None }).collect()
+    }
+
+    /// The model chosen for the agent, with its effort, as its chip says
+    /// it: none where it is as set in the agent.
+    fn model_says(&self) -> Option<String> {
+        if !self.models || self.agent.is_empty() {
+            return None;
+        }
+        let chosen = self.connection.chosen(&self.agent);
+        let model = self.connection.models(&self.agent)?.iter().find(|m| m.id == chosen.model)?.label.clone();
+        Some(if chosen.effort.is_empty() { model } else { format!("{model} · {}", effort_label(&chosen.effort)) })
     }
 
     fn takes_task(&self) -> bool {
@@ -528,8 +611,108 @@ impl NewWorkspace {
     /// Takes what the computer told of its branches. One that was lost is
     /// asked again once it is back.
     pub fn wake(&mut self, view: View) -> bool {
-        let told = self.poll_setup();
-        told | self.wake_branches(view)
+        let told = self.poll_setup() | self.pictures.get_mut().poll() | self.poll_named();
+        let branches = self.wake_branches(view);
+        // The branch "@" names files of may be known only now.
+        if branches && self.menu.is_some() {
+            self.follow();
+        }
+        told | branches
+    }
+
+    /// What "@" names files of: the project, and the branch it starts
+    /// from or "" for its folder as it is; none while the branch is not
+    /// known.
+    fn naming_key(&self) -> Option<Naming> {
+        let id = self.source.id.clone();
+        if !self.branching() || self.place == Place::Folder {
+            return Some((id, String::new()));
+        }
+        Some((id, self.base()?.key.iter().map(|byte| format!("{byte:02x}")).collect()))
+    }
+
+    /// The menu for what is written now: the files whose names have what
+    /// follows an "@", asked for of the computer the first time. A "/"
+    /// opens nothing here.
+    fn follow(&mut self) {
+        let Some((true, at, query)) = composer::token_in(&self.words.field) else {
+            self.menu = None;
+            return;
+        };
+        let key = self.naming_key();
+        let named = self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()).map(|(_, files)| files);
+        let items = match named {
+            Some(Ok(files)) => composer::files_named(files, &query.to_lowercase()),
+            // A computer before 0.19 names no files: no menu there.
+            Some(Err(why)) if why == crate::projects::UNKNOWN => {
+                self.menu = None;
+                return;
+            }
+            _ => vec![],
+        };
+        if named.is_none() && self.naming.as_ref().is_none_or(|(of, _)| Some(of) != key.as_ref()) && let Some(key) = key {
+            self.ask_named(key);
+        }
+        let chosen = self.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
+        self.menu = Some(Menu { files: true, at, query, items, chosen });
+    }
+
+    fn ask_named(&mut self, key: Naming) {
+        let (tx, rx) = mpsc::channel();
+        let (connection, waker) = (self.connection.clone(), self.waker.clone());
+        let mut args = vec!["files".to_owned(), key.0.clone()];
+        if !key.1.is_empty() {
+            args.push(key.1.clone());
+        }
+        let asking = std::thread::Builder::new().name("files".into()).spawn(move || {
+            let args: Vec<_> = args.iter().map(String::as_str).collect();
+            if tx.send(projects::request(&connection, &args)).is_ok()
+                && let Some(waker) = waker
+            {
+                waker.wake();
+            }
+        });
+        if asking.is_ok() {
+            self.naming = Some((key, rx));
+        }
+    }
+
+    fn poll_named(&mut self) -> bool {
+        let Some((key, answer)) = &self.naming else { return false };
+        let answer = match answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err("Cannot reach this computer.".to_owned()),
+            Ok(answer) => answer,
+        };
+        let files = answer.map(|text| text.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
+        self.named = Some((key.clone(), files));
+        self.naming = None;
+        if self.menu.is_some() {
+            self.follow();
+        }
+        true
+    }
+
+    /// What the menu says where it names nothing.
+    fn menu_none(&self) -> &'static str {
+        match self.named.as_ref().filter(|(of, _)| Some(of) == self.naming_key().as_ref()) {
+            None => "Reading the project’s files…",
+            Some((_, Err(_))) => "The project’s files cannot be read.",
+            Some((_, Ok(_))) => "No file of the project has that name.",
+        }
+    }
+
+    /// Puts the chosen name of the menu in place of what was written for
+    /// it; whether there was one.
+    fn accept(&mut self) -> bool {
+        let Some(menu) = self.menu.take() else { return false };
+        let Some((_, _, insert)) = menu.items.get(menu.chosen).cloned() else { return false };
+        let f = &mut self.words.field;
+        let cursor = f.cursor;
+        f.set_cursor(menu.at, false);
+        f.set_cursor(cursor, true);
+        self.write(&insert);
+        true
     }
 
     fn wake_branches(&mut self, view: View) -> bool {
@@ -585,6 +768,19 @@ impl NewWorkspace {
             Known::Failed(issue) if self.place != Place::Folder => return Some((issue.message().into(), true)),
             _ => {}
         }
+        if !self.files_go() {
+            let says = if self.agent.is_empty() {
+                "Choose an agent for the files to go to.".into()
+            } else if self.takes_task() && self.can_chat() {
+                format!("Files go with a chat on {}.", self.computer())
+            } else {
+                format!("Update Moonship on {} to start its agents with files.", self.computer())
+            };
+            return Some((says, true));
+        }
+        if self.task_length() > crate::projects::TASK_LIMIT {
+            return Some(("That is too long for a first message. Put it in a file and name the file here.".into(), true));
+        }
         if !self.tasks && !self.agent.is_empty() {
             return Some((format!("Update Moonship on {} to start its agents with a task.", self.computer()), false));
         }
@@ -601,7 +797,20 @@ impl NewWorkspace {
     /// Whether the words are all said of it: an agent can also be opened
     /// with nothing to do yet.
     fn ready(&self) -> bool {
-        !self.connection.disconnected() && self.words.field.value.len() <= crate::projects::TASK_LIMIT
+        !self.connection.disconnected() && self.task_length() <= crate::projects::TASK_LIMIT && self.files_go()
+    }
+
+    /// How long the first message is: in a Terminal, with the files' paths
+    /// behind the words.
+    fn task_length(&self) -> usize {
+        let order = self.order();
+        if order.chat || order.files.is_empty() { order.words.len() } else { super::starts::behind(&order.words, &order.files).len() }
+    }
+
+    /// Whether the files have somewhere to go: to an agent that takes a
+    /// first message; on another computer, one before 0.19, as a chat.
+    fn files_go(&self) -> bool {
+        self.files.is_empty() || self.takes_task() && (self.uploads || !self.connection.remote() || self.chat && self.can_chat())
     }
 
     /// What a press on a chip offers.
@@ -617,9 +826,27 @@ impl NewWorkspace {
                 lines
             }
             Part::Agent => {
-                let offer = |name: &str| Line::Choice(title(name).into(), self.agent == name, Change::Agent(name.into()));
-                let mut lines: Vec<_> = self.agents.iter().map(|name| offer(name)).collect();
-                lines.extend([Line::Rule, offer("")]);
+                let offer = |name: &str, says: &str| Line::Choice(says.into(), self.agent == name, Change::Agent(name.into()));
+                let mut lines: Vec<_> = self.agents.iter().map(|name| offer(name, title(name))).collect();
+                lines.push(offer("", "Terminal only"));
+                // How it opens, where it can be both.
+                if self.can_chat() {
+                    let chat = self.chat;
+                    lines.extend([Line::Rule, Line::Choice("As a Chat".into(), chat, Change::Form(true)), Line::Choice("In a Terminal".into(), !chat, Change::Form(false))]);
+                }
+                // Its models, once known; the levels of effort of the one
+                // chosen.
+                let models = self.connection.models(&self.agent).filter(|models| self.models && !self.agent.is_empty() && !models.is_empty());
+                if let Some(models) = models {
+                    let chosen = self.connection.chosen(&self.agent);
+                    let set = format!("As Set in {}", title(&self.agent));
+                    lines.extend([Line::Rule, Line::Heading("Model".into()), Line::Choice(set, chosen.model.is_empty(), Change::Model(String::new()))]);
+                    lines.extend(models.iter().map(|m| Line::Choice(m.label.clone(), m.id == chosen.model, Change::Model(m.id.clone()))));
+                    if let Some(model) = models.iter().find(|m| m.id == chosen.model && !m.efforts.is_empty()) {
+                        lines.extend([Line::Rule, Line::Heading("Effort".into()), Line::Choice("As Set".into(), chosen.effort.is_empty(), Change::Effort(String::new()))]);
+                        lines.extend(model.efforts.iter().map(|level| Line::Choice(effort_label(level), *level == chosen.effort, Change::Effort(level.clone()))));
+                    }
+                }
                 lines
             }
             Part::Place if self.branching() => {
@@ -673,12 +900,26 @@ impl NewWorkspace {
                 self.connection.remember_program(&name);
                 self.agent = name;
             }
-            Change::Place(place) => self.place = place,
+            Change::Place(place) => {
+                self.place = place;
+                self.menu = None;
+            }
             Change::Branches => {
                 let at = self.base().and_then(|base| self.found("").iter().position(|found| found.key == base.key));
                 self.branches = Some(Picker::on(at.unwrap_or(0)));
             }
             Change::Folder => {}
+            Change::Form(chat) => self.chat = chat,
+            // Kept for the agent on this computer, beside the agent last
+            // chosen: a level the next model has too stays.
+            Change::Model(model) => {
+                let effort = self.connection.chosen(&self.agent).effort;
+                self.connection.choose(&self.agent, Choice { model, effort });
+            }
+            Change::Effort(effort) => {
+                let model = self.connection.chosen(&self.agent).model;
+                self.connection.choose(&self.agent, Choice { model, effort });
+            }
         }
     }
 
@@ -749,12 +990,15 @@ impl NewWorkspace {
             None if self.setup_line().is_some() => px(26.),
             None => 0,
         };
-        let fixed = 2 * px(PAD) + px(10.) + px(CHIP + 2.) + if two { row } else { 0 } + setup + note;
+        let tiles = if self.files.is_empty() { 0 } else { px(attached::height(&self.files, f64::from(wide) / scale) + 9.) };
+        let fixed = 2 * px(PAD) + tiles + px(10.) + px(CHIP + 2.) + if two { row } else { 0 } + setup + note;
         let room = size.1 as i32 - 2 * px(8.) - fixed;
         // It grows with what is written, up to half of the window.
         let high = self.words.height(wide, scale).max(px(104.)).min((size.1 as i32 / 2).max(px(104.))).min(room).max(px(26.));
         let card = picker::place(size, scale, fixed + high);
-        let words = Rect { x: card.x + px(PAD), y: card.y + px(PAD), width: wide, height: high };
+        let files = attached::tiles(&self.files, card.x + px(PAD), card.y + px(PAD), wide, scale);
+        let unfile = files.iter().map(|tile| attached::unfile(*tile, scale)).collect();
+        let words = Rect { x: card.x + px(PAD), y: card.y + px(PAD) + tiles, width: wide, height: high };
         let y = words.y + high + px(10.);
         let last = if two { y + row } else { y };
         let start = Rect { x: words.x + wide - width, y: last, width, height: px(CHIP + 2.) };
@@ -786,13 +1030,19 @@ impl NewWorkspace {
         };
         let after = setup.map_or(below, |r| r.y + r.height);
         let note = (note > 0).then(|| Rect { x: words.x + px(4.), y: after + px(8.), width: wide - px(8.), height: px(18.) });
-        Form { card, words, chips, start, setup, edit, note, short }
+        // The menu of "@" floats under the field, over the chips.
+        let menu = self.menu.as_ref().map(|menu| {
+            let (w, h) = composer::menu_size(menu, wide, scale);
+            let r = Rect { x: words.x, y: words.y + words.height + px(4.), width: w, height: h };
+            let rows = (0..menu.items.len()).map(|n| Rect { x: r.x + px(6.), y: r.y + px(6. + 30. * n as f64), width: r.width - px(12.), height: px(30.) }).collect();
+            (r, rows)
+        });
+        Form { card, menu, files, unfile, words, chips, start, setup, edit, note, short }
     }
 
-    /// Whether a chip opens a menu. The form's switches, with two to
-    /// choose from.
+    /// Whether a chip opens a menu.
     fn opens(&self, part: Part) -> bool {
-        part != Part::Form && (part != Part::Place || self.branching())
+        part != Part::Place || self.branching()
     }
 
     /// What a chip says; the branch's in fewer words where `short`.
@@ -813,11 +1063,15 @@ impl NewWorkspace {
     fn label(&self, part: Part) -> String {
         match part {
             Part::Project => visible(&self.source.project),
-            Part::Agent => title(&self.agent).into(),
+            // The model chosen says enough: the form is in its menu and
+            // its tip.
+            Part::Agent => match self.model_says() {
+                Some(model) => model,
+                None if self.order().chat => format!("{} as a Chat", title(&self.agent)),
+                None => title(&self.agent).into(),
+            },
             Part::Place => visible(&self.where_to()),
-            Part::Form if self.chat => "Chat".into(),
-            Part::Form => "Terminal".into(),
-            Part::Words | Part::Start | Part::Setup | Part::Edit => String::new(),
+            Part::Words | Part::Start | Part::Setup | Part::Edit | Part::Unfile(_) => String::new(),
         }
     }
 
@@ -827,10 +1081,11 @@ impl NewWorkspace {
 
     /// The part at a pixel. A chip with nothing to choose only says something.
     fn at(&self, form: &Form, x: f64, y: f64) -> Option<Part> {
-        let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && (self.opens(*part) || *part == Part::Form)).map(|(part, _)| *part);
+        let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && self.opens(*part)).map(|(part, _)| *part);
         let line = form.setup.filter(|r| self.command.is_none() && r.contains(x, y)).map(|_| Part::Setup);
         let edit = form.edit.filter(|r| r.contains(x, y)).map(|_| Part::Edit);
-        chip.or(line)
+        let unfile = form.unfile.iter().position(|r| r.contains(x, y)).map(Part::Unfile);
+        unfile.or(chip).or(line)
             .or(edit)
             .or_else(|| form.start.contains(x, y).then_some(Part::Start))
             .or_else(|| form.words.contains(x, y).then_some(Part::Words))
@@ -852,6 +1107,18 @@ impl NewWorkspace {
         if self.branches.is_some() {
             return self.branch_input(view, event, size, scale);
         }
+        let before = (self.words.field.value.len(), self.words.field.cursor, self.words.field.value.clone());
+        let outcome = self.input_card(view, event, size, scale);
+        // What is written, or where the cursor went, may name a file.
+        if self.focus != Part::Words || !matches!(outcome, Outcome::Stay) {
+            self.menu = None;
+        } else if before != (self.words.field.value.len(), self.words.field.cursor, self.words.field.value.clone()) {
+            self.follow();
+        }
+        outcome
+    }
+
+    fn input_card(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         let form = self.form(size, scale);
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => return self.key(view, key, &form, scale),
@@ -876,19 +1143,41 @@ impl NewWorkspace {
                     let _ = view.set_pasteboard_text(words);
                 }
             }
+            Event::Picture(path) => {
+                self.says = None;
+                self.attach(path);
+            }
+            // Anywhere on the card, pictures and files go with the words, as
+            // into a chat's composer; a folder's path and text are written.
             Event::Drop { items, .. } => {
-                let words = items.iter().map(|item| match item {
-                    Dropped::File(path) if path.contains(char::is_whitespace) => format!("\"{path}\" "),
-                    Dropped::File(path) => format!("{path} "),
-                    Dropped::Text(text) => text.clone(),
-                });
-                let words: String = words.collect();
-                self.write(&words);
+                self.says = None;
+                let mut words = String::new();
+                for item in items {
+                    match item {
+                        Dropped::File(path) if self.attach(path) => {}
+                        Dropped::File(path) if path.contains(char::is_whitespace) => words.push_str(&format!("\"{path}\" ")),
+                        Dropped::File(path) => words.push_str(&format!("{path} ")),
+                        Dropped::Text(text) => words.push_str(text),
+                    }
+                }
+                if !words.is_empty() {
+                    self.write(&words);
+                }
             }
             Event::Scroll(scroll) if form.words.contains(scroll.x, scroll.y) => {
                 self.words.scroll(scroll.dy, scroll.precise, form.words, scale);
             }
             Event::Left => (self.hover, self.held) = (None, None),
+            Event::Mouse(mouse) if let Some((_, rows)) = &form.menu && let Some(n) = rows.iter().position(|r| r.contains(mouse.x, mouse.y)) => {
+                window::set_pointer(Pointer::Link);
+                if mouse.kind == MouseKind::Down && mouse.button == 0 {
+                    if let Some(menu) = &mut self.menu {
+                        menu.chosen = n;
+                    }
+                    self.accept();
+                    self.focus = Part::Words;
+                }
+            }
             Event::Mouse(mouse) => {
                 if let (Some(editor), Some(r)) = (&mut self.command, form.setup)
                     && editor.mouse(mouse, r, scale)
@@ -922,12 +1211,12 @@ impl NewWorkspace {
                         }
                         self.held = part;
                         // A menu opens on the press, as everywhere.
-                        if let Some(chip) = part.filter(|part| !matches!(part, Part::Start | Part::Words | Part::Setup | Part::Edit)) {
+                        if let Some(chip) = part.filter(|part| !matches!(part, Part::Start | Part::Words | Part::Setup | Part::Edit | Part::Unfile(_))) {
                             return self.press(chip, &form);
                         }
                     }
                     MouseKind::Up if self.held.is_some() && self.held == part => {
-                        if let Some(part @ (Part::Start | Part::Setup | Part::Edit)) = self.held.take() {
+                        if let Some(part @ (Part::Start | Part::Setup | Part::Edit | Part::Unfile(_))) = self.held.take() {
                             return self.press(part, &form);
                         }
                     }
@@ -964,10 +1253,13 @@ impl NewWorkspace {
                 self.edit_setup();
                 Outcome::Stay
             }
-            Part::Form => {
-                self.held = None;
-                self.chat = !self.chat;
-                Outcome::Form(self.chat)
+            Part::Unfile(at) => {
+                if at < self.files.len() {
+                    self.files.remove(at);
+                    self.says = None;
+                }
+                self.hover = None;
+                Outcome::Stay
             }
             part => {
                 self.held = None;
@@ -1011,6 +1303,29 @@ impl NewWorkspace {
                 }
             }
         }
+        // The menu of "@" has the keys it needs first.
+        if !key.composing && self.focus == Part::Words && self.menu.is_some() {
+            match key.code {
+                0x35 => {
+                    self.menu = None;
+                    return Outcome::Stay;
+                }
+                0x24 | 0x4c | 0x30 if held == 0 && key.modifiers & modifiers::COMMAND == 0 => {
+                    if !self.accept() {
+                        self.menu = None;
+                    }
+                    return Outcome::Stay;
+                }
+                0x7e | 0x7d if held == 0 => {
+                    if let Some(menu) = &mut self.menu {
+                        let n = menu.items.len().max(1);
+                        menu.chosen = if key.code == 0x7e { (menu.chosen + n - 1) % n } else { (menu.chosen + 1) % n };
+                    }
+                    return Outcome::Stay;
+                }
+                _ => {}
+            }
+        }
         if !key.composing {
             match key.code {
                 0x35 => return if key.repeat { Outcome::Stay } else { Outcome::Close },
@@ -1043,9 +1358,9 @@ impl NewWorkspace {
     /// The focus goes to the next part, or with Shift to the one before.
     fn tab(&mut self, back: bool) {
         let line = self.setup_line().is_some();
-        let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Form, Part::Place, Part::Start, Part::Setup]
+        let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Place, Part::Start, Part::Setup]
             .into_iter()
-            .filter(|part| if *part == Part::Setup { line } else { self.opens(*part) || *part == Part::Form && self.can_chat() })
+            .filter(|part| if *part == Part::Setup { line } else { self.opens(*part) })
             .collect();
         let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
         let by = if back { order.len() - 1 } else { 1 };
@@ -1093,10 +1408,13 @@ impl NewWorkspace {
         let form = self.form(size, scale);
         card::frame(form.card, scale, theme, marks);
         let mut p = Paint { marks, scale };
+        if let Some(first) = form.files.first() {
+            attached::paint(&mut p, theme, &self.files, &self.thumbs(scale), first.x, first.y, form.words.width);
+        }
         let writing = self.focus == Part::Words;
         let caret = self.words.draw_focused(&mut p, form.words, theme, &self.hint(), writing);
         for (part, r) in form.chips {
-            let lit = (self.opens(part) || part == Part::Form) && (self.hover == Some(part) || self.held == Some(part));
+            let lit = self.opens(part) && (self.hover == Some(part) || self.held == Some(part));
             if self.focus == part {
                 card::ring(&mut p, r, 9., theme);
             }
@@ -1114,8 +1432,6 @@ impl NewWorkspace {
                 let icon = match part {
                     Part::Agent if self.agent.is_empty() => Icon::Prompt,
                     Part::Agent => Icon::Agent,
-                    Part::Form if self.chat => Icon::Chat,
-                    Part::Form => Icon::Prompt,
                     _ if self.branching() && self.place != Place::Folder => Icon::Branch,
                     _ => Icon::Folder,
                 };
@@ -1177,6 +1493,9 @@ impl NewWorkspace {
         if let (Some(r), Some((says, wrong))) = (form.note, self.note()) {
             p.text(r, &says, Style::Note, Align::Start, if wrong { theme.status_label("error") } else { c.secondary });
         }
+        if let (Some(menu), Some((r, _))) = (&self.menu, form.menu) {
+            composer::paint_menu_in(&mut p, theme, menu, r, self.menu_none());
+        }
         field.or(writing.then_some(caret))
     }
 
@@ -1195,9 +1514,11 @@ impl NewWorkspace {
         let (part, _) = form.chips.iter().find(|(_, rect)| rect.contains(x, y))?;
         Some(match part {
             Part::Project => self.source.folder.clone(),
-            Part::Agent => return None,
-            Part::Form if self.chat => format!("{} opens as a chat. Press to open it in a Terminal", title(&self.agent)),
-            Part::Form => format!("{} opens in a Terminal. Press to open it as a chat", title(&self.agent)),
+            Part::Agent => {
+                let model = self.model_says()?;
+                let form = if self.order().chat { " as a chat" } else if self.can_chat() { " in a Terminal" } else { "" };
+                format!("{}{form}, with {model}", title(&self.agent))
+            }
             _ if !self.source.git => "Without Git there are no branches: it works in the project folder".into(),
             _ if !self.branching() => "Make the first commit to start branches".into(),
             _ if self.place == Place::Folder => "In the project folder: it works on the same files as the project".into(),
@@ -1219,11 +1540,25 @@ impl NewWorkspace {
         let _ = writeln!(out, "new-workspace card {}{reading}", form.card);
         let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.words.field.describe(), visible(&self.words.field.value.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}", form.words, self.hint());
+        if let (Some(menu), Some((r, rows))) = (&self.menu, &form.menu) {
+            for (n, ((name, aside, _), row)) in menu.items.iter().zip(rows).enumerate() {
+                let _ = writeln!(out, "new-menu {n} {row} {name}{}", if aside.is_empty() { String::new() } else { format!(" | {aside}") });
+                if n == menu.chosen {
+                    let _ = writeln!(out, "new-menu-chosen {n}");
+                }
+            }
+            if menu.items.is_empty() {
+                let _ = writeln!(out, "new-menu-none {r} {}", self.menu_none());
+            }
+        }
+        for (n, ((file, tile), unfile)) in self.files.iter().zip(&form.files).zip(&form.unfile).enumerate() {
+            let _ = writeln!(out, "new-file {n} {tile} {} | {}", file.name, file.says());
+            let _ = writeln!(out, "new-unfile {n} {unfile}");
+        }
         for (part, rect) in form.chips {
             let name = match part {
                 Part::Project => "project",
                 Part::Agent => "agent",
-                Part::Form => "form",
                 _ => "place",
             };
             let focus = if self.focus == part { " focus" } else { "" };
@@ -1308,6 +1643,8 @@ mod tests {
             held: None,
             focus: Part::Words,
             setups: true,
+            uploads: true,
+            models: false,
             known_setups: HashMap::new(),
             setup: None,
             told: None,
@@ -1316,25 +1653,128 @@ mod tests {
             kept: false,
             command: None,
             waker: None,
+            files: vec![],
+            pictures: RefCell::default(),
+            menu: None,
+            named: None,
+            naming: None,
         }
     }
 
     #[test]
-    fn an_agent_that_can_be_a_chat_has_its_form_as_a_chip_that_switches() {
+    fn files_wait_for_an_agent_to_go_to_and_count_in_the_first_message() {
+        let mut card = card(true, true);
+        card.agents = vec!["claude".into()];
+        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None };
+        card.files = vec![file("notes.txt", "/tmp/a b/notes.txt")];
+        // The shell takes no first message: the files would go nowhere.
+        assert!(!card.ready());
+        assert_eq!(card.note(), Some(("Choose an agent for the files to go to.".into(), true)));
+        card.agent = "claude".into();
+        assert!(card.ready() && card.note().is_none());
+        let order = card.order();
+        assert!(order.task && order.words.is_empty() && order.files == ["/tmp/a b/notes.txt"]);
+        assert_eq!(crate::app::starts::behind("Fix it\n", &order.files), "Fix it /tmp/a\\ b/notes.txt");
+        // In a Terminal the paths count in the first message's length.
+        card.words.field.value = "x".repeat(crate::projects::TASK_LIMIT - 5);
+        assert!(!card.ready());
+        card.files.clear();
+        assert!(card.ready());
+    }
+
+    #[test]
+    fn an_agent_that_can_be_a_chat_says_its_form_in_its_chip_and_menu() {
         let mut card = card(true, true);
         card.agents = vec!["claude".into(), "codex".into()];
         card.chat_agents = vec!["claude".into()];
+        let bar = Bar::new(super::super::sidebar::Shared::default());
+        let says = |card: &NewWorkspace| -> Vec<String> {
+            let lines = card.menu(Part::Agent, &bar).into_iter();
+            lines
+                .map(|line| match line {
+                    Line::Choice(title, holds, Change::Form(chat)) => format!("{}{title} ({})", if holds { "✓ " } else { "" }, if chat { "chat" } else { "terminal" }),
+                    Line::Choice(title, holds, _) => format!("{}{title}", if holds { "✓ " } else { "" }),
+                    Line::Heading(title) => format!("# {title}"),
+                    Line::Rule => "—".into(),
+                })
+                .collect()
+        };
         card.agent = "codex".into();
-        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Place]);
+        assert_eq!(says(&card), ["Claude Code", "✓ Codex", "Terminal only"]);
+        assert_eq!(card.label(Part::Agent), "Codex");
         card.agent = "claude".into();
-        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Form, Part::Place]);
-        assert_eq!((card.label(Part::Form), card.order().chat), ("Terminal".to_owned(), false));
-        let form = card.form((1280, 800), 2.);
-        assert!(matches!(card.press(Part::Form, &form), Outcome::Form(true)));
-        assert_eq!((card.label(Part::Form), card.order().chat), ("Chat".to_owned(), true));
+        // No chip of its own: the agent's menu has the choice.
+        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Place]);
+        assert_eq!(says(&card), ["✓ Claude Code", "Codex", "Terminal only", "—", "As a Chat (chat)", "✓ In a Terminal (terminal)"]);
+        assert_eq!((card.label(Part::Agent), card.order().chat), ("Claude Code".to_owned(), false));
+        card.chat = true;
+        assert_eq!(says(&card)[4..], ["✓ As a Chat (chat)", "In a Terminal (terminal)"]);
+        assert_eq!((card.label(Part::Agent), card.order().chat), ("Claude Code as a Chat".to_owned(), true));
         // A shell is no chat, whatever was chosen for agents.
         card.agent = String::new();
         assert!(!card.order().chat);
+        assert_eq!(card.label(Part::Agent), "Terminal");
+        assert_eq!(says(&card), ["Claude Code", "Codex", "✓ Terminal only"]);
+    }
+
+    #[test]
+    fn the_agents_menu_has_its_models_once_known_and_the_chip_says_the_one_chosen() {
+        use crate::models::{Choice, Model};
+        let mut card = card(true, true);
+        card.agents = vec!["claude".into(), "codex".into(), "agy".into()];
+        card.chat_agents = vec!["claude".into()];
+        card.agent = "claude".into();
+        card.models = true;
+        let bar = Bar::new(super::super::sidebar::Shared::default());
+        let says = |card: &NewWorkspace| -> Vec<String> {
+            let lines = card.menu(Part::Agent, &bar).into_iter();
+            lines
+                .map(|line| match line {
+                    Line::Choice(title, holds, _) => format!("{}{title}", if holds { "✓ " } else { "" }),
+                    Line::Heading(title) => format!("# {title}"),
+                    Line::Rule => "—".into(),
+                })
+                .collect()
+        };
+        let model = |id: &str, label: &str, efforts: &[&str]| Model { id: id.into(), label: label.into(), efforts: efforts.iter().map(|e| (*e).to_owned()).collect(), default: String::new() };
+        // Nothing waits for the list: until it is there, the part isn't.
+        assert_eq!(says(&card).len(), 7);
+        let haiku = model("claude-haiku-5-5", "Haiku 5.5", &["low", "high"]);
+        let opus = model("claude-opus-5-5", "Opus 5.5", &["low", "medium", "high", "xhigh", "max"]);
+        card.connection.listed("claude", vec![haiku.clone(), opus.clone()]);
+        card.connection.listed("codex", vec![]);
+        assert_eq!(says(&card)[7..], ["—", "# Model", "✓ As Set in Claude Code", "Haiku 5.5", "Opus 5.5"]);
+        assert_eq!(card.label(Part::Agent), "Claude Code");
+        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: String::new() });
+        assert_eq!(says(&card)[10..], ["✓ Haiku 5.5", "Opus 5.5", "—", "# Effort", "✓ As Set", "Low", "High"]);
+        assert_eq!(card.label(Part::Agent), "Haiku 5.5");
+        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: "high".into() });
+        assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");
+        // As a chat it says no more; the tip tells the form.
+        card.chat = true;
+        assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");
+        let form = card.form((1280, 800), 2.);
+        let chip = form.chips.iter().find(|(part, _)| *part == Part::Agent).unwrap().1;
+        let at = (f64::from(chip.x + chip.width / 2), f64::from(chip.y + chip.height / 2));
+        assert_eq!(card.tip(at.0, at.1, (1280, 800), 2.).as_deref(), Some("Claude Code as a chat, with Haiku 5.5 · High"));
+        assert_eq!((card.order().choice.model, card.order().choice.effort), ("claude-haiku-5-5".to_owned(), "high".to_owned()));
+        // Each agent has its own, and one without a list has no part.
+        card.agent = "codex".into();
+        assert_eq!((card.label(Part::Agent), says(&card).len(), card.order().choice.model), ("Codex".to_owned(), 4, String::new()));
+        // A model gone from the list is as set again.
+        card.agent = "claude".into();
+        card.connection.listed("claude", vec![opus]);
+        assert_eq!((card.label(Part::Agent), card.order().choice.model), ("Claude Code as a Chat".to_owned(), String::new()));
+        // Antigravity names a model with its level, as it lists them.
+        card.agent = "agy".into();
+        card.connection.listed("agy", vec![Model { default: "low".into(), ..model("gemini-4-neon", "Gemini 4 Neon", &["low", "xhigh"]) }]);
+        card.connection.choose("agy", Choice { model: "gemini-4-neon".into(), effort: String::new() });
+        assert_eq!((card.order().choice.model, card.order().choice.effort), ("gemini-4-neon-low".to_owned(), "low".to_owned()));
+        card.connection.choose("agy", Choice { model: "gemini-4-neon".into(), effort: "xhigh".into() });
+        assert_eq!((card.label(Part::Agent), card.order().choice.model), ("Gemini 4 Neon · XHigh".to_owned(), "gemini-4-neon-xhigh".to_owned()));
+        // A computer before 0.19 is told none.
+        card.models = false;
+        assert_eq!((card.label(Part::Agent), card.order().choice.model), ("Antigravity".to_owned(), String::new()));
     }
 
     #[test]

@@ -27,8 +27,40 @@ pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     ))
 }
 
-const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM] [--task TEXT].";
-const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM] [--task TEXT].";
+/// The files of a saved project, one to a line, for a name after "@" on
+/// the card: at the commit the branch of `key` stands for, or in its
+/// folder as they are.
+pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result<String, String> {
+    const FILES: &str = "Use projects files ID [KEY].";
+    let folder = super::saved_folder(&mut core, id)?;
+    let commit = match key {
+        None => None,
+        Some(key) => {
+            if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(FILES.into());
+            }
+            let mut bytes = [0; 32];
+            for (i, byte) in bytes.iter_mut().enumerate() {
+                *byte = u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).map_err(|_| FILES)?;
+            }
+            Some(workspaces::commit_of(&folder, bytes).map_err(|issue| issue.message())?)
+        }
+    };
+    let paths = crate::review::files::listed(std::path::Path::new(&folder), commit.as_deref()).map_err(|issue| issue.short())?;
+    // Half of what an answer may be: the first of a very large project.
+    let mut text = String::new();
+    for path in paths {
+        if text.len() + path.len() + 1 > super::REPLY_LIMIT / 2 {
+            break;
+        }
+        text += &path;
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
+const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 
 #[derive(Default)]
 struct Options<'a> {
@@ -36,6 +68,7 @@ struct Options<'a> {
     latest: bool,
     agent: &'a str,
     task: Option<&'a str>,
+    choice: crate::models::Choice,
 }
 
 fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
@@ -53,10 +86,18 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
             }
             "--agent" if result.agent.is_empty() => result.agent = value,
             "--task" if result.task.is_none() => result.task = Some(value),
+            "--model" if result.choice.model.is_empty() => result.choice.model = value.into(),
+            "--effort" if result.choice.effort.is_empty() => result.choice.effort = value.into(),
             _ => return Err(usage.into()),
         }
     }
     if !rest.is_empty() {
+        return Err(usage.into());
+    }
+    // A model of the agent's list, told at its start: never a flag, and
+    // never to a shell.
+    let chose = result.choice != crate::models::Choice::default();
+    if chose && (result.agent.is_empty() || !crate::models::told(&result.choice.model, &result.choice.effort)) {
         return Err(usage.into());
     }
     // A chat not offered here is refused in plain words, before anything
@@ -100,7 +141,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         // Only a known collision before Git starts may try another name.
-        let mut creation = workspaces::Creation { task: options.task, latest: options.latest, ..Default::default() };
+        let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), latest: options.latest, ..Default::default() };
         match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
             Err(e) => return Err(e.message().into()),
@@ -122,11 +163,12 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
 
 /// The computer that has the folder finds the agent, as for a checkout.
 pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str]) -> Result<String, String> {
-    let Options { agent, task, .. } = self::options(options, false)?;
-    let (argv, _) = workspaces::program(agent, task).map_err(Issue::message)?;
+    let Options { agent, task, choice, .. } = self::options(options, false)?;
+    let (argv, _) = workspaces::program(agent, task, &choice).map_err(Issue::message)?;
     let executable = if agent.is_empty() { "" } else { &argv[0] };
     let mut args = vec!["share", id, title, agent, executable];
-    args.extend(task);
+    let first = First { agent, executable, task, choice: &choice };
+    args.extend(first.told());
     super::exchange(&mut core, false, &args)
 }
 
@@ -136,6 +178,30 @@ pub(crate) struct First<'a> {
     pub agent: &'a str,
     pub executable: &'a str,
     pub task: Option<&'a str>,
+    pub choice: &'a crate::models::Choice,
+}
+
+impl First<'_> {
+    /// What follows the title for the Core: the first words, and the
+    /// model and effort after them, an empty word where there are none.
+    /// A worker before 0.19 sent the words alone.
+    fn told(&self) -> Vec<&str> {
+        if self.choice.model.is_empty() {
+            return self.task.into_iter().collect();
+        }
+        vec![self.task.unwrap_or(""), &self.choice.model, &self.choice.effort]
+    }
+}
+
+/// The first words and the choice after a title, as [`First::told`] puts
+/// them.
+pub(crate) fn first_after<'a>(after: &[&'a str]) -> Option<(Option<&'a str>, crate::models::Choice)> {
+    match after {
+        [] => Some((None, Default::default())),
+        [task] => Some((Some(task), Default::default())),
+        [task, model, effort] => Some(((!task.is_empty()).then_some(*task), crate::models::Choice { model: (*model).into(), effort: (*effort).into() })),
+        _ => None,
+    }
 }
 
 /// A Core from before 0.17 reads a link after the folder, here and
@@ -166,7 +232,7 @@ pub(crate) fn open_created(
     title: &str,
 ) -> Result<Answer, Issue> {
     let mut args = vec!["open-created", source, &created.path, "", first.agent, first.executable, title];
-    args.extend(first.task);
+    args.extend(first.told());
     let result = super::exchange(core, false, &args)
         .map_err(|e| if e == super::CHECK { Issue::Check } else { Issue::Save })?;
     match result.parse().map_err(|_| Issue::Check)? {

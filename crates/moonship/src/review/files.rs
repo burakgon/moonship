@@ -239,6 +239,26 @@ fn catalog(folder: &Path) -> Result<Catalog> {
         paths,
     })
 }
+/// The files of a project, for a name after "@" to be completed from: at a
+/// commit, as Git has them there, or in the folder as they are now.
+pub(crate) fn listed(folder: &Path, commit: Option<&str>) -> Result<Vec<String>> {
+    let Some(commit) = commit else { return catalog(folder).map(|c| c.paths) };
+    let (root, _, git) = project(folder)?;
+    if !git || !super::history::oid(commit) {
+        return Err(Issue::Access);
+    }
+    let raw = super::git(Path::new(&root), &["ls-tree", "-r", "-z", "--name-only", "--full-tree", commit], None, super::FAILED).map_err(git_error)?;
+    let mut paths = vec![];
+    for path in raw.split(|b| *b == 0).filter_map(|v| std::str::from_utf8(v).ok()).filter(|p| name(p)) {
+        if paths.len() >= COUNT {
+            return Err(Issue::ProjectSize);
+        }
+        paths.push(path.to_owned());
+    }
+    paths.sort_unstable();
+    Ok(paths)
+}
+
 fn same(a: &File, b: &File) -> bool {
     a.metadata()
         .and_then(|m| {

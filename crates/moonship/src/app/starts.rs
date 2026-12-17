@@ -176,7 +176,27 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
             Some(base.key.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
         }
     };
-    let names: Vec<_> = if order.task { vec![String::new()] } else { names(&order.words, used).collect() };
+    // A chat gets pictures and files with its first message, once it is
+    // there, as its composer sends them; an agent in a Terminal gets their
+    // paths behind the words. The words alone name it then.
+    let chat = order.agent.starts_with("chat:");
+    let by_line = chat && !order.files.is_empty();
+    // On another computer the files go over first, and their paths there
+    // are written: nothing is made if one does not get there.
+    let over;
+    let files = if order.task && !chat && connection.remote() && !order.files.is_empty() {
+        over = super::sending::over(connection, &order.files, &|_, _| {}).map_err(|why| format!("{why} Press Start to send it again."))?;
+        &over
+    } else {
+        &order.files
+    };
+    let task = match order.task {
+        false => None,
+        true if by_line => None,
+        true if chat || files.is_empty() => Some(order.words.clone()),
+        true => Some(behind(&order.words, files)),
+    };
+    let names: Vec<_> = if task.is_some() && order.files.is_empty() { vec![String::new()] } else { names(&order.words, used).collect() };
     let mut reason = NAME_USED.to_owned();
     for name in names {
         let mut args = match &key {
@@ -186,16 +206,36 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         if !order.agent.is_empty() {
             args.extend(["--agent", &order.agent]);
         }
-        if order.task {
-            args.extend(["--task", &order.words]);
+        if !order.choice.model.is_empty() {
+            args.extend(["--model", &order.choice.model]);
+            if !order.choice.effort.is_empty() {
+                args.extend(["--effort", &order.choice.effort]);
+            }
+        }
+        if let Some(task) = &task {
+            args.extend(["--task", task]);
         }
         match projects::request(connection, &args) {
-            Ok(body) => return read(&body).ok_or_else(|| Issue::Check.message().into()),
+            Ok(body) => {
+                let mut made = read(&body).ok_or_else(|| Issue::Check.message().to_owned())?;
+                if by_line && let Err(why) = super::first_message::send(connection, made.terminal, &order.words, &order.files) {
+                    made.warning = Some(format!("The first message did not reach the chat: {why}"));
+                }
+                return Ok(made);
+            }
             Err(why) if why == NAME_USED || why == Issue::Conflict.message() => reason = why,
             Err(why) => return Err(why),
         }
     }
     Err(reason)
+}
+
+/// The words, and behind them the files' paths as a drop into a Terminal
+/// writes them.
+pub fn behind(words: &str, files: &[String]) -> String {
+    let paths: Vec<String> = files.iter().map(|path| super::window::shell_escaped(path)).collect();
+    let words = words.trim_end();
+    if words.is_empty() { paths.join(" ") } else { format!("{words} {}", paths.join(" ")) }
 }
 
 fn read(body: &str) -> Option<Made> {

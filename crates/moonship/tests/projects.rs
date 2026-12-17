@@ -231,3 +231,6 @@ mod start;
 
 #[path = "projects/setup.rs"]
 mod setup;
+
+#[path = "projects/uploads.rs"]
+mod uploads;

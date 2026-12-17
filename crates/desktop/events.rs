@@ -148,6 +148,9 @@ pub enum Event {
     Visible(bool),
     /// Paste was chosen: the text on the pasteboard.
     Paste(String),
+    /// Paste was chosen with a picture on the pasteboard and no text: the
+    /// PNG file it was written to, in a folder of the application's own.
+    Picture(String),
     /// Files or text were dropped on the view, at a pixel of it: each file
     /// by its path, each piece of text as it is, in the order dragged.
     Drop {
@@ -264,4 +267,16 @@ pub enum MenuItem {
     /// The Services submenu, which macOS fills.
     Services,
     Separator,
+}
+
+/// Where a pasted picture is written: a folder of this process's own, for
+/// as long as the computer keeps its temporary files, each picture by its
+/// number.
+pub fn picture_path() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let folder = std::env::temp_dir().join(format!("moonship-pictures-{}", std::process::id()));
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
+    Some(folder.join(format!("Pasted Picture {}.png", NEXT.fetch_add(1, Ordering::Relaxed))))
 }

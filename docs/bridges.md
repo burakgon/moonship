@@ -56,6 +56,11 @@ Each computer has a heading in the list. A green dot means it is connected.
 - Right-click the heading to open a folder, disconnect, or change the
   address. Disconnecting closes nothing: the programs go on over there.
 
+Drop files on a terminal over there, or paste a picture with ⌘V: they go
+over first, with a line in the terminal while they go, and then their paths
+there are written. They are yours alone over there and go after 30 days. A
+computer with Moonship before 0.19 gets the paths of this one, as before.
+
 If the connection breaks while you work, the last screen stays in view in
 grey. Moonship connects again by itself, or with the **Connect** button at
 the foot of the screen. Nothing you type in between is sent. If a command was

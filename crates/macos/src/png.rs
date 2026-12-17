@@ -48,6 +48,24 @@ pub fn write(path: &Path, width: usize, height: usize, bgrx: &[u8]) -> Result<()
     Ok(())
 }
 
+/// Writes an image held in `bytes`, of any kind ImageIO reads, as a PNG.
+pub fn convert(bytes: &[u8], path: &Path) -> Result<(), String> {
+    let os = os()?;
+    let (data, url, kind) = (cf::data(bytes)?, cf::url(path)?, cf::string("public.png")?);
+    // SAFETY: owned results of Create functions, each used while it lives.
+    unsafe {
+        let source = Cf::take((os.io.CGImageSourceCreateWithData)(data.as_ptr(), std::ptr::null())).ok_or("cannot read the image")?;
+        let image = Cf::take((os.io.CGImageSourceCreateImageAtIndex)(source.as_ptr(), 0, std::ptr::null())).ok_or("no image")?;
+        let destination = Cf::take((os.io.CGImageDestinationCreateWithURL)(url.as_ptr(), kind.as_ptr(), 1, std::ptr::null()))
+            .ok_or_else(|| format!("cannot write {}", path.display()))?;
+        (os.io.CGImageDestinationAddImage)(destination.as_ptr(), image.as_ptr(), std::ptr::null());
+        if !(os.io.CGImageDestinationFinalize)(destination.as_ptr()) {
+            return Err(format!("cannot write {}", path.display()));
+        }
+    }
+    Ok(())
+}
+
 /// Reads an 8-bit image: its width, height and pixels, red, green, blue
 /// and alpha, rows top to bottom, as stored, with no color conversion.
 pub fn read(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {

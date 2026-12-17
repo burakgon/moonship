@@ -12,8 +12,10 @@
 
 ### Say everything on one card
 
-- Choose the model and its effort in the agent’s menu on the New workspace card. The + beside the tabs starts the agent the same way.
-- Drop pictures and files on the card, or paste a picture with ⌘V. Type @ to name a file of the project.
+- The agent’s menu on the New workspace card now has all of it: chat or terminal, the model and its effort. Its chip says what you chose, such as “Claude Code as a Chat · Opus 5.5 · High”. The + beside the tabs starts the agent the same way, and your agent’s own settings stay as they are.
+- Drop pictures and files anywhere on the card, or paste a picture with ⌘V, there as in a chat. Type @ to name a file of the project, as it is on the branch you start from.
+- On another computer they go over first. So do files you drop on a terminal there and pictures you paste into it, and their paths there are written for you.
+- `moonship projects create` and `share` take `--model` and `--effort`.
 
 ### A new workspace that can run the project
 
