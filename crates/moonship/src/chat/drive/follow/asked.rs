@@ -3,7 +3,7 @@
 //! what the one before it did.
 use super::{Follow, HELD, SHOWS, pasted, shows};
 use crate::chat::drive::asks::{self, Asks, Question};
-use crate::chat::drive::claude::allow_card;
+use crate::chat::drive::claude::{allow_card, choice_id};
 use crate::chat::drive::{Driver, Event};
 use crate::chat::js::J;
 use std::time::{Duration, Instant};
@@ -38,6 +38,13 @@ impl Seen {
     }
 }
 
+/// Whether the words in a field of the Terminal are `words`, as an answer
+/// that was typed and did not go left them there.
+fn written(field: &str, words: &str) -> bool {
+    let close = |words: &str| words.split_whitespace().collect::<String>();
+    !words.is_empty() && close(field) == close(words)
+}
+
 /// Words without what a screen changes of them.
 pub(super) fn plain(words: &str) -> String {
     words.chars().filter(|c| c.is_alphanumeric()).collect()
@@ -47,8 +54,13 @@ impl Follow {
     /// The card of what one of Claude Code's own dialogs asks: another one
     /// for another question, with no Status report between.
     pub(super) fn dialog(&mut self, asks: Asks) {
+        // Another plan with the same answers is another ask.
+        let plan = match &asks {
+            Asks::Plan(_, shown) => self.plan(shown),
+            _ => None,
+        };
         let before = self.shown.replace(asks.clone());
-        if before.as_ref().is_some_and(|before| before.same(&asks)) {
+        if before.as_ref().is_some_and(|before| before.same(&asks)) && plan == self.planned {
             return;
         }
         // A card the Status's words made is of the same ask.
@@ -66,7 +78,7 @@ impl Follow {
                     .iter()
                     .enumerate()
                     .map(|(k, choice)| {
-                        let named = one(k + 1, &choice.name);
+                        let named = J::obj().with("id", choice_id(k)).with("name", choice.name.as_str());
                         if choice.about.is_empty() { named } else { named.with("about", choice.about.as_str()) }
                     })
                     .collect();
@@ -86,17 +98,17 @@ impl Follow {
                 let choices = vec![one(1, "Submit Answers").with("main", true), one(2, "Cancel").with("no", true)];
                 card = card.with("of", "allow").with("title", "Send these answers?").with("why", said.join("\n")).with("choices", J::Arr(choices));
             }
-            Asks::Plan(plan, shown) => {
+            Asks::Plan(asked, _) => {
                 // It stands in the conversation, over the card.
-                let whole = self.plan(shown);
-                self.events.extend(whole.as_deref().map(|plan| Event::Set(self.reader.planned(plan))));
-                let mut choices: Vec<J> = plan.choices.iter().enumerate().map(|(k, choice)| one(k + 1, &choice.name).with(if k == 0 { "main" } else { "standing" }, true)).collect();
+                self.events.extend(plan.as_deref().map(|plan| Event::Set(self.reader.planned(plan))));
+                let mut choices: Vec<J> = asked.choices.iter().enumerate().map(|(k, choice)| one(k + 1, &choice.name).with(if k == 0 { "main" } else { "standing" }, true)).collect();
                 choices.push(one(choices.len() + 1, "Keep Planning").with("no", true));
                 card = allow_card(card, "ExitPlanMode", &J::obj(), None, None, &self.told.folder);
                 // Answered here only where the plan can be read here.
-                card.set("choices", J::Arr(if whole.is_some() { choices } else { Vec::new() }));
+                card.set("choices", J::Arr(if plan.is_some() { choices } else { Vec::new() }));
             }
         }
+        self.planned = plan;
         if let Some(turn) = self.reader.turn() {
             card.set("turn", turn);
         }
@@ -135,7 +147,7 @@ impl Follow {
         if let Asks::Question(question) = asked {
             self.ended.push((question.title.clone(), None));
         }
-        (self.card, self.shown) = (None, None);
+        (self.card, self.shown, self.planned) = (None, None, None);
         match after {
             Some(Seen::Next(next)) => self.dialog(next),
             // It gets a card once nothing more is drawn of it.
@@ -175,13 +187,14 @@ impl Follow {
     /// Fills in the question on the screen and goes on: what is there after.
     fn fill(&mut self, asked: &Asks, question: &Question, values: &[String]) -> Result<Seen, String> {
         let own = question.choices.len() + 1;
-        let (numbers, words): (Vec<&String>, Vec<&String>) = values.iter().partition(|v| v.parse::<usize>().is_ok_and(|n| (1..own).contains(&n)));
-        let numbers: Vec<usize> = numbers.iter().filter_map(|n| n.parse().ok()).collect();
-        let words = pasted(words.first().map_or("", |w| w.trim()));
+        // A number alone is a word of one's own, as any other.
+        let chosen = |value: &String| (1..own).find(|n| *value == choice_id(n - 1));
+        let numbers: Vec<usize> = values.iter().filter_map(chosen).collect();
+        let words = pasted(values.iter().find(|v| chosen(v).is_none()).map_or("", |w| w.trim()));
         let Seen::Same(Asks::Question(mut now)) = self.seen(asked)? else { return Err(ELSE.into()) };
         // Words typed there are the person's, unless they are these.
         let typed = !now.own.name.is_empty();
-        if typed && (words.is_empty() || !shows(&now.own.name, &words)) {
+        if typed && !written(&now.own.name, &words) {
             return Err(UNSENT.into());
         }
         // In the row for one's own words a digit is a word.
@@ -233,10 +246,14 @@ impl Follow {
         let own = plan.choices.len() + 1;
         let number = answer.str("choice").and_then(|c| c.parse::<usize>().ok()).filter(|n| (1..=own).contains(n)).ok_or(ELSE)?;
         let words = pasted(answer.str("words").unwrap_or_default().trim());
-        let Seen::Same(Asks::Plan(now, _)) = self.seen(asked)? else { return Err(ELSE.into()) };
+        let Seen::Same(Asks::Plan(now, shown)) = self.seen(asked)? else { return Err(ELSE.into()) };
+        // What was answered is the plan the card came with.
+        if self.plan(&shown) != self.planned {
+            return Err(ELSE.into());
+        }
         // Words typed there are the person's, unless they are these.
         let typed = !now.own.name.is_empty();
-        if typed && (number < own || words.is_empty() || !shows(&now.own.name, &words)) {
+        if typed && (number < own || !written(&now.own.name, &words)) {
             return Err(UNSENT.into());
         }
         if number < own {

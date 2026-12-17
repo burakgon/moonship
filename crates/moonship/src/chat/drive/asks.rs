@@ -44,7 +44,8 @@ pub struct Choice {
 
 impl Asks {
     /// The same ask, whatever was ticked or typed in it since and however
-    /// the Terminal's width wraps it.
+    /// the Terminal's width wraps it. Of a plan only its answers are: how
+    /// much of it is in sight is the screen's matter.
     pub fn same(&self, other: &Asks) -> bool {
         let plain = |words: &str| words.split_whitespace().collect::<String>();
         match (self, other) {
@@ -53,7 +54,7 @@ impl Asks {
                 told(one) == told(two)
             }
             (Asks::Plan(one, _), Asks::Plan(two, _)) => one.choices.iter().map(|c| &c.name).eq(two.choices.iter().map(|c| &c.name)),
-            (Asks::Review(_), Asks::Review(_)) => true,
+            (Asks::Review(one), Asks::Review(two)) => plain(&one.concat()) == plain(&two.concat()),
             _ => false,
         }
     }
@@ -144,10 +145,23 @@ pub fn stands(screen: &Screen) -> bool {
     keys(screen).is_some()
 }
 
-/// Whether the dialog that stands there in part may be `asked`: what it has
-/// to choose from is.
+/// Whether the dialog that stands there in part may be `asked`: what there
+/// is of its title and of what it has to choose from is.
 pub fn may_be(screen: &Screen, asked: &Asks) -> bool {
     let Some(keys) = keys(screen) else { return false };
+    if let Asks::Question(question) = asked
+        && let Some(first) = listed(screen, keys).map(|found| found[0].at)
+    {
+        // The names of the questions stand over the title, where the top of
+        // the dialog is in sight.
+        let empty = |at: usize| cells(screen, at).is_empty();
+        let top = (0..first).rev().find(|&at| rule(screen, at)).map_or(0, |at| (at..first).find(|&at| empty(at)).unwrap_or(at + 1));
+        let plain = |words: &str| words.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let said: String = (top..first).map(|at| row(screen, at, 0).0).filter(|t| !part(t)).collect();
+        if !plain(&question.title).ends_with(&plain(&said)) {
+            return false;
+        }
+    }
     let names: Vec<&str> = match asked {
         Asks::Question(question) | Asks::Plan(question, _) => question.choices.iter().map(|c| c.name.as_str()).collect(),
         Asks::Review(_) => vec!["Submit answers", "Cancel"],
@@ -407,7 +421,7 @@ mod tests {
         rows[6] = "    \x1b[2;37m↓ 1 more";
         let part = screen(80, &rows);
         assert!(asks(&part).is_none() && stands(&part));
-        let long = screen(80, &["  about a day: which database?", &one, &two, &own, "", "\x1b[93m ↑ 8 more lines", &keys]);
+        let long = screen(80, &["  a commit?", &one, &two, &own, "", "\x1b[93m ↑ 8 more lines", &keys]);
         assert!(asks(&long).is_none() && stands(&long));
         // It may be the one that has these choices, and is no other.
         let wide = Asks::Question(wide);
@@ -417,6 +431,12 @@ mod tests {
             _ => unreachable!(),
         };
         assert!(!may_be(&long, &other));
+        // Nor one with the same choices that asks another thing.
+        let other = match &wide {
+            Asks::Question(q) => Asks::Question(Question { title: "Which cache?".into(), ..q.clone() }),
+            _ => unreachable!(),
+        };
+        assert!(!may_be(&long, &other) && !may_be(&part, &other));
     }
 
     #[test]
@@ -494,6 +514,10 @@ mod tests {
             "",
             KEYS,
         ];
-        assert_eq!(asks(&screen(80, &rows)), Some(Asks::Review(vec!["Database: PostgreSQL".into(), "Checks: Not answered".into()])));
+        let review = asks(&screen(80, &rows)).unwrap();
+        assert_eq!(review, Asks::Review(vec!["Database: PostgreSQL".into(), "Checks: Not answered".into()]));
+        // With other answers it is another, however wide the screen is.
+        assert!(review.same(&Asks::Review(vec!["Database:".into(), "PostgreSQL".into(), "Checks: Not answered".into()])));
+        assert!(!review.same(&Asks::Review(vec!["Database: SQLite".into(), "Checks: Not answered".into()])));
     }
 }

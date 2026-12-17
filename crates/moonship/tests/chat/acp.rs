@@ -50,7 +50,9 @@ fn an_acp_agent_streams_asks_in_its_own_words_and_a_stop_cancels_every_request_l
     let edits = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(edits.contains(r#""code":"--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n""#) && !edits.contains("partial"), "{edits}");
     assert!(edits.contains(r#""diff":"--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n""#) && edits.contains(r#""step":"call_e""#), "{edits}");
-    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, field(&edits, "id").unwrap()));
+    // It has no way to take words with an answer: they are the next message.
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny","words":"Leave a.rs alone"}}"#, field(&edits, "id").unwrap()));
+    client.until(|l| l.contains("You said: Leave a.rs alone"));
     quiet(&mut client);
     // A stop while a card waits: the card is answered cancelled, the turn
     // ends when the agent says so.

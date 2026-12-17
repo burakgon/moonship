@@ -627,19 +627,20 @@ impl Driver for Acp {
         Ok(true)
     }
 
-    fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+    /// An answer here has no words with it.
+    fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let key = ask.str("id").unwrap_or_default();
         if let Some(yes) = self.gate.answer(key, answer.str("choice").unwrap_or_default()) {
             if !yes {
                 self.events.push(Event::Set(self.gate.refused()));
                 self.events.push(Event::NotStarted);
             }
-            return Ok(());
+            return Ok(false);
         }
         let (id, _) = self.asks.remove(key).ok_or("It no longer waits for this.")?;
         let choice = answer.str("choice").unwrap_or_default();
         self.reply(&id, J::obj().with("outcome", J::obj().with("outcome", "selected").with("optionId", choice)));
-        Ok(())
+        Ok(false)
     }
 
     fn stop(&mut self, hard: bool) -> Result<(), String> {

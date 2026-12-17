@@ -1301,14 +1301,14 @@ impl Driver for Claude {
         Ok(!message.steer)
     }
 
-    fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+    fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let id = ask.str("id").unwrap_or_default();
         if let Some(yes) = self.gate.answer(id, answer.str("choice").unwrap_or_default()) {
             if !yes {
                 self.events.push(Event::Set(self.gate.refused()));
                 self.events.push(Event::NotStarted);
             }
-            return Ok(());
+            return Ok(false);
         }
         let info = self.asks.get(id).ok_or("Claude Code no longer waits for this.")?;
         let words = answer.str("words").filter(|w| !w.trim().is_empty());
@@ -1319,17 +1319,14 @@ impl Driver for Claude {
             for (n, question) in info.input.arr("questions").iter().enumerate() {
                 let given = answer.get("answers").and_then(|a| a.get(&format!("q{}", n + 1)));
                 let Some(given) = given else { continue };
+                let choices = ask.arr("questions").get(n).map(|q| q.arr("choices")).unwrap_or_default();
                 let labels: Vec<String> = given
                     .as_arr()
                     .iter()
                     .filter_map(J::as_str)
                     .map(|value| {
-                        value
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|k| question.arr("options").get(k.wrapping_sub(1)))
-                            .and_then(|o| o.str("label"))
-                            .map_or_else(|| value.to_owned(), str::to_owned)
+                        let chosen = choices.iter().position(|c| c.str("id") == Some(value)).and_then(|k| question.arr("options").get(k));
+                        chosen.and_then(|o| o.str("label")).unwrap_or(value).to_owned()
                     })
                     .collect();
                 if !labels.is_empty() {
@@ -1372,7 +1369,7 @@ impl Driver for Claude {
         }
         self.asks.remove(id);
         self.say(J::obj().with("type", "control_response").with("response", J::obj().with("subtype", "success").with("request_id", request).with("response", response)));
-        Ok(())
+        Ok(choice == "deny")
     }
 
     fn stop(&mut self, hard: bool) -> Result<(), String> {
@@ -1908,6 +1905,12 @@ pub fn uuid_of(key: &str) -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
+/// What names the choice at `at` of a question: nothing a person would
+/// write as an answer of their own, as the number alone may be one.
+pub(super) fn choice_id(at: usize) -> String {
+    format!("choice-{}", at + 1)
+}
+
 /// The card of the questions Claude asks at once.
 fn choose_card(card: J, input: &J) -> J {
     let questions: Vec<J> = input
@@ -1920,7 +1923,7 @@ fn choose_card(card: J, input: &J) -> J {
                 .iter()
                 .enumerate()
                 .map(|(k, o)| {
-                    let mut c = J::obj().with("id", (k + 1).to_string()).with("name", o.str("label").unwrap_or_default());
+                    let mut c = J::obj().with("id", choice_id(k)).with("name", o.str("label").unwrap_or_default());
                     if let Some(about) = o.str("description") {
                         c.set("about", about);
                     }

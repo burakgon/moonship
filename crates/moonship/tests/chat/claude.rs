@@ -162,11 +162,17 @@ fn questions_are_answered_in_claudes_own_words_and_an_approved_plan_leaves_plan_
     let (ms, _, mut client) = claude_chat();
     send(&mut client, "question");
     let card = client.until(|l| l.contains(r#""of":"choose""#)).pop().unwrap();
-    assert!(card.contains(r#"{"id":"q2","title":"Which sizes?","own":true,"choices":[{"id":"1","name":"Small"},{"id":"2","name":"Large"}],"many":true}"#), "{card}");
+    assert!(card.contains(r#"{"id":"q2","title":"Which sizes?","own":true,"choices":[{"id":"choice-1","name":"Small"},{"id":"choice-2","name":"Large"}],"many":true}"#), "{card}");
     let ask = field(&card, "id").unwrap();
-    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["2"],"q2":["1","Medium, please"]}}}}"#));
+    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["choice-2"],"q2":["choice-1","Medium, please"]}}}}"#));
     let turn = quiet(&mut client);
     assert!(turn.contains(r#"Answers: {\"Which color?\":\"Blue\",\"Which sizes?\":\"Small, Medium, please\"}"#), "{turn}");
+    // A number is an answer of one's own as any other words are.
+    send(&mut client, "question");
+    let card = client.until(|l| l.contains(r#""of":"choose""#)).pop().unwrap();
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","answers":{{"q1":["1"]}}}}"#, field(&card, "id").unwrap()));
+    let turn = quiet(&mut client);
+    assert!(turn.contains(r#"Answers: {\"Which color?\":\"1\"}"#), "{turn}");
     // Plan first, then an approved plan: Claude is told to leave plan mode.
     assert!(client.ask(r#"{"do":"option","id":"mode","value":"plan"}"#).contains(r#""ok":true"#));
     logged(&ms, r#""mode":"plan""#);

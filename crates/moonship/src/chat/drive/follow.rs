@@ -126,6 +126,8 @@ pub struct Follow {
     /// titles, with the card of one answered in the Terminal, whose answer
     /// the transcript tells once all are answered.
     ended: Vec<(String, Option<J>)>,
+    /// The plan its card came with, whole, as its file had it.
+    planned: Option<String>,
     /// What a client said to change in a plan: the transcript has it, too.
     change: Option<String>,
     lands: Duration,
@@ -182,6 +184,7 @@ impl Follow {
             answered: Vec::new(),
             held: None,
             ended: Vec::new(),
+            planned: None,
             change: None,
             lands: std::env::var("MOONSHIP_FOLLOW_LANDS_MS").ok().and_then(|ms| ms.parse().ok()).map_or(LANDS, Duration::from_millis),
             drawn: None,
@@ -348,7 +351,7 @@ impl Follow {
                 card = card.with("id", format!("ask-{}-{}", self.told.reports, self.asked)).with("of", "allow");
                 let said = self.told.message.as_str();
                 // Of several questions it tells the first.
-                let told = said.strip_prefix("answer: ").filter(|question| !question.is_empty() && self.answered.is_empty());
+                let told = said.strip_prefix("answer: ").filter(|question| !question.is_empty() && self.ended.is_empty());
                 match told {
                     // Its question, with the answers it offers behind.
                     Some(question) => {
@@ -394,8 +397,14 @@ impl Follow {
         if let Some(asks) = screen.as_ref().and_then(asks::asks) {
             return self.dialog(asks);
         }
-        // Answered there: the Status tells of it, or the next question.
-        if self.shown.is_some() {
+        // Answered there: the Status tells of it, or the next question, which
+        // gets a card once nothing more is drawn of it if it cannot be read.
+        if let Some(shown) = &self.shown {
+            if screen.as_ref().is_some_and(|screen| asks::stands(screen) && !asks::may_be(screen, shown)) {
+                self.asked_there();
+                self.shown = None;
+                self.held = Some(Instant::now() + HELD);
+            }
             return;
         }
         if let Some(until) = self.held {
@@ -713,7 +722,7 @@ impl Follow {
 impl Follow {
     /// Words with an answer are the next message, once the prompt is back:
     /// a no ends Claude Code's turn.
-    fn say_after(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+    fn say_after(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
             let item = said_with(ask, words, "sending");
             let id = item.str("id").unwrap_or_default().to_owned();
@@ -721,7 +730,7 @@ impl Follow {
             let message = Message { id: &id, key: "", text: words, files: &[], steer: false };
             self.send(&message)?;
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -824,18 +833,18 @@ impl Driver for Follow {
 
     /// The number of the answer, pressed once the screen still shows the
     /// same question with the same answers.
-    fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+    fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         if let Some(asked) = self.shown.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id"))) {
             self.choose(&asked, answer)?;
-            if !matches!(asked, Asks::Plan(..)) {
+            // What to change in a plan was told with it.
+            if !matches!(&asked, Asks::Plan(plan, _) if answer.str("choice") == Some((plan.choices.len() + 1).to_string().as_str())) {
                 return self.say_after(ask, answer);
             }
-            // What to change in a plan was told with it.
             if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
                 self.change = Some(words.to_owned());
                 self.events.push(Event::Set(said_with(ask, words, "sent")));
             }
-            return Ok(());
+            return Ok(true);
         }
         let menu = self.menu.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id") && !c.arr("choices").is_empty())).ok_or("Answer it in the Terminal.")?;
         let number: u32 = answer.str("choice").and_then(|c| c.parse().ok()).ok_or("That is not one of the choices.")?;
@@ -915,7 +924,7 @@ fn shows_tool(screen: &vt::Screen, name: &str, input: &J) -> bool {
     }
 }
 
-/// Whether the prompt shows what was pasted: its beginning, or Claude
+/// Whether the field shows what was just pasted: its beginning, or Claude
 /// Code's short form of a long paste.
 fn shows(draft: &str, words: &str) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");

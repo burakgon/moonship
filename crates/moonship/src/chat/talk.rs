@@ -1164,22 +1164,26 @@ impl Talk {
             answer.set("words", words);
         }
         answer.set("key", key);
-        driver.answer(&ask, &answer)?;
+        let told = driver.answer(&ask, &answer)?;
         ask.set("state", "answered");
         ask.set("answer", answer);
-        // Words with an answer are the person's, as any message of theirs.
-        let said = words.filter(|_| !driver.follows()).map(|words| {
-            let mut said = crate::chat::drive::follow::said_with(&ask, words, "sent");
-            for (key, value) in [("turn", ask.str("turn")), ("by", who.inside.then_some(who.by.as_str()))] {
-                if let Some(value) = value {
-                    said.set(key, value);
+        self.put(ask.clone());
+        // Words with an answer are the person's, as any message of theirs:
+        // what the agent did not get with it goes to it next.
+        match words.filter(|_| !driver.follows()) {
+            Some(words) if told => {
+                let mut said = crate::chat::drive::follow::said_with(&ask, words, "sent");
+                for (key, value) in [("turn", ask.str("turn")), ("by", who.inside.then_some(who.by.as_str()))] {
+                    if let Some(value) = value {
+                        said.set(key, value);
+                    }
                 }
+                self.put(said);
             }
-            said
-        });
-        self.put(ask);
-        if let Some(said) = said {
-            self.put(said);
+            Some(words) => {
+                self.send(who, &format!("{key}-words"), &J::obj().with("text", words), driver)?;
+            }
+            None => {}
         }
         Ok(J::obj())
     }
@@ -1418,6 +1422,8 @@ mod tests {
         sent: Vec<String>,
         answered: Vec<J>,
         turns: bool,
+        /// Words go along with an answer.
+        told: bool,
     }
 
     impl Driver for Taker {
@@ -1428,9 +1434,9 @@ mod tests {
             self.sent.push(message.text.to_owned());
             Ok(self.turns && !message.steer)
         }
-        fn answer(&mut self, _ask: &J, answer: &J) -> Result<(), String> {
+        fn answer(&mut self, _ask: &J, answer: &J) -> Result<bool, String> {
             self.answered.push(answer.clone());
-            Ok(())
+            Ok(self.told)
         }
         fn stop(&mut self, _hard: bool) -> Result<(), String> {
             Ok(())
@@ -1548,6 +1554,33 @@ mod tests {
         let again = t.request(&person(), &request(r#"{"key":"a","do":"answer","ask":"i40","choice":"allow"}"#), &mut d);
         assert!(again.contains(r#""ok":true"#), "{again}");
         assert_eq!(d.answered.len(), 1);
+    }
+
+    /// What is written with an answer is never lost, and never said to be
+    /// with an agent that does not have it.
+    #[test]
+    fn words_with_an_answer_are_told_with_it_or_are_the_next_message() {
+        for told in [true, false] {
+            let mut t = talk(if told { "words-told" } else { "words-next" });
+            let mut d = Taker { told, turns: true, ..Taker::default() };
+            // An agent that reads nothing while it works, as Antigravity.
+            t.apply(Event::State(request(r#"{"can":["stop","queue"]}"#)), &mut d);
+            t.request(&person(), &request(r#"{"key":"s","do":"send","text":"Go"}"#), &mut d);
+            t.put(request(r#"{"id":"i40","kind":"ask","of":"allow","title":"Run this command?","choices":[{"id":"allow","name":"Allow"},{"id":"deny","name":"Don't Allow","no":true}],"state":"open"}"#));
+            let asked = request(r#"{"key":"a","do":"answer","ask":"i40","choice":"deny","words":"Use trash"}"#);
+            for _ in 0..2 {
+                assert!(t.request(&person(), &asked, &mut d).contains(r#""ok":true"#));
+                t.keys.clear();
+            }
+            let said: Vec<J> = t.recent(9).into_iter().filter(|i| i.str("kind") == Some("user") && i.str("text") != Some("Go")).collect();
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert_eq!((said[0].str("text"), said[0].str("state")), (Some("Use trash"), Some(if told { "sent" } else { "waiting" })));
+            // After the turn it goes.
+            assert_eq!(d.sent, ["Go"]);
+            t.apply(Event::Ended("done"), &mut d);
+            t.next(&mut d);
+            assert_eq!(d.sent, if told { vec!["Go"] } else { vec!["Go", "Use trash"] });
+        }
     }
 
     #[test]

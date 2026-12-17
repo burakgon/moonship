@@ -334,7 +334,7 @@ impl Driver for Setup {
         self.inner.send(message)
     }
 
-    fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+    fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         self.inner.answer(ask, answer)
     }
 

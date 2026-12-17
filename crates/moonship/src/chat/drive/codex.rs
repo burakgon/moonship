@@ -616,7 +616,7 @@ impl Driver for Codex {
         Ok(true)
     }
 
-    fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+    fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let id = ask.str("id").unwrap_or_default();
         let info = self.asks.remove(id).ok_or("Codex no longer waits for this.")?;
         let result = if info.kind == "item/tool/requestUserInput" {
@@ -635,12 +635,14 @@ impl Driver for Codex {
         };
         self.reply(&info.request, result);
         // "Don't, do this instead": the words go to the turn as a message.
+        let mut told = false;
         if let (Some(words), Some(turn)) = (answer.str("words").filter(|w| !w.trim().is_empty()), self.turn.clone()) {
+            told = true;
             let input = J::Arr(vec![J::obj().with("type", "text").with("text", words)]);
             self.call("turn/steer", J::obj().with("threadId", self.thread.as_str()).with("expectedTurnId", turn).with("input", input), "steer", false);
         }
         let _ = info.input;
-        Ok(())
+        Ok(told)
     }
 
     fn stop(&mut self, hard: bool) -> Result<(), String> {

@@ -188,10 +188,10 @@ impl Driver for Player {
         Ok(false)
     }
 
-    fn answer(&mut self, ask: &J, _answer: &J) -> Result<(), String> {
+    fn answer(&mut self, ask: &J, _answer: &J) -> Result<bool, String> {
         let id = ask.str("id").unwrap_or_default();
         self.open.retain(|o| o != id);
-        Ok(())
+        Ok(true)
     }
 
     fn commands(&mut self) -> J {

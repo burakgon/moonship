@@ -275,8 +275,10 @@ pub trait Driver {
     fn events(&mut self) -> Vec<Event>;
     /// Gives the agent a message: true when this begins a turn.
     fn send(&mut self, message: &Message) -> Result<bool, String>;
-    /// The person's answer to an ask, before the card closes.
-    fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String>;
+    /// The person's answer to an ask, before the card closes: whether the
+    /// agent has the words given with it, too. Else they are the person's
+    /// next message.
+    fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String>;
     fn stop(&mut self, hard: bool) -> Result<(), String>;
     fn option(&mut self, id: &str, value: &J) -> Result<(), String>;
     fn act(&mut self, item: &J, action: &str) -> Result<(), String>;
