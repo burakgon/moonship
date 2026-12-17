@@ -3893,6 +3893,54 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
+    /// Codex and Antigravity typed in a shell are chats from their first
+    /// message on, through the servers they run for themselves: what is said
+    /// and allowed here is in the Terminal
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
+    func testACodexAndAnAntigravityInATerminalAreChatsToo() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-ins (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture()
+        for (program, name) in [("codex", "Codex"), ("agy", "Antigravity")] {
+            button("workspace-new-tab").tap()
+            app.buttons["Terminal"].firstMatch.tap()
+            let grid = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+            ).firstMatch
+            func shows(_ words: String) -> Bool {
+                XCTWaiter().wait(
+                    for: [
+                        XCTNSPredicateExpectation(
+                            predicate: NSPredicate(format: "value CONTAINS %@", words), object: grid)
+                    ], timeout: 20) == .completed
+            }
+            button("keyboard").tap()
+            app.typeText("\"$HOME/stand-ins/\(program)\"\n")
+            XCTAssertTrue(shows("Stand-in \(name) in a terminal"), app.debugDescription)
+            app.typeText("begun in a terminal\n")
+            XCTAssertTrue(shows("You said: begun in a terminal"), grid.debugDescription)
+            XCTAssertTrue(app.buttons["change-form"].waitForExistence(timeout: 10), app.debugDescription)
+            button("change-form").tap()
+            XCTAssertTrue(said("You said: begun in a terminal").waitForExistence(timeout: 10), app.debugDescription)
+            capture("\(name) as a chat", fold: false)
+            write("approve cargo bench", in: element("chat-field"))
+            let allow = element("ask-allow")
+            XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
+            capture("\(name) asks", fold: false)
+            press(allow)
+            XCTAssertTrue(said("Finished.").waitForExistence(timeout: 20), app.debugDescription)
+            capture("\(name) went on", fold: false)
+            button("change-form").tap()
+            XCTAssertTrue(grid.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(shows("Finished."), grid.debugDescription)
+            button("workspace-menu").tap()
+            button("Close tab").tap()
+            button("confirm-close").tap()
+            XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
+        }
+    }
+
     /// An agent at work in a Terminal is never stopped to go on as a chat
     /// without a yes; with it, Esc stops it, and the conversation goes on
     /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).

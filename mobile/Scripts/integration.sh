@@ -88,6 +88,10 @@ if [[ "${MS_TEST_CHAT_AGENT:-}" == 1 ]]; then
     # chat started here talks with it, and no real agent runs.
     mkdir -p "$dir/.local/bin"
     install -m 700 crates/moonship/tests/chat/claude.pl "$dir/.local/bin/claude"
+    # Those of Codex and Antigravity are typed by their path: no menu has them.
+    mkdir -p "$dir/stand-ins"
+    install -m 700 crates/moonship/tests/chat/shared.pl "$dir/stand-ins/codex"
+    install -m 700 crates/moonship/tests/chat/agy.pl "$dir/stand-ins/agy"
     # What it asks: `ask three`, `ask lone` and `plan burns`, typed to it.
     mkdir -p "$dir/records"
     cat >"$dir/records/three.jsonl" <<'ASKS'
