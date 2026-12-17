@@ -240,7 +240,7 @@ private fun FloatingBrowserTools(page: BrowserPage) {
 private fun BrowserMenu(fleet: Fleet, page: BrowserPage, tab: WebTab, open: Boolean, dismiss: () -> Unit) {
     val context = LocalContext.current
     val private = page.once != null
-    DropdownMenu(open, dismiss) {
+    Menu(open, dismiss) {
         Choice(G.RefreshCw, R.string.refresh, "browser-reload", enabled = tab.ready) { dismiss(); tab.refresh() }
         if (!private) {
             Choice(G.Plus, R.string.web_new, "web-new") { dismiss(); page.address(false) }

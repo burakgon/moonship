@@ -369,7 +369,7 @@ private fun Chip(label: String, tag: String, opens: Boolean, leading: @Composabl
             Text(label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
             if (opens) Sign(S.Down, tint = ink.quiet, size = 12.dp)
         }
-        if (opens) DropdownMenu(open, { open = false }) { menu { open = false } }
+        if (opens) Menu(open, { open = false }) { menu { open = false } }
     }
 }
 

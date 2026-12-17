@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -216,7 +215,7 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
                 Spacer(Modifier.width(6.dp))
                 Box {
                     ShelfButton(S.Plus, t(R.string.key_more), Modifier.testTag("terminal-more"), enabled = target.enabled) { more = true }
-                    DropdownMenu(more, { more = false }) {
+                    Menu(more, { more = false }) {
                         // The open menu holds the window's focus, so the keys' own check would refuse every choice:
                         // the terminal only has to be the same one, still there.
                         val here = Target(session)

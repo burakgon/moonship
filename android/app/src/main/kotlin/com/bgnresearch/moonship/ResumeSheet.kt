@@ -162,7 +162,7 @@ internal fun ConversationRow(fleet: Fleet, host: Computer, row: Conversation, as
                 Text(aside, color = ink.muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        DropdownMenu(menu, { menu = false }) {
+        Menu(menu, { menu = false }) {
             for (chat in offers) Choice(if (chat) G.MessagesSquare else G.SquareTerminal,
                 if (chat) R.string.resume_chat else R.string.resume_terminal, if (chat) "resume-as-chat" else "resume-in-terminal") {
                 menu = false

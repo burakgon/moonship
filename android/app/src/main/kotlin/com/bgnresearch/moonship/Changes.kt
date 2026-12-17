@@ -224,7 +224,7 @@ private fun StepsMenu(fleet: Fleet, page: ReviewPage, steps: List<Step>, open: B
     val link = { url: String ->
         try { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } catch (_: ActivityNotFoundException) {}
     }
-    DropdownMenu(open, dismiss) {
+    Menu(open, dismiss) {
         for (step in steps.filter { it != Step.Delete }) DropdownMenuItem(text = { Text(label(step, page)) },
             modifier = Modifier.testTag("step-" + step.name.lowercase()), onClick = { dismiss(); take(fleet, page, step, link) })
         if (Step.Delete in steps) {

@@ -382,7 +382,7 @@ private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
                 }
             }
         }
-        DropdownMenu(menu, { menu = false }) {
+        Menu(menu, { menu = false }) {
             if (host.profile.isBridge && host.projects.available) {
                 MenuChoice(R.string.new_space_menu) { menu = false; fleet.newWorkspace(host) }
                 MenuChoice(R.string.open_folder_here) { menu = false; fleet.open(AddProject(host)) }
@@ -460,7 +460,7 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
             if (pull != null) Text("#$pull", color = ink.muted, fontSize = size.line.sp, maxLines = 1)
             if (live && speaker != null) SessionMark(speaker)
         }
-        DropdownMenu(menu, { menu = false }) {
+        Menu(menu, { menu = false }) {
             if (usable || !host.profile.isBridge) MenuChoice(R.string.new_tab_here, "row-new-tab") {
                 menu = false
                 if (usable) host.projects.open(fleet, row) else { fleet.show(host); host.openShell() }
@@ -571,7 +571,7 @@ private fun StartRow(fleet: Fleet, start: Starting, hue: Int, size: ListSize) {
                 }
                 if (failed != null) Sign(S.Failed, tint = ink.danger, size = 20.dp) else WorkSign(size = 20.dp)
             }
-            DropdownMenu(menu, { menu = false }) {
+            Menu(menu, { menu = false }) {
                 MenuChoice(R.string.start_again) { menu = false; fleet.again(start) }
                 MenuChoice(R.string.start_dismiss, "start-dismiss") { menu = false; fleet.starts.remove(start) }
             }

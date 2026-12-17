@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -90,7 +89,7 @@ internal fun ChatFullness(state: ChatState?) {
                 drawArc(arc, -90f, (360f * used / of).coerceIn(10f, 360f), false, Offset(inset, inset), size, style = line)
             }
         }
-        DropdownMenu(told, { told = false }) {
+        Menu(told, { told = false }) {
             Text(words, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("chat-fullness-words"), color = ink.text, fontSize = 15.sp)
         }
     }

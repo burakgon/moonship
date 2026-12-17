@@ -191,7 +191,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                         .semantics { contentDescription = label }.testTag("chat-add"), contentAlignment = Alignment.Center) {
                         Sign(S.Plus, tint = ink.muted, size = 19.dp)
                     }
-                    DropdownMenu(adding, { adding = false }) {
+                    Menu(adding, { adding = false }) {
                         if (chat?.can?.contains("images") != false) {
                             Choice(G.Image, R.string.key_photo, "chat-photo") {
                                 adding = false; pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -217,7 +217,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                         if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
                         else Glyph(G.ArrowUp, tint = ink.base, size = 18.dp)
                     }
-                    DropdownMenu(sendMenu, { sendMenu = false }) {
+                    Menu(sendMenu, { sendMenu = false }) {
                         if (steer) Choice(G.Send, R.string.chat_send_now, "chat-send-now") { sendMenu = false; send(true) }
                         Choice(G.ListOrdered, R.string.chat_queue, "chat-queue") { sendMenu = false; send(false) }
                     }

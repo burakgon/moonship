@@ -207,7 +207,7 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
                         overflow = TextOverflow.Ellipsis, color = if (active) ink.text else ink.muted,
                         fontWeight = if (active) FontWeight.Medium else FontWeight.Normal)
                 }
-                DropdownMenu(options == id, { options = null }) {
+                Menu(options == id, { options = null }) {
                     val target = Target(session)
                     Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { options = null; state.rename = target }
                     Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) {
@@ -275,7 +275,7 @@ internal fun Choice(icon: G, text: Int, tag: String = "", danger: Boolean = fals
 @Composable
 private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit) {
     val host = state.host
-    DropdownMenu(open, dismiss) {
+    Menu(open, dismiss) {
         Choice(G.SquareTerminal, R.string.terminal, "launch-shell") { dismiss(); state.stateNewTab() }
         val session = host.selectedSession
         if (host.profile.isBridge && session != null) {
@@ -303,7 +303,7 @@ private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit
 private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismiss: () -> Unit) {
     val host = target.host
     fun go(page: Panel) { dismiss(); if (target.selected) state.fleet.open(page) }
-    DropdownMenu(open, dismiss) {
+    Menu(open, dismiss) {
         Choice(G.Search, R.string.space_find, "terminal-find") { dismiss(); state.finding = target }
         if (host.canUseFiles || !target.session.raw) Choice(G.Folder, R.string.files, "workspace-files") {
             if (host.canUseFiles) go(FileBrowser(host, target.session)) else go(ProjectFilesPage(target.session))

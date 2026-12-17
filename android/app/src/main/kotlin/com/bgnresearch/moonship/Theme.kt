@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,8 +60,10 @@ internal data class Ink(
     val text: Color, val muted: Color, val quiet: Color,
     val tint: Color, val onTint: Color, val end: Color,
     val good: Color, val warning: Color, val danger: Color, val terminal: TerminalTheme,
-    /** Sheets, menus and questions: one surface in each theme. */
+    /** Sheets and questions: one surface in each theme. */
     val card: Color = layer,
+    /** Menus: a step above what they open over, a sheet too. */
+    val menu: Color = Color.White,
 )
 
 private val night = Ink(
@@ -68,12 +71,12 @@ private val night = Ink(
     Color(0xFFF5F5F7), Color(0xFFABAEBA), Color(0xFF999DA9),
     Color(0xFF91B8FF), Color(0xFF122853), Color(0xFFACC9FF),
     Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF453A),
-    TerminalTheme.Dark.copy(foreground = 0xf2f2f7, background = 0x1c1c1e, cursor = 0x0a84ff),
+    TerminalTheme.Dark.copy(foreground = 0xf2f2f7, background = 0x1c1c1e, cursor = 0x0a84ff), menu = Color(0xFF34353C),
 )
 private val black = night.copy(
     base = Color.Black, layer = Color(0xFF161618), raised = Color(0xFF3A3A3C),
     text = Color(0xFFE8E8ED), muted = Color(0xFF8E8E93), quiet = Color(0xFF797980),
-    hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled, card = Color(0xFF161618),
+    hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled, card = Color(0xFF161618), menu = Color(0xFF222225),
 )
 private val day = Ink(
     false, Color(0xFFF3F4F7), Color.White, Color(0xFFDEE5F4), Color(0xFFDDDFE5),
@@ -128,6 +131,14 @@ internal fun terminalStyle(): TerminalStyle {
         haptics = p.haptics, reduceMotion = p.reduceMotion,
     )
 }
+
+/** Every menu of the app: round as its other cards, with an edge that keeps it apart from the sheet or the black screen it
+ * opens over. */
+@Composable
+internal fun Menu(open: Boolean, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) = DropdownMenu(
+    open, dismiss, shape = RoundedCornerShape(14.dp), containerColor = ink.menu, tonalElevation = 0.dp,
+    border = BorderStroke(1.dp, ink.text.copy(alpha = if (ink.dark) .14f else .08f)), content = content,
+)
 
 @Composable
 internal fun Glyph(icon: G, modifier: Modifier = Modifier, tint: Color = ink.text, size: Dp = 22.dp) {
