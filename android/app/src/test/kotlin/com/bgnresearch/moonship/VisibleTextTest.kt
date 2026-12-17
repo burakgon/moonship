@@ -6,7 +6,7 @@ import org.junit.Test
 /** An approval never hides what it asks for: control characters, line breaks and bidirectional marks show as what they are. */
 class VisibleTextTest {
     @Test fun onlyTheLineBreaksOfWhatIsGivenHaveASign() {
-        fun card(more: String) = ChatItem(org.json.JSONObject("""{"id":"i1","kind":"ask","of":"allow"$more}"""))
+        fun card(more: String) = org.json.JSONObject("""{"id":"i1","kind":"ask","of":"allow"$more}""")
         assertEquals("set -e␊\ncp a b", given(card(""), "set -e\ncp a b"))
         // Read from the agent's screen: the breaks are the screen's.
         assertEquals("set -e\ncp a b", given(card(""","drawn":true"""), "set -e\ncp a b"))

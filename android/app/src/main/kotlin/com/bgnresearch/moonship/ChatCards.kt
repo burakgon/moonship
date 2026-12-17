@@ -128,7 +128,7 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
             val quiet = ink.quiet
             // A diff's lines are a file's lines: its breaks are plain; a command's show as ␊.
             val text = remember(diff, code, added) { if (diff.isNotEmpty()) diffText(visible(diff, breaks = false), added, removed, quiet)
-                else androidx.compose.ui.text.AnnotatedString(given(card, code)) }
+                else androidx.compose.ui.text.AnnotatedString(given(card.json, code)) }
             AskedCode(room, card, text, codeEnd, (space * .45f).coerceIn(64.dp, 260.dp)) { codeSeen = true }
         }
         if (card.json.optBoolean("cut") && room.fetched[card.id] == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 8.dp),
@@ -228,8 +228,8 @@ internal fun diffText(diff: String, added: Color, removed: Color, quiet: Color) 
 
 /** What an approval is for, as it is: its own line breaks as ␊. Those of a tool's input as JSON are its layout, and
  * those of one read from the agent's screen (`"drawn":true`) are the screen's: neither is part of what is given. */
-internal fun given(card: ChatItem, code: String): String =
-    visible(code, breaks = !card.json.optBoolean("drawn") && !code.trimStart().let { it.startsWith("{") || it.startsWith("[") })
+internal fun given(card: org.json.JSONObject, code: String): String =
+    visible(code, breaks = !card.optBoolean("drawn") && !code.trimStart().let { it.startsWith("{") || it.startsWith("[") })
 
 /** What a program will be given, as it is: line breaks as ␊ (and a break), other control characters as their pictures,
  * bidirectional and invisible marks as ‹U+202E›. [breaks] false keeps a line break as a plain break. */
