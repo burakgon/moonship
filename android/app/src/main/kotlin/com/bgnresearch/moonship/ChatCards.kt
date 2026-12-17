@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.*
@@ -65,8 +66,9 @@ private fun CardFrame(tag: String, content: @Composable ColumnScope.() -> Unit) 
 
 @Composable
 private fun CardTitle(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        AskSign(size = 20.dp)
+    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        // Beside the first line, however many there are.
+        Box(Modifier.heightIn(min = with(LocalDensity.current) { 22.sp.toDp() }), contentAlignment = Alignment.Center) { AskSign(size = 20.dp) }
         Text(text, Modifier.semantics { heading() }, color = ink.text, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
     }
 }
