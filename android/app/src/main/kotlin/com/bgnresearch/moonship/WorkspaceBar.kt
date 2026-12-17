@@ -174,17 +174,21 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
     val document = host.selectedSession?.document
     var adding by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(current, ids, documents, document) {
+    LaunchedEffect(current, ids, documents, document, host.selectedSession?.tabTitle) {
         val at = if (document == null) ids.indexOf(current) else ids.size + documents.indexOf(document)
         if (at < 0) return@LaunchedEffect
+        // Once it is laid out: one that got another name can have grown out of sight.
+        withFrameNanos { }
         val visible = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
         if (visible == null || visible.offset < 0 || visible.offset + visible.size > scroll.layoutInfo.viewportEndOffset)
             scroll.animateScrollToItem(at)
     }
     Row(Modifier.fillMaxWidth().height(if (wide) 52.dp else 44.dp).padding(end = if (wide) 6.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically) {
-    LazyRow(Modifier.weight(1f).height(44.dp).testTag("workspace-tabs"), state = scroll,
-        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
+    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+    // No wider than its tabs: "+" follows them, and stays in sight however many there are.
+    LazyRow(Modifier.weight(1f, fill = false).height(44.dp).testTag("workspace-tabs"), state = scroll,
+        contentPadding = PaddingValues(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         items(ids, key = { it }) { id ->
             val session = host.sessions[id] ?: return@items
@@ -234,16 +238,15 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
                 }
             }
         }
-        item("new") {
-            Box {
-                val label = t(R.string.new_tab_here)
-                Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).clickable(enabled = host.interactive, role = Role.Button) { adding = true }
-                    .semantics { contentDescription = label }.testTag("workspace-new-tab"), contentAlignment = Alignment.Center) {
-                    Sign(S.Plus, tint = ink.muted, size = 18.dp)
-                }
-                NewTabMenu(state, adding) { adding = false }
-            }
+    }
+    Box(Modifier.padding(top = 4.dp, bottom = 6.dp, end = 8.dp)) {
+        val label = t(R.string.new_tab_here)
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).clickable(enabled = host.interactive, role = Role.Button) { adding = true }
+            .semantics { contentDescription = label }.testTag("workspace-new-tab"), contentAlignment = Alignment.Center) {
+            Sign(S.Plus, tint = ink.muted, size = 18.dp)
         }
+        NewTabMenu(state, adding) { adding = false }
+    }
     }
     if (wide) WideTools(state)
     }

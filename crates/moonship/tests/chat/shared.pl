@@ -386,7 +386,7 @@ sub line {
     }
     if ($line =~ m{^/new}) { report('clear=1'); $thread = undef; $next = uuid(); status('idle'); return shown('a new conversation') }
     if ($line =~ m{^/open (\d+)}) { report('clear=1'); ($thread) = (grep { !$_->{parent} } sort { $a->{n} <=> $b->{n} } values %threads)[$1]; titled_anew(); tells($thread); status('idle'); return shown('opened') }
-    if ($line eq '/rewind') { rewind($thread, 'thread/closed', 'thread/reverted'); return shown('reverted') }
+    if ($line eq '/rewind') { reverts($thread, 'thread/closed', 'thread/reverted'); return shown('reverted') }
     if ($line eq '/fork') {
         my $from = $thread;
         $next = uuid();
@@ -423,7 +423,7 @@ sub line {
     begins($thread, [{ type => 'text', text => $line }], uuid());
 }
 # The last turn taken back, and all that came in it.
-sub rewind {
+sub reverts {
     my ($t, @told) = @_;
     my $turn = pop @{ $t->{turns} };
     @{ $t->{items} } = grep { $_->{turnId} ne $turn->{id} } @{ $t->{items} };
@@ -498,7 +498,7 @@ while (1) {
         chomp(my $id = <$file> // '');
         close $file;
         unlink "$home/stand-in-rewind";
-        rewind($threads{$id}, 'thread/reverted') if $threads{$id};
+        reverts($threads{$id}, 'thread/reverted') if $threads{$id};
     }
     if ($daemon && open my $file, '<', "$home/stand-in-name") {
         chomp(my ($id, $name) = <$file>);

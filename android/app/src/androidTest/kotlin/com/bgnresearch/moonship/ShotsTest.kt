@@ -848,6 +848,82 @@ internal class ShotsTest : ProjectClient() {
         }
     }
 
+    /** From the "+": Codex as a chat of its own, whose turn goes on while its Terminal is shown and which loses what is taken
+     * back there, and Antigravity in a Terminal. Each tab is called by its conversation (run with joined=chat). */
+    @Test fun chatEvery() {
+        home()
+        openMain()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        fun plus(item: String): Int {
+            val before = ui.runOnUiThread { host.selected }
+            press("workspace-new-tab")
+            Thread.sleep(500)
+            click(item)
+            var terminal = 0
+            waitFor("$item opened", 30_000) { terminal = host.selected ?: 0; terminal != before && host.sessions[terminal] != null }
+            return terminal
+        }
+        fun called(terminal: Int, name: String) {
+            val there = runCatching { waitFor("called $name", 20_000) { host.sessions[terminal]?.tabTitle == name } }
+            assertTrue("\"$name\" is called \"${ui.runOnUiThread { host.sessions[terminal]?.tabTitle }}\"", there.isSuccess)
+        }
+        waitFor("the computer holds chats with Codex", 20_000) { "codex" in host.projects.listing.chatAgents }
+        val codex = plus("launch-chat-codex")
+        waitFor("its chat", 30_000) { host.chat(codex)?.state != null }
+        val room = ui.runOnUiThread { host.chat(codex)!! }
+        called(codex, "Codex")
+        fun write(words: String) {
+            ui.onNodeWithTag("chat-field").performTextInput(words)
+            ui.onNodeWithTag("chat-send").performClick()
+        }
+        fun said(words: String) = waitFor(words, 20_000) { room.items.any { it.kind == "text" && words in it.text } }
+        fun asked(words: String) = ui.runOnUiThread { room.items.any { it.kind == "user" && it.text == words } }
+        // A project it does not know: whether to trust it comes first, and the words wait.
+        write("begun from the phone")
+        waitFor("the trust question", 30_000) { room.asking?.json?.optBoolean("trust") == true }
+        Thread.sleep(800)
+        capture("every-codex-trust-$theme")
+        val trust = ui.runOnUiThread { room.asking!!.id }
+        ui.onNodeWithTag("allow-main-$trust").performClick()
+        said("You said: begun from the phone")
+        called(codex, "begun from the phone")
+        waitFor("its turn over") { room.state?.working == false }
+        write("slow and long")
+        waitFor("its words come", 20_000) { room.items.any { it.kind == "text" && "word9" in it.text } }
+        capture("every-codex-works-$theme")
+        // Nobody is asked: the turn goes on there.
+        press("workspace-form")
+        waitFor("its Terminal", 30_000) { room.state?.form == "terminal" }
+        assertEquals(null, ui.runOnUiThread { room.formQuestion })
+        val session = ui.runOnUiThread { host.sessions[codex]!! }
+        waitFor("Codex's own program", 30_000) { session.screen?.text?.contains("resumed ") == true }
+        assertTrue("it still works", ui.runOnUiThread { room.state?.working == true })
+        Thread.sleep(600)
+        capture("every-codex-terminal-$theme")
+        // Taken back there, it is gone from the chat with its answer.
+        ui.runOnUiThread { session.write("/rewind\r".toByteArray()) }
+        waitFor("taken back", 20_000) { room.items.none { it.kind == "user" && it.text == "slow and long" } }
+        press("workspace-form")
+        waitFor("a chat again", 30_000) { room.state?.form == "chat" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(asked("begun from the phone"))
+        assertTrue(ui.runOnUiThread { room.items.none { it.kind == "text" && "word9" in it.text } })
+        write("and once more")
+        said("You said: and once more")
+        Thread.sleep(800)
+        capture("every-codex-back-$theme")
+        // Antigravity in a Terminal.
+        val agy = plus("launch-agy")
+        val other = ui.runOnUiThread { host.sessions[agy]!! }
+        waitFor("Antigravity", 30_000) { other.screen?.text?.contains("Stand-in Antigravity in a terminal") == true }
+        called(agy, "Antigravity")
+        ui.runOnUiThread { other.write("draw the rows again\r".toByteArray()) }
+        called(agy, "draw the rows again")
+        Thread.sleep(800)
+        capture("every-agy-$theme")
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
     /** Claude Code's own questions, asked in a Terminal one after another, and what to change in its plan: answered from the
      * chat, which says why an answer did not go and leads to the Terminal then (run with claude=chat). */
     @Test fun chatQuestions() {
