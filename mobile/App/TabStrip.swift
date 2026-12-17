@@ -225,6 +225,11 @@ struct TabStrip: View {
                         }
                     }
                     Divider()
+                    if host.resumes {
+                        Button("Resume a conversation…", systemImage: "clock.arrow.circlepath") {
+                            fleet.panel = .resume(host.id)
+                        }
+                    }
                     Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
                 }
             } label: {

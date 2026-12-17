@@ -344,6 +344,8 @@ struct PanelContent: View {
             if let c = host(h) { WorkspaceDeletion(host: c, item: item) } else { unavailable }
         case .addProject(let h):
             if let c = host(h) { AddProject(host: c) } else { unavailable }
+        case .resume(let h):
+            if let c = host(h) { ResumeSheet(host: c) } else { unavailable }
         case .changes(let h, let id):
             if let c = host(h), let t = c.terminals[id] { ChangesView(host: c, terminal: t) } else { unavailable }
         case .live(let h, let kind): if let c = host(h) { LiveScreens(host: c, preferred: kind) } else { unavailable }

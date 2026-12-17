@@ -20,6 +20,8 @@ enum Panel: Identifiable {
     case newWorkspace(UUID, ProjectWorkspace?)
     case delete(UUID, ProjectWorkspace)
     case addProject(UUID)
+    /// The conversations of a computer's agents, to go on with one.
+    case resume(UUID)
     case browser(UUID)
     case live(UUID, SharedSurface.Kind?)
     case send(UUID, TerminalID)
