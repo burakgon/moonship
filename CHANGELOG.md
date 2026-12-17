@@ -22,7 +22,7 @@
 
 - A link to a file in an answer opens it in Files, at the line it names. A file that is not in the project is shown in its folder. Such links did nothing before.
 - The tab of an agent you started by typing its name in a shell has that name, where it sets no title of its own. An Antigravity stood there as “zsh”.
-- The numbers of a long list in an answer are all there. From 10 on the window drew “…” in their place.
+- The numbers of a long list in an answer are all there, and its lines stand under each other. From 10 on the window drew “…” in their place.
 - A turn that changed one file says “1 file”.
 - A phone connected to your Mac directly always shows the terminals your window shows. Opened from a shell with a temporary folder of its own, Moonship showed the phone an empty one.
 

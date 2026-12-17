@@ -606,7 +606,10 @@ internal class ShotsTest : ProjectClient() {
             waitFor("a shell", 20_000) { terminal = host.selected ?: 0; terminal != before && host.sessions[terminal]?.screen != null }
             val session = ui.runOnUiThread { host.sessions[terminal]!! }
             fun type(words: String) = ui.runOnUiThread { session.write("$words\r".toByteArray()) }
-            fun shows(words: String) = waitFor("$words in the Terminal", 20_000) { session.screen?.text?.contains(words) == true }
+            fun shows(words: String) {
+                val there = runCatching { waitFor("$words in the Terminal", 20_000) { session.screen?.text?.contains(words) == true } }
+                assertTrue("\"$words\" is not in: ${ui.runOnUiThread { session.screen?.text }}", there.isSuccess)
+            }
             fun said(words: String) = waitFor(words, 20_000) { host.talk(terminal)?.items.orEmpty().any { it.kind == "text" && words in it.text } }
             fun write(words: String) {
                 ui.onNodeWithTag("chat-field").performTextInput(words)

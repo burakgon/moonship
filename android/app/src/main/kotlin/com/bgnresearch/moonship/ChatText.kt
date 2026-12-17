@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
@@ -160,6 +161,10 @@ private fun Block(block: MdBlock, link: (String) -> Unit, copy: (String) -> Unit
             ChatMarkdownView(block.blocks, link, copy, Modifier.padding(start = 12.dp), ink.muted)
         }
         is MdBlock.Listing -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line)
+            // As wide as the last number, so that the words of all stand in line.
+            val last = if (block.ordered) rememberTextMeasurer().measure("${block.start + block.items.size - 1}.", style).size.width else 0
+            val wide = maxOf(16.dp, with(LocalDensity.current) { last.toDp() }) + 6.dp
             block.items.forEachIndexed { index, item ->
                 Row {
                     val mark = when {
@@ -167,8 +172,8 @@ private fun Block(block: MdBlock, link: (String) -> Unit, copy: (String) -> Unit
                         block.ordered -> "${block.start + index}."
                         else -> "•"
                     }
-                    Text(mark, Modifier.widthIn(min = 22.dp).padding(end = 6.dp), color = if (item.check == true) ink.good else ink.muted,
-                        fontSize = ChatSizes.text, lineHeight = ChatSizes.line, textAlign = TextAlign.End)
+                    Text(mark, Modifier.widthIn(min = wide).padding(end = 6.dp), color = if (item.check == true) ink.good else ink.muted,
+                        style = style, textAlign = TextAlign.End)
                     ChatMarkdownView(item.blocks, link, copy, Modifier.weight(1f), color)
                 }
             }
