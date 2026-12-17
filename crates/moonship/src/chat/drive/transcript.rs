@@ -63,7 +63,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 /// Words as compared: Claude keeps a message's lines, not the ends of
 /// them, nor its last line breaks.
 fn same(words: &str) -> String {
-    words.replace("\r\n", "\n").lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_owned()
+    words.replace("\r\n", "\n").replace('\r', "\n").lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
 /// A message as typed: Claude Code keeps what was pasted into it between

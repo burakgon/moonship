@@ -33,9 +33,12 @@ const STEP: Duration = Duration::from_millis(50);
 /// How long Claude Code may take to put what is typed aside, and to show a
 /// paste.
 const SHOWS: Duration = Duration::from_secs(2);
-/// How long a message typed may take to reach the transcript before it is
+/// How long a message may stay in the prompt after its Return before it is
 /// told unsure.
 const LANDS: Duration = Duration::from_secs(20);
+/// How long what a message opened in the Terminal in place of its prompt
+/// may stand before the chat tells of it.
+const DRAWN: Duration = Duration::from_millis(1500);
 
 /// A client's message on its way into the Terminal.
 #[derive(Debug)]
@@ -72,6 +75,7 @@ struct Told {
     status: String,
     kind: String,
     message: String,
+    reports: u64,
 }
 
 #[derive(Debug)]
@@ -101,16 +105,21 @@ pub struct Follow {
     /// for the card, and until when they are looked for.
     menu: Option<Menu>,
     looking: Option<Instant>,
-    /// The card a client answered: not made again while the Status still
-    /// asks.
-    answered: Option<String>,
+    /// The Status report the ask came with: one ask is told from the next
+    /// by it, or by a new question on the screen; kept once a client
+    /// answered, until it asks no more.
+    asking: Option<u64>,
     lands: Duration,
+    /// A message was taken: by then the prompt is back, or Claude Code works
+    /// or asks, else it shows something of its own there.
+    drawn: Option<Instant>,
+    notes: u32,
 }
 
 /// The ask of the Core, or why there is none.
 fn ask(core: &mut UnixStream, terminal: u32) -> std::io::Result<Result<Told, String>> {
     match crate::cli::exchange(core, &Request::Talk { id: terminal })? {
-        Reply::Talk { session, folder, status, kind, message, .. } => Ok(Ok(Told { session, folder, status, kind, message })),
+        Reply::Talk { session, folder, status, kind, message, reports, .. } => Ok(Ok(Told { session, folder, status, kind, message, reports })),
         Reply::Failed { reason } => Ok(Err(reason)),
         _ => Ok(Err("This Moonship cannot show a Terminal's conversation.".into())),
     }
@@ -149,8 +158,10 @@ impl Follow {
             out: VecDeque::new(),
             menu: None,
             looking: None,
-            answered: None,
+            asking: None,
             lands: std::env::var("MOONSHIP_FOLLOW_LANDS_MS").ok().and_then(|ms| ms.parse().ok()).map_or(LANDS, Duration::from_millis),
+            drawn: None,
+            notes: 0,
         })
     }
 
@@ -183,17 +194,10 @@ impl Follow {
         // A card answered there ends before what came after it is read; one
         // that Stop's Esc refused goes with its turn.
         if !asks {
-            self.answered = None;
+            self.asking = None;
             self.menu = None;
             self.looking = None;
-            if let Some(card) = self.card.take() {
-                let ended = if self.stopped.is_some() && self.stopped.as_deref() == card.str("turn") {
-                    card.with("state", "gone")
-                } else {
-                    card.with("state", "answered").with("answer", J::obj().with("by", "Terminal"))
-                };
-                self.events.push(Event::Set(ended));
-            }
+            self.asked_there();
         }
         if told.session != self.told.session {
             if !self.told.session.is_empty() {
@@ -218,10 +222,24 @@ impl Follow {
             self.stopped = None;
         }
         self.grow();
-        if asks && self.card.is_none() {
+        if asks && self.asking != Some(self.told.reports) {
+            self.asked_there();
             self.ask_card();
         }
         self.tell_state();
+    }
+
+    /// The open card ends: answered in the Terminal, or gone with the turn
+    /// Stop's Esc refused it in.
+    fn asked_there(&mut self) {
+        if let Some(card) = self.card.take() {
+            let ended = if self.stopped.is_some() && self.stopped.as_deref() == card.str("turn") {
+                card.with("state", "gone")
+            } else {
+                card.with("state", "answered").with("answer", J::obj().with("by", "Terminal"))
+            };
+            self.events.push(Event::Set(ended));
+        }
     }
 
     /// The card of what the Terminal asks: from the tool Claude asked for,
@@ -255,16 +273,14 @@ impl Follow {
                 }
             }
             None => {
-                card = card.with("id", format!("ask-{}", self.asked)).with("of", "allow").with("title", "Claude Code asks something in the Terminal.");
+                card = card.with("id", format!("ask-{}-{}", self.told.reports, self.asked)).with("of", "allow").with("title", "Claude Code asks something in the Terminal.");
                 let what = self.told.message.strip_prefix("approve ").or_else(|| self.told.message.strip_prefix("answer: ")).unwrap_or(&self.told.message);
                 if !what.is_empty() {
                     card.set("what", what);
                 }
             }
         }
-        if card.str("id").is_some() && card.str("id") == self.answered.as_deref() {
-            return;
-        }
+        self.asking = Some(self.told.reports);
         if let Some(turn) = self.reader.turn() {
             card.set("turn", turn);
         }
@@ -277,15 +293,29 @@ impl Follow {
         self.look();
     }
 
-    /// The answers of the approval asked, off the screen: plain yes and
-    /// no, and those that allow more, whole; once all of them are read.
+    /// What the screen asks: a question other than the one read before is a
+    /// new ask, with no Status report between. An approval's card gets the
+    /// answers it shows: plain yes and no, and those that allow more, whole;
+    /// a card without Claude's own tool shows all the dialog shows, and has
+    /// answers only when the screen shows the dialog whole.
     fn look(&mut self) {
-        let (Some(card), Some(until)) = (self.card.as_ref(), self.looking) else { return };
-        if Instant::now() > until {
-            self.looking = None;
+        if self.asking.is_none() {
             return;
         }
         let Some(menu) = self.screen().ok().as_ref().and_then(prompt::menu) else { return };
+        if self.menu.as_ref().is_some_and(|before| !before.same(&menu)) {
+            self.asked_there();
+            return self.ask_card();
+        }
+        let (Some(card), Some(until)) = (self.card.as_ref(), self.looking) else {
+            self.menu.get_or_insert(menu);
+            return;
+        };
+        if Instant::now() > until {
+            self.looking = None;
+            self.menu.get_or_insert(menu);
+            return;
+        }
         let mut choices = Vec::new();
         for (number, words) in &menu.answers {
             let id = number.to_string();
@@ -297,14 +327,22 @@ impl Follow {
             }
         }
         self.looking = None;
+        let mut card = card.clone();
+        // Its own words, where the card has none of the tool's.
+        if card.get("step").is_none() && card.str("title") == Some("Claude Code asks something in the Terminal.") {
+            let Some(body) = menu.body.clone() else {
+                self.menu = Some(menu);
+                return;
+            };
+            card.set("title", menu.question.as_str());
+            card.set("code", body);
+            card.remove("what");
+        }
         if !choices.iter().any(|c| c.flag("main")) {
+            self.menu = Some(menu);
             return;
         }
-        let mut card = card.clone().with("choices", J::Arr(choices));
-        // Its own words, where the card has none of the tool's.
-        if card.str("title") == Some("Claude Code asks something in the Terminal.") {
-            card.set("title", menu.question.as_str());
-        }
+        card.set("choices", J::Arr(choices));
         self.events.push(Event::Set(card.clone()));
         self.card = Some(card);
         self.menu = Some(menu);
@@ -341,10 +379,23 @@ impl Follow {
         }
         let (step, until) = (out.step, out.until);
         if step == Step::Lands {
-            // Claude did not write it down in time: it may have it.
-            let id = out.id.clone();
-            self.events.push(Event::Unsure(id));
-            self.next_out(now);
+            // Taken once the prompt no longer shows it: empty, the words put
+            // aside back, or something else drawn in its place. The
+            // transcript then only ties it to its turn.
+            let words = out.words.clone();
+            let taken = self.screen().ok().map(|screen| prompt::prompt(&screen).is_none_or(|p| !shows(&p.draft, &words)));
+            let id = self.out[0].id.clone();
+            if taken == Some(true) {
+                self.events.push(Event::Sent(id));
+                self.drawn = Some(now + DRAWN);
+                self.next_out(now);
+            } else if now >= until {
+                // Return did not seem to take it: it may have.
+                self.events.push(Event::Unsure(id));
+                self.next_out(now);
+            } else {
+                self.out[0].at = now + STEP;
+            }
             return;
         }
         // Held while it asks: the answer is the person's.
@@ -356,8 +407,10 @@ impl Follow {
             self.out[0].at = now + EVERY;
             return;
         };
-        let Some(shown) = prompt::prompt(&screen) else {
-            return self.fail("The Terminal shows something else now.", now);
+        let modes = screen.modes();
+        let Some(shown) = prompt::prompt(&screen).filter(|_| modes.bracketed_paste) else {
+            self.fail("The Terminal shows something else now.", now);
+            return self.shown_there();
         };
         let out = &self.out[0];
         let words = out.words.clone();
@@ -369,15 +422,18 @@ impl Follow {
                 self.write(b"\x13").map(|()| (Step::Stashes, now + SHOWS))
             }
             Step::Waits | Step::Stashes if shown.draft.is_empty() => {
-                let paste = format!("\x1b[200~{words}\x1b[201~");
-                self.write(paste.as_bytes()).map(|()| (Step::Pastes, now + SHOWS))
+                // Pasted as a person pastes: nothing in it acts as a key.
+                self.write(&modes.paste(&words)).map(|()| (Step::Pastes, now + SHOWS))
             }
             Step::Stashes if now >= until => return self.fail("There is unsent text in the Terminal's own prompt.", now),
             Step::Pastes if shows(&shown.draft, &words) => {
                 let id = out.id.clone();
                 // Return as a write of its own, once the paste is in.
                 self.write(b"\r").map(|()| {
-                    self.reader.expect(&words, &id);
+                    // A command is not written down as said.
+                    if !words.starts_with('/') {
+                        self.reader.expect(&words, &id);
+                    }
                     (Step::Lands, now + self.lands)
                 })
             }
@@ -389,7 +445,7 @@ impl Follow {
                 let out = &mut self.out[0];
                 out.step = step;
                 out.until = until;
-                out.at = if step == Step::Lands { until } else { now + STEP };
+                out.at = now + STEP;
             }
             Err(_) => self.fail("The Terminal could not be written to.", now),
         }
@@ -408,6 +464,33 @@ impl Follow {
             .with("why", why);
         self.events.push(Event::Set(item));
         self.next_out(now);
+    }
+
+    /// Claude Code shows something of its own in the Terminal, a picker or a
+    /// pager: the chat says so, and leads there.
+    fn shown_there(&mut self) {
+        self.notes += 1;
+        let note = J::obj()
+            .with("id", format!("note-there-{}-{}", std::process::id(), self.notes))
+            .with("kind", "note")
+            .with("tone", "plain")
+            .with("text", "Claude Code shows this in the Terminal.")
+            .with("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+        self.events.push(Event::Set(note));
+    }
+
+    /// What a message opened in the Terminal, once it stands there.
+    fn drawn(&mut self, now: Instant) {
+        if self.drawn.is_none_or(|at| now < at) {
+            return;
+        }
+        self.drawn = None;
+        if matches!(self.told.status.as_str(), "working" | "blocked") {
+            return;
+        }
+        if self.screen().is_ok_and(|screen| prompt::prompt(&screen).is_none()) {
+            self.shown_there();
+        }
     }
 
     fn next_out(&mut self, now: Instant) {
@@ -539,7 +622,7 @@ impl Driver for Follow {
         if self.over {
             return Some(Instant::now());
         }
-        let typing = self.out.front().map(|o| o.at);
+        let typing = self.out.front().map(|o| o.at).or(self.drawn);
         let polling = match self.alone {
             Some(since) => since + ALONE,
             None => self.next,
@@ -553,6 +636,7 @@ impl Driver for Follow {
             return;
         }
         self.typing(now);
+        self.drawn(now);
         if (self.clients == 0 && self.out.is_empty()) || now < self.next {
             return;
         }
@@ -581,7 +665,14 @@ impl Driver for Follow {
     /// Typed into the Terminal, one message at a time; the files as their
     /// paths. The turn is the transcript's.
     fn send(&mut self, message: &Message) -> Result<bool, String> {
-        let mut words = message.text.trim_end().to_owned();
+        // As a paste keeps them: no control character but tabs and line ends.
+        let text = message.text.trim_end().replace("\r\n", "\n").replace('\r', "\n");
+        let mut words: String = text.chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect();
+        // A paste that begins with `!` runs as a command in Claude Code's
+        // prompt: a space before it keeps it words, as Claude keeps them.
+        if words.starts_with('!') {
+            words.insert(0, ' ');
+        }
         for path in message.files.iter().filter_map(|f| f.str("path")) {
             if !words.is_empty() {
                 words.push('\n');
@@ -597,14 +688,20 @@ impl Driver for Follow {
     /// The number of the answer, pressed once the screen still shows the
     /// same question with the same answers.
     fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
-        let menu = self.menu.clone().filter(|_| self.card.as_ref().and_then(|c| c.str("id")) == ask.str("id")).ok_or("Answer it in the Terminal.")?;
+        let menu = self.menu.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id") && !c.arr("choices").is_empty())).ok_or("Answer it in the Terminal.")?;
         let number: u32 = answer.str("choice").and_then(|c| c.parse().ok()).ok_or("That is not one of the choices.")?;
-        if prompt::menu(&self.screen()?).as_ref() != Some(&menu) || !menu.answers.iter().any(|(n, _)| *n == number) {
+        if !prompt::menu(&self.screen()?).is_some_and(|now| now.same(&menu)) || !menu.answers.iter().any(|(n, _)| *n == number) {
             return Err("The Terminal asks something else now.".into());
         }
         self.write(number.to_string().as_bytes())?;
-        self.answered = self.card.take().and_then(|c| c.str("id").map(str::to_owned));
-        self.menu = None;
+        self.card = None;
+        // Words with the answer go as the next message, once the prompt is
+        // back: a no ends Claude Code's turn.
+        if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
+            let id = format!("{}-words", ask.str("id").unwrap_or_default());
+            let message = Message { id: &id, key: "", text: words, files: &[], steer: false };
+            self.send(&message)?;
+        }
         Ok(())
     }
 
@@ -644,6 +741,23 @@ impl Driver for Follow {
 /// Code's short form of a long paste.
 fn shows(draft: &str, words: &str) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let begins: String = squash(words).chars().take(40).collect();
-    draft.contains("[Pasted text #") || squash(draft).starts_with(&begins)
+    // The prompt's first row holds the first line, or its start.
+    let first = words.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    let begins: String = squash(first).chars().take(40).collect();
+    draft.contains("[Pasted text #") || (!begins.is_empty() && squash(draft).starts_with(&begins))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shows;
+
+    #[test]
+    fn a_paste_shows_by_its_first_line_or_as_pasted_text() {
+        assert!(shows("Say the single word two.", "Say the single word two."));
+        assert!(shows("first line", "first line\nsecond line\nthird"));
+        assert!(shows("Run the shell command: sleep 12 && echo over and then some more words that wr", "Run the shell command: sleep 12 && echo over and then some more words that wrap"));
+        assert!(shows("[Pasted text #1 +60 lines]", "line 1\nline 2"));
+        assert!(!shows("half a thought", "from the window"));
+        assert!(!shows("", "from the window"));
+    }
 }

@@ -130,10 +130,13 @@ has no `turn`; a message sent into a running turn has it.
     user    {"text","files":[{"name","type","bytes","path"}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?}
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
             A conversation that goes on in its Terminal (`follows`) gets a message pasted into its prompt, what
-            was typed there put aside first and back after; held while it asks; `unsure` when its transcript
-            does not have it in 20 seconds; `failed` with "There is unsent text in the Terminal's own prompt."
-            or "The Terminal shows something else now." (a picker, a pager, a question) when it cannot go.
-            Files go as their paths in its words.
+            was typed there put aside first and back after; held while it asks. It is `sent` once the prompt
+            lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
+            `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
+            else now." (a picker, a pager, a question) when it cannot go. Words that begin with `!` go with a
+            space before them, so that they stay words. Files go as their paths in its words. When the Terminal
+            shows something of its own in place of its prompt (after `/model`, or with such a failure), a note
+            says "Claude Code shows this in the Terminal." with the action `terminal`.
             "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.
     text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams
     thought {"text","ms"?,"open"?}
@@ -161,7 +164,11 @@ has no `turn`; a message sent into a running turn has it.
             `"action":{"id":"terminal","name":"Show Terminal"}`: the client shows that Terminal. An approval has the
             answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those that allow more
             whole as `standing`), and an answer is pressed only while the screen still asks the same; anything
-            else has no choices and is answered there. Answered there, it ends `answered` by "Terminal".
+            else has no choices and is answered there. Where Claude Code has not written its tool down, the card
+            is its dialog as the screen shows it, in `code` with its line breaks, and has answers only when the
+            screen shows all of it. Words with an answer go as the next message once the prompt is back. Each
+            Status report, or a new question on the screen, is a new ask. Answered there, it ends `answered` by
+            "Terminal".
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
             More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for

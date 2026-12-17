@@ -265,6 +265,19 @@ fn a_message_from_a_client_is_pasted_into_the_terminal_once_what_was_typed_there
     let sixty: Vec<String> = (1..=60).map(|k| format!("line {k}")).collect();
     client.ask(&format!(r#"{{"do":"send","text":"{}"}}"#, sixty.join("\\n")));
     client.until(|l| l.contains(r#"Terminal answer to: line 1\nline 2"#));
+    // Words that would end the paste early are pasted whole: nothing of them
+    // acts as a key.
+    let before = log(&ms);
+    client.ask(r#"{"do":"send","text":"ends here\u001b[201~\r1"}"#);
+    client.until(|l| l.contains(r#"Terminal answer to: ends here[201~\n1"#));
+    let after = log(&ms)[before.len()..].to_owned();
+    assert_eq!((after.matches("pasted").count(), after.matches("message").count(), after.matches("chose").count()), (1, 1, 0), "{after}");
+    // Words that begin with `!` stay words: a space before them keeps Claude
+    // Code from running them as a command.
+    let bang = client.ask(r#"{"do":"send","text":"!echo hi"}"#);
+    let bang = field(&bang, "id").unwrap();
+    let lines = client.until(|l| l.contains("Terminal answer to:  !echo hi")).join("\n");
+    assert!(lines.contains(&format!(r#""id":"{bang}","kind":"user","at""#)) && log(&ms).contains("pasted 9\n"), "{lines}");
     // While it works, a message goes into Claude Code's own queue.
     say(&ms, &id, "status working", "told", 1);
     let steer = client.ask(r#"{"do":"send","text":"and also this"}"#);
@@ -337,23 +350,84 @@ fn an_approval_is_answered_by_its_number_while_the_screen_still_asks_it_and_mess
 }
 
 #[test]
-fn a_message_claude_never_writes_down_is_unsure_and_a_new_conversation_is_read_from_its_start() {
+fn a_message_taken_lets_the_next_go_at_once_one_left_in_the_prompt_is_unsure_and_a_picker_is_told_of() {
     let ms = agents();
     let id = claude_terminal(&ms);
     boxed(&ms, &id);
     let mut follower = ms.command(&["chat", "follow", &id]).env("MOONSHIP_FOLLOW_LANDS_MS", "1500").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":40}"#);
-    say(&ms, &id, "swallow", "swallowing", 1);
+    // Return took nothing: the words stay in the prompt.
+    say(&ms, &id, "deaf", "deaf", 1);
     client.ask(r#"{"do":"send","text":"lost on the way"}"#);
     let unsure = client.until(|l| l.contains(r#""state":"unsure""#)).pop().unwrap();
     assert!(unsure.contains("lost on the way"), "{unsure}");
-    // /clear: what follows is the new conversation's, after a note.
-    say(&ms, &id, "/clear", "cleared", 1);
-    say(&ms, &id, "said after clearing", "answered", 1);
+    ms.ok(&["write", &id, "\x15"]);
+    shows(&ms, &id, "❯ Try \"refactor <filepath>\"");
+    // A command is sent once the prompt lets it go, and what follows goes
+    // at once: into the new conversation, after a note.
+    let at = Instant::now();
+    client.ask(r#"{"do":"send","text":"/clear"}"#);
+    client.ask(r#"{"do":"send","text":"said after clearing"}"#);
     let lines = client.until(|l| l.contains("Terminal answer to: said after clearing")).join("\n");
-    assert!(lines.contains("A new conversation began in the Terminal."), "{lines}");
+    assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+    assert!(lines.contains("A new conversation began in the Terminal.") && lines.contains(r#""text":"/clear","files":[],"key""#), "{lines}");
+    // A picker opened there: the chat says so and leads there; a message
+    // meanwhile does not go.
+    client.ask(r#"{"do":"send","text":"/model"}"#);
+    let note = client.until(|l| l.contains("Claude Code shows this in the Terminal.")).pop().unwrap();
+    assert!(note.contains(r#""action":{"id":"terminal","name":"Show Terminal"}"#), "{note}");
+    client.ask(r#"{"do":"send","text":"not now"}"#);
+    let lines = client.until(|l| l.contains("The Terminal shows something else now.")).join("\n");
+    client.until(|l| l.contains("Claude Code shows this in the Terminal."));
+    assert!(!log(&ms).contains("message 7"), "{lines}");
     follower.kill().unwrap();
     follower.wait().unwrap();
+}
+
+#[test]
+fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    let mut all = Vec::new();
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "status blocked kind=permission", "told", 2);
+    ms.ok(&["write", &id, "menu first\r"]);
+    all.extend(client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)));
+    let first = all.last().unwrap().clone();
+    // Nothing of the tool is written down yet: the card is the dialog.
+    assert!(first.contains(r#""title":"Do you want to proceed?""#) && first.contains(r#""code":"Bash command\nRun first\nprintf first""#) && !first.contains(r#""what""#), "{first}");
+    assert!(first.contains(r#"{"id":"2","name":"Yes, and don't ask again for printf first","standing":true}"#), "{first}");
+    let first = field(&first, "id").unwrap();
+    let answer = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{first}","choice":"1"}}"#));
+    assert!(answer.join("\n").contains(r#""ok":true"#), "{answer:?}");
+    all.extend(answer);
+    logged_once(&ms, "chose 1");
+    // The next at once, with no report between.
+    ms.ok(&["write", &id, "menu second\r"]);
+    all.extend(client.until(|l| l.contains(r#""kind":"ask""#) && l.contains("printf second") && l.contains(r#""main":true"#)));
+    let second = field(all.last().unwrap(), "id").unwrap();
+    assert_ne!(first, second);
+    let answer = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{second}","choice":"3","words":"do it another way"}}"#));
+    assert!(answer.join("\n").contains(r#""words":"do it another way""#), "{answer:?}");
+    all.extend(answer);
+    logged_once(&ms, "chose 3");
+    // A no ends the turn; the words go once the prompt is back.
+    say(&ms, &id, "status done", "told", 3);
+    all.extend(client.until(|l| l.contains("Terminal answer to: do it another way")));
+    let logged = log(&ms);
+    assert!(logged.find("chose 3").unwrap() < logged.find("message 17").unwrap(), "{logged}");
+    // Each card ended once, answered here: none by the Terminal.
+    let all = all.join("\n");
+    assert!(!all.contains(r#""answer":{"by":"Terminal"}"#) && all.matches(r#""state":"answered""#).count() == 2, "{all}");
+    // One the screen shows in part has no answers here.
+    say(&ms, &id, "status blocked kind=permission", "told", 4);
+    ms.ok(&["write", &id, "menu folded\r"]);
+    let folded = client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#)).pop().unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, field(&folded, "id").unwrap()));
+    assert!(folded.contains(r#""choices":[]"#) && refused.contains("Answer it in the Terminal."), "{folded}\n{refused}");
 }
 
 fn logged_once(ms: &Moonship, line: &str) {

@@ -19,6 +19,22 @@ pub struct Menu {
     /// Each answer's number and words; `None` where they may go on past
     /// what the screen shows.
     pub answers: Vec<(u32, Option<String>)>,
+    /// What the dialog shows above its question, from its upper rule, with
+    /// its line breaks: `None` unless the screen shows all of it.
+    pub body: Option<String>,
+}
+
+impl Menu {
+    /// The same ask, however the Terminal's width wraps it.
+    pub fn same(&self, other: &Menu) -> bool {
+        let squash = |body: &Option<String>| body.as_deref().map(|b| b.split_whitespace().collect::<Vec<_>>().join(" "));
+        self.question == other.question && self.answers == other.answers && squash(&self.body) == squash(&other.body)
+    }
+}
+
+/// A row that tells the dialog shows only part of what it holds.
+fn folded(text: &str) -> bool {
+    text.contains("more lines") || text.contains("ctrl+o to expand") || (text.contains("… +") && text.contains(" lines"))
 }
 
 /// A row's text, and its text without what is drawn dim.
@@ -44,7 +60,8 @@ pub fn prompt(screen: &Screen) -> Option<Prompt> {
     let rows = screen.size().1 as usize;
     let below = (0..rows).rev().find(|&at| rule(screen, at))?;
     let above = (below.saturating_sub(24)..below).rev().find(|&at| rule(screen, at))?;
-    if above + 1 >= below || !row(screen, above + 1, 0).0.starts_with('❯') {
+    // Older versions draw `>` where `❯` stands.
+    if above + 1 >= below || !row(screen, above + 1, 0).0.starts_with(['❯', '>']) {
         return None;
     }
     let draft: Vec<String> = (above + 1..below).map(|at| row(screen, at, 2).1.trim().to_owned()).filter(|t| !t.is_empty()).collect();
@@ -55,7 +72,7 @@ pub fn prompt(screen: &Screen) -> Option<Prompt> {
 /// An answer's row: its number and the column its words begin at.
 fn answer(text: &str) -> Option<(u32, usize)> {
     let rest = text.trim_start();
-    let rest = rest.strip_prefix('❯').map_or(rest, str::trim_start);
+    let rest = rest.strip_prefix(['❯', '>']).map_or(rest, str::trim_start);
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let after = rest[digits.len()..].strip_prefix(". ")?;
     let number = digits.parse().ok()?;
@@ -76,7 +93,8 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
             break;
         }
     }
-    let question = (0..first).rev().map(|at| row(screen, at, 0).0).find(|t| !t.trim().is_empty())?.trim().to_owned();
+    let asks = (0..first).rev().find(|&at| !row(screen, at, 0).0.trim().is_empty())?;
+    let question = row(screen, asks, 0).0.trim().to_owned();
     let mut answers: Vec<(u32, Option<String>)> = Vec::new();
     let mut at = first;
     while at < rows {
@@ -103,7 +121,26 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
         let whole = at < rows;
         answers.push((number, whole.then_some(words)));
     }
-    (!answers.is_empty()).then_some(Menu { question, answers })
+    if answers.is_empty() {
+        return None;
+    }
+    // The dialog from its upper rule down: whole unless it is folded or
+    // goes on above the screen.
+    let top = (0..asks).rev().find(|&at| rule(screen, at));
+    let after = (at..rows).take_while(|&k| !row(screen, k, 0).0.contains("esc to cancel")).any(|k| folded(&row(screen, k, 0).0));
+    let body = top.filter(|&top| !after && !(top + 1..asks).any(|k| folded(&row(screen, k, 0).0))).map(|top| {
+        let lines: Vec<String> = (top + 1..asks)
+            .map(|k| row(screen, k, 0).0)
+            .filter(|t| !t.trim_start().starts_with('╌'))
+            .map(|t| {
+                let t = t.strip_prefix(' ').unwrap_or(&t).to_owned();
+                // A command is drawn in a box: its words after the bar.
+                t.strip_prefix("│ ").map_or(t.clone(), str::to_owned)
+            })
+            .collect();
+        lines.join("\n").trim_matches('\n').to_owned()
+    });
+    Some(Menu { question, answers, body })
 }
 
 #[cfg(test)]
@@ -156,8 +193,56 @@ mod tests {
         // Cut by the bottom of the screen: the last one's end is not known.
         let cut = super::menu(&screen(&asks[..5])).unwrap();
         assert_eq!(cut.answers[2], (3, None));
+        // Without its upper rule on the screen, the dialog is not whole.
+        assert_eq!(menu.body, None);
         // A question's answers tell about themselves in dim rows.
         let question = super::menu(&screen(&["  Do you like tea or coffee?", "  \x1b[34m❯\x1b[0m \x1b[2m1.\x1b[0m Tea", "       \x1b[2mYou prefer tea.", "    \x1b[2m2.\x1b[0m Coffee", "    \x1b[2m3. \x1b[0mType something else", "", "  \x1b[2m↑/↓ to navigate"])).unwrap();
         assert_eq!(question.answers, vec![(1, Some("Tea".into())), (2, Some("Coffee".into())), (3, Some("Type something else".into()))]);
+    }
+
+    #[test]
+    fn an_approval_s_dialog_is_read_whole_from_its_upper_rule_unless_it_is_folded() {
+        let rule = format!("\x1b[34m{RULE}");
+        let dashes = "╌".repeat(80);
+        let dialog = [
+            rule.as_str(),
+            " \x1b[1mBash command",
+            " Append two lines to out.txt",
+            "",
+            dashes.as_str(),
+            " │ printf 'line 1\\n' >> out.txt",
+            " │ printf 'line 2\\n' >> out.txt",
+            dashes.as_str(),
+            "",
+            " Do you want to proceed?",
+            " \x1b[34m❯\x1b[0m \x1b[2m1. \x1b[0mYes",
+            "   \x1b[2m2. \x1b[0mNo",
+            "",
+            " \x1b[2mtab to amend · esc to cancel",
+        ];
+        let menu = menu(&screen(&dialog)).unwrap();
+        assert_eq!(menu.question, "Do you want to proceed?");
+        assert_eq!(menu.body.as_deref(), Some("Bash command\nAppend two lines to out.txt\n\nprintf 'line 1\\n' >> out.txt\nprintf 'line 2\\n' >> out.txt"));
+        // Folded, or scrolled inside its box: not whole.
+        let mut more = dialog.to_vec();
+        more.insert(12, " ↑ 4 more lines ");
+        assert_eq!(super::menu(&screen(&more)).unwrap().body, None);
+        let mut folded = dialog.to_vec();
+        folded[6] = "   … +38 lines (ctrl+o to expand)";
+        assert_eq!(super::menu(&screen(&folded)).unwrap().body, None);
+        // The same ask, however it is wrapped; another is not.
+        let mut wrapped = dialog.to_vec();
+        wrapped[2] = " Append two lines";
+        wrapped.insert(3, "  to out.txt");
+        assert!(super::menu(&screen(&wrapped)).unwrap().same(&menu));
+        let mut other = dialog.to_vec();
+        other[6] = " │ printf 'line 3\\n' >> out.txt";
+        assert!(!super::menu(&screen(&other)).unwrap().same(&menu));
+        // Older versions draw `>` where `❯` stands.
+        let mut older = dialog.to_vec();
+        older[10] = " > 1. Yes";
+        assert_eq!(super::menu(&screen(&older)).unwrap().answers[0], (1, Some("Yes".into())));
+        let rule = format!("\x1b[37m{RULE}");
+        assert_eq!(prompt(&screen(&[&rule, "> half a thought", &rule])).map(|p| p.draft), Some("half a thought".into()));
     }
 }
