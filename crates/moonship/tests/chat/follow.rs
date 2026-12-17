@@ -26,14 +26,20 @@ pub(super) fn records(ms: &Moonship, name: &str, lines: &[String]) {
     std::fs::write(ms.dir.join(format!("home/records/{name}.jsonl")), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
 }
 
+/// Each comes after the record before it, unless it is said to come `after`
+/// another.
 pub(super) fn user(uuid: &str, words: &str, at: &str) -> String {
-    format!(r#"{{"parentUuid":null,"isSidechain":false,"type":"user","message":{{"role":"user","content":"{words}"}},"uuid":"{uuid}","timestamp":"2026-12-16T15:{at}.000Z"}}"#)
+    format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":"{words}"}},"uuid":"{uuid}","timestamp":"2026-12-16T15:{at}.000Z"}}"#)
 }
 
 pub(super) fn tool(uuid: &str, id: &str, name: &str, input: &str, at: &str) -> String {
     format!(
-        r#"{{"parentUuid":null,"isSidechain":false,"type":"assistant","message":{{"id":"m-{uuid}","model":"claude-haiku-5-5","role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}],"stop_reason":"tool_use","usage":{{"input_tokens":3,"cache_read_input_tokens":21000,"cache_creation_input_tokens":0,"output_tokens":9}}}},"uuid":"{uuid}","timestamp":"2026-12-16T15:{at}.000Z"}}"#
+        r#"{{"parentUuid":"before","isSidechain":false,"type":"assistant","message":{{"id":"m-{uuid}","model":"claude-haiku-5-5","role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}],"stop_reason":"tool_use","usage":{{"input_tokens":3,"cache_read_input_tokens":21000,"cache_creation_input_tokens":0,"output_tokens":9}}}},"uuid":"{uuid}","timestamp":"2026-12-16T15:{at}.000Z"}}"#
     )
+}
+
+fn after(uuid: &str, record: String) -> String {
+    record.replacen(r#""parentUuid":"before""#, &format!(r#""parentUuid":"{uuid}""#), 1)
 }
 
 impl Client {
@@ -141,7 +147,7 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     let answer = client.ask(r#"{"do":"answer","ask":"ask-toolu_write","choice":"allow"}"#);
     assert!(answer.contains("Answer it in the Terminal."), "{answer}");
     // Answered there, the card closes, and the step ends.
-    let done = format!(r#"{{"parentUuid":null,"isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_write","type":"tool_result","content":"File created","is_error":false}}]}},"toolUseResult":{{"type":"create","filePath":"{folder}/notes.txt","content":"hello\n","structuredPatch":[]}},"uuid":"r-write","timestamp":"2026-12-16T15:02:03.000Z"}}"#);
+    let done = format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_write","type":"tool_result","content":"File created","is_error":false}}]}},"toolUseResult":{{"type":"create","filePath":"{folder}/notes.txt","content":"hello\n","structuredPatch":[]}},"uuid":"r-write","timestamp":"2026-12-16T15:02:03.000Z"}}"#);
     let end = r#"{"type":"system","subtype":"turn_duration","durationMs":4000,"uuid":"s-write","timestamp":"2026-12-16T15:02:04.000Z"}"#.to_owned();
     records(&ms, "answered", &[done, end]);
     say(&ms, &id, "status working", "told", 4);
@@ -255,7 +261,7 @@ fn a_long_conversation_opens_in_a_stream_and_keeps_outputs_of_its_end_only() {
     let path = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
     // About 400 MB: listings and snapshots most of it, as Claude's are.
     let mega = std::env::var("FOLLOW_MB").ok().and_then(|mb| mb.parse::<usize>().ok()).unwrap_or(400);
-    let listing = format!(r#"{{"parentUuid":null,"isSidechain":false,"attachment":{{"type":"skill_listing","content":"{}"}},"type":"attachment"}}"#, "x".repeat(60 << 10));
+    let listing = format!(r#"{{"parentUuid":"before","isSidechain":false,"attachment":{{"type":"skill_listing","content":"{}"}},"type":"attachment","uuid":"00000000-0000-4000-8000-000000000000","timestamp":"2026-12-16T15:00:00.000Z"}}"#, "x".repeat(60 << 10));
     let output = "y".repeat(2 << 10);
     let mut file = std::io::BufWriter::new(std::fs::OpenOptions::new().append(true).open(&path).unwrap());
     let turns = (mega << 20) / (listing.len() + output.len() + 1200);
@@ -264,7 +270,7 @@ fn a_long_conversation_opens_in_a_stream_and_keeps_outputs_of_its_end_only() {
         writeln!(file, "{}", user(&format!("u-{n}"), &format!("turn {n}"), &at)).unwrap();
         writeln!(file, "{listing}").unwrap();
         writeln!(file, "{}", tool(&format!("a-{n}"), &format!("toolu_{n}"), "Bash", r#"{"command":"make"}"#, &at)).unwrap();
-        writeln!(file, r#"{{"parentUuid":null,"isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_{n}","type":"tool_result","content":"{output}","is_error":false}}]}},"toolUseResult":{{"stdout":"{output}","stderr":"","interrupted":false}},"uuid":"r-{n}","timestamp":"2026-12-16T15:{at}.500Z"}}"#).unwrap();
+        writeln!(file, r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_{n}","type":"tool_result","content":"{output}","is_error":false}}]}},"toolUseResult":{{"stdout":"{output}","stderr":"","interrupted":false}},"uuid":"r-{n}","timestamp":"2026-12-16T15:{at}.500Z"}}"#).unwrap();
         writeln!(file, r#"{{"type":"system","subtype":"turn_duration","durationMs":900,"uuid":"s-{n}","timestamp":"2026-12-16T15:{at}.900Z"}}"#).unwrap();
     }
     drop(file);
@@ -287,6 +293,32 @@ fn a_long_conversation_opens_in_a_stream_and_keeps_outputs_of_its_end_only() {
     assert!(rss < 200 << 10, "{rss} KB");
     follower.kill().unwrap();
     follower.wait().unwrap();
+}
+
+#[test]
+fn what_was_taken_back_in_the_terminal_is_gone_from_the_chat_and_is_not_there_for_the_next() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let (mut client, _) = Client::reach(&ms, &id);
+    records(&ms, "two", &[user("u-1", "The first", "01:00"), tool("a-1", "toolu_1", "Bash", r#"{"command":"make"}"#, "01:01"), user("u-2", "Fix the tsts", "01:02")]);
+    say(&ms, &id, "append two", "appended", 1);
+    client.until(|l| l.contains("Fix the tsts"));
+    // Sent by mistake: put right before Claude answered, it is there once.
+    records(&ms, "again", &[after("a-1", user("u-3", "Fix the tests", "01:04")), tool("a-3", "toolu_3", "Bash", r#"{"command":"make fix"}"#, "01:05")]);
+    say(&ms, &id, "append again", "appended", 2);
+    let lines = client.until(|l| l.contains("make fix")).join("\n");
+    assert!(lines.contains(r#""gone":["u-u-2","t-u-2"]"#), "{lines}");
+    // Gone back to before the first, on with another.
+    records(&ms, "back", &[after("a-0", user("u-0", "Never mind", "01:06")), user("u-4", "Something else", "01:07")]);
+    records(&ms, "other", &[after("u-0", user("u-5", "The other way", "01:08"))]);
+    say(&ms, &id, "append back", "appended", 3);
+    client.until(|l| l.contains("Something else"));
+    say(&ms, &id, "append other", "appended", 4);
+    client.until(|l| l.contains("The other way"));
+    let (_, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(["The first", "Fix the tests", "Never mind", "The other way"].iter().all(|words| first.contains(words)), "{first}");
+    assert!(!first.contains("Something else") && !first.contains("tsts"), "{first}");
 }
 
 /// The Terminal draws its prompt as Claude Code does, at the bottom of its

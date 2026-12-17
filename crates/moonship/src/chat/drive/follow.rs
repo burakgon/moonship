@@ -538,13 +538,10 @@ impl Follow {
             }
             Step::Stashes if now >= until => return self.fail("There is unsent text in the Terminal's own prompt.", now),
             Step::Pastes if out.shown(&shown.draft) => {
-                let (id, files, command) = (out.id.clone(), out.paths(), out.text.trim_start().starts_with('/'));
+                let (id, files) = (out.id.clone(), out.paths());
                 // Return as a write of its own, once the paste is in.
                 self.write(b"\r").map(|()| {
-                    // A command is not written down as said.
-                    if !command {
-                        self.reader.expect(&words, files, &id);
-                    }
+                    self.reader.expect(&words, files, &id);
                     (Step::Lands, now + self.lands)
                 })
             }

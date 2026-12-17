@@ -54,6 +54,14 @@ pub struct Transcript {
     absorbed: Vec<Queued>,
     /// Messages a client sent, typed into the Terminal for it.
     ours: Vec<Ours>,
+    /// How many messages of the person there were, after which of them each
+    /// record comes, by its id, and after which each item was made: one that
+    /// goes on from an earlier record than the last leaves out what came
+    /// since, sent by mistake or gone back over.
+    messages: usize,
+    now: usize,
+    after: HashMap<u64, usize>,
+    made: HashMap<String, usize>,
     /// The file Claude keeps the conversation's plan in, once it plans.
     pub plan: Option<std::path::PathBuf>,
     /// The ids of the plans it asked to start on.
@@ -86,6 +94,14 @@ struct Queued {
 /// What Claude puts before the words the person gave with a no.
 const REFUSED: &str = "The user doesn't want to proceed with this tool use.";
 const INSTEAD: &str = "the user said:\n";
+
+/// A record's id, as it is remembered.
+fn mark(uuid: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    uuid.hash(&mut hash);
+    hash.finish()
+}
 
 /// Where `needle` is in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -152,6 +168,21 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     Some(&text[at..at + end])
 }
 
+/// A command as typed, `/name` and what came with it, where Claude answers
+/// it: Claude Code writes down those of its own in another way.
+fn command(words: &str) -> Option<String> {
+    let name = words.starts_with("<command-message>").then(|| tag(words, "command-name"))??;
+    Some(spaced(&format!("{name} {}", tag(words, "command-args").unwrap_or_default())))
+}
+
+/// A command with one space after its name.
+fn spaced(words: &str) -> String {
+    match words.split_once(char::is_whitespace) {
+        Some((name, with)) if words.starts_with('/') => format!("{name} {}", with.trim()).trim_end().to_owned(),
+        _ => words.to_owned(),
+    }
+}
+
 impl Transcript {
     pub fn new(folder: &str) -> Transcript {
         Transcript { folder: folder.to_owned(), ..Transcript::default() }
@@ -181,11 +212,12 @@ impl Transcript {
     /// One line of the transcript.
     pub fn line(&mut self, line: &[u8]) {
         if !Self::wanted(line) {
-            return;
+            return self.passed(line);
         }
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
         let when = record.str("timestamp").and_then(iso_ms).unwrap_or(self.last);
         self.last = self.last.max(when);
+        let (before, messages) = (self.events.len(), self.messages);
         match record.str("type") {
             Some("user") => self.user(&record, when),
             Some("assistant") => self.assistant(&record, when),
@@ -194,6 +226,68 @@ impl Transcript {
             Some("attachment") => self.attachment(&record),
             _ => {}
         }
+        let after = if self.messages == messages { self.comes_after(&record) } else { self.now };
+        for event in &self.events[before..] {
+            if let Event::Set(item) = event
+                && let Some(id) = item.str("id")
+                && !self.made.contains_key(id)
+            {
+                self.made.insert(id.to_owned(), after);
+            }
+        }
+        if let Some(uuid) = record.str("uuid") {
+            self.after.insert(mark(uuid.as_bytes()), after);
+        }
+    }
+
+    /// A record no item is made of: what comes after it comes after the same
+    /// message as itself.
+    fn passed(&mut self, line: &[u8]) {
+        const PARENT: &[u8] = b"\"parentUuid\":";
+        const OWN: &[u8] = b"\"uuid\":\"";
+        const LONG: usize = 36;
+        let head = &line[..line.len().min(192)];
+        let Some(at) = find(head, PARENT).map(|at| at + PARENT.len()).filter(|_| find(head, b"\"isSidechain\":true").is_none()) else { return };
+        let after = match line[at..].strip_prefix(b"\"").and_then(|parent| parent.get(..LONG)) {
+            Some(parent) => self.after.get(&mark(parent)).copied().unwrap_or(self.now),
+            None => 0,
+        };
+        // Its own comes behind what it holds.
+        if let Some(uuid) = line.windows(OWN.len()).rposition(|w| w == OWN).and_then(|at| line.get(at + OWN.len()..)?.get(..LONG)) {
+            self.after.insert(mark(uuid), after);
+        }
+    }
+
+    /// After which message of the person a record comes: the one its parent
+    /// does. A compaction tells its parent in its own way.
+    fn comes_after(&self, record: &J) -> usize {
+        match record.str("parentUuid").or_else(|| record.str("logicalParentUuid")) {
+            Some(parent) => self.after.get(&mark(parent.as_bytes())).copied().unwrap_or(self.now),
+            None if record.str("subtype").is_none() && record.get("parentUuid").is_some() => 0,
+            None => self.now,
+        }
+    }
+
+    /// The person's next message, or a notice Claude goes on with. The
+    /// conversation goes on from the record before it: the messages since
+    /// that one were taken back, and what came of them.
+    fn next(&mut self, record: &J) {
+        let from = self.comes_after(record);
+        if from < self.now {
+            let mut gone: Vec<String> = self.made.iter().filter(|(_, after)| **after > from).map(|(id, _)| id.clone()).collect();
+            gone.sort_unstable();
+            self.made.retain(|_, after| *after <= from);
+            let is = |id: &str| gone.binary_search_by(|one| one.as_str().cmp(id)).is_ok();
+            self.turn.take_if(|turn| is(&turn.id));
+            self.ended.take_if(|(_, turn)| is(turn));
+            self.steps.retain(|id, _| !is(id));
+            for queued in [&mut self.queued, &mut self.absorbed] {
+                queued.retain(|queued| !queued.item.as_ref().and_then(|item| item.str("id")).is_some_and(is));
+            }
+            self.events.push(Event::Gone(gone));
+        }
+        self.messages += 1;
+        self.now = self.messages;
     }
 
     /// What it made of the lines since.
@@ -210,7 +304,7 @@ impl Transcript {
     /// paths of `files` among them: what Claude makes of it is told of that
     /// item.
     pub fn expect(&mut self, words: &str, files: Vec<String>, id: &str) {
-        self.ours.push(Ours { words: same(&without(words, &files)), files, id: id.to_owned(), sent: false });
+        self.ours.push(Ours { words: spaced(&same(&without(words, &files))), files, id: id.to_owned(), sent: false });
     }
 
     /// The client's message whose words these are, told sent once.
@@ -312,12 +406,14 @@ impl Transcript {
             return;
         }
         let words = unpaste(&words_of(message.get("content")));
+        let words = command(&words).unwrap_or(words);
         if words.starts_with("[Request interrupted by user") {
             self.end("stopped", when, None);
             return;
         }
         let uuid = record.str("uuid").unwrap_or_default().to_owned();
         if record.get("origin").and_then(|o| o.str("kind")) == Some("task-notification") || words.starts_with("<task-notification>") {
+            self.next(record);
             self.notice(&words, when);
             // Claude goes on by itself with what came back.
             if self.turn.is_none() {
@@ -328,10 +424,12 @@ impl Transcript {
         if record.flag("isMeta") || record.flag("isCompactSummary") || words.trim().is_empty() || words.starts_with('<') {
             return;
         }
-        // The next message of the person: a turn still open ended unseen.
+        self.next(record);
+        // A turn still open ended unseen.
         self.end("unknown", when, None);
         // A client's: its item is the client's own.
-        if self.claim(&words, false).is_some() {
+        if let Some(id) = self.claim(&words, false) {
+            self.made.insert(id, self.now);
             self.begin(format!("t-{uuid}"), when);
             return;
         }
@@ -606,7 +704,6 @@ impl Transcript {
 pub fn items(reader: &mut Transcript, book: Option<&Book>, lines: impl Iterator<Item = Vec<u8>>) -> Vec<J> {
     let mut items: Vec<J> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
-    let mut gone = std::collections::HashSet::new();
     let mut take = |events: Vec<Event>, items: &mut Vec<J>| {
         for event in events {
             match event {
@@ -620,7 +717,7 @@ pub fn items(reader: &mut Transcript, book: Option<&Book>, lines: impl Iterator<
                         }
                     }
                 }
-                Event::Gone(ids) => gone.extend(ids),
+                Event::Gone(ids) => ids.iter().filter_map(|id| at.remove(id)).for_each(|i| items[i] = J::Null),
                 _ => {}
             }
         }
@@ -636,7 +733,7 @@ pub fn items(reader: &mut Transcript, book: Option<&Book>, lines: impl Iterator<
     reader.finish("unknown");
     let events = reader.take();
     take(events, &mut items);
-    items.retain(|item| !gone.contains(item.str("id").unwrap_or_default()));
+    items.retain(|item| *item != J::Null);
     items
 }
 
@@ -788,6 +885,120 @@ mod tests {
         assert_eq!(heard(&answer("c", "claude-haiku-5-5", once)), (Some(21002.), Some(372_000.)));
         // Another model may take more, or less.
         assert_eq!(heard(&answer("d", "claude-opus-5-5", once)), (Some(21002.), None));
+    }
+
+    /// Records as Claude Code 2.1.351 chains them: `n` comes after `parent`.
+    fn record(n: u32, parent: Option<u32>, rest: &str) -> String {
+        let id = |n: u32| format!("00000000-0000-4000-8000-{n:012}");
+        let parent = parent.map_or("null".into(), |parent| format!(r#""{}""#, id(parent)));
+        format!(r#"{{"parentUuid":{parent},"isSidechain":false,{rest},"uuid":"{}","timestamp":"2026-12-17T10:25:{:02}.998Z","cwd":"/tmp/orbit"}}"#, id(n), n % 60)
+    }
+
+    fn listing(n: u32, parent: Option<u32>) -> String {
+        record(n, parent, r#""attachment":{"type":"skill_listing","skills":[{"uuid":"00000000-0000-4000-8000-00000000000a"}]},"type":"attachment""#)
+    }
+
+    fn says(n: u32, parent: Option<u32>, words: &str) -> String {
+        record(n, parent, &format!(r#""promptId":"p","type":"user","message":{{"role":"user","content":"{words}"}}"#))
+    }
+
+    fn answers(n: u32, parent: u32, words: &str) -> String {
+        record(n, Some(parent), &format!(r#""message":{{"id":"m{n}","content":[{{"type":"text","text":"{words}"}}],"stop_reason":"end_turn"}},"type":"assistant""#))
+    }
+
+    fn rests(n: u32, parent: u32) -> String {
+        record(n, Some(parent), r#""type":"system","subtype":"turn_duration","durationMs":100"#)
+    }
+
+    /// What was said, and the turns, as they are in the end.
+    fn told(lines: &[String]) -> Vec<String> {
+        let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let turns = items.iter().filter(|item| item.str("kind") == Some("turn")).count();
+        items.iter().filter_map(|item| item.str("text").or(item.str("what"))).map(str::to_owned).chain([format!("{turns} turns")]).collect()
+    }
+
+    #[test]
+    fn a_message_sent_again_before_it_was_answered_is_there_once() {
+        let begins = [listing(1, None), listing(2, Some(1)), says(3, Some(2), "Hello"), answers(4, 3, "Hi."), rests(5, 4)];
+        let with = |more: &[String]| told(&[&begins[..], more].concat());
+        assert_eq!(with(&[says(6, Some(5), "Fix the tsts"), says(7, Some(5), "Fix the tests"), answers(8, 7, "Fixed.")]), ["Hello", "Hi.", "Fix the tests", "Fixed.", "2 turns"]);
+        // What stands before it now does not hide that: a listing, or a
+        // command of Claude Code's own.
+        let model = [
+            record(7, Some(5), r#""type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Not for you.</local-command-caveat>"}"#),
+            says(8, Some(7), "<command-name>/model</command-name>"),
+            says(9, Some(8), "<local-command-stdout>Set model to Haiku</local-command-stdout>"),
+            listing(10, Some(9)),
+            says(11, Some(10), "Fix the tests"),
+        ];
+        assert_eq!(with(&[&[says(6, Some(5), "Fix the tsts")], &model[..]].concat()), ["Hello", "Hi.", "Fix the tests", "2 turns"]);
+        // The very first one: what stood before it is told anew, too.
+        assert_eq!(told(&[listing(1, None), says(2, Some(1), "Helo"), listing(3, None), says(4, Some(3), "Hello"), answers(5, 4, "Hi.")]), ["Hello", "Hi.", "1 turns"]);
+        assert_eq!(told(&[says(1, None, "Helo"), says(2, None, "Hello")]), ["Hello", "1 turns"]);
+    }
+
+    #[test]
+    fn a_conversation_gone_back_in_goes_on_from_there_and_what_ran_since_is_not_told_again() {
+        let tool = |n: u32, parent: u32, call: u32| record(n, Some(parent), &format!(r#""message":{{"id":"m{n}","content":[{{"type":"tool_use","id":"toolu_{call}","name":"Bash","input":{{"command":"make {call}","run_in_background":true}}}}],"stop_reason":"tool_use"}},"type":"assistant""#));
+        let result = |n: u32, parent: u32, call: u32| record(n, Some(parent), &format!(r#""type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_{call}","type":"tool_result","content":"Runs."}}]}},"toolUseResult":{{"stdout":"","backgroundTaskId":"b{call}"}}"#));
+        let notice = |n: u32, parent: u32, call: u32| says(n, Some(parent), &format!("<task-notification>\\n<tool-use-id>toolu_{call}</tool-use-id>\\n<status>completed</status>\\n</task-notification>"));
+        let lines = [
+            says(1, None, "One"), tool(2, 1, 1), tool(3, 2, 2), result(4, 2, 1), result(5, 3, 2), answers(6, 5, "First."), rests(7, 6),
+            says(8, Some(7), "Two"), tool(9, 8, 3), result(10, 9, 3), answers(11, 10, "Second."), rests(12, 11),
+            says(13, Some(12), "Three"), answers(14, 13, "Third."), rests(15, 14),
+        ];
+        assert_eq!(told(&lines), ["One", "make 1", "make 2", "First.", "Two", "make 3", "Second.", "Three", "Third.", "3 turns"]);
+        // Back before the second, on with another; what ended since counts
+        // only where it began in what is left.
+        let more = [says(16, Some(7), "Else"), answers(17, 16, "Other."), rests(18, 17), notice(19, 18, 3), notice(20, 19, 1), answers(21, 20, "It ran.")];
+        assert_eq!(told(&[&lines[..], &more].concat()), ["One", "make 1", "make 2", "First.", "Else", "Other.", "It ran.", "3 turns"]);
+        // A compaction begins no other conversation.
+        let parent = "00000000-0000-4000-8000-000000000015";
+        let compacted = [
+            record(16, None, &format!(r#""logicalParentUuid":"{parent}","type":"system","subtype":"compact_boundary""#)),
+            record(17, Some(16), r#""type":"user","isCompactSummary":true,"message":{"role":"user","content":"This went before."}"#),
+            says(18, Some(17), "Four"), answers(19, 18, "Fourth."),
+        ];
+        assert_eq!(told(&[&lines[..], &compacted].concat())[9..], ["The conversation was compacted.", "Four", "Fourth.", "4 turns"]);
+        // What was taken back before one, or before a notice Claude went on
+        // with by itself, is gone with it.
+        let fuor = |next: &[String]| told(&[&lines[..], &[says(30, Some(15), "Fuor")], next].concat())[9..].to_vec();
+        assert_eq!(fuor(&compacted), ["The conversation was compacted.", "Four", "Fourth.", "4 turns"]);
+        assert_eq!(fuor(&[notice(31, 15, 1), answers(32, 31, "It ran.")]), ["It ran.", "4 turns"]);
+        // Gone back over it, too.
+        assert_eq!(told(&[&lines[..], &compacted, &[says(20, Some(7), "Else")]].concat()), ["One", "make 1", "make 2", "First.", "Else", "2 turns"]);
+    }
+
+    #[test]
+    fn a_client_s_message_taken_back_in_the_terminal_goes_there_too() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.expect("Fix the tsts", Vec::new(), "i7");
+        for line in [says(1, None, "Hello"), answers(2, 1, "Hi."), rests(3, 2), says(4, Some(3), "Fix the tsts")] {
+            reader.line(line.as_bytes());
+        }
+        assert!(reader.take().contains(&Event::Sent("i7".into())));
+        assert!(reader.running());
+        reader.line(says(5, Some(3), "Fix the tests").as_bytes());
+        let events = reader.take();
+        assert_eq!(events[0], Event::Gone(vec!["i7".into(), "t-00000000-0000-4000-8000-000000000004".into()]), "{events:?}");
+        assert!(!events[1..].iter().any(|event| matches!(event, Event::Set(item) if item.str("id") == Some("t-00000000-0000-4000-8000-000000000004"))), "told of again: {events:?}");
+    }
+
+    #[test]
+    fn a_command_claude_answers_is_a_message_as_it_was_typed_and_one_of_claude_code_s_own_is_not() {
+        let expanded = record(2, Some(1), r#""type":"user","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Make a commit of what changed."}]}"#);
+        let commit = |args: &str| says(1, None, &format!("<command-message>commit</command-message>\\n<command-name>/commit</command-name>{args}"));
+        assert_eq!(told(&[commit(""), expanded.clone(), answers(3, 2, "Done.")]), ["/commit", "Done.", "1 turns"]);
+        let with = commit("\\n<command-args>only the  tests </command-args>");
+        assert_eq!(told(&[with.clone(), expanded]), ["/commit only the  tests", "1 turns"]);
+        let model = says(1, None, "<command-name>/model</command-name>\\n            <command-message>model</command-message>\\n            <command-args>haiku</command-args>");
+        assert_eq!(told(&[model]), ["0 turns"]);
+        // A client's is its own.
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.expect("/commit   only the  tests", Vec::new(), "i3");
+        reader.line(with.as_bytes());
+        let events = reader.take();
+        assert!(events.contains(&Event::Sent("i3".into())) && !events.iter().any(|event| matches!(event, Event::Set(item) if item.str("kind") == Some("user"))), "{events:?}");
     }
 
     #[test]

@@ -33,6 +33,9 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   down of those that run (`sessions/PID.json`), is the Terminal's title, and no other has that name. A list of sessions
   has no Status, and no chat. A follower is of one process: it ends when the Terminal shows another's conversation,
   and before it types anything there it asks whether the Terminal shows its own still.
+  What was taken back in the Terminal is gone from the chat (0.22): a message of Claude Code's goes on from its
+  `parentUuid`, so what came since that record is `gone`. A Codex says `thread/reverted`: its follower ends, and the
+  next one reads what is left.
   A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options
   (`--yolo`, `-m`) it does not tell, and the Core finds it (0.22) by the title and by what Codex writes down: the
   conversation begun as the title last said no name, or the only one that has the title's name in that project, and
@@ -110,7 +113,9 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
     {"n":817,"grow":{"id":"i31","from":120,"text":"…"}}       text appended to `text`; `from` is its length before, in UTF-16
                                           units; a client whose length differs asks {"do":"item","id":"i31"}
     {"n":818,"grow":{"id":"i32","from":0,"out":"…"}}          the same for a command's output
-    {"n":819,"gone":["q2"]}
+    {"n":819,"gone":["q2"]}               no longer part of the conversation, a turn with all that came in it: a message that
+                                          waited and was taken back, or what came since where the Terminal goes on from
+                                          an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.

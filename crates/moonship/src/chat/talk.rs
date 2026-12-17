@@ -793,22 +793,21 @@ impl Talk {
 
     fn remove(&mut self, ids: &[String]) {
         self.flush_growth();
-        let mut removed = Vec::new();
-        for id in ids {
-            if let Some(index) = self.ids.get(id).copied() {
-                self.entries.remove(index);
-                self.reindex();
-                removed.push(J::Str(id.clone()));
-                let _ = self.journal.append(&J::obj().with("id", id.as_str()).with("kind", "gone").with("at", -1.0).text(), false);
-            }
+        // A turn goes with all that came in it.
+        let is = |id: &String| ids.contains(id);
+        let (gone, left): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries).into_iter().partition(|entry| is(&entry.id) || entry.turn.as_ref().is_some_and(is));
+        self.entries = left;
+        if gone.is_empty() {
+            return;
         }
-        if !removed.is_empty() {
-            self.line(J::obj().with("gone", J::Arr(removed.clone())));
-            let n = self.n;
-            for id in removed.iter().filter_map(J::as_str) {
-                self.gone.push((id.to_owned(), n));
-            }
+        self.reindex();
+        self.running.take_if(|turn| is(turn));
+        for entry in &gone {
+            let _ = self.journal.append(&J::obj().with("id", entry.id.as_str()).with("kind", "gone").with("at", -1.0).text(), false);
         }
+        self.line(J::obj().with("gone", J::Arr(gone.iter().map(|entry| J::Str(entry.id.clone())).collect())));
+        let n = self.n;
+        self.gone.extend(gone.into_iter().map(|entry| (entry.id, n)));
     }
 
     /// Text added to an item that streams; told to clients after `GATHER`.
@@ -1554,6 +1553,28 @@ mod tests {
         let (mut one, mut next) = (begin(), begin());
         let ids = [one.new_id(), one.new_id(), next.new_id(), next.new_id()];
         assert!(ids.iter().all(|id| id.starts_with('i') && ids.iter().filter(|other| *other == id).count() == 1), "{ids:?}");
+    }
+
+    #[test]
+    fn a_turn_taken_back_goes_with_all_that_came_in_it_and_runs_no_more() {
+        let (mut t, mut d) = (talk("back"), Taker::default());
+        for item in [
+            r#"{"id":"u1","kind":"user","text":"One","state":"sent"}"#,
+            r#"{"id":"t1","kind":"turn","began":1,"end":"done","ms":5}"#,
+            r#"{"id":"r1","kind":"text","text":"First.","turn":"t1"}"#,
+            r#"{"id":"u2","kind":"user","text":"Two","state":"sent"}"#,
+            r#"{"id":"t2","kind":"turn","began":2}"#,
+            r#"{"id":"a2","kind":"ask","of":"allow","title":"Run it?","state":"answered","turn":"t2"}"#,
+        ] {
+            t.put(request(item));
+        }
+        assert!(t.working());
+        t.take_out();
+        t.apply(Event::Gone(vec!["t2".into(), "u2".into(), "never".into()]), &mut d);
+        assert!(!t.working());
+        assert!(t.take_out().concat().contains(r#""gone":["u2","t2","a2"]"#));
+        let left = t.hello(None, 40).concat();
+        assert!(left.contains(r#""id":"r1""#) && ["u2", "t2", "a2"].iter().all(|id| !left.contains(&format!(r#""id":"{id}""#))), "{left}");
     }
 
     #[test]

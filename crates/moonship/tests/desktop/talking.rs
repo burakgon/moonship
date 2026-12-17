@@ -844,7 +844,7 @@ fn an_approval_the_terminal_shows_is_answered_from_the_chat() {
     say("box", "boxed");
     let file = host.0.join("Orbit/b.txt");
     let record = format!(
-        r#"{{"parentUuid":null,"isSidechain":false,"type":"assistant","message":{{"id":"m-a1","role":"assistant","content":[{{"type":"tool_use","id":"toolu_1","name":"Write","input":{{"file_path":"{}","content":"y\n"}}}}],"stop_reason":"tool_use"}},"uuid":"a1","timestamp":"2026-12-16T15:03:01.000Z"}}"#,
+        r#"{{"parentUuid":"before","isSidechain":false,"type":"assistant","message":{{"id":"m-a1","role":"assistant","content":[{{"type":"tool_use","id":"toolu_1","name":"Write","input":{{"file_path":"{}","content":"y\n"}}}}],"stop_reason":"tool_use"}},"uuid":"a1","timestamp":"2026-12-16T15:03:01.000Z"}}"#,
         file.display()
     );
     std::fs::create_dir_all(host.0.join("records")).unwrap();
