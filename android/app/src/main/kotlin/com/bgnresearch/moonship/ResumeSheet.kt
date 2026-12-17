@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.Conversation
 
 /** "Resume a conversation": those of the project in front, then the others under a heading, found by any words. As tall
- * as the screen allows, so that it keeps its place while it reads and while words are typed. */
+ * as the pull request's sheet, so that it keeps its place while it reads and while words are typed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ResumeSheetScreen(fleet: Fleet, sheet: ResumeSheet) {
@@ -46,7 +46,9 @@ internal fun ResumeSheetScreen(fleet: Fleet, sheet: ResumeSheet) {
         val belongs = remember(listing, sheet.front) { Belongs.of(listing, sheet.front) }
         val shelf = remember(rows, belongs, typed) { rows?.let { shelf(it, belongs, typed) } }
         val now = remember(rows) { System.currentTimeMillis() }
-        Column(Modifier.fillMaxSize().imePadding()) {
+        // Asked again whenever the computer can be and has told nothing on this connection: after it was offline too.
+        LaunchedEffect(book) { snapshotFlow { book.untold }.collect { if (it) book.read() } }
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).imePadding()) {
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
                 Text(t(R.string.resume_title), Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, fontSize = 19.sp,
                     lineHeight = 24.sp)
@@ -57,7 +59,9 @@ internal fun ResumeSheetScreen(fleet: Fleet, sheet: ResumeSheet) {
             ResumeField(sheet.query)
             if (book.reading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("resume-reading"))
             val note = sheet.note ?: book.unread
-            if (note != null) Box(Modifier.padding(start = 13.dp, end = 13.dp, top = 10.dp).testTag("resume-note")) {
+            if (!host.interactive) Box(Modifier.padding(start = 13.dp, end = 13.dp, top = 10.dp).testTag("resume-offline")) {
+                ErrorNote(t(R.string.project_offline))
+            } else if (note != null) Box(Modifier.padding(start = 13.dp, end = 13.dp, top = 10.dp).testTag("resume-note")) {
                 ErrorNote(note.words(), if (note == book.unread) ({ book.read() }) else null)
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("resume-rows"),

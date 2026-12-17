@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.os.SystemClock
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -119,10 +120,12 @@ internal fun Exception.unread(): ResumeNote = told() ?: ResumeNote.Own(R.string.
 /** One computer's conversations, as it last told them on this connection, and the one going on now. */
 internal class ConversationBook(private val host: Computer) {
     private var told by mutableStateOf<List<Conversation>?>(null)
-    private var link = -1L
+    private var link by mutableLongStateOf(-1L)
     private var readAt = 0L
     private var serial = 0
-    private var asking = false
+    private var asking by mutableStateOf(false)
+    /** The connection on which asking last failed: not asked again on it but by the person. */
+    private var failedOn by mutableLongStateOf(-1L)
     var reading by mutableStateOf(false)
         private set
     var unread by mutableStateOf<ResumeNote?>(null)
@@ -133,6 +136,9 @@ internal class ConversationBook(private val host: Computer) {
     /** Where the computer does not tell of them, nothing of this is shown. */
     val able get() = host.profile.isBridge && host.interactive && host.projects.listing.conversations
     val rows get() = told.takeIf { link == host.connectionId }
+
+    /** Nothing told on this connection and nothing asked, as when the computer is back: an open sheet asks. */
+    val untold get() = able && rows == null && !asking && failedOn != host.connectionId
 
     /** Asks the computer again: [quiet]ly for the list, with no waiting sign and no note there. */
     fun read(quiet: Boolean = false) {
@@ -155,7 +161,10 @@ internal class ConversationBook(private val host: Computer) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (ticket == serial && !quiet) unread = error.unread()
+                if (ticket == serial) {
+                    failedOn = connection
+                    if (!quiet) unread = error.unread()
+                }
             } finally {
                 if (ticket == serial) {
                     asking = false

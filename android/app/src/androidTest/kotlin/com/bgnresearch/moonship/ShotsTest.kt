@@ -1318,6 +1318,15 @@ internal class ShotsTest : ProjectClient() {
         ui.waitForIdle()
     }
 
+    private fun keyboardAway() {
+        ui.runOnUiThread {
+            val window = ui.activity.window.decorView
+            ui.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(window.windowToken, 0)
+            window.clearFocus()
+        }
+        Thread.sleep(800)
+    }
+
     private val shownRows = androidx.compose.ui.test.SemanticsMatcher("a conversation's row") {
         it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("resume-row-") == true
     }
@@ -1403,20 +1412,58 @@ internal class ShotsTest : ProjectClient() {
         assertEquals(null, ui.runOnUiThread { host.notice })
     }
 
+    /** A computer without workspaces (`talks=yes`, no `sample`): "Resume a conversation…" under "Open folder…". Its sheet
+     * says when the computer is gone, and reads again by itself once it is back. */
+    @Test fun resumeEmpty() {
+        assumeTrue(options.getString("talks") == "yes")
+        fixture()
+        ui.runOnUiThread { fleet.settings.selectTheme(theme) }
+        loginDirect()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        waitFor("the computer tells of conversations", 30_000) { host.conversations.able }
+        ui.waitUntil(15_000) {
+            listOf("open-folder", "resume-empty").all { ui.onAllNodes(hasTestTag(it)).fetchSemanticsNodes().isNotEmpty() }
+        }
+        Thread.sleep(800)
+        capture("resume-empty-$theme")
+        click("resume-empty")
+        waitFor("the sheet") { fleet.panel is ResumeSheet }
+        waitFor("what the computer told", 40_000) { host.conversations.rows != null && !host.conversations.reading }
+        ui.waitUntil(10_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().isNotEmpty() }
+        val before = ui.runOnUiThread { host.connectionId }
+        ui.runOnUiThread { host.disconnect() }
+        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("resume-offline")).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(800)
+        capture("resume-offline-$theme")
+        ui.runOnUiThread { host.start() }
+        waitFor("connected again", 30_000) { host.interactive && host.connectionId != before }
+        waitFor("read again on the new connection", 40_000) { host.conversations.rows != null }
+        ui.waitUntil(10_000) {
+            ui.onAllNodes(shownRows).fetchSemanticsNodes().isNotEmpty() && ui.onAllNodes(hasTestTag("resume-offline")).fetchSemanticsNodes().isEmpty()
+        }
+        assertTrue(ui.runOnUiThread { fleet.panel is ResumeSheet })
+        Thread.sleep(800)
+        capture("resume-back-$theme")
+    }
+
     /** How it looks: the list's search, a computer's menu and its sheet with no project in front, "+" and the sheet. */
     @Test fun resumeLooks() {
         val host = resumable()
         ui.onNodeWithTag("workspace-search").performTextInput("atlas")
-        ui.waitUntil(30_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().size == 3 }
+        // The three of the project atlas, after its workspace, under their heading.
+        var found = emptyList<com.bgnresearch.moonship.bridge.Conversation>()
+        waitFor("conversations found", 30_000) {
+            found = inSearch(host.conversations.rows.orEmpty(), host.projects.listing, "atlas")
+            found.size == 3
+        }
+        // Without the keyboard, which leaves a phone on its side no room for the list.
+        keyboardAway()
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("resume-row-${found.last().id}"))
+        ui.waitForIdle()
         Thread.sleep(800)
         capture("resume-search-$theme")
         ui.onNodeWithTag("workspace-search").performTextReplacement("")
-        ui.runOnUiThread {
-            val window = ui.activity.window.decorView
-            ui.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(window.windowToken, 0)
-            window.clearFocus()
-        }
-        Thread.sleep(800)
+        keyboardAway()
         ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("computer-${host.id}"))
         click("computer-${host.id}")
         Thread.sleep(600)

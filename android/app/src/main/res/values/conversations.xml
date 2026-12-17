@@ -12,7 +12,7 @@
     <string name="resume_terminal">Resume in a terminal</string>
     <string name="resume_none">No conversations to resume here yet</string>
     <string name="resume_unread">Could not read the conversations.</string>
-    <string name="resume_check">Check this computer before resuming another conversation.</string>
+    <string name="resume_check">Resuming wasn’t confirmed. Look at the tabs before trying again.</string>
     <string name="ago_now">now</string>
     <string name="ago_minutes">%1$dm</string>
     <string name="ago_hours">%1$dh</string>

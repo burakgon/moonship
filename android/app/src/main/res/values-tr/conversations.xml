@@ -12,7 +12,7 @@
     <string name="resume_terminal">Terminalde sürdür</string>
     <string name="resume_none">Burada henüz sürdürülecek bir konuşma yok</string>
     <string name="resume_unread">Konuşmalar okunamadı.</string>
-    <string name="resume_check">Başka bir konuşmayı sürdürmeden önce bu bilgisayara bakın.</string>
+    <string name="resume_check">Sürdürme onaylanmadı. Yeniden denemeden önce sekmelere bakın.</string>
     <string name="ago_now">şimdi</string>
     <string name="ago_minutes">%1$d dk</string>
     <string name="ago_hours">%1$d sa</string>
