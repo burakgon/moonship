@@ -1,0 +1,168 @@
+//! Claude Code keeps each conversation in `projects/<folder>/<session>.jsonl`
+//! in its own folder, `<folder>` the path it was begun in with every
+//! character but a letter or a digit of ASCII turned into `-`, which cannot be
+//! turned back: the folder is the first `cwd` its records name that turns
+//! into that name. Its title is what Claude Code last called it, near the
+//! file's end. Files can be hundreds of megabytes: only their beginning and
+//! their end are read.
+use super::{Conversation, Held, Memo, MOST};
+use crate::chat::js::J;
+use std::collections::HashSet;
+use std::path::Path;
+
+/// How much of a file's beginning is looked through for its folder and the
+/// first message of a person, and in steps of how much.
+const HEAD: u64 = 256 << 10;
+const STEP: u64 = 16 << 10;
+
+/// How much of its end is looked through for its title.
+const TAIL: u64 = 64 << 10;
+
+/// How long Claude Code lets the name of a folder be before it cuts it and
+/// puts a mark of the rest after it.
+const NAME: usize = 200;
+
+pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conversation> {
+    let mut files = Vec::new();
+    let folders = std::fs::read_dir(home.join("projects")).into_iter().flatten().flatten();
+    for folder in folders.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())) {
+        let name = folder.file_name().to_string_lossy().into_owned();
+        // A sub-agent's conversation is in a folder of its own, deeper.
+        for entry in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            let Some(id) = file.strip_suffix(".jsonl").filter(|id| crate::resume::uuid(id) && only.is_none_or(|only| only == *id)) else { continue };
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_file() {
+                files.push((meta.modified().ok(), entry.path(), name.clone(), id.to_owned()));
+            }
+        }
+    }
+    files.sort_by_key(|(modified, ..)| std::cmp::Reverse(*modified));
+    files.truncate(MOST);
+    files
+        .into_iter()
+        .filter_map(|(modified, path, name, id)| {
+            let (folder, title) = memo.of(&path, |len| kept(&path, len, &name))?;
+            Some(Conversation { agent: "claude", id, title, folder, used: modified.map_or(0, super::ms), running: false })
+        })
+        .collect()
+}
+
+/// Its folder and its title, if it is one to offer: a person said
+/// something in it, and no program ran it for itself (`claude -p`).
+fn kept(path: &Path, len: u64, name: &str) -> Option<(String, String)> {
+    let mut head = Head::default();
+    let mut at = 0;
+    let mut rest = String::new();
+    // In steps, as most say where they are in their first few kilobytes.
+    while at < len.min(HEAD) && !(head.folder.is_some() && head.said.is_some()) {
+        let bytes = super::bytes(path, at, STEP.min(HEAD - at))?;
+        if bytes.is_empty() {
+            break;
+        }
+        at += bytes.len() as u64;
+        rest.push_str(&String::from_utf8_lossy(&bytes));
+        let whole = rest.rfind('\n').map_or(0, |end| end + 1);
+        for line in rest[..whole].lines() {
+            head.line(line, name)?;
+        }
+        rest.drain(..whole);
+    }
+    // What is left of a line cut off may still say where it is.
+    if head.folder.is_none() {
+        head.folder = super::strings(&rest, "cwd").find(|cwd| turns_into(cwd, name));
+    }
+    let folder = head.folder?;
+    let mut told: [Option<String>; 4] = Default::default();
+    for line in super::last_lines(path, len, TAIL) {
+        for (at, (prefix, key)) in TITLES.iter().enumerate() {
+            if line.starts_with(prefix) && let Some(value) = J::parse_agent(&line).and_then(|record| record.str(key).map(str::to_owned)) {
+                told[at] = Some(value);
+            }
+        }
+    }
+    let [custom, ai, agent, prompt] = told;
+    let said = head.said.or_else(|| prompt.clone().filter(|prompt| !prompt.trim().is_empty()))?;
+    let title = [custom, ai, agent, prompt, Some(said)].into_iter().flatten().find_map(|text| super::titled(&text))?;
+    Some((folder, title))
+}
+
+/// The lines near its end that name it, in the order they count: the name
+/// a person gave it, the one Claude Code gave it, the agent's, and what was
+/// asked last.
+const TITLES: [(&str, &str); 4] = [
+    (r#"{"type":"custom-title","customTitle":"#, "customTitle"),
+    (r#"{"type":"ai-title","aiTitle":"#, "aiTitle"),
+    (r#"{"type":"agent-name","agentName":"#, "agentName"),
+    (r#"{"type":"last-prompt","lastPrompt":"#, "lastPrompt"),
+];
+
+/// What its beginning tells.
+#[derive(Default)]
+struct Head {
+    folder: Option<String>,
+    /// The first message of a person.
+    said: Option<String>,
+}
+
+impl Head {
+    /// Takes one whole line; none if it is of a program's conversation.
+    fn line(&mut self, line: &str, name: &str) -> Option<()> {
+        if line.contains(r#""entrypoint":"sdk-cli""#) {
+            return None;
+        }
+        if self.folder.is_none() {
+            self.folder = super::strings(line, "cwd").find(|cwd| turns_into(cwd, name));
+        }
+        if self.said.is_none() && line.contains(r#""type":"user""#) {
+            self.said = J::parse_agent(line).as_ref().and_then(said);
+        }
+        Some(())
+    }
+}
+
+/// What a person said in a record, if it is a message of a person: not one
+/// Claude Code wrote for itself, nor a command's.
+fn said(record: &J) -> Option<String> {
+    if record.str("type") != Some("user") || record.flag("isMeta") || record.flag("isSidechain") || record.flag("isCompactSummary") {
+        return None;
+    }
+    let content = record.get("message")?.get("content")?;
+    let text = match content {
+        J::Str(text) => text.clone(),
+        J::Arr(parts) => parts.iter().find(|part| part.str("type") == Some("text")).and_then(|part| part.str("text"))?.to_owned(),
+        _ => return None,
+    };
+    (!text.trim_start().starts_with('<') && !text.trim().is_empty()).then_some(text)
+}
+
+/// Whether Claude Code names the folder of `cwd` `name`: each character but
+/// a letter or a digit of ASCII a `-`, one for each half of a character
+/// written with two (as JavaScript counts), or one for each; a long name cut
+/// and followed by a mark of its own.
+fn turns_into(cwd: &str, name: &str) -> bool {
+    [true, false].into_iter().any(|halves| {
+        let turned: String = cwd.chars().flat_map(|c| {
+            let n = if c.is_ascii_alphanumeric() { 0 } else if halves { c.len_utf16() } else { 1 };
+            std::iter::once(c).filter(move |_| n == 0).chain(std::iter::repeat_n('-', n))
+        }).collect();
+        turned == name || turned.len() > NAME && name.len() > NAME + 1 && name.starts_with(&turned[..NAME]) && name.as_bytes()[NAME] == b'-'
+    })
+}
+
+/// Those that a live session of Claude Code shows: each writes down its own
+/// under its process's number, and one killed leaves its file behind.
+pub(super) fn running(home: &Path, _: &Held) -> HashSet<String> {
+    let files = std::fs::read_dir(home.join("sessions")).into_iter().flatten().flatten();
+    files
+        .filter_map(|file| {
+            let pid: crate::sys::Pid = file.file_name().to_str()?.strip_suffix(".json")?.parse().ok()?;
+            let written = super::ms(file.metadata().ok()?.modified().ok()?);
+            // A number given again to another process since, which began
+            // after the file was written.
+            let process = crate::sys::process(pid)?;
+            (process.started / 1000 <= written + 10_000).then_some(())?;
+            Some(crate::claude::written(&file.path())?.id)
+        })
+        .collect()
+}

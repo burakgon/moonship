@@ -103,6 +103,7 @@ struct Directory {
     setups: bool,
     agent_models: bool,
     uploads: bool,
+    conversations: bool,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -263,6 +264,8 @@ fn decode(body: &str) -> Option<Directory> {
         agent_models: says("agentModels"),
         // Since 0.19: it takes files for its Terminals from another computer.
         uploads: says("uploads"),
+        // Since 0.23: it lists its agents' conversations and resumes them.
+        conversations: says("conversations"),
         agents,
     })
 }
@@ -318,6 +321,9 @@ pub struct Projects {
     /// The computer tells an agent the model and effort chosen at its
     /// start: since 0.19.
     pub agent_models: bool,
+    /// The computer lists the conversations of its agents and resumes
+    /// them: since 0.23.
+    pub conversations: bool,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -506,6 +512,7 @@ impl Projects {
                         self.chat_agents = rows.chat_agents;
                         self.setups = rows.setups;
                         self.uploads = rows.uploads;
+                        self.conversations = rows.conversations;
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;

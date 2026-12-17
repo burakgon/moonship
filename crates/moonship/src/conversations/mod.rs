@@ -1,0 +1,333 @@
+//! The conversations each agent keeps on this computer, closed or not, as
+//! that agent writes them down in its own folder: read, never written, and
+//! nothing of them kept by Moonship but, for as long as the reading process
+//! lives, what it read of each file, so that a list asked for again reads
+//! only what changed. A further agent is one more entry of `AGENTS`.
+mod antigravity;
+mod claude;
+mod codex;
+
+use crate::json::quoted;
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// How many of each agent are read, the newest, and how many are told.
+pub const MOST: usize = 400;
+
+/// How long a title is, in characters.
+const TITLE: usize = 120;
+
+/// A conversation that can be resumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    /// As `chatAgents` names it: `claude`, `codex`, `antigravity`.
+    pub agent: &'static str,
+    pub id: String,
+    /// The person's own words, one line.
+    pub title: String,
+    /// Where it works: its agent finds it only there.
+    pub folder: String,
+    /// When it was last used, in milliseconds since 1970.
+    pub used: u64,
+    /// A live process holds it: an agent's program, wherever that runs.
+    pub running: bool,
+}
+
+/// An agent whose conversations are found: where it keeps them, how they
+/// are read, and how one that a live process holds is known.
+struct Agent {
+    name: &'static str,
+    title: &'static str,
+    /// Its program, as `directory::program` finds it.
+    program: &'static str,
+    home: fn() -> Option<PathBuf>,
+    /// Its newest, at most `MOST`, or only the one with that id.
+    read: fn(&Path, &mut Memo, Option<&str>) -> Vec<Conversation>,
+    /// Which of `ids` a live process holds, by what is `held` open.
+    running: fn(&Path, &Held) -> HashSet<String>,
+    /// The folders whose files a live process holds open to say so.
+    locks: fn(&Path) -> Option<PathBuf>,
+}
+
+const AGENTS: [Agent; 3] = [
+    Agent { name: "claude", title: "Claude Code", program: "claude", home: crate::claude::home, read: claude::read, running: claude::running, locks: |_| None },
+    Agent { name: "codex", title: "Codex", program: "codex", home: codex::home, read: codex::read, running: codex::running, locks: codex::locks },
+    Agent { name: "antigravity", title: "Antigravity", program: crate::directory::ANTIGRAVITY, home: antigravity::home, read: antigravity::read, running: antigravity::running, locks: antigravity::locks },
+];
+
+fn agent(name: &str) -> Option<&'static Agent> {
+    AGENTS.iter().find(|agent| agent.name == name)
+}
+
+/// What an agent is called, by the name `chatAgents` gives it.
+pub fn title(agent: &str) -> &'static str {
+    self::agent(agent).map_or("", |agent| agent.title)
+}
+
+/// A file's length and modification time when it was read, and its
+/// folder and title.
+type Kept = (u64, SystemTime, Option<(String, String)>);
+
+/// What was read of each file, by its path, while its length and
+/// modification time stay the same: its folder and title, or that it is
+/// none to offer.
+#[derive(Default)]
+pub struct Memo {
+    kept: HashMap<PathBuf, Kept>,
+    /// Those asked of since the list was begun anew.
+    asked: HashSet<PathBuf>,
+}
+
+impl Memo {
+    /// What `read` makes of the file at `path`, read again only if it
+    /// changed.
+    fn of(&mut self, path: &Path, read: impl FnOnce(u64) -> Option<(String, String)>) -> Option<(String, String)> {
+        let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
+        let (len, modified) = (meta.len(), meta.modified().ok()?);
+        self.asked.insert(path.to_owned());
+        if let Some((was, at, found)) = self.kept.get(path)
+            && *was == len
+            && *at == modified
+        {
+            return found.clone();
+        }
+        let found = read(len);
+        self.kept.insert(path.to_owned(), (len, modified, found.clone()));
+        found
+    }
+
+    /// Forgets the files not asked of since `begin`: gone, or too old to
+    /// be among those read.
+    fn end(&mut self) {
+        let asked = std::mem::take(&mut self.asked);
+        self.kept.retain(|path, _| asked.contains(path));
+    }
+}
+
+/// The open files of every live process that are in one of the agents'
+/// folders of locks, with the process that holds each.
+pub struct Held(Vec<(crate::sys::Pid, PathBuf)>);
+
+impl Held {
+    /// One look at the open files of every process, only where there is a
+    /// folder of locks to look for.
+    fn look(folders: &[PathBuf]) -> Held {
+        let folders: Vec<PathBuf> = folders.iter().filter_map(|folder| folder.canonicalize().ok()).collect();
+        if folders.is_empty() {
+            return Held(Vec::new());
+        }
+        let own = std::process::id() as crate::sys::Pid;
+        let processes = crate::sys::processes().into_iter().filter(|&pid| pid != own);
+        let held = processes.flat_map(|pid| crate::sys::open_files(pid).into_iter().map(move |path| (pid, path)));
+        Held(held.filter(|(_, path)| path.parent().is_some_and(|parent| folders.iter().any(|folder| folder == parent))).collect())
+    }
+
+    /// The conversations whose locks in `folder` are held, each with its
+    /// holder.
+    fn in_folder(&self, folder: &Path) -> impl Iterator<Item = (&str, crate::sys::Pid)> {
+        let folder = folder.canonicalize().ok();
+        self.0.iter().filter(move |(_, path)| folder.as_deref().is_some_and(|folder| path.parent() == Some(folder))).filter_map(|(pid, path)| {
+            let id = path.file_name()?.to_str()?.strip_suffix(".lock")?;
+            crate::resume::uuid(id).then_some((id, *pid))
+        })
+    }
+}
+
+/// The memo of this process: a window's, or the Bridge's that serves
+/// another computer, lives on.
+fn memo() -> std::sync::MutexGuard<'static, Memo> {
+    static MEMO: std::sync::OnceLock<std::sync::Mutex<Memo>> = std::sync::OnceLock::new();
+    MEMO.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Every agent's conversations here, newest first, at most `MOST`: those
+/// whose folder is gone left out.
+pub fn list() -> Vec<Conversation> {
+    let homes: Vec<_> = AGENTS.iter().map(|agent| (agent, (agent.home)())).collect();
+    let mut memo = memo();
+    list_in(&homes, &mut memo)
+}
+
+fn list_in(homes: &[(&Agent, Option<PathBuf>)], memo: &mut Memo) -> Vec<Conversation> {
+    let mut all = Vec::new();
+    for (agent, home) in homes {
+        let Some(home) = home else { continue };
+        let read = (agent.read)(home, memo, None);
+        all.extend(read.into_iter().filter(|c| Path::new(&c.folder).is_dir()));
+    }
+    memo.end();
+    all.sort_by_key(|c| std::cmp::Reverse(c.used));
+    all.truncate(MOST);
+    mark_running(homes, &mut all);
+    all
+}
+
+/// Says of each which a live process holds.
+fn mark_running(homes: &[(&Agent, Option<PathBuf>)], all: &mut [Conversation]) {
+    let folders: Vec<PathBuf> = homes.iter().filter_map(|(agent, home)| (agent.locks)(home.as_deref()?)).collect();
+    let held = Held::look(&folders);
+    for (agent, home) in homes {
+        let Some(home) = home else { continue };
+        let running = (agent.running)(home, &held);
+        for c in all.iter_mut().filter(|c| c.agent == agent.name) {
+            c.running = running.contains(&c.id);
+        }
+    }
+}
+
+/// The conversation `id` of `agent`, looked up anew: what its agent keeps
+/// of it now, its folder whether or not it is there still.
+pub fn find(agent: &str, id: &str) -> Option<Conversation> {
+    let agent = self::agent(agent)?;
+    find_in(agent, &(agent.home)()?, id)
+}
+
+fn find_in(agent: &Agent, home: &Path, id: &str) -> Option<Conversation> {
+    if !crate::resume::uuid(id) {
+        return None;
+    }
+    let mut found = (agent.read)(home, &mut Memo::default(), Some(id));
+    found.retain(|c| c.id == id);
+    let mut found = found.into_iter().max_by_key(|c| c.used)?;
+    mark_running(&[(agent, Some(home.to_owned()))], std::slice::from_mut(&mut found));
+    Some(found)
+}
+
+/// The command that resumes it, as ADR 0006 knows it.
+pub fn command(agent: &str, id: &str) -> Option<Vec<String>> {
+    let argv: Vec<String> = match agent {
+        "claude" => ["claude", "--resume", id].map(str::to_owned).to_vec(),
+        "codex" => ["codex", "resume", id].map(str::to_owned).to_vec(),
+        "antigravity" => crate::antigravity::resumed(id),
+        _ => return None,
+    };
+    crate::resume::trusted(&argv)
+}
+
+/// Why one asked for is not resumed: its agent keeps it no longer.
+pub const GONE: &str = "That conversation is no longer there.";
+
+/// Why one is not resumed while a program outside Moonship has it: two
+/// programs writing one conversation would tangle it.
+pub const RUNNING: &str = "This conversation is running outside Moonship. Resume it once it has ended there.";
+
+/// Why one is not resumed where its folder is gone: its agent finds it
+/// only there. A long path is cut, so that the sentence stays short.
+pub fn gone(folder: &str) -> String {
+    let mut end = folder.len().min(300);
+    while !folder.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = if end < folder.len() { "…" } else { "" };
+    format!("Its folder is gone: {}{cut}", &folder[..end])
+}
+
+/// Why one is not resumed as a chat.
+pub fn not_as_chat(agent: &str) -> String {
+    format!("{} cannot go on as a chat yet. Resume it in a Terminal.", title(agent))
+}
+
+/// Whether the agent's program is on this computer.
+pub fn installed(agent: &str) -> bool {
+    self::agent(agent).is_some_and(|agent| crate::directory::program(agent.program).is_some())
+}
+
+/// Why it is not resumed, where its agent is not installed.
+pub fn not_installed(agent: &str) -> String {
+    format!("{} is not installed on this computer.", title(agent))
+}
+
+impl Conversation {
+    /// As `projects conversations` tells it, with the Terminal it is open
+    /// in, if it is.
+    pub fn json(&self, terminal: Option<u32>) -> String {
+        let mut text = format!(
+            r#"{{"agent":"{}","id":{},"title":{},"folder":{},"used":{}"#,
+            self.agent,
+            quoted(&self.id),
+            quoted(&self.title),
+            quoted(&self.folder),
+            self.used
+        );
+        if self.running {
+            text += r#","running":true"#;
+        }
+        if let Some(terminal) = terminal {
+            text += &format!(r#","terminal":{terminal}"#);
+        }
+        text + "}"
+    }
+}
+
+/// A person's words as a title: their first line that has any, without
+/// control characters and marks that turn text around, blanks made one, and
+/// at most `TITLE` characters, never cutting a character that is drawn as
+/// one.
+fn titled(text: &str) -> Option<String> {
+    let line = text.split(['\r', '\n', '\u{2028}', '\u{2029}']).find(|line| !line.trim().is_empty())?;
+    let shown: String = line.chars().filter(|&c| !c.is_control() && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
+    let words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut title = String::new();
+    let mut count = 0;
+    for cluster in vt::graphemes(&words) {
+        count += cluster.chars().count();
+        if count > TITLE {
+            break;
+        }
+        title.push_str(cluster);
+    }
+    let title = title.trim_end().to_owned();
+    (!title.is_empty()).then_some(title)
+}
+
+/// Milliseconds since 1970 of a time.
+fn ms(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// At most `most` bytes of the file at `path`, from `from` on.
+fn bytes(path: &Path, from: u64, most: u64) -> Option<Vec<u8>> {
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(most).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// The lines of the last `most` bytes of a file `len` long: the first of
+/// them only if it is whole, as it is where they begin at the file's start.
+fn last_lines(path: &Path, len: u64, most: u64) -> Vec<String> {
+    let from = len.saturating_sub(most);
+    let Some(bytes) = bytes(path, from, most) else { return Vec::new() };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.split('\n');
+    if from > 0 {
+        lines.next();
+    }
+    lines.filter(|line| !line.is_empty()).map(str::to_owned).collect()
+}
+
+/// The JSON string whose opening quote is at `at` in `text`, read, if it
+/// ends there.
+fn string_at(text: &str, at: usize) -> Option<String> {
+    let rest = text.get(at..)?;
+    let mut escaped = false;
+    let end = rest.char_indices().skip(1).find_map(|(i, c)| {
+        let end = !escaped && c == '"';
+        escaped = !escaped && c == '\\';
+        end.then_some(i)
+    })?;
+    crate::json::parse(&rest[..=end])?.as_str().map(str::to_owned)
+}
+
+/// Each value of `"key":"…"` in `text`, in order: a key, as a quote inside a
+/// string is written `\"`.
+fn strings<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = String> + 'a {
+    let pattern = format!("\"{key}\":\"");
+    text.match_indices(&pattern).collect::<Vec<_>>().into_iter().filter_map(move |(at, found)| string_at(text, at + found.len() - 1))
+}
+
+#[cfg(test)]
+mod tests;

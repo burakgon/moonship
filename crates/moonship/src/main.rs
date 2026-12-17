@@ -14,6 +14,7 @@ mod claude;
 mod codex;
 mod cli;
 mod consult;
+mod conversations;
 mod directory;
 mod core;
 mod crash;

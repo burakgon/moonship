@@ -765,18 +765,7 @@ impl Core {
                         ("", _) => &folder,
                         (named, _) => Some(named).filter(|named| Path::new(named).is_dir())?,
                     };
-                    // A chat opens again in this very Moonship; an agent is
-                    // found by its bare name.
-                    let trusted = resume::trusted(&r.argv)?;
-                    let mut command = vec![self.exe.to_str()?.to_owned()];
-                    match trusted.first().map(String::as_str) {
-                        Some("moonship") => command.extend(trusted.into_iter().skip(1)),
-                        _ => command.extend(["exec-agent".to_owned()].into_iter().chain(trusted)),
-                    }
-                    // A configured command may itself be an agent. The
-                    // first word then says nothing about the login shell.
-                    let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;
-                    let program = resume::wrapped(shell, &self.launch_argv(argv).ok()?, command)?;
+                    let program = self.resumed(resume::trusted(&r.argv)?, argv, &env)?;
                     Some(((r.depth, std::cmp::Reverse(r.time)), program, place.to_owned()))
                 })
                 .min_by(|a, b| a.0.cmp(&b.0))
@@ -800,6 +789,21 @@ impl Core {
         self.layout.restore(saved, &opened);
         self.keep_layout_now();
         Reply::Restored { ids }
+    }
+
+    /// The program of a Terminal that resumes `trusted`, a command ADR 0006
+    /// knows, and is the shell `argv` once it ends. A chat opens again in
+    /// this very Moonship; an agent is found by its bare name.
+    fn resumed(&self, trusted: Vec<String>, argv: &[String], env: &[String]) -> Option<Vec<String>> {
+        let mut command = vec![self.exe.to_str()?.to_owned()];
+        match trusted.first().map(String::as_str) {
+            Some("moonship") => command.extend(trusted.into_iter().skip(1)),
+            _ => command.extend(["exec-agent".to_owned()].into_iter().chain(trusted)),
+        }
+        // A configured command may itself be an agent. The first word then
+        // says nothing about the login shell.
+        let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;
+        resume::wrapped(shell, &self.launch_argv(argv).ok()?, command)
     }
 
     fn new(runtime: Runtime, listener: UnixListener, keeper: Peer, next_id: u32) -> io::Result<Self> {

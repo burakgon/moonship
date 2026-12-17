@@ -64,6 +64,32 @@ fn sweep_in(folder: &Path, saved: &[u8]) {
     }
 }
 
+/// The agent of chat `chat` and the session of its own it goes on with,
+/// read as the file is now, without opening it as its program does: that
+/// one holds it, and the last line may still be being written. Programs in
+/// Terminals keep theirs in the user's state folder, wherever this
+/// program's is.
+pub fn session(chat: &str) -> Option<(String, String)> {
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
+    let theirs = state.map(|s| s.join("moonship").join("chats"));
+    session_in(&[folder(), theirs].into_iter().flatten().collect::<Vec<_>>(), chat)
+}
+
+fn session_in(folders: &[PathBuf], chat: &str) -> Option<(String, String)> {
+    let file = folders.iter().find_map(|folder| File::open(folder.join(format!("{chat}.jsonl"))).ok())?;
+    let (mut agent, mut session) = (None, None);
+    for line in io::BufRead::lines(io::BufReader::new(file)).map_while(Result::ok) {
+        if line.starts_with("{\"id\":\"") {
+            continue;
+        }
+        let Some(Line::Head(change)) = full(line.as_bytes()) else { continue };
+        agent = change.str("agent").map(str::to_owned).or(agent);
+        session = change.str("session").map(str::to_owned).or(session);
+    }
+    Some((agent?, session.filter(|session| !session.is_empty())?))
+}
+
 /// A chat's id: 32 hexadecimal digits in lower case.
 pub fn valid(chat: &str) -> bool {
     chat.len() == 32 && chat.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -235,6 +261,23 @@ fn full(line: &[u8]) -> Option<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_a_chat_goes_on_with_is_its_last_one() {
+        let folder = std::env::temp_dir().join(format!("ms-journal-session-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let chat = "00112233445566778899aabbccddeeff";
+        let path = folder.join("moonship/chats").join(format!("{chat}.jsonl"));
+        let mut journal = Journal::create(&path, &J::obj().with("agent", "claude").with("session", "a")).unwrap();
+        journal.append(r#"{"id":"u-1","kind":"user","at":1,"session":"not this"}"#, false).unwrap();
+        journal.append(r#"{"session":"b"}"#, false).unwrap();
+        // Held by its program, as it is while it runs.
+        let folders = [folder.join("elsewhere"), folder.join("moonship/chats")];
+        let read = (session_in(&folders, chat), session_in(&folders, "ffeeddccbbaa99887766554433221100"));
+        drop(journal);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(read, (Some(("claude".into(), "b".into())), None));
+    }
 
     #[test]
     fn the_last_line_of_an_item_counts_and_a_torn_line_is_cut_off() {

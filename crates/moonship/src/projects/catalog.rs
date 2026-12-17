@@ -221,8 +221,9 @@ impl Snapshot {
                     .map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 let chats = crate::chat::agents().into_iter().map(quoted).collect::<Vec<_>>().join(",");
                 // Since 0.19 a new workspace runs its project's setup, and
-                // an agent is told the model and effort chosen.
-                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true,"agentModels":true,"uploads":true"#);
+                // an agent is told the model and effort chosen; since 0.23
+                // its agents' conversations are listed and resumed.
+                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true,"agentModels":true,"uploads":true,"conversations":true"#);
             }
         }
         whole.push('}');

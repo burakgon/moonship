@@ -122,6 +122,12 @@ pub fn listener_id(pid: Pid, fd: RawFd, _address: std::net::SocketAddr) -> Optio
         .ok()
 }
 
+/// Every process there is, as /proc lists them.
+pub fn processes() -> Vec<Pid> {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+    entries.flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok()).filter(|&pid: &Pid| pid > 0).collect()
+}
+
 /// The files this user's process `pid` holds open.
 pub fn open_files(pid: Pid) -> Vec<std::path::PathBuf> {
     let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return Vec::new() };

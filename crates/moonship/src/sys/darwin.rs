@@ -33,6 +33,7 @@ unsafe extern "C" {
     fn sysctl(name: *mut c_int, parts: u32, old: *mut c_void, size: *mut usize, new: *mut c_void, new_size: usize) -> c_int;
     fn proc_listpgrppids(group: Pid, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_listchildpids(pid: Pid, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_listallpids(buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
     fn proc_pidfdinfo(pid: c_int, fd: c_int, flavor: c_int, buffer: *mut c_void, size: c_int) -> c_int;
     /// CommonCrypto's, in libSystem.
@@ -204,6 +205,25 @@ pub fn folder(pid: Pid) -> Option<String> {
     let path = &info[WORKING_FOLDER..WORKING_FOLDER + MAXPATHLEN];
     let path = &path[..path.iter().position(|&b| b == 0)?];
     String::from_utf8(path.to_vec()).ok().filter(|path| path.starts_with('/'))
+}
+
+/// Every process there is, this user's and others': a list that grows
+/// until the kernel's fits in it.
+pub fn processes() -> Vec<Pid> {
+    let mut pids = vec![0 as Pid; 2048];
+    loop {
+        // SAFETY: the kernel writes at most `size` bytes of pids to the
+        // buffer, and tells how many it wrote.
+        let told = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), size_of_val(&pids[..]) as c_int) };
+        let count = told.max(0) as usize;
+        if count < pids.len() || pids.len() >= 1 << 20 {
+            pids.truncate(count);
+            break;
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+    pids.retain(|&pid| pid > 0);
+    pids
 }
 
 /// The files this user's process `pid` holds open.

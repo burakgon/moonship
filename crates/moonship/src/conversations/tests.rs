@@ -1,0 +1,298 @@
+use super::*;
+use std::io::{BufRead, Write};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const ONE: &str = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
+const TWO: &str = "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e";
+const THREE: &str = "8b3f5e4c-ad60-4b7c-9e9f-2a3b4c5d6e7f";
+
+/// A made-up home, gone with the test.
+struct Home(PathBuf);
+
+impl Home {
+    fn new(name: &str) -> Home {
+        let home = std::env::temp_dir().join(format!("ms-talks-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        Home(home.canonicalize().unwrap())
+    }
+
+    /// A folder that is there, in the home.
+    fn folder(&self, name: &str) -> String {
+        let folder = self.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_str().unwrap().to_owned()
+    }
+
+    fn write(&self, path: &str, text: &str) -> PathBuf {
+        let path = self.0.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// Claude Code's folder name for `folder`.
+    fn claude(&self, folder: &str, id: &str, lines: &[String]) -> PathBuf {
+        let name: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_string() } else { "-".repeat(c.len_utf16()) }).collect();
+        self.write(&format!("claude/projects/{name}/{id}.jsonl"), &(lines.join("\n") + "\n"))
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn agent(name: &str) -> &'static Agent {
+    super::agent(name).unwrap()
+}
+
+fn read(name: &str, home: &Path) -> Vec<Conversation> {
+    let mut found = (agent(name).read)(home, &mut Memo::default(), None);
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    found
+}
+
+fn titles(found: &[Conversation]) -> Vec<(&str, &str)> {
+    found.iter().map(|c| (c.id.as_str(), c.title.as_str())).collect()
+}
+
+/// Records as Claude Code writes them.
+fn record(kind: &str, cwd: &str, more: &str) -> String {
+    format!(r#"{{"parentUuid":null,"isSidechain":false,"type":"{kind}","cwd":{},"sessionId":"x","entrypoint":"cli"{more}}}"#, quoted(cwd))
+}
+
+fn person(cwd: &str, words: &str) -> String {
+    record("user", cwd, &format!(r#","message":{{"role":"user","content":{}}}"#, quoted(words)))
+}
+
+fn titled_line(kind: &str, key: &str, text: &str) -> String {
+    format!(r#"{{"type":"{kind}","{key}":{},"sessionId":"x"}}"#, quoted(text))
+}
+
+#[test]
+fn claude_codes_title_is_the_last_it_gave_and_its_folder_the_first_named_as_its_folder_is() {
+    let home = Home::new("claude");
+    let (orbit, atlas) = (home.folder("Orbit"), home.folder("Çalışma 🚀 atlas"));
+    let claude = home.0.join("claude");
+    home.claude(&orbit, ONE, &[
+        // Moved on since: the folder is where it was begun.
+        r#"{"type":"queue-operation","operation":"enqueue"}"#.into(),
+        person(&orbit, "Fix the flaky bridge test\nIt fails one run in ten"),
+        record("assistant", &format!("{orbit}/deep"), ""),
+        titled_line("ai-title", "aiTitle", "Flaky bridge"),
+        titled_line("ai-title", "aiTitle", "Fix the flaky bridge test"),
+        titled_line("last-prompt", "lastPrompt", "and now the other one"),
+    ]);
+    home.claude(&atlas, TWO, &[
+        // A command and what Claude Code says for itself come first.
+        person(&atlas, "<command-name>/model</command-name>"),
+        record("user", &atlas, r#","isMeta":true,"message":{"role":"user","content":"Caveat: the messages below"}"#),
+        record("user", &atlas, r#","message":{"role":"user","content":[{"type":"image","source":{}},{"type":"text","text":"Çiz yeni seçiciyi 🎨\nayrıntılar"}]}"#),
+        titled_line("last-prompt", "lastPrompt", "Çiz yeni seçiciyi"),
+        titled_line("custom-title", "customTitle", "Yeni seçici 🎨 çizimi"),
+        titled_line("agent-name", "agentName", "designer"),
+    ]);
+    // Short, with no title near its end: its first message.
+    home.claude(&orbit, THREE, &[person(&orbit, "  \n  Rename the   Keeper's socket\u{7}  "), record("assistant", &orbit, "")]);
+    let found = read("claude", &claude);
+    assert_eq!(titles(&found), [(ONE, "Fix the flaky bridge test"), (TWO, "Yeni seçici 🎨 çizimi"), (THREE, "Rename the Keeper's socket")]);
+    assert_eq!(found.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), [orbit.as_str(), atlas.as_str(), orbit.as_str()]);
+    assert!(found.iter().all(|c| c.agent == "claude" && c.used > 0 && !c.running));
+    // Of what it found, only the one asked for.
+    assert_eq!(titles(&(agent("claude").read)(&claude, &mut Memo::default(), Some(TWO))), [(TWO, "Yeni seçici 🎨 çizimi")]);
+}
+
+#[test]
+fn what_no_person_said_and_what_a_program_ran_are_not_offered() {
+    let home = Home::new("left-out");
+    let orbit = home.folder("Orbit");
+    let claude = home.0.join("claude");
+    // `claude -p`.
+    let program = |cwd: &str, words: &str| person(cwd, words).replace(r#""entrypoint":"cli""#, r#""entrypoint":"sdk-cli""#);
+    home.claude(&orbit, ONE, &[program(&orbit, "Summarize the log"), titled_line("ai-title", "aiTitle", "Log summary")]);
+    // Named, but nobody said anything.
+    home.claude(&orbit, TWO, &[record("system", &orbit, ""), titled_line("custom-title", "customTitle", "Empty")]);
+    // A sub-agent's own, deeper.
+    let path = home.claude(&orbit, THREE, &[person(&orbit, "Survey the repository")]);
+    std::fs::create_dir_all(path.with_extension("").join("subagents")).unwrap();
+    std::fs::rename(&path, path.with_extension("").join("subagents").join(format!("{THREE}.jsonl"))).unwrap();
+    // One whose records never name its folder.
+    let other = home.folder("Other");
+    let wrong = home.claude(&orbit, THREE, &[person(&other, "Elsewhere")]);
+    assert!(read("claude", &claude).is_empty(), "{:?}", read("claude", &claude));
+    // Its folder named, in a line cut off where its beginning is read.
+    std::fs::write(&wrong, format!("{}\n{}", person(&orbit, "Found at last"), record("user", &orbit, &format!(r#","message":{{"content":"{}"#, "x".repeat(300 << 10))))).unwrap();
+    assert_eq!(titles(&read("claude", &claude)), [(THREE, "Found at last")]);
+}
+
+#[test]
+fn a_very_large_conversation_is_read_at_its_two_ends_only() {
+    let home = Home::new("large");
+    let orbit = home.folder("Orbit");
+    let claude = home.0.join("claude");
+    let path = home.claude(&orbit, ONE, &[person(&orbit, "Profile the renderer")]);
+    // 300 MB, all but its ends never written: sparse, so reading it whole
+    // would take a long time and give nothing.
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(300 << 20).unwrap();
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(file, "\n{}", titled_line("ai-title", "aiTitle", "Renderer profile")).unwrap();
+    let began = Instant::now();
+    assert_eq!(titles(&read("claude", &claude)), [(ONE, "Renderer profile")]);
+    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+}
+
+#[test]
+fn a_list_asked_for_again_reads_only_what_changed_and_leaves_out_what_has_no_folder() {
+    let home = Home::new("memo");
+    let (orbit, gone) = (home.folder("Orbit"), home.folder("Gone"));
+    let claude = home.0.join("claude");
+    let first = home.claude(&orbit, ONE, &[person(&orbit, "First words")]);
+    home.claude(&gone, TWO, &[person(&gone, "Its folder goes")]);
+    std::fs::remove_dir(&gone).unwrap();
+    let homes = [(agent("claude"), Some(claude.clone()))];
+    let mut memo = Memo::default();
+    assert_eq!(titles(&list_in(&homes, &mut memo)), [(ONE, "First words")]);
+    // Unreadable now, but as long and as old as it was: not read again.
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(titles(&list_in(&homes, &mut memo)), [(ONE, "First words")]);
+    assert!(list_in(&homes, &mut Memo::default()).is_empty(), "a new reader reads it");
+    // Changed, it is read again.
+    std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut file = std::fs::OpenOptions::new().append(true).open(&first).unwrap();
+    writeln!(file, "{}", titled_line("custom-title", "customTitle", "Named")).unwrap();
+    assert_eq!(titles(&list_in(&homes, &mut memo)), [(ONE, "Named")]);
+    // And forgotten once it is gone.
+    std::fs::remove_file(&first).unwrap();
+    assert!(list_in(&homes, &mut memo).is_empty());
+    assert!(!memo.kept.contains_key(&first) && memo.kept.len() == 1, "{:?}", memo.kept.keys().collect::<Vec<_>>());
+}
+
+#[test]
+fn codex_offers_what_its_index_names_where_its_record_says_it_works() {
+    let home = Home::new("codex");
+    let (orbit, atlas) = (home.folder("Orbit"), home.folder("Atlas"));
+    let codex = home.0.join("codex");
+    // Begun on 2026-12-17 around 20:43 UTC: its id says so.
+    let ids = ["01a285bf-0c60-7511-a102-89437ce62cbb", "01a2860e-16c0-7511-a102-89437ce62cbc", "01a285da-3580-7511-a102-89437ce62cbd"];
+    let session = |id: &str, cwd: &str| format!(r#"{{"timestamp":"2026-12-17T20:43:40.000Z","type":"session_meta","payload":{{"id":"{id}","timestamp":"2026-12-17T20:43:40.000Z","cwd":{},"originator":"codex_cli_rs","cli_version":"0.160.0","instructions":"{}","source":"cli"}}}}"#, quoted(cwd), "\\\"cwd\\\":\\\"/not/this\\\" ".repeat(2000));
+    home.write(&format!("codex/sessions/2026/12/17/rollout-2026-12-17T23-43-40-{}.jsonl", ids[0]), &format!("{}\n{{}}\n", session(ids[0], &orbit)));
+    // Kept on the next day by the clock of a computer east of there, and
+    // edited: its first record counts.
+    home.write(&format!("codex/sessions/2026/12/18/rollout-2026-12-18T00-10-00-{}.jsonl", ids[1]), &format!("{}\n", session(ids[1], &atlas)));
+    home.write(&format!("codex/sessions/2026/12/18/rollout-2026-12-18T00-10-00-{}_{ONE}.jsonl", ids[1]), &format!("{}\n", session(ids[1], &orbit)));
+    let line = |id: &str, name: &str| format!(r#"{{"id":"{id}","thread_name":{},"updated_at":"2026-12-17T17:43:45.411739Z"}}"#, quoted(name));
+    home.write("codex/session_index.jsonl", &[
+        line(ids[0], "Rename the Keeper's socket"),
+        line(ids[1], "Draw the picker"),
+        // Named again: the last counts.
+        line(ids[0], "Rename the Keeper’s socket ✨"),
+        // Named, with no record: not offered.
+        line(ids[2], "Nowhere"),
+        "{not json".into(),
+    ].join("\n"));
+    let found = read("codex", &codex);
+    assert_eq!(titles(&found), [(ids[0], "Rename the Keeper’s socket ✨"), (ids[1], "Draw the picker")]);
+    assert_eq!(found.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), [orbit.as_str(), atlas.as_str()]);
+    assert!(found.iter().all(|c| c.agent == "codex" && c.used > 0));
+    assert_eq!(command("codex", ids[0]), Some(vec!["codex".into(), "resume".into(), ids[0].into()]));
+}
+
+#[test]
+fn antigravity_offers_each_conversation_a_person_typed_in() {
+    let home = Home::new("agy");
+    let (orbit, atlas) = (home.folder("Orbit"), home.folder("Atlas"));
+    let agy = home.0.join("agy");
+    let line = |words: &str, at: u64, folder: &str, id: Option<&str>| {
+        let id = id.map(|id| format!(r#","conversationId":"{id}""#)).unwrap_or_default();
+        format!(r#"{{"display":{},"timestamp":{at},"workspace":{}{id}}}"#, quoted(words), quoted(folder))
+    };
+    home.write("agy/history.jsonl", &[
+        line("Draw the new picker\nwith a search field", 1_797_000_000_000, &orbit, Some(ONE)),
+        // Typed outside a conversation.
+        line("/help", 1_797_000_001_000, &orbit, None),
+        line("Make it smaller", 1_797_000_002_000, &atlas, Some(ONE)),
+        line("Önizlemeyi düzelt 🔧", 1_797_000_003_000, &orbit, Some(TWO)),
+    ].join("\n"));
+    let found = read("antigravity", &agy);
+    assert_eq!(titles(&found), [(ONE, "Draw the new picker"), (TWO, "Önizlemeyi düzelt 🔧")]);
+    assert_eq!((found[0].used, found[0].folder.as_str()), (1_797_000_002_000, atlas.as_str()));
+    assert_eq!(command("antigravity", ONE), Some(vec!["agy".into(), "--conversation".into(), ONE.into()]));
+}
+
+/// A program that holds `path` open, called `name`, until it is dropped.
+struct Holder(Child);
+
+impl Holder {
+    fn of(path: &Path, name: &str) -> Holder {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut child = Command::new("/bin/sh").args(["-c", "exec 9>\"$1\"; echo held; read x", name]).arg(path).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
+        assert_eq!(line, "held\n");
+        Holder(child)
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn one_a_live_program_holds_is_running_by_each_agents_own_sign() {
+    let home = Home::new("running");
+    let (claude, codex, agy) = (home.0.join("claude"), home.0.join("codex"), home.0.join("agy"));
+    let running = |name: &str, home: &Path| {
+        let folders: Vec<PathBuf> = (agent(name).locks)(home).into_iter().collect();
+        let mut ids: Vec<String> = (agent(name).running)(home, &Held::look(&folders)).into_iter().collect();
+        ids.sort();
+        ids
+    };
+    // Claude Code writes down each session that runs under its process.
+    let own = std::process::id();
+    home.write(&format!("claude/sessions/{own}.json"), &format!(r#"{{"pid":{own},"sessionId":"{ONE}","cwd":"/w","kind":"interactive","name":"x"}}"#));
+    home.write("claude/sessions/999999.json", &format!(r#"{{"pid":999999,"sessionId":"{TWO}","cwd":"/w"}}"#));
+    assert_eq!(running("claude", &claude), [ONE]);
+    // A Codex that runs by itself holds the lock of its conversation; the
+    // server all of them share is joined, not run twice.
+    std::fs::create_dir_all(codex.join("thread-writer-locks")).unwrap();
+    home.write(&format!("codex/thread-writer-locks/{THREE}.lock"), "");
+    assert!(running("codex", &codex).is_empty());
+    let alone = Holder::of(&codex.join(format!("thread-writer-locks/{ONE}.lock")), "codex");
+    let shared = Holder::of(&codex.join(format!("thread-writer-locks/{TWO}.lock")), "app-server");
+    assert_eq!(running("codex", &codex), [ONE]);
+    drop((alone, shared));
+    assert!(running("codex", &codex).is_empty());
+    // Antigravity holds the lock of what it shows; those it left stay.
+    home.write(&format!("agy/presence/{ONE}.lock"), "");
+    let shows = Holder::of(&agy.join(format!("presence/{TWO}.lock")), "agy");
+    assert_eq!(running("antigravity", &agy), [TWO]);
+    drop(shows);
+    assert!(running("antigravity", &agy).is_empty());
+}
+
+#[test]
+fn a_title_is_one_line_of_at_most_120_characters_that_shows() {
+    assert_eq!(titled("\n\n  first\u{1b}[31m line \u{202e}here\nsecond").as_deref(), Some("first[31m line here"));
+    let long = "ğ".repeat(119) + "👩‍💻 and more";
+    assert_eq!(titled(&long).map(|t| t.chars().count()), Some(119), "a cluster drawn as one is not cut");
+    assert_eq!(titled(&"a".repeat(130)).map(|t| t.len()), Some(120));
+    assert_eq!(titled(" \n\t "), None);
+}
+
+#[test]
+fn a_conversation_is_told_with_where_it_is_open() {
+    let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, running: true };
+    assert_eq!(c.json(Some(4)), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000,"running":true,"terminal":4}}"#));
+    assert_eq!(Conversation { running: false, ..c.clone() }.json(None), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000}}"#));
+    assert_eq!(command("claude", ONE), Some(vec!["claude".into(), "--resume".into(), ONE.into()]));
+    assert_eq!(command("claude", "--dangerously-skip-permissions"), None);
+    assert_eq!(command("pi", ONE), None);
+}

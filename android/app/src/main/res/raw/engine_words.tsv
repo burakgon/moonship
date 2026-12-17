@@ -285,3 +285,11 @@ Antigravity did not take it: %s	Antigravity almadı: %s
 Antigravity did not take it: It did not say why.	Antigravity almadı ve nedenini söylemedi.
 Antigravity reads your last message together with the next one.	Antigravity son mesajınızı bir sonrakiyle birlikte okuyacak.
 Always allow this in this chat	Bu sohbette buna hep izin ver
+Antigravity is not installed on this computer.	Antigravity bu bilgisayarda kurulu değil.
+That conversation is no longer there.	O konuşma artık yok.
+Its folder is gone: %s	Klasörü artık yok: %s
+This conversation is running outside Moonship. Resume it once it has ended there.	Bu konuşma Moonship dışında çalışıyor. Orada bittiğinde sürdürün.
+Claude Code cannot go on as a chat yet. Resume it in a Terminal.	Claude Code henüz sohbet olarak sürdürülemiyor. Terminalde sürdürün.
+Codex cannot go on as a chat yet. Resume it in a Terminal.	Codex henüz sohbet olarak sürdürülemiyor. Terminalde sürdürün.
+Antigravity cannot go on as a chat yet. Resume it in a Terminal.	Antigravity henüz sohbet olarak sürdürülemiyor. Terminalde sürdürün.
+Name claude, codex or antigravity, and the id of one of its conversations.	claude, codex ya da antigravity ile konuşmalarından birinin kimliğini yazın.

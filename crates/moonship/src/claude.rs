@@ -138,7 +138,7 @@ pub fn in_background(name: &str) -> Vec<(sys::Pid, Session)> {
     found.filter(|(pid, session)| session.background && session.name.trim() == name && sys::process(*pid).is_some()).collect()
 }
 
-fn written(file: &Path) -> Option<Session> {
+pub(crate) fn written(file: &Path) -> Option<Session> {
     if !std::fs::metadata(file).is_ok_and(|file| file.is_file() && file.len() <= SESSION_MAX) {
         return None;
     }

@@ -6,6 +6,7 @@ mod creation;
 mod deletion;
 mod github;
 mod names;
+mod resuming;
 pub(crate) mod setup;
 mod shipping;
 use crate::wire::{self, Reply, Request};
@@ -82,6 +83,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         folder, or on the branch of KEY from bases
   upload NAME BYTES                     begin a file for an agent here: its ID
   upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
+  conversations                         the conversations of Claude Code, Codex and
+                                        Antigravity here, newest first
+  resume AGENT ID [chat]                resume one in its folder, or show its tab
 
 Commands return JSON. Use workspace IDs from list on the same computer.
 Use --base to pin the listed commit or --latest to refresh a remote branch.
@@ -154,7 +158,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -204,6 +208,14 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
+    }
+    if !remote && let ["conversations"] = args {
+        return resuming::list(stream);
+    }
+    if !remote && let ["resume", agent, id, how @ ..] = args
+        && (how.is_empty() || how == ["chat"])
+    {
+        return resuming::resume(stream, agent, id, !how.is_empty());
     }
     if !remote && let ["files", id, key @ ..] = args
         && key.len() <= 1
@@ -268,11 +280,12 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part", ..]) => 75,
+        // Another computer reads its agents' files first.
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;

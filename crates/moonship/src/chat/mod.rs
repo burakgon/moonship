@@ -9,7 +9,7 @@ mod drive;
 /// The id of the step a new workspace's setup is in a chat.
 pub use drive::setup::STEP as SETUP_STEP;
 mod host;
-mod journal;
+pub(crate) mod journal;
 pub mod js;
 pub mod pictures;
 mod play;
@@ -85,17 +85,24 @@ pub fn told(choice: &crate::models::Choice) -> Vec<String> {
     told
 }
 
+/// Whether a conversation of `agent` held in its own program can go on as
+/// a chat: the one place this is decided, for the computer and its windows.
+pub fn resumes_as_chat(agent: &str) -> bool {
+    agent == "claude"
+}
+
 /// The program of a Terminal a client named as `chat:AGENT`, alone or with
-/// the model and effort chosen (`--model M [--effort E]`) and its first
-/// words (`--first TEXT`): `moonship chat --agent AGENT`, the words taken
-/// literally. None for any other program.
+/// the model and effort chosen (`--model M [--effort E]`), a conversation to
+/// go on with (`--resume ID`) and its first words (`--first TEXT`):
+/// `moonship chat --agent AGENT`, the words taken literally. None for any
+/// other program.
 pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, String>> {
     let agent = named(argv.first()?)?;
     if !agents().contains(&agent) {
         return Some(Err(refused(agent)));
     }
     let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
-    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort and --first and the first words.", argv[0])));
+    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --resume and --first and the first words.", argv[0])));
     let mut rest = &argv[1..];
     let mut choice = crate::models::Choice::default();
     for (name, value) in [("--model", &mut choice.model), ("--effort", &mut choice.effort)] {
@@ -110,6 +117,15 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         return wrong();
     }
     program.extend(told(&choice));
+    if let [flag, id, more @ ..] = rest
+        && flag == "--resume"
+    {
+        if !resumes_as_chat(agent) || !crate::resume::uuid(id) {
+            return wrong();
+        }
+        program.extend([flag.clone(), id.clone()]);
+        rest = more;
+    }
     match rest {
         [] => {}
         // The words as they are, even "-".

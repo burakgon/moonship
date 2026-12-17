@@ -64,6 +64,8 @@ impl Core {
             ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
+            ["holding"] => Ok(Reply::Text { text: self.holding() }),
+            ["resumed", agent, id, folder, how @ ..] if how.is_empty() || how == ["chat"] => self.resume_conversation(agent, id, folder, !how.is_empty()),
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 self.share_folder(source, title, agent, executable, task, &choice)
@@ -161,6 +163,41 @@ impl Core {
         let opened = self.open_workspace(id, program);
         self.begin = None;
         opened
+    }
+
+    /// Which conversation each Terminal holds: in an agent's own program,
+    /// and in a chat, whose conversation its file tells.
+    fn holding(&self) -> String {
+        let held = self.layout.held().into_iter().map(|(terminal, agent, id)| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{}}}"#, crate::json::quoted(&id)));
+        let chats = self.layout.chats().into_iter().map(|(terminal, chat)| format!(r#"{{"terminal":{terminal},"chat":{}}}"#, crate::json::quoted(&chat)));
+        format!(r#"{{"version":1,"held":[{}],"chats":[{}]}}"#, held.collect::<Vec<_>>().join(","), chats.collect::<Vec<_>>().join(","))
+    }
+
+    /// A conversation the worker found closed, resumed in a new Terminal in
+    /// its own folder, of the workspace there or of the folder opened as a
+    /// project: by the command ADR 0006 knows, or as a chat.
+    fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, chat: bool) -> Result<Reply, String> {
+        let trusted = crate::conversations::command(agent, id).ok_or("That conversation is no longer there.")?;
+        if !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
+            return Err(crate::conversations::gone(folder));
+        }
+        let workspace = self.projects.remember(folder)?;
+        let (shell, env) = startup("", "", None, &Default::default())?;
+        let argv = match chat {
+            true if crate::chat::resumes_as_chat(agent) => vec![format!("chat:{agent}"), "--resume".into(), id.to_owned()],
+            true => return Err(crate::conversations::not_as_chat(agent)),
+            false => self.resumed(trusted, &shell, &env).ok_or("Cannot start the shell. Check the settings on this computer.")?,
+        };
+        let terminal = self.open_in(&argv, folder, &env, None, Some(&workspace)).map_err(|e| match e.kind() {
+            std::io::ErrorKind::Other => e.to_string(),
+            _ => "Cannot start the shell. Check the settings on this computer.".into(),
+        })?;
+        // The name of the lasting program, as for one brought back.
+        if let Some(name) = shell.first().and_then(|s| Path::new(s).file_name()).filter(|_| !chat) {
+            self.layout.set_program(terminal, name.to_string_lossy().into_owned());
+        }
+        self.keep_layout_now();
+        Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
     }
 
     fn open_workspace(&mut self, id: &str, (argv, env): Startup) -> Result<u32, String> {

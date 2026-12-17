@@ -1,0 +1,76 @@
+//! The conversations agents keep on this computer, listed and resumed:
+//! read here, where their files are, outside the Core, which tells only
+//! which of its Terminals hold which and opens the one that resumes one.
+use super::exchange;
+use crate::chat::js::J;
+use crate::conversations;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+
+/// `projects conversations`: every agent's here, newest first, each one
+/// open in a Terminal here with that Terminal.
+pub(super) fn list(mut stream: UnixStream) -> Result<String, String> {
+    let held = held(&mut stream)?;
+    let all = conversations::list();
+    let told: Vec<String> = all.iter().map(|c| c.json(terminal_of(&held, c.agent, &c.id))).collect();
+    Ok(format!(r#"{{"version":1,"conversations":[{}]}}"#, told.join(",")))
+}
+
+/// `projects resume AGENT ID [chat]`: the Terminal that has it, if one
+/// has it already, or a new one that resumes it, in its own folder.
+/// Nothing the caller says of it is taken but which it is: all else is
+/// looked up again, now.
+pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool) -> Result<String, String> {
+    if conversations::title(agent).is_empty() {
+        return Err("Name claude, codex or antigravity, and the id of one of its conversations.".into());
+    }
+    let held = held(&mut stream)?;
+    let found = conversations::find(agent, id).ok_or(conversations::GONE)?;
+    if let Some(terminal) = terminal_of(&held, agent, id) {
+        return Ok(format!(r#"{{"version":1,"terminal":{terminal},"open":true}}"#));
+    }
+    if !Path::new(&found.folder).is_dir() {
+        return Err(conversations::gone(&found.folder));
+    }
+    if found.running {
+        return Err(conversations::RUNNING.into());
+    }
+    if !conversations::installed(agent) {
+        return Err(conversations::not_installed(agent));
+    }
+    if chat && !crate::chat::resumes_as_chat(agent) {
+        return Err(conversations::not_as_chat(agent));
+    }
+    if chat && !crate::chat::agents().contains(&agent) {
+        return Err(crate::chat::refused(agent));
+    }
+    let mut args = vec!["resumed", agent, id, &found.folder];
+    args.extend(chat.then_some("chat"));
+    exchange(&mut stream, false, &args)
+}
+
+/// Which conversation each Terminal here holds, with its agent: in an
+/// agent's own program, as its programs told, or in a chat, as the chat's
+/// file says.
+fn held(stream: &mut UnixStream) -> Result<Vec<(u32, String, String)>, String> {
+    let text = exchange(stream, false, &["holding"])?;
+    let told = J::parse(&text).ok_or(super::UPDATE)?;
+    let terminal = |item: &J| item.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
+    let mut held = Vec::new();
+    for item in told.arr("held") {
+        if let (Some(terminal), Some(agent), Some(id)) = (terminal(item), item.str("agent"), item.str("id")) {
+            held.push((terminal, agent.to_owned(), id.to_owned()));
+        }
+    }
+    for item in told.arr("chats") {
+        let Some(chat) = item.str("chat").filter(|chat| crate::chat::journal::valid(chat)) else { continue };
+        if let (Some(terminal), Some((agent, id))) = (terminal(item), crate::chat::journal::session(chat)) {
+            held.push((terminal, agent, id));
+        }
+    }
+    Ok(held)
+}
+
+fn terminal_of(held: &[(u32, String, String)], agent: &str, id: &str) -> Option<u32> {
+    held.iter().find(|(_, a, i)| a == agent && i == id).map(|(terminal, ..)| *terminal)
+}

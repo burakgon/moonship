@@ -771,6 +771,33 @@ impl Layout {
         free.filter_map(|id| self.conversation(id).map(|shown| (id, shown.session))).collect()
     }
 
+    /// Each Terminal's conversation in an agent's own program, with its
+    /// agent: the one it shows, and any its programs told of, a Codex's or
+    /// an Antigravity's no server shows too, so that none is started a
+    /// second time.
+    pub fn held(&self) -> Vec<(u32, &'static str, String)> {
+        let ids: BTreeSet<u32> = self.resumes.keys().chain(self.untold.keys()).copied().collect();
+        let mut held = Vec::new();
+        for id in ids {
+            let shown = self.conversation(id).map(|shown| (shown.agent, shown.session));
+            let told = self.resumes_by(id).filter(|(_, r)| r.uid == crate::sys::uid()).filter_map(|(_, r)| {
+                let argv = crate::resume::trusted(&r.argv)?;
+                match argv.as_slice() {
+                    [agent, how, session] if agent == "claude" && how == "--resume" => Some(("claude", session.clone())),
+                    [agent, how, session, ..] if agent == "codex" && how == "resume" => Some(("codex", session.clone())),
+                    [agent, how, session] if agent == "agy" && how == "--conversation" => Some(("antigravity", session.clone())),
+                    _ => None,
+                }
+            });
+            for (agent, session) in shown.into_iter().chain(told) {
+                if !held.iter().any(|(at, a, s)| *at == id && *a == agent && *s == session) {
+                    held.push((id, agent, session));
+                }
+            }
+        }
+        held
+    }
+
     /// The program a Terminal was opened to run; empty if not known.
     pub fn program(&self, id: u32) -> &str {
         self.programs.get(&id).map_or("", String::as_str)
@@ -1664,6 +1691,28 @@ mod tests {
         assert_eq!((layout.joinable().len(), layout.talks()), (2, vec![(1, other.to_owned())]));
         layout.serves(14, true);
         assert_eq!(layout.conversation(1).map(|shown| (shown.agent, shown.pid, shown.session)), Some(("antigravity", 14, session.to_owned())));
+    }
+
+    #[test]
+    fn every_conversation_a_terminal_holds_is_known_with_or_without_a_server() {
+        let told = |argv: Vec<String>, depth| Resume { started: 1, depth, uid: crate::sys::uid(), time: 1, argv, cwd: "/w".into(), folder: String::new() };
+        let words = |argv: [&str; 3]| argv.map(str::to_owned).to_vec();
+        let (one, two, three) = ("019b7c1e-0000-7000-8000-000000000001", "8f0c1d2e-0000-4000-8000-000000000002", "8f0c1d2e-0000-4000-8000-000000000003");
+        let mut layout = Layout::default();
+        for id in 1..=4 {
+            layout.add(id);
+        }
+        layout.set_resume(1, 10, told(words(["codex", "resume", one]), 1));
+        layout.set_resume(2, 11, told(words(["claude", "--resume", two]), 1));
+        layout.set_resume(3, 12, told(crate::antigravity::resumed(three), 1));
+        // Another user's report, and a chat's, are not of a conversation
+        // there.
+        layout.set_resume(4, 13, Resume { uid: crate::sys::uid() + 1, ..told(words(["claude", "--resume", three]), 1) });
+        layout.set_resume(4, 14, told(["/x/moonship", "chat", "--open", "0123456789abcdef0123456789abcdef"].map(str::to_owned).to_vec(), 1));
+        assert!(layout.talks().iter().all(|(id, _)| *id == 2), "a Codex no server shows is not followed");
+        assert_eq!(layout.held(), [(1, "codex", one.to_owned()), (2, "claude", two.to_owned()), (3, "antigravity", three.to_owned())]);
+        layout.serves(10, true);
+        assert_eq!(layout.held().len(), 3, "once, shown and told");
     }
 
     #[test]

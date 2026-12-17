@@ -143,6 +143,29 @@ way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md)
   edit it in a tab. **⌘P** finds it by name, with a line if you add one:
   `render.rs:42`.
 
+## Resume a conversation
+
+**Resume a Conversation…** in the **+** beside the tabs, in the File menu
+(**⌘Y**) or in **⌘P** lists the conversations Claude Code, Codex and
+Antigravity keep on the computer in front, newest first: those of the project
+in front, then those of other projects. Type to find one by its title, or find
+them in **⌘P** with the rest.
+
+- **Return** resumes it in its own folder, in a new tab of the workspace there.
+  A folder that is no project yet opens as **Open Folder…** opens one. It
+  comes as a chat where its agent can and **Agents open** says **As a Chat**,
+  else in a terminal with the agent's own command.
+- **→**, or a right click, offers both: **Resume as a Chat** and **Resume in a
+  Terminal**, as far as the agent can.
+- One open in a tab says **Open**, and leads to that tab: nothing starts twice.
+- One that runs outside Moonship, in another terminal or app, says
+  **Running**. It is resumed once it has ended there.
+
+Conversations whose folder is gone, those a program ran for itself
+(`claude -p`, `codex exec`) and those of sub-agents are not offered. Moonship
+reads the agents' own files, the newest 400 of each, and keeps nothing of
+them.
+
 <a id="review-and-commit"></a>
 
 ## Review, commit and ship
@@ -204,6 +227,8 @@ moonship projects setup FOLDER --clear
 moonship projects files WORKSPACE [KEY]
 moonship projects upload NAME BYTES
 moonship projects upload-part ID OFFSET BASE64
+moonship projects conversations
+moonship projects resume AGENT ID [chat]
 ```
 
 - `bases` lists the branches to start from, each with a key, and the agents
@@ -239,6 +264,15 @@ moonship projects upload-part ID OFFSET BASE64
   `done PATH`. A window of another computer sends a file so before it writes
   the path there. Only a person sends one, never a program in a Terminal.
   `list` says `"uploads":true` where the computer takes them.
+- `conversations` lists the conversations of the agents on that computer,
+  newest first, at most 400: `{"agent","id","title","folder","used"}`, where
+  `agent` is `claude`, `codex` or `antigravity` and `used` is in milliseconds
+  since 1970. `"running":true` is on one that a program has open, and
+  `"terminal"` on one open in a Terminal there. `resume` opens it in its own
+  folder with its agent's own command, or as a chat with `chat`, and answers
+  the Terminal as `open` does, with `"open":true` where it was open already.
+  It refuses one that runs elsewhere. `list` says `"conversations":true` where
+  the computer has them.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked

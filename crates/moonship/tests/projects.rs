@@ -240,3 +240,6 @@ mod setup;
 
 #[path = "projects/uploads.rs"]
 mod uploads;
+
+#[path = "projects/resuming.rs"]
+mod resuming;

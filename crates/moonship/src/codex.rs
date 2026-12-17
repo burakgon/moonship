@@ -116,14 +116,14 @@ fn within(project: &str, folder: &str) -> bool {
 
 /// When the conversation `id` was begun, in milliseconds since 1970: its id
 /// tells.
-fn begun(id: &str) -> Option<u64> {
+pub(crate) fn begun(id: &str) -> Option<u64> {
     u64::from_str_radix(&id.get(..13)?.replace('-', ""), 16).ok()
 }
 
 /// The records of the Codex at `home` of the day `ms` is in and those next
 /// to it, as they are kept by the day where one was, each with its
 /// conversation: there is one once something was said.
-fn records(home: &Path, ms: u64) -> impl Iterator<Item = (String, PathBuf)> {
+pub(crate) fn records(home: &Path, ms: u64) -> impl Iterator<Item = (String, PathBuf)> {
     let day = ms / 86_400_000;
     let folders = [day, day + 1, day.saturating_sub(1)].map(crate::crash::civil).map(|(year, month, day)| home.join(format!("sessions/{year:04}/{month:02}/{day:02}")));
     folders.into_iter().filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten().filter_map(|entry| {
