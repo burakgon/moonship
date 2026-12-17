@@ -589,6 +589,62 @@ internal class ShotsTest : ProjectClient() {
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 
+    /** A Codex and an Antigravity typed in a shell show as chats from their first message on, and go on in their Terminals
+     * (run with joined=chat). */
+    @Test fun chatJoined() {
+        home()
+        openMain()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        fun seen(tag: String, there: Boolean = true) =
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() == there }
+        var terminal = ui.runOnUiThread { host.selected ?: 0 }
+        for ((program, name) in listOf("codex" to "Codex", "agy" to "Antigravity")) {
+            val before = terminal
+            press("workspace-new-tab")
+            Thread.sleep(400)
+            click("launch-shell")
+            waitFor("a shell", 20_000) { terminal = host.selected ?: 0; terminal != before && host.sessions[terminal]?.screen != null }
+            val session = ui.runOnUiThread { host.sessions[terminal]!! }
+            fun type(words: String) = ui.runOnUiThread { session.write("$words\r".toByteArray()) }
+            fun shows(words: String) = waitFor("$words in the Terminal", 20_000) { session.screen?.text?.contains(words) == true }
+            fun said(words: String) = waitFor(words, 20_000) { host.talk(terminal)?.items.orEmpty().any { it.kind == "text" && words in it.text } }
+            fun write(words: String) {
+                ui.onNodeWithTag("chat-field").performTextInput(words)
+                ui.onNodeWithTag("chat-send").performClick()
+            }
+            Thread.sleep(800)
+            type(program)
+            shows("Stand-in $name in a terminal")
+            type("begun in a terminal")
+            shows("You said: begun in a terminal")
+            waitFor("its conversation is known", 20_000) { terminal in host.sidebar.talks }
+            press("workspace-form")
+            seen("chat")
+            said("You said: begun in a terminal")
+            Thread.sleep(800)
+            capture("joined-$program-$theme")
+            val room = ui.runOnUiThread { host.talk(terminal)!! }
+            write("approve cargo bench")
+            waitFor("its card", 20_000) { room.asking != null }
+            val card = ui.runOnUiThread { room.asking!!.id }
+            seen("allow-main-$card")
+            Thread.sleep(800)
+            capture("joined-$program-asks-$theme")
+            ui.onNodeWithTag("allow-main-$card").performClick()
+            said("Finished.")
+            if (program == "agy") {
+                write("list 12")
+                said("12. Step 12")
+                Thread.sleep(800)
+                capture("joined-$program-list-$theme")
+            }
+            press("workspace-form")
+            seen("chat", false)
+            shows(if (program == "agy") "12. Step 12" else "Finished.")
+            assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+        }
+    }
+
     /** Claude Code's own questions, asked in a Terminal one after another, and what to change in its plan: answered from the
      * chat, which says why an answer did not go and leads to the Terminal then (run with claude=chat). */
     @Test fun chatQuestions() {
