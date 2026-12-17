@@ -19,7 +19,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   Terminal id and the chat's id (32 hexadecimal digits) as a string. A reader before 0.18 leaves it unread.
 - Which Terminals run a Claude Code conversation that can be shown as a chat without stopping it (0.19): after `chats`,
   `talks`, written as `chats` is: a u32 count, then for each a u32 Terminal id and the agent's session as a string.
-  `chats` is written, with a count of 0, whenever `talks` is. A client that remembers how a person looks at a
+  From 0.19 both are always written, if only as a count of 0: a client that finds `talks` knows that conversations are
+  followed there, and offers no change of form that stops an agent. A client that remembers how a person looks at a
   conversation remembers it by its session: a Terminal's number is given again after a reboot. Such a Terminal holds no
   chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which serves the same
   socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends when the
@@ -165,7 +166,8 @@ has no `turn`; a message sent into a running turn has it.
             `"action":{"id":"terminal","name":"Show Terminal"}`: the client shows that Terminal. An approval has the
             answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those that allow more
             whole as `standing`), and an answer is pressed only while the screen still asks the same; anything
-            else has no choices and is answered there. Where Claude Code has not written its tool down, the card
+            else has no choices and is answered there: a question is the card's title, its answers the `why`
+            ("Tea · Coffee"). Where Claude Code has not written its tool down, the card
             is its dialog as the screen shows it (`code`, for a command the command alone, with what else the dialog
             says in `why`), and has answers only when the screen shows all of it. `"drawn":true`: the line breaks of
             `code` are the screen's, and no sign says that they belong to it. Words with an answer are a message of

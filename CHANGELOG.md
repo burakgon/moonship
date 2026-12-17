@@ -13,7 +13,8 @@
 ### Say everything on one card
 
 - The agent’s menu on the New workspace card now has all of it: chat or terminal, the model and its effort. Its chip says what you chose, such as “Opus 5.5 · High”. The + beside the tabs starts the agent the same way, and your agent’s own settings stay as they are.
-- Drop pictures and files anywhere on the card, or paste a picture with ⌘V, there as in a chat. Type @ to name a file of the project, as it is on the branch you start from.
+- Drop pictures and files anywhere on the card, or paste a picture with ⌘V, there as in a chat. Type @ to name a file of the project, as it is on the branch you start from. In a chat, @ also offers the files the agent has just made.
+- Switch branches in a terminal and open the card right away: it names the branch you are on, and starts from it.
 - On another computer they go over first. So do files you drop on a terminal there and pictures you paste into it, and their paths there are written for you.
 - `moonship projects create` and `share` take `--model` and `--effort`.
 

@@ -255,7 +255,7 @@ fn act(host: &Host, terminal: &str, item: &str, action: &str) {
     let mut relay = host.command(&["chat", "connect", terminal]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut input = relay.stdin.take().unwrap();
     let mut lines = std::io::BufReader::new(relay.stdout.take().unwrap()).lines().map_while(Result::ok);
-    writeln!(input, r#"{{"hello":1,"app":"test","by":"Burak's MacBook","last":0}}"#).unwrap();
+    writeln!(input, r#"{{"hello":1,"app":"test","by":"A MacBook","last":0}}"#).unwrap();
     assert!(lines.any(|line| line.starts_with(r#"{"ready":true"#)));
     writeln!(input, r#"{{"key":"act","do":"act","id":"{item}","action":"{action}"}}"#).unwrap();
     let answer = lines.find(|line| line.contains(r#""re":"act""#)).unwrap();
