@@ -49,7 +49,7 @@ pub enum Scope {
 
 /// Where the conversations of the computer in front belong: the folders of
 /// the project in front, and the project of each folder a workspace has.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Belongs {
     pub here: Vec<String>,
     pub projects: Vec<(String, String)>,
@@ -145,8 +145,6 @@ pub struct Finder {
     /// How many of them are of the project in front.
     talks_here: usize,
     belongs: Belongs,
-    /// Whether the computer in front has them to find.
-    finds_talks: bool,
     rows: Vec<Row>,
     pub scope: Scope,
 }
@@ -177,7 +175,6 @@ impl Finder {
             talks: vec![],
             talks_here: 0,
             belongs: Belongs::default(),
-            finds_talks: false,
             rows: vec![],
             scope,
         };
@@ -246,12 +243,32 @@ impl Finder {
         self
     }
 
-    /// Where the computer in front has conversations to find: once
-    /// something is typed they are asked for.
-    pub fn finding_conversations(mut self, belongs: Belongs) -> Self {
-        self.finds_talks = true;
+    /// Where conversations belong, as the computer's list of projects says
+    /// now: it can come, or change, after the conversations did. Whether
+    /// they stand otherwise for it.
+    pub fn belong(&mut self, belongs: Belongs) -> bool {
+        if self.belongs == belongs {
+            return false;
+        }
         self.belongs = belongs;
-        self
+        if self.talks.is_empty() {
+            return false;
+        }
+        // Their places change, so the one the user went to is known by what
+        // it resumes.
+        let resumes = |finder: &Self, at: usize| match &finder.talks[at].goal {
+            Goal::Resume(_, conversation, _) => Some((conversation.agent.clone(), conversation.id.clone())),
+            _ => None,
+        };
+        let chosen = self.chosen();
+        let went_to = chosen.and_then(|row| if let Row::Conversation(at) = row { resumes(self, at) } else { None });
+        self.take_talks();
+        self.find();
+        self.choose(match went_to {
+            Some(talk) => (0..self.talks.len()).find(|&at| resumes(self, at).as_ref() == Some(&talk)).map(Row::Conversation),
+            None => chosen,
+        });
+        true
     }
 
     pub fn with_conversations(mut self, conversations: Conversations) -> Self {
@@ -264,7 +281,7 @@ impl Finder {
     /// Whether what is typed may be a conversation's, and they were not
     /// asked for yet.
     pub fn wants_conversations(&self) -> bool {
-        self.scope == Scope::Everything && self.finds_talks && self.conversations.is_none() && !self.typed().is_empty()
+        self.scope == Scope::Everything && self.conversations.is_none() && !self.typed().is_empty()
     }
 
     /// The rows of the conversations that came: those of the project in
@@ -341,9 +358,18 @@ impl Finder {
     /// With what came in late. The row the user went to stays chosen,
     /// wherever it is now: Return must lead where it led a moment ago.
     fn find_again(&mut self) {
-        let chosen = self.list.went_to().and_then(|at| self.rows.get(at).copied());
+        let chosen = self.chosen();
         self.find();
-        if let Some(at) = chosen.and_then(|row| self.rows.iter().position(|other| *other == row)) {
+        self.choose(chosen);
+    }
+
+    /// The row the user went to, if it was not chosen as it came.
+    fn chosen(&self) -> Option<Row> {
+        self.list.went_to().and_then(|at| self.rows.get(at).copied())
+    }
+
+    fn choose(&mut self, row: Option<Row>) {
+        if let Some(at) = row.and_then(|row| self.rows.iter().position(|other| *other == row)) {
             self.list.follow(at);
         }
     }
@@ -775,7 +801,6 @@ mod tests {
             talks: vec![],
             talks_here: 0,
             belongs: Belongs::default(),
-            finds_talks: false,
             rows: vec![],
             scope: Scope::Everything,
         };
@@ -809,7 +834,8 @@ mod tests {
         ];
         told.rows.extend((1..=8).map(|n| talk(&format!("Picker step {n}"), "claude", "/w/atlas", None, false)));
         let belongs = Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())] };
-        finder = finder.finding_conversations(belongs).with_conversations(told);
+        finder.belong(belongs);
+        finder = finder.with_conversations(told);
         finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
         finder.find();
         finder
@@ -837,6 +863,29 @@ mod tests {
         assert_eq!(shown(&talking("socket", Scope::Conversations)), ["Rename the socket | Codex | Running"]);
         assert_eq!(shown(&talking("atlas drawing", Scope::Conversations)), ["Picker drawing | Claude Code · Atlas | 3h"]);
         assert!(shown(&talking("nothing like it", Scope::Conversations)).is_empty());
+    }
+
+    #[test]
+    fn a_list_of_projects_that_comes_late_puts_the_conversations_where_they_belong() {
+        let mut finder = talking("", Scope::Conversations);
+        // Nothing was known of the projects when they were read.
+        assert!(finder.belong(Belongs::default()));
+        let found = shown(&finder);
+        assert_eq!(found[..2], ["Flaky bridge test | Claude Code · crates | Open", "Picker drawing | Claude Code · atlas | 3h"]);
+        // The user went to the second one.
+        finder.list.follow(1);
+        let belongs = || Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())] };
+        assert!(finder.belong(belongs()));
+        assert_eq!(shown(&finder)[..4], shown(&talking("", Scope::Conversations))[..4]);
+        assert_eq!(finder.item(finder.list.went_to().unwrap(), None).name, "Picker drawing");
+        // The same again changes nothing.
+        assert!(!finder.belong(belongs()));
+        // Asked for as soon as something is typed, and once.
+        let mut finder = super::tests::finder("");
+        assert!(!finder.wants_conversations());
+        finder.list.text = super::super::text_field::TextField::new("socket".into(), false);
+        assert!(finder.wants_conversations());
+        assert!(!finder.with_conversations(Conversations::default()).wants_conversations());
     }
 
     #[test]

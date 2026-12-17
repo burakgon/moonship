@@ -68,8 +68,15 @@ fn window(host: &Client) -> App {
 #[track_caller]
 fn listed(app: &mut App, rows: usize) -> Vec<String> {
     see(app, "\nsearch conversations ");
-    until(|| app.picks().len() == rows);
-    app.picks()
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let picks = app.picks();
+        if picks.len() == rows {
+            return picks;
+        }
+        assert!(std::time::Instant::now() < deadline, "{picks:#?}\n{}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// The conversation `id` the computer says is open, in its Terminal.
@@ -184,6 +191,26 @@ fn search_finds_conversations_by_their_words_a_few_among_the_rest_and_antigravit
     assert!(picks.iter().any(|row| row.trim_start_matches('*') == "Antigravity as a chat"), "{picks:?}");
     app.pick("Antigravity in a Terminal");
     until(|| started(&host.0) == format!("agy  in {orbit}\n"));
+}
+
+#[test]
+fn search_open_before_the_projects_are_known_has_the_conversations_where_they_belong() {
+    let host = Client::new();
+    made_up(&host);
+    // As soon as there is a window.
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.search("flaky");
+    until(|| app.picks().iter().any(|row| row.trim_start_matches('*') == "Flaky bridge test | Claude Code | 12m"));
+    send_key(&mut app, ESCAPE, 0);
+    send_key(&mut app, ESCAPE, 0);
+    app.ask("command 83");
+    assert_eq!(listed(&mut app, 5)[..2], ["*Flaky bridge test | Claude Code | 12m", "Rename the socket | Codex | 3h"]);
+    // Another project is in front when the list comes again.
+    terminal_in(&host, "Atlas", "Other");
+    host.ok(&["focus", "2"]);
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
+    terminal_in(&host, "Orbit", "Third");
+    until(|| app.picks()[..2] == ["*Picker drawing | Claude Code | 2d", "Smaller previews | Antigravity | 5w"]);
 }
 
 #[test]

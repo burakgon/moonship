@@ -1500,6 +1500,7 @@ impl Viewer {
                 {
                     // Update PTY geometry when the project layout changes.
                     self.place();
+                    self.projects_came(view);
                 }
                 self.tend_starts(view);
                 self.tend_drops(view);

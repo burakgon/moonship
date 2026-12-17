@@ -21,10 +21,9 @@ impl Viewer {
         if scope == Scope::Servers {
             finder = finder.with_servers(self.read_servers(view));
         }
+        finder.belong(self.belongs());
         if scope == Scope::Conversations && !self.connection.stale() {
-            finder = finder.finding_conversations(self.belongs()).with_conversations(self.read_conversations(view));
-        } else if bar.projects.conversations && !self.connection.stale() {
-            finder = finder.finding_conversations(self.belongs());
+            finder = finder.with_conversations(self.read_conversations(view));
         }
         if let Some(id) = bar.focus()
             && let Some(folder) = bar.works_in(id)
@@ -76,10 +75,7 @@ impl Viewer {
             let servers = self.read_servers(view);
             self.finding = self.finding.take().map(|finder| finder.with_servers(servers));
         }
-        if self.finding.as_ref().is_some_and(Finder::wants_conversations) {
-            let conversations = self.read_conversations(view);
-            self.finding = self.finding.take().map(|finder| finder.with_conversations(conversations));
-        }
+        self.ask_for_conversations(view);
         self.copy_told(view, event);
         match outcome {
             Outcome::Stay => {}
@@ -90,6 +86,29 @@ impl Viewer {
             Outcome::Menu(..) => {}
         }
         true
+    }
+
+    /// Asks for the conversations once something is typed, where the
+    /// computer in front is known to have them.
+    fn ask_for_conversations(&mut self, view: View) {
+        let has = self.bar.as_ref().is_some_and(|bar| bar.projects.conversations) && !self.connection.stale();
+        if has && self.finding.as_ref().is_some_and(Finder::wants_conversations) {
+            let conversations = self.read_conversations(view);
+            self.finding = self.finding.take().map(|finder| finder.with_conversations(conversations));
+        }
+    }
+
+    /// The list of projects came, or changed, while Search may be open: it
+    /// says whether the computer has conversations, and where they belong.
+    pub(super) fn projects_came(&mut self, view: View) {
+        if self.finding.is_none() {
+            return;
+        }
+        let belongs = self.belongs();
+        if self.finding.as_mut().is_some_and(|finder| finder.belong(belongs)) {
+            view.request_frame();
+        }
+        self.ask_for_conversations(view);
     }
 
     pub(super) fn put_search_away(&mut self, view: View) {
