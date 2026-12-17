@@ -140,7 +140,9 @@ has no `turn`; a message sent into a running turn has it.
             shows something of its own in place of its prompt (after `/model`, or with such a failure), a note
             says "Claude Code shows this in the Terminal." with the action `terminal`.
             "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.
-    text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams
+            What a person gave along with a no, or wrote as what to change in a plan, is one too, after its card.
+    text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams. A plan it asks
+                                                    to start on is one, right before its card
     thought {"text","ms"?,"open"?}
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
             failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?}
@@ -156,24 +158,33 @@ has no `turn`; a message sent into a running turn has it.
     ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
+             "number"?,"count"?,"skip"?:"stop","action"?:{"id","name"},
              "answer"?:{"by":"Ada's iPhone","choice"|"answers","words"?}, "state":"open|answered|gone"}
             `code` (a command, a change, what a tool is given), `what` (a path, an address) go whole; past 64 KB `code`
             is its beginning with `"cut":true`, and {"do":"item"} gives it whole. `partial` is said where the agent itself
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only.
-            A card of a conversation that goes on in its Terminal (`follows`) has
-            `"action":{"id":"terminal","name":"Show Terminal"}`: the client shows that Terminal. An approval has the
-            answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those that allow more
-            whole as `standing`), and an answer is pressed only while the screen still asks the same; anything
-            else has no choices and is answered there: a question is the card's title, its answers the `why`
-            ("Tea · Coffee"). Where Claude Code has not written its tool down, the card
-            is its dialog as the screen shows it (`code`, for a command the command alone, with what else the dialog
-            says in `why`), and has answers only when the screen shows all of it. `"drawn":true`: the line breaks of
-            `code` are the screen's, and no sign says that they belong to it. Words with an answer are a message of
-            their own, sent once the prompt is back. Each
-            Status report, or a new question on the screen, is a new ask. Answered there, it ends `answered` by
-            "Terminal".
+            A card of a conversation that goes on in its Terminal (`follows`) is answered with the keys a person would
+            press there, each only while the screen still asks the same. Each Status report, or a new question on the
+            screen, is a new ask. Answered in the Terminal, it ends `answered` by "Terminal". The `action`
+            {"id":"terminal","name":"Show Terminal"} shows that Terminal; a card without choices is answered only
+            there, its title what is asked and `why` the answers ("Tea · Coffee").
+            - An approval has the answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those
+              that allow more whole as `standing`). Where Claude Code has not written its tool down, the card is its
+              dialog as the screen shows it (`code`, for a command the command alone, with what else the dialog says in
+              `why`), and has answers only when the screen shows all of it. `"drawn":true`: the line breaks of `code`
+              are the screen's, and no sign says that they belong to it. Words with an answer are a message of their
+              own, sent once the prompt is back.
+            - Claude Code's own questions (0.19.1) are a `choose` card each, one after another as its dialog shows
+              them: `number` of `count` ("2 of 3"), one question `q1`, the ids of its choices their numbers, `own`
+              always. No answer passes it over; with no other to go on to, `"skip":"stop"` says that this stops the
+              agent. An answer that can't go ("There is an unsent answer in the Terminal.") is the request's error, and
+              the card, still open, has the `action` from then on. Once all were answered from a chat they go by
+              themselves; else an `allow` card shows them first: "Send these answers?", each a line of `why`.
+            - A plan has the dialog's answers, and "Keep Planning", which takes as `words` what to change.
+            What was answered in the Terminal is known once its dialog is over: the card's `answer` gets its `answers`
+            then. Questions answered before anyone followed come as such cards, too.
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
             More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for

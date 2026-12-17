@@ -1,5 +1,25 @@
 # Moonship release notes
 
+## 0.19.1 · 2026-12-17
+
+### Answer where you read
+
+- When Claude Code in a terminal asks you something, the chat has its question as a card: every choice with what it means, and a line for your own words. Several questions come one after another, “2 of 3”. You no longer go to the terminal for them.
+- Its plan stands in the conversation, whole and formatted. Start on it from the card, or write what to change and keep planning.
+- If half an answer already stands in the terminal, the card says so, keeps what you chose and takes you there.
+- What you decided stays in sight when the work folds away: each question with its answer, and what you said along with a no.
+
+### On the iPhone, iPad and Android
+
+- All of this is there, too, in the same cards.
+- On the iPhone and iPad, the open tab stays whole in the row of tabs when it gets a longer name.
+- On Android, a question’s title and buttons stay in sight above the keyboard, “Something else…” opens the keyboard at once, and a message you send while the agent works stays where you said it.
+
+### Put right
+
+- Questions you answered in the terminal no longer show as skipped in the chat.
+- A click that lands just as a card appears under the pointer doesn’t answer it.
+
 ## 0.19.0 · 2026-12-17
 
 ### Read the same conversation as a chat or in its terminal
