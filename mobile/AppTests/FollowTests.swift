@@ -66,6 +66,28 @@ import Testing
         #expect(host.terminals[4]?.followed == false && host.terminals[4]?.talkSwitch == nil)
     }
 
+    @Test func aConversationShownAfterOneThatEndedHasAFeedOfItsOwn() throws {
+        let host = computer()
+        host.select(4)
+        let terminal = try #require(host.terminals[4])
+        func end() -> ChatFeed {
+            let feed = terminal.chatFeed()
+            feed.followed = { false }
+            feed.session.onFailure?(ChatFailure.none)
+            return feed
+        }
+        // It ended while another tab was in view.
+        let first = end()
+        host.select(6)
+        host.select(4)
+        #expect(first.gone && terminal.talkShown && terminal.chatFeed() !== first)
+        // It ended in view, and a press shows the next.
+        let second = end()
+        host.endTalk(4)
+        host.showTalk(4, as: .chat)
+        #expect(second.gone && terminal.talkShown && terminal.chatFeed() !== second)
+    }
+
     @Test func aComputerThatFollowsConversationsNeverOffersToTakeOneOver() {
         // Before 0.19: Claude Code in a Terminal may go on as a chat.
         #expect(Computer.continuesAsChat("claude", chats: true, follows: false))

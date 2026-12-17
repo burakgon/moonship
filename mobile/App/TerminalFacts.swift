@@ -213,14 +213,12 @@ extension Computer {
     }
 
     private func show(_ terminal: Terminal, _ form: ConversationForm) {
+        if form == .chat { terminal.forgetEndedChat() }
         guard terminal.talkShown != (form == .chat) else { return }
         // Keys held on the Terminal end there; the field has a keyboard of its own.
         terminal.endKeyPresses()
         terminal.keyboard = false
-        if form == .chat {
-            terminal.forgetEndedChat()
-            if terminal.isFinding { terminal.endFind() }
-        }
+        if form == .chat && terminal.isFinding { terminal.endFind() }
         terminal.talkShown = form == .chat
     }
 

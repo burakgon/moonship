@@ -32,10 +32,11 @@ final class ChatFeed {
     /// The Terminal holds no conversation to show any more: a followed one
     /// ended, or its Terminal shows none.
     private(set) var gone = false
-    /// Whether the computer names a conversation there still.
-    @ObservationIgnored var named: () -> Bool = { true }
-    /// It said that there is none, and is asked once more: what shows it may
-    /// only be starting.
+    /// Whether the computer still names the conversation that is followed
+    /// here; none for a chat of its own.
+    @ObservationIgnored var followed: () -> Bool? = { nil }
+    /// The computer said that there is none, and is asked once more: what
+    /// shows it may only be starting.
     @ObservationIgnored private var denied = false
     /// Shows the Terminal in place of a followed conversation: what the feed
     /// can't show is answered there.
@@ -112,7 +113,9 @@ final class ChatFeed {
     private func lost(_ error: Error) {
         sync()
         let none = error as? ChatFailure == ChatFailure.none
-        if none && denied || !named() {
+        // A chat of its own comes back, as after an update. One that was
+        // followed is over.
+        if let named = followed(), !named || none && denied {
             problem = ChatFailure.none.localizedDescription
             gone = true
             return

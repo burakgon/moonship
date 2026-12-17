@@ -422,6 +422,27 @@ import Testing
                 + String(localized: "(withdrawn)"))
     }
 
+    @Test func onlyAFollowedConversationIsOverOnceTheComputerHasNone() {
+        // A chat of its own comes back, as after an update.
+        let own = ChatFeed(terminal: TerminalID(41))
+        for _ in 0..<3 { own.session.onFailure?(ChatFailure.none) }
+        #expect(!own.gone && own.problem == nil)
+        // Named still: what shows it may only be starting, and is asked again.
+        let named = ChatFeed(terminal: TerminalID(42))
+        named.followed = { true }
+        named.session.onFailure?(ChatFailure.none)
+        named.session.onFailure?(BridgeFailure.ended)
+        named.session.onFailure?(ChatFailure.none)
+        #expect(!named.gone)
+        named.session.onFailure?(ChatFailure.none)
+        #expect(named.gone)
+        // Its line ended and the computer names none: over at once.
+        let left = ChatFeed(terminal: TerminalID(43))
+        left.followed = { false }
+        left.session.onFailure?(BridgeFailure.ended)
+        #expect(left.gone)
+    }
+
     /// "What you write without a connection waits on the phone and is sent
     /// once", on the phone's side: kept with its key while nothing answers,
     /// and after the app started again shown and given once more with that
