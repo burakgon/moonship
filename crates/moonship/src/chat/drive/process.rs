@@ -251,6 +251,10 @@ impl Process {
         {
             use std::os::unix::process::ExitStatusExt;
             self.status = Some(status.into_raw());
+            // Why it ended may be there still, not read yet.
+            if let Some(err) = self.err.as_ref().map(AsRawFd::as_raw_fd) {
+                self.read(err);
+            }
             return true;
         }
         false
@@ -516,6 +520,22 @@ impl Drop for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_an_agent_ended_is_known_once_it_is_gone() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo its reason >&2; exit 3"]);
+        let mut process = Process::start(command, "test").unwrap();
+        let output = process.fds()[0];
+        // It is over before it is looked at, as on a busy computer, and its
+        // output is looked at first.
+        let until = Instant::now() + std::time::Duration::from_secs(20);
+        while !process.gone() && Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let _ = process.read(output);
+        }
+        assert_eq!((String::from_utf8_lossy(&process.said).as_ref(), process.exit_words().as_str()), ("its reason\n", "exit status 3"));
+    }
 
     #[test]
     fn a_number_given_to_another_process_is_never_walked_on_from() {

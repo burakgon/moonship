@@ -30,7 +30,7 @@ impl Viewer {
     /// computer that takes files, once they are there.
     pub(super) fn drop_into(&mut self, view: View, target: usize, items: Vec<Dropped>) {
         let files: Vec<String> = items.iter().filter_map(|item| if let Dropped::File(path) = item { Some(path.clone()) } else { None }).collect();
-        let over = self.connection.remote() && !files.is_empty() && self.bar.as_ref().is_some_and(|bar| bar.projects.uploads);
+        let over = self.connection.remote() && !files.is_empty() && self.bar.as_ref().is_some_and(|bar| bar.projects.takes_files());
         if !over {
             let text: Vec<String> = items.into_iter().map(|item| match item {
                 Dropped::File(path) => shell_escaped(&path),
@@ -72,7 +72,7 @@ impl Viewer {
     /// its path there is written, as a dropped one's. Here a program reads
     /// the pasteboard itself.
     pub(super) fn paste_picture_into(&mut self, view: View, path: String) {
-        if self.connection.remote() && self.bar.as_ref().is_some_and(|bar| bar.projects.uploads) {
+        if self.connection.remote() && self.bar.as_ref().is_some_and(|bar| bar.projects.takes_files()) {
             self.drop_into(view, self.focused, vec![Dropped::File(path)]);
         }
     }

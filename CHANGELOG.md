@@ -7,6 +7,8 @@
 - Pictures go with a message you send from the chat to a Claude Code that runs in a terminal. The message used to fail with “The Terminal did not take the message.” and stayed in the terminal’s prompt. This holds for the window, the iPhone, iPad and Android, for several pictures at once, for a picture without words, and while Claude Code works.
 - A file you send that way stays on that computer for 30 days, as everything else you send. It used to go a minute after you closed the chat, which could be before Claude Code read it.
 - A message with a picture that you type in the terminal while Claude Code works no longer leaves an empty bubble in the chat.
+- When Claude Code cannot start, the chat always says why, and a conversation Claude Code no longer has goes on afresh. On a busy computer it could say only that Claude Code did not start.
+- Files you drop on a terminal of another computer just after you opened it go over to that computer, too. Their paths on your own computer were written there instead.
 
 ## 0.19.1 · 2026-12-17
 

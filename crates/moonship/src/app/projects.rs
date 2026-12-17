@@ -467,6 +467,11 @@ impl Projects {
     pub fn refresh(&mut self) {
         self.requested = false;
     }
+    /// Whether the computer takes files; one not heard of yet is asked.
+    pub fn takes_files(&self) -> bool {
+        self.uploads || !self.ready
+    }
+
     pub fn needs_preview(&self) -> bool {
         !self.ready && !self.requested
     }
