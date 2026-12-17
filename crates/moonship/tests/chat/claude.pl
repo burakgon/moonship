@@ -5,6 +5,7 @@
 use strict;
 use warnings;
 use JSON::PP;
+use Time::HiRes ();
 use utf8;
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
@@ -57,7 +58,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $n = 0;
     # Key by key, as a real one: Esc stops what it does.
     system('stty', '-icanon') if -t STDIN;
-    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef);
+    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef, 0);
     my ($rows, $cols) = ((-t STDIN ? `stty size` : '') =~ /^(\d+) (\d+)/);
     ($rows, $cols) = (24, 80) unless $rows;
     my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
@@ -83,8 +84,22 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # The dialog of its own questions, as Claude Code 2.1.351 draws it:
     # $ask has the questions, which one is shown (one past the last is what
     # was answered), the row the cursor is on, and of each what is ticked,
-    # typed and answered.
+    # typed and answered. Or it has a plan, to start on or to change.
+    my $plans = sub {
+        my $grey = "\e[37m\e[2m";
+        my $row = sub { my ($at, $words) = @_; my $on = $ask->{cursor} == $at; ($on ? "   \e[94m❯\e[0m" : '    ') . " $grey" . ($at + 1) . ".\e[0m " . ($on ? "\e[94m" : '') . "$words\e[0m" };
+        my @own = split /\n/, $ask->{words};
+        my @plan = map { $fold->($_, $cols - 4, '   ') } map { s/^#+ |\*\*|`//gr } split /\n/, $ask->{plan};
+        (
+            "\e[94m" . ('▔' x $cols) . "\e[0m", "   \e[94m\e[1mReady to code?\e[0m", "   ${grey}Here is Claude's plan:\e[0m", '',
+            '  ' . ('╌' x ($cols - 4)), (map { "   $_" } @plan), '  ' . ('╌' x ($cols - 4)), '', '  ' . ('─' x ($cols - 4)),
+            '   Would you like to proceed?', '', $row->(0, 'Yes, and use auto mode'), $row->(1, 'Yes, manually approve edits'),
+            $row->(2, @own ? "\e[39m$own[0]" : "\e[37mTell Claude what to change"), (map { "        $_" } @own[1 .. $#own]), "        ${grey}shift+tab to approve with this feedback\e[0m", '',
+            "   ${grey}ctrl+g to edit in Vim · …" . substr($session, -20) . ".md · esc to cancel\e[0m",
+        )
+    };
     my $asks = sub {
+        return $plans->() if defined $ask->{plan};
         my ($q, $n) = ($ask->{questions}[$ask->{at}], scalar @{ $ask->{questions} });
         my $grey = "\e[2m\e[37m";
         my $tabs = join ' ', map { my $named = " $_->[0]" . ($_->[1] ? ' ✔ ' : ' '); $_->[2] ? "\e[1m\e[7m$named\e[0m" : $named }
@@ -125,6 +140,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
             : $menu ne ''
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
             : ($stash ne '' ? "\e[2mdraft stashed\e[0m" : '', $rule, '❯ ' . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown), $rule, "  \e[2m? for shortcuts\e[0m");
+        # Of a dialog higher than the screen it shows the end.
+        if (@rows > $rows) { my $n = @rows - $rows + 1; my $keys = pop @rows; @rows = (@rows[$n .. $#rows], "\e[93m ↑ $n more lines\e[0m", $keys) }
         my $now = @rows > 12 ? @rows : 12;
         unshift @rows, '' while @rows < $high || @rows < 12;
         $high = $now;
@@ -137,11 +154,13 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # A question answered, the next is shown, and at last it is told.
     my $over = sub {
         my ($told, $refused) = @_;
-        my $input = { questions => $ask->{questions} };
+        my $plan = $ask->{plan};
+        my $input = defined $plan ? { plan => $plan } : { questions => $ask->{questions} };
+        my $name = defined $plan ? 'ExitPlanMode' : 'AskUserQuestion';
         my $id = $ask->{id};
         $ask = undef;
         logged($refused ? 'declined' : "answers $told");
-        $write->($json->encode({ type => 'assistant', uuid => "aa-$id", timestamp => '2026-12-16T15:00:07.000Z', message => { id => "m-$id", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_$id", name => 'AskUserQuestion', input => $input }] } }) . "\n"
+        $write->($json->encode({ type => 'assistant', uuid => "aa-$id", timestamp => '2026-12-16T15:00:07.000Z', message => { id => "m-$id", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_$id", name => $name, input => $input }] } }) . "\n"
             . $json->encode({ type => 'user', uuid => "ar-$id", timestamp => '2026-12-16T15:00:08.000Z', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_$id", content => $refused ? "The user doesn't want to proceed with this tool use." : $told, is_error => $refused ? JSON::PP::true : JSON::PP::false }] } }) . "\n"
             . ($refused ? $json->encode({ type => 'user', uuid => "ai-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user for tool use]' }] } })
                 : $json->encode({ type => 'assistant', uuid => "at-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { id => "mt-$id", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Told: $told" }] } })) . "\n");
@@ -153,8 +172,19 @@ unless (grep { $_ eq '-p' } @ARGV) {
         return $draw->() unless @q == 1 && $ask->{at} == 1;
         $over->("$q[0]{question} = $ask->{said}[0]");
     };
+    my $planned = sub {
+        my ($key) = @_;
+        if ($key eq 'esc') { logged('esc'); return $over->('', 1) }
+        if ($key eq 'up') { $ask->{cursor}-- if $ask->{cursor} > 0 }
+        elsif ($key eq 'down') { $ask->{cursor}++ if $ask->{cursor} < 2 }
+        elsif ($key eq "\r") { return $ask->{cursor} < 2 ? $over->('started ' . ($ask->{cursor} + 1)) : $ask->{words} eq '' ? $over->('', 1) : $over->("to change: $ask->{words}") }
+        elsif ($ask->{cursor} == 2) { $ask->{words} .= $key }
+        elsif ($key =~ /^[123]$/) { logged("chose $key"); return $over->("started $key") if $key < 3; $ask->{cursor} = 2 }
+        $draw->();
+    };
     my $asked = sub {
         my ($key) = @_;
+        return $planned->($key) if defined $ask->{plan};
         my @q = @{ $ask->{questions} };
         my $at = $ask->{at};
         if ($key eq 'esc') { logged('esc'); return $over->('', 1) }
@@ -193,7 +223,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 my $paste = '';
                 $paste .= $key while $paste !~ /\e\[201~$/ && sysread(STDIN, $key, 1);
                 $paste =~ s/\e\[201~$//; $paste =~ s/\r\n?/\n/g;
-                if ($ask) { logged('pasted', length $paste); my $words = $paste; utf8::decode($words); $asked->($words); next }
+                if ($ask) { logged('pasted', length $paste); my $words = $paste; utf8::decode($words); $asked->($words); $fresh = Time::HiRes::time(); next }
                 my $lines = () = $paste =~ /\n/g;
                 if ($lines > 1) { $pasted = $paste; $pastes++; $typed .= "[Pasted text #$pastes +" . ($lines + 1) . " lines]" } else { $typed .= $paste }
                 logged('pasted', length $paste); $draw->(); next
@@ -205,7 +235,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $write->($json->encode({ type => 'user', uuid => "ti-$$-$n", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] } }) . "\n") if $working;
             print "\e]7501;state=idle:app=claude-code\e\\"; $say->('stopped'); ($typed, $working, $menu, $pasted) = ('', 0, '', undef); $draw->(); next
         }
-        if ($ask) { $asked->($key eq "\n" ? "\r" : $key); next }
+        if ($ask) {
+            $key = "\r" if $key eq "\n";
+            # A Return that comes too soon after a paste does nothing.
+            if ($key eq "\r" && Time::HiRes::time() - $fresh < 0.06) { logged('dropped'); next }
+            $asked->($key); next
+        }
         if ($menu ne '') { if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; $draw->() } next }
         next if $picker;
         # Ctrl+S puts what is typed aside, and brings it back.
@@ -237,6 +272,19 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $msg =~ s/\n/ /g; utf8::encode($msg);
             $write->($json->encode({ type => 'user', uuid => "ua-$ask->{id}", timestamp => '2026-12-16T15:00:06.000Z', message => { role => 'user', content => 'Ask me' } }) . "\n");
             print "\e]7501;state=blocked:app=claude-code:kind=question:msg=" . MIME::Base64::encode_base64($msg, '') . "\e\\";
+            $working = 1; $draw->(); next
+        }
+        # Asks to start on the plan the test wrote, which it keeps in a file.
+        if ($line =~ /^plan (\w+)(?: (\w+))?$/) {
+            require MIME::Base64;
+            my ($shown, $kept) = map { open my $from, '<:encoding(UTF-8)', "$ENV{HOME}/records/$_.md" or die "no plan $_"; join '', <$from> } $1, $2 // $1;
+            my $path = "$home/plans/a-plan-of-$session.md";
+            mkdir "$home/plans";
+            open my $to, '>:encoding(UTF-8)', $path or die "$path: $!"; print $to $kept; close $to;
+            $ask = { id => "$$-" . ++$n, plan => $shown, cursor => 0, words => '' };
+            $write->($json->encode({ type => 'user', uuid => "ua-$ask->{id}", timestamp => '2026-12-16T15:00:06.000Z', message => { role => 'user', content => 'Plan it' } }) . "\n"
+                . qq({"parentUuid":"ua-$ask->{id}","isSidechain":false,"attachment":{"type":"plan_mode","reminderType":"full","isSubAgent":false,"planFilePath":"$path","planExists":false},"type":"attachment","uuid":"up-$ask->{id}","timestamp":"2026-12-16T15:00:06.000Z"}\n));
+            print "\e]7501;state=blocked:app=claude-code:kind=permission:msg=" . MIME::Base64::encode_base64('approve plan', '') . "\e\\";
             $working = 1; $draw->(); next
         }
         if ($line eq '/model') { $picker = 1; $draw->(); next }

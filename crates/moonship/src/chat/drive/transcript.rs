@@ -44,6 +44,8 @@ pub struct Transcript {
     /// Messages a client sent, typed into the Terminal for it: their words
     /// and items, and whether Claude has them.
     ours: Vec<(String, String, bool)>,
+    /// The file Claude keeps the conversation's plan in, once it plans.
+    pub plan: Option<std::path::PathBuf>,
     /// The tools Claude asked for and has no result of yet.
     asked: Vec<(String, String, J)>,
     /// The model that answered last, and the context it was given.
@@ -114,7 +116,7 @@ impl Transcript {
             return [&b"user\""[..], b"assistant\"", b"system\"", b"queue-operation\""].iter().any(|kind| rest.starts_with(kind));
         }
         if let Some(at) = find(head, b"\"attachment\":{\"type\":\"") {
-            return head[at + 22..].starts_with(b"queued_command\"");
+            return [&b"queued_command\""[..], b"plan_mode\""].iter().any(|kind| head[at + 22..].starts_with(kind));
         }
         find(head, b"\"isSidechain\":true").is_none()
     }
@@ -455,6 +457,10 @@ impl Transcript {
 
     fn attachment(&mut self, record: &J) {
         let attachment = record.get("attachment").cloned().unwrap_or_default();
+        if attachment.str("type") == Some("plan_mode") && !attachment.flag("isSubAgent") {
+            self.plan = attachment.str("planFilePath").map(std::path::PathBuf::from);
+            return;
+        }
         if attachment.str("type") != Some("queued_command") || attachment.get("origin").and_then(|o| o.str("kind")).is_some_and(|k| k != "human") {
             return;
         }

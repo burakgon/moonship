@@ -239,10 +239,11 @@ impl Follow {
             self.asking = Some(self.told.reports);
             self.shown = None;
             self.answered.clear();
-            if self.told.kind == "question" {
+            if self.told.kind == "question" || self.told.message == "approve plan" {
                 self.held = Some(Instant::now() + HELD);
                 self.look();
             } else {
+                self.held = None;
                 self.ask_card();
             }
         }
@@ -299,7 +300,9 @@ impl Follow {
             None => {
                 card = card.with("id", format!("ask-{}-{}", self.told.reports, self.asked)).with("of", "allow");
                 let said = self.told.message.as_str();
-                match said.strip_prefix("answer: ").filter(|question| !question.is_empty()) {
+                // Of several questions it tells the first.
+                let told = said.strip_prefix("answer: ").filter(|question| !question.is_empty() && self.answered.is_empty());
+                match told {
                     // Its question, with the answers it offers behind.
                     Some(question) => {
                         let (question, answers) = offered(question);
@@ -311,7 +314,7 @@ impl Follow {
                     None => {
                         card.set("title", "Claude Code asks something in the Terminal.");
                         let what = said.strip_prefix("approve ").unwrap_or(said);
-                        if !what.is_empty() {
+                        if !what.is_empty() && !what.starts_with("answer: ") {
                             card.set("what", what);
                         }
                     }
@@ -771,7 +774,8 @@ impl Driver for Follow {
     fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
         if let Some(asked) = self.shown.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id"))) {
             self.choose(&asked, answer)?;
-            return self.say_after(ask, answer);
+            // What to change in a plan was told with it.
+            return if matches!(asked, Asks::Plan(..)) { Ok(()) } else { self.say_after(ask, answer) };
         }
         let menu = self.menu.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id") && !c.arr("choices").is_empty())).ok_or("Answer it in the Terminal.")?;
         let number: u32 = answer.str("choice").and_then(|c| c.parse().ok()).ok_or("That is not one of the choices.")?;

@@ -1,14 +1,20 @@
 //! Claude Code's own questions on a card, and the answer to one: pressed and
 //! typed in the Terminal as a person would, each key once the screen shows
 //! what the one before it did.
-use super::{Follow, SHOWS, pasted, shows};
+use super::{Follow, HELD, SHOWS, pasted, shows};
 use crate::chat::drive::asks::{self, Asks, Question};
+use crate::chat::drive::claude::allow_card;
 use crate::chat::drive::{Driver, Event};
 use crate::chat::js::J;
 use std::time::{Duration, Instant};
 
 /// How often the screen is looked at for what a key did.
 const LOOK: Duration = Duration::from_millis(15);
+/// Claude Code drops a Return that comes too soon after a paste into one of
+/// its dialogs: some at 30 ms, none from 60 ms on.
+const PASTED: Duration = Duration::from_millis(150);
+/// The longest plan a card shows, in bytes.
+const PLAN: u64 = 256 << 10;
 const ELSE: &str = "The Terminal asks something else now.";
 const UNSENT: &str = "There is unsent text in the Terminal's own prompt.";
 
@@ -18,15 +24,17 @@ enum Seen {
     Same(Asks),
     /// The next of the questions asked at once, or what was answered.
     Next(Asks),
-    /// A dialog it shows only part of.
+    /// Only part of it.
     Cut,
+    /// Part of another, which cannot be read.
+    Other,
     Gone,
 }
 
 impl Seen {
     /// It was answered: neither it nor a part of it is there.
     fn over(&self) -> bool {
-        matches!(self, Seen::Next(_) | Seen::Gone)
+        matches!(self, Seen::Next(_) | Seen::Other | Seen::Gone)
     }
 }
 
@@ -45,6 +53,7 @@ impl Follow {
         let id = told.unwrap_or_else(|| format!("ask-{}-{}", self.told.reports, self.asked));
         (self.held, self.looking, self.menu) = (None, None, None);
         let mut card = J::obj().with("id", id).with("kind", "ask").with("state", "open");
+        let one = |id: usize, name: &str| J::obj().with("id", id.to_string()).with("name", name);
         match &asks {
             Asks::Question(question) => {
                 let choices: Vec<J> = question
@@ -52,15 +61,15 @@ impl Follow {
                     .iter()
                     .enumerate()
                     .map(|(k, choice)| {
-                        let one = J::obj().with("id", (k + 1).to_string()).with("name", choice.name.as_str());
-                        if choice.about.is_empty() { one } else { one.with("about", choice.about.as_str()) }
+                        let named = one(k + 1, &choice.name);
+                        if choice.about.is_empty() { named } else { named.with("about", choice.about.as_str()) }
                     })
                     .collect();
-                let mut one = J::obj().with("id", "q1").with("title", question.title.as_str()).with("own", true).with("choices", J::Arr(choices));
+                let mut first = J::obj().with("id", "q1").with("title", question.title.as_str()).with("own", true).with("choices", J::Arr(choices));
                 if question.many {
-                    one.set("many", true);
+                    first.set("many", true);
                 }
-                card = card.with("of", "choose").with("title", question.title.as_str()).with("questions", J::Arr(vec![one]));
+                card = card.with("of", "choose").with("title", question.title.as_str()).with("questions", J::Arr(vec![first]));
                 if question.heads.is_empty() {
                     // With no other to go on to, not answering it stops Claude.
                     card.set("skip", "stop");
@@ -69,8 +78,16 @@ impl Follow {
                 }
             }
             Asks::Review(said) => {
-                let choices = vec![J::obj().with("id", "1").with("name", "Submit Answers").with("main", true), J::obj().with("id", "2").with("name", "Cancel").with("no", true)];
+                let choices = vec![one(1, "Submit Answers").with("main", true), one(2, "Cancel").with("no", true)];
                 card = card.with("of", "allow").with("title", "Send these answers?").with("why", said.join("\n")).with("choices", J::Arr(choices));
+            }
+            Asks::Plan(plan, shown) => {
+                let whole = self.plan(shown);
+                let mut choices: Vec<J> = plan.choices.iter().enumerate().map(|(k, choice)| one(k + 1, &choice.name).with(if k == 0 { "main" } else { "standing" }, true)).collect();
+                choices.push(one(choices.len() + 1, "Keep Planning").with("no", true));
+                card = allow_card(card, "ExitPlanMode", &J::obj().with("plan", whole.as_deref().unwrap_or_default()), None, None, &self.told.folder);
+                // Answered here only where the plan can be read here.
+                card.set("choices", J::Arr(if whole.is_some() { choices } else { Vec::new() }));
             }
         }
         if let Some(turn) = self.reader.turn() {
@@ -79,6 +96,17 @@ impl Follow {
         card.set("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
         self.events.push(Event::Set(card.clone()));
         self.card = Some(card);
+    }
+
+    /// The plan Claude Code asks to start on, from the file it keeps it in,
+    /// if that is the one whose rows the screen shows.
+    fn plan(&self, shown: &[String]) -> Option<String> {
+        let path = self.reader.plan.as_ref().filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= PLAN))?;
+        let plan = std::fs::read_to_string(path).ok()?;
+        let plain = |words: &str| words.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let whole = plain(&plan);
+        let (there, rows) = shown.iter().map(|row| plain(row)).filter(|row| !row.is_empty()).fold((0, 0), |(there, rows), row| (there + usize::from(whole.contains(&row)), rows + 1));
+        (rows > 0 && there * 4 >= rows * 3).then(|| plan.trim().to_owned())
     }
 
     /// A client's answer to the dialog of the card: the numbers of its
@@ -98,6 +126,7 @@ impl Follow {
                     after => Some(after),
                 }
             }
+            Asks::Plan(plan, _) => Some(self.start(asked, plan, answer)?),
             Asks::Review(_) => {
                 let key = answer.str("choice").ok_or(ELSE)?;
                 if !matches!(self.seen(asked)?, Seen::Same(_)) {
@@ -107,8 +136,11 @@ impl Follow {
             }
         };
         (self.card, self.shown) = (None, None);
-        if let Some(Seen::Next(next)) = after {
-            self.dialog(next);
+        match after {
+            Some(Seen::Next(next)) => self.dialog(next),
+            // It gets a card once nothing more is drawn of it.
+            Some(Seen::Other) => self.held = Some(Instant::now() + HELD),
+            _ => {}
         }
         Ok(())
     }
@@ -169,6 +201,32 @@ impl Follow {
         self.press(asked, b"\r", Seen::over)
     }
 
+    /// Starts on the plan as the answer says, or tells what to change in it.
+    fn start(&mut self, asked: &Asks, plan: &Question, answer: &J) -> Result<Seen, String> {
+        let own = plan.choices.len() + 1;
+        let number = answer.str("choice").and_then(|c| c.parse::<usize>().ok()).filter(|n| (1..=own).contains(n)).ok_or(ELSE)?;
+        let words = pasted(answer.str("words").unwrap_or_default().trim());
+        let Seen::Same(Asks::Plan(now, _)) = self.seen(asked)? else { return Err(ELSE.into()) };
+        // Words typed there are the person's, unless they are these.
+        let typed = !now.own.name.is_empty();
+        if typed && (number < own || words.is_empty() || !shows(&now.own.name, &words)) {
+            return Err(UNSENT.into());
+        }
+        if number < own {
+            if now.cursor == Some(own) {
+                self.step(asked, b"\x1b[A", |q| q.cursor != Some(own))?;
+            }
+            return self.press(asked, number.to_string().as_bytes(), Seen::over);
+        }
+        if now.cursor != Some(own) {
+            self.step(asked, own.to_string().as_bytes(), |q| q.cursor == Some(own))?;
+        }
+        if !words.is_empty() && !typed {
+            self.type_own(asked, &words)?;
+        }
+        self.press(asked, b"\r", Seen::over)
+    }
+
     /// Words of one's own, into their row, where the cursor is: pasted, so
     /// that nothing in them acts as a key.
     fn type_own(&mut self, asked: &Asks, words: &str) -> Result<Question, String> {
@@ -176,13 +234,15 @@ impl Follow {
         if !modes.bracketed_paste {
             return Err(ELSE.into());
         }
-        self.step(asked, &modes.paste(words), |q| shows(&q.own.name, words))
+        let now = self.step(asked, &modes.paste(words), |q| shows(&q.own.name, words))?;
+        std::thread::sleep(PASTED);
+        Ok(now)
     }
 
     /// A key that leaves the question there, and what it is then.
     fn step(&mut self, asked: &Asks, keys: &[u8], done: impl Fn(&Question) -> bool) -> Result<Question, String> {
-        match self.press(asked, keys, |seen| matches!(seen, Seen::Same(Asks::Question(q)) if done(q)) || seen.over())? {
-            Seen::Same(Asks::Question(question)) => Ok(question),
+        match self.press(asked, keys, |seen| matches!(seen, Seen::Same(now) if now.question().is_some_and(&done)) || seen.over())? {
+            Seen::Same(now) => now.question().cloned().ok_or_else(|| ELSE.into()),
             _ => Err(ELSE.into()),
         }
     }
@@ -216,8 +276,9 @@ impl Follow {
         Ok(match asks::asks(&screen) {
             Some(now) if now.same(asked) => Seen::Same(now),
             Some(next) => Seen::Next(next),
-            None if asks::stands(&screen) => Seen::Cut,
-            None => Seen::Gone,
+            None if !asks::stands(&screen) => Seen::Gone,
+            None if asks::may_be(&screen, asked) => Seen::Cut,
+            None => Seen::Other,
         })
     }
 }

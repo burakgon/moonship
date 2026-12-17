@@ -1,8 +1,9 @@
 //! The dialogs Claude Code asks its own questions with in a Terminal, read
 //! off its screen as Claude Code 2.1.351 draws them: a question with its
-//! choices, one of several at a time, and what was answered before it goes.
-//! Read only where the screen shows one whole: anything else is none.
-use super::prompt::{broke, joined, row, rule};
+//! choices, one of several at a time, what was answered before it goes, and
+//! a plan to start on. Read only where the screen shows all there is to
+//! choose: anything else is none.
+use super::prompt::{self, broke, joined, row, rule};
 use vt::{Attrs, Cell, Color, Screen};
 
 /// What the Terminal asks with one of these dialogs.
@@ -11,6 +12,9 @@ pub enum Asks {
     Question(Question),
     /// The last of several: what was answered, a line each, `1` to send it.
     Review(Vec<String>),
+    /// Whether to start on a plan, with the row for what to change in it;
+    /// and the rows of the plan the screen shows.
+    Plan(Question, Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -48,8 +52,17 @@ impl Asks {
                 let told = |q: &Question| (q.heads.clone(), q.at, plain(&q.title), q.choices.iter().map(|c| plain(&c.name)).collect::<Vec<_>>());
                 told(one) == told(two)
             }
+            (Asks::Plan(one, _), Asks::Plan(two, _)) => one.choices.iter().map(|c| &c.name).eq(two.choices.iter().map(|c| &c.name)),
             (Asks::Review(_), Asks::Review(_)) => true,
             _ => false,
+        }
+    }
+
+    /// The rows to choose from, where one is for words of one's own.
+    pub fn question(&self) -> Option<&Question> {
+        match self {
+            Asks::Question(question) | Asks::Plan(question, _) => Some(question),
+            Asks::Review(_) => None,
         }
     }
 }
@@ -59,10 +72,21 @@ fn cells(screen: &Screen, at: usize) -> Vec<(usize, &Cell)> {
     screen.line(at).iter().enumerate().filter(|(_, cell)| cell.width() > 0 && !screen.text(cell).trim().is_empty()).collect()
 }
 
-/// A numbered row: its number, the number's column, the color it is drawn
-/// in and the column its words begin at. The number is drawn quietly, which
-/// tells it from one in what a person or Claude wrote.
-fn numbered(screen: &Screen, at: usize) -> Option<(usize, usize, Color, usize)> {
+/// A numbered row of a dialog.
+#[derive(Debug, Clone, Copy)]
+struct Numbered {
+    at: usize,
+    number: usize,
+    /// Where the number stands, and the color it is drawn in.
+    column: usize,
+    color: Color,
+    /// Where its words begin.
+    words: usize,
+}
+
+/// The number is drawn quietly, which tells it from one in what a person or
+/// Claude wrote.
+fn numbered(screen: &Screen, at: usize) -> Option<Numbered> {
     let shown = cells(screen, at);
     let rest = if shown.first().is_some_and(|(_, c)| matches!(screen.text(c), "❯" | ">")) { &shown[1..] } else { &shown[..] };
     let digits = rest.iter().take_while(|(_, c)| screen.text(c).bytes().all(|b| b.is_ascii_digit())).count();
@@ -72,7 +96,23 @@ fn numbered(screen: &Screen, at: usize) -> Option<(usize, usize, Color, usize)> 
         return None;
     }
     let number = rest[..digits].iter().map(|(_, c)| screen.text(c)).collect::<String>().parse().ok()?;
-    Some((number, column, first.style.fg, rest.get(digits + 1)?.0))
+    Some(Numbered { at, number, column, color: first.style.fg, words: rest.get(digits + 1)?.0 })
+}
+
+/// The rows to choose from above row `to`: one column of numbers from 1 on.
+fn listed(screen: &Screen, to: usize) -> Option<Vec<Numbered>> {
+    let mut found: Vec<Numbered> = Vec::new();
+    for at in (0..to).rev() {
+        // What is said about one may have numbers of its own.
+        if let Some(row) = numbered(screen, at).filter(|row| found.last().is_none_or(|below| row.column == below.column && row.number + 1 == below.number)) {
+            found.push(row);
+            if row.number == 1 {
+                found.reverse();
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 /// The lines some rows of the screen were before it broke them. The dialog
@@ -89,16 +129,39 @@ fn lines(rows: &[String], cols: usize) -> String {
     lines.join("\n").trim().to_owned()
 }
 
-/// The keys a dialog takes: the last row that shows anything, drawn quietly.
+/// Where the keys stand that a dialog takes: the last thing on the screen,
+/// drawn quietly, in more than a row where that is narrow.
 fn keys(screen: &Screen) -> Option<usize> {
     let last = (0..screen.size().1 as usize).rev().find(|&at| !cells(screen, at).is_empty())?;
+    let first = (0..last).rev().find(|&at| cells(screen, at).is_empty())? + 1;
     let quiet = |cell: &Cell| cell.style.attrs.contains(Attrs::DIM) || cell.style.fg != Color::DEFAULT;
-    (row(screen, last, 0).0.contains("esc to cancel") && cells(screen, last).iter().all(|(_, cell)| quiet(cell))).then_some(last)
+    let said: Vec<String> = (first..=last).flat_map(|at| row(screen, at, 0).0.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect();
+    (said.join(" ").ends_with("esc to cancel") && cells(screen, last).iter().all(|(_, cell)| quiet(cell))).then_some(first)
 }
 
 /// Whether a dialog stands there, whole or not.
 pub fn stands(screen: &Screen) -> bool {
     keys(screen).is_some()
+}
+
+/// Whether the dialog that stands there in part may be `asked`: what it has
+/// to choose from is.
+pub fn may_be(screen: &Screen, asked: &Asks) -> bool {
+    let Some(keys) = keys(screen) else { return false };
+    let names: Vec<&str> = match asked {
+        Asks::Question(question) | Asks::Plan(question, _) => question.choices.iter().map(|c| c.name.as_str()).collect(),
+        Asks::Review(_) => vec!["Submit answers", "Cancel"],
+    };
+    let squash = |words: &str| words.split_whitespace().collect::<String>();
+    // What is said about one may have numbers of its own, further in.
+    let rows: Vec<Numbered> = (0..keys).filter_map(|at| numbered(screen, at)).collect();
+    let column = rows.iter().map(|row| row.column).min();
+    rows.iter().filter(|row| Some(row.column) == column).all(|one| {
+        let said = squash(&row(screen, one.at, one.words).0);
+        let said = said.strip_prefix("[✔]").or_else(|| said.strip_prefix("[]")).unwrap_or(&said);
+        // The one after the last is for words of one's own.
+        names.get(one.number.wrapping_sub(1)).map_or(one.number == names.len() + 1, |name| squash(name).starts_with(said))
+    })
 }
 
 /// What Claude Code asks in one of its dialogs, if the screen shows all of
@@ -108,23 +171,22 @@ pub fn asks(screen: &Screen) -> Option<Asks> {
     let cols = screen.size().0 as usize;
     let text = |at: usize| row(screen, at, 0).0;
     let empty = |at: usize| text(at).trim().is_empty();
-    let last = keys(screen)?;
-    let keys = (0..last).rev().find(|&at| empty(at))? + 1;
+    let keys = keys(screen)?;
+    if let Some(plan) = plan(screen, keys) {
+        return Some(plan);
+    }
     let top = (0..keys).rev().find(|&at| rule(screen, at))?;
     let title = (top + 1..keys).find(|&at| empty(at))? + 1;
     // Part of it is above or below, or beside: not whole.
-    let boxed = |t: &str| t.chars().any(|c| ('─'..='╿').contains(&c) && c != '│') || t.matches('│').count() > 1;
-    if (top + 1..keys).map(text).any(|t| t.contains("more lines") || t.trim_start().starts_with(['↑', '↓']) && t.trim_end().ends_with("more") || boxed(&t)) {
+    if (top + 1..keys).map(text).any(|t| part(&t) || boxed(&t)) {
         return None;
     }
     let (heads, at) = heads(screen, top + 1..title - 1)?;
-    let mut found: Vec<(usize, (usize, usize, Color, usize))> = (title..keys).filter_map(|at| Some((at, numbered(screen, at)?))).collect();
-    let column = found.iter().map(|(_, row)| row.1).min()?;
-    found.retain(|(_, row)| row.1 == column);
-    if found.iter().enumerate().any(|(k, (_, row))| row.0 != k + 1) {
+    let found = listed(screen, keys)?;
+    let first = found[0].at;
+    if first < title {
         return None;
     }
-    let first = found[0].0;
     // Before they go: the names of the questions, with what was answered.
     if at == heads.len() && !heads.is_empty() {
         let said: Vec<String> = (title..first).map(text).filter(|t| !t.trim().is_empty()).map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
@@ -132,44 +194,77 @@ pub fn asks(screen: &Screen) -> Option<Asks> {
     }
     // One of more than a row has a bar before each.
     let asked: Vec<String> = (title..first).map(text).map(|t| t.strip_prefix("  │").map_or(t.clone(), |t| format!("   {t}"))).collect();
-    // The row for one's own words has a box where the others have: a name
-    // may begin as one does.
-    let boxes = |&(row, (_, _, _, words)): &(usize, (usize, usize, Color, usize))| {
-        let at = |cell: usize| screen.line(row).get(cell).map(|c| screen.text(c)).unwrap_or_default();
-        (at(words) == "[" && at(words + 2) == "]").then(|| !at(words + 1).trim().is_empty())
-    };
-    let many = found.last().and_then(boxes).is_some();
-    let mut question = Question { heads, at, title: lines(&asked, cols), many, ..Question::default() };
-    for (k, found_at) in found.iter().enumerate() {
-        let &(begins, (number, _, color, words)) = found_at;
-        let until = found.get(k + 1).map_or(keys, |next| next.0);
-        if text(begins).trim_start().starts_with(['❯', '>']) {
-            question.cursor = Some(number);
-        }
-        let ticked = if many { Some(boxes(found_at)?) } else { None };
-        let words = if many { words + 4 } else { words };
-        let mut choice = Choice { on: ticked == Some(true), ..Choice::default() };
-        let (mut name, mut about) = (Vec::new(), Vec::new());
-        for at in (begins..until).take_while(|&at| at == begins || !empty(at)) {
-            let shown: Vec<(usize, &Cell)> = cells(screen, at).into_iter().filter(|(column, _)| at > begins || *column >= words).collect();
-            if at > begins && shown.first().is_some_and(|(column, _)| *column < words) {
-                break;
-            }
-            let quiet = |c: &Cell| c.style.attrs.contains(Attrs::DIM) || (c.style.fg == color && color != Color::DEFAULT);
-            let said = " ".repeat(words) + &row(screen, at, words).0;
-            if shown.iter().all(|(_, c)| quiet(c)) { about.push(said) } else { name.push(said) }
-        }
-        choice.name = lines(&name, cols);
-        // A line end in it is drawn as a sign for what can't be.
-        choice.about = lines(&about, cols).replace('\u{fffd}', "\n");
-        question.choices.push(choice);
-    }
-    question.own = question.choices.pop()?;
-    let goes = many.then(|| (found.last().map_or(first, |f| f.0)..keys).rev().find(|&at| !empty(at)).map(text)).flatten();
-    if question.title.is_empty() || question.choices.is_empty() || question.choices.iter().any(|c| c.name.is_empty()) || goes.is_some_and(|t| !matches!(t.trim_start_matches(['❯', '>', ' ']), "Next" | "Submit")) {
+    let question = Question { heads, at, title: lines(&asked, cols), ..read(screen, &found, keys)? };
+    (!question.title.is_empty()).then_some(Asks::Question(question))
+}
+
+/// A row that tells the dialog goes on past what the screen shows.
+fn part(text: &str) -> bool {
+    text.contains("more lines") || text.trim_start().starts_with(['↑', '↓']) && text.trim_end().ends_with("more")
+}
+
+fn boxed(text: &str) -> bool {
+    text.chars().any(|c| ('─'..='╿').contains(&c) && c != '│') || text.matches('│').count() > 1
+}
+
+/// A plan to start on: what it asks over its answers, the plan above.
+fn plan(screen: &Screen, keys: usize) -> Option<Asks> {
+    let text = |at: usize| row(screen, at, 0).0;
+    let found = listed(screen, keys)?;
+    let first = found[0].at;
+    let asked = (0..first).rev().find(|&at| !text(at).trim().is_empty())?;
+    if text(asked).trim() != "Would you like to proceed?" || (first..keys).map(text).any(|t| part(&t)) {
         return None;
     }
-    Some(Asks::Question(question))
+    let question = read(screen, &found, keys)?;
+    let last = found.last().map(|row| row.at)?;
+    // Its last row is for words, and says so quietly even under them.
+    if question.many || question.own.about.is_empty() || last == first {
+        return None;
+    }
+    let from = (0..asked).rev().find(|&at| text(at).trim() == "Here is Claude's plan:").map_or(0, |at| at + 1);
+    let shown = (from..asked).map(text).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty() && !part(t) && !t.chars().all(|c| ('─'..='╿').contains(&c) || c == '▔')).collect();
+    Some(Asks::Plan(question, shown))
+}
+
+/// What the numbered rows say, the last of them the one for words of one's
+/// own, and which of them the cursor is on.
+fn read(screen: &Screen, found: &[Numbered], keys: usize) -> Option<Question> {
+    let cols = screen.size().0 as usize;
+    let text = |at: usize| row(screen, at, 0).0;
+    let empty = |at: usize| text(at).trim().is_empty();
+    // The row for one's own words has a box where the others have: a name
+    // may begin as one does.
+    let ticked = |row: &Numbered| {
+        let at = |cell: usize| screen.line(row.at).get(cell).map(|c| screen.text(c)).unwrap_or_default();
+        (at(row.words) == "[" && at(row.words + 2) == "]").then(|| !at(row.words + 1).trim().is_empty())
+    };
+    let many = found.last().and_then(ticked).is_some();
+    let mut question = Question { many, ..Question::default() };
+    for (k, row) in found.iter().enumerate() {
+        let until = found.get(k + 1).map_or(keys, |next| next.at);
+        if text(row.at).trim_start().starts_with(['❯', '>']) {
+            question.cursor = Some(row.number);
+        }
+        let (on, words) = if many { (ticked(row)?, row.words + 4) } else { (false, row.words) };
+        let (mut name, mut about) = (Vec::new(), Vec::new());
+        for at in (row.at..until).take_while(|&at| at == row.at || !empty(at)) {
+            let shown: Vec<(usize, &Cell)> = cells(screen, at).into_iter().filter(|(column, _)| at > row.at || *column >= words).collect();
+            if at > row.at && shown.first().is_some_and(|(column, _)| *column < words) {
+                break;
+            }
+            let quiet = |c: &Cell| c.style.attrs.contains(Attrs::DIM) || (c.style.fg == row.color && row.color != Color::DEFAULT);
+            let said = " ".repeat(words) + &prompt::row(screen, at, words).0;
+            if shown.iter().all(|(_, c)| quiet(c)) { about.push(said) } else { name.push(said) }
+        }
+        // A line end in what is said about one is drawn as a sign for what
+        // cannot be.
+        question.choices.push(Choice { name: lines(&name, cols), about: lines(&about, cols).replace('\u{fffd}', "\n"), on });
+    }
+    question.own = question.choices.pop()?;
+    let goes = many.then(|| (found.last().map_or(0, |row| row.at)..keys).rev().find(|&at| !empty(at)).map(text)).flatten();
+    let goes = goes.is_none_or(|t| matches!(t.trim_start_matches(['❯', '>', ' ']), "Next" | "Submit"));
+    (goes && !question.choices.is_empty() && question.choices.iter().all(|c| !c.name.is_empty())).then_some(question)
 }
 
 /// The names over a question: `Ask · Name` of one alone, or of several the
@@ -307,13 +402,21 @@ mod tests {
         assert_eq!((narrow.cursor, narrow.own.name.as_str(), narrow.own.on), (None, "lint", true));
         assert!(Asks::Question(wide.clone()).same(&Asks::Question(narrow)));
         // The same choices asked by another of them are another question.
-        assert!(!Asks::Question(wide.clone()).same(&Asks::Question(Question { at: 2, ..wide })));
+        assert!(!Asks::Question(wide.clone()).same(&Asks::Question(Question { at: 2, ..wide.clone() })));
         // Shown in part, it is not read; but it stands there.
         rows[6] = "    \x1b[2;37m↓ 1 more";
         let part = screen(80, &rows);
         assert!(asks(&part).is_none() && stands(&part));
         let long = screen(80, &["  about a day: which database?", &one, &two, &own, "", "\x1b[93m ↑ 8 more lines", &keys]);
         assert!(asks(&long).is_none() && stands(&long));
+        // It may be the one that has these choices, and is no other.
+        let wide = Asks::Question(wide);
+        assert!(may_be(&part, &wide) && may_be(&long, &wide) && !may_be(&long, &Asks::Review(Vec::new())));
+        let other = match &wide {
+            Asks::Question(q) => Asks::Question(Question { choices: q.choices.iter().cloned().rev().collect(), ..q.clone() }),
+            _ => unreachable!(),
+        };
+        assert!(!may_be(&long, &other));
     }
 
     #[test]
@@ -340,6 +443,42 @@ mod tests {
         ));
         assert_eq!(read.title, "Two things are open, and each of them takes about a day:\n1. speed\n2. cost");
         assert_eq!(named(&read), [("Speed", "1. Measure.\n2. Then change /Users/someone/Developer/orbit/crates/engine/src/burn.rs and nothing else.", false), ("[A] Both", "│ a bar, [x] a box and ❯ a sign", false)]);
+    }
+
+    #[test]
+    fn a_plan_is_asked_about_under_the_rows_of_it_that_fit_also_where_the_last_row_is_broken() {
+        let rows = [
+            "\x1b[94m▔▔▔▔▔▔▔▔",
+            "   \x1b[94;1mReady to code?",
+            "   \x1b[2;37mHere is Claude's plan:",
+            "",
+            "  ╌╌╌╌╌╌╌╌╌╌╌╌",
+            "   Plan: add CHANGELOG.md",
+            "",
+            "   1. Create it in the folder, with a line that",
+            "      says so.                                ↓",
+            "  ────────────────────────────",
+            "   Would you like to proceed?",
+            "",
+            "   \x1b[94m❯\x1b[39m \x1b[2;37m1. \x1b[22;94mYes, and use auto mode",
+            "     \x1b[2;37m2. \x1b[0mYes, manually approve edits",
+            "     \x1b[2;37m3. \x1b[22mTell Claude what to change",
+            "        \x1b[2;37mshift+tab to approve with this feedback",
+            "",
+            "   \x1b[2;37mctrl+g to edit in Vim · …8ed7c617.md · esc to",
+            "   \x1b[2;37mcancel",
+        ];
+        let Some(Asks::Plan(first, shown)) = asks(&screen(52, &rows)) else { panic!("no plan") };
+        assert_eq!(named(&first), [("Yes, and use auto mode", "", false), ("Yes, manually approve edits", "", false)]);
+        assert_eq!((first.cursor, first.own.name.as_str()), (Some(1), ""));
+        assert_eq!(shown, ["Plan: add CHANGELOG.md", "1. Create it in the folder, with a line that", "says so.                                ↓"]);
+        // What to change, typed there over two rows.
+        let mut typed = rows.to_vec();
+        typed[12] = "     \x1b[2;37m1. \x1b[0mYes, and use auto mode";
+        typed.splice(14..15, ["   \x1b[94m❯\x1b[39m \x1b[2;37m3. \x1b[0mLeave out 1.", "        and keep the rest."]);
+        let Some(Asks::Plan(changed, _)) = asks(&screen(52, &typed)) else { panic!("no plan") };
+        assert_eq!((changed.cursor, changed.own.name.as_str()), (Some(3), "Leave out 1.\nand keep the rest."));
+        assert!(Asks::Plan(first, shown).same(&Asks::Plan(changed, Vec::new())));
     }
 
     #[test]
