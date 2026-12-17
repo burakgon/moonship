@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same path as the window draws (crates/moonship/src/app/icons/marks.rs). It belongs to its owner. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="16dp" android:height="16dp"
+    android:viewportWidth="16" android:viewportHeight="16">
+    <group android:scaleX="0.038750" android:scaleY="0.038750" android:translateX="-1.9200" android:translateY="-1.9200">
+        <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" />
+        <path android:fillColor="#FF000000" android:fillAlpha="0.28" android:pathData="M320 224V352H192V224H320Z" />
+    </group>
+</vector>

@@ -2,8 +2,11 @@
 //! a few strokes and fills each, as coverage that a color tints. Each is
 //! drawn once for each size and kept in the atlas with the glyphs.
 
+use crate::agents;
 use std::f64::consts::TAU;
 use std::time::Duration;
+
+mod marks;
 
 /// An icon, in a box of `BOX` points. Drawn in a smaller square, its
 /// strokes are as much thinner.
@@ -23,8 +26,13 @@ pub enum Icon {
     Columns,
     /// A Terminal running a shell, or any program but an Agent.
     Prompt,
-    /// An Agent: a star of four points.
+    /// An Agent: a star of four points, for one without a mark of its own.
     Agent,
+    Claude,
+    Codex,
+    OpenCode,
+    Pi,
+    Antigravity,
     /// A working Agent: a quarter of a ring going round it, at one of
     /// `TURN` steps of its turn. At the first, it starts at the top.
     Spinner(u8),
@@ -65,6 +73,20 @@ pub enum Icon {
     Chat,
 }
 
+impl Icon {
+    /// The mark of an agent, by its program or its own word.
+    pub fn agent(name: &str) -> Icon {
+        match agents::Agent::offered(name) {
+            Some(agents::Agent::Claude) => Icon::Claude,
+            Some(agents::Agent::Codex) => Icon::Codex,
+            Some(agents::Agent::OpenCode) => Icon::OpenCode,
+            Some(agents::Agent::Pi) => Icon::Pi,
+            Some(agents::Agent::Antigravity) => Icon::Antigravity,
+            None => Icon::Agent,
+        }
+    }
+}
+
 /// The side of every icon's box, in points.
 pub const BOX: f64 = 16.0;
 
@@ -84,9 +106,8 @@ pub fn draw(icon: Icon, side: u16) -> Vec<u8> {
     let mut data = vec![0; side * side];
     for (i, pixel) in data.iter_mut().enumerate() {
         let at = (((i % side) as f64 + 0.5) / scale, ((i / side) as f64 + 0.5) / scale);
-        let cover = |part: &Part| part.ink * (0.5 - part.distance(at) * scale).clamp(0.0, 1.0);
-        let most = parts.iter().map(cover).fold(0.0, f64::max);
-        let cut = parts.iter().map(cover).fold(0.0, f64::min);
+        let covers = parts.iter().map(|part| part.ink * (0.5 - part.distance(at) * scale).clamp(0.0, 1.0));
+        let (most, cut) = covers.fold((0.0, 0.0), |(most, cut), cover| (f64::max(most, cover), f64::min(cut, cover)));
         *pixel = (most * (1.0 + cut) * 255.0).round() as u8;
     }
     data
@@ -95,10 +116,10 @@ pub fn draw(icon: Icon, side: u16) -> Vec<u8> {
 type Point = (f64, f64);
 
 /// What a part of an icon is: a line, drawn with a pen of a width with
-/// round ends, or a shape filled.
+/// round ends, or a shape filled, inside an odd number of its outlines.
 enum Form {
     Line(Vec<Point>, f64),
-    Fill(Vec<Point>),
+    Fill(Vec<Vec<Point>>),
 }
 
 /// A part of an icon, and how much of its color it takes: less than none
@@ -114,18 +135,20 @@ impl Part {
     fn distance(&self, p: Point) -> f64 {
         match &self.form {
             Form::Line(points, width) => {
-                points.windows(2).map(|ends| segment(p, ends[0], ends[1])).fold(f64::MAX, f64::min) - width / 2.0
+                points.windows(2).map(|ends| segment(p, ends[0], ends[1])).fold(f64::MAX, f64::min).sqrt() - width / 2.0
             }
-            Form::Fill(points) => {
+            Form::Fill(outlines) => {
                 let mut inside = false;
                 let mut near = f64::MAX;
-                for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
-                    near = near.min(segment(p, a, b));
-                    if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0) {
-                        inside = !inside;
+                for points in outlines {
+                    for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+                        near = near.min(segment(p, a, b));
+                        if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0) {
+                            inside = !inside;
+                        }
                     }
                 }
-                if inside { -near } else { near }
+                if inside { -near.sqrt() } else { near.sqrt() }
             }
         }
     }
@@ -135,12 +158,13 @@ impl Part {
     }
 }
 
-/// How far a point is from the line from `a` to `b`.
+/// How far a point is from the line from `a` to `b`, squared.
 fn segment(p: Point, a: Point, b: Point) -> f64 {
     let (ab, ap) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
     let length = (ab.0 * ab.0 + ab.1 * ab.1).max(f64::MIN_POSITIVE);
     let along = ((ap.0 * ab.0 + ap.1 * ab.1) / length).clamp(0.0, 1.0);
-    (ap.0 - ab.0 * along).hypot(ap.1 - ab.1 * along)
+    let off = (ap.0 - ab.0 * along, ap.1 - ab.1 * along);
+    off.0 * off.0 + off.1 * off.1
 }
 
 /// The pen the icons are drawn with, in points.
@@ -177,7 +201,7 @@ fn ring(center: Point, radius: f64) -> Part {
 }
 
 fn disc(center: Point, radius: f64) -> Part {
-    Part { form: Form::Fill(arc(center, radius, 0.0, 1.0)), ink: 1.0 }
+    Part { form: Form::Fill(vec![arc(center, radius, 0.0, 1.0)]), ink: 1.0 }
 }
 
 /// A curve from `a` to `d`, drawn toward `b` and then `c`, as SVG's.
@@ -248,8 +272,9 @@ fn shape(icon: Icon) -> Vec<Part> {
                 };
                 curve(from, near(from, to), near(to, from), to)
             });
-            vec![Part { form: Form::Fill(outline.collect()), ink: 1.0 }]
+            vec![Part { form: Form::Fill(vec![outline.collect()]), ink: 1.0 }]
         }
+        Icon::Claude | Icon::Codex | Icon::OpenCode | Icon::Pi | Icon::Antigravity => marks::parts(icon),
         Icon::Spinner(step) => {
             let from = f64::from(step % TURN) / f64::from(TURN) - 0.25;
             let track = Part { ink: 0.22, ..ring((8.0, 8.0), 5.6) };
@@ -370,7 +395,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 41] = [
+    const ALL: [Icon; 46] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -382,6 +407,11 @@ mod tests {
         Icon::Columns,
         Icon::Prompt,
         Icon::Agent,
+        Icon::Claude,
+        Icon::Codex,
+        Icon::OpenCode,
+        Icon::Pi,
+        Icon::Antigravity,
         Icon::Spinner(0),
         Icon::Question,
         Icon::Problem,

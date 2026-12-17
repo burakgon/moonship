@@ -198,7 +198,7 @@ impl Finder {
                 let words = [fold(&name), fold("agent start new tab"), fold(if as_chat { "chat conversation sohbet" } else { "terminal tui" })];
                 self.commands.push(Entry {
                     goal: Goal::Agent(agent, as_chat),
-                    face: Face::Icon(Icon::Agent),
+                    face: Face::Icon(Icon::agent(agent.name())),
                     name,
                     aside: String::new(),
                     end: String::new(),
@@ -302,7 +302,7 @@ impl Finder {
             };
             Entry {
                 goal: Goal::Resume(conversations.route.clone(), c.clone(), None),
-                face: Face::Icon(Icon::Agent),
+                face: Face::Icon(Icon::agent(&c.agent)),
                 name: c.title.clone(),
                 aside: if other { format!("{agent} · {project}") } else { agent.to_owned() },
                 end,

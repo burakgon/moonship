@@ -444,6 +444,16 @@ impl Agent {
         AGENTS.into_iter().find(|agent| agent.name() == name)
     }
 
+    /// Any agent Moonship starts, by its program or by the word it has for
+    /// itself where that is another.
+    pub fn offered(name: &str) -> Option<Agent> {
+        match name {
+            "claude-code" => Some(Agent::Claude),
+            crate::antigravity::APP => Some(Agent::Antigravity),
+            _ => OFFERED.into_iter().find(|agent| agent.name() == name),
+        }
+    }
+
     /// The folder where the agent keeps its settings, where it finds it:
     /// its variable's, if set, else its own under the home folder.
     pub(crate) fn home(self) -> Option<PathBuf> {

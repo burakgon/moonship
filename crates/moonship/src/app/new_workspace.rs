@@ -1453,7 +1453,7 @@ impl NewWorkspace {
             } else {
                 let icon = match part {
                     Part::Agent if self.agent.is_empty() => Icon::Prompt,
-                    Part::Agent => Icon::Agent,
+                    Part::Agent => Icon::agent(&self.agent),
                     _ if self.branching() && self.place != Place::Folder => Icon::Branch,
                     _ => Icon::Folder,
                 };
