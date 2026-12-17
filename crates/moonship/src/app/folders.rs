@@ -6,6 +6,7 @@ use super::{
     picker::{Face, Item, Pick, Picker},
     renderer::Mark,
     sidebar::Rect,
+    text_field::TextField,
     theme::Theme,
 };
 use crate::review::workspaces::{self, Answer, Browse, Call, Folders as Listing, Issue};
@@ -21,6 +22,8 @@ pub struct Folders {
     steps: Vec<String>,
     /// The folder asked for, and the one it was asked from.
     pending: Option<(Vec<String>, Reading)>,
+    /// What was typed when it was asked for.
+    asked: String,
     problem: Option<String>,
 }
 
@@ -34,7 +37,7 @@ const CHOOSE: &str = "Open This Folder";
 
 impl Folders {
     pub fn open(view: View, connection: Connection) -> Self {
-        let mut this = Self { connection, list: Picker::default(), listing: None, steps: vec![], pending: None, problem: None };
+        let mut this = Self { connection, list: Picker::default(), listing: None, steps: vec![], pending: None, asked: String::new(), problem: None };
         this.go(view, vec![]);
         this
     }
@@ -58,6 +61,7 @@ impl Folders {
         });
         if asked.is_ok() {
             self.pending = Some((steps, rx));
+            self.asked = self.list.text.value.clone();
         } else {
             self.problem = Some(Issue::Busy.message().into());
         }
@@ -77,7 +81,12 @@ impl Folders {
                 let from = self.steps.get(steps.len()).filter(|_| self.steps.starts_with(&steps)).cloned();
                 let at = from.and_then(|name| listing.items.iter().position(|(item, _)| *item == name));
                 (self.steps, self.listing) = (steps, Some(listing));
-                self.list = Picker::on(at.unwrap_or(0));
+                // What was typed while it was read is meant for it.
+                let typed = self.list.text.value.strip_prefix(self.asked.as_str()).unwrap_or_default().to_owned();
+                self.list = Picker::on(at.filter(|_| typed.is_empty()).unwrap_or(0));
+                if !typed.is_empty() {
+                    self.list.text = TextField::new(typed, false);
+                }
             }
             Err(issue) => self.problem = Some(issue.message().into()),
         }

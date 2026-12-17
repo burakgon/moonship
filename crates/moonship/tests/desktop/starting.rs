@@ -352,6 +352,44 @@ fn a_folder_becomes_a_project_from_the_menu_and_from_the_card() {
     assert_eq!(words(&mut app), "Draw");
 }
 
+/// Passes on what the window sends to the other computer, each message held
+/// back for a moment once the file `slow` is there.
+const SLOW: &str = r#"
+use strict; my ($slow) = @ARGV; binmode STDIN; binmode STDOUT; $| = 1;
+sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
+while (1) {
+    my $head = take(9); my $data = take(unpack "x5V", $head);
+    select(undef, undef, undef, 0.3) if -e $slow;
+    print $head, $data;
+}
+"#;
+
+#[test]
+fn what_is_typed_before_the_folders_are_read_finds_one_among_them() {
+    let slow = std::env::temp_dir().join(format!("ms-slow-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_file(&slow);
+    let hold = format!("/usr/bin/perl -e '{}' '{}' | ", SLOW.replace('\'', r"'\''"), slow.display());
+    let pair = Pair::through(&hold, "");
+    terminal_in(&pair.there, "Atlas", "There");
+    for folder in ["Code/sketches", "Code/atlas", "Music"] {
+        std::fs::create_dir_all(pair.there.0.join(folder)).unwrap();
+    }
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace studio.Atlas ");
+    std::fs::write(&slow, "").unwrap();
+    app.click("open-folder studio");
+    app.ask("commit cod");
+    assert!(app.scene().contains("Reading the folders"), "{}", app.scene());
+    see(&mut app, " chosen Code");
+    assert!(!app.scene().contains(" Music"), "{}", app.scene());
+    // What found that one is over with it; what comes after is for the next.
+    app.ask(RETURN);
+    app.ask("commit ske");
+    see(&mut app, " chosen sketches");
+    let _ = std::fs::remove_file(&slow);
+}
+
 #[test]
 fn what_was_written_is_there_for_the_next_window_until_it_is_started() {
     let host = Client::new();
