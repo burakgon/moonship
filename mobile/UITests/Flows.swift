@@ -4198,14 +4198,15 @@ final class Flows: XCTestCase {
         for _ in 0..<80 {
             let distance = result["beforeLoading"] as? Double ?? 0
             let down = { (by: Double) in from.withOffset(CGVector(dx: 0, dy: by)) }
-            if distance > screen * 6 {
+            if distance > max(screen * 6, 4500) {
                 from.press(
                     forDuration: 0.01, thenDragTo: to, withVelocity: XCUIGestureVelocity(6000), thenHoldForDuration: 0)
-            } else if distance > screen * 1.7 {
-                // It glides on for about as far again.
+            } else if distance > max(screen * 1.7, 1300) {
+                // It glides on for a thousand points more, however low the screen is.
                 from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.1)
-            } else if distance > screen * 0.35 {
+            } else if distance > max(screen * 0.35, 180) {
                 // So slow that it hardly glides, to just before where the next page is asked for.
+                // Under ten points a finger moves nothing.
                 from.press(
                     forDuration: 0.05, thenDragTo: down(min(distance - 150, screen * 0.4)),
                     withVelocity: XCUIGestureVelocity(200), thenHoldForDuration: 0.1)
