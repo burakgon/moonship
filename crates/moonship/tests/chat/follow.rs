@@ -848,6 +848,63 @@ fn a_chat_shows_the_conversation_its_terminal_shows_once_claude_code_left_its_ow
     offered(&ms, &id, false);
 }
 
+/// The program that follows the conversation in Terminal `id`. Other tests
+/// have one for a Terminal of that number, too.
+fn follower(ms: &Moonship, id: &str) -> String {
+    let run = ms.dir.display().to_string();
+    let found = Command::new("pgrep").args(["-f", &format!("chat follow {id}$")]).output().unwrap();
+    let with = if cfg!(target_os = "macos") { "-Eww" } else { "eww" };
+    let its = |pid: &&str| String::from_utf8_lossy(&Command::new("ps").args([with, "-o", "command=", "-p", pid]).output().unwrap().stdout).contains(&run);
+    String::from_utf8_lossy(&found.stdout).split_whitespace().find(its).expect("nothing follows it").to_owned()
+}
+
+#[test]
+fn a_chat_ends_also_where_another_conversation_came_before_it_could_look() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    say(&ms, &id, "start Burns early burns", "started", 1);
+    let mut client = reads(&ms, &id, "begun in the terminal", &["early burns"]);
+    // What follows has no turn meanwhile, as on a busy computer.
+    let follower = follower(&ms, &id);
+    let signal = |what: &str| assert!(Command::new("kill").args([what, &follower]).status().unwrap().success());
+    signal("-STOP");
+    ms.ok(&["write", &id, "park\r"]);
+    shows(&ms, &id, LIST);
+    ms.ok(&["write", &id, "1"]);
+    offered(&ms, &id, true);
+    signal("-CONT");
+    assert!(client.ends(), "the chat of the conversation that was left ends");
+    reads(&ms, &id, "Background answer to: early burns", &["begun in the terminal"]);
+}
+
+#[test]
+fn a_session_in_the_background_that_tells_of_itself_in_a_terminal_makes_it_no_chat() {
+    let ms = agents();
+    // Claude Code's service was first started from this Terminal, and the
+    // hook of before told of each of its sessions there.
+    let id = ms.open(&["sh"]);
+    let home = ms.dir.join("home");
+    std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
+    let job = r#"my ($kind, $program, $pid, $session) = (@ARGV, $$, '0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d');
+open my $entry, '>', "$ENV{HOME}/.claude/sessions/$pid.json" or die;
+print $entry qq({"pid":$pid,"kind":"$kind","sessionId":"$session","name":"Burns","cwd":"/"}); close $entry;
+open my $hook, '|-', $program, 'hook', 'claude' or die;
+print $hook qq({"session_id":"$session","cwd":"/","hook_event_name":"SessionStart","source":"startup"}); close $hook;
+print "told of $kind\n"; sleep 60;
+"#;
+    std::fs::write(home.join("job.pl"), job).unwrap();
+    for (kind, wanted) in [("bg", false), ("interactive", true)] {
+        ms.ok(&["write", &id, &format!("perl ~/job.pl {kind} '{}'\r", env!("CARGO_BIN_EXE_moonship"))]);
+        shows(&ms, &id, &format!("told of {kind}"));
+        if !wanted {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        offered(&ms, &id, wanted);
+        ms.ok(&["write", &id, "\x03"]);
+    }
+}
+
 #[test]
 fn no_chat_is_offered_while_it_cannot_be_told_which_conversation_a_terminal_shows() {
     let ms = agents();
