@@ -61,7 +61,7 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
     val row = page.row
     val name = visibleText(row.displayName)
     val sessions = row.terminals.mapNotNull(page.host.sessions::get)
-    val working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.stripTitle) }
+    val working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.tabTitle) }
     val unsaved = sessions.sumOf { session -> session.documents.count { it.dirty } }
     AlertDialog(onDismissRequest = { if (!page.busy) fleet.back() },
         title = { Text(t(if (row.deletable) R.string.delete_title else R.string.remove_title, name)) },

@@ -192,7 +192,12 @@ data class Facts(
     val openAsyncQuestions: Int = 0,
     val questionRevision: Long = 0,
 ) {
-    val label get() = name.ifBlank { title.ifBlank { app.ifBlank { program.ifBlank { "Terminal $id" } } } }
+    /** What the Terminal is called, as the window calls it: the name a person gave it, else what it is about, which an
+     * agent's conversation says, else its agent, else its program. */
+    val label get() = name.ifBlank { title.ifBlank { agentOrProgram } }
+    private val agentOrProgram get() = AgentProgram.told(app, program)?.label
+        // A chat that has told nothing of itself yet runs Moonship's program.
+        ?: if (app.isBlank() && program == "moonship") "Chat" else app.ifBlank { program.ifBlank { "Terminal $id" } }
     val needsAttention get() = exitStatus == null &&
         (openAsyncQuestions > 0 || status == "blocked" || status == "done" || status == "error")
 }

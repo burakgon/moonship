@@ -40,6 +40,18 @@ class AgentTabTest {
         assertNull(AgentProgram.told("", "zsh"))
     }
 
+    @Test fun aTabIsCalledByItsConversationWhicheverAgentItIsWith() {
+        val told = Facts(7, program = "zsh", app = "claude-code", title = "Fix the resize race", name = "Race")
+        assertEquals("Race", told.label)
+        assertEquals("Fix the resize race", told.copy(name = "").label)
+        // Before it is about anything: its agent, in a shell, opened by name or as a chat.
+        for ((app, program, label) in listOf(Triple("claude-code", "zsh", "Claude Code"), Triple("", "codex", "Codex"),
+            Triple("antigravity", "zsh", "Antigravity"), Triple("", "/opt/bin/agy", "Antigravity"),
+            Triple("claude", "moonship", "Claude Code"), Triple("", "moonship", "Chat"), Triple("", "zsh", "zsh"),
+            Triple("vim", "zsh", "vim"), Triple("", "", "Terminal 7")))
+            assertEquals(label, Facts(7, program = program, app = app).label)
+    }
+
     @Test fun rejectInvalidFolderProviderGrantsAndReceipt() {
         assertTrue(sample.copy(folder = "/" + "€".repeat(5461)).valid)
         for (tab in listOf(

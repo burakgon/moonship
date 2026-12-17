@@ -189,7 +189,7 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
         items(ids, key = { it }) { id ->
             val session = host.sessions[id] ?: return@items
             val active = current == id && document == null
-            val title = visibleText(session.stripTitle)
+            val title = visibleText(session.tabTitle)
             Box {
                 Row(Modifier.height(34.dp).clip(RoundedCornerShape(11.dp)).background(if (active) activeTab else Color.Transparent)
                     .testTag("workspace-tab-$id").semantics { selected = active }
@@ -249,13 +249,6 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
     }
 }
 
-/** A tab is called by its name, else by its agent, else as its program calls it. */
-internal val Session.stripTitle: String
-    get() = facts.name.ifBlank {
-        val agent = AgentProgram.told(facts.app, facts.program)
-        if (agent != null && !facts.conversation) agent.label else tabTitle
-    }
-
 /** A tab's sign: what its agent is doing, else what kind of program it is. */
 @Composable
 private fun TabSign(session: Session, active: Boolean) {
@@ -289,7 +282,7 @@ private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit
             val names = (host.projects.listing.agents + host.projects.listing.taskAgents).ifEmpty { host.programs }.distinct()
             val chats = host.projects.listing.chatAgents
             for (command in names) {
-                val program = AgentProgram.named(command)?.takeIf { it.tab } ?: continue
+                val program = AgentProgram.named(command) ?: continue
                 // Chat or Terminal, where this computer offers the agent as a chat.
                 val chat = program.chatName in chats
                 if (chat) DropdownMenuItem(text = { Text(t(R.string.chat_as, program.label)) },
@@ -357,31 +350,29 @@ internal fun WorkspaceState.showForm(target: Target, asChat: Boolean) {
     }
 }
 
-internal fun WorkspaceState.launch(program: AgentProgram) {
-    val session = host.selectedSession ?: return
-    val opening = host.beginOpening() ?: return
-    host.scope.launch {
-        try {
-            val id = AgentTab(session.id, session.workspaceFolder, program).attempt().open(host::request)
-            host.selectOpened(id, opening)
-        } catch (error: Exception) {
-            opening.finish()
-            host.notice = error.projectMessage()
-        }
-    }
+internal fun WorkspaceState.launch(program: AgentProgram) = newTab { session ->
+    if (program.tab) AgentTab(session.id, session.workspaceFolder, program).attempt().open(host::request)
+    else openNamed(program.command, session)
 }
 
 /** A new tab of the workspace whose program is the agent as a chat: an argv of one word, `chat:claude`. */
-internal fun WorkspaceState.launchChat(program: AgentProgram) {
+internal fun WorkspaceState.launchChat(program: AgentProgram) = newTab { session -> openNamed(program.chat, session) }
+
+/** Opens [program] in the workspace of [session], as the computer knows it by that name. */
+private suspend fun WorkspaceState.openNamed(program: String, session: Session): Int {
+    val workspace = host.projects.listing.workspace(session.id)?.takeIf { it.id.isNotEmpty() }
+    val reply = host.request(workspace?.let { Request.workspaceProgram(it.id, listOf(program), it.folder) }
+        ?: Request.open(listOf(program), session.workspaceFolder))
+    return (reply as Reply.Opened).id
+}
+
+/** Goes to the tab [open] gives, or tells why there is none. */
+private fun WorkspaceState.newTab(open: suspend (Session) -> Int) {
     val session = host.selectedSession ?: return
     val opening = host.beginOpening() ?: return
     host.scope.launch {
         try {
-            val workspace = host.projects.listing.workspace(session.id)?.takeIf { it.id.isNotEmpty() }
-            val argv = listOf(program.chat)
-            val reply = host.request(workspace?.let { Request.workspaceProgram(it.id, argv, it.folder) }
-                ?: Request.open(argv, session.workspaceFolder))
-            host.selectOpened((reply as Reply.Opened).id, opening)
+            host.selectOpened(open(session), opening)
         } catch (error: Exception) {
             opening.finish()
             host.notice = error.projectMessage()

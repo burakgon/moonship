@@ -8,7 +8,7 @@ enum class AgentProgram(val command: String, val label: String) {
     /** Its name in a computer's `chatAgents`, and as a chat to start: `chat:claude`. */
     val chatName get() = if (this == Antigravity) "antigravity" else command
     val chat get() = "chat:$chatName"
-    /** Opens as an agent tab of its own: Antigravity only starts a workspace with a task. */
+    /** A computer opens it by [AgentTab]. Antigravity it opens as it does any program, by its name. */
     val tab get() = this != Antigravity
     internal fun accepts(id: String) = when (this) {
         OpenCode -> OPEN_CODE.matches(id)

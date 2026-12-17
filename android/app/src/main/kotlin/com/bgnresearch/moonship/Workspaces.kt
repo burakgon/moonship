@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -471,8 +472,7 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
 /** A Helper an agent opened hangs under its opener in a slim row. */
 @Composable
 private fun HelperRow(fleet: Fleet, host: Computer, session: Session, size: ListSize, live: Boolean) {
-    val name = session.latestTurn?.agent?.agentTitle() ?: AgentProgram.told(session.facts.app, "")?.label
-        ?: session.facts.app.ifBlank { session.tabTitle }
+    val name = session.tabTitle
     val line = session.says().takeIf { it != name }.orEmpty()
     Row(Modifier.fillMaxWidth().padding(start = if (size === phoneList) 38.dp else 32.dp, end = 8.dp + size.side)
         .heightIn(min = size.helper).clickable(live) { fleet.show(host, session.id) }.testTag("helper-${session.id}")
@@ -482,13 +482,30 @@ private fun HelperRow(fleet: Fleet, host: Computer, session: Session, size: List
         Spacer(Modifier.width(22.dp))
         Sign(S.Star, tint = ink.muted, size = 13.dp)
         Spacer(Modifier.width(9.dp))
-        Text(visibleText(name), fontSize = (size.line).sp, maxLines = 1, fontWeight = FontWeight.Medium, color = ink.text)
-        Spacer(Modifier.width(9.dp))
-        Text(line, Modifier.weight(1f), color = ink.muted, fontSize = size.line.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        NameAndLine(Modifier.weight(1f)) {
+            Text(visibleText(name), fontSize = (size.line).sp, maxLines = 1, fontWeight = FontWeight.Medium, color = ink.text,
+                overflow = TextOverflow.Ellipsis)
+            Text(line, color = ink.muted, fontSize = size.line.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         // The mark stands on the same line as the rows' marks above it.
         if (live && session.signal != Signal.None) Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
             SessionMark(session, 16.dp)
         }
+    }
+}
+
+/** A helper's name and what it says, on one line. A conversation's name can fill it: what its agent says keeps the room it
+ * takes, as far as a bit less than half. */
+@Composable
+private fun NameAndLine(modifier: Modifier, content: @Composable () -> Unit) = Layout(content, modifier) { (name, line), space ->
+    val gap = 9.dp.roundToPx()
+    val says = line.maxIntrinsicWidth(space.maxHeight).let { if (it == 0) 0 else it + gap }
+    val called = name.measure(space.copy(minWidth = 0, maxWidth = maxOf(space.maxWidth - says, space.maxWidth * 11 / 20)))
+    val said = line.measure(space.copy(minWidth = 0, maxWidth = (space.maxWidth - called.width - gap).coerceAtLeast(0)))
+    val height = maxOf(called.height, said.height, space.minHeight)
+    layout(space.maxWidth, height) {
+        called.placeRelative(0, (height - called.height) / 2)
+        said.placeRelative(called.width + gap, (height - said.height) / 2)
     }
 }
 
