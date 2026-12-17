@@ -33,9 +33,12 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   down of those that run (`sessions/PID.json`), is the Terminal's title, and no other has that name. A list of sessions
   has no Status, and no chat. A follower is of one process: it ends when the Terminal shows another's conversation,
   and before it types anything there it asks whether the Terminal shows its own still.
-  A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. An Antigravity is there
-  with the conversation whose lock (`presence/ID.lock`) it keeps open, while it has written down where its own server is
-  heard. A follower joins either's server as one more client (ADR-0023): nothing is typed into the Terminal.
+  A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options
+  (`--yolo`, `-m`) it does not tell, and the Core finds it (0.22) by the title and by what Codex writes down: the
+  conversation begun as the title last said no name, or the only one that has the title's name in that project, and
+  none where two could be meant. An Antigravity is there with the conversation whose lock (`presence/ID.lock`) it keeps
+  open, while it has written down where its own server is heard. A follower joins either's server as one more client
+  (ADR-0023): nothing is typed into the Terminal.
   `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.

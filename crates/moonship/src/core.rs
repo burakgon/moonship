@@ -603,25 +603,27 @@ impl Core {
         sys::process(top).map(|program| if program.foreground > 0 { program.foreground } else { top })
     }
 
+    /// Whether a Codex runs in Terminal `id`, as its Status says.
+    fn has_codex(&self, id: u32) -> bool {
+        let reports = |t: &Terminal| t.exit_status.is_none() && t.screen.records().iter().any(|r| r.app.as_deref() == Some(codex::APP));
+        !self.layout.gone(id) && self.terminals.get(&id).is_some_and(reports)
+    }
+
     /// Finds which conversation a Codex in Terminal `id` shows that was
     /// started with options of its own, and so does not tell how to resume
     /// it: none before its first message.
     fn find_codex(&mut self, id: u32) {
-        let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else { return };
-        let is = !self.layout.gone(id) && t.screen.records().iter().any(|r| r.app.as_deref() == Some(codex::APP));
-        if !is && !self.codexes.contains_key(&id) {
-            return;
-        }
         let talks = self.layout.talks();
+        let top = self.terminals.get(&id).filter(|_| self.has_codex(id)).map(|t| (t.pid, t.screen.title().to_owned()));
         // One that tells knows best, also that it shows none now.
-        let shows = if is && !self.layout.resumes_by(id).any(|(pid, _)| sys::process(pid).is_some()) {
+        let top = top.filter(|_| !self.layout.resumes_by(id).any(|(pid, _)| sys::process(pid).is_some()));
+        let shows = top.and_then(|(top, title)| {
             let kept = self.codexes.entry(id).or_default();
+            kept.titled(&title);
             let others: Vec<String> = talks.iter().filter(|(other, _)| *other != id).map(|(_, session)| session.clone()).collect();
-            Self::front_of(t.pid).and_then(codex::in_front).and_then(|pid| kept.look(pid, t.screen.title(), &others).map(|(session, folder)| Untold { pid, session, folder }))
-        } else {
-            self.codexes.remove(&id);
-            None
-        };
+            let pid = Self::front_of(top).and_then(codex::in_front).filter(|&pid| codex::shares(pid))?;
+            kept.look(pid, &others).map(|(session, folder)| Untold { pid, session, folder })
+        });
         let shows = shows.filter(|shown| self.hear_end(shown.pid));
         self.layout.show_untold(id, shows);
         self.layout_changed |= self.layout.talks() != talks;
@@ -1797,6 +1799,7 @@ impl Core {
         // asks for is heard.
         changed |= self.watch_front(id);
         let mut asked = false;
+        let mut renamed = false;
         for event in events {
             match event {
                 vt::Event::Reply(reply) => self.send_keeper(&ToKeeper::Input { id, bytes: reply }),
@@ -1814,7 +1817,12 @@ impl Core {
                 // The clipboard is the App's, which sets it from the Panes
                 // it shows.
                 vt::Event::Clipboard(_) => {}
+                // A Codex's says which conversation it shows.
+                vt::Event::Title(title) => renamed |= self.has_codex(id) && self.codexes.entry(id).or_default().titled(&title),
             }
+        }
+        if renamed {
+            self.find_codex(id);
         }
         // A program that just started being watched by asking for attention
         // must have its foreground process recorded now, in case it prints
@@ -2657,7 +2665,7 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
 /// Whether the agent in process `pid`, resumed by `argv`, speaks with a
 /// server where others can join its conversation.
 fn has_server(pid: Pid, argv: &[String]) -> bool {
-    codex::resumes(argv) && codex::server(pid).is_some() || antigravity::resumes(argv).is_some() && antigravity::server(pid).is_some()
+    codex::resumes(argv) && codex::shares(pid) || antigravity::resumes(argv).is_some() && antigravity::server(pid).is_some()
 }
 
 /// How many parents up from process `pid` a Terminal's program `top` is:

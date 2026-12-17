@@ -143,6 +143,9 @@ pub enum Event {
     /// clipboard, a screen answers nothing: a program may not read what was
     /// copied elsewhere.
     Clipboard(String),
+    /// The program set the title (OSC 0 or 2) to this, the last of them the
+    /// screen's.
+    Title(String),
 }
 
 /// The longest body of a report of how to resume a program: eight times
@@ -2990,6 +2993,7 @@ impl Actions for Grid {
                 self.title.push(c);
             }
             self.title_version += 1;
+            self.events.push(Event::Title(self.title.clone()));
         }
     }
 

@@ -20,6 +20,7 @@ Codex and Antigravity are built in another way. The program in the Terminal is t
 
 - Codex's model, effort and mode can be changed in the chat, and they change in the Terminal. Antigravity's are chosen in its Terminal; the chat shows the model.
 - There is a chat from the first message on: before it there is no conversation to join.
-- A Codex started with settings of its own (`--yolo`, `-m`, `-c`) doesn't tell its conversation, and one with `--no-daemon` has no server. They stay in the Terminal.
+- A Codex started with options (`--yolo`, `-m`) uses the same server and doesn't tell its conversation, as resuming it would lose them. From 0.22 the Core finds which it is: the title has its name and project, Codex writes the names down, and a conversation's id has the time it was begun, which is when the title last had no name. Where two could be meant there is no chat: one that is missing is found in the Terminal, a wrong one misleads. It is not resumed after a reboot.
+- One that runs by itself (`-c`, `-p`, `--no-daemon`) has no server to join and stays in the Terminal. It holds the lock of its conversation itself, which is how it is known.
 - What a sub-agent of Codex asks is told in the chat and answered in the Terminal: an answer from beside would leave the question standing there.
 - Antigravity's calls are not documented. They are read carefully, nothing about the account is ever asked, and a new version can mean that its conversation is in the Terminal only until Moonship knows it.

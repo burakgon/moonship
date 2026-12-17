@@ -307,6 +307,12 @@ fn the_chat_of_a_codex_is_of_what_its_terminal_shows_and_of_nothing_it_does_not_
     ms.ok(&["write", &id, "after the handoff\r"]);
     client.until(|l| l.contains("You said: after the handoff"));
     assert!(listed(&ms, &id));
+    // A message taken back there is gone here, with what it was answered.
+    ms.ok(&["write", &id, "/rewind\r"]);
+    assert!(client.ends());
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains("You said: hello") && !first.contains("after the handoff"), "{first}");
     // Another conversation is another chat's; none before its first message.
     ms.ok(&["write", &id, "/new\r"]);
     assert!(client.ends());
@@ -366,9 +372,10 @@ fn a_codex_started_with_options_is_a_chat_too_though_it_does_not_tell_what_it_sh
     send(&mut client, "and after");
     assert!(turn(&mut client, "done").contains("You said: and after"));
     // Another one is another chat's: none before its first message, and what
-    // was meant for the one before does not reach it any more. Files are told
-    // apart by when they came, with room for a clock that counts in steps.
-    std::thread::sleep(Duration::from_secs(2));
+    // was meant for the one before does not reach it any more. Nobody goes
+    // on to another within a second, by which the one just begun is known.
+    let a_second = || std::thread::sleep(Duration::from_millis(1100));
+    a_second();
     ms.ok(&["write", &id, "/new\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "a new conversation"));
     client.say(&format!(r#"{{"key":"late","do":"send","text":"for the one before","for":"{session}"}}"#));
@@ -383,6 +390,7 @@ fn a_codex_started_with_options_is_a_chat_too_though_it_does_not_tell_what_it_sh
     assert!(first.contains("You said: my own name") && !first.contains("You said: hello there"), "{first}");
     // Back in the one before, the title is the same: nobody knows which it
     // is, until that has a name of its own.
+    a_second();
     ms.ok(&["write", &id, "/open 0\r"]);
     assert!(client.ends());
     silent(&ms, &id);
@@ -390,6 +398,17 @@ fn a_codex_started_with_options_is_a_chat_too_though_it_does_not_tell_what_it_sh
     talks(&ms, &id);
     let (mut client, first) = Client::reach(&ms, &id);
     assert!(first.join("\n").contains("You said: hello there"), "{first:?}");
+    // A fork of it has its name, and is known by when it was begun.
+    ms.ok(&["write", &id, "/fork\r"]);
+    assert!(client.ends());
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "forked"));
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    assert!(first.join("\n").contains("You said: hello there"), "{first:?}");
+    send(&mut client, "in the fork");
+    turn(&mut client, "done");
+    let went = log(&ms).lines().find(|line| line.starts_with("turn/start ") && line.contains("in the fork")).unwrap().to_owned();
+    assert!(!went.contains(&session), "{went}");
     // It ends with its Codex.
     ms.ok(&["write", &id, "/quit\r"]);
     assert!(client.ends());

@@ -551,6 +551,9 @@ impl Joined {
                 // Whatever was asked of the plan is answered by going on.
                 self.put_away_plan();
             }
+            // A message was taken back in the Terminal, and all that came
+            // after it: the next one here reads what is left.
+            "thread/reverted" => self.over = true,
             "item/started" => self.began(params.get("item").cloned().unwrap_or_default(), turn),
             "item/completed" => self.done(&params.get("item").cloned().unwrap_or_default(), turn),
             "item/agentMessage/delta" | "item/plan/delta" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => self.grows(id, "text", more),

@@ -193,6 +193,12 @@ const CORPUS: &[(u16, u16, &[u8])] = &[
     (6, 2, b"\x1b[1;38;2;10;20;30mab\x1b[4:3;58:5:9mcd\r\n\x1b[0;41m  e\x1b[49m\r\nf\x1b[7;92mg\x1b[38:5:200mhijkl\x1b[0;3m"),
 ];
 
+/// What a snapshot asked of whoever reads the screen it brought, which has
+/// its title from it.
+fn raised(rebuilt: &mut Screen) -> Vec<vt::Event> {
+    rebuilt.take_events().into_iter().filter(|event| !matches!(event, vt::Event::Title(_))).collect()
+}
+
 #[test]
 fn a_snapshot_taken_between_any_two_bytes_continues_exactly_like_the_original() {
     for &(cols, rows, bytes) in CORPUS {
@@ -204,7 +210,7 @@ fn a_snapshot_taken_between_any_two_bytes_continues_exactly_like_the_original() 
             original.take_events();
             let mut rebuilt = Screen::new(cols, rows);
             rebuilt.feed(&original.snapshot());
-            assert_eq!(rebuilt.take_events(), [], "a snapshot does nothing but draw");
+            assert_eq!(raised(&mut rebuilt), [], "a snapshot does nothing but draw");
             original.feed(after);
             rebuilt.feed(after);
             let input = String::from_utf8_lossy(bytes);
@@ -1130,7 +1136,7 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
     let (cols, rows) = original.size();
     let mut rebuilt = Screen::new(cols, rows);
     rebuilt.feed(&take(&original));
-    let events = rebuilt.take_events();
+    let events = raised(&mut rebuilt);
     if !events.is_empty() {
         return Err(format!("the snapshot raised {events:?}"));
     }
@@ -1159,7 +1165,7 @@ fn continues_exactly(kept: Kept, cols: u16, rows: u16, bytes: &[u8], split: usiz
             rebuilt_events.extend(rebuilt.take_events());
             rebuilt = Screen::new(cols, rows);
             rebuilt.feed(&take(&original));
-            let events = rebuilt.take_events();
+            let events = raised(&mut rebuilt);
             if !events.is_empty() {
                 return Err(format!("the snapshot after the resize raised {events:?}"));
             }
@@ -2354,6 +2360,13 @@ fn a_program_sets_the_clipboard_but_never_reads_it() {
     for bytes in [&b"\x1b]52;c;?\x07"[..], b"\x1b]52;c;a$b=\x07", b"\x1b]52;c;YWJjZ\x07", b"\x1b]52;c;/w==\x07", b"\x1b]52;c;\x07", b"\x1b]52;c\x07"] {
         assert_eq!(events(bytes), [], "{bytes:?}");
     }
+}
+
+#[test]
+fn every_title_a_program_sets_is_told_though_another_follows_at_once() {
+    let mut s = Screen::new(20, 4);
+    s.feed(b"\x1b]0;orbit\x07words\x1b]2;fix the tests | orbit\x1b\\");
+    assert_eq!(s.take_events(), ["orbit", "fix the tests | orbit"].map(|title| vt::Event::Title(title.to_owned())));
 }
 
 /// The notifications a program asks for when fed `bytes`.

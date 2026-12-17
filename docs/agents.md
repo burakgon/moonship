@@ -27,7 +27,7 @@ Claude Code, Codex and Antigravity have two looks. In a **terminal** you work wi
 | In a terminal | Good to know |
 |---|---|
 | Claude Code | After ← has left a session to the background, open another from its list, and that one’s chat is there. Model, effort and mode are changed in the terminal |
-| Codex | From version 0.156 and from the first message on. Model, effort and mode can be changed in the chat. One started with options that change its settings, such as `--yolo` or `-m`, or with `--no-daemon`, stays in the terminal. What a sub-agent asks is answered there |
+| Codex | From version 0.156 and from the first message on, also when started with options such as `--yolo` or `-m`. Model, effort and mode can be changed in the chat. One that runs by itself stays in the terminal, as with `-c`, `-p` or `--no-daemon`. What a sub-agent asks is answered there |
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
 
 **To start as a chat**, which Claude Code and Antigravity can, choose the form in the agent’s menu on the **New workspace** card, or under the agents behind **+**. Moonship remembers it. The same menu has the agent’s models and their effort, for this start only. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it.

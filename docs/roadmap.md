@@ -8,10 +8,7 @@ order can change. Tell us in an
 
 ## Next
 
-- Pictures in the chat on the iPhone, iPad and Android, as the window shows
-  them.
-- A Codex started with options of its own (`--yolo`, `-m`) as a chat, and a new
-  Codex that begins as one.
+- A new Codex that begins as a chat.
 - The chat of an OpenCode or Pi that runs in a terminal.
 - Bring a workspace up to date with the branch it started from.
 - Find an earlier conversation of a folder and go on with it.
