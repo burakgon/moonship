@@ -600,7 +600,8 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
     host.ok(&["write", &id, "2"]);
     until(|| host.ok(&["layout"]).contains("talks "));
     app.hold(false);
-    see(&mut app, "Terminal answer to: begun in a terminal");
+    // Or it hears of the list first, and shows the Terminal till asked.
+    chat(&mut app, "Terminal answer to: begun in a terminal");
     assert!(!app.scene().contains("early burns") && !app.scene().contains("and land"), "{}", app.scene());
     app.ask("commit and back");
     press(&mut app, 0x24, 0, ["\r"; 3]);

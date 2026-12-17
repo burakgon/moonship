@@ -195,9 +195,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         unshift @rows, '' while @rows < $high || @rows < 12;
         $high = $now;
         utf8::encode($_) for @rows;
-        print "\e7";
-        print "\e[" . ($rows - $#rows + $_) . ";1H\e[2K$rows[$_]" for 0 .. $#rows;
-        print "\e8";
+        # A whole frame at once, as Claude Code draws.
+        print "\e[?2026h\e7" . join('', map { "\e[" . ($rows - $#rows + $_) . ";1H\e[2K$rows[$_]" } 0 .. $#rows) . "\e8\e[?2026l";
     };
     # What the Terminal is told as one is opened, or left for the list.
     my $opens = sub {
