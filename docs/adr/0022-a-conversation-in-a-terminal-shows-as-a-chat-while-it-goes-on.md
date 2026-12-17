@@ -1,0 +1,27 @@
+# A conversation in a Terminal shows as a chat while it goes on there
+
+A chat is the program of its Terminal (ADR-0019). Most people start Claude Code by typing `claude` in a shell, and for them 0.18 had only "Continue as Chat": it ended the agent's program and started another one with the same conversation. An agent at work had to be stopped for it, and the way back started it a third time. People looked for the chat and did not find it, because it was a command in a menu and not a way to look at what was there.
+
+From 0.19 a conversation with Claude Code in any Terminal has two looks, Chat and Terminal, one press apart, and nothing stops for either:
+
+- **A follower beside the Terminal, not in it.** `moonship chat follow N` speaks the protocol of `docs/chat.md` on a socket, so every window and phone shows it with what it has for chats. It reads the transcript Claude Code writes and asks the Core for the Terminal's Status. The first client starts it, it goes a minute after the last one, and it keeps nothing: the record of the conversation is Claude Code's own.
+- **What is written goes into the Terminal's prompt**, pasted as a person would, with control characters taken out. What was typed there is put aside first and is back after. A message waits while Claude Code asks something, is never sent twice, and fails with a reason when the Terminal shows something else, such as a picker.
+- **An approval is answered by its number, and only if the card shows all of it.** The card has what the Terminal's screen shows, the whole command or change, and the answers with their own words. A number is pressed only while the screen still asks the same. What the screen cuts, folds or asks in another way has one button, Show Terminal.
+- **Stop is one Esc**, what a person presses there.
+- **The desktop starts with the Terminal, a phone with the chat.** Both remember what was chosen for the conversation. One never turns into the other by itself while somebody looks at it.
+
+## Considered options
+
+- **Only the change of 0.18**: exact, with streamed text and every choice a chat has, and the price is the running agent. It stays for a chat of its own, which can go on in its agent's program and come back.
+- **A second process on the same conversation**, resumed beside the first: two programs write one transcript, and the one in the Terminal never sees what the other said.
+- **The agent's own remote control**: made for this, but it goes through its maker's servers, needs to be switched on, and one agent has it.
+- **Hooks in the agent's settings**: they say more than the Status does, but they are the person's files, and an agent that already runs doesn't read them.
+- **Reading the screen alone**: no transcript needed, and no steps, no diffs and no history either.
+
+## Consequences
+
+- Text comes by whole messages, about a tenth of a second after Claude Code wrote them down, not word by word.
+- Writing and answering depend on how Claude Code draws its prompt and its questions. When a version draws them in another way, the words written stay with a reason, and the card leads to the Terminal. Reading doesn't depend on it.
+- The model, the effort and the mode are changed in the Terminal. The chat shows the model.
+- It is there for Claude Code, which tells its conversation to the Terminal. Other agents keep the change of form they have.
+- Clients before 0.19 don't see the conversations named in the Sidebar and show the Terminal.
