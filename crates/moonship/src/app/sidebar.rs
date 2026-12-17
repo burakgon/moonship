@@ -2605,6 +2605,17 @@ mod tests {
             let more = place(&bar, "button more-tabs").unwrap();
             assert!(before < more.x && more.x + more.width < add.x && add.x + add.width <= card.x + card.width, "{more:?} {add:?}");
         }
+        // More than a few are shown only where each can be read; those few
+        // also where it is tight.
+        let mut tight = false;
+        for width in (600..1600).step_by(20) {
+            bar.lay_out((width, 800), 1.0);
+            let shown = shown(&bar);
+            let least = shown.iter().map(|id| place(&bar, &format!("tab {id}")).unwrap().width).min().unwrap();
+            assert!(least >= if shown.len() > 3 { 120 } else { 84 }, "{least} of {} in {width}", shown.len());
+            tight |= shown.len() == 3 && least < 120;
+        }
+        assert!(tight);
         // With room for all, there is none behind.
         let bar = window(&[1, 2, 3], (1280, 800));
         assert!(bar.more_tabs().is_empty() && place(&bar, "button more-tabs").is_none());

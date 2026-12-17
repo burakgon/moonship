@@ -51,6 +51,7 @@ fn a_chat_is_called_by_what_was_said_first_and_then_as_its_agent_calls_it() {
     // The program that has the Terminal meanwhile calls itself something.
     assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    called(&ms, &id, "Claude Code");
     assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
     called(&ms, &id, "Fix the login page");
     // Opened again as after a reboot, and taken up from Claude Code's own

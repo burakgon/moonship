@@ -157,6 +157,7 @@ fn codex_asks_about_a_repository_nobody_trusted_and_reads_its_own_record_as_stri
     let (_, mut client, first) = chat_in(&ms, &repo.join("src"), &["--first", "first words"]);
     let asked = state(&mut client, &first, r#""asks":["trust-"#);
     assert!(asked.contains(r#""queue":["#), "the words wait: {asked}");
+    assert!(!asked.contains(r#""id":"model""#), "a model nobody knows yet: {asked}");
     let shown = first.join("\n");
     assert!(shown.contains(&format!(r#""what":"{}""#, repo.display())) && shown.contains("Codex can read, change and run files here"), "{shown}");
     let ask = asked.split(r#""asks":[""#).nth(1).unwrap().split('"').next().unwrap().to_owned();

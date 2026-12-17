@@ -54,6 +54,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
         print "\e]7577;$body:mac=$mac\e\\";
     };
     $report->();
+    # It calls itself so until something is said, with no sign where it can
+    # tell its Status.
+    print "\e]0;Claude Code\a";
     print "Stand-in Claude Code in a terminal\n";
     logged('interactive', $session);
     my $n = 0;
