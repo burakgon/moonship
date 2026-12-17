@@ -167,8 +167,13 @@ impl Core {
 
     /// Which conversation each Terminal holds: in an agent's own program,
     /// and in a chat, whose conversation its file tells.
-    fn holding(&self) -> String {
-        let held = self.layout.held().into_iter().map(|(terminal, agent, id)| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{}}}"#, crate::json::quoted(&id)));
+    fn holding(&mut self) -> String {
+        let mut held = self.layout.held();
+        let told: BTreeSet<u32> = held.iter().map(|(terminal, ..)| *terminal).chain(self.layout.chats().into_iter().map(|(terminal, _)| terminal)).collect();
+        let terminals = &self.terminals;
+        self.resuming.retain(|terminal, _| terminals.get(terminal).is_some_and(|t| t.exit_status.is_none()));
+        held.extend(self.resuming.iter().filter(|(terminal, _)| !told.contains(terminal)).map(|(terminal, (agent, id))| (*terminal, *agent, id.clone())));
+        let held = held.into_iter().map(|(terminal, agent, id)| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{}}}"#, crate::json::quoted(&id)));
         let chats = self.layout.chats().into_iter().map(|(terminal, chat)| format!(r#"{{"terminal":{terminal},"chat":{}}}"#, crate::json::quoted(&chat)));
         format!(r#"{{"version":1,"held":[{}],"chats":[{}]}}"#, held.collect::<Vec<_>>().join(","), chats.collect::<Vec<_>>().join(","))
     }
@@ -177,7 +182,9 @@ impl Core {
     /// its own folder, of the workspace there or of the folder opened as a
     /// project: by the command ADR 0006 knows, or as a chat.
     fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, chat: bool) -> Result<Reply, String> {
-        let trusted = crate::conversations::command(agent, id).ok_or("That conversation is no longer there.")?;
+        let (Some(trusted), Some(agent)) = (crate::conversations::command(agent, id), crate::conversations::named(agent)) else {
+            return Err(crate::conversations::GONE.into());
+        };
         if !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
             return Err(crate::conversations::gone(folder));
         }
@@ -192,6 +199,7 @@ impl Core {
             std::io::ErrorKind::Other => e.to_string(),
             _ => "Cannot start the shell. Check the settings on this computer.".into(),
         })?;
+        self.resuming.insert(terminal, (agent, id.to_owned()));
         // The name of the lasting program, as for one brought back.
         if let Some(name) = shell.first().and_then(|s| Path::new(s).file_name()).filter(|_| !chat) {
             self.layout.set_program(terminal, name.to_string_lossy().into_owned());

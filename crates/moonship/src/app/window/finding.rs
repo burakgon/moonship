@@ -12,14 +12,19 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let front = (self.connection.name(), bar);
         let bars = std::iter::once(front).chain(self.fleet.ready_bars().filter(|(name, _)| *name != front.0));
-        let agents: Vec<(agents::Agent, bool)> = agents::AGENTS
+        let agents: Vec<(agents::Agent, bool)> = agents::OFFERED
             .into_iter()
             .filter(|agent| self.connection.available(*agent))
-            .map(|agent| (agent, bar.projects.chat_agents.iter().any(|a| a == agent.name())))
+            .map(|agent| (agent, bar.projects.chat_agents.iter().any(|a| a == agent.chat_name())))
             .collect();
         let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents);
         if scope == Scope::Servers {
             finder = finder.with_servers(self.read_servers(view));
+        }
+        if scope == Scope::Conversations && !self.connection.stale() {
+            finder = finder.finding_conversations(self.belongs()).with_conversations(self.read_conversations(view));
+        } else if bar.projects.conversations && !self.connection.stale() {
+            finder = finder.finding_conversations(self.belongs());
         }
         if let Some(id) = bar.focus()
             && let Some(folder) = bar.works_in(id)
@@ -49,7 +54,7 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
-                Some(Command::GoToTerminal | Command::Commands | Command::DevelopmentServers) => return false,
+                Some(Command::GoToTerminal | Command::Commands | Command::DevelopmentServers | Command::ResumeConversation) => return false,
                 Some(Command::CloseTerminal) => {
                     self.put_search_away(view);
                     return true;
@@ -71,12 +76,17 @@ impl Viewer {
             let servers = self.read_servers(view);
             self.finding = self.finding.take().map(|finder| finder.with_servers(servers));
         }
+        if self.finding.as_ref().is_some_and(Finder::wants_conversations) {
+            let conversations = self.read_conversations(view);
+            self.finding = self.finding.take().map(|finder| finder.with_conversations(conversations));
+        }
         self.copy_told(view, event);
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.put_search_away(view),
             Outcome::Go(goal) => self.go_to_found(view, goal),
             Outcome::Menu(Goal::Server(route, server), row) => self.server_menu(view, &route, server, row),
+            Outcome::Menu(Goal::Resume(route, conversation, _), row) => self.resume_menu(view, route, conversation, row),
             Outcome::Menu(..) => {}
         }
         true
@@ -105,6 +115,7 @@ impl Viewer {
             }
             // It does what its keys do from the same place.
             Goal::Agent(agent, chat) => self.open_agent_as(view, agent, Some(chat)),
+            Goal::Resume(route, conversation, chat) => self.resume_conversation(view, route, conversation, chat),
             Goal::Command(command) => {
                 self.return_to_document(view);
                 self.handle(view, Event::Command(command as isize));

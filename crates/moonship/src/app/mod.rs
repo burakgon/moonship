@@ -24,6 +24,7 @@ mod chat;
 mod question;
 mod computers;
 mod connection;
+mod conversations;
 mod find_bar;
 mod forwards;
 mod hook_card;

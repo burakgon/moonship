@@ -237,7 +237,7 @@ impl Viewer {
         }
     }
 
-    fn begin_opening(&mut self, view: View, label: String, selects: bool) -> mpsc::Sender<Result<u32, String>> {
+    pub(in super::super) fn begin_opening(&mut self, view: View, label: String, selects: bool) -> mpsc::Sender<Result<u32, String>> {
         let (tx, result) = mpsc::channel();
         self.track_opening(view, label, Launch::Sent { result, selects });
         tx

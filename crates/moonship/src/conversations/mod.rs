@@ -61,6 +61,11 @@ fn agent(name: &str) -> Option<&'static Agent> {
     AGENTS.iter().find(|agent| agent.name == name)
 }
 
+/// The agent of that name, as it is kept.
+pub fn named(name: &str) -> Option<&'static str> {
+    self::agent(name).map(|agent| agent.name)
+}
+
 /// What an agent is called, by the name `chatAgents` gives it.
 pub fn title(agent: &str) -> &'static str {
     self::agent(agent).map_or("", |agent| agent.title)

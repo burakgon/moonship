@@ -22,6 +22,7 @@ mod shipping;
 mod starting;
 mod dropping;
 mod finding;
+mod resuming;
 mod upkeep;
 mod link;
 mod confirm;
@@ -1612,6 +1613,7 @@ impl Viewer {
                         Command::Review => self.toggle_changes(view),
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
+                        Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -2721,7 +2723,7 @@ impl Viewer {
     }
 
     fn open_agent_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, agent: agents::Agent, chat: Option<bool>) {
-        let program = self.program_for(agent.name(), chat);
+        let program = self.program_for(agent.chat_name(), chat);
         let Some(bar) = &self.bar else { return };
         let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
         // Another computer of before 0.17 looks for an agent outside its

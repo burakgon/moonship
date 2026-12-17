@@ -12,6 +12,7 @@ use super::{
     sidebar::{Action, Bar, Rect},
     theme::Theme,
 };
+use super::conversations::{Conversation, Conversations};
 use super::servers::Servers;
 use crate::bridge::preview::Server;
 use crate::review::files::{self, Answer, Call, Catalog, Issue};
@@ -32,6 +33,9 @@ pub enum Goal {
     /// An agent to start in the workspace in front: as a chat, or in a
     /// Terminal.
     Agent(crate::agents::Agent, bool),
+    /// A conversation of an agent on the computer it was found on, to go on
+    /// with: as a chat, in a Terminal, or as agents open.
+    Resume(Connection, Conversation, Option<bool>),
 }
 
 /// What is looked through.
@@ -40,6 +44,27 @@ pub enum Scope {
     Everything,
     Commands,
     Servers,
+    Conversations,
+}
+
+/// Where the conversations of the computer in front belong: the folders of
+/// the project in front, and the project of each folder a workspace has.
+#[derive(Default)]
+pub struct Belongs {
+    pub here: Vec<String>,
+    pub projects: Vec<(String, String)>,
+}
+
+impl Belongs {
+    fn here(&self, folder: &str) -> bool {
+        self.here.iter().any(|here| folder == here || folder.strip_prefix(here.as_str()).is_some_and(|rest| rest.starts_with('/')))
+    }
+
+    /// Its project's name: a workspace's there, else its folder's own.
+    fn project<'a>(&'a self, folder: &'a str) -> &'a str {
+        let named = self.projects.iter().find(|(there, _)| there == folder).map(|(_, project)| project.as_str());
+        named.unwrap_or_else(|| folder.rsplit('/').find(|name| !name.is_empty()).unwrap_or(folder))
+    }
 }
 
 /// A workspace, a tab or a command, with the words it is found by.
@@ -68,6 +93,9 @@ impl Entry {
                 return if word.starts_with('#') { (place == word).then_some(0) } else { near.filter(|grade| *grade <= 2) };
             }
             let near = near.filter(|grade| !matches!(self.goal, Goal::Command(_)) || *grade <= 3);
+            // A conversation's words are found as they were said, not
+            // letter by letter.
+            let near = near.filter(|grade| !matches!(self.goal, Goal::Resume(..)) || *grade <= 4);
             near.or_else(|| more.contains(word.as_str()).then_some(4))
         });
         found.sum()
@@ -93,6 +121,7 @@ enum Row {
     File(usize),
     Command(usize),
     Server(usize),
+    Conversation(usize),
 }
 
 pub enum Outcome {
@@ -109,6 +138,15 @@ pub struct Finder {
     commands: Vec<Entry>,
     names: Option<Names>,
     servers: Option<Servers>,
+    /// Those of the computer in front, once asked for, where it has them;
+    /// the rows of the project in front first.
+    conversations: Option<Conversations>,
+    talks: Vec<Entry>,
+    /// How many of them are of the project in front.
+    talks_here: usize,
+    belongs: Belongs,
+    /// Whether the computer in front has them to find.
+    finds_talks: bool,
     rows: Vec<Row>,
     pub scope: Scope,
 }
@@ -128,8 +166,21 @@ impl Finder {
                 places.extend(found_on(computer, bar, several, at == 0));
             }
         }
-        let commands = if scope == Scope::Servers { vec![] } else { commands(remote) };
-        let mut this = Self { list: Picker::default(), places, commands, names: None, servers: None, rows: vec![], scope };
+        let commands = if matches!(scope, Scope::Servers | Scope::Conversations) { vec![] } else { commands(remote) };
+        let mut this = Self {
+            list: Picker::default(),
+            places,
+            commands,
+            names: None,
+            servers: None,
+            conversations: None,
+            talks: vec![],
+            talks_here: 0,
+            belongs: Belongs::default(),
+            finds_talks: false,
+            rows: vec![],
+            scope,
+        };
         this.find();
         this
     }
@@ -138,7 +189,7 @@ impl Finder {
     /// can be a chat there: "Claude Code as a chat", "Claude Code in a
     /// Terminal".
     pub fn with_agents(mut self, agents: &[(crate::agents::Agent, bool)]) -> Self {
-        if self.scope == Scope::Servers {
+        if matches!(self.scope, Scope::Servers | Scope::Conversations) {
             return self;
         }
         for &(agent, chat) in agents {
@@ -195,6 +246,59 @@ impl Finder {
         self
     }
 
+    /// Where the computer in front has conversations to find: once
+    /// something is typed they are asked for.
+    pub fn finding_conversations(mut self, belongs: Belongs) -> Self {
+        self.finds_talks = true;
+        self.belongs = belongs;
+        self
+    }
+
+    pub fn with_conversations(mut self, conversations: Conversations) -> Self {
+        self.conversations = Some(conversations);
+        self.take_talks();
+        self.find();
+        self
+    }
+
+    /// Whether what is typed may be a conversation's, and they were not
+    /// asked for yet.
+    pub fn wants_conversations(&self) -> bool {
+        self.scope == Scope::Everything && self.finds_talks && self.conversations.is_none() && !self.typed().is_empty()
+    }
+
+    /// The rows of the conversations that came: those of the project in
+    /// front first, each group newest first, as the computer tells them.
+    fn take_talks(&mut self) {
+        let Some(conversations) = &self.conversations else { return };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let (here, elsewhere): (Vec<&Conversation>, Vec<&Conversation>) = conversations.rows.iter().partition(|c| self.belongs.here(&c.folder));
+        self.talks_here = here.len();
+        let belongs = &self.belongs;
+        let entry = |c: &Conversation, other: bool| {
+            let agent = crate::conversations::title(&c.agent);
+            let project = belongs.project(&c.folder);
+            let end = match (c.terminal, c.elsewhere()) {
+                (Some(_), _) => "Open".to_owned(),
+                (None, true) => "Running".to_owned(),
+                (None, false) => super::shipping::age(now, c.used / 1000),
+            };
+            Entry {
+                goal: Goal::Resume(conversations.route.clone(), c.clone(), None),
+                face: Face::Icon(Icon::Agent),
+                name: c.title.clone(),
+                aside: if other { format!("{agent} · {project}") } else { agent.to_owned() },
+                end,
+                state: Default::default(),
+                inferred: false,
+                words: [fold(&c.title), fold(&format!("{agent} {project}")), fold(&c.folder)],
+                tab: false,
+            }
+        };
+        let talks: Vec<Entry> = here.iter().map(|c| entry(c, false)).chain(elsewhere.iter().map(|c| entry(c, true))).collect();
+        self.talks = talks;
+    }
+
     /// Whether what is typed asks for a server, and none were read yet:
     /// looking for them is work for the computer.
     pub fn wants_servers(&self) -> bool {
@@ -208,6 +312,11 @@ impl Finder {
     /// Takes what came in. Whether other rows are found by it.
     pub fn wake(&mut self, view: View, recent: &Recent) -> bool {
         if self.servers.as_mut().is_some_and(Servers::poll) {
+            self.find_again();
+            return true;
+        }
+        if self.conversations.as_mut().is_some_and(Conversations::poll) {
+            self.take_talks();
             self.find_again();
             return true;
         }
@@ -251,11 +360,24 @@ impl Finder {
         let typed = self.typed().to_owned();
         let words: Vec<String> = fold(&typed).split_whitespace().map(str::to_owned).collect();
         self.rows.clear();
+        if self.scope == Scope::Conversations {
+            let found: Vec<usize> = (0..self.talks.len()).filter(|&at| words.is_empty() || self.talks[at].grade(&words).is_some()).collect();
+            let here = found.iter().filter(|&&at| at < self.talks_here).count();
+            // A head only where there are both.
+            for (at, &row) in found.iter().enumerate() {
+                if at == here && here > 0 {
+                    self.rows.push(Row::Head("Other projects"));
+                }
+                self.rows.push(Row::Conversation(row));
+            }
+            return;
+        }
         if words.is_empty() {
             self.rows = match self.scope {
                 Scope::Commands => (0..self.commands.len()).map(Row::Command).collect(),
                 Scope::Servers => self.servers.iter().flat_map(|servers| servers.matches("")).map(Row::Server).collect(),
                 Scope::Everything => self.places.iter().enumerate().filter(|(_, place)| !place.tab).map(|(at, _)| Row::Place(at)).collect(),
+                Scope::Conversations => vec![],
             };
             return;
         }
@@ -265,7 +387,7 @@ impl Finder {
             found.sort_by_key(|&(grade, _)| grade);
             found
         };
-        let (places, commands) = (ranked(&self.places), ranked(&self.commands));
+        let (places, commands, talks) = (ranked(&self.places), ranked(&self.commands), ranked(&self.talks));
         // The file search has its own order: how good its first is, is
         // judged by the same rule.
         let files: Vec<usize> = self.names.as_ref().map(|names| names.found.clone()).unwrap_or_default();
@@ -280,6 +402,7 @@ impl Finder {
             (best, "Files", files.into_iter().map(Row::File).collect()),
             (commands.first().map(|found| found.0), "Commands", commands.iter().map(|&(_, at)| Row::Command(at)).collect()),
             ((!servers.is_empty()).then_some(0), "Servers", servers),
+            (talks.first().map(|found| found.0), "Conversations", talks.iter().map(|&(_, at)| Row::Conversation(at)).collect()),
         ];
         kinds.retain(|(grade, ..)| grade.is_some());
         // What answers best comes first.
@@ -313,6 +436,16 @@ impl Finder {
         {
             return Outcome::Menu(goal, rect);
         }
+        // So can a conversation that is not open or running.
+        if let Some(at) = asked
+            && let Some(Row::Conversation(talk)) = self.rows.get(at)
+            && let Goal::Resume(_, conversation, _) = &self.talks[*talk].goal
+            && conversation.terminal.is_none()
+            && !conversation.elsewhere()
+            && let Some(rect) = layout.rect(at)
+        {
+            return Outcome::Menu(self.talks[*talk].goal.clone(), rect);
+        }
         match self.list.input(view, event, &layout) {
             Pick::Stay | Pick::Done => Outcome::Stay,
             Pick::Typed => {
@@ -329,6 +462,7 @@ impl Finder {
             Pick::Take(at) => match self.rows.get(at) {
                 Some(Row::Place(at)) => Outcome::Go(self.places[*at].goal.clone()),
                 Some(Row::Command(at)) => Outcome::Go(self.commands[*at].goal.clone()),
+                Some(Row::Conversation(at)) => Outcome::Go(self.talks[*at].goal.clone()),
                 Some(Row::Server(at)) => self.server(*at).map_or(Outcome::Stay, Outcome::Go),
                 Some(Row::File(at)) => {
                     let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(*at).cloned());
@@ -364,6 +498,7 @@ impl Finder {
             Row::Head(name) => Item { face: Face::None, name: name.into(), aside: "".into(), end: "".into(), state: None },
             Row::Place(at) => entry(&self.places[at]),
             Row::Command(at) => entry(&self.commands[at]),
+            Row::Conversation(at) => entry(&self.talks[at]),
             Row::Server(at) => {
                 let servers = self.servers.as_ref().and_then(|servers| Some((servers.row(at)?, servers.route.name())));
                 let (name, aside, end) = servers.map_or_else(Default::default, |(server, computer)| {
@@ -385,12 +520,20 @@ impl Finder {
             Scope::Everything => "Search workspaces, files and commands",
             Scope::Commands => "Run a command",
             Scope::Servers => "Find a development server by name or port",
+            Scope::Conversations => "Find a conversation to resume",
         }
     }
 
-    fn note(&self) -> &'static str {
+    fn note(&self) -> &str {
         if let (Scope::Servers, Some(servers)) = (self.scope, &self.servers) {
             servers.empty()
+        } else if let (Scope::Conversations, Some(conversations)) = (self.scope, &self.conversations) {
+            match &conversations.error {
+                Some(reason) => reason,
+                None if conversations.waits() => "Looking…",
+                None if self.typed().is_empty() => "No conversations to resume here yet",
+                None => "Nothing found",
+            }
         } else if self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)) {
             "Looking…"
         } else {
@@ -409,6 +552,7 @@ impl Finder {
             Scope::Everything => "everything",
             Scope::Commands => "commands",
             Scope::Servers => "servers",
+            Scope::Conversations => "conversations",
         };
         let note = if self.rows.is_empty() { format!("search-note 0 0 0 0 {}\n", self.note()) } else { String::new() };
         format!("search {mode} {}\n{note}{}", layout.card, self.list.describe(&layout, |at| self.item(at, None)))
@@ -552,6 +696,7 @@ fn aliases(command: Command) -> &'static str {
     match command {
         Command::Browser => "chromium chrome web page tab",
         Command::BrowserTab => "chromium web open link url",
+        Command::ResumeConversation => "history earlier session conversation chat claude codex antigravity agent continue resume geçmiş önceki sohbet konuşma sürdür",
         Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
         Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",
         Command::OpenFolder => "add project browse directory files open new terminal path git proje klasör",
@@ -626,12 +771,83 @@ mod tests {
             commands: commands(false),
             names: None,
             servers: None,
+            conversations: None,
+            talks: vec![],
+            talks_here: 0,
+            belongs: Belongs::default(),
+            finds_talks: false,
             rows: vec![],
             scope: Scope::Everything,
         };
         this.list.text = super::super::text_field::TextField::new(typed.into(), false);
         this.find();
         this
+    }
+
+    fn talk(title: &str, agent: &str, folder: &str, terminal: Option<u32>, running: bool) -> Conversation {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, running, terminal }
+    }
+
+    /// The conversations of a computer, newest first, with the project
+    /// Orbit in front: in Search's own scope or among the rest.
+    fn talking(typed: &str, scope: Scope) -> Finder {
+        let mut finder = finder("");
+        finder.scope = scope;
+        if scope == Scope::Conversations {
+            finder.places.clear();
+            finder.commands.clear();
+        } else {
+            finder.places.push(place("Picker notes", "orbit", ""));
+        }
+        let mut told = Conversations::default();
+        told.rows = vec![
+            talk("Flaky bridge test", "claude", "/w/orbit/crates", Some(4), false),
+            talk("Picker drawing", "claude", "/w/atlas", None, false),
+            talk("Rename the socket", "codex", "/w/orbit", None, true),
+            talk("Smaller previews", "antigravity", "/w/orbits", None, false),
+        ];
+        told.rows.extend((1..=8).map(|n| talk(&format!("Picker step {n}"), "claude", "/w/atlas", None, false)));
+        let belongs = Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())] };
+        finder = finder.finding_conversations(belongs).with_conversations(told);
+        finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
+        finder.find();
+        finder
+    }
+
+    fn shown(finder: &Finder) -> Vec<String> {
+        (0..finder.rows.len()).map(|at| {
+            let item = finder.item(at, None);
+            [item.name.as_ref(), item.aside.as_ref(), item.end.as_ref()].join(" | ")
+        }).collect()
+    }
+
+    #[test]
+    fn conversations_of_the_project_in_front_come_first_and_the_rest_under_a_head() {
+        let found = shown(&talking("", Scope::Conversations));
+        assert_eq!(found[..5], [
+            "Flaky bridge test | Claude Code | Open",
+            "Rename the socket | Codex | Running",
+            "Other projects |  | ",
+            "Picker drawing | Claude Code · Atlas | 3h",
+            "Smaller previews | Antigravity · orbits | 3h",
+        ]);
+        assert_eq!(found.len(), 13);
+        // One group alone has no head.
+        assert_eq!(shown(&talking("socket", Scope::Conversations)), ["Rename the socket | Codex | Running"]);
+        assert_eq!(shown(&talking("atlas drawing", Scope::Conversations)), ["Picker drawing | Claude Code · Atlas | 3h"]);
+        assert!(shown(&talking("nothing like it", Scope::Conversations)).is_empty());
+    }
+
+    #[test]
+    fn among_the_rest_conversations_are_a_kind_of_their_own_a_few_at_a_time() {
+        let found = names(&talking("picker", Scope::Everything));
+        let at = found.iter().position(|name| name == "Conversations").unwrap_or_else(|| panic!("{found:?}"));
+        let talks: Vec<&String> = found[at + 1..].iter().take_while(|name| !["Workspaces", "Commands"].contains(&name.as_str())).collect();
+        assert_eq!(talks.len(), FEW, "{found:?}");
+        assert_eq!(talks[0], "Picker drawing");
+        // Alone, all of them.
+        assert_eq!(names(&talking("picker step", Scope::Everything)).len(), 9);
     }
 
     fn names(finder: &Finder) -> Vec<String> {

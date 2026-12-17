@@ -26,6 +26,11 @@ impl Client {
             .env_remove("MOONSHIP_TERMINAL")
             .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin");
+        // The agents' own folders are the made-up home's, never those of
+        // whoever runs the tests.
+        for folder in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX"] {
+            c.env_remove(folder);
+        }
         c
     }
     fn run(&self, args: &[&str]) -> Output {
@@ -84,6 +89,7 @@ sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n
 my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks taskAgents deletable);
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
 if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
+if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversations) }
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
@@ -99,8 +105,8 @@ impl Pair {
     fn new() -> Self {
         Self::through("", "")
     }
-    /// A window here, and over there a computer that still runs 0.15, 0.16
-    /// or 0.18, as far as the Bridge tells.
+    /// A window here, and over there a computer that still runs 0.15, 0.16,
+    /// 0.18 or 0.22, as far as the Bridge tells.
     fn earlier(version: &str) -> Self {
         let [ask, tell] = Self::as_of(version);
         Self::through(&ask, &tell)
@@ -469,6 +475,9 @@ fn pause_bridge(pair: &Pair) -> PausedBridge {
 mod project_files;
 #[path = "desktop/flows.rs"]
 mod desktop;
+
+#[path = "resuming/home.rs"]
+mod made_up;
 
 struct App {
     child: std::process::Child,

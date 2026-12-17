@@ -86,6 +86,9 @@ pub(super) enum Offer {
     TalkDo(u32, TalkDo),
     /// The conversation of a Terminal as a chat, or in its Terminal.
     Show(u32, bool),
+    /// A conversation an agent keeps, to go on with as a chat or in a
+    /// Terminal.
+    Resume(Connection, crate::app::conversations::Conversation, bool),
 }
 
 /// What a chat's menu does.
@@ -344,8 +347,14 @@ impl Viewer {
         match button {
             Button::Add => {
                 menu.command("Terminal", Offer::Command(Command::NewTerminal), "t", COMMAND);
-                for agent in agents::AGENTS.into_iter().filter(|agent| self.connection.available(*agent)) {
-                    menu.add(agent.title(), Offer::Agent(agent));
+                let agents: Vec<_> = agents::OFFERED.into_iter().filter(|agent| self.connection.available(*agent)).collect();
+                for agent in &agents {
+                    menu.add(agent.title(), Offer::Agent(*agent));
+                }
+                // Where an agent is, and the computer is known to find the
+                // agents' conversations.
+                if !agents.is_empty() && self.bar.as_ref().is_some_and(|bar| bar.projects.conversations) {
+                    menu.command("Resume a Conversation…", Offer::Command(Command::ResumeConversation), "y", COMMAND);
                 }
                 self.open_as_lines(&mut menu);
                 if self.has_browser() {
@@ -624,6 +633,10 @@ impl Viewer {
             Offer::List(action) => self.list_action(view, action),
             Offer::Shell(workspace) => self.open_workspace_tab(view, workspace),
             Offer::Agent(agent) => self.open_agent(view, agent),
+            Offer::Resume(route, conversation, chat) => {
+                self.put_search_away(view);
+                self.resume_conversation(view, route, conversation, Some(chat));
+            }
             Offer::Tab(Tab::Panes(ids)) => {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();
                 if !ids.is_empty() && let Some(id) = self.bar.as_ref().map(|bar| bar.tab_choice(&ids)) {

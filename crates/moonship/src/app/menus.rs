@@ -112,10 +112,12 @@ pub enum Command {
     /// Show the conversation of the Pane in front as a chat, or its
     /// Terminal again.
     SwitchForm = 82,
+    /// Find a conversation an agent keeps, closed or not, to go on with it.
+    ResumeConversation = 83,
 }
 
 impl Command {
-    const ALL: [Command; 67] = [
+    const ALL: [Command; 68] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -183,6 +185,7 @@ impl Command {
         Command::WhatsNew,
         Command::NewWorkspace,
         Command::SwitchForm,
+        Command::ResumeConversation,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -225,7 +228,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation => Reach::Front,
         }
     }
 }
@@ -348,6 +351,7 @@ pub const APP: [Menu; 7] = [
         items: &[
             Do("New Workspace…", Command::NewWorkspace as isize, "n", COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
+            Do("Resume a Conversation…", Command::ResumeConversation as isize, "y", COMMAND),
             Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,

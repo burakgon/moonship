@@ -125,7 +125,8 @@ fn command(turn: &Turn) -> Result<Command, String> {
     if Agent::named(&q.agent).is_some() || q.agent == directory::ANTIGRAVITY {
         command.env_remove("MOONSHIP_EXE");
     }
-    match Agent::named(&q.agent) {
+    let agent = Agent::named(&q.agent).or((q.agent == directory::ANTIGRAVITY).then_some(Agent::Antigravity));
+    match agent {
         Some(Agent::Codex) => {
             let sandbox = if q.task { "workspace-write" } else { "read-only" };
             command.args(["exec", "--sandbox", sandbox, "--skip-git-repo-check", "--ephemeral", "--color", "never"]);
@@ -159,7 +160,7 @@ fn command(turn: &Turn) -> Result<Command, String> {
                 },
             );
         }
-        None if q.agent == directory::ANTIGRAVITY => {
+        Some(Agent::Antigravity) => {
             // Print-mode defaults depend on user settings. Pin the mode and
             // restrict actions for this run without touching those settings.
             let policy = if q.task {

@@ -131,7 +131,7 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     // Terminal.
     until(|| {
         app.click("button new-tab");
-        app.menu() == ["Terminal", "Codex", "As a Chat", "In a Terminal"]
+        app.menu() == ["Terminal", "Codex", "Resume a Conversation…", "As a Chat", "In a Terminal"]
     });
     app.choose("Codex");
 
@@ -150,7 +150,7 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     // Claude Code can be a chat here: the form agents open in is under it.
     until(|| {
         app.click("button new-tab");
-        app.menu() == ["Terminal", "Claude Code", "As a Chat", "In a Terminal"]
+        app.menu() == ["Terminal", "Claude Code", "Resume a Conversation…", "As a Chat", "In a Terminal"]
     });
 }
 

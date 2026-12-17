@@ -1,0 +1,119 @@
+//! The conversations a computer's agents keep, as it tells them: read off
+//! the event loop, once each time they are looked for.
+use super::connection::Connection;
+use crate::chat::js::J;
+use std::sync::mpsc;
+
+/// One conversation, as `projects conversations` tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conversation {
+    pub agent: String,
+    pub id: String,
+    pub title: String,
+    pub folder: String,
+    /// When it was last used, in milliseconds since 1970.
+    pub used: u64,
+    /// A live process outside Moonship's tabs may have it.
+    pub running: bool,
+    /// The Terminal of that computer it is open in.
+    pub terminal: Option<u32>,
+}
+
+impl Conversation {
+    /// Whether it runs outside the tabs: then it is not started again.
+    pub fn elsewhere(&self) -> bool {
+        self.running && self.terminal.is_none()
+    }
+}
+
+#[derive(Default)]
+pub struct Conversations {
+    pub rows: Vec<Conversation>,
+    pending: Option<mpsc::Receiver<Result<Vec<Conversation>, String>>>,
+    pub error: Option<String>,
+    pub route: Connection,
+}
+
+impl Conversations {
+    /// Asks the computer, unless it is known to be one that cannot tell.
+    pub fn new(route: Connection, able: bool, wake: impl FnOnce() + Send + 'static) -> Self {
+        if !able {
+            return Self { error: Some(older(&route)), route, ..Self::default() };
+        }
+        let (tx, rx) = mpsc::channel();
+        let computer = route.clone();
+        let worker = std::thread::Builder::new().name("conversations".into()).spawn(move || {
+            let answer = super::projects::request(&computer, &["conversations"]).map_err(|reason| match reason.as_str() {
+                crate::projects::UNKNOWN => older(&computer),
+                _ => reason,
+            });
+            if tx.send(answer.and_then(|body| read(&body).ok_or_else(|| "Could not read the conversations.".to_owned()))).is_ok() {
+                wake();
+            }
+        });
+        match worker {
+            Ok(_) => Self { pending: Some(rx), route, ..Self::default() },
+            Err(_) => Self { error: Some("Could not read the conversations.".into()), route, ..Self::default() },
+        }
+    }
+
+    /// Takes the answer, if it came. Whether it did.
+    pub fn poll(&mut self) -> bool {
+        let Some(pending) = &self.pending else { return false };
+        match pending.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Ok(Ok(rows)) => self.rows = rows,
+            Ok(Err(reason)) => self.error = Some(reason),
+            Err(mpsc::TryRecvError::Disconnected) => self.error = Some("Could not read the conversations.".into()),
+        }
+        self.pending = None;
+        true
+    }
+
+    pub fn waits(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
+/// What is said where the computer's Moonship is too old to tell.
+fn older(computer: &Connection) -> String {
+    match computer.name() {
+        "local" => "Update Moonship on this computer to resume conversations.".into(),
+        name => format!("Update Moonship on {name} to resume conversations there."),
+    }
+}
+
+/// The conversations of an answer, as many as are whole.
+pub fn read(body: &str) -> Option<Vec<Conversation>> {
+    let told = J::parse(body)?;
+    (told.num("version") == Some(1.0)).then_some(())?;
+    let rows = told.arr("conversations").iter().filter_map(|row| {
+        let text = |key| row.str(key).filter(|text| !text.chars().any(char::is_control)).map(str::to_owned);
+        let terminal = row.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
+        Some(Conversation {
+            agent: text("agent")?,
+            id: text("id")?,
+            title: text("title").filter(|title| !title.is_empty())?,
+            folder: text("folder")?,
+            used: row.num("used").filter(|n| *n >= 0.0)? as u64,
+            running: row.flag("running"),
+            terminal,
+        })
+    });
+    Some(rows.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_computer_tells_is_read_and_what_is_not_whole_is_left_out() {
+        let body = r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"Fix \"it\" 🚀","folder":"/w","used":5,"running":true,"terminal":3,"later":1},{"agent":"codex","id":"b","title":"","folder":"/w","used":4},{"agent":"codex","id":"c","title":"Bad\u001b[2J","folder":"/w","used":4},{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}]}"#;
+        let rows = read(body).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, running: true, terminal: Some(3) });
+        assert!(!rows[0].elsewhere() && !rows[1].running && rows[1].terminal.is_none());
+        assert_eq!(read(r#"{"version":2,"conversations":[]}"#), None);
+    }
+}

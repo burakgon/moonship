@@ -21,10 +21,15 @@ pub enum Agent {
     Codex,
     OpenCode,
     Pi,
+    /// Started, never set up: it has no skill or hook of Moonship's.
+    Antigravity,
 }
 
-/// Every agent Moonship knows, in the order it tells of them.
+/// Every agent Moonship sets up, in the order it tells of them.
 pub const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi];
+
+/// Every agent a new tab offers, where it is installed.
+pub const OFFERED: [Agent; 5] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi, Agent::Antigravity];
 
 /// The interactive commands that accept a workspace's first message and
 /// come back resumed. Antigravity has no Moonship setup.
@@ -411,6 +416,15 @@ impl Agent {
             Agent::Codex => "codex",
             Agent::OpenCode => "opencode",
             Agent::Pi => "pi",
+            Agent::Antigravity => crate::directory::ANTIGRAVITY,
+        }
+    }
+
+    /// Its name as a chat has it, after `chat:`.
+    pub fn chat_name(self) -> &'static str {
+        match self {
+            Agent::Antigravity => "antigravity",
+            agent => agent.name(),
         }
     }
 
@@ -420,6 +434,7 @@ impl Agent {
             Agent::Codex => "Codex",
             Agent::OpenCode => "OpenCode",
             Agent::Pi => "Pi",
+            Agent::Antigravity => "Antigravity",
         }
     }
 
@@ -445,6 +460,7 @@ impl Agent {
                 },
                 None => Some(home_folder()?.join(".pi").join("agent")),
             },
+            Agent::Antigravity => Some(home_folder()?.join(".gemini").join("antigravity-cli")),
         }
     }
 
@@ -453,6 +469,7 @@ impl Agent {
     pub fn skill(self) -> Option<PathBuf> {
         let skills = match self {
             Agent::Claude => claude::home()?.join("skills"),
+            Agent::Antigravity => return None,
             _ => home_folder()?.join(".agents").join("skills"),
         };
         Some(skills.join("moonship").join("SKILL.md"))
@@ -464,7 +481,7 @@ impl Agent {
         match self {
             Agent::Claude => Some(Some((claude::settings()?, claude::COMMAND))),
             Agent::Codex => Some(Some((self.home()?.join("hooks.json"), CODEX_COMMAND))),
-            Agent::OpenCode | Agent::Pi => Some(None),
+            Agent::OpenCode | Agent::Pi | Agent::Antigravity => Some(None),
         }
     }
 

@@ -176,6 +176,8 @@ fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> R
                 .env("OPENCODE_CONFIG_CONTENT", config)
                 .arg("--standalone");
         }
+        // Never set up: it starts as it is.
+        Agent::Antigravity => {}
     }
     Ok(())
 }

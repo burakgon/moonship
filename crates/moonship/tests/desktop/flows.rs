@@ -31,6 +31,8 @@ mod pages;
 mod placing;
 #[path = "reading.rs"]
 mod reading;
+#[path = "resuming.rs"]
+mod resuming;
 #[path = "return_to_work.rs"]
 mod return_to_work;
 #[path = "search.rs"]

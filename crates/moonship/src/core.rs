@@ -289,6 +289,10 @@ struct Core {
     codexes: BTreeMap<u32, codex::Shown>,
     /// Finds still stepping through a Terminal's history, one slice a turn.
     finds: Vec<PendingFind>,
+    /// The conversation each Terminal was opened to resume, until its agent
+    /// tells which one it has: a second resume in that moment would start
+    /// it twice.
+    resuming: BTreeMap<u32, (&'static str, String)>,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
 }
@@ -843,6 +847,7 @@ impl Core {
             looks: BTreeMap::new(),
             codexes: BTreeMap::new(),
             finds: Vec::new(),
+            resuming: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
         };
         let keeper = std::os::unix::process::parent_id();

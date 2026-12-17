@@ -1,0 +1,246 @@
+//! Resume a Conversation…: the conversations the agents of the computer in
+//! front keep, found from the "+" of the tabs, the File menu and Search, and
+//! resumed where they were, never twice. Stand-ins take the agents' places,
+//! with homes made up here.
+use super::*;
+use crate::made_up::{agent, agy_conversation, claude, claude_conversation, codex_conversation, now, started};
+use std::fs;
+
+const ONE: &str = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
+const TWO: &str = "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e";
+const HELD: &str = "9c4a6f5d-be71-4c8d-8fa0-3b4c5d6e7f80";
+const AGY: &str = "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a";
+
+const MINUTE: u64 = 60_000;
+const RETURN: u16 = 0x24;
+const ESCAPE: u16 = 0x35;
+const DOWN: u16 = 0x7d;
+const RIGHT: u16 = 0x7c;
+
+/// What the File menu's item is called and gives, with its key: ⌘Y.
+const MENU_ITEM: &str = "item Resume a Conversation…\tcommand:\ty\t100000\t83";
+
+/// The key Search names for it.
+const KEY: &str = if cfg!(target_os = "macos") { "⌘Y" } else { "Ctrl+Shift+Y" };
+
+/// A folder of the made-up home, as its agents name it.
+fn folder(host: &Client, name: &str) -> String {
+    let path = host.0.join(name);
+    fs::create_dir_all(&path).unwrap();
+    path.canonicalize().unwrap().to_str().unwrap().to_owned()
+}
+
+/// Claude Code, Codex and Antigravity here; the project Orbit, with a shell
+/// in front, and the folder Atlas, which is none; a conversation of each
+/// agent, the newest those of Orbit.
+fn made_up(host: &Client) -> (String, String, String) {
+    for name in ["claude", "codex", "agy"] {
+        if name == "claude" {
+            claude(&host.0);
+        } else {
+            agent(&host.0, name);
+        }
+        // Also where the window's shells look, as a login shell would.
+        install_in(host, name, &format!("#!/bin/sh\nexec \"$HOME/.local/bin/{name}\" \"$@\"\n"));
+    }
+    let (orbit, atlas) = (folder(host, "Orbit"), folder(host, "Atlas"));
+    terminal_in(host, "Orbit", "Shell");
+    let now = now();
+    claude_conversation(&host.0, &orbit, ONE, "Fix the flaky bridge test", "Flaky bridge test", now - 12 * MINUTE);
+    let codex = codex_conversation(&host.0, &orbit, "Rename the socket", now - 180 * MINUTE, 1);
+    claude_conversation(&host.0, &atlas, TWO, "Draw the picker", "Picker drawing", now - 2 * 1440 * MINUTE);
+    agy_conversation(&host.0, &atlas, AGY, &[("Smaller previews", now - 35 * 1440 * MINUTE)]);
+    fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{orbit:?}:{{"hasTrustDialogAccepted":true}},{atlas:?}:{{"hasTrustDialogAccepted":true}}}}}}"#)).unwrap();
+    (orbit, atlas, codex)
+}
+
+/// The window, its agents opening as chats.
+fn window(host: &Client) -> App {
+    fs::create_dir_all(host.0.join("config")).unwrap();
+    fs::write(host.0.join("config/settings"), "agents-open-as = chat\n").unwrap();
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 860");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
+    app
+}
+
+/// Waits until the conversations are there, as many as `rows`.
+#[track_caller]
+fn listed(app: &mut App, rows: usize) -> Vec<String> {
+    see(app, "\nsearch conversations ");
+    until(|| app.picks().len() == rows);
+    app.picks()
+}
+
+/// The conversation `id` the computer says is open, in its Terminal.
+fn open_in(host: &Client, id: &str) -> Option<String> {
+    let list = host.ok(&["projects", "conversations"]);
+    let at = list.find(&format!(r#""id":"{id}""#))?;
+    let row = &list[at..list[at..].find('}')? + at];
+    Some(row.split_once(r#""terminal":"#)?.1.to_owned())
+}
+
+#[test]
+fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_where_it_was() {
+    let host = Client::new();
+    let (orbit, atlas, codex) = made_up(&host);
+    let mut app = window(&host);
+    // After the agents, Antigravity among them, before how they open.
+    until(|| app.menu_of("button new-tab").iter().any(|item| item == "Resume a Conversation…"));
+    let menu = app.menu_of("button new-tab");
+    assert_eq!(menu[..5], ["Terminal", "Claude Code", "Codex", "Antigravity", "Resume a Conversation…"], "{menu:?}");
+    assert_eq!(menu[5..7], ["As a Chat", "In a Terminal"], "{menu:?}");
+    app.choose("Resume a Conversation…");
+    let rows = [
+        "*Flaky bridge test | Claude Code | 12m",
+        "Rename the socket | Codex | 3h",
+        "[Other projects]",
+        "Picker drawing | Claude Code · Atlas | 2d",
+        "Smaller previews | Antigravity · Atlas | 5w",
+    ];
+    assert_eq!(listed(&mut app, 5), rows);
+    maybe_save_frame(&mut app, &host.0, "resume-a-conversation");
+    // Return: as agents open, here as a chat, in its own folder.
+    send_key(&mut app, RETURN, 0);
+    until(|| open_in(&host, ONE).is_some());
+    let chat = open_in(&host, ONE).unwrap();
+    until(|| app.scene().contains(&format!("\npane {chat} ")));
+    assert!(!started(&host.0).contains(ONE), "Claude Code starts with the next message: {}", started(&host.0));
+    // The File menu has it under New Tab, with its key.
+    let menus = app.ask("menus").replace("\\n", "\n");
+    let file: Vec<&str> = menus.lines().skip_while(|line| *line != "ok menu File" && *line != "menu File").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
+    let at = file.iter().position(|line| line.starts_with(MENU_ITEM)).unwrap_or_else(|| panic!("{file:#?}"));
+    assert!(file[at - 1].starts_with("item New Tab\t"), "{file:#?}");
+    app.ask("command 83");
+    assert_eq!(listed(&mut app, 5)[0], "*Flaky bridge test | Claude Code | Open");
+    // → offers what can be: Codex in a Terminal alone.
+    send_key(&mut app, DOWN, 0);
+    send_key(&mut app, RIGHT, 0);
+    assert_eq!(app.menu(), ["Resume in a Terminal"]);
+    app.choose("Resume in a Terminal");
+    until(|| started(&host.0).contains(&format!("codex resume {codex} in {orbit}\n")));
+    // Claude Code as either. Its folder opens as a project, as Open
+    // Folder… would.
+    app.ask("command 83");
+    listed(&mut app, 5);
+    for _ in 0..2 {
+        send_key(&mut app, DOWN, 0);
+    }
+    send_key(&mut app, RIGHT, 0);
+    assert_eq!(app.menu(), ["Resume as a Chat", "Resume in a Terminal"]);
+    app.choose("Resume in a Terminal");
+    until(|| started(&host.0).contains(&format!("claude --resume {TWO} in {atlas}\n")));
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
+    // Atlas in front, its own come first. One open in a tab leads there:
+    // nothing starts twice.
+    let tabs = host.ok(&["layout"]).matches("tab ").count();
+    app.ask("command 83");
+    let rows = [
+        "*Picker drawing | Claude Code | Open",
+        "Smaller previews | Antigravity | 5w",
+        "[Other projects]",
+        "Flaky bridge test | Claude Code · Orbit | Open",
+        "Rename the socket | Codex · Orbit | Open",
+    ];
+    assert_eq!(listed(&mut app, 5), rows);
+    for _ in 0..2 {
+        send_key(&mut app, DOWN, 0);
+    }
+    send_key(&mut app, RETURN, 0);
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains(&format!("\npane {chat} ")));
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), tabs);
+    assert_eq!(started(&host.0).lines().count(), 2, "{}", started(&host.0));
+}
+
+#[test]
+fn search_finds_conversations_by_their_words_a_few_among_the_rest_and_antigravity_too() {
+    let host = Client::new();
+    let (orbit, ..) = made_up(&host);
+    for n in 1..=8 {
+        let id = format!("0c1d2e3f-0000-4000-8000-00000000000{n}");
+        claude_conversation(&host.0, &orbit, &id, "Draw it", &format!("Picker step {n}"), now() - n * MINUTE);
+    }
+    terminal_in(&host, "Picker notes", "Notes");
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host);
+    app.search("picker");
+    until(|| app.picks().contains(&"[Conversations]".to_owned()));
+    let picks = app.picks();
+    let talks: Vec<&String> = picks.iter().skip_while(|row| *row != "[Conversations]").skip(1).take_while(|row| !row.starts_with('[')).collect();
+    // As many of each kind as leave the others in sight.
+    assert_eq!(talks.len(), 6, "{picks:?}");
+    assert!(picks.contains(&"[Workspaces]".to_owned()) && talks[0].starts_with("Picker step 1 | Claude Code | "), "{picks:?}");
+    // The words first, then Search.
+    send_key(&mut app, ESCAPE, 0);
+    send_key(&mut app, ESCAPE, 0);
+    app.search("resume");
+    assert!(app.picks().iter().any(|row| row.trim_start_matches('*') == format!("Resume a Conversation | File | {KEY}")), "{:?}", app.picks());
+    send_key(&mut app, ESCAPE, 0);
+    send_key(&mut app, ESCAPE, 0);
+    // Antigravity, which Moonship does not set up, in both forms.
+    app.search("antigravity");
+    let picks = app.picks();
+    assert!(picks.iter().any(|row| row.trim_start_matches('*') == "Antigravity as a chat"), "{picks:?}");
+    app.pick("Antigravity in a Terminal");
+    until(|| started(&host.0) == format!("agy  in {orbit}\n"));
+}
+
+#[test]
+fn one_that_runs_elsewhere_says_so_and_starts_nothing_and_an_empty_home_says_so_too() {
+    let host = Client::new();
+    claude(&host.0);
+    let orbit = folder(&host, "Orbit");
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = window(&host);
+    app.ask("command 83");
+    see(&mut app, "\nsearch-note 0 0 0 0 No conversations to resume here yet\n");
+    app.ask("commit flaky");
+    see(&mut app, "\nsearch-note 0 0 0 0 Nothing found\n");
+    send_key(&mut app, ESCAPE, 0);
+    send_key(&mut app, ESCAPE, 0);
+    // A Claude Code outside Moonship has it, as its file of sessions says.
+    claude_conversation(&host.0, &orbit, HELD, "Held elsewhere", "Held elsewhere", now() - 3 * MINUTE);
+    let mut elsewhere = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    fs::create_dir_all(host.0.join(".claude/sessions")).unwrap();
+    fs::write(host.0.join(format!(".claude/sessions/{}.json", elsewhere.id())), format!(r#"{{"pid":{},"sessionId":"{HELD}","cwd":{orbit:?},"kind":"interactive"}}"#, elsewhere.id())).unwrap();
+    app.ask("command 83");
+    assert_eq!(listed(&mut app, 1), ["*Held elsewhere | Claude Code | Running"]);
+    send_key(&mut app, RIGHT, 0);
+    assert!(app.menu().is_empty());
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, " This conversation is running outside Moonship. Resume it once it has ended there.\n");
+    let _ = elsewhere.kill();
+    let _ = elsewhere.wait();
+    assert!(started(&host.0).is_empty(), "{}", started(&host.0));
+}
+
+#[test]
+fn another_computer_lists_and_resumes_its_own_and_an_earlier_one_says_to_update() {
+    let pair = Pair::new();
+    let (_, atlas, _) = made_up(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 860");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    app.ask("command 83");
+    let rows = listed(&mut app, 5);
+    assert_eq!(rows[3], "Picker drawing | Claude Code · Atlas | 2d", "{rows:?}");
+    for _ in 0..2 {
+        send_key(&mut app, DOWN, 0);
+    }
+    send_key(&mut app, RETURN, 0);
+    until(|| started(&pair.there.0).contains(&format!("claude --resume {TWO} in {atlas}\n")));
+    assert!(started(&pair.here.0).is_empty());
+    drop(app);
+    // A computer of 0.22: not offered, and said why where asked for.
+    let pair = Pair::earlier("0.22");
+    made_up(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 860");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    until(|| app.menu_of("button new-tab").iter().any(|item| item == "Codex"));
+    let menu = app.menu_of("button new-tab");
+    assert!(menu.contains(&"Codex".to_owned()) && !menu.contains(&"Resume a Conversation…".to_owned()), "{menu:?}");
+    send_key(&mut app, ESCAPE, 0);
+    app.ask("command 83");
+    see(&mut app, "\nsearch-note 0 0 0 0 Update Moonship on studio to resume conversations there.\n");
+}

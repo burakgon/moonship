@@ -16,7 +16,7 @@ use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View
 use form::Form;
 use scene::{Action, Scene};
 pub use scene::Look as Seeing;
-pub use state::{Pull, Step};
+pub use state::{Pull, Step, age};
 use state::{Checks, Place, Plan, Preview, Seen, Standing, State};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
