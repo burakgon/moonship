@@ -219,7 +219,7 @@ fn the_private_list_is_read_and_written_as_before() {
     let seen = host.ok(&["projects", "list"]);
     assert_eq!(asked.join().unwrap(), [request(&["with-tasks", "list"]), request(&["with-titles", "list"])]);
     std::fs::remove_file(host.0.join("r/core.sock")).unwrap();
-    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true"#, ""));
+    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true"#, ""));
 }
 
 #[test]
