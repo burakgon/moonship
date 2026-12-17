@@ -1710,9 +1710,12 @@ mod tests {
         layout.set_resume(4, 13, Resume { uid: crate::sys::uid() + 1, ..told(words(["claude", "--resume", three]), 1) });
         layout.set_resume(4, 14, told(["/x/moonship", "chat", "--open", "0123456789abcdef0123456789abcdef"].map(str::to_owned).to_vec(), 1));
         assert!(layout.talks().iter().all(|(id, _)| *id == 2), "a Codex no server shows is not followed");
-        assert_eq!(layout.held(), [(1, "codex", one.to_owned()), (2, "claude", two.to_owned()), (3, "antigravity", three.to_owned())]);
+        // A Codex that tells nothing, found on its screen.
+        layout.add(5);
+        layout.show_untold(5, Some(Untold { pid: 15, session: one.replace("001", "005"), folder: "/w".into() }));
+        assert_eq!(layout.held(), [(1, "codex", one.to_owned()), (2, "claude", two.to_owned()), (3, "antigravity", three.to_owned()), (5, "codex", one.replace("001", "005"))]);
         layout.serves(10, true);
-        assert_eq!(layout.held().len(), 3, "once, shown and told");
+        assert_eq!(layout.held().len(), 4, "once, shown and told");
     }
 
     #[test]

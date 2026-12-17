@@ -1,5 +1,5 @@
 use super::*;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Seek, SeekFrom, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -151,8 +151,12 @@ fn a_very_large_conversation_is_read_at_its_two_ends_only() {
     let path = home.claude(&orbit, ONE, &[person(&orbit, "Profile the renderer")]);
     // 300 MB, all but its ends never written: sparse, so reading it whole
     // would take a long time and give nothing.
-    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
     file.set_len(300 << 20).unwrap();
+    // A name given to it 1 MB before its end: further back than its
+    // titles are looked for.
+    file.seek(SeekFrom::Start((300 << 20) - (1 << 20))).unwrap();
+    writeln!(file, "\n{}", titled_line("custom-title", "customTitle", "Read whole")).unwrap();
     let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
     writeln!(file, "\n{}", titled_line("ai-title", "aiTitle", "Renderer profile")).unwrap();
     let began = Instant::now();
@@ -275,6 +279,15 @@ fn one_a_live_program_holds_is_running_by_each_agents_own_sign() {
     home.write(&format!("claude/sessions/{own}.json"), &format!(r#"{{"pid":{own},"sessionId":"{ONE}","cwd":"/w","kind":"interactive","name":"x"}}"#));
     home.write("claude/sessions/999999.json", &format!(r#"{{"pid":999999,"sessionId":"{TWO}","cwd":"/w"}}"#));
     assert_eq!(running("claude", &claude), [ONE]);
+    // Its number given since to a process begun after the file was written.
+    let mut later = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let file = home.write(&format!("claude/sessions/{}.json", later.id()), &format!(r#"{{"pid":{},"sessionId":"{THREE}","cwd":"/w"}}"#, later.id()));
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    assert_eq!(running("claude", &claude), [ONE]);
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    assert_eq!(running("claude", &claude), [ONE, THREE]);
+    let _ = (later.kill(), later.wait());
+    std::fs::remove_file(&file).unwrap();
     // A Codex that runs by itself holds the lock of its conversation; the
     // server all of them share is joined, not run twice.
     std::fs::create_dir_all(codex.join("thread-writer-locks")).unwrap();
