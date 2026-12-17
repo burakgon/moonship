@@ -325,7 +325,7 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
             dismiss(); state.showForm(target, form)
         }
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
-        else if (AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
+        else if (!host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
             target.session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude)
             Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target) }
         HorizontalDivider(color = ink.hairline)

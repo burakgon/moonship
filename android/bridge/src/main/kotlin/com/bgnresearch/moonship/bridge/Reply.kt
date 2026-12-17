@@ -117,13 +117,15 @@ private fun Reader.sidebar(): Sidebar {
     val both = remaining >= 8
     val projects = if (both) long() else 0
     val chats = if (both && remaining >= 4) chats(ids) else emptyMap()
+    // 0.19 names the conversations that go on in their Terminals after the chats, and counts them also when there are none.
+    val follows = both && remaining >= 4
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
         inboxRevision = inbox,
         projectsRevision = projects,
         chats = chats,
-        // 0.19 names the conversations that go on in their Terminals after the chats.
-        talks = if (both && remaining >= 4) talks(ids - chats.keys) else emptyMap(),
+        talks = if (follows) talks(ids - chats.keys) else emptyMap(),
+        follows = follows,
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar

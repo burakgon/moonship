@@ -1321,19 +1321,14 @@ impl Sidebar {
         }
         self.helpers.write(w);
         w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
-        let chats = !self.chats.is_empty() || !self.talks.is_empty();
-        if self.inbox_revision != 0 || self.projects_revision != 0 || chats { w.u64(self.inbox_revision); }
-        if self.projects_revision != 0 || chats { w.u64(self.projects_revision); }
-        if chats {
-            w.u32(self.chats.len() as u32);
-            for (id, chat) in &self.chats {
-                w.u32(*id).str(chat);
-            }
-        }
-        if !self.talks.is_empty() {
-            w.u32(self.talks.len() as u32);
-            for (id, session) in &self.talks {
-                w.u32(*id).str(session);
+        // Older readers stop after what they know. That the talks are
+        // counted, also none, tells a phone that conversations are followed
+        // here.
+        w.u64(self.inbox_revision).u64(self.projects_revision);
+        for named in [&self.chats, &self.talks] {
+            w.u32(named.len() as u32);
+            for (id, name) in named {
+                w.u32(*id).str(name);
             }
         }
     }
@@ -1472,7 +1467,7 @@ mod tests {
         let bytes = w.finish();
         assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])), Some(sidebar.clone()));
         // Before 0.18 a reader stopped at the revisions: it finds them zero.
-        let end = bytes.len() - (4 + 4 + 4 + 32);
+        let end = bytes.len() - (4 + 4 + 4 + 32) - 4;
         let older = Sidebar::read(&mut Reader(&bytes[5..end])).unwrap();
         assert_eq!(older, Sidebar { chats: Vec::new(), ..sidebar });
         assert!(format!("{older}").lines().all(|line| !line.starts_with("chat ")));
@@ -1516,11 +1511,15 @@ mod tests {
             let older = Sidebar::read(&mut Reader(&bytes[5..end])).unwrap();
             assert_eq!(older, Sidebar { chats: Vec::new(), talks: Vec::new(), ..sidebar });
         }
-        // Without talks it is as 0.18 wrote it.
-        let sidebar = Sidebar { rows: vec![Node::Terminal(4)], chats: vec![(4, "0123456789abcdef0123456789abcdef".into())], ..Sidebar::default() };
+        // With none, their counts are there: so a phone knows that
+        // conversations are followed here.
+        let sidebar = Sidebar { rows: vec![Node::Terminal(4)], ..Sidebar::default() };
         let mut w = Writer::default();
         sidebar.write(w.tag(13));
-        assert_eq!(read_as_0_18(&w.finish()[5..]), Some(sidebar));
+        let bytes = w.finish();
+        assert!(bytes.ends_with(&[0; 8 + 8 + 4 + 4]));
+        assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])).as_ref(), Some(&sidebar));
+        assert_eq!(read_as_0_18(&bytes[5..]), Some(sidebar));
     }
 
     #[test]

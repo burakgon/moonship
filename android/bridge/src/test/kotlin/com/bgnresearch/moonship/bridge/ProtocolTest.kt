@@ -147,7 +147,10 @@ class ProtocolTest {
         }
         val alone = Writer().apply { long(7); long(0); int(0); int(2); int(5); string(session); int(1); string("x") }.data()
         assertEquals(mapOf(5 to session, 1 to "x"), (Reply.decode(frame + alone) as Reply.Layout).sidebar.talks)
-        assertEquals(emptyMap<Int, String>(), (Reply.decode(frame + chats) as Reply.Layout).sidebar.talks)
+        (Reply.decode(frame + chats) as Reply.Layout).sidebar.let { assertTrue(it.talks.isEmpty() && !it.follows) }
+        // None yet, but they are followed there.
+        val none = Writer().apply { int(0) }.data()
+        (Reply.decode(frame + chats + none) as Reply.Layout).sidebar.let { assertTrue(it.talks.isEmpty() && it.follows) }
         // A Terminal outside the list, one that holds a chat, the same one twice, and one without a session are refused.
         for (wrong in listOf(listOf(9 to "a"), listOf(4 to "a"), listOf(5 to "a", 5 to "b"), listOf(5 to ""))) {
             val bytes = Writer().apply { int(wrong.size); for ((id, said) in wrong) { int(id); string(said) } }.data()

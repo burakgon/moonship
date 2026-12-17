@@ -154,6 +154,8 @@ data class Sidebar(
     /** The Terminals whose program's conversation can be shown as a chat while the program goes on (0.19), with the
      * agent's session: [Bridge.chat] opens it as it does a chat. */
     val talks: Map<Int, String> = emptyMap(),
+    /** The computer shows a conversation that goes on in its Terminal as a chat, 0.19 or newer. */
+    val follows: Boolean = false,
 ) {
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
