@@ -221,6 +221,22 @@ import Testing
         }
     }
 
+    @Test func oneMoreLineIsOneLine() {
+        // In English: the tests' own bundle has no table.
+        let english = Bundle(for: EngineWordsMarker.self)
+        #expect(ChatAsk.moreLines(1, bundle: english) == "1 more line")
+        #expect(ChatAsk.moreLines(3, bundle: english) == "3 more lines")
+    }
+
+    @Test func aCommandsBreaksAreSignedOnlyWhereTheyAreItsOwn() {
+        #expect(ChatApprovalCard.lines("cd orbit &&\ncargo bench", drawn: false) == ["cd orbit &&␊", "cargo bench"])
+        // Drawn by the Terminal's screen: its breaks are the screen's, not the command's.
+        #expect(
+            ChatApprovalCard.lines("cd orbit && cargo bench --bench \nlist", drawn: true) == [
+                "cd orbit && cargo bench --bench ", "list",
+            ])
+    }
+
     @Test func wordsTakeThePlaceOfANoOnlyWhereTheCardHasOne() {
         let no: [String: Any] = ["id": "deny", "name": "Don’t Allow", "no": true]
         let yes: [String: Any] = ["id": "allow", "name": "Allow"]

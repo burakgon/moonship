@@ -3739,6 +3739,23 @@ final class Flows: XCTestCase {
         app.typeText("status working\n")
         XCTAssertTrue(shows("told"), grid.debugDescription)
         let other = button("change-form")
+        if other.label == "Show as Chat" {
+            // A computer that follows conversations (0.19) shows the one at work as a chat: nothing stops, nothing
+            // is asked, and the Terminal comes back as it was.
+            other.tap()
+            XCTAssertTrue(
+                said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertFalse(said("Claude Code is not done yet.").exists, app.debugDescription)
+            capture("Shown as a chat", fold: false)
+            XCTAssertEqual(button("change-form").label, "Show Terminal")
+            button("change-form").tap()
+            XCTAssertTrue(grid.waitForExistence(timeout: 10) && shows("told"), app.debugDescription)
+            button("workspace-menu").tap()
+            button("Close tab").tap()
+            button("confirm-close").tap()
+            XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
+            return
+        }
         XCTAssertEqual(other.label, "Continue as Chat")
         other.tap()
         let yes = button("Stop and Continue as Chat")
