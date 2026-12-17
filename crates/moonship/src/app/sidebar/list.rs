@@ -773,7 +773,11 @@ impl Bar {
                 }
                 p.sized(Rect { x: r.x + p.px(16.), width: p.px(12.), ..r }, Icon::Agent, 12., c.tertiary);
                 let x = r.x + p.px(36.);
-                let name = self.wide(Style::Helper, &helper.name).min(end - x);
+                let room = end - x;
+                // A conversation's name can fill the row: what its agent says
+                // keeps the room it takes, as far as a bit less than half.
+                let says = if helper.line.is_empty() { 0 } else { self.wide(Style::Note, &helper.line) + p.px(8.) };
+                let name = self.wide(Style::Helper, &helper.name).min((room - says).max(room * 11 / 20));
                 p.text(Rect { x, width: name + 1, ..r }, &helper.name, Style::Helper, Align::Start, c.label);
                 let x = x + name + p.px(8.);
                 if end - x >= p.px(26.) {
@@ -884,7 +888,7 @@ impl Bar {
     pub(super) fn list_texts(&self) -> impl Iterator<Item = (Style, &str)> {
         self.list.groups.iter().flat_map(|group| {
             let names = group.rows.iter().flat_map(|row| {
-                let helpers = row.helpers.iter().map(|helper| (Style::Helper, helper.name.as_str()));
+                let helpers = row.helpers.iter().flat_map(|helper| [(Style::Helper, helper.name.as_str()), (Style::Note, helper.line.as_str())]);
                 std::iter::once((Style::Name, row.name.as_str())).chain(helpers)
             });
             std::iter::once((Style::Section, group.title())).chain(names)
@@ -1150,6 +1154,42 @@ mod tests {
         bar.sidebar.rows.extend([Node::Terminal(2), Node::Terminal(3)]);
         agent(&mut bar, 3, "working", "Running the tests");
         assert_eq!(helpers(&bar), [(2, "Looks right".into()), (3, "Running the tests".into())]);
+    }
+
+    #[test]
+    fn what_a_helper_says_stays_in_sight_beside_a_long_name() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add_helper(2, 1);
+        bar.sidebar.helpers = layout.sidebar().helpers;
+        bar.lay_out((1280, 800), 1.);
+        // Where the name and the line are drawn, and how wide: the line, if
+        // there is room for one.
+        let drawn = |bar: &mut Bar, name: &str, line: &str| {
+            agent(bar, 2, "working", line);
+            bar.facts.get_mut(&2).unwrap().title = name.into();
+            bar.lay_out((1280, 800), 1.);
+            let marks = bar.marks(&Theme::named("dark").unwrap());
+            let place = |of: &str| marks.iter().find_map(|mark| match mark {
+                Mark::Label { text, x, width, style: Style::Helper | Style::Note, .. } if text == of => Some((*x, i32::from(*width))),
+                _ => None,
+            });
+            (place(name).unwrap(), place(line))
+        };
+        let long = "Look whether the retry in socket.rs waits long enough between two attempts";
+        let (short, beside) = drawn(&mut bar, "Codex", "Allow edit to retry.rs in this folder and below?");
+        let (_, width) = beside.unwrap();
+        assert!(short.1 < width, "{short:?} {width}");
+        // Both long: each keeps about half.
+        let (name, line) = drawn(&mut bar, long, "Allow edit to retry.rs in this folder and below?");
+        let ((x, name), (at, line)) = (name, line.unwrap());
+        assert!(at >= x + name && line * 3 > name * 2, "{name} {line}");
+        // A short line takes no more than it needs, and none nothing.
+        let (more, short) = drawn(&mut bar, long, "Reading");
+        assert!(more.1 > name && short.unwrap().1 < line, "{more:?} {short:?}");
+        let (all, _) = drawn(&mut bar, long, "");
+        assert!(all.1 > more.1, "{all:?} {more:?}");
     }
 
     #[test]
