@@ -4,7 +4,8 @@
 #
 # case       what it is about
 # workspace  id, project, name, branch, its Terminals with commas between.
-#            It is the project's own folder where its name is the project's.
+#            It is the project's own folder, /code/PROJECT, where its name is
+#            the project's, else /ws/ID. Its Terminals work in that folder.
 # terminal   id, program, what the agent calls itself, Status, message,
 #            title, the name a person gave it
 # chat       id: its program is Moonship's and it holds a conversation
@@ -49,6 +50,15 @@ row	0	project	orbit	-	-	main
 row	0	agent	Codex	quiet	-	-
 row	0	agent	Old work	quiet	-	Ended
 row	0	agent	Chat	quiet	-	-
+
+case	an agent typed to a shell has a row before it says a word
+workspace	w1	orbit	orbit	main	1,2
+terminal	1	zsh	codex	-	-	-	-
+terminal	2	zsh	claude-code	-	-	~/orbit	-
+front	1
+row	0	project	orbit	-	-	main
+row	0	agent	Codex	quiet	-	-
+row	0	agent	~/orbit	quiet	-	Claude Code
 
 case	any program that wants the user has a row while it does
 workspace	w1	orbit	orbit	main	1,2

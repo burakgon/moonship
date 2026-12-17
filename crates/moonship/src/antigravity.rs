@@ -47,12 +47,6 @@ impl Called {
     }
 }
 
-/// Whether a title says no more than that its program runs: none of its own,
-/// as a shell may tell what was typed.
-pub fn untitled(title: &str) -> bool {
-    title.split_whitespace().next().is_none_or(|word| Path::new(word).file_name().is_some_and(|name| name == "agy"))
-}
-
 /// The conversation that resumes with `argv`, if it is one of Antigravity's.
 pub fn resumes(argv: &[String]) -> Option<String> {
     match <[String; 3]>::try_from(resume::trusted(argv)?) {

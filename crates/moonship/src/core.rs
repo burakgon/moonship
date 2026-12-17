@@ -7,6 +7,7 @@ mod agent_tab;
 mod conversations;
 mod line_editor;
 mod projects;
+use crate::agents::Agent;
 use crate::antigravity;
 use crate::claude;
 use crate::codex;
@@ -117,6 +118,17 @@ struct Terminal {
     line_at: Option<u64>,
     /// When it was opened, until it is known how its program began.
     opened: Option<Instant>,
+    /// What was typed to its shell and runs in front of it.
+    typed: Typed,
+}
+
+/// The program in front of a Terminal's shell, and the agent it is. One that
+/// starts another is looked at a few times.
+#[derive(Default)]
+struct Typed {
+    front: Pid,
+    looks: u8,
+    agent: Option<Agent>,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -372,6 +384,7 @@ impl Core {
         }
         for &id in &ids {
             self.watch_front(id);
+            self.find_typed(id);
         }
         for (id, pid, started) in self.layout.questions.sources() {
             if !self.live(id) || self.owner_of(pid) != Some(id)
@@ -609,6 +622,26 @@ impl Core {
     fn find_untold(&mut self, id: u32) {
         self.find_antigravity(id);
         self.find_codex(id);
+    }
+
+    /// Finds the agent that was typed to a Terminal's shell. Not all report
+    /// at once: Codex and Antigravity don't before their first message, and
+    /// none does while it asks to sign in. It is followed all the same.
+    fn find_typed(&mut self, id: u32) {
+        let shell = SHELLS.contains(&self.layout.program(id));
+        let Some(t) = self.terminals.get_mut(&id).filter(|t| shell && !t.ended && t.exit_status.is_none()) else { return };
+        let was = t.typed.agent;
+        let front = sys::process(t.pid).filter(|top| top.foreground != t.pid || !SHELLS.contains(&top.name.as_str())).map_or(0, |top| top.foreground);
+        if t.typed.front != front {
+            t.typed = Typed { front, ..Typed::default() };
+        }
+        if front > 0 && t.typed.agent.is_none() && t.typed.looks < 10 {
+            t.typed.looks += 1;
+            t.typed.agent = Agent::in_front(front);
+        }
+        if t.typed.agent != was {
+            self.changed.insert(id);
+        }
     }
 
     /// The program in front in the Terminal whose own is `top`.
@@ -2026,6 +2059,7 @@ impl Core {
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         for id in ids {
             if self.terminals.get(&id).is_some_and(|t| t.received != t.ticked) {
+                self.find_typed(id);
                 self.find_untold(id);
             }
             let Some(t) = self.terminals.get_mut(&id) else { continue };
@@ -2082,6 +2116,10 @@ impl Core {
     /// Notes since when the Agents that changed are as they are now.
     fn stamp(&mut self) {
         let now = seconds();
+        // What an agent left in a shell is over once it was looked at.
+        if self.layout_changed {
+            self.changed.extend(self.layout.all_gone());
+        }
         for &id in &self.changed {
             let Some(t) = self.terminals.get(&id) else { continue };
             if self.layout.stamp(id, phase(id, t, &self.layout), now) {
@@ -2242,6 +2280,7 @@ impl Core {
                 ticked: 0,
                 written: None,
                 line_at: None,
+                typed: Typed::default(),
                 opened: Some(Instant::now()),
             },
         );
@@ -2463,6 +2502,7 @@ impl Core {
                 ticked: t.received,
                 written: None,
                 line_at: None,
+                typed: Typed::default(),
                 opened: None,
             };
             core.terminals.insert(t.id, terminal);
@@ -2561,6 +2601,7 @@ fn rebuild(held: Held) -> Terminal {
         ticked: received,
         written: None,
         line_at: None,
+        typed: Typed::default(),
         opened: None,
     }
 }
@@ -2589,23 +2630,34 @@ fn only_tells_the_place(title: &str, user: &str, host: &str) -> bool {
 
 /// What the Sidebar shows of a Terminal.
 fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
-    let agent = agent(id, t, layout);
-    let (status, kind, app, message, inferred) =
+    let agent = agent(id, t, layout).filter(|_| !left(id, t, layout));
+    let (status, kind, mut app, message, inferred) =
         agent.map(|a| (a.status, a.kind, a.app, a.message, a.inferred)).unwrap_or_default();
+    if app.is_empty() && let Some(typed) = t.typed.agent {
+        app = typed.word().into();
+    }
     let (mut title, program) = (t.screen.title().to_owned(), layout.program(id).to_owned());
     if title.contains('@') && only_tells_the_place(&title, &std::env::var("USER").unwrap_or_default(), &sys::host_name().unwrap_or_default()) {
         title.clear();
     }
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
-    if [&*app, &*program].contains(&codex::APP) {
-        title = codex::name(&title, &folder).to_owned();
-    }
-    if app == antigravity::APP && antigravity::untitled(&title) {
-        layout.called(id).clone_into(&mut title);
+    if let Some(agent) = Agent::offered(if app.is_empty() { &program } else { &app }) {
+        title = agent.conversation(&title, &folder).to_owned();
+        // Antigravity says it nowhere but in its files.
+        if title.is_empty() && app == antigravity::APP {
+            layout.called(id).clone_into(&mut title);
+        }
     }
     // This flag directs clients to Inbox controls requiring an opener.
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);
     wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id) }
+}
+
+/// Whether what a Terminal's records tell is over for the user too: the
+/// agent has left its shell, and what it came to was looked at or another
+/// runs there by now.
+fn left(id: u32, t: &Terminal, layout: &Layout) -> bool {
+    layout.gone(id) && t.exit_status.is_none() && (t.typed.agent.is_some() || !layout.unseen(id))
 }
 
 /// Seconds since 1970, by this computer's clock.
@@ -2620,6 +2672,9 @@ fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
     let asks = layout.questions.count(id) > 0;
     if t.exit_status.is_some() {
         return (status.is_some() || asks).then_some(Phase::Ended);
+    }
+    if left(id, t, layout) {
+        return None;
     }
     if asks {
         return Some(Phase::Asks);

@@ -7,6 +7,7 @@
 //! lose. Then its title says which it shows, with what Codex keeps of its
 //! conversations in its own folder.
 
+use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::{resume, sys};
 use std::collections::HashMap;
@@ -101,14 +102,7 @@ pub fn runs(pid: sys::Pid) -> Option<String> {
 
 /// The process of a Codex in the group of programs `front` leads.
 pub fn in_front(front: sys::Pid) -> Option<sys::Pid> {
-    sys::nearest(front, |pid| is(&sys::arguments(pid)))
-}
-
-/// Whether a program started with `argv` is Codex's, by itself or run by an
-/// interpreter, as npm's is.
-fn is(argv: &[String]) -> bool {
-    let codex = |word: &String| Path::new(word).file_name().is_some_and(|name| name == "codex" || name == "codex.js");
-    argv.first().is_some_and(codex) || argv.get(1).is_some_and(|word| word.contains('/') && codex(word))
+    sys::nearest(front, |pid| Agent::started_with(&sys::arguments(pid)) == Some(Agent::Codex))
 }
 
 /// What `title`, as Codex's program sets it, says: without the sign before
@@ -300,18 +294,6 @@ mod tests {
         let long = "a name that goes on for rather long so that one can see where a title is cut";
         assert!(means("a name that goes on for rather long so that o...", long) && !means("a name that goes on for rather short so that...", long) && !means("a n...", long));
         assert!(within("orbit", "/Users/ada/orbit") && within("orbit", "/Users/ada/orbit/deep/er") && !within("orbit", "/Users/ada/other"));
-    }
-
-    #[test]
-    fn a_codex_is_known_by_what_it_was_started_with() {
-        let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
-        for line in ["codex --yolo", "/opt/bin/codex -m gpt-6.3-astra", "node /opt/lib/node_modules/@openai/codex/bin/codex.js --yolo", "/usr/bin/perl /tmp/bin/codex"] {
-            assert!(is(&words(line)), "{line}");
-        }
-        for line in ["ssh codex", "ssh studio codex", "vim codex", "zsh", "codex-code-mode-host"] {
-            assert!(!is(&words(line)), "{line}");
-        }
-        assert!(!is(&[]));
     }
 
     /// Codex's own folder, as it is after some conversations, and a Terminal's

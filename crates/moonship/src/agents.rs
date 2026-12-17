@@ -31,6 +31,9 @@ pub const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Ag
 /// Every agent a new tab offers, where it is installed.
 pub const OFFERED: [Agent; 5] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi, Agent::Antigravity];
 
+/// What runs a script by its file, beside the shells and Python.
+const INTERPRETERS: [&str; 4] = ["node", "bun", "deno", "perl"];
+
 /// The interactive commands that accept a workspace's first message and
 /// come back resumed. Antigravity has no Moonship setup.
 pub(crate) fn interactive(name: &str) -> bool {
@@ -452,6 +455,57 @@ impl Agent {
             crate::antigravity::APP => Some(Agent::Antigravity),
             _ => OFFERED.into_iter().find(|agent| agent.name() == name),
         }
+    }
+
+    /// The word it has for itself in its Status.
+    pub fn word(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude-code",
+            Agent::Antigravity => crate::antigravity::APP,
+            agent => agent.name(),
+        }
+    }
+
+    /// The agent a program is that was started with `argv`: by itself, or run
+    /// by an interpreter, as npm's are.
+    pub fn started_with(argv: &[String]) -> Option<Agent> {
+        let name = |word: &String| Some(Path::new(word).file_name()?.to_str()?.to_owned());
+        let called = |name: String| OFFERED.into_iter().find(|agent| agent.name() == name.strip_suffix(".js").unwrap_or(&name));
+        let runs = |name: &str| INTERPRETERS.contains(&name) || crate::core::SHELLS.contains(&name) || name.starts_with("python");
+        let first = argv.first().and_then(name)?;
+        let script = argv.get(1).filter(|word| runs(&first) && word.contains('/')).and_then(name);
+        called(first).or_else(|| called(script?))
+    }
+
+    /// What the title of a Terminal where the agent works in `folder` calls
+    /// its conversation: nothing where it says only the agent, its project or
+    /// the command that was typed, as some shells do.
+    pub fn conversation<'a>(self, title: &'a str, folder: &str) -> &'a str {
+        let title = title.trim();
+        let mut words = title.split_whitespace();
+        let typed = words.next().is_none_or(|word| Path::new(word).file_name().is_some_and(|name| name == self.name()));
+        // Antigravity sets no title of its own.
+        if typed && (self == Agent::Antigravity || words.next().is_none_or(|word| word.starts_with('-'))) {
+            return "";
+        }
+        match self {
+            Agent::Codex => crate::codex::name(title, folder),
+            // "π - NAME - PROJECT".
+            Agent::Pi => {
+                let Some(rest) = title.strip_prefix("π - ") else { return title };
+                let project = Path::new(folder).file_name().and_then(|name| name.to_str()).unwrap_or_default();
+                if rest == project { "" } else { rest.strip_suffix(project).and_then(|name| name.strip_suffix(" - ")).unwrap_or(rest) }
+            }
+            // "OC | NAME", with a sign before it while it works.
+            Agent::OpenCode => title.split_once("OC | ").filter(|(sign, _)| sign.chars().count() <= 2).map_or(title, |(_, name)| name.trim()),
+            Agent::Claude | Agent::Antigravity => title,
+        }
+    }
+
+    /// The agent among the programs that `front` leads.
+    pub fn in_front(front: crate::sys::Pid) -> Option<Agent> {
+        let pid = crate::sys::nearest(front, |pid| Agent::started_with(&crate::sys::arguments(pid)).is_some())?;
+        Agent::started_with(&crate::sys::arguments(pid))
     }
 
     /// The folder where the agent keeps its settings, where it finds it:
@@ -973,6 +1027,49 @@ pub fn status() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_says_the_conversation_and_not_the_agent_or_its_project() {
+        for (agent, title, called) in [
+            (Agent::Pi, "π - orbit", ""),
+            (Agent::Pi, "π - Fix - the list - orbit", "Fix - the list"),
+            (Agent::Pi, "pi --model x", ""),
+            (Agent::OpenCode, "OC | Fix login bug", "Fix login bug"),
+            (Agent::OpenCode, "▣ OC | Fix login bug", "Fix login bug"),
+            (Agent::OpenCode, "opencode", ""),
+            (Agent::Codex, "⠋ Name the parts | orbit", "Name the parts"),
+            (Agent::Codex, "codex --yolo", ""),
+            (Agent::Codex, "codex or not", "codex or not"),
+            (Agent::Claude, "/opt/bin/claude -c", ""),
+            (Agent::Claude, "claude notes", "claude notes"),
+            (Agent::Antigravity, "agy", ""),
+            (Agent::Antigravity, "", ""),
+        ] {
+            assert_eq!(agent.conversation(title, "/code/orbit"), called, "{title}");
+        }
+    }
+
+    #[test]
+    fn an_agent_is_known_by_what_its_program_was_started_with() {
+        let started = |line: &str| Agent::started_with(&line.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        for (line, agent) in [
+            ("codex --yolo", Agent::Codex),
+            ("/opt/bin/codex -m gpt-6.3-astra", Agent::Codex),
+            ("node /opt/lib/node_modules/@openai/codex/bin/codex.js --yolo", Agent::Codex),
+            ("/usr/bin/perl /tmp/bin/codex", Agent::Codex),
+            ("claude", Agent::Claude),
+            ("/bin/zsh /opt/bin/claude --resume", Agent::Claude),
+            ("agy", Agent::Antigravity),
+            ("/usr/local/bin/node /usr/local/bin/pi", Agent::Pi),
+            ("opencode -c", Agent::OpenCode),
+        ] {
+            assert_eq!(started(line), Some(agent), "{line}");
+        }
+        for line in ["ssh codex", "ssh studio codex", "vim codex", "vim /opt/bin/codex", "zsh", "zsh codex", "codex-code-mode-host", "node"] {
+            assert_eq!(started(line), None, "{line}");
+        }
+        assert_eq!(Agent::started_with(&[]), None);
+    }
 
     #[test]
     fn the_skill_is_one_every_agent_reads_and_moonships_by_its_mark() {

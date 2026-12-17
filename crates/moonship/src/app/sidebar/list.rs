@@ -547,6 +547,10 @@ impl Bar {
         let Some(facts) = self.facts.get(&id) else { return String::new() };
         let folder = || self.abbreviate(&facts.folder);
         if self.agent(id).is_none() && !facts.conversation {
+            // An agent that has reported nothing yet has nothing to say.
+            if !facts.app.is_empty() {
+                return String::new();
+            }
             let shell = facts.name.is_empty() && (facts.title.is_empty() || facts.title == facts.program);
             return if shell && crate::core::SHELLS.contains(&facts.program.as_str()) { folder() } else { self.name(id).into_owned() };
         }
@@ -1758,13 +1762,15 @@ mod tests {
                 ("workspace", &[id, project, name, branch, terminals]) => {
                     let own = name == project;
                     let root = format!("/code/{project}");
+                    let folder = if own { root.clone() } else { format!("/ws/{id}") };
                     let terminals: Vec<u32> = terminals.split(',').filter_map(|id| id.parse().ok()).collect();
                     terminals.iter().for_each(|&id| {
                         layout.add(id);
+                        bar.facts.insert(id, Facts { id, folder: folder.clone(), ..Facts::default() });
                     });
                     bar.projects.workspaces.push(Workspace {
                         id: id.into(),
-                        folder: if own { root.clone() } else { format!("/ws/{id}") },
+                        folder: folder.clone(),
                         root,
                         project: project.into(),
                         shared_prefix: 0,
@@ -1778,7 +1784,7 @@ mod tests {
                     });
                 }
                 ("terminal", &[_, program, app, status, message, title, name]) => {
-                    facts = Facts { id, program: program.into(), app: app.into(), status: status.into(), message: message.into(), title: title.into(), name: name.into(), ..Facts::default() };
+                    facts = Facts { id, program: program.into(), app: app.into(), status: status.into(), message: message.into(), title: title.into(), name: name.into(), ..facts };
                 }
                 ("chat", _) => facts.conversation = true,
                 ("bell", _) => facts.inferred = true,

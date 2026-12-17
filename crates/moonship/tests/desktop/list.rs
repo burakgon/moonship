@@ -179,6 +179,39 @@ fn an_agent_has_a_row_from_its_opening_to_the_closing_of_its_tab() {
     until(|| agent_row(&mut app, &name).is_none());
 }
 
+/// As most are started: typed to a shell. Not every agent reports before its
+/// first message, and the shell goes on when it is left.
+#[test]
+fn an_agent_typed_to_a_shell_has_a_row_while_it_is_there_before_it_says_a_word() {
+    let host = Client::new();
+    terminal_in(&host, "Atlas", "Notes");
+    install_in(&host, "codex", "#!/bin/sh\necho ready\nread x\nprintf '\\033]7501;state=done:app=codex:msg=QWxsIGRvbmU\\007'\nread x\nexit 0\n");
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    let opened = host.command(&["open", "--", "/bin/sh"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, "1280 800");
+    let name = format!("local.{id}");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.says == "~/Orbit"));
+    assert!(agent_row(&mut app, &name).is_none(), "{}", app.scene());
+    let run = format!("{}\r", host.0.join("codex").display());
+    host.ok(&["write", &id, &run]);
+    agent_reads(&mut app, &name, "quiet back - Codex | ");
+    host.ok(&["write", &id, "\r"]);
+    agent_reads(&mut app, &name, "done back now Codex | All done");
+    // Left, what it came to waits to be seen, and then the tab is a shell's.
+    host.ok(&["write", &id, "\r"]);
+    until(|| host.ok(&["read", &id]).trim_end().ends_with(['$', '#']));
+    agent_reads(&mut app, &name, "done back now Codex | All done");
+    app.click(&format!("agent {name}"));
+    until(|| agent_row(&mut app, &name).is_none());
+    // Another that is started there is another, also while the window is new.
+    host.ok(&["write", &id, &run]);
+    agent_reads(&mut app, &name, "quiet front - Codex | ");
+    host.ok(&["handoff"]);
+    agent_reads(&mut app, &name, "quiet front - Codex | ");
+}
+
 /// What a project's line says of it: whether it is folded, how many agents
 /// are there and the state that asks most.
 fn fold(app: &mut App, name: &str) -> String {

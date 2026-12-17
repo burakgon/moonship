@@ -937,9 +937,18 @@ impl Layout {
         }
     }
 
+    /// Whether a Terminal waits to be looked at.
+    pub fn unseen(&self, id: u32) -> bool {
+        self.unseen.contains(&id)
+    }
+
     /// Whether a Terminal's records are what a program found gone left.
     pub fn gone(&self, id: u32) -> bool {
         self.gone.contains(&id)
+    }
+
+    pub fn all_gone(&self) -> impl Iterator<Item = u32> {
+        self.gone.iter().copied()
     }
 
     /// Returns whether anything changed.
