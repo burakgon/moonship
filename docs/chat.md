@@ -96,7 +96,8 @@ and then either what changed since `n` (a `gone` if anything went, one or more `
 or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`); then the `state`.
 `{"ready":true,"n":815}` ends this first part. Every line of the first part carries the `n` it brings the client to. An
 epoch is one run of numbering; it changes when the program starts anew or the conversation is cleared. A client with
-another epoch drops what it held.
+another epoch drops what it held. An id is never another item's later, in an epoch to come either: what a client keeps by
+it, such as a picture, stays right.
 
 ### What the program tells
 

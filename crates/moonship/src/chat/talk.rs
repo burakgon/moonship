@@ -92,6 +92,10 @@ pub struct Talk {
     ids: HashMap<String, usize>,
     gone: Vec<(String, u64)>,
     next_id: u64,
+    /// What its own ids begin with: "i", and for a conversation that is kept
+    /// nowhere its epoch, too. The next one to follow it counts anew, and
+    /// what a client keeps by an id, such as a picture, is not that one's.
+    own: String,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -134,6 +138,7 @@ impl Talk {
         let journal = Journal::create(path, &head).map_err(io)?;
         let _ = std::fs::remove_file(path);
         let mut talk = Self::with(chat, head, journal, Vec::new());
+        talk.own = format!("i{}-", talk.epoch.get(..6).unwrap_or_default());
         talk.files = Some(path.with_extension("files"));
         talk.pictures = Shelf::loose(path.with_extension("pictures"));
         Ok(talk)
@@ -205,6 +210,7 @@ impl Talk {
             ids: HashMap::with_capacity(seen.len()),
             gone: Vec::new(),
             next_id: 1,
+            own: "i".into(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -287,7 +293,7 @@ impl Talk {
     }
 
     pub fn new_id(&mut self) -> String {
-        let id = format!("i{}", self.next_id);
+        let id = format!("{}{}", self.own, self.next_id);
         self.next_id += 1;
         id
     }
@@ -1537,6 +1543,17 @@ mod tests {
 
     fn last_state(talk: &Talk) -> J {
         talk.state()
+    }
+
+    #[test]
+    fn what_is_said_to_a_conversation_kept_nowhere_never_has_an_id_of_one_before() {
+        let begin = || {
+            let path = std::env::temp_dir().join(format!("ms-fleeting-{}", journal::new_id().unwrap()));
+            Talk::fleeting("0123456789abcdef0123456789abcdef", J::obj(), &path).unwrap()
+        };
+        let (mut one, mut next) = (begin(), begin());
+        let ids = [one.new_id(), one.new_id(), next.new_id(), next.new_id()];
+        assert!(ids.iter().all(|id| id.starts_with('i') && ids.iter().filter(|other| *other == id).count() == 1), "{ids:?}");
     }
 
     #[test]

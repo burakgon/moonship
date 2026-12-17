@@ -658,6 +658,16 @@ fn an_antigravity_in_a_terminal_shows_as_a_chat_whose_links_open_files() {
     let mut app = open(&host);
     app.ask("focus in");
     assert!(!app.scene().contains("\nbutton show-"), "nothing was said yet: {}", app.scene());
+    // It sets no title: its tab has its name for as long as it is there.
+    let called = |app: &mut App, name: &str| {
+        let mut tab = String::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while !tab.ends_with(&format!(" {name}")) {
+            assert!(std::time::Instant::now() < deadline, "not {name}: {tab}");
+            tab = app.scene().lines().find(|l| l.starts_with(&format!("tab {id} "))).unwrap_or_default().to_owned();
+        }
+    };
+    called(&mut app, "Antigravity");
     say("begun in a terminal", "You said: begun in a terminal");
     see(&mut app, "\nbutton show-chat ");
     until(|| {
@@ -687,6 +697,38 @@ fn an_antigravity_in_a_terminal_shows_as_a_chat_whose_links_open_files() {
     assert!(!app.scene().contains("\nfile-"), "{}", app.scene());
     follow(&mut app, "notes", &format!("file://{}/my%20notes.md#L2", folder.display()));
     until(|| app.scene().lines().any(|l| l.starts_with("file-") && l.contains("my notes.md")) && !app.scene().contains("no longer in the project"));
+    host.ok(&["write", &id, "/exit\r"]);
+    called(&mut app, "sh");
+}
+
+/// What a Codex or an Antigravity in a Terminal of another computer says is
+/// a chat here, too: read, written to and answered through the Bridge.
+#[test]
+fn a_codex_and_an_antigravity_on_the_host_are_chats_through_the_bridge() {
+    let pair = Pair::new();
+    for (name, script, title) in [
+        ("agy", include_str!("../chat/agy.pl"), "Stand-in Antigravity in a terminal"),
+        ("codex", include_str!("../chat/shared.pl"), "Stand-in Codex in a terminal"),
+    ] {
+        let (id, say) = typed(&pair.there, name, script);
+        say(name, title);
+        say("begun in a terminal", "You said: begun in a terminal");
+        let here = |args: &[&str]| pair.here.command(&[&["--on", "studio", "chat"], args].concat()).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+        until(|| String::from_utf8_lossy(&here(&["read", &id]).stdout).contains("You said: begun in a terminal"));
+        assert!(here(&["send", &id, "approve cargo bench"]).status.success());
+        until(|| pair.there.ok(&["read", &id]).contains("cargo bench"));
+        let mut ask = String::new();
+        until(|| {
+            let read = String::from_utf8_lossy(&here(&["read", &id, "--json"]).stdout).into_owned();
+            ask = read.lines().find(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#)).unwrap_or_default().to_owned();
+            !ask.is_empty()
+        });
+        let ask = ask.split(r#""id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
+        let answered = here(&["answer", &id, &ask, "allow"]);
+        assert!(answered.status.success(), "{name}: {answered:?}");
+        until(|| pair.there.ok(&["read", &id]).contains("Finished."));
+        until(|| String::from_utf8_lossy(&here(&["read", &id]).stdout).contains("Finished."));
+    }
 }
 
 /// Codex typed in a shell: its conversation is a chat from its first message

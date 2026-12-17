@@ -205,6 +205,7 @@ sub acts {
         return $end->();
     }
     if ($word eq 'look') { step($t, 'VIEW_FILE', 'DONE', tool => ['read_file', { Path => $rest }], viewFile => { absolutePathUri => "file://$rest", mediaData => { mimeType => 'image/png', inlineData => 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAAA=' } }); return $end->() }
+    if ($word eq 'list') { return ends($t, join "\n", map { "$_. Step $_" } 1 .. $rest) }
     if ($word eq 'link') { my ($name, $address) = $rest =~ /^(\S+) (.*)/; return ends($t, "[$name]($address) is there.") }
     if ($word eq '/compact') { my $n = step($t, 'CHECKPOINT', 'GENERATING', checkpoint => {}); return after(0.2, sub { now($t, $n, 'DONE'); ended($t, 'NO_TOOL_CALL') }) }
     if ($word eq 'fail') { step($t, 'ERROR_MESSAGE', 'DONE', errorMessage => { shouldShowUser => $yes, error => { userErrorMessage => 'The model is at capacity.', fullError => 'HTTP 503' } }); return ended($t, 'ERROR') }
@@ -264,7 +265,8 @@ END { unlink "$data/daemon/cli_" . $listener->sockport . '.json' if $listener }
 # Its Terminal's side.
 sub line {
     my ($line) = @_;
-    if ($line eq '/exit') { exit 0 }
+    # As the real one, which is idle as soon as something is typed.
+    if ($line eq '/exit') { status('idle'); exit 0 }
     if ($line eq '/clear') { shows(uuid()); status('idle'); return printed('a new conversation') }
     if ($line =~ m{^/open (\d+)}) { my $t = (grep { !$_->{of} } sort { $a->{n} <=> $b->{n} } values %talks)[$1]; shows($t->{id}); return printed('opened') }
     if ($line =~ m{^/rewind (\d+)}) {
