@@ -413,10 +413,11 @@ fn open(command: &[&str], parent: Option<u32>, tab: bool) -> Result<(), String> 
         agents::pin(&mut argv);
     }
     // The program starts where this command runs, with what it has.
+    let opener = cli::terminal().filter(|_| !tab && !remote).map(|id| format!("MOONSHIP_TERMINAL={id}"));
     let env = std::env::vars_os()
-        .filter(|_| !remote)
-        .filter(|(k, _)| !tab || k != "MOONSHIP_TERMINAL")
+        .filter(|(k, _)| !remote && k != "MOONSHIP_TERMINAL")
         .filter_map(|(k, v)| Some(format!("{}={}", k.into_string().ok()?, v.into_string().ok()?)))
+        .chain(opener)
         .collect();
     let cwd = cwd.display().to_string();
     let request = match parent {

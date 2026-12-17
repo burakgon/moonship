@@ -8,17 +8,27 @@ impl Core {
         self.terminals.get(&id).is_some_and(|t| !t.ended && t.exit_status.is_none())
     }
 
-    pub(super) fn owner_of(&self, mut pid: Pid) -> Option<u32> {
+    /// The Terminal process `pid` works for: the one it runs in, or, for
+    /// what an agent runs outside its Terminal, the one that shows the
+    /// conversation it is run for. A session Claude Code took to the
+    /// background runs its own; Codex's are run by the server all of a
+    /// person's Codex share, and name their conversation.
+    pub(super) fn owner_of(&self, pid: Pid) -> Option<u32> {
+        let mut at = pid;
         for _ in 0..64 {
-            if pid <= 1 {
+            if at <= 1 {
                 break;
             }
-            if let Some((&id, _)) = self.terminals.iter().find(|(_, t)| !t.ended && t.exit_status.is_none() && t.pid == pid) {
+            let here = |id: u32, t: &Terminal| !t.ended && t.exit_status.is_none() && (t.pid == at || self.layout.shown_from_background(id) == Some(at));
+            if let Some((&id, _)) = self.terminals.iter().find(|(id, t)| here(**id, t)) {
                 return Some(id);
             }
-            pid = sys::process(pid)?.parent;
+            at = sys::process(at)?.parent;
         }
-        None
+        let thread = codex::runs(pid)?;
+        let shows = |id: &u32| self.layout.conversation(*id).is_some_and(|shown| shown.agent == "codex" && shown.session == thread);
+        let chats = || self.layout.chats().into_iter().map(|(id, _)| id).find(|&id| self.live(id) && crate::chat::session_of(id).as_deref() == Some(&thread));
+        self.terminals.keys().copied().find(|id| self.live(*id) && shows(id)).or_else(chats)
     }
 
     /// Unlike the CLI an MCP child can never stand in for a user, name

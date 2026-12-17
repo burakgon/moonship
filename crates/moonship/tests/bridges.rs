@@ -27,8 +27,8 @@ impl Client {
             .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin");
         // The agents' own folders are the made-up home's, never those of
-        // whoever runs the tests.
-        for folder in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX"] {
+        // whoever runs the tests; and they are no commands of an agent's.
+        for folder in ["CODEX_THREAD_ID", "CLAUDE_JOB_DIR", "CLAUDE_CODE_SESSION_KIND", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX"] {
             c.env_remove(folder);
         }
         c

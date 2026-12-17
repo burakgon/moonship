@@ -87,6 +87,5 @@ pub(super) fn locks(home: &Path) -> Option<PathBuf> {
 /// it there.
 pub(super) fn running(home: &Path, held: &Held) -> HashSet<String> {
     let Some(folder) = locks(home) else { return HashSet::new() };
-    let shared = |pid| crate::sys::arguments(pid).iter().any(|word| word == "app-server");
-    held.in_folder(&folder).filter(|(_, pid)| !shared(*pid)).map(|(id, _)| id.to_owned()).collect()
+    held.in_folder(&folder).filter(|(_, pid)| !crate::codex::serves(*pid)).map(|(id, _)| id.to_owned()).collect()
 }

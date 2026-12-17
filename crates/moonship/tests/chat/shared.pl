@@ -191,6 +191,14 @@ sub acts {
     }
     return command($t, $rest, 0, $end) if $word eq 'run';
     return command($t, $rest, 1, $end) if $word eq 'approve';
+    if ($word eq 'really') {
+        # Run for real, as Codex runs what it runs: below its server, for this conversation.
+        local $ENV{CODEX_THREAD_ID} = $t->{id};
+        open my $ran, '-|', '/bin/sh', '-c', "$rest 2>&1" or die "cannot run: $!";
+        local $/;
+        says($t, 'It said: ' . (<$ran> // ''));
+        return ended($t, 'completed');
+    }
     if ($word eq 'behind') {
         started($t, { type => 'commandExecution', id => 'behind-1', command => $rest, commandActions => [], status => 'inProgress' });
         return $end->();
@@ -366,8 +374,9 @@ sub line {
         exit 0 if $line eq '/quit';
         # Taken back at the server it joined: told there in a moment.
         if ($line eq '/rewind' && open my $file, '>', "$home/stand-in-rewind") { print $file $ARGV[-1]; close $file; return shown('rewinding') }
-        # In the conversation it began there, said there.
-        if (!grep({ $_ eq 'resume' } @ARGV) && open my $file, '>', "$home/stand-in-say") { print $file $line; close $file }
+        # In the conversation it began there, or goes on with, said there.
+        my $id = grep({ $_ eq 'resume' } @ARGV) ? $ARGV[-1] : '';
+        if (open my $file, '>', "$home/stand-in-say.new") { print $file "$id\n$line"; close $file; rename "$home/stand-in-say.new", "$home/stand-in-say" }
         return shown("typed: $line");
     }
     if ($line =~ m{^/new}) { report('clear=1'); $thread = undef; $next = uuid(); status('idle'); return shown('a new conversation') }
@@ -434,7 +443,7 @@ else {
 }
 $next = uuid();
 shown('Stand-in Codex in a terminal');
-shown("resumed $ARGV[-1]") if $joins && grep { $_ eq 'resume' } @ARGV;
+if ($joins && grep { $_ eq 'resume' } @ARGV) { tells({ id => $ARGV[-1] }); shown("resumed $ARGV[-1]") }
 # Codex's own program begins a conversation of its own as it starts, at the server it joined.
 if ($joins && !grep({ $_ eq 'resume' } @ARGV) && open my $file, '>', "$home/stand-in-begin") { print $file getcwd(); close $file }
 status('idle');
@@ -494,10 +503,11 @@ while (1) {
         $there = begun(undef, cwd => $cwd);
         note($there, 'thread/started', thread => thread_of($there));
     }
-    if ($daemon && $there && open my $file, '<', "$home/stand-in-say") {
-        chomp(my $line = <$file> // '');
+    if ($daemon && open my $file, '<', "$home/stand-in-say") {
+        chomp(my ($id, $line) = <$file>);
         close $file;
         unlink "$home/stand-in-say";
-        begins($there, [{ type => 'text', text => $line }], undef);
+        my $t = $id ? $threads{$id} : $there;
+        begins($t, [{ type => 'text', text => $line }], undef) if $t;
     }
 }

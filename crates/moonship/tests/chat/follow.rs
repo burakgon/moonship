@@ -924,6 +924,48 @@ fn a_chat_shows_the_conversation_its_terminal_shows_once_claude_code_left_its_ow
     offered(&ms, &id, false);
 }
 
+/// Claude Code's service runs what a session in the background runs, with the
+/// environment of the Terminal it was first started in: whose it is, the
+/// Core says, by what each Terminal shows.
+#[test]
+fn what_a_session_in_the_background_runs_is_the_terminals_that_shows_it() {
+    let ms = agents();
+    assert!(ms.command(&["skill", "setup", "--agent", "claude"]).output().unwrap().status.success());
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    ms.ok(&["write", &id, "park Alpha\r"]);
+    shows(&ms, &id, LIST);
+    ms.ok(&["write", &id, "\x1b"]);
+    offered(&ms, &id, true);
+    let said = |file: &str| {
+        let (path, deadline) = (ms.dir.join(file), Instant::now() + Duration::from_secs(10));
+        loop {
+            match std::fs::read_to_string(&path) {
+                Ok(text) if text.ends_with("end\n") => return text,
+                _ => assert!(Instant::now() < deadline, "nothing in {file}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let run = ms.dir.join("run-there");
+    std::fs::write(&run, "echo \"has $MOONSHIP_TERMINAL\"; moonship capabilities --json; moonship hook claude; moonship open -- sleep 60; echo end\n").unwrap();
+    let behind = |pause: &str, file: &str, n: usize| say(&ms, &id, &format!("behind {pause}sh {} > {} 2>&1", run.display(), ms.dir.join(file).display()), "left to it", n);
+    behind("", "one", 1);
+    let place = said("one");
+    assert!(place.contains("has 99\n") && place.contains(&format!("\"terminal\":{id}")), "{place}");
+    assert!(place.contains(&format!("You're running in a Moonship Terminal, number {id}.\n\nYour shell's MOONSHIP_TERMINAL is another's: yours is {id}. Available")), "{place}");
+    // What it opens is that Terminal's Helper.
+    assert!(ms.ok(&["layout"]).lines().any(|line| line.starts_with("helper ") && line.ends_with(&format!(" {id}"))), "{place}");
+    // Left for the list, it goes on and is in none: what it opens now is a
+    // tab.
+    behind("sleep 1; ", "two", 2);
+    ms.ok(&["write", &id, "park\r"]);
+    shows(&ms, &id, LIST);
+    let place = said("two");
+    assert!(place.contains("\"terminal\":null") && place.contains("This computer runs Moonship."), "{place}");
+    assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 1, "{}", ms.ok(&["layout"]));
+}
+
 /// The program that follows the conversation in Terminal `id`. Other tests
 /// have one for a Terminal of that number, too.
 fn follower(ms: &Moonship, id: &str) -> String {

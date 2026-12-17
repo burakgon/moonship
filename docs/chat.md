@@ -101,8 +101,8 @@ Who may do what: a client speaks for a program in one of the person's Terminals 
 from the Keeper; when its session was begun by a Terminal's program, or its controlling terminal is a Terminal's (a
 program put in the background with `&` or `nohup` keeps both); when it runs any program but Moonship's own (`moonship`,
 through which windows, phones over the Bridge and a person's commands speak); or when it says `{"inside":true}`, at any
-time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL` or `MOONSHIP_CHAT` is set
-says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
+time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
+`CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
 `commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry `"by":"Terminal
 4"`. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
 accident or by a simple trick; it is no wall against a program that runs as the same user and is out to deceive (one

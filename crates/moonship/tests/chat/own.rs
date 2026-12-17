@@ -473,6 +473,64 @@ fn records(ms: &Moonship) -> String {
     name.trim_end_matches(".jsonl").rsplit('-').take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("-")
 }
 
+/// What `line`, run for real by Codex for the chat of `client`, says.
+fn runs(client: &mut Client, line: &str) -> String {
+    send(client, &format!("really {line}"));
+    let said = turn(client, "done");
+    said.rsplit_once("It said: ").unwrap_or_else(|| panic!("{said}")).1.to_owned()
+}
+
+#[test]
+fn what_codex_runs_knows_the_terminal_that_shows_its_conversation_whoever_started_its_server() {
+    let ms = agents();
+    stand_in(&ms);
+    // The server is started for the first, and has its number for ever.
+    let (first, mut one, _) = chat(&ms, &["--first", "hello"]);
+    turn(&mut one, "done");
+    let (second, mut other, _) = chat(&ms, &[]);
+    let place = "echo \"it has $MOONSHIP_TERMINAL\"; moonship capabilities --json | tr ',' '\\n' | grep '\"terminal\":[0-9n]'";
+    let said = runs(&mut other, place);
+    assert!(said.contains(&format!("it has {first}")) && said.contains(&format!(r#"\"terminal\":{second}"#)), "{said}");
+    // What it opens is its own Terminal's Helper, and runs for no one else.
+    let said = runs(&mut other, "id=$(moonship open -- /bin/sh -c 'echo \"for [$CODEX_THREAD_ID] in $MOONSHIP_TERMINAL\"; sleep 30'); echo \"opened $id.\"; moonship open --tab -- /bin/sleep 30");
+    let helper = said.strip_prefix("opened ").unwrap().split('.').next().unwrap().to_owned();
+    let layout = ms.ok(&["layout"]);
+    assert!(layout.contains(&format!("helper {helper} {second}\n")) && layout.matches("helper ").count() == 1, "{layout}");
+    ms.wait_for_screen(&helper, |rows| rows.iter().any(|row| *row == format!("for [] in {helper}")));
+    // It sends as its Terminal, and answers for nobody.
+    runs(&mut other, &format!("moonship chat send {first} 'from the other'"));
+    let heard = one.until(|l| l.contains(r#""text":"from the other""#)).pop().unwrap();
+    assert!(heard.contains(&format!(r#""by":"Terminal {second}""#)), "{heard}");
+    let asking = play(&ms, CARD);
+    Client::hello(&ms, &asking, r#"{"hello":1,"app":"t","last":0}"#).0.until(|l| l.contains(r#""asks":["i4"]"#));
+    let said = runs(&mut other, &format!("env -u MOONSHIP_TERMINAL moonship chat answer {asking} i4 allow"));
+    assert!(said.contains("Only a person answers this, in a window or on a phone."), "{said}");
+    // The same conversation in Codex's own program, one more client of that
+    // server; and in none, once that is closed.
+    let session = thread(&ms);
+    ms.ok(&["close", &second]);
+    let there = ms.open(&["codex", "resume", &session]);
+    ms.wait_for_screen(&there, |rows| rows.iter().any(|r| r.contains(&format!("resumed {session}"))));
+    let told = |file: &str, wanted: &str| {
+        let (path, deadline) = (ms.dir.join(file), Instant::now() + Duration::from_secs(10));
+        loop {
+            let said = std::fs::read_to_string(&path).unwrap_or_default();
+            if said.contains("\n") {
+                assert!(said.contains(&format!(r#""terminal":{wanted}"#)), "{said}");
+                return;
+            }
+            assert!(Instant::now() < deadline, "nothing in {file}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    ms.ok(&["write", &there, &format!("really moonship capabilities --json > '{}'\r", ms.dir.join("open").display())]);
+    told("open", &there);
+    ms.ok(&["write", &there, &format!("really sleep 1; moonship capabilities --json > '{}'\r", ms.dir.join("closed").display())]);
+    ms.wait_for_screen(&there, |rows| rows.iter().any(|r| r.starts_with("typed: really sleep 1")));
+    ms.ok(&["close", &there]);
+    told("closed", "null");
+}
+
 #[test]
 fn a_conversation_begun_in_a_chat_has_a_name_by_which_it_is_found_and_resumed_once_its_tab_is_closed() {
     let ms = agents();

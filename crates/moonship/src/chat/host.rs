@@ -76,6 +76,19 @@ pub fn socket_path(terminal: &str) -> PathBuf {
     crate::runtime::Runtime::locate().dir.join("chat").join(format!("{terminal}.sock"))
 }
 
+/// Where the chat of a Terminal, with its socket at `path`, says which
+/// conversation of its agent it has: what that agent runs outside the
+/// Terminal is known by it.
+fn session_path(path: &Path) -> PathBuf {
+    path.with_extension("session")
+}
+
+/// The conversation of its agent the chat in Terminal `terminal` has, once
+/// there is one.
+pub fn session_of(terminal: u32) -> Option<String> {
+    std::fs::read_to_string(session_path(&socket_path(&terminal.to_string()))).ok().filter(|session| !session.is_empty())
+}
+
 /// Listens at `path`: a socket of a program that has ended is taken over,
 /// one that answers is not, but for one that only follows the Terminal's
 /// conversation, which gives way to a chat (`take`). One program at a time
@@ -204,6 +217,8 @@ pub struct Host {
     reading: Option<std::sync::mpsc::Receiver<Vec<J>>>,
     /// The socket's own file: only it is removed at the end.
     own: Option<u64>,
+    /// The conversation of the agent's that was told beside the socket.
+    session: String,
     /// A chat starts in the Terminal: this one, which follows, gives way.
     yielded: bool,
 }
@@ -223,6 +238,8 @@ impl Host {
         }
         let quiet = std::env::var("MOONSHIP_CHAT_QUIET_MS").ok().and_then(|ms| ms.parse().ok()).map_or(QUIET, Duration::from_millis);
         let exe = std::env::current_exe().ok().and_then(|path| Some((identity(&path)?, path))).map(|(id, path)| (path, id));
+        // One that was killed here had no time to take back what it said.
+        let _ = std::fs::remove_file(session_path(&path));
         Ok(Host {
             talk,
             driver,
@@ -245,6 +262,7 @@ impl Host {
             going: None,
             leaving_front: None,
             own: identity(&path),
+            session: String::new(),
             reading: None,
             yielded: false,
             path,
@@ -526,6 +544,17 @@ impl Host {
         self.watched = fds;
     }
 
+    /// Says beside the socket which conversation of its agent this is, once
+    /// that changes: the Core knows by it whose a command is that Codex's
+    /// server runs. For one that follows, the Terminal's program said it.
+    fn tell_session(&mut self) {
+        let session = self.talk.head.str("session").unwrap_or_default();
+        if session != self.session && !self.driver.follows() {
+            self.session = session.to_owned();
+            let _ = std::fs::write(session_path(&self.path), session);
+        }
+    }
+
     /// Takes in what the driver told, then tells everyone what changed.
     fn settle(&mut self) {
         // A message held for the last agent to be gone goes once it is.
@@ -541,6 +570,7 @@ impl Host {
                 self.talk.apply(event, self.driver.as_mut());
             }
         }
+        self.tell_session();
         let working = self.talk.working();
         // A card that waits keeps the agent: it is asked of a person.
         if working || self.driver.busy() || !self.talk.asks().is_empty() {
@@ -779,6 +809,9 @@ impl Drop for Host {
         // A socket another program took over is that one's.
         if self.own.is_some() && identity(&self.path) == self.own {
             let _ = std::fs::remove_file(&self.path);
+            if !self.session.is_empty() {
+                let _ = std::fs::remove_file(session_path(&self.path));
+            }
         }
     }
 }

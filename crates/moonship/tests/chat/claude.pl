@@ -82,13 +82,27 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $start = sub {
         my ($called, $from) = @_;
         my $me = $$;
-        my $pid = fork() // die "fork: $!";
-        if (!$pid) {
+        # A service starts it: it is not below the program in the Terminal,
+        # and has another's number. It runs what `behind` wrote down for it.
+        pipe my $hears, my $tells or die "pipe: $!";
+        my $service = fork() // die "fork: $!";
+        if (!$service) {
             require POSIX;
-            close $_ for *STDIN, *STDOUT, *STDERR;
-            select undef, undef, undef, 0.05 while getppid() == $me;
+            my $pid = fork() // POSIX::_exit(1);
+            if ($pid) { syswrite $tells, "$pid\n"; POSIX::_exit(0) }
+            POSIX::setsid();
+            close $_ for $hears, $tells;
+            open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null';
+            @ENV{qw(CLAUDE_CODE_SESSION_KIND MOONSHIP_TERMINAL)} = ('bg', 99);
+            while (kill 0, $me) {
+                if (open my $file, '<', "$home/sessions/behind-$$") { my $line = <$file>; close $file; unlink "$home/sessions/behind-$$"; system '/bin/sh', '-c', $line }
+                select undef, undef, undef, 0.05;
+            }
             POSIX::_exit(0);
         }
+        close $tells;
+        chomp(my $pid = <$hears>);
+        waitpid $service, 0;
         my $job = { pid => $pid, session => sprintf('%08x-3333-4333-8333-%012x', $pid, time), name => $called };
         $job->{id} = substr $job->{session}, 0, 8;
         open my $to, '>', "$home/projects/stand-in/$job->{session}.jsonl" or die "transcript: $!";
@@ -401,6 +415,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 if ($how eq 'told') { $session = $jobs[$parked]{session}; $report->($jobs[$parked]{pid}) }
             } else { $lists->() }
             next;
+        }
+        # Run by the session shown, where that is: in the background.
+        if ($line =~ /^behind (.+)$/ && defined $shown) {
+            my $at = "$home/sessions/behind-$jobs[$shown]{pid}";
+            open my $to, '>', "$at.new"; print $to $1; close $to; rename "$at.new", $at;
+            $say->('left to it'); next;
         }
         # The session shown is called something else from now on.
         if ($line =~ /^name (\S+)$/ && defined $shown) {

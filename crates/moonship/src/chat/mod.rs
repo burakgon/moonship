@@ -9,6 +9,7 @@ mod drive;
 /// The id of the step a new workspace's setup is in a chat.
 pub use drive::setup::STEP as SETUP_STEP;
 mod host;
+pub use host::session_of;
 pub(crate) mod journal;
 pub mod js;
 pub mod pictures;
@@ -709,7 +710,7 @@ pub fn bridge(mut channel: UnixStream, terminal: u32, inside: bool) {
 /// Whether this command runs in a Terminal, or below an agent of a chat:
 /// both say so in what every process they start inherits.
 fn in_terminal() -> bool {
-    std::env::var_os("MOONSHIP_TERMINAL").is_some() || std::env::var_os(drive::process::MARK).is_some()
+    [&"MOONSHIP_TERMINAL", &drive::process::MARK, &crate::codex::THREAD].into_iter().any(|name| std::env::var_os(name).is_some())
 }
 
 /// Answers, a change of form: a person's, never a program's in a Terminal.
@@ -788,9 +789,9 @@ fn stream(id: &str) -> Result<UnixStream, String> {
 fn hello(stream: UnixStream, last: usize) -> Result<Line, String> {
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
     let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
-    let by = match std::env::var("MOONSHIP_TERMINAL") {
-        Ok(terminal) => format!("Terminal {terminal}"),
-        Err(_) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
+    let by = match crate::cli::terminal() {
+        Some(terminal) => format!("Terminal {terminal}"),
+        None => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
     };
     let hello = J::obj().with("hello", 1u64).with("app", format!("cli {}", env!("CARGO_PKG_VERSION"))).with("by", by).with("last", last);
     // In a Terminal it says so first: then it may read, send and stop only.

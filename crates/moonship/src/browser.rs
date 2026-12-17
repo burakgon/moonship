@@ -116,7 +116,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         println!("{HELP}");
         return Ok(());
     }
-    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|id| id.parse::<u32>().ok()).unwrap_or_default();
+    let terminal = cli::terminal().unwrap_or_default();
     // The path belongs to the CLI, never to a web page or the App.
     let (args, output) = match args {
         ["screenshot" | "fullpage", _, path] => (&args[..2], Some(*path)),

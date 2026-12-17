@@ -102,6 +102,10 @@ impl Moonship {
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
             .env_remove("MOONSHIP_TERMINAL")
+            // An agent may run the tests: they are not its commands.
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("CLAUDE_JOB_DIR")
+            .env_remove("CLAUDE_CODE_SESSION_KIND")
             // Where Claude Code, Codex, OpenCode, Pi and Ghostty keep their
             // settings when told: the user's, which the home of its own
             // must not lead past.
@@ -10740,9 +10744,23 @@ fn told(id: &str, call: &str) -> String {
 }
 
 fn told_with_agents(id: &str, call: &str, names: &str) -> String {
+    told_where(&format!("You're running in a Moonship Terminal, number {id}.\n\nYour shell has MOONSHIP_TERMINAL={id}."), call, names)
+}
+
+/// What it tells one that runs where no Terminal can be named: how to look.
+fn told_to_look(call: &str) -> String {
+    told_where(
+        "This computer runs Moonship. `moonship capabilities --json` tells as `terminal`\n\
+         which Moonship Terminal you're running in, or null if you're in none.\n\n\
+         Your shell's MOONSHIP_TERMINAL can be another conversation's. Don't use it.",
+        call,
+        "none",
+    )
+}
+
+fn told_where(place: &str, call: &str, names: &str) -> String {
     format!(
-        "You're running in a Moonship Terminal, number {id}.\n\n\
-         Your shell has MOONSHIP_TERMINAL={id}. Available agents here: {names}.\n\
+        "{place} Available agents here: {names}.\n\
          Run `moonship capabilities --json` for verified actions and limits here.\n\
          Run `moonship agents --json` to refresh. Use `moonship ask --json NAME \"question\"`\n\
          for advice, then `moonship ask @NUMBER \"follow-up\"` with the returned terminal.\n\
@@ -10768,7 +10786,9 @@ fn a_hook_tells_a_conversation_it_runs_in_moonship_only_where_the_skill_is_set_u
     let home = ms.dir.join("home");
     let (claudes, shared) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".agents/skills/moonship/SKILL.md"));
     // What `moonship hook <agent>` says in Terminal `terminal`, or in none:
-    // it never fails, and never complains.
+    // it never fails, and never complains. Codex's is run by the server all
+    // its conversations share, with the environment of the Terminal that was
+    // started in: here, where no Core knows more, it names none.
     let said = |agent: &str, terminal: Option<&str>| {
         let mut command = ms.command(&["hook", agent]);
         command.env("PATH", "/bin:/usr/bin");
@@ -10784,9 +10804,9 @@ fn a_hook_tells_a_conversation_it_runs_in_moonship_only_where_the_skill_is_set_u
     // Set up for one agent, it speaks to that one, of its own way to call
     // a skill.
     skill(&ms, &[], &["setup", "--agent", "codex"]);
-    assert_eq!([said("codex", Some("7")), said("claude", Some("7"))], [told("7", "$moonship"), String::new()]);
+    assert_eq!([said("codex", Some("7")), said("claude", Some("7"))], [told_to_look("$moonship"), String::new()]);
     skill(&ms, &[], &["setup", "--agent", "claude"]);
-    assert_eq!([said("codex", Some("12")), said("claude", Some("12"))], [told("12", "$moonship"), told("12", "/moonship")]);
+    assert_eq!([said("codex", Some("12")), said("claude", Some("12"))], [told_to_look("$moonship"), told("12", "/moonship")]);
     // Not in a Moonship Terminal, or in one whose number is none: nothing.
     for terminal in [None, Some(""), Some("seven"), Some("7; echo pwned"), Some("-1"), Some("+7"), Some("7.5"), Some(" 7")] {
         assert_eq!([said("codex", terminal), said("claude", terminal)], ["", ""], "{terminal:?}");
@@ -10795,7 +10815,7 @@ fn a_hook_tells_a_conversation_it_runs_in_moonship_only_where_the_skill_is_set_u
     // skill of another's is not the user's word.
     std::fs::write(&shared, format!("---\nname: moonship\ndescription: Older.\n---\n{SKILL_MARK}\n")).unwrap();
     std::fs::write(&claudes, "---\nname: moonship\ndescription: Mine.\n---\n").unwrap();
-    assert_eq!([said("codex", Some("7")), said("claude", Some("7"))], [told("7", "$moonship"), String::new()]);
+    assert_eq!([said("codex", Some("7")), said("claude", Some("7"))], [told_to_look("$moonship"), String::new()]);
     std::fs::remove_file(&shared).unwrap();
     assert_eq!(said("codex", Some("7")), "");
 
@@ -10816,7 +10836,7 @@ fn a_hook_tells_a_conversation_it_runs_in_moonship_only_where_the_skill_is_set_u
             assert!(out.status.success() && out.stderr.is_empty(), "{shell}: {out:?}");
             String::from_utf8(out.stdout).unwrap()
         };
-        assert_eq!([run(Some(&moonship)), run(None), run(Some("")), run(Some("/nowhere/moonship"))], [told("7", "$moonship"), String::new(), String::new(), String::new()], "{shell}");
+        assert_eq!([run(Some(&moonship)), run(None), run(Some("")), run(Some("/nowhere/moonship"))], [told_to_look("$moonship"), String::new(), String::new(), String::new()], "{shell}");
     }
 }
 

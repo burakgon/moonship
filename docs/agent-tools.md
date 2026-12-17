@@ -17,7 +17,7 @@ Replace `studio` with a saved computer. A failed remote check leaves that comput
 | Field in schema 1 | How to use it |
 |---|---|
 | `computer`, `remote`, `core`, `coreVersion` | Confirm the destination and version. An older Core can still answer compatible commands such as `agents`. |
-| `terminal`, `role` | The Core checks the actual process tree. When launched outside it, use a known opening Terminal with `--parent` for agent commands that support it. Never guess a number from focus. |
+| `terminal`, `role` | The Core checks the actual process tree, and for what Codex’s shared server or a background session of Claude Code runs, which Terminal shows its conversation. There `MOONSHIP_TERMINAL` can be another’s. When launched outside a Terminal, use a known opening Terminal with `--parent` for agent commands that support it. Never guess a number from focus. |
 | `canAsk`, `canAssign`, `canSignal`, `browser` | Check current conditions before acting. The Core checks again on each request. Approval to change files, access private pages or share data must come from the user. |
 | `programs` | Distinguish an installed executable from settings alone. `skill` and `questionHooks` report local files. A null value means the check is inapplicable or unavailable. Hook trust and sign-in remain under the agent's control. |
 | `topics` | Each entry has a short explanation, availability, limits and command templates. Run `moonship capabilities TOPIC` for focused help. Some features only have an App interface. |

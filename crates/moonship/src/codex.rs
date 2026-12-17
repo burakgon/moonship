@@ -72,6 +72,33 @@ pub fn shares(pid: sys::Pid) -> bool {
     server(pid).is_some() && !sys::open_files(pid).iter().any(lock)
 }
 
+/// What names the conversation a command of Codex's is run for, in that
+/// command's environment.
+pub const THREAD: &str = "CODEX_THREAD_ID";
+
+/// Whether process `pid` is the server a person's Codex share.
+pub fn serves(pid: sys::Pid) -> bool {
+    sys::arguments(pid).iter().any(|word| word == "app-server")
+}
+
+/// The conversation Codex's server runs process `pid` for, if it does. What
+/// it runs is in no Terminal, and has the MOONSHIP_TERMINAL of the one the
+/// server was first started in: another's, or one long closed.
+pub fn runs(pid: sys::Pid) -> Option<String> {
+    let thread = sys::variable(pid, THREAD)?.into_string().ok().filter(|id| resume::uuid(id))?;
+    let mut at = pid;
+    for _ in 0..64 {
+        if at <= 1 {
+            return None;
+        }
+        if serves(at) {
+            return Some(thread);
+        }
+        at = sys::process(at)?.parent;
+    }
+    None
+}
+
 /// The process of a Codex in the group of programs `front` leads.
 pub fn in_front(front: sys::Pid) -> Option<sys::Pid> {
     sys::nearest(front, |pid| is(&sys::arguments(pid)))

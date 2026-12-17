@@ -161,9 +161,11 @@ of the Terminal it runs in: yours.
     moonship status              every Agent: its Terminal, its Status
 
 A background tool can lack MOONSHIP_TERMINAL even when its conversation
-is in Moonship. Use the Terminal number from your startup hook when you
-know it. Never infer your identity from the selected row. Without that
-context, use Moonship only when the user asks for it by name.
+is in Moonship. One of Codex's can have another's: all conversations of
+Codex share a server. `moonship capabilities --json` tells yours as
+`terminal`, and null if you are in none. Use that number, or the one from
+your startup hook. Never infer your identity from the selected row.
+Without that context, use Moonship only when the user asks for it by name.
 
 ## Moonship's words
 
@@ -589,10 +591,28 @@ pub fn tell_context(agent: Agent) {
     let invoked = agent.invoked();
     let available = crate::directory::available();
     let names = if available.is_empty() { "none".into() } else { available.join(", ") };
-    let text = format!(
-        "You're running in a Moonship Terminal, number {terminal}.
+    // Nothing tells a hook of Codex's whether it is run by a server of its
+    // own or by the one all share. Only the Core can, if the conversation is
+    // shown yet.
+    let place = match if agent == Agent::Codex || crate::cli::borrowed() { crate::cli::owner() } else { terminal.parse().ok() } {
+        Some(id) if terminal.parse() == Ok(id) => format!(
+            "You're running in a Moonship Terminal, number {id}.
 
-Your shell has MOONSHIP_TERMINAL={terminal}. Available agents here: {names}.
+Your shell has MOONSHIP_TERMINAL={id}."
+        ),
+        Some(id) => format!(
+            "You're running in a Moonship Terminal, number {id}.
+
+Your shell's MOONSHIP_TERMINAL is another's: yours is {id}."
+        ),
+        None => "This computer runs Moonship. `moonship capabilities --json` tells as `terminal`
+which Moonship Terminal you're running in, or null if you're in none.
+
+Your shell's MOONSHIP_TERMINAL can be another conversation's. Don't use it."
+            .to_owned(),
+    };
+    let text = format!(
+        "{place} Available agents here: {names}.
 Run `moonship capabilities --json` for verified actions and limits here.
 Run `moonship agents --json` to refresh. Use `moonship ask --json NAME \"question\"`
 for advice, then `moonship ask @NUMBER \"follow-up\"` with the returned terminal.

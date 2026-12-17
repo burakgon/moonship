@@ -136,6 +136,41 @@ pub fn reconnect_while(wanted: impl Fn() -> bool) -> Option<UnixStream> {
     None
 }
 
+/// How long the Core may take to say which Terminal a program works for: a
+/// hook must not hold its agent up.
+const OWNER: Duration = Duration::from_millis(500);
+
+/// The Terminal this program works for, as the running Core finds it: also
+/// for what an agent runs outside its Terminal, where the environment names
+/// the one the agent's server was first started in.
+pub fn owner() -> Option<u32> {
+    let mut stream = connect_running().ok()??;
+    stream.set_write_timeout(Some(OWNER)).ok()?;
+    stream.set_read_timeout(Some(OWNER)).ok()?;
+    match exchange(&mut stream, &Request::Owner { pid: std::process::id() }) {
+        Ok(Reply::Owner { id }) => Some(id),
+        _ => None,
+    }
+}
+
+/// Whether the environment may name another conversation's Terminal. One
+/// server runs what all of a person's Codex run, and one service of Claude
+/// Code's the sessions it has in the background: both keep the environment
+/// of the Terminal they were first started in.
+pub fn borrowed() -> bool {
+    let background = std::env::var("CLAUDE_CODE_SESSION_KIND").is_ok_and(|kind| kind == "bg");
+    background || [crate::codex::THREAD, "CLAUDE_JOB_DIR"].into_iter().any(|name| std::env::var_os(name).is_some())
+}
+
+/// The Terminal this command was run in: the one the environment names,
+/// or, where that may be another's, the one the Core finds.
+pub fn terminal() -> Option<u32> {
+    if borrowed() && crate::bridge::selected().is_none() {
+        return owner();
+    }
+    std::env::var("MOONSHIP_TERMINAL").ok()?.parse().ok()
+}
+
 /// Asks the Core only if one is running.
 pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
     let Some(mut stream) = connect_running()? else { return Ok(None) };
