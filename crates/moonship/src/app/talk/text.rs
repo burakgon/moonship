@@ -3,7 +3,7 @@
 //! is laid out keeps, for each run of a line, where it was written, so that
 //! a selection is copied as it was written.
 
-use super::markdown::{self, Align as Column, Block, Span, BOLD, CODE, ITALIC, STRIKE};
+use super::markdown::{self, ASIDE, Align as Column, BOLD, Block, CODE, ITALIC, STRIKE, Span};
 use crate::app::{
     card::{Paint, tint},
     files::syntax,
@@ -489,7 +489,11 @@ fn cut(text: &str, style: Style, room: f64) -> usize {
 fn add(line: &mut Line, at: &mut f64, span: &Span, text: &str, from: usize, style: Style, look: Look, pad: f64) {
     let code = span.style & CODE != 0;
     let strike = span.style & STRIKE != 0;
-    let ink = if span.link.is_some() { Ink::Accent } else { look.ink };
+    let ink = match span.link {
+        Some(_) => Ink::Accent,
+        None if span.style & ASIDE != 0 => Ink::Secondary,
+        None => look.ink,
+    };
     *at += pad;
     let width = wide(style, text);
     // The source of a character of a span: as many characters on from its

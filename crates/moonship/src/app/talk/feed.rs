@@ -4,6 +4,7 @@
 //! to the column's width, and kept until either changes.
 
 use super::asking::of_trust;
+use super::markdown::{ASIDE, Span};
 use super::model::{Conversation, Item};
 use super::text::{self, Ink, Laid, Line, Run};
 use crate::app::{glyphs::Style, icons::Icon};
@@ -35,6 +36,9 @@ pub enum Body {
     Note { laid: Rc<Laid>, tone: String, actions: Vec<(String, String)> },
     /// A card answered: what was answered and by whom.
     Answered { said: String, code: String, by: String, yes: bool },
+    /// Questions answered, each with its answer behind it, and where each
+    /// starts, in points from the first.
+    Given { laid: Rc<Laid>, tops: Vec<f64> },
     /// What a finished turn changed: a button that opens Changes.
     Summary { files: u64, add: u64, del: u64 },
     /// An item of a kind this window does not know, by its title.
@@ -239,7 +243,7 @@ fn width_key(how: Lay) -> i64 {
 /// The words a row holds, laid out, to be put in place of others.
 pub fn laid_slot(body: &mut Body) -> Option<&mut Rc<Laid>> {
     match body {
-        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => Some(laid),
+        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } => Some(laid),
         _ => None,
     }
 }
@@ -396,7 +400,7 @@ impl<'a> Builder<'a> {
             };
             // A turn that did nothing but answer folds to nothing; one that
             // was stopped, failed or was lost says so, steps or not.
-            let hidden = end == "done" && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i));
+            let hidden = end == "done" && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i) || decided(i));
             if !hidden || opened {
                 self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened }, Some(Act::Turn(turn.id.clone())));
             }
@@ -409,6 +413,7 @@ impl<'a> Builder<'a> {
                 for (k, item) in inside.iter().enumerate() {
                     let shown = match item.kind.as_str() {
                         "user" => true,
+                        "ask" => decided(item),
                         "text" => Some(k) == last,
                         "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last,
                         _ => false,
@@ -617,6 +622,16 @@ impl<'a> Builder<'a> {
                     return;
                 }
                 let answer = item.j.get("answer").cloned().unwrap_or_default();
+                let by = match answer.str("by").unwrap_or_default() {
+                    "" => String::new(),
+                    by if by == self.signature => "you, here".to_owned(),
+                    by => format!("you, on {by}"),
+                };
+                if item.str("of") == "choose" && item.str("state") != "gone" && !item.j.arr("questions").is_empty() {
+                    let (laid, tops) = given(item, &answer, &by, width - indent - GIVEN_LEFT);
+                    self.push(item, 0, Kind::Step, laid.height + 8., indent, width - indent, Body::Given { laid: Rc::new(laid), tops }, None);
+                    return;
+                }
                 let choice = answer.str("choice").unwrap_or_default();
                 let named = item.j.arr("choices").iter().find(|c| c.str("id") == Some(choice)).cloned();
                 let yes = named.as_ref().is_none_or(|c| !c.flag("no"));
@@ -624,15 +639,13 @@ impl<'a> Builder<'a> {
                     format!("{} (withdrawn)", item.str("title"))
                 } else if item.str("of") == "allow" && of_trust(item) {
                     if yes { "Trusted" } else { "Not trusted:" }.into()
-                } else if item.str("of") == "allow" {
+                } else {
                     match named.as_ref().and_then(|c| c.str("name")) {
                         Some(name) if yes && name.starts_with("Allow") && !name.contains(' ') => "Allowed".into(),
-                        Some(name) if !yes => format!("{name}:"),
+                        Some(name) if !yes && !item.str("code").is_empty() => format!("{name}:"),
                         Some(name) => name.to_owned(),
                         None => "Answered".into(),
                     }
-                } else {
-                    answered(item, &answer)
                 };
                 // The line may cut what was allowed; a press shows it whole.
                 // A change goes by its file's name.
@@ -645,11 +658,6 @@ impl<'a> Builder<'a> {
                 };
                 let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
                 let code = if item.j.flag("drawn") { code.trim_end_matches('␊').to_owned() } else { code };
-                let by = match answer.str("by").unwrap_or_default() {
-                    "" => String::new(),
-                    by if by == self.signature => "you, here".to_owned(),
-                    by => format!("you, on {by}"),
-                };
                 let open = !whole.is_empty() && self.opened.steps.contains(&item.id);
                 let act = (!whole.is_empty()).then(|| Act::Step(item.id.clone()));
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code, by, yes }, act);
@@ -891,22 +899,40 @@ fn found(out: &str) -> String {
     }
 }
 
-/// The answers a question card was given, in words.
-fn answered(item: &Item, answer: &crate::chat::js::J) -> String {
-    let mut said = vec![];
-    if let Some(answers) = answer.get("answers") {
-        for question in item.j.arr("questions") {
-            let id = question.str("id").unwrap_or_default();
-            for chosen in answers.arr(id) {
-                let chosen = chosen.as_str().unwrap_or_default();
-                let name = question.arr("choices").iter().find(|c| c.str("id") == Some(chosen)).and_then(|c| c.str("name"));
-                said.push(name.unwrap_or(chosen).to_owned());
-            }
+/// Where the words of questions answered start, right of their sign.
+pub const GIVEN_LEFT: f64 = 23.;
+
+/// The questions of a card that is over, each with its answer behind it,
+/// and where each starts.
+fn given(item: &Item, answer: &crate::chat::js::J, by: &str, room: f64) -> (Laid, Vec<f64>) {
+    let (mut laid, mut tops) = (Laid::default(), Vec::new());
+    let questions = item.j.arr("questions");
+    for (n, question) in questions.iter().enumerate() {
+        if n > 0 {
+            laid.height += 8.;
         }
+        tops.push(laid.height);
+        let span = |text: String, style: u8| Span { text, style, ..Span::default() };
+        let mut spans = vec![span(format!("{}  ", text::as_is(question.str("title").unwrap_or_default().trim())), ASIDE), span(text::as_is(&answered(question, answer)), 0)];
+        if n + 1 == questions.len() && !by.is_empty() {
+            spans.push(span(format!(" · {by}"), ASIDE));
+        }
+        laid.height += text::paragraph(&spans, text::Look { ink: Ink::Label, ..text::THOUGHT }, room, 0., laid.height, &mut laid.lines);
     }
-    if let Some(words) = answer.str("words") {
-        said.push(format!("“{words}”"));
-    }
+    (laid, tops)
+}
+
+/// Questions the person answered: what they decided stays in sight.
+fn decided(item: &Item) -> bool {
+    item.kind == "ask" && item.str("of") == "choose" && item.str("state") == "answered" && item.j.get("answer").is_some_and(|a| a.get("answers").is_some())
+}
+
+/// What was answered to one question of a card, in words.
+fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> String {
+    // Answered in the Terminal: what, is told once all it asks is answered.
+    let Some(answers) = answer.get("answers") else { return "Answered".into() };
+    let name = |chosen: &str| question.arr("choices").iter().find(|c| c.str("id") == Some(chosen)).and_then(|c| c.str("name")).unwrap_or(chosen).to_owned();
+    let said: Vec<String> = answers.arr(question.str("id").unwrap_or_default()).iter().filter_map(crate::chat::js::J::as_str).map(name).collect();
     if said.is_empty() { "Skipped".into() } else { said.join(", ") }
 }
 
@@ -974,6 +1000,7 @@ pub fn words(row: &Row) -> String {
         Body::Box { lines, .. } => lines.iter().map(|l| if l.number.is_empty() { l.text.clone() } else { format!("{} {}", l.number, l.text) }).collect::<Vec<_>>().join("\n"),
         Body::Plan { text, .. } | Body::Other { title: text } => text.clone(),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
+        Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
         Body::Files { chips } => chips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "),
     }

@@ -119,6 +119,8 @@ pub struct Talk {
     /// Where the person is in the card the agent asks with, whether the
     /// plan is open, and what of them can be pressed.
     pub(super) asking: Option<super::asking::Asking>,
+    /// When a card was last answered here.
+    pub(super) answer_sent: Option<Instant>,
     pub(super) plan_open: bool,
     pub(super) card_hits: Vec<(super::asking::Pick, Rect)>,
     pub(super) card_hover: Option<super::asking::Pick>,
@@ -219,6 +221,7 @@ impl Talk {
             dock_pressed: None,
             typed: None,
             asking: None,
+            answer_sent: None,
             plan_open: false,
             card_hits: vec![],
             card_hover: None,
@@ -872,7 +875,7 @@ impl Talk {
                 Body::Thought { .. } => "thought",
                 Body::Plan { .. } => "plan",
                 Body::Note { .. } => "note",
-                Body::Answered { .. } => "answered",
+                Body::Answered { .. } | Body::Given { .. } => "answered",
                 Body::Summary { .. } => "changes",
                 Body::Other { .. } => "other",
                 Body::Files { .. } => "files",
@@ -925,7 +928,7 @@ pub fn composer_face(t: &Theme) -> [u8; 3] {
 
 fn laid_of(row: &Row) -> Option<&text::Laid> {
     match &row.body {
-        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => Some(laid),
+        Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } => Some(laid),
         _ => None,
     }
 }
@@ -935,6 +938,7 @@ fn text_left(row: &Row) -> f64 {
     match &row.body {
         Body::Bubble { .. } => 14.,
         Body::Note { tone, .. } if tone != "plain" => 24.,
+        Body::Given { .. } => feed::GIVEN_LEFT,
         _ => 0.,
     }
 }
@@ -942,7 +946,7 @@ fn text_left(row: &Row) -> f64 {
 fn text_top(row: &Row) -> f64 {
     match &row.body {
         Body::Bubble { .. } => 9.,
-        Body::Note { .. } => 4.,
+        Body::Note { .. } | Body::Given { .. } => 4.,
         _ => 0.,
     }
 }
@@ -1220,6 +1224,12 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(b, name, Style::Heading, Align::Center, c.label);
                 at += bw + NOTE_GAP;
             }
+        }
+        Body::Given { laid, tops } => {
+            for top in tops {
+                p.sized(Rect { x, y: y + px(4. + top), width: px(15.), height: px(text::THOUGHT.line) }, Icon::Complete, 15., c.status[3]);
+            }
+            text::paint(laid, p, t, x + px(feed::GIVEN_LEFT), y + px(4.), clip, hover, pans);
         }
         Body::Answered { said, code, by, yes } => {
             let r = Rect { x, y, width: w, height: h };

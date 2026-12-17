@@ -241,7 +241,13 @@ impl Talk {
     pub(super) fn answered(&mut self, request: &J, answer: &J) -> bool {
         let error = answer.str("error").map(str::to_owned);
         match request.str("do").unwrap_or_default() {
-            "send" | "edit" | "drop" | "go" | "option" | "stop" | "act" | "answer" | "form" | "compact" | "clear" => {
+            "answer" => {
+                if let Some(error) = error {
+                    self.refused(request, error);
+                }
+                true
+            }
+            "send" | "edit" | "drop" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" => {
                 if let Some(error) = error {
                     self.composer.warning = Some(error);
                 }
@@ -511,7 +517,7 @@ impl Talk {
     pub fn dock_mouse(&mut self, m: &Mouse, scale: f64) -> bool {
         if let Some(pick) = self.card_at(m.x, m.y).or_else(|| self.card_pressed.clone().filter(|_| m.kind == MouseKind::Up)) {
             match m.kind {
-                MouseKind::Down if m.button == 0 => self.card_pressed = Some(pick),
+                MouseKind::Down if m.button == 0 => self.card_pressed = (!self.under_the_click()).then_some(pick),
                 MouseKind::Up if m.button == 0 && self.card_pressed.take().is_some_and(|p| Some(&p) == self.card_at(m.x, m.y).as_ref()) => {
                     self.card_press(&pick);
                 }

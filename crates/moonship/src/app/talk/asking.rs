@@ -23,6 +23,11 @@ const ALLOW_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+⏎" } else { "⌘�
 
 /// How long a card that came while someone typed takes no key.
 pub const GUARD: Duration = Duration::from_millis(1500);
+/// How soon after an answer given here the next card is the one awaited,
+/// and how long that one takes no press: a double click is for the one it
+/// began on.
+const NEXT: Duration = Duration::from_secs(3);
+const CLICK: Duration = Duration::from_millis(400);
 
 /// A choice of a card that can be pressed.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +58,10 @@ pub struct Asking {
     pub since: Option<Instant>,
     /// Whether keys wait for the guard to pass.
     pub guarded: bool,
+    /// Whether it follows one answered here.
+    pub next: bool,
+    /// Why the answer given was not taken.
+    pub said: Option<String>,
     /// An approval's command: the first of its rows in sight, how many
     /// rows it has and how many are in sight, and whether its end has
     /// been in sight: only then does it allow.
@@ -218,9 +227,9 @@ impl Laid {
         self.choices.get(n).map_or(37., |(name, about)| 18. + 19. * name.len().max(1) as f64 + 17. * about.len() as f64)
     }
 
-    fn height(&self, own: bool) -> f64 {
+    fn height(&self, own: bool, said: usize) -> f64 {
         let rows: f64 = (0..self.choices.len()).map(|n| self.row(n)).sum::<f64>() + if own { 37. } else { 0. };
-        15. + 20. * self.title.len().max(1) as f64 + 9. + rows + 12. + 32. + 14.
+        15. + 20. * self.title.len().max(1) as f64 + 9. + rows + 12. + said_height(said) + 32. + 14.
     }
 }
 
@@ -254,8 +263,42 @@ impl Talk {
             return;
         }
         let now = Instant::now();
-        let guarded = self.typed.is_some_and(|t| now.duration_since(t) < GUARD);
-        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: vec![None; questions], since: Some(now), guarded, ..Asking::default() });
+        let next = self.answer_sent.is_some_and(|at| now.duration_since(at) < NEXT);
+        let guarded = !next && self.typed.is_some_and(|t| now.duration_since(t) < GUARD);
+        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: vec![None; questions], since: Some(now), guarded, next, ..Asking::default() });
+    }
+
+    /// Whether the card came under a press meant for the one before.
+    pub(super) fn under_the_click(&self) -> bool {
+        self.asking.as_ref().is_some_and(|a| a.next && a.since.is_some_and(|s| s.elapsed() < CLICK))
+    }
+
+    /// Whether an answer to the card is on its way.
+    fn on_its_way(&self) -> bool {
+        let Some(a) = &self.asking else { return false };
+        self.asked.iter().any(|(_, request)| request.str("do") == Some("answer") && request.str("ask") == Some(a.ask.as_str()))
+    }
+
+    /// An answer was not taken: a question that still stands says why, and
+    /// has the words written for it again.
+    pub(super) fn refused(&mut self, request: &J, why: String) {
+        let words = request.str("words").unwrap_or_default().to_owned();
+        let question = self.question_shown();
+        self.answer_sent = None;
+        match self.asking.as_mut().filter(|a| request.str("ask") == Some(a.ask.as_str())) {
+            Some(a) if question => {
+                a.said = Some(why);
+                if let Some(Some(words)) = a.own.get(a.question).cloned() {
+                    self.composer.set(&words);
+                }
+            }
+            _ => {
+                if !words.is_empty() && self.composer.empty() {
+                    self.composer.set(&words);
+                }
+                self.composer.warning = Some(why);
+            }
+        }
     }
 
     /// Whether the card's keys are held back now.
@@ -335,6 +378,7 @@ impl Talk {
             self.composer.clear();
             self.composer.keep();
         }
+        self.answer_sent = Some(Instant::now());
         self.ask(request);
     }
 
@@ -382,7 +426,9 @@ impl Talk {
                 answers.set(id, J::Arr(given));
             }
         }
+        a.said = None;
         let id = ask.id.clone();
+        self.answer_sent = Some(Instant::now());
         self.ask(J::obj().with("do", "answer").with("ask", id).with("answers", answers));
     }
 
@@ -419,6 +465,10 @@ impl Talk {
 
     /// A press on a card.
     pub fn card_press(&mut self, pick: &Pick) {
+        let elsewhere = matches!(pick, Pick::Plan | Pick::SignIn) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
+        if !elsewhere && self.on_its_way() {
+            return;
+        }
         match pick {
             Pick::Choice(id) => {
                 // A yes with part of the command unseen shows the next
@@ -457,6 +507,10 @@ impl Talk {
     /// A key for a card; whether it took it.
     pub fn card_key(&mut self, key: &Key) -> bool {
         let Some(ask) = self.open_ask().cloned() else { return false };
+        // What is pressed while an answer is on its way is for no other.
+        if self.on_its_way() && (self.question_shown() || matches!(key.code, 0x24 | 0x4c | 0x35)) {
+            return true;
+        }
         let held = key.modifiers;
         let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
         let enter = matches!(key.code, 0x24 | 0x4c) && !key.composing;
@@ -537,7 +591,7 @@ impl Talk {
             _ => {
                 let digit = key.characters.chars().next().and_then(|c| c.to_digit(10)).filter(|d| (1..=9).contains(d)).map(|d| d as usize - 1);
                 match digit {
-                    Some(n) if n < count && held & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0 => {
+                    Some(n) if n < count && !key.repeat && held & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0 => {
                         self.card_press(&Pick::Option(n));
                         true
                     }
@@ -686,16 +740,19 @@ impl Talk {
                         let Some((id, name, main, is_no)) = choices.get(n).cloned() else { continue };
                         let (name, key) = if is_no { (no_name(&ask, &name), "") } else { (name, if main { ALLOW_KEY } else { "" }) };
                         let w = px(button_width(&name, key, main)).min(row.width);
-                        let b = if is_no && !wrapped { Rect { x: row.x + row.width - w, width: w, ..row } } else { Rect { x, width: w, ..row } };
+                        // On one row the no stands at its end, whatever comes after.
+                        let end = is_no && !wrapped;
+                        let b = Rect { x: if end { row.x + row.width - w } else { x }, width: w, ..row };
                         button(p, t, b, &name, key, main, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
                         hits.push((Pick::Choice(id), b));
-                        x = b.x + b.width + px(7.);
+                        if !end {
+                            x = b.x + b.width + px(7.);
+                        }
                     }
                 }
             } else if let Some(q) = question {
                 let laid = Laid::of(&q, width);
-                if questions.len() > 1 {
-                    let aside = format!("{} of {}", asking.question + 1, questions.len());
+                if let Some(aside) = one_of(&ask, asking.question) {
                     let aw = px(text::wide(Style::Message, &aside));
                     p.text(Rect { x: inner.x + inner.width - aw, width: aw + 2, ..line(0, 20.) }, &aside, Style::Message, Align::Start, c.tertiary);
                 }
@@ -706,7 +763,12 @@ impl Talk {
                 // What is between the title and the buttons moves inside a
                 // card that is cut; the buttons stay at its foot.
                 let buttons_y = card.y + card.height - px(14. + 32.);
-                let inside = Rect { x: card.x, y: head_end + px(2.), width: card.width, height: (buttons_y - px(8.) - head_end).max(0) };
+                let said = said_lines(Some(&asking), width);
+                let said_y = buttons_y - px(said_height(said.len()));
+                for (k, words) in said.iter().enumerate() {
+                    p.text(Rect { x: inner.x, y: said_y + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Message, Align::Start, c.status[2]);
+                }
+                let inside = Rect { x: card.x, y: head_end + px(2.), width: card.width, height: (said_y - px(8.) - head_end).max(0) };
                 if cap.is_some() {
                     p.marks.push(Mark::Clip(Some(inside)));
                 }
@@ -765,10 +827,19 @@ impl Talk {
                 let b = Rect { x: row.x + row.width - px(aw), width: px(aw), ..row };
                 button(p, t, b, answer, "⏎", true, hover.as_ref() == Some(&Pick::Answer), guard);
                 hits.push((Pick::Answer, b));
-                let sw = button_width("Skip", "", false);
+                // With nothing to go on to, passing it over stops the agent.
+                let skip = if ask.str("skip") == "stop" { "Stop" } else { "Skip" };
+                let sw = button_width(skip, "", false);
                 let s = Rect { x: b.x - px(7. + sw), width: px(sw), ..row };
-                button(p, t, s, "Skip", "", false, hover.as_ref() == Some(&Pick::Skip), guard);
+                button(p, t, s, skip, "", false, hover.as_ref() == Some(&Pick::Skip), guard);
                 hits.push((Pick::Skip, s));
+                // Once an answer did not go: the way to where it can.
+                if let Some((id, name, ..)) = choices_of(&ask).into_iter().find(|c| c.0 == TERMINAL) {
+                    let pick = Pick::Choice(id);
+                    let w = Rect { width: px(button_width(&name, "", false)).min(s.x - row.x - px(7.)), ..row };
+                    button(p, t, w, &name, "", false, hover.as_ref() == Some(&pick), false);
+                    hits.push((pick, w));
+                }
             }
         }
         if card_only {
@@ -834,6 +905,12 @@ impl Talk {
             let at = asking.map_or(0, |a| a.at);
             let chosen = asking.and_then(|a| a.chosen.get(question)).map(|l| l.join(",")).unwrap_or_default();
             let _ = writeln!(out, "talk-ask {} 0 0 0 0 {} {} question {} at {} chosen {} guarded {}", ask.id, ask.str("of"), ask.str("title"), question + 1, at, chosen, self.held_back());
+            if let Some(aside) = one_of(ask, question).filter(|_| ask.str("of") == "choose") {
+                let _ = writeln!(out, "talk-one-of {} 0 0 0 0 {aside}", ask.id);
+            }
+            if let Some(said) = asking.and_then(|a| a.said.as_deref()) {
+                let _ = writeln!(out, "talk-refused {} 0 0 0 0 {said}", ask.id);
+            }
         }
         if let (Some(a), Some(ask)) = (self.approval(), self.open_ask()) {
             let state = self.asking.as_ref();
@@ -879,7 +956,28 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, ro
         return a.height(a.shown(room));
     }
     let question = ask.j.arr("questions").get(asking.map_or(0, |a| a.question)).cloned().unwrap_or_default();
-    Laid::of(&question, width).height(question.flag("own"))
+    Laid::of(&question, width).height(question.flag("own"), said_lines(asking, width).len())
+}
+
+/// Which of several questions a card shows: of its own, or of those asked
+/// one card at a time.
+fn one_of(ask: &super::model::Item, question: usize) -> Option<String> {
+    let questions = ask.j.arr("questions").len();
+    let (number, count) = match (ask.j.num("number"), ask.j.num("count")) {
+        (Some(number), Some(count)) if questions == 1 => (number as usize, count as usize),
+        _ => (question + 1, questions),
+    };
+    (count > 1).then(|| format!("{number} of {count}"))
+}
+
+/// Why an answer was not taken, in the lines it has in a question's card,
+/// and how high they stand over its buttons.
+fn said_lines(asking: Option<&Asking>, width: f64) -> Vec<String> {
+    asking.and_then(|a| a.said.as_deref()).map_or(vec![], |said| text::wrap_words(said, Style::Message, width - 32.))
+}
+
+fn said_height(lines: usize) -> f64 {
+    if lines == 0 { 0. } else { 18. * lines as f64 + 10. }
 }
 
 /// An approval's answers, each its id, its name, and whether it is the main

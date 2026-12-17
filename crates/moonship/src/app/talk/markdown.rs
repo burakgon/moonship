@@ -53,6 +53,8 @@ pub const BOLD: u8 = 1;
 pub const ITALIC: u8 = 2;
 pub const STRIKE: u8 = 4;
 pub const CODE: u8 = 8;
+/// Beside the words that count: no Markdown writes it.
+pub const ASIDE: u8 = 16;
 
 /// How deep quotes and lists nest, and spans: a mark deeper is text.
 pub const DEPTH: usize = 8;

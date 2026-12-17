@@ -637,6 +637,64 @@ fn an_approval_the_terminal_shows_is_answered_from_the_chat() {
     until(|| answer_of(&host, &id, "ask-toolu_1").is_some_and(|a| a.contains(r#""choice":"1""#)));
 }
 
+/// Claude Code's own questions come one after another, each on its card: a
+/// double click answers one of them, and an answer that does not go says why
+/// and leaves what was chosen.
+#[test]
+fn questions_asked_in_a_terminal_are_answered_one_after_another() {
+    let host = Client::new();
+    let (id, say) = typed_claude(&host);
+    let questions = r#"[{"question":"Which database?","header":"Database","multiSelect":false,"options":[{"label":"SQLite","description":"One file."},{"label":"PostgreSQL","description":"A server."}]},{"question":"Which checks?","header":"Checks","multiSelect":true,"options":[{"label":"Tests","description":"All."},{"label":"Clippy","description":"Strict."}]},{"question":"Where to?","header":"Release","multiSelect":false,"options":[{"label":"GitHub","description":"As a release."},{"label":"Nowhere","description":"It stays."}]}]"#;
+    std::fs::create_dir_all(host.0.join("records")).unwrap();
+    std::fs::write(host.0.join("records/three.jsonl"), questions).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show as Chat"));
+    app.choose("Show as Chat");
+    see(&mut app, "\ntalk-text ");
+    say("box", "boxed");
+    let log = || std::fs::read_to_string(host.0.join("claude.log")).unwrap();
+    let chose = |key: &str| log().lines().filter(|l| *l == format!("chose {key}")).count();
+    host.ok(&["write", &id, "ask three\r"]);
+    see(&mut app, " 0 0 0 0 1 of 3");
+    app.ask("click-on talk-card option-2");
+    app.ask("click-on talk-card option-2");
+    see(&mut app, " 0 0 0 0 2 of 3");
+    app.ask("click-on talk-card option-2");
+    assert!(app.scene().contains("choose Which checks? question 1 at 0 chosen  guarded false"), "{}", app.scene());
+    // The way to the Terminal is not offered while nothing went wrong.
+    assert!(!app.scene().contains("talk-card choice-terminal "));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    see(&mut app, "choose Which checks? question 1 at 0 chosen 1 ");
+    // Words typed there meanwhile are the person's: nothing is pressed.
+    let type_there = |keys: &[&str]| {
+        for key in keys {
+            host.ok(&["write", &id, key]);
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
+    };
+    type_there(&["\x1b[B", "\x1b[B", "half"]);
+    until(|| host.ok(&["read", &id]).contains("half"));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "\ntalk-refused ");
+    see(&mut app, "\ntalk-card choice-terminal ");
+    assert!(app.scene().contains("There is unsent text in the Terminal's own prompt.") && app.scene().contains("chosen 1 "), "{}", app.scene());
+    // Answered there, the next comes: what was said of the last is gone.
+    type_there(&["\x1b[B", "\r"]);
+    see(&mut app, " 0 0 0 0 3 of 3");
+    assert!(!app.scene().contains("talk-refused "));
+    app.click("talk-card option-1");
+    see(&mut app, "Send these answers?");
+    assert_eq!((chose("2"), chose("1")), (1, 1), "{}", log());
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| log().contains("answers Which database? = PostgreSQL; Which checks? = half; Where to? = GitHub"));
+    // What was decided stays in sight once the turn is over.
+    see(&mut app, "Which database?  PostgreSQL · you, here");
+    see(&mut app, "Which checks?  half · you, on Terminal");
+    see(&mut app, "Where to?  GitHub · you, here");
+}
+
 /// A chat that has its Terminal starts the agent anew in its other form: at
 /// work it is asked about first. A No leaves it alone, a Yes stops it as one
 /// Esc does.
