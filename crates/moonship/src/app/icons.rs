@@ -58,6 +58,8 @@ pub enum Icon {
     Send,
     Warn,
     Dot,
+    /// An agent that opens as a chat: a bubble of words.
+    Chat,
 }
 
 /// The side of every icon's box, in points.
@@ -340,6 +342,19 @@ fn shape(icon: Icon) -> Vec<Part> {
         Icon::Send => vec![line([(8.0, 13.0), (8.0, 3.4)]), line([(3.9, 7.4), (8.0, 3.3), (12.1, 7.4)])],
         Icon::Warn => vec![ring((8.0, 8.0), 5.7), line([(8.0, 5.0), (8.0, 8.6)]), disc((8.0, 10.95), 0.75)],
         Icon::Dot => vec![thick(ring((8.0, 8.0), 4.6), 1.4)],
+        Icon::Chat => {
+            // A rounded bubble with its tail at the lower left.
+            let mut edge = curve((5.0, 2.8), (3.3, 2.8), (2.2, 3.9), (2.2, 5.6));
+            edge.extend(curve((2.2, 5.6), (2.2, 6.6), (2.2, 7.4), (2.2, 8.4)));
+            edge.extend(curve((2.2, 8.4), (2.2, 10.0), (3.2, 11.0), (4.6, 11.1)));
+            edge.extend([(4.6, 13.2), (7.4, 11.2)]);
+            edge.extend(curve((7.4, 11.2), (8.6, 11.2), (9.8, 11.2), (11.0, 11.2)));
+            edge.extend(curve((11.0, 11.2), (12.7, 11.2), (13.8, 10.1), (13.8, 8.4)));
+            edge.extend(curve((13.8, 8.4), (13.8, 7.4), (13.8, 6.6), (13.8, 5.6)));
+            edge.extend(curve((13.8, 5.6), (13.8, 3.9), (12.7, 2.8), (11.0, 2.8)));
+            edge.push((5.0, 2.8));
+            vec![stroke(edge)]
+        }
     }
 }
 
@@ -347,7 +362,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 39] = [
+    const ALL: [Icon; 40] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -387,6 +402,7 @@ mod tests {
         Icon::Send,
         Icon::Warn,
         Icon::Dot,
+        Icon::Chat,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.
