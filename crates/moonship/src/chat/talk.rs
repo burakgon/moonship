@@ -7,6 +7,7 @@
 use super::drive::{Driver, ELSEWHERE, Event, Message};
 use super::journal::{self, Journal, Seen};
 use super::js::{self, J};
+use super::pictures::{self, Shelf};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -112,6 +113,7 @@ pub struct Talk {
     files: Option<std::path::PathBuf>,
     /// Items as they became whole, for the transcript in the Terminal.
     shown: Vec<J>,
+    pictures: Shelf,
 }
 
 fn io(e: std::io::Error) -> String {
@@ -133,6 +135,7 @@ impl Talk {
         let _ = std::fs::remove_file(path);
         let mut talk = Self::with(chat, head, journal, Vec::new());
         talk.files = Some(path.with_extension("files"));
+        talk.pictures = Shelf::default();
         Ok(talk)
     }
 
@@ -183,6 +186,7 @@ impl Talk {
         for item in items {
             self.put(item);
         }
+        self.pictures.fill();
         if let Some(end) = end {
             let mut done = turn.clone().with("end", end);
             done.remove("ms");
@@ -216,6 +220,7 @@ impl Talk {
             uploads: Vec::new(),
             files: None,
             shown: Vec::new(),
+            pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -303,6 +308,13 @@ impl Talk {
                 self.running = None;
             }
         }
+        self.pictures.fill();
+    }
+
+    /// Waits until the pictures of a conversation that came from a Terminal
+    /// are kept.
+    pub fn kept(&mut self) {
+        self.pictures.filled();
     }
 
     /// The key of the last message that went to the agent.
@@ -469,6 +481,10 @@ impl Talk {
                 None => self.new_at(),
             },
         };
+        // Where its pictures are is for this program alone.
+        if let Some(from) = take(pictures::FROM) {
+            self.pictures.take(&id, &from);
+        }
         let turn = match take("turn") {
             Some(J::Str(turn)) => Some(turn),
             Some(_) => None,
@@ -994,8 +1010,8 @@ impl Talk {
             return answer.clone();
         }
         let what = request.str("do").unwrap_or_default();
-        let reads = matches!(what, "page" | "item" | "commands");
-        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "file" | "part") {
+        let reads = matches!(what, "page" | "item" | "commands" | "picture");
+        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part") {
             Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
@@ -1017,6 +1033,7 @@ impl Talk {
                     Some(item) => Ok(J::obj().with("item", bounded(item, ITEM_BYTES))),
                     None => Err("There is no such item.".into()),
                 },
+                "picture" => self.picture(request),
                 "commands" => Ok(J::obj().with("commands", driver.commands())),
                 "file" => self.file(request),
                 "part" => self.part(request),
@@ -1074,9 +1091,14 @@ impl Talk {
                 upload.path = crate::uploads::keep(&upload.path, &upload.name)?;
             }
             upload.sent = true;
-            files.push(
-                J::obj().with("name", upload.name.as_str()).with("type", upload.kind.as_str()).with("bytes", upload.bytes).with("path", upload.path.display().to_string()),
-            );
+            let mut file = J::obj().with("name", upload.name.as_str()).with("type", upload.kind.as_str()).with("bytes", upload.bytes).with("path", upload.path.display().to_string());
+            // Of a picture, how large it is: a client may ask for it.
+            if let Some(facts) = pictures::of_file(&upload.path) {
+                file.set("type", facts.kind);
+                file.set("w", u64::from(facts.width));
+                file.set("h", u64::from(facts.height));
+            }
+            files.push(file);
         }
         let when = request.str("when").unwrap_or("now");
         if !matches!(when, "now" | "after") {
@@ -1286,6 +1308,18 @@ impl Talk {
         }
         items.reverse();
         Ok(J::obj().with("items", J::Arr(items)).with("more", start > 0))
+    }
+
+    /// A part of a picture of an item, by its number among them.
+    fn picture(&mut self, request: &J) -> Result<J, String> {
+        let number = |name: &str| request.num(name).unwrap_or(0.0).max(0.0) as usize;
+        let id = request.str("id").unwrap_or_default();
+        let item = self.item(id).ok_or("There is no such item.")?;
+        let all = item.arr(if item.str("kind") == Some("user") { "files" } else { "pictures" });
+        let told = all.get(number("n")).filter(|told| told.num("w").is_some()).ok_or(pictures::GONE)?;
+        let from = number("from");
+        let (part, bytes) = self.pictures.part(id, number("n"), told.str("path"), from)?;
+        Ok(J::obj().with("type", told.str("type").unwrap_or_default()).with("bytes", bytes).with("from", from.min(bytes)).with("data", crate::resume::encoded(&part)))
     }
 
     fn file(&mut self, request: &J) -> Result<J, String> {

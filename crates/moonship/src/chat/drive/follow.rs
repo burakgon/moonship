@@ -744,6 +744,7 @@ impl Follow {
             return;
         }
         let size = meta.len();
+        let book = crate::chat::pictures::Book::new(&path, &meta);
         let mut buffer = vec![0u8; CHUNK];
         while self.read < size {
             let Ok(n) = file.read(&mut buffer) else { break };
@@ -753,7 +754,10 @@ impl Follow {
             let mut start = 0;
             for end in buffer[..n].iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(at, _)| at) {
                 self.reader.lean = self.read + (end as u64) + KEPT < size;
-                if self.partial.is_empty() {
+                // Where the line begins: the first may have before this.
+                let before = self.partial.len();
+                self.reader.here = Some((book.clone(), self.read + start as u64 - before as u64, before + end - start));
+                if before == 0 {
                     self.reader.line(&buffer[start..end]);
                 } else {
                     self.partial.extend_from_slice(&buffer[start..end]);

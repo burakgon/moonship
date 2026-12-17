@@ -1,0 +1,446 @@
+//! The pictures of a conversation: what an agent looked at, what its tools
+//! gave it, and what the person sent. An item says of each what it is and
+//! how large, so that a client keeps room for it before it has it; the bytes
+//! go by item and number (`{"do":"picture"}`), never by path. They are what
+//! the agent saw: a file on the disk may have changed since, or be gone. A
+//! chat keeps them on a shelf beside its journal; a conversation that goes
+//! on in a Terminal has them where its agent writes it down (`Place`).
+
+use super::js::J;
+use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+/// The largest picture, its most pixels and its longest side: one beyond
+/// them is not shown.
+const BYTES_MAX: usize = 20 << 20;
+const PIXELS_MAX: u64 = 64 << 20;
+const SIDE_MAX: u32 = 32 << 10;
+/// The most pictures of one item.
+const MOST: usize = 20;
+/// How much of a picture goes at once: the conversation goes on between.
+pub const PART: usize = 192 << 10;
+/// The most a chat keeps of its pictures: past it the oldest go.
+const SHELF_MAX: u64 = 256 << 20;
+/// What a file sent may have before the size of its picture is said.
+const HEAD: u64 = 1 << 20;
+/// Told of a picture whose bytes are nowhere any more.
+pub const GONE: &str = "The picture is no longer there.";
+
+/// What a picture is: how wide and high it is as a person sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Facts {
+    pub kind: &'static str,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn be16(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from(u16::from_be_bytes(bytes.get(at..at.checked_add(2)?)?.try_into().ok()?)))
+}
+
+fn le16(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from(u16::from_le_bytes(bytes.get(at..at.checked_add(2)?)?.try_into().ok()?)))
+}
+
+fn be32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
+}
+
+fn le32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?))
+}
+
+/// What a picture is by its own header, whatever it is said to be: a PNG, a
+/// JPEG, a GIF or a WebP, of which its first bytes may be enough.
+pub fn facts(bytes: &[u8]) -> Option<Facts> {
+    let (kind, width, height) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        if bytes.get(12..16)? != b"IHDR" {
+            return None;
+        }
+        ("image/png", be32(bytes, 16)?, be32(bytes, 20)?)
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        let (width, height) = jpeg(bytes)?;
+        ("image/jpeg", width, height)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        ("image/gif", le16(bytes, 6)?, le16(bytes, 8)?)
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12)? == b"WEBP" {
+        let (width, height) = webp(bytes)?;
+        ("image/webp", width, height)
+    } else {
+        return None;
+    };
+    let fits = width > 0 && height > 0 && width <= SIDE_MAX && height <= SIDE_MAX && u64::from(width) * u64::from(height) <= PIXELS_MAX;
+    fits.then_some(Facts { kind, width, height })
+}
+
+/// A JPEG's size, from the frame's header, which comes after what else it
+/// says of itself.
+fn jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
+    let (mut at, mut turned) = (2, false);
+    loop {
+        if *bytes.get(at)? != 0xff {
+            return None;
+        }
+        let marker = *bytes.get(at + 1)?;
+        match marker {
+            // Filled up before a marker.
+            0xff => at += 1,
+            // Alone, with nothing behind them.
+            0x01 | 0xd0..=0xd8 => at += 2,
+            // The pixels, or the end, with no frame before them.
+            0xd9 | 0xda => return None,
+            _ => {
+                let len = be16(bytes, at + 2)? as usize;
+                if len < 2 {
+                    return None;
+                }
+                let body = at + 4;
+                if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+                    let (height, width) = (be16(bytes, body + 1)?, be16(bytes, body + 3)?);
+                    return Some(if turned { (height, width) } else { (width, height) });
+                }
+                if marker == 0xe1 && let Some(way) = bytes.get(body..at + 2 + len).and_then(orientation) {
+                    turned = (5..=8).contains(&way);
+                }
+                at += 2 + len;
+            }
+        }
+    }
+}
+
+/// Which way a photograph was held, 1 to 8, as its Exif segment says.
+fn orientation(segment: &[u8]) -> Option<u32> {
+    let exif = segment.strip_prefix(b"Exif\0\0")?;
+    let little = match exif.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let two = |at: usize| if little { le16(exif, at) } else { be16(exif, at) };
+    let at = (if little { le32(exif, 4) } else { be32(exif, 4) })? as usize;
+    (0..two(at)? as usize).find_map(|n| {
+        let entry = at + 2 + n * 12;
+        (two(entry)? == 0x0112).then(|| two(entry + 8)).flatten()
+    })
+}
+
+fn webp(bytes: &[u8]) -> Option<(u32, u32)> {
+    let three = |at: usize| Some(le16(bytes, at)? | u32::from(*bytes.get(at + 2)?) << 16);
+    match bytes.get(12..16)? {
+        b"VP8 " if bytes.get(23..26)? == [0x9d, 0x01, 0x2a] => Some((le16(bytes, 26)? & 0x3fff, le16(bytes, 28)? & 0x3fff)),
+        b"VP8L" if *bytes.get(20)? == 0x2f => {
+            let both = le32(bytes, 21)?;
+            Some(((both & 0x3fff) + 1, (both >> 14 & 0x3fff) + 1))
+        }
+        b"VP8X" => Some((three(24)? + 1, three(27)? + 1)),
+        _ => None,
+    }
+}
+
+/// How an item says what a picture is.
+fn said(facts: Facts, bytes: usize) -> J {
+    J::obj().with("type", facts.kind).with("bytes", bytes).with("w", u64::from(facts.width)).with("h", u64::from(facts.height))
+}
+
+/// What the picture in the file at `path` is, for the item of what was sent.
+pub fn of_file(path: &Path) -> Option<Facts> {
+    let file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > BYTES_MAX as u64 {
+        return None;
+    }
+    let mut head = vec![0; len.min(HEAD) as usize];
+    file.read_exact_at(&mut head, 0).ok()?;
+    facts(&head)
+}
+
+/// The bytes in base64 of one part of a tool's result or of a message, if
+/// it is a picture: as Claude Code writes one, as tools give one (MCP), as
+/// agents hand it on (ACP), and as Codex does.
+fn data(part: &J) -> Option<&str> {
+    match part.str("type")? {
+        "image" => part.get("source").unwrap_or(part).str("data"),
+        "content" => data(part.get("content")?),
+        "input_image" | "inputImage" => {
+            let url = part.str("image_url").or_else(|| part.str("imageUrl"))?;
+            Some(url.strip_prefix("data:")?.split_once(";base64,")?.1)
+        }
+        _ => None,
+    }
+}
+
+/// What an item says of the picture whose bytes in base64 are `data`.
+fn of_data(data: &str) -> Option<J> {
+    let left = data.len() - data.trim_end_matches('=').len();
+    let bytes = (data.len() / 4 * 3).checked_sub(left)?;
+    if bytes == 0 || bytes > BYTES_MAX {
+        return None;
+    }
+    // Its header is most often in its first few thousand bytes.
+    let head = |chars: usize| facts(&crate::resume::base64(&data.as_bytes()[..chars.min(data.len()) & !3])?);
+    let facts = [8 << 10, 256 << 10, usize::MAX].into_iter().find_map(head)?;
+    Some(said(facts, bytes))
+}
+
+/// The pictures of a tool's result or of a message, in their order: their
+/// bytes in base64, and what an item says of each. A picture's number is its
+/// place here, whoever asks and whenever.
+fn of(content: Option<&J>) -> Vec<(&str, J)> {
+    let Some(J::Arr(parts)) = content else { return Vec::new() };
+    parts.iter().filter_map(data).filter_map(|data| Some((data, of_data(data)?))).take(MOST).collect()
+}
+
+/// Where an item's pictures are for the program that keeps it, in the item
+/// as a driver makes it: never told to a client, nor written down.
+pub const FROM: &str = "from";
+
+fn from(pictures: &[(&str, J)], place: Option<Place>) -> J {
+    place.map_or_else(|| J::Arr(pictures.iter().map(|(data, _)| J::from(*data)).collect()), |place| place.j())
+}
+
+/// Gives a step the pictures its tool gave, which are at `place`, or go
+/// along with it.
+pub fn give(step: &mut J, content: Option<&J>, place: Option<Place>) {
+    let pictures = of(content);
+    if pictures.is_empty() {
+        return;
+    }
+    step.set(FROM, from(&pictures, place));
+    step.set("pictures", J::Arr(pictures.into_iter().map(|(_, said)| said).collect()));
+}
+
+/// Gives a message of the person's the pictures that went with it, as its
+/// files, named as in `paths` where that says it; whether there are any.
+pub fn send(message: &mut J, content: Option<&J>, paths: &[J], place: Option<Place>) -> bool {
+    let pictures = of(content);
+    if pictures.is_empty() {
+        return false;
+    }
+    message.set(FROM, from(&pictures, place));
+    let named = |n: usize| paths.get(n).and_then(J::as_str).and_then(|path| path.rsplit('/').next()).filter(|name| !name.is_empty()).map_or_else(|| "Picture".to_owned(), str::to_owned);
+    let files = pictures.into_iter().enumerate().map(|(n, (_, said))| {
+        let J::Obj(mut members) = said else { return said };
+        members.insert(0, ("name".to_owned(), J::Str(named(n))));
+        J::Obj(members)
+    });
+    message.set("files", J::Arr(files.collect()));
+    true
+}
+
+/// A file an agent writes its conversation to, and which it is: another may
+/// take its path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Book {
+    path: Arc<PathBuf>,
+    device: u64,
+    node: u64,
+}
+
+impl Book {
+    pub fn new(path: &Path, meta: &std::fs::Metadata) -> Book {
+        Book { path: Arc::new(path.to_owned()), device: meta.dev(), node: meta.ino() }
+    }
+}
+
+/// Where an agent wrote down the pictures of an item: a line of its book,
+/// and what the item is called there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub book: Book,
+    pub at: u64,
+    pub len: usize,
+    pub key: String,
+}
+
+impl Place {
+    fn j(&self) -> J {
+        let Book { path, device, node } = &self.book;
+        J::obj().with("path", path.display().to_string()).with("device", device.to_string()).with("node", node.to_string()).with("at", self.at).with("len", self.len).with("key", self.key.as_str())
+    }
+
+    fn read(from: &J) -> Option<Place> {
+        let number = |key: &str| from.str(key)?.parse().ok();
+        let book = Book { path: Arc::new(PathBuf::from(from.str("path")?)), device: number("device")?, node: number("node")? };
+        Some(Place { book, at: from.num("at")? as u64, len: from.num("len")? as usize, key: from.str("key")?.to_owned() })
+    }
+
+    /// Picture `n` there, if the line still is what it was.
+    fn picture(&self, n: usize) -> Option<Vec<u8>> {
+        let file = std::fs::File::open(&*self.book.path).ok()?;
+        let meta = file.metadata().ok()?;
+        if (meta.dev(), meta.ino()) != (self.book.device, self.book.node) || meta.len() < self.at.checked_add(self.len as u64)? {
+            return None;
+        }
+        let mut line = vec![0; self.len];
+        file.read_exact_at(&mut line, self.at).ok()?;
+        let record = J::parse_agent(std::str::from_utf8(&line).ok()?)?;
+        crate::resume::base64(of(content(&record, &self.key)).get(n)?.0.as_bytes())
+    }
+}
+
+/// What a record an agent wrote down has of the call, or the message, that
+/// is called `key` there.
+fn content<'a>(record: &'a J, key: &str) -> Option<&'a J> {
+    let message = record.get("message").and_then(|m| m.get("content"));
+    if let Some(J::Arr(blocks)) = message && let Some(result) = blocks.iter().find(|b| b.str("tool_use_id") == Some(key)) {
+        return result.get("content");
+    }
+    if message.is_some() {
+        return message.filter(|_| record.str("uuid") == Some(key));
+    }
+    // Typed while Claude Code worked.
+    if let Some(attachment) = record.get("attachment") {
+        return attachment.get("prompt").filter(|_| [attachment.str("source_uuid"), record.str("uuid")].contains(&Some(key)));
+    }
+    // Codex.
+    let payload = record.get("payload")?;
+    payload.get("output").filter(|_| payload.str("call_id") == Some(key))
+}
+
+/// The bytes of a conversation's pictures, for the program that holds it.
+#[derive(Debug, Default)]
+pub struct Shelf {
+    /// A chat's own folder. None of a conversation that goes on in a
+    /// Terminal, which is kept nowhere.
+    folder: Option<PathBuf>,
+    /// How much it holds.
+    most: u64,
+    places: HashMap<String, Place>,
+    /// Places read in with items said elsewhere, to be put on the shelf.
+    waiting: Vec<(String, Place)>,
+    copying: Option<std::thread::JoinHandle<()>>,
+    /// What went out last, whole until its last part has gone.
+    out: Vec<(String, usize, Vec<u8>)>,
+}
+
+/// The file on the shelf for picture `n` of item `id`, whose id an agent
+/// may have made up.
+fn named(folder: &Path, id: &str, n: usize) -> PathBuf {
+    let name: String = crate::sys::sha256(id.as_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect();
+    folder.join(format!("picture-{name}-{n}"))
+}
+
+/// The pictures on a shelf, the oldest first: their size, and where.
+fn shelved(folder: &Path) -> Vec<(SystemTime, u64, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut all: Vec<_> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("picture-"))
+        .filter_map(|e| e.metadata().ok().and_then(|m| Some((m.modified().ok()?, m.len(), e.path()))))
+        .collect();
+    all.sort();
+    all
+}
+
+/// Puts a picture on the shelf, as one from `when`.
+fn put(folder: &Path, id: &str, n: usize, bytes: &[u8], when: SystemTime) -> std::io::Result<()> {
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    let path = named(folder, id, n);
+    let coming = path.with_extension("part");
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&coming)?;
+    let kept = file.write_all(bytes).and_then(|()| file.set_modified(when)).and_then(|()| std::fs::rename(&coming, &path));
+    kept.inspect_err(|_| drop(std::fs::remove_file(&coming)))
+}
+
+impl Shelf {
+    /// A chat's, in its folder.
+    pub fn keeps(folder: Option<PathBuf>) -> Shelf {
+        Shelf { folder, most: SHELF_MAX, ..Shelf::default() }
+    }
+
+    /// Takes in where the pictures of item `id` are, as its driver said.
+    pub fn take(&mut self, id: &str, from: &J) {
+        self.out.retain(|(out, _, _)| out != id);
+        if let Some(place) = Place::read(from) {
+            if self.folder.is_some() {
+                self.waiting.push((id.to_owned(), place.clone()));
+            }
+            self.places.insert(id.to_owned(), place);
+            return;
+        }
+        let (Some(folder), J::Arr(all)) = (&self.folder, from) else { return };
+        for (n, data) in all.iter().enumerate() {
+            let Some(bytes) = data.as_str().and_then(|data| crate::resume::base64(data.as_bytes())) else { continue };
+            let held = shelved(folder);
+            let mut over = (held.iter().map(|(_, size, _)| size).sum::<u64>() + bytes.len() as u64).saturating_sub(self.most);
+            for (_, size, oldest) in held {
+                if over == 0 {
+                    break;
+                }
+                let _ = std::fs::remove_file(oldest);
+                over = over.saturating_sub(size);
+            }
+            // Where the disk does not take it, it is gone, and told so.
+            let _ = put(folder, id, n, &bytes, SystemTime::now());
+        }
+    }
+
+    /// Puts on the shelf what items said elsewhere came with, on a thread of
+    /// its own, the newest first, as much as goes: their agent may clean up
+    /// what it wrote.
+    pub fn fill(&mut self) {
+        let (Some(folder), false) = (self.folder.clone(), self.waiting.is_empty()) else { return };
+        let waiting = std::mem::take(&mut self.waiting);
+        let (before, most) = (self.copying.take(), self.most);
+        self.copying = std::thread::Builder::new()
+            .name("chat-pictures".into())
+            .spawn(move || {
+                let _ = before.map(std::thread::JoinHandle::join);
+                let mut held: u64 = shelved(&folder).iter().map(|(_, size, _)| size).sum();
+                let mut when = SystemTime::now();
+                for (id, place) in waiting.into_iter().rev() {
+                    for (n, bytes) in (0..MOST).map_while(|n| Some((n, place.picture(n)?))) {
+                        held += bytes.len() as u64;
+                        if held > most || put(&folder, &id, n, &bytes, when).is_err() {
+                            return;
+                        }
+                        // The oldest goes first, whichever was put there first.
+                        when -= Duration::from_millis(1);
+                    }
+                }
+            })
+            .ok();
+    }
+
+    /// Waits until all are on the shelf, before another program takes this
+    /// one's place.
+    pub fn filled(&mut self) {
+        let _ = self.copying.take().map(std::thread::JoinHandle::join);
+    }
+
+    /// The part from `from` on of picture `n` of item `id`, and how large
+    /// the picture is: one that was sent is the file at `path`.
+    pub fn part(&mut self, id: &str, n: usize, path: Option<&str>, from: usize) -> Result<(Vec<u8>, usize), String> {
+        let at = self.out.iter().position(|(out, k, _)| out == id && *k == n);
+        let bytes = match at {
+            Some(at) => self.out.remove(at).2,
+            None => self.whole(id, n, path).filter(|bytes| facts(bytes).is_some()).ok_or(GONE)?,
+        };
+        let from = from.min(bytes.len());
+        let part = bytes[from..bytes.len().min(from + PART)].to_vec();
+        let all = bytes.len();
+        if from + part.len() < all {
+            self.out.push((id.to_owned(), n, bytes));
+            // A few at once, as several clients ask.
+            if self.out.len() > 6 {
+                self.out.remove(0);
+            }
+        }
+        Ok((part, all))
+    }
+
+    fn whole(&self, id: &str, n: usize, path: Option<&str>) -> Option<Vec<u8>> {
+        let file = |path: &Path| std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() <= BYTES_MAX as u64).and_then(|_| std::fs::read(path).ok());
+        if let Some(path) = path {
+            return file(Path::new(path));
+        }
+        self.folder.as_deref().and_then(|folder| file(&named(folder, id, n))).or_else(|| self.places.get(id)?.picture(n))
+    }
+}
+
+#[cfg(test)]
+mod tests;

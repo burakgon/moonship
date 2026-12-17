@@ -782,7 +782,8 @@ impl Claude {
         let refused = frame.arr("tool_result_meta").iter().any(|m| m.str("non_execution_kind").is_some_and(|k| k.contains("reject")));
         let said = self.said_inside.get(&tool.id).map(String::as_str);
         let item = tool.item.with("ms", tool.began.elapsed().as_millis() as f64);
-        let item = step_end(item, &tool.name, &tool.input, block, result, refused, &self.folder, said);
+        let mut item = step_end(item, &tool.name, &tool.input, block, result, refused, &self.folder, said);
+        crate::chat::pictures::give(&mut item, block.get("content"), None);
         self.events.push(Event::Set(item));
     }
 
@@ -2061,9 +2062,10 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
 /// in a Terminal, or began there.
 pub fn said_since(session: &str, after: Option<&str>, folder: &str) -> Vec<J> {
     use std::io::BufRead;
-    let Some(file) = transcript(session).and_then(|p| std::fs::File::open(p).ok()) else { return Vec::new() };
+    let Some((path, file)) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file))) else { return Vec::new() };
+    let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(&path, &meta));
     let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
-    let items = super::transcript::items(&mut super::transcript::Transcript::new(folder), lines);
+    let items = super::transcript::items(&mut super::transcript::Transcript::new(folder), book.as_ref(), lines);
     let Some(after) = after else { return items };
     // What follows the turn of that message: it is known already.
     let (user, turn) = (format!("u-{after}"), format!("t-{after}"));

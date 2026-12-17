@@ -5,6 +5,7 @@
 use strict;
 use warnings;
 use JSON::PP;
+use MIME::Base64 ();
 use Time::HiRes ();
 use utf8;
 $| = 1;
@@ -686,6 +687,21 @@ sub turn {
         }
         begin_message("${msg}b");
         stream_text("${msg}b", 0, 'text', 'Finished.');
+        return finish($uuid);
+    }
+    if ($word eq 'look') {
+        # Reads the first picture of the test's, and has a tool give the
+        # others, with words before them.
+        my @data = map { open my $file, '<:raw', $_ or die "no $_"; local $/; MIME::Base64::encode_base64(scalar <$file>, '') } sort glob "$ENV{HOME}/pictures/*";
+        my @seen = map { { type => 'image', source => { type => 'base64', media_type => 'image/png', data => $_ } } } @data;
+        begin_message($msg);
+        tool_use($msg, 'toolu_look', 'Read', { file_path => "$ENV{PWD}/shot.png" });
+        tool_result('toolu_look', [$seen[0]], { type => 'image', file => { base64 => $data[0], type => 'image/png' } });
+        tool_use($msg, 'toolu_shots', 'mcp__browser__shots', { url => 'http://localhost:3000' });
+        my $shots = [{ type => 'text', text => 'Two shots' }, @seen[1 .. $#seen]];
+        tool_result('toolu_shots', $shots, $shots);
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', 'Seen.');
         return finish($uuid);
     }
     if ($word eq 'question') {

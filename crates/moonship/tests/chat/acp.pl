@@ -75,6 +75,14 @@ while (defined(my $in = take())) {
             my $outcome = permission({ toolCallId => 'call_e', title => 'src/a.rs', kind => 'edit', status => 'pending', content => [{ type => 'diff', path => "$ENV{PWD}/src/a.rs", oldText => "a\n", newText => "b\n" }] });
             chunk('Finished.');
             out({ id => $id, result => { stopReason => 'end_turn' } });
+        } elsif ($word eq 'look') {
+            # A picture a tool gave, the pixel that is in `data`.
+            my ($data) = $text =~ /^look (\S+)/;
+            update({ sessionUpdate => 'tool_call', toolCallId => 'call_l', title => 'Screenshot', kind => 'other', status => 'in_progress' });
+            update({ sessionUpdate => 'tool_call_update', toolCallId => 'call_l', status => 'completed', content => [
+                { type => 'content', content => { type => 'text', text => 'The page' } }, { type => 'content', content => { type => 'image', mimeType => 'image/png', data => $data } }] });
+            chunk('Seen.');
+            out({ id => $id, result => { stopReason => 'end_turn' } });
         } elsif ($word eq 'wait') {
             chunk('Working');
             my $call = { toolCallId => 'call_w', title => 'sleep 60', kind => 'execute', status => 'pending', rawInput => { command => 'sleep 60' } };

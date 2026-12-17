@@ -458,6 +458,7 @@ impl Host {
             .filter_map(|(k, v)| CString::new([k.as_bytes(), b"=", v.as_bytes()].concat()).ok())
             .collect();
         self.awake(false);
+        self.talk.kept();
         let _ = std::fs::remove_file(&self.path);
         let error = sys::exec(&program, &argv, &env);
         // It could not: this one goes on.

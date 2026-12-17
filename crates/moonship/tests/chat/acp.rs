@@ -3,7 +3,7 @@
 use super::claude::{quiet, send};
 use super::*;
 
-fn acp_chat() -> (Moonship, Client) {
+pub(super) fn acp_chat() -> (Moonship, Client) {
     let ms = agents();
     write_program(&ms.dir.join("bin/agy"), include_str!("acp.pl").as_bytes());
     let exe = ms.dir.join("moonship");

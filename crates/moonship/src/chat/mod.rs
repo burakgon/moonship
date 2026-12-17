@@ -11,6 +11,7 @@ pub use drive::setup::STEP as SETUP_STEP;
 mod host;
 mod journal;
 pub mod js;
+mod pictures;
 mod play;
 mod show;
 mod talk;

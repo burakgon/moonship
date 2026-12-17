@@ -11,6 +11,7 @@ mod codex;
 mod earlier;
 mod follow;
 mod forms;
+mod pictures;
 mod review;
 mod second;
 mod setup;

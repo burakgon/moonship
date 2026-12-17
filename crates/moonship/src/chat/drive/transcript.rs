@@ -6,6 +6,7 @@
 use super::Event;
 use super::claude::{answered_card, describe, iso_ms, output_of, step_end};
 use crate::chat::js::J;
+use crate::chat::pictures::{self, Book, Place};
 use std::collections::HashMap;
 
 /// A turn that runs: its item's id, and when it began.
@@ -46,11 +47,11 @@ pub struct Transcript {
     /// that message comes belongs to it.
     ended: Option<(String, String)>,
     steps: HashMap<String, Open>,
-    /// What the person typed while Claude worked, told already: its words
-    /// and its item, until Claude takes it.
-    queued: Vec<(String, String, bool)>,
-    /// Words Claude took into the turn that ran, as the person typed them.
-    absorbed: Vec<String>,
+    /// What the person typed while Claude worked, told already, until
+    /// Claude takes it.
+    queued: Vec<Queued>,
+    /// What Claude took into the turn that ran: its pictures come after.
+    absorbed: Vec<Queued>,
     /// Messages a client sent, typed into the Terminal for it.
     ours: Vec<Ours>,
     /// The file Claude keeps the conversation's plan in, once it plans.
@@ -66,6 +67,17 @@ pub struct Transcript {
     pub lean: bool,
     /// When the last record was written.
     pub last: f64,
+    /// The line being read: the file it is in, where it begins there, and
+    /// how long it is. What it has pictures of is read there again.
+    pub here: Option<(Book, u64, usize)>,
+}
+
+/// A message typed while Claude worked: its words as Claude keeps them, and
+/// its item; none where that is a client's.
+#[derive(Debug)]
+struct Queued {
+    words: String,
+    item: Option<J>,
 }
 
 /// What Claude puts before the words the person gave with a no.
@@ -231,6 +243,22 @@ impl Transcript {
         self.end(how, last, None);
     }
 
+    /// Where the pictures are that the line being read has of `key`.
+    fn place(&self, key: &str) -> Option<Place> {
+        let (book, at, len) = self.here.clone()?;
+        Some(Place { book, at, len, key: key.to_owned() })
+    }
+
+    /// A message typed in the Terminal, with the pictures pasted into it:
+    /// their marks before its words go, as they are seen.
+    fn typed(&self, id: String, words: &str, content: Option<&J>, paths: &[J], key: &str) -> J {
+        let mut user = J::obj().with("id", id).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+        if pictures::send(&mut user, content, paths, self.place(key)) {
+            user.set("text", unmarked(words));
+        }
+        user
+    }
+
     fn set(&mut self, item: J) {
         self.events.push(Event::Set(item));
     }
@@ -304,7 +332,7 @@ impl Transcript {
             self.begin(format!("t-{uuid}"), when);
             return;
         }
-        let user = J::obj().with("id", format!("u-{uuid}")).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+        let user = self.typed(format!("u-{uuid}"), &words, message.get("content"), &[], &uuid);
         self.set(user);
         self.begin(format!("t-{uuid}"), when);
     }
@@ -432,6 +460,7 @@ impl Transcript {
         let refused = record.str("toolDenialKind").is_some() || told.as_str() == Some("User rejected tool use");
         let item = open.item.with("ms", (when - open.began).max(0.0));
         let mut item = step_end(item, &open.name, &open.input, block, &result, refused && !stopped, &self.folder, None);
+        pictures::give(&mut item, block.get("content"), self.place(&id));
         if stopped {
             item.set("state", "stopped");
         }
@@ -496,33 +525,32 @@ impl Transcript {
         let words = unpaste(record.str("content").unwrap_or_default());
         match record.str("operation") {
             Some("enqueue") if !words.starts_with('<') && !words.trim().is_empty() => {
-                if let Some(id) = self.claim(&words, true) {
-                    self.queued.push((words, id, true));
+                if self.claim(&words, true).is_some() {
+                    self.queued.push(Queued { words, item: None });
                     return;
                 }
-                let id = format!("q-{}-{}", when as u64, self.queued.len());
-                let mut user = J::obj().with("id", id.as_str()).with("kind", "user").with("text", words.as_str()).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+                let mut user = self.typed(format!("q-{}-{}", when as u64, self.queued.len()), &words, None, &[], "");
                 if let Some(turn) = self.turn_id() {
                     user.set("turn", turn);
                 }
-                self.set(user);
-                self.queued.push((words, id, false));
+                self.set(user.clone());
+                self.queued.push(Queued { words, item: Some(user) });
             }
             // It begins the next turn as a message of its own.
             Some("dequeue") if !self.queued.is_empty() => {
-                let (_, id, ours) = self.queued.remove(0);
-                if !ours {
-                    self.events.push(Event::Gone(vec![id]));
+                let queued = self.queued.remove(0);
+                if let Some(id) = queued.item.as_ref().and_then(|item| item.str("id")) {
+                    self.events.push(Event::Gone(vec![id.to_owned()]));
                 }
             }
             // Taken into the turn that runs.
             Some("remove") => {
-                if let Some(at) = self.queued.iter().position(|(queued, _, _)| *queued == words) {
-                    let (_, _, ours) = self.queued.remove(at);
-                    if ours {
+                if let Some(at) = self.queued.iter().position(|queued| queued.words == words) {
+                    let queued = self.queued.remove(at);
+                    if queued.item.is_none() {
                         self.claim(&words, false);
                     }
-                    self.absorbed.push(words);
+                    self.absorbed.push(queued);
                 }
             }
             _ => {}
@@ -539,16 +567,23 @@ impl Transcript {
             return;
         }
         let words = unpaste(&words_of(attachment.get("prompt")));
-        if let Some(at) = self.absorbed.iter().position(|a| *a == words) {
-            self.absorbed.remove(at);
+        let uuid = attachment.str("source_uuid").or_else(|| record.str("uuid")).unwrap_or_default();
+        let (prompt, paths) = (attachment.get("prompt"), attachment.arr("inlinedImagePaths"));
+        if let Some(at) = self.absorbed.iter().position(|absorbed| absorbed.words == words) {
+            // Told when it was typed, but for its pictures, which come here.
+            if let Some(mut item) = self.absorbed.remove(at).item
+                && pictures::send(&mut item, prompt, paths, self.place(uuid))
+            {
+                item.set("text", unmarked(&words));
+                self.set(item);
+            }
             return;
         }
         // Taken in, never told queued.
         if self.claim(&words, false).is_some() {
             return;
         }
-        let id = format!("u-{}", attachment.str("source_uuid").or_else(|| record.str("uuid")).unwrap_or_default());
-        let mut user = J::obj().with("id", id).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+        let mut user = self.typed(format!("u-{uuid}"), &words, prompt, paths, uuid);
         if let Some(turn) = self.turn_id() {
             user.set("turn", turn);
         }
@@ -558,7 +593,7 @@ impl Transcript {
 
 /// The items of a whole transcript, in order, each as it ended up: what a
 /// read of it once shows.
-pub fn items(reader: &mut Transcript, lines: impl Iterator<Item = Vec<u8>>) -> Vec<J> {
+pub fn items(reader: &mut Transcript, book: Option<&Book>, lines: impl Iterator<Item = Vec<u8>>) -> Vec<J> {
     let mut items: Vec<J> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     let mut gone = std::collections::HashSet::new();
@@ -580,8 +615,11 @@ pub fn items(reader: &mut Transcript, lines: impl Iterator<Item = Vec<u8>>) -> V
             }
         }
     };
+    let mut start = 0;
     for line in lines {
+        reader.here = book.map(|book| (book.clone(), start, line.len()));
         reader.line(&line);
+        start += line.len() as u64 + 1;
         let events = reader.take();
         take(events, &mut items);
     }
@@ -598,7 +636,7 @@ mod tests {
 
     fn read(lines: &[&str]) -> Vec<J> {
         let mut reader = Transcript::new("/tmp/orbit");
-        items(&mut reader, lines.iter().map(|l| l.as_bytes().to_vec()))
+        items(&mut reader, None, lines.iter().map(|l| l.as_bytes().to_vec()))
     }
 
     #[test]

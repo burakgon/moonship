@@ -383,6 +383,8 @@ impl Acp {
                 if !out.is_empty() {
                     step.set("out", out);
                 }
+                crate::chat::pictures::give(&mut step, update.get("content"), None);
+                let from = step.remove(crate::chat::pictures::FROM);
                 match update.str("status") {
                     Some("completed") => step.set("state", "done"),
                     Some("failed") => step.set("state", "failed"),
@@ -392,6 +394,9 @@ impl Acp {
                 self.steps.insert(id, step.clone());
                 let mut shown = step;
                 shown.remove("tool");
+                if let Some(from) = from {
+                    shown.set(crate::chat::pictures::FROM, from);
+                }
                 self.events.push(Event::Set(shown));
             }
             "plan" => {

@@ -6,7 +6,7 @@ use super::*;
 
 /// A Terminal running Claude Code's own program, the stand-in, that said
 /// one thing already; its id.
-fn claude_terminal(ms: &Moonship) -> String {
+pub(super) fn claude_terminal(ms: &Moonship) -> String {
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let id = ms.open(&["claude"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
@@ -15,22 +15,22 @@ fn claude_terminal(ms: &Moonship) -> String {
 }
 
 /// Types `line` in the Terminal, and waits for its `n`th `reply`.
-fn say(ms: &Moonship, id: &str, line: &str, reply: &str, n: usize) {
+pub(super) fn say(ms: &Moonship, id: &str, line: &str, reply: &str, n: usize) {
     ms.ok(&["write", id, &format!("{line}\r")]);
     ms.wait_for_screen(id, |rows| rows.iter().filter(|r| r.trim() == reply).count() >= n);
 }
 
 /// Records Claude Code writes as it works, for the stand-in to append.
-fn records(ms: &Moonship, name: &str, lines: &[String]) {
+pub(super) fn records(ms: &Moonship, name: &str, lines: &[String]) {
     std::fs::create_dir_all(ms.dir.join("home/records")).unwrap();
     std::fs::write(ms.dir.join(format!("home/records/{name}.jsonl")), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
 }
 
-fn user(uuid: &str, words: &str, at: &str) -> String {
+pub(super) fn user(uuid: &str, words: &str, at: &str) -> String {
     format!(r#"{{"parentUuid":null,"isSidechain":false,"type":"user","message":{{"role":"user","content":"{words}"}},"uuid":"{uuid}","timestamp":"2026-12-16T15:{at}.000Z"}}"#)
 }
 
-fn tool(uuid: &str, id: &str, name: &str, input: &str, at: &str) -> String {
+pub(super) fn tool(uuid: &str, id: &str, name: &str, input: &str, at: &str) -> String {
     format!(
         r#"{{"parentUuid":null,"isSidechain":false,"type":"assistant","message":{{"id":"m-{uuid}","model":"claude-haiku-5-5","role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}],"stop_reason":"tool_use","usage":{{"input_tokens":3,"cache_read_input_tokens":21000,"cache_creation_input_tokens":0,"output_tokens":9}}}},"uuid":"{uuid}","timestamp":"2026-12-16T15:{at}.000Z"}}"#
     )
@@ -39,7 +39,7 @@ fn tool(uuid: &str, id: &str, name: &str, input: &str, at: &str) -> String {
 impl Client {
     /// A client of Terminal `terminal`'s chat, which it reaches as a window
     /// does: started to follow the Terminal's conversation if need be.
-    fn reach(ms: &Moonship, terminal: &str) -> (Client, Vec<String>) {
+    pub(super) fn reach(ms: &Moonship, terminal: &str) -> (Client, Vec<String>) {
         let mut relay = ms.command(&["chat", "connect", terminal]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let out = BufReader::new(relay.stdout.take().unwrap());
         let (tell, lines) = std::sync::mpsc::channel();
