@@ -1882,12 +1882,14 @@ impl Bar {
     }
 
     /// What a Terminal is called once its name is taken back: the title its
-    /// program set, else the program's name.
+    /// program set, else the agent that tells of itself there, which a person
+    /// may have typed in a shell, else the program's name.
     pub fn untitled(&self, id: u32) -> Cow<'_, str> {
         match self.facts.get(&id) {
             Some(facts) if facts.conversation && let Some(title) = self.chat_titles.get(&id) => Cow::Borrowed(title),
             Some(facts) if facts.conversation && let Some((title, _)) = crate::consult::Mode::split(&facts.title) => Cow::Borrowed(title),
             Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
+            Some(facts) if let Some(agent) = crate::app::new_workspace::agent_title(facts.app()) => Cow::Borrowed(agent),
             Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),
             _ => Cow::Owned(format!("Terminal {id}")),
         }
@@ -2501,6 +2503,28 @@ mod tests {
         bar.projects.index();
         bar.lay_out((1800, 900), 1.0);
         assert!(bar.same_workspace(orbit, 2));
+    }
+
+    #[test]
+    fn an_agent_typed_in_a_shell_names_its_tab_until_a_title_says_more() {
+        let told = std::sync::Arc::new(std::sync::Mutex::new(Told::default()));
+        let mut bar = Bar::new(told.clone());
+        for (title, app, wanted) in [
+            ("", "", "zsh"),
+            ("", "antigravity", "Antigravity"),
+            ("", "claude-code", "Claude Code"),
+            // What else tells of itself there is no agent Moonship knows.
+            ("", "make", "zsh"),
+            ("Fix the burns", "codex", "Fix the burns"),
+        ] {
+            let mut t = lock(&told);
+            t.facts.insert(1, Facts { id: 1, title: title.into(), app: app.into(), program: "zsh".into(), ..Facts::default() });
+            t.sidebar.rows = vec![Node::Terminal(1)];
+            t.changed = true;
+            drop(t);
+            bar.take();
+            assert_eq!(bar.name(1), wanted);
+        }
     }
 
     #[test]

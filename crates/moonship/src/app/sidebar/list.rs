@@ -826,10 +826,8 @@ impl Bar {
 
     /// The agent in a Terminal by its own name, not by its tab's.
     fn worker(&self, id: u32) -> String {
-        match self.facts.get(&id) {
-            Some(facts) if crate::agents::interactive(&facts.program) => crate::app::new_workspace::title(&facts.program).to_owned(),
-            _ => self.name(id).into_owned(),
-        }
+        let agent = self.facts.get(&id).and_then(|facts| crate::app::new_workspace::agent_title(facts.agent()));
+        agent.map_or_else(|| self.name(id).into_owned(), str::to_owned)
     }
 
     /// Where the name of a workspace of the computer in front stands.

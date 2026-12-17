@@ -241,11 +241,18 @@ pub fn setup_says(command: &str) -> String {
 
 /// What a program is called.
 pub fn title(program: &str) -> &str {
-    match Agent::named(program) {
-        Some(agent) => agent.title(),
-        None if program == crate::directory::ANTIGRAVITY => "Antigravity",
+    match agent_title(program) {
+        Some(title) => title,
         None if program.is_empty() => "Terminal",
         None => program,
+    }
+}
+
+/// What an agent Moonship knows is called, by its program or its own word.
+pub fn agent_title(name: &str) -> Option<&'static str> {
+    match Agent::named(name) {
+        Some(agent) => Some(agent.title()),
+        None => [crate::directory::ANTIGRAVITY, crate::antigravity::APP].contains(&name).then_some("Antigravity"),
     }
 }
 
