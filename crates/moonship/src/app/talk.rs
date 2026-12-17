@@ -155,9 +155,10 @@ impl Talks {
             if talk.poll() && visible {
                 redraw = true;
             }
-            if talk.files_coming.is_some() {
+            if talk.composer.menu.is_some() || talk.files_coming.is_some() {
+                let before = talk.files_coming.is_some();
                 talk.read_files(view);
-                redraw |= talk.files.is_some();
+                redraw |= before && talk.files_coming.is_none() && talk.files.is_some();
             }
             if visible && let Some(end) = talk.guard_ends() {
                 view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
@@ -214,7 +215,8 @@ impl Talks {
         let shown = *self.target(route, bar, point)?;
         let talks = self.talks.get_mut();
         let talk = talks.iter_mut().find(|t| t.terminal == shown.id && t.route.same(route))?;
-        if files.is_some() {
+        // Those of the Files panel, until they are read for an "@".
+        if talk.files.is_none() {
             talk.files = files;
         }
         let frame = Self::frame(talk, &shown, scale);

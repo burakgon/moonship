@@ -158,7 +158,11 @@ impl Composer {
                 .map(|(name, about)| (name.clone(), about.clone(), format!("{name} ")))
                 .collect()
         };
-        let chosen = self.menu.as_ref().filter(|m| m.query == query && m.files == is_files).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
+        // The same one stays chosen where the files were read anew.
+        let chosen = self.menu.as_ref().filter(|m| m.query == query && m.files == is_files).map_or(0, |m| {
+            let was = m.items.get(m.chosen).and_then(|was| items.iter().position(|item| item.2 == was.2));
+            was.unwrap_or(m.chosen).min(items.len().saturating_sub(1))
+        });
         self.menu = Some(Menu { files: is_files, at, query, items, chosen });
     }
 

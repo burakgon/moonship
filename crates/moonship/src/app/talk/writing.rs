@@ -7,7 +7,7 @@ use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
 use crate::chat::js::J;
 use desktop::window::{Key, Mouse, MouseKind, View, modifiers};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What the feed keeps of the height when much stands at the foot, and the
 /// least a card is then, in points.
@@ -452,20 +452,36 @@ impl Talk {
         self.after_edit();
     }
 
-    /// Reads the files of the chat's folder for "@", once, as the Files
-    /// panel does.
+    /// Reads the files of the chat's folder for "@", as the Files panel
+    /// does: anew for each "@", since the agent makes files meanwhile. What
+    /// is known is offered until then, and a reading that failed is made
+    /// again.
     pub fn read_files(&mut self, view: View) {
-        if let Some(coming) = &self.files_coming
-            && let Ok(catalog) = coming.try_recv()
-        {
-            self.files = Some(std::sync::Arc::new(catalog));
-            self.files_coming = None;
-            self.composer.follow(self.files.as_deref().map(|c| c.paths.as_slice()));
+        if let Some(coming) = &self.files_coming {
+            match coming.try_recv() {
+                Ok(Some(catalog)) => {
+                    self.files = Some(std::sync::Arc::new(catalog));
+                    (self.files_coming, self.files_due) = (None, None);
+                    self.composer.follow(self.files.as_deref().map(|c| c.paths.as_slice()));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Ok(None) | Err(_) => {
+                    let wait = Duration::from_secs(1);
+                    (self.files_coming, self.files_due) = (None, Some(Instant::now() + wait));
+                    view.waker().wake_after(wait + Duration::from_millis(2));
+                }
+            }
             return;
         }
-        let wanted = self.composer.token().is_some_and(|(files, _, _)| files);
+        let Some((true, at, _)) = self.composer.token() else {
+            self.files_at = None;
+            return;
+        };
+        if self.files_at.replace(at) != Some(at) {
+            self.files_due = Some(Instant::now());
+        }
         let folder = self.conv.hello.str("folder").unwrap_or_default().to_owned();
-        if !wanted || self.files.is_some() || self.files_coming.is_some() || folder.is_empty() {
+        if self.files_due.is_none_or(|at| Instant::now() < at) || folder.is_empty() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -474,9 +490,8 @@ impl Talk {
         let _ = std::thread::Builder::new().name("chat-files".into()).spawn(move || {
             use crate::review::files::{self, Answer, Call};
             let list = route.stream(false).ok().and_then(|s| files::run(s, route.remote(), Call::list(terminal, &folder)).ok());
-            if let Some(Answer::List(catalog)) = list
-                && tx.send(catalog).is_ok()
-            {
+            let list = list.and_then(|answer| if let Answer::List(catalog) = answer { Some(catalog) } else { None });
+            if tx.send(list).is_ok() {
                 waker.wake();
             }
         });

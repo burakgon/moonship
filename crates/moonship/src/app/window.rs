@@ -3527,6 +3527,16 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["click", x, y, rest @ ..] => reply(click(view, x, y, rest)),
+            // What is described by this name, where it is now: a list may
+            // move between two lines of the control channel.
+            ["click-on", what @ ..] => {
+                let (what, scene) = (what.join(" "), self.describe());
+                let place = scene.lines().find_map(|line| line.strip_prefix(&what)?.strip_prefix(' ')).map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
+                reply(match place.as_deref() {
+                    Some(&[x, y, width, height, ..]) => click(view, &(x + width / 2).to_string(), &(y + height / 2).to_string(), &[]),
+                    _ => Err(format!("missing {what}: {}", scene.replace('\n', "\\n"))),
+                });
+            }
             ["mouse", kind, button, x, y, rest @ ..] => reply(mouse_control(view, kind, button, x, y, rest)),
             // Chooses an item of the menu a right click showed, by its title.
             ["context-choose", title @ ..] => {

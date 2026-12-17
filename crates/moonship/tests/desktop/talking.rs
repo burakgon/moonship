@@ -820,6 +820,28 @@ fn a_turkish_at_sign_opens_the_files_by_the_sign_that_arrives_not_the_key() {
     assert_eq!(composer(&mut app), "@ {");
 }
 
+#[test]
+fn the_files_for_an_at_sign_are_read_anew_each_time_and_again_after_they_could_not_be_read() {
+    let host = Client::new();
+    play(&host, DONE);
+    let orbit = host.0.join("Orbit");
+    std::fs::write(orbit.join("render.rs"), "fn draw() {}\n").unwrap();
+    // Git does not know this folder: nothing is offered of it.
+    std::fs::write(orbit.join(".git"), "nonsense\n").unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit @");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(!app.scene().contains(" render.rs\n"));
+    std::fs::remove_file(orbit.join(".git")).unwrap();
+    see(&mut app, " render.rs\n");
+    // The agent made one since: the next "@" offers it, too.
+    std::fs::write(orbit.join("scroll.rs"), "fn scroll() {}\n").unwrap();
+    app.ask("commit  and @");
+    see(&mut app, " scroll.rs\n");
+}
+
 /// What the agent offers to choose, as Claude Code does.
 const OPTIONS: &str = r#"{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat","options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id":"opus","name":"Opus 5.5"}]},{"id":"effort","name":"Effort","value":"high","shown":"High","choices":[{"id":"high","name":"High"}]},{"id":"mode","name":"Mode","value":"default","shown":"Ask before edits","choices":[{"id":"default","name":"Ask before edits"}]}]}}"#;
 

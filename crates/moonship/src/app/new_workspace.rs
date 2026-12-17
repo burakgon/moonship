@@ -742,12 +742,21 @@ impl NewWorkspace {
         if !self.branching() || self.place == Place::Folder {
             return "In the project folder".into();
         }
-        match (&self.place, self.base()) {
-            (Place::From(name, _), _) => format!("New branch from {name}"),
-            (Place::Here, _) if !self.source.branch.is_empty() => format!("New branch from {}", self.source.branch),
-            (_, Some(base)) if base.name != "HEAD" => format!("New branch from {}", plain(&base.name)),
-            (_, Some(base)) => format!("New branch from {}", base.short),
-            _ => "New branch".into(),
+        let from = match (&self.place, self.base()) {
+            (Place::From(name, _), _) => name,
+            (Place::Here, _) => self.here(),
+            (_, base) => base.map_or("", said),
+        };
+        if from.is_empty() { "New branch".into() } else { format!("New branch from {from}") }
+    }
+
+    /// What its source has checked out, as its computer told when the card
+    /// read the branches: the list may still say what it was before. Nothing
+    /// where nothing is committed.
+    fn here(&self) -> &str {
+        match &self.known {
+            Known::Read(project) => Place::Here.find(project).map_or("", said),
+            _ => &self.source.branch,
         }
     }
 
@@ -859,12 +868,13 @@ impl NewWorkspace {
                 if let Known::Read(project) = &self.known
                     && let Some(base) = Place::Fresh.find(project)
                 {
-                    offer(plain(&base.name), Place::Fresh);
-                    named.push(plain(&base.name).to_owned());
+                    offer(said(base), Place::Fresh);
+                    named.push(said(base).to_owned());
                 }
-                if !self.source.branch.is_empty() && !named.contains(&self.source.branch) {
-                    offer(&self.source.branch, Place::Here);
-                    named.push(self.source.branch.clone());
+                let here = self.here().to_owned();
+                if !here.is_empty() && !named.contains(&here) {
+                    offer(&here, Place::Here);
+                    named.push(here);
                 }
                 if let Place::From(name, _) = &self.place {
                     offer(name, self.place.clone());
@@ -1602,6 +1612,11 @@ fn plain(name: &str) -> &str {
     name.strip_prefix("origin/").unwrap_or(name)
 }
 
+/// A branch by its name, or the commit checked out where none is.
+fn said(base: &Base) -> &str {
+    if base.name == "HEAD" { &base.short } else { plain(&base.name) }
+}
+
 /// What a computer knows of the branches of a saved workspace's project.
 /// One that keeps no names is not asked for the default branch: it would
 /// refuse the question.
@@ -1659,6 +1674,27 @@ mod tests {
             named: None,
             naming: None,
         }
+    }
+
+    #[test]
+    fn it_goes_on_from_the_branch_its_computer_told_not_from_what_the_list_still_says() {
+        let mut card = card(true, true);
+        (card.source.branch, card.place) = ("fix/scroll".into(), Place::Here);
+        assert_eq!(card.where_to(), "New branch from fix/scroll");
+        let base = |name: &str, detail: &str, key: u8| Base { key: [key; 32], name: name.into(), detail: detail.into(), short: "1f13b37c0".into() };
+        let told = |bases| Known::Read(Project { name: "orbit".into(), destination: String::new(), checkouts: vec![], bases, agents: vec![] });
+        let offered = |card: &NewWorkspace| card.menu(Part::Place, &Bar::new(Default::default())).into_iter().filter_map(|line| if let Line::Choice(says, ..) = line { Some(says) } else { None }).collect::<Vec<_>>();
+        // Back on main since the list last heard.
+        card.known = told(vec![base("main", "Current branch", 1), base("fix/scroll", "Local branch", 2)]);
+        assert_eq!((card.where_to().as_str(), card.base().unwrap().key), ("New branch from main", [1; 32]));
+        assert_eq!(offered(&card), ["New Branch from main", "Other Branch…", "Work in the Project Folder"]);
+        // On no branch, the commit is said.
+        card.known = told(vec![base("HEAD", "Current branch", 3), base("origin/main", DEFAULT, 1)]);
+        assert_eq!(card.where_to(), "New branch from 1f13b37c0");
+        assert_eq!(offered(&card), ["New Branch from main", "New Branch from 1f13b37c0", "Work in the Project Folder"]);
+        // Nothing committed yet: no branch can start.
+        card.known = told(vec![]);
+        assert_eq!(card.where_to(), "In the project folder");
     }
 
     #[test]

@@ -496,7 +496,7 @@ impl App {
         use std::io::Write;
         writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
         let answer = self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"));
-        assert!(answer.starts_with("ok"), "{command}: {answer}");
+        assert!(answer.starts_with("ok"), "{command}: {}", answer.replace("\\n", "\n"));
         answer + "\n"
     }
 }
@@ -1056,8 +1056,7 @@ impl App {
         self.ask("describe").replace("\\n", "\n")
     }
     fn click(&mut self, what: &str) {
-        let (x, y) = self.center_of(what);
-        self.ask(&format!("click {x} {y}"));
+        self.ask(&format!("click-on {what}"));
     }
     fn right_click(&mut self, what: &str) {
         let (x, y) = self.center_of(what);

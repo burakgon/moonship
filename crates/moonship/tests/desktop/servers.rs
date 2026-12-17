@@ -85,9 +85,7 @@ fn at_studio(pair: &Pair, line: &str) -> App {
     assert!(out.status.success());
     let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
-    // With the folder row of this computer over it, which comes later, the
-    // other's rows stay where they are.
-    until(|| app.row("studio.Atlas").is_some() && app.row("local.Orbit").is_some() && app.scene().contains("\nopen-folder local "));
+    until(|| app.row("studio.Atlas").is_some() && app.row("local.Orbit").is_some());
     app.click("workspace studio.Atlas");
     see(&mut app, "bridge studio 0 0 0 0 online");
     app

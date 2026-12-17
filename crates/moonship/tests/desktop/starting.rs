@@ -961,16 +961,13 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     assert_eq!(named(&mut app), Vec::<String>::new());
     app.ask(ESCAPE);
     assert!(!app.scene().contains("new-menu") && app.scene().contains("new-workspace card "), "the menu closes first");
-    // The branch with the newest work may be offered by its name.
     app.click("chip place");
-    if app.menu().iter().any(|item| item == "New Branch from fix/scroll") {
-        app.choose("New Branch from fix/scroll");
-    } else {
-        app.choose("Other Branch…");
-        see(&mut app, "picker card ");
-        app.ask("commit scr");
-        app.ask(RETURN);
-    }
+    // The list may not have heard yet that the folder is on main again.
+    assert_eq!(app.menu(), ["New Branch from main", "Other Branch…", "Work in the Project Folder"]);
+    app.choose("Other Branch…");
+    see(&mut app, "picker card ");
+    app.ask("commit scr");
+    app.ask(RETURN);
     assert_eq!(chip(&mut app, "place"), "New branch from fix/scroll");
     app.ask("commit o");
     until_scene(&mut app, |scene| scene.lines().filter_map(|l| l.strip_prefix("new-menu ")).any(|l| l.ends_with(" scroll.rs | src")));
