@@ -52,6 +52,8 @@ The branch starts from the latest commit on your Git server. Files you haven’t
 
 In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like on the card, and change it whenever you want: the conversation goes on.
 
+A Claude Code that you started yourself, by typing `claude` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
   <img src="docs/images/chat-light.png" alt="A chat with Claude Code. A finished answer, a second question, two steps, and a card that asks whether a command may run, with Allow, Always allow cargo bench and Don’t Allow.">
@@ -67,7 +69,7 @@ Claude Code and Antigravity can be used this way, on every computer you connect.
 
 Every workspace has one row, under the computer it is on. The row tells you what its agent last said. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. **⌘J** goes to the next one that waits, on whichever computer that is.
 
-Agents tell Moonship this themselves. Moonship doesn’t read their work from the screen and doesn’t pass a guess off as a fact.
+Agents tell Moonship this themselves. It is never guessed from what a screen shows.
 
 ## Review it and ship it
 
