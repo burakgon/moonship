@@ -511,13 +511,40 @@ fn follow(terminal: &str) -> Result<(), String> {
     host::Host::new(talk, Box::new(follow), show, listener, path, None)?.run()
 }
 
+/// Whether an older version of the program follows a conversation at
+/// `path`, and gave way to this one. It would serve for as long as a
+/// client stays, and an update would bring nothing to a conversation that
+/// is open. A newer one is left alone, so that two versions on a computer
+/// never take turns; a chat's own program takes up the update by itself.
+fn gave_way(path: &std::path::Path) -> bool {
+    let older = || {
+        let mut stream = UnixStream::connect(path).ok()?;
+        stream.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
+        stream.write_all(b"{\"hello\":1,\"app\":\"update\",\"last\":0}\n").ok()?;
+        let mut lines = BufReader::new(stream.try_clone().ok()?).lines().map_while(Result::ok).filter_map(|line| J::parse(&line));
+        let version = crate::update::Version::parse(lines.next()?.str("version")?)?;
+        let follows = version < crate::update::Version::current()
+            && lines.take_while(|line| line.get("ready").is_none()).any(|line| line.get("state").is_some_and(|state| state.flag("follows")));
+        follows.then_some(stream)
+    };
+    let Some(mut stream) = older() else { return false };
+    let _ = stream.write_all(b"{\"do\":\"yield\"}\n");
+    let until = Instant::now() + Duration::from_secs(2);
+    while path.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    !path.exists()
+}
+
 /// A connection to the chat of Terminal `terminal` on this computer: its
 /// own program's, else one that follows the Claude Code conversation that
 /// goes on there, started for it, in 3 seconds at most.
 pub fn reach(terminal: u32) -> Result<UnixStream, String> {
     use std::process::{Command, Stdio};
     let path = host::socket_path(&terminal.to_string());
-    if let Ok(stream) = UnixStream::connect(&path) {
+    if let Ok(stream) = UnixStream::connect(&path)
+        && !gave_way(&path)
+    {
         return Ok(stream);
     }
     let none = || format!("Terminal {terminal} holds no chat.");

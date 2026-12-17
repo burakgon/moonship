@@ -194,6 +194,56 @@ fn two_followers_serve_as_one_survive_a_handoff_leave_nothing_when_killed_and_gi
     chat.wait().unwrap();
 }
 
+/// Another version's program at the socket of Terminal `id`'s chat, which
+/// goes when told to give way, as one that follows does; how often it was
+/// told.
+fn another(ms: &Moonship, id: &str, version: &str, follows: bool) -> std::sync::Arc<AtomicUsize> {
+    let path = ms.dir.join(format!("run/chat/{id}.sock"));
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let told = std::sync::Arc::new(AtomicUsize::new(0));
+    let (hears, version) = (told.clone(), version.to_owned());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let (path, hears, version) = (path.clone(), hears.clone(), version.clone());
+            std::thread::spawn(move || {
+                for line in BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok) {
+                    if line.contains("\"yield\"") {
+                        hears.fetch_add(1, Ordering::Relaxed);
+                        if follows {
+                            std::fs::remove_file(&path).unwrap();
+                        }
+                        return;
+                    }
+                    let _ = stream.write_all(
+                        format!("{{\"hello\":1,\"version\":\"{version}\",\"epoch\":\"e\"}}\n{{\"n\":1,\"state\":{{\"follows\":{follows},\"phase\":\"quiet\"}}}}\n{{\"ready\":true,\"n\":1}}\n").as_bytes(),
+                    );
+                }
+            });
+        }
+    });
+    told
+}
+
+#[test]
+fn after_an_update_a_conversation_followed_by_the_old_version_is_followed_by_the_new_one() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    // A newer one, one of this version and a chat's own program stay.
+    for (version, follows) in [("99.0.0", true), (env!("CARGO_PKG_VERSION"), true), ("0.19.0", false)] {
+        let told = another(&ms, &id, version, follows);
+        let (_, first) = Client::reach(&ms, &id);
+        assert_eq!(field(&first[0], "version").as_deref(), Some(version), "{first:?}");
+        assert_eq!(told.load(Ordering::Relaxed), 0, "{version}, follows {follows}");
+    }
+    let told = another(&ms, &id, "0.19.0", true);
+    let (_, first) = Client::reach(&ms, &id);
+    assert_eq!(field(&first[0], "version").as_deref(), Some(env!("CARGO_PKG_VERSION")), "{first:?}");
+    assert!(first.join("\n").contains("begun in the terminal"), "{first:?}");
+    assert_eq!(told.load(Ordering::Relaxed), 1);
+}
+
 #[test]
 fn a_long_conversation_opens_in_a_stream_and_keeps_outputs_of_its_end_only() {
     let ms = agents();

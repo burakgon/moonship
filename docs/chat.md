@@ -26,7 +26,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends when the
   Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one serves both.
   `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
-  seconds for its socket.
+  seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
+  its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks

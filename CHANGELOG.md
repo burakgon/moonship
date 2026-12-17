@@ -22,6 +22,7 @@
 - Allowing something leaves what you had begun to write in the composer. Along with a no it goes to the agent, now to Antigravity, too.
 - A second press meant for one question doesn’t answer the next, and what you type on as a card appears stays in the composer.
 - Questions you answered in the terminal no longer show as skipped in the chat.
+- After an update, the chat of a Claude Code that went on meanwhile has what is new at once.
 
 ## 0.19.0 · 2026-12-17
 
