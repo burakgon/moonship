@@ -15,6 +15,8 @@ data class WorkspaceInfo(
     val git: Boolean = branch.isNotEmpty() || root != folder,
     val shared: Boolean = false,
     val deletable: Boolean = false,
+    val additional: Boolean = false,
+    val session: Boolean = false,
 )
 
 class ProjectListing(
@@ -25,6 +27,8 @@ class ProjectListing(
     val taskAgents: List<String> = emptyList(),
     /** The agents this computer can talk with in a chat (0.18 on); none where the field is missing. */
     val chatAgents: List<String> = emptyList(),
+    /** Supports atomic `projects session`, optional `--cwd`, and row `session` flags (0.23 on). */
+    val sessions: Boolean = false,
 ) {
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -58,7 +62,14 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         return call("add", path) { listing() }
     }
 
-    suspend fun open(workspace: String): Int = call("open", workspace) { terminal() }
+    suspend fun open(workspace: String, cwd: String? = null): Int =
+        if (cwd != null && validPath(cwd)) call("open", workspace, "--cwd", cwd) { terminal() }
+        else call("open", workspace) { terminal() }
+
+    /** Atomically opens a new numbered Session anchored to the host's home folder. */
+    suspend fun session(cwd: String? = null): Int =
+        if (cwd != null && validPath(cwd)) call("session", "--cwd", cwd) { terminal() }
+        else call("session") { terminal() }
 
     suspend fun forget(workspace: String): ProjectListing = call("forget", workspace) { listing() }
 
@@ -137,7 +148,15 @@ private fun JSONObject.terminal(): Int =
     number("terminal").also { verify(it in 1..Int.MAX_VALUE.toLong()) }.toInt()
 
 private fun JSONObject.listing(): ProjectListing {
-    val entries = getJSONArray("workspaces")
+    // When workspaces share a folder over a Bridge, the outer object is the
+    // folded legacy view; the full catalog with capabilities sits inside.
+    val source = if (has("workspaceCatalog")) {
+        val nested = get("workspaceCatalog") as? JSONObject ?: throw LinkException(Failure.Invalid)
+        verify(!nested.has("workspaceCatalog"))
+        verify(nested.number("version") == 1L, Failure.Unsupported)
+        nested
+    } else this
+    val entries = source.getJSONArray("workspaces")
     verify(entries.length() <= 1024, Failure.Overflow)
     val ids = mutableSetOf<String>()
     val workspaces = List(entries.length()) { index ->
@@ -156,13 +175,15 @@ private fun JSONObject.listing(): ProjectListing {
                 },
                 if (has("git")) get("git") as? Boolean ?: throw LinkException(Failure.Invalid)
                 else branch.isNotEmpty() || root != folder,
-                enabled("shared"), enabled("deletable"),
+                enabled("shared"), enabled("deletable"), enabled("additional"), enabled("session"),
             )
         }
     }
-    val tasks = enabled("workspaceTasks")
-    return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
-        if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList())
+    val tasks = source.enabled("workspaceTasks")
+    return ProjectListing(workspaces, source.programs("agents"), source.enabled("sharedWorkspaces"), tasks,
+        if (tasks) source.programs("taskAgents") else emptyList(),
+        if (source.has("chatAgents")) source.programs("chatAgents") else emptyList(),
+        source.enabled("sessions"))
 }
 
 private fun JSONObject.programs(field: String): List<String> {

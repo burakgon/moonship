@@ -35,6 +35,10 @@ import Testing
         // Pinned rows before every other, in the order of their terminals.
         let pinned = Computer.grouped(rows + [row("/code/atlas", [5])], ordered: [4, 1, 2, 3, 5], pins: [5, 4])
         #expect(pinned.map(\.terminals) == [[4], [5], [1], [3], [2]])
+        // Sessions stand after pinned rows and before project workspaces.
+        let withSessions = [row("/code/orbit", [1]), row("/Users/dev", [2]), row("/code/atlas", [3]), row("/Users/dev", [4])]
+        let ordered = Computer.grouped(withSessions, ordered: [1, 2, 3, 4], pins: [3]) { $0.folder == "/Users/dev" }
+        #expect(ordered.map(\.terminals) == [[3], [2], [4], [1]])
     }
 
     @Test func theSecondLineSaysWhatTheAgentAsksAsTheDesktopDoes() {
@@ -117,6 +121,14 @@ import Testing
             Array(WorkspaceTitle.names("Fix login", used: []).prefix(3)) == ["Fix login", "Fix login 2", "Fix login 3"])
         #expect(WorkspaceTitle.names("Fix login", used: ["fix login", "fix login 2"]).first == "Fix login 3")
         #expect(WorkspaceTitle.names("  ", used: ["workspace 1"]).first == "Workspace 2")
+        #expect(WorkspaceTitle.names("  ", defaultBase: "Session", used: ["session 1"]).first == "Session 2")
+    }
+
+    @Test func customMainNameIgnoresDisambiguatedFolderLeaf() {
+        #expect(Computer.customMainName(name: "Frontend", project: "orbit", folder: "/work/orbit", branch: "main"))
+        #expect(!Computer.customMainName(name: "api", project: "Client/src/api", folder: "/Client/src/api", branch: "main"))
+        #expect(!Computer.customMainName(name: "main", project: "orbit", folder: "/work/orbit", branch: "main"))
+        #expect(!Computer.customMainName(name: "", project: "orbit", folder: "/work/orbit", branch: ""))
     }
 }
 

@@ -26,10 +26,14 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     private let deletable: Bool?
     public var canDelete: Bool { deletable == true }
     public let terminals: [TerminalID]
-    private let git, shared: Bool?
+    private let git, shared, additional, session: Bool?
     public var isGit: Bool { git ?? (!branch.isEmpty || !folder.utf8.elementsEqual(root.utf8)) }
     /// Other workspaces use the same folder, and so the same files.
     public var sharesFolder: Bool { shared == true }
+    /// Created as an extra shared row in an existing folder (not the folder's own base row).
+    public var isAdditional: Bool { additional == true }
+    /// A home-anchored Session row that is auto-removed when its last Terminal closes.
+    public var isSession: Bool { session == true }
 }
 
 protocol ProjectResponse: Decodable, Sendable {
@@ -49,9 +53,11 @@ public struct ProjectCatalog: ProjectResponse {
     /// The computer keeps the names of workspaces and lets several use one
     /// folder. Earlier ones have a workspace for each folder.
     public let named: Bool
+    /// The computer supports `projects session`, optional `--cwd`, and row `session` flags (0.23 on).
+    public let sessions: Bool
 
     private enum Key: String, CodingKey {
-        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents
+        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, sessions
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -71,6 +77,7 @@ public struct ProjectCatalog: ProjectResponse {
         chatAgents = try list.decodeIfPresent([String].self, forKey: .chatAgents) ?? []
         agents = try list.decode([String].self, forKey: .agents)
         named = try list.decodeIfPresent(Bool.self, forKey: .named) ?? false
+        sessions = try list.decodeIfPresent(Bool.self, forKey: .sessions) ?? false
     }
 
     func validate() throws {
@@ -159,8 +166,21 @@ extension Bridge {
         try await project("forget", id)
     }
 
-    public func openProject(_ id: ProjectID) async throws -> TerminalID {
-        let result: ProjectLaunch = try await project("open", id)
+    private static func cwdArgs(_ cwd: String?) -> [String] {
+        guard let cwd, !cwd.isEmpty, cwd.utf8.count <= 4096, !cwd.utf8.contains(0),
+            cwd.hasPrefix("/") || cwd == "~" || cwd.hasPrefix("~/")
+        else { return [] }
+        return ["--cwd", cwd]
+    }
+
+    public func openProject(_ id: ProjectID, cwd: String? = nil) async throws -> TerminalID {
+        let result: ProjectLaunch = try await project("open", id, args: Self.cwdArgs(cwd))
+        return result.terminal
+    }
+
+    /// Atomically starts a new numbered Session anchored to the host's home folder.
+    public func startSession(cwd: String? = nil) async throws -> TerminalID {
+        let result: ProjectLaunch = try await project("session", args: Self.cwdArgs(cwd))
         return result.terminal
     }
 

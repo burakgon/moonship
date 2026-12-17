@@ -690,6 +690,7 @@
 "Filter folders" = "Klasörleri filtrele";
 "Git project" = "Git projesi";
 "Make the first commit to create a workspace." = "Çalışma alanı oluşturmak için önce projede ilk commit’i yapın.";
+"New session" = "Yeni oturum";
 "New workspace" = "Yeni çalışma alanı";
 "No matching folders" = "Eşleşen klasör yok";
 "No subfolders" = "Alt klasör yok";

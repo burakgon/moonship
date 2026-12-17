@@ -90,4 +90,49 @@ class WorkspaceListTest {
         assertEquals(0, sinceBase(head, listOf("main" to "zz"), "main", 2, true))
         assertEquals(0, sinceBase(emptyList(), emptyList(), "main", null, false))
     }
+
+    @Test fun sessionsAppearAfterPinnedRowsAndBeforeProjectsWithTildeTile() {
+        val home = "/Users/sam"
+        val orbit = row("p1", "orbit", "/work/orbit", "orbit", terminals = listOf(1))
+        val pinned = row("p2", "atlas", "/work/atlas", "atlas", terminals = listOf(2))
+        val s1 = WorkspaceInfo("s1", "sam", home, "Session 1", home, "", listOf(3), git = false, shared = true, session = true)
+        val s2 = WorkspaceInfo("s2", "sam", home, "Deploy", home, "", listOf(4), git = false, shared = true, additional = true, session = true)
+        val unnamed = WorkspaceInfo("s0", "sam", home, "sam", home, "", listOf(5), git = false, shared = true, session = true)
+        val all = listOf(orbit, s1, pinned, s2)
+        val list = entries(all, all, setOf(2), hostSessions = true)
+        assertEquals(listOf("p2", "s1", "s2", "p1"), list.map { it.workspace.id })
+        assertEquals("~" to "", list[1].tile to list[1].aside)
+        assertEquals("Session 1", list[1].name)
+        assertEquals("~" to "", list[2].tile to list[2].aside)
+        assertEquals("Deploy", list[2].name)
+        // Base unnamed home row falls back to "Home"; surviving additional row stays non-main.
+        val unnamedEntry = entries(listOf(unnamed), listOf(unnamed), emptySet(), hostSessions = true).single()
+        assertEquals("Home", unnamedEntry.name)
+        val surviving = entries(listOf(s2), listOf(s2), emptySet(), hostSessions = true).single()
+        assertFalse(surviving.main)
+        assertEquals("Deploy", surviving.name)
+    }
+
+    @Test fun customMainNamesShowWhileDisambiguatedFoldersKeepTheirProjectName() {
+        val renamed = WorkspaceInfo("1", "orbit", "/work/orbit", "Frontend", "/work/orbit", "main", listOf(1))
+        val disambiguated = WorkspaceInfo("2", "Client/src/api", "/Client/src/api", "api", "/Client/src/api", "main", listOf(2))
+        val list = entries(listOf(renamed, disambiguated), listOf(renamed, disambiguated), emptySet())
+        assertEquals("Frontend" to "orbit", list[0].name to list[0].aside)
+        assertEquals("Frontend", renamed.displayName)
+        assertEquals("Client/src/api" to "main", list[1].name to list[1].aside)
+        assertEquals("Client/src/api", disambiguated.displayName)
+    }
+
+    @Test fun pickWorkspaceTargetFollowsCwdThenRecentThenFirstProject() {
+        val session = WorkspaceInfo("s1", "sam", "/Users/sam", "Session 1", "/Users/sam", "", listOf(1), git = false, session = true)
+        val parent = row("p1", "mono", "/Users/sam/code", "mono")
+        val child = row("p2", "api", "/Users/sam/code/api", "api")
+        val other = row("p3", "notes", "/Users/sam/notes", "notes")
+        val all = listOf(session, parent, child, other)
+        assertEquals("p3", pickWorkspaceTarget(all, other, "/Users/sam/code/api/src", true)?.id)
+        assertEquals("p2", pickWorkspaceTarget(all, session, "/Users/sam/code/api/src", true)?.id)
+        assertEquals("p3", pickWorkspaceTarget(all, session, "/tmp", true) { if (it.id == "p3") 99L else 10L }?.id)
+        assertEquals("p1", pickWorkspaceTarget(all, session, "/tmp", true)?.id)
+        assertEquals("s1", pickWorkspaceTarget(listOf(session), session, "/tmp", true)?.id)
+    }
 }

@@ -12,7 +12,8 @@ final class Projects {
 
         /// The workspace of the project's own folder, once that is saved.
         var primary: ProjectWorkspace? {
-            (workspaces.first { Data($0.folder.utf8) == id } ?? workspaces.first)?.workspace
+            (workspaces.first { Data($0.folder.utf8) == id && $0.workspace?.isAdditional != true }
+                ?? workspaces.first { Data($0.folder.utf8) == id } ?? workspaces.first)?.workspace
         }
     }
 
@@ -47,6 +48,8 @@ final class Projects {
     var starts = [Starting]()
     @ObservationIgnored private var read: Task<Void, Never>?
     @ObservationIgnored private var last = [Data: TerminalID]()
+    @ObservationIgnored private var recency = [Data: UInt64]()
+    @ObservationIgnored private var tick: UInt64 = 0
     @ObservationIgnored private var legacy = false
     @ObservationIgnored private var refreshAfterSave = false
 
@@ -57,6 +60,8 @@ final class Projects {
         shipping = [:]
         ships = [:]
         last = [:]
+        recency = [:]
+        tick = 0
         catalog = nil
         failure = nil
         saving = false
@@ -260,7 +265,11 @@ final class Projects {
     }
 
     func remember(_ terminal: TerminalID) {
-        if let row = row(for: terminal) { last[row.id] = terminal }
+        if let row = row(for: terminal) {
+            last[row.id] = terminal
+            tick &+= 1
+            recency[Data((row.workspace?.root ?? row.folder).utf8)] = tick
+        }
     }
 
     func row(for terminal: TerminalID?) -> Row? {
@@ -278,10 +287,38 @@ final class Projects {
     func canStart(in item: ProjectWorkspace) -> Bool { item.isGit || catalog?.named == true }
 
     /// The project a new workspace is for until the user chooses another.
-    func start(beside terminal: TerminalID? = nil) -> ProjectWorkspace? {
+    /// From a Session, prefers the deepest saved project containing `cwd`, then
+    /// the most recently used project, then any saved project, then the Session.
+    func start(
+        beside terminal: TerminalID? = nil, cwd: String? = nil, isSession: (ProjectWorkspace) -> Bool = { $0.isSession }
+    ) -> ProjectWorkspace? {
         let root = row(for: terminal)?.workspace.map { Data($0.root.utf8) }
         let here = groups.first { $0.id == root }?.primary
-        return ([here] + groups.map(\.primary)).lazy.compactMap { $0 }.first(where: canStart)
+        if let here, !isSession(here), canStart(in: here) { return here }
+        if let dir = cwd, dir.hasPrefix("/") {
+            let match = (catalog?.workspaces ?? []).filter { item in
+                !isSession(item) && !item.folder.isEmpty && (dir == item.folder || dir.hasPrefix(item.folder + "/"))
+            }.max { a, b in
+                (a.folder.utf8.count, a.folder == a.root && !a.isAdditional ? 1 : 0)
+                    < (b.folder.utf8.count, b.folder == b.root && !b.isAdditional ? 1 : 0)
+            }
+            if let match, let primary = groups.first(where: { $0.id == Data(match.root.utf8) })?.primary,
+                canStart(in: primary)
+            {
+                return primary
+            }
+        }
+        let nonSession = groups.filter { group in
+            group.primary.map { !isSession($0) && canStart(in: $0) } == true
+        }
+        if let recent = nonSession.filter({ recency[$0.id, default: 0] > 0 })
+            .max(by: { recency[$0.id, default: 0] < recency[$1.id, default: 0] })?.primary
+        {
+            return recent
+        }
+        if let first = nonSession.first?.primary { return first }
+        if let here, canStart(in: here) { return here }
+        return groups.lazy.compactMap(\.primary).first(where: canStart)
     }
 }
 
@@ -343,10 +380,11 @@ extension Fleet {
 
     func newTerminal(on host: Computer, from source: Terminal? = nil) {
         let source = source ?? host.selectedTerminal
+        let liveCwd = source?.facts.folder
         if let workspace = host.projects.row(for: source?.id)?.workspace {
-            openProject(workspace, on: host)
+            openProject(workspace, on: host, cwd: liveCwd)
         } else {
-            host.openDefault(in: source?.workspaceFolder ?? "")
+            host.openDefault(in: liveCwd.flatMap { $0.isEmpty ? nil : $0 } ?? source?.workspaceFolder ?? "")
         }
     }
 
@@ -360,8 +398,55 @@ extension Fleet {
         openProject(item, on: host)
     }
 
-    func openProject(_ item: ProjectWorkspace, on host: Computer) {
-        openWorkspace(on: host) { try await $0.openProject(item.id) }
+    func openProject(_ item: ProjectWorkspace, on host: Computer, cwd: String? = nil) {
+        let target = host.projects.catalog?.sessions == true ? cwd : nil
+        openWorkspace(on: host) { try await $0.openProject(item.id, cwd: target) }
+    }
+
+    /// Starts a new numbered Session on the active (or specified) computer,
+    /// falling back cleanly for 0.16–0.22 and pre-0.16 hosts.
+    func startSession(on computer: Computer? = nil) {
+        let host =
+            computer ?? current.flatMap { $0.canInteract ? $0 : nil } ?? computers.first { $0.canInteract }
+        guard let host else {
+            panel = .connections
+            return
+        }
+        let liveCwd = host === current ? host.selectedTerminal?.facts.folder : nil
+        guard host.profile.mode == .moonship, let catalog = host.projects.catalog else {
+            host.openDefault(in: liveCwd ?? "")
+            return
+        }
+        if catalog.sessions {
+            openWorkspace(on: host) { try await $0.startSession(cwd: liveCwd) }
+            return
+        }
+        guard catalog.named else {
+            host.openDefault(in: liveCwd ?? "")
+            return
+        }
+        let known = Set(catalog.workspaces.map(\.id))
+        let existing =
+            catalog.workspaces.first { host.isSession($0) && !$0.isAdditional }
+            ?? catalog.workspaces.first { host.isSession($0) }
+        let used = Set(catalog.workspaces.filter { host.isSession($0) }.map { $0.name.lowercased() })
+        openWorkspace(on: host) { bridge in
+            let home: ProjectWorkspace
+            if let existing {
+                home = existing
+            } else {
+                let updated = try await bridge.addProject("~")
+                guard
+                    let found = updated.workspaces.first(where: { !known.contains($0.id) })
+                        ?? updated.workspaces.first(where: { host.isSession($0) })
+                else { throw WorkspaceIssue.check }
+                home = found
+            }
+            if home.terminals.isEmpty { return try await bridge.openProject(home.id) }
+            let title = WorkspaceTitle.names("", defaultBase: "Session", used: used).first ?? "Session 1"
+            return try await bridge.start(from: home, name: title, base: nil, latest: false, agent: nil, task: nil)
+                .terminal
+        }
     }
 
     /// Computers that can take a new workspace, the one on screen first.
@@ -388,7 +473,8 @@ extension Fleet {
         currentTerminal?.keyboard = false
         let hosts = workspaceComputers
         for host in hosts {
-            if let item = host.projects.start(beside: host.selected) {
+            let cwd = host === current ? host.selectedTerminal?.facts.folder : nil
+            if let item = host.projects.start(beside: host.selected, cwd: cwd, isSession: { host.isSession($0) }) {
                 panel = .newWorkspace(host.id, item)
                 return
             }

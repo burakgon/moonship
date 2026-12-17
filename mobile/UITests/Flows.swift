@@ -27,7 +27,7 @@ final class Flows: XCTestCase {
         }
         app.launch()
         if list {
-            XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
+            XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 12), app.debugDescription)
             return
         }
         let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
@@ -110,7 +110,7 @@ final class Flows: XCTestCase {
     private func showList() {
         let back = app.buttons["BackButton"].firstMatch
         if back.exists && back.isHittable { back.tap() }
-        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     private func button(_ name: String) -> XCUIElement {
@@ -2720,7 +2720,7 @@ final class Flows: XCTestCase {
         }
         XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
         visibleButton("Close").tap()
-        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 8))
     }
 
     func testFirstSignInPrefersDirect() throws {
@@ -3557,13 +3557,13 @@ final class Flows: XCTestCase {
         rows.firstMatch.tap()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 8), app.debugDescription)
         // A wide screen keeps the list beside the workspace: no way back is needed.
-        guard !app.buttons["new-workspace"].isHittable else { return }
+        guard !app.buttons["new-session"].isHittable else { return }
         XCTAssertTrue(app.buttons["BackButton"].exists)
         // The system's back gesture from the left edge, over the terminal:
         // the terminal's own scrolling waits for it.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.004, dy: 0.45))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)))
-        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testWorkspaceMenuAndNewTabHoldWhatTheyShould() throws {
@@ -3583,7 +3583,8 @@ final class Flows: XCTestCase {
 
     func testNewWorkspaceStartsFromOneFieldAndOpensIt() throws {
         try startProjectFixture(list: true)
-        button("new-workspace").tap()
+        button("new-session").press(forDuration: 0.7)
+        app.buttons["New workspace…"].firstMatch.tap()
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(element("new-workspace-project").exists && element("new-workspace-branch").exists)
@@ -3740,7 +3741,8 @@ final class Flows: XCTestCase {
             throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
         }
         try startProjectFixture(list: true)
-        button("new-workspace").tap()
+        button("new-session").press(forDuration: 0.7)
+        app.buttons["New workspace…"].firstMatch.tap()
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         button("new-workspace-agent").tap()
@@ -4182,7 +4184,7 @@ final class Flows: XCTestCase {
 
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 12), app.debugDescription)
         if !message.waitForExistence(timeout: 10) {
             app.buttons.matching(
                 NSPredicate(format: "identifier BEGINSWITH 'workspace-row-' AND label CONTAINS %@", "Before the trip")
@@ -4199,7 +4201,8 @@ final class Flows: XCTestCase {
     /// New workspace as a chat with Claude Code: its folder trusted, its first
     /// words answered: with themselves, as the stand-in does, or with others.
     private func startChat(_ words: String, answered: String? = nil) {
-        button("new-workspace").tap()
+        button("new-session").press(forDuration: 0.7)
+        app.buttons["New workspace…"].firstMatch.tap()
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         button("new-workspace-agent").tap()
@@ -4605,7 +4608,7 @@ final class Flows: XCTestCase {
         let device = XCUIDevice.shared
         device.orientation = .landscapeLeft
         defer { device.orientation = .portrait }
-        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["new-session"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(element("workspace-tabs").exists)
         // The panel stands beside the card only where the terminal keeps 80
         // columns; elsewhere (an open Duo) the pill opens Changes instead.

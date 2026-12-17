@@ -1,4 +1,5 @@
 <resources>
+    <string name="new_session">New session</string>
     <string name="new_space">New workspace</string>
     <string name="from_here">New workspace from here…</string>
     <string name="open_folder_here">Open folder…</string>

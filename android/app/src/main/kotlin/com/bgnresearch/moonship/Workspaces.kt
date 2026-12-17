@@ -100,33 +100,61 @@ internal fun Fleet.nextWaiting() {
     waiting().firstOrNull()?.let { show(it.host, it.id) }
 }
 
-/** A workspace's title outside the list: its project for the project's own
- * folder, else its own name. */
-internal val WorkspaceInfo.displayName get() =
-    if (folder == root && !shared && (name == branch || name == project || branch.isEmpty())) project else name
+/** Whether [this] is a home-anchored Session, trusting the host flag when advertised. */
+internal fun WorkspaceInfo.isSession(hostSessions: Boolean): Boolean =
+    session || (!hostSessions && abbreviate(folder) == "~" && (!git || additional))
 
-/** One row of the list, as the desktop draws it (`app/sidebar/list.rs`). */
-internal class Entry(val workspace: WorkspaceInfo, val hue: Int, val main: Boolean) {
-    val name get() = if (main) workspace.project else workspace.name
-    val aside get() = if (main) workspace.branch else workspace.project
+private fun WorkspaceInfo.hasCustomMainName(): Boolean {
+    val leaf = folder.substringAfterLast('/').ifEmpty { project }
+    return name.isNotEmpty() && name != project && name != leaf && name != branch
 }
 
-/** Projects stay together in the computer's order; pinned rows come first.
+/** A workspace's title outside the list: its custom name or project for the
+ * project's own folder, else its own name. */
+internal val WorkspaceInfo.displayName get() =
+    if (folder == root && !additional && !shared && !hasCustomMainName()) project else name
+
+/** One row of the list, as the desktop draws it (`app/sidebar/list.rs`). */
+internal class Entry(val workspace: WorkspaceInfo, val hue: Int, val main: Boolean, val isSession: Boolean = false) {
+    private val customMain get() = main && workspace.hasCustomMainName()
+    val tile get() = if (isSession) "~" else letters(workspace.project)
+    val name get() = when {
+        isSession -> if (workspace.name.isEmpty() || (main && workspace.name == workspace.project)) "Home" else workspace.name
+        main && !customMain -> workspace.project
+        else -> workspace.name
+    }
+    val aside get() = when {
+        isSession -> ""
+        main && !customMain -> workspace.branch
+        else -> workspace.project
+    }
+}
+
+/** Pinned rows come first, then Sessions, then projects grouped in computer order.
  * Each project keeps its colour, the next free one where two would match. */
 internal fun Computer.entries(rows: List<WorkspaceInfo>): List<Entry> =
-    entries(rows, projects.listing.workspaces, sidebar.pins)
+    entries(rows, projects.listing.workspaces, sidebar.pins, projects.listing.sessions)
 
 /** Pure for tests: [all] gives each project its colour, so a search never recolours one. */
-internal fun entries(rows: List<WorkspaceInfo>, all: List<WorkspaceInfo>, pins: Set<Int>): List<Entry> {
+internal fun entries(
+    rows: List<WorkspaceInfo>,
+    all: List<WorkspaceInfo>,
+    pins: Set<Int>,
+    hostSessions: Boolean = false,
+): List<Entry> {
     val hues = hues(all)
     val roots = linkedMapOf<String, MutableList<WorkspaceInfo>>()
     for (row in rows) roots.getOrPut(row.root) { mutableListOf() }.add(row)
     val folders = mutableSetOf<String>()
-    val own = all.associateWith { folders.add(it.folder) }
+    val own = all.associateWith { !it.additional && folders.add(it.folder) }
     val ordered = roots.values.flatten()
-    return ordered.sortedBy { row -> if (row.terminals.any { it in pins }) 0 else 1 }.map { row ->
-        Entry(row, hues[row.root] ?: 0, own[row] != false && row.folder == row.root || row.name == row.project)
-    }
+    return ordered
+        .sortedWith(compareBy({ row -> if (row.terminals.any { it in pins }) 0 else 1 }, { row -> if (row.isSession(hostSessions)) 0 else 1 }))
+        .map { row ->
+            val session = row.isSession(hostSessions)
+            val main = own[row] != false && row.folder == row.root
+            Entry(row, hues[row.root] ?: 0, main, session)
+        }
 }
 
 /** A colour for each project that stays with its name, the next free one where two would look the same. */
@@ -163,13 +191,13 @@ internal fun letters(name: String): String {
 }
 
 @Composable
-internal fun Tile(project: String, hue: Int, size: Dp = 38.dp) {
+internal fun Tile(project: String, hue: Int, size: Dp = 38.dp, raw: Boolean = false) {
     val (dark, light, base) = hueColors[hue % hueColors.size]
     val text = Color(if (ink.dark) dark else light)
     val fill = Color(base).copy(alpha = if (ink.dark) 0x2b / 255f else 0x22 / 255f)
     Box(Modifier.size(size).background(fill, RoundedCornerShape(size * 0.29f)).clearAndSetSemantics {},
         contentAlignment = Alignment.Center) {
-        Text(letters(project), color = text, maxLines = 1, fontSize = (size.value * 0.4f).sp,
+        Text(if (raw) project else letters(project), color = text, maxLines = 1, fontSize = (size.value * 0.4f).sp,
             fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp)
     }
 }
@@ -212,7 +240,7 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
             Text(t(R.string.workspaces), Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 4.dp).semantics { heading() },
                 fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.64).sp, lineHeight = 38.sp)
         } else {
-            ColumnAction(S.Plus, t(R.string.new_space), Modifier.testTag("new-workspace")) { fleet.newWorkspace() }
+            NewAction(fleet, compact = true)
             SearchField(fleet, true)
         }
         WorkspaceList(fleet, size, Modifier.weight(1f))
@@ -222,12 +250,7 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
         } else Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SearchField(fleet, false, Modifier.weight(1f))
-            val label = t(R.string.new_space)
-            Box(Modifier.size(48.dp).shadow(if (ink.dark) 0.dp else 6.dp, CircleShape).clip(CircleShape).background(ink.text)
-                .clickable(role = Role.Button, onClickLabel = label) { fleet.newWorkspace() }
-                .semantics { contentDescription = label }.testTag("new-workspace"), contentAlignment = Alignment.Center) {
-                Sign(S.Plus, tint = ink.base, size = 22.dp)
-            }
+            NewAction(fleet, compact = false)
         }
     }
 }
@@ -295,6 +318,46 @@ private fun ColumnAction(sign: S, label: String, modifier: Modifier = Modifier, 
 }
 
 @Composable
+private fun NewAction(fleet: Fleet, compact: Boolean) {
+    var menu by remember { mutableStateOf(false) }
+    val label = t(R.string.new_session)
+    val newWorkspace = t(R.string.new_space)
+    val openFolder = t(R.string.open_folder_here)
+    fun addFolder() {
+        val host = fleet.selected?.takeIf { it.profile.isBridge && it.projects.available }
+            ?: fleet.saved.firstOrNull { it.profile.isBridge && it.projects.available }
+        fleet.open(if (host != null) AddProject(host) else Panel.Computers)
+    }
+    val actions = listOf(
+        CustomAccessibilityAction(newWorkspace) { fleet.newWorkspace(); true },
+        CustomAccessibilityAction(openFolder) { addFolder(); true },
+    )
+    Box {
+        if (compact) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                .combinedClickable(role = Role.Button, onClickLabel = label, onClick = { fleet.newSession() }, onLongClick = { menu = true })
+                .semantics { contentDescription = label; customActions = actions }
+                .testTag("new-session").padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Sign(S.Plus, tint = ink.muted, size = 18.dp)
+                Text(label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Box(Modifier.size(48.dp).shadow(if (ink.dark) 0.dp else 6.dp, CircleShape).clip(CircleShape).background(ink.text)
+                .combinedClickable(role = Role.Button, onClickLabel = label, onClick = { fleet.newSession() }, onLongClick = { menu = true })
+                .semantics { contentDescription = label; customActions = actions }
+                .testTag("new-session"), contentAlignment = Alignment.Center) {
+                Sign(S.Plus, tint = ink.base, size = 22.dp)
+            }
+        }
+        DropdownMenu(menu, { menu = false }) {
+            MenuChoice(R.string.new_space_menu, "new-workspace-menu") { menu = false; fleet.newWorkspace() }
+            MenuChoice(R.string.open_folder_here, "open-folder-menu") { menu = false; addFolder() }
+        }
+    }
+}
+
+@Composable
 private fun SearchField(fleet: Fleet, compact: Boolean, modifier: Modifier = Modifier) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(fleet.searchFocus) {
@@ -353,6 +416,7 @@ private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
         }
         DropdownMenu(menu, { menu = false }) {
             if (host.profile.isBridge && host.projects.available) {
+                MenuChoice(R.string.new_session) { menu = false; fleet.newSession(host) }
                 MenuChoice(R.string.new_space_menu) { menu = false; fleet.newWorkspace(host) }
                 MenuChoice(R.string.open_folder_here) { menu = false; fleet.open(AddProject(host)) }
             }
@@ -414,7 +478,7 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
                 this.selected = selected
             }.alpha(if (live) 1f else .55f).padding(horizontal = size.side, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Tile(row.project, entry.hue, size.tile)
+            Tile(entry.tile, entry.hue, size.tile, raw = true)
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(visibleText(entry.name), Modifier.weight(1f, false), fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -455,7 +519,7 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
         HelperRow(fleet, host, session, size, live)
     }
     if (rename) {
-        var name by remember { mutableStateOf(row.name) }
+        var name by remember { mutableStateOf(entry.name) }
         AlertDialog(onDismissRequest = { rename = false }, title = { Text(t(R.string.rename_title)) },
             text = { Field(name, t(R.string.space_name), Modifier.testTag("rename-field"), focus = true) { name = it } },
             confirmButton = { TextButton({

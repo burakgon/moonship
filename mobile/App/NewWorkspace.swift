@@ -38,6 +38,7 @@ struct StartOrder {
     let place: StartPlace
     /// The computer takes a first message for an agent.
     let tasks: Bool
+    var isSession = false
     var task: Bool { tasks && !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// What the computer is told to start: `chat:claude` for a chat.
     var program: String { Self.program(agent, chat: chat) }
@@ -48,7 +49,10 @@ struct StartOrder {
     /// What it is called before the computer says so: the same rule names
     /// it there.
     var name: String {
-        words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Workspace" : WorkspaceTitle.firstLine(words)
+        if words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return isSession ? "Session" : "Workspace"
+        }
+        return WorkspaceTitle.firstLine(words)
     }
 }
 
@@ -117,9 +121,9 @@ enum WorkspaceTitle {
     }
 
     /// The names to try for a workspace the computer doesn't name itself.
-    static func names(_ words: String, used: Set<String>) -> [String] {
+    static func names(_ words: String, defaultBase: String = "Workspace", used: Set<String>) -> [String] {
         let empty = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let base = empty ? "Workspace" : firstLine(words)
+        let base = empty ? defaultBase : firstLine(words)
         let first = empty ? 1 : 0
         return (first..<first + 200).lazy.map { n in
             switch n {
@@ -239,7 +243,7 @@ extension Fleet {
                 $0.name.lowercased()
             })
         var last: Error = WorkspaceIssue.conflict
-        for name in WorkspaceTitle.names(order.words, used: used) {
+        for name in WorkspaceTitle.names(order.words, defaultBase: order.isSession ? "Session" : "Workspace", used: used) {
             do { return try await call(name) } catch WorkspaceIssue.conflict { last = WorkspaceIssue.conflict }
         }
         throw last
@@ -277,7 +281,9 @@ struct NewWorkspaceSheet: View {
     private var computer: Computer {
         fleet.computers.first { $0.id == draft.computer && $0.canInteract } ?? host
     }
-    private var source: ProjectWorkspace? { draft.source ?? workspace ?? computer.projects.start() }
+    private var source: ProjectWorkspace? {
+        draft.source ?? workspace ?? computer.projects.start(isSession: { computer.isSession($0) })
+    }
     private var tasks: Bool { computer.projects.catalog?.workspaceTasks == true }
     private var chat: Bool { computer.canChat(agent) && (draft.chat ?? fleet.startsChats(on: computer)) }
 
@@ -345,7 +351,7 @@ struct NewWorkspaceSheet: View {
             {
                 let moved = draft.source != nil
                 draft.computer = host.id
-                draft.source = workspace ?? host.projects.start()
+                draft.source = workspace ?? host.projects.start(isSession: { host.isSession($0) })
                 draft.row = workspace.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
                 if moved { draft.place = .main }
             }
@@ -382,7 +388,7 @@ struct NewWorkspaceSheet: View {
         guard let source, computer.canInteract else { return }
         var order = StartOrder(
             computer: computer.id, source: source, row: draft.row, words: draft.words, agent: agent,
-            place: git ? draft.place : .folder, tasks: tasks)
+            place: git ? draft.place : .folder, tasks: tasks, isSession: computer.isSession(source))
         if computer.canChat(agent) {
             order.chat = chat
             if let chosen = draft.chat {

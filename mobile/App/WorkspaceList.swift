@@ -138,8 +138,19 @@ extension Computer {
         return found
     }
 
-    /// This computer's rows, in the order of its projects, with those that
-    /// hold a pinned Terminal first.
+    /// Whether `item` is a home-anchored Session, trusting the host flag when advertised.
+    func isSession(_ item: ProjectWorkspace) -> Bool {
+        item.isSession
+            || (projects.catalog?.sessions != true && abbreviate(item.folder) == "~"
+                && (!item.isGit || item.isAdditional))
+    }
+
+    func isSession(_ row: Projects.Row) -> Bool {
+        row.workspace.map(isSession) ?? false
+    }
+
+    /// This computer's rows: pinned first, then Sessions, then projects grouped
+    /// in the computer's order.
     var entries: [WorkspaceEntry] {
         var rows: [Projects.Row]
         if profile.mode != .moonship {
@@ -150,11 +161,19 @@ extension Computer {
                 rows.append(Projects.Row(workspace: nil, folder: profile.name, terminals: projects.ungrouped))
             }
         }
-        rows = Self.grouped(rows, ordered: layout.ordered, pins: layout.pins)
+        var seenFolders = Set<Data>()
+        var own = Set<Data>()
+        for row in projects.rows {
+            if let item = row.workspace, !item.isAdditional, seenFolders.insert(Data(item.folder.utf8)).inserted {
+                own.insert(item.id.key)
+            }
+        }
+        rows = Self.grouped(rows, ordered: layout.ordered, pins: layout.pins) { self.isSession($0) }
         let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
         let hues = Self.hues(rows.map { (root($0), $0.project) })
         var entries = rows.map { row in
-            let e = entry(row)
+            let isOwn = row.workspace.map { own.contains($0.id.key) } ?? true
+            let e = entry(row, isOwn: isOwn)
             return WorkspaceEntry(
                 row: row, letters: e.letters, hue: hues[root(row)] ?? 0, name: e.name, aside: e.aside, line: e.line,
                 state: e.state, closed: e.closed, pinned: e.pinned, helpers: e.helpers)
@@ -176,9 +195,12 @@ extension Computer {
     }
 
     /// The rows of one project stand together, where it first appears, in
-    /// the computer's order; those holding a pinned Terminal come first, in
-    /// the order of their pins.
-    static func grouped(_ rows: [Projects.Row], ordered: [TerminalID], pins: Set<TerminalID>) -> [Projects.Row] {
+    /// the computer's order; pinned rows come first (in pin order), then
+    /// Sessions, then project workspaces.
+    static func grouped(
+        _ rows: [Projects.Row], ordered: [TerminalID], pins: Set<TerminalID>,
+        isSession: (Projects.Row) -> Bool = { _ in false }
+    ) -> [Projects.Row] {
         let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
         var roots = [String]()
         var byRoot = [String: [Projects.Row]]()
@@ -190,11 +212,18 @@ extension Computer {
         let order = Dictionary(ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         let pin = { (row: Projects.Row) in row.terminals.filter(pins.contains).compactMap { order[$0] }.min() ?? Int.max
         }
-        return together.enumerated().sorted { (pin($0.element), $0.offset) < (pin($1.element), $1.offset) }
-            .map(\.element)
+        return together.enumerated().sorted {
+            (pin($0.element), isSession($0.element) ? 0 : 1, $0.offset)
+                < (pin($1.element), isSession($1.element) ? 0 : 1, $1.offset)
+        }.map(\.element)
     }
 
-    private func entry(_ row: Projects.Row) -> WorkspaceEntry {
+    static func customMainName(name: String, project: String, folder: String, branch: String) -> Bool {
+        let leaf = (folder as NSString).lastPathComponent
+        return !name.isEmpty && name != branch && name != project && name != leaf
+    }
+
+    private func entry(_ row: Projects.Row, isOwn: Bool) -> WorkspaceEntry {
         let open = row.terminals.filter { terminals[$0] != nil || facts[$0] != nil }
         let helpers = open.filter { layout.parents[$0] != nil }
         let main = open.filter { layout.parents[$0] == nil }
@@ -207,14 +236,21 @@ extension Computer {
         // A helper that asks speaks for its workspace too.
         status = max(status, shown.map { self.state(of: $0) }.max() ?? .quiet)
         let item = row.workspace
-        let isMain = item.map { $0.folder.utf8.elementsEqual($0.root.utf8) } ?? true
+        let session = isSession(row)
+        let isMain = item.map { isOwn && $0.folder.utf8.elementsEqual($0.root.utf8) } ?? true
         let name: String
         let aside: String
         if profile.mode != .moonship {
             name = profile.mode.rawValue
             aside = profile.mode.multiplexer != nil ? profile.defaultSession : ""
+        } else if let item, session {
+            let leaf = (item.folder as NSString).lastPathComponent
+            let unnamed = item.name.isEmpty || (isMain && (item.name == item.project || item.name == leaf))
+            name = unnamed ? "Home" : item.name
+            aside = ""
         } else if let item {
-            let named = !item.name.isEmpty && item.name != item.branch && item.name != item.project
+            let named = Self.customMainName(
+                name: item.name, project: item.project, folder: item.folder, branch: item.branch)
             name = isMain && !named ? projects.projectName(row) : item.name
             aside = isMain && !named ? item.branch : projects.projectName(row)
         } else {
@@ -224,7 +260,7 @@ extension Computer {
         let speaker = status == .quiet ? last : speaks
         let line = speaker.map { says($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? abbreviate(row.folder)
         return WorkspaceEntry(
-            row: row, letters: Self.letters(row.project), hue: 0, name: ReviewSource.visible(name),
+            row: row, letters: session ? "~" : Self.letters(row.project), hue: 0, name: ReviewSource.visible(name),
             aside: ReviewSource.visible(aside), line: ReviewSource.visible(line), state: status, closed: main.isEmpty,
             pinned: row.terminals.contains { layout.pins.contains($0) },
             helpers: shown.map { id in
@@ -410,13 +446,32 @@ struct WorkspaceList: View {
             .font(.body).padding(.horizontal, 16).frame(minHeight: 48)
             .background(Ink.field, in: .capsule)
             Button {
-                if fleet.canStartWorkspace { fleet.startWorkspace() } else { fleet.panel = .connections }
+                fleet.startSession()
             } label: {
                 Image(systemName: "plus").font(.system(size: 21, weight: .medium))
                     .foregroundStyle(Ink.buttonLabel).frame(width: 48, height: 48).background(Ink.button, in: .circle)
             }
-            .accessibilityLabel("New workspace").accessibilityIdentifier("new-workspace")
+            .accessibilityLabel("New session").accessibilityIdentifier("new-session")
             .keyboardShortcut("n", modifiers: .command)
+            .contextMenu {
+                Button("New workspace…", systemImage: "plus.square") {
+                    if fleet.canStartWorkspace { fleet.startWorkspace() } else { fleet.panel = .connections }
+                }
+                Button("Open folder…", systemImage: "folder.badge.plus") {
+                    if let host = fleet.workspaceComputers.first {
+                        fleet.panel = .addProject(host.id)
+                    } else {
+                        fleet.panel = .connections
+                    }
+                }
+            }
+            .background {
+                Button("New workspace…") {
+                    if fleet.canStartWorkspace { fleet.startWorkspace() } else { fleet.panel = .connections }
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+            }
         }
         .buttonStyle(.plain).padding(.horizontal, narrow ? 10 : 20).padding(.top, 8).padding(.bottom, 6)
         .background(theme.backdrop)
@@ -442,8 +497,9 @@ struct WorkspaceList: View {
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         .contextMenu {
             if host.online, host.profile.mode == .moonship {
-                Button("New workspace…", systemImage: "plus") {
-                    fleet.panel = .newWorkspace(host.id, host.projects.start())
+                Button("New session", systemImage: "plus") { fleet.startSession(on: host) }
+                Button("New workspace…", systemImage: "plus.square") {
+                    fleet.panel = .newWorkspace(host.id, host.projects.start(isSession: { host.isSession($0) }))
                 }
                 Button("Open folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
             }
@@ -542,7 +598,7 @@ struct WorkspaceList: View {
             Divider()
             if host.projects.catalog?.workspaceTasks == true {
                 Button("Rename…", systemImage: "pencil") {
-                    title = item.name
+                    title = entry.name
                     renaming = (host, item)
                 }
             }

@@ -1,4 +1,5 @@
 <resources>
+    <string name="new_session">Yeni oturum</string>
     <string name="new_space">Yeni çalışma alanı</string>
     <string name="from_here">Buradan yeni çalışma alanı…</string>
     <string name="open_folder_here">Klasör aç…</string>

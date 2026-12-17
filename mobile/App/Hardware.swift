@@ -66,7 +66,8 @@ extension Fleet {
             self.compactColumn = .sidebar
             self.searchRequested += 1
         }
-        bind("New workspace", "n") { self.startWorkspace() }
+        bind("New session", "n") { self.startSession() }
+        bind("New workspace", "n", [.command, .shift]) { self.startWorkspace() }
         bind("Next waiting agent", "j") { self.nextWaitingAgent() }
         guard let host = current, let terminal = host.selectedTerminal, showsDetail else { return keys }
         bind("New tab", "t") { self.newTerminal(on: host) }

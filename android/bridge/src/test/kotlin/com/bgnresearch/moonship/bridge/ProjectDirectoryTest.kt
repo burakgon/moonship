@@ -86,4 +86,59 @@ class ProjectDirectoryTest {
         assertTrue(old.workspace(7)!!.git)
         assertFalse(old.workspace(9)!!.git)
     }
+
+    @Test fun workspaceCatalogEnvelopeUnwrapsSharedRowsAndCapabilities() = runBlocking {
+        val wrapped = """
+            {"version":1,"workspaces":[
+              {"id":"s1","project":"sam","root":"/Users/sam","name":"sam","folder":"/Users/sam","git":false,"branch":"","terminals":[1,2]}
+            ],"agents":["claude"],"workspaceCatalog":{"version":1,"workspaces":[
+              {"id":"s1","project":"sam","root":"/Users/sam","name":"Session 1","folder":"/Users/sam","git":false,"branch":"","terminals":[1],"shared":true,"session":true},
+              {"id":"s2","project":"sam","root":"/Users/sam","name":"Session 2","folder":"/Users/sam","git":false,"branch":"","terminals":[2],"shared":true,"additional":true,"session":true}
+            ],"agents":["claude"],"sharedWorkspaces":true,"workspaceTasks":true,"taskAgents":["claude"],"chatAgents":["claude"],"sessions":true}}
+        """.trimIndent()
+        val snapshot = checkNotNull(ProjectDirectory { Reply.Text(wrapped) }.list())
+        assertTrue(snapshot.sharedWorkspaces && snapshot.workspaceTasks && snapshot.sessions)
+        assertEquals(listOf("claude"), snapshot.chatAgents)
+        assertEquals(listOf("s1", "s2"), snapshot.workspaces.map { it.id })
+        assertTrue(snapshot.workspaces[0].session && !snapshot.workspaces[0].additional)
+        assertTrue(snapshot.workspaces[1].session && snapshot.workspaces[1].additional)
+        assertEquals("s1", snapshot.workspace(1)?.id)
+        assertEquals("s2", snapshot.workspace(2)?.id)
+
+        val nested = wrapped.replace("\"sessions\":true}}", "\"sessions\":true,\"workspaceCatalog\":{}}}")
+        assertEquals(Failure.Invalid, (runCatching { ProjectDirectory { Reply.Text(nested) }.list() }.exceptionOrNull() as? LinkException)?.failure)
+    }
+
+    @Test fun openAndSessionForwardCwdOnlyWhenProvidedAndValid() = runBlocking {
+        fun decodeArgs(frame: ByteArray): List<String> {
+            val buf = java.nio.ByteBuffer.wrap(frame).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.int // frame length
+            buf.get() // tag 56
+            val count = buf.int
+            return List(count) {
+                val len = buf.int
+                val bytes = ByteArray(len)
+                buf.get(bytes)
+                String(bytes, Charsets.UTF_8)
+            }
+        }
+        val sent = mutableListOf<List<String>>()
+        val client = ProjectDirectory {
+            sent += decodeArgs(it.frame)
+            Reply.Text("""{"version":1,"terminal":5}""")
+        }
+        assertEquals(5, client.open("w1", "/Users/sam/Downloads"))
+        assertEquals(5, client.open("w1", "relative"))
+        assertEquals(5, client.session("/tmp"))
+        assertEquals(5, client.session(null))
+        assertEquals(
+            listOf(
+                listOf("open", "w1", "--cwd", "/Users/sam/Downloads"),
+                listOf("open", "w1"),
+                listOf("session", "--cwd", "/tmp"),
+                listOf("session"),
+            ),
+            sent,
+        )
+    }
 }

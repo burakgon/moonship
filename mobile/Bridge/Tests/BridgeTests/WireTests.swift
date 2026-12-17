@@ -183,6 +183,19 @@ private let sharedFolder = #"""
     #expect(try await catalog(absent).workspaces.count == 4)
 }
 
+@Test @MainActor func sessionCapabilityAndFlagsDecodeFromCatalog() async throws {
+    let wrapped = sharedFolder
+        .replacingOccurrences(of: #""sharedWorkspaces":true"#, with: #""sharedWorkspaces":true,"sessions":true"#)
+        .replacingOccurrences(of: #""shared":true}"#, with: #""shared":true,"additional":true,"session":true}"#)
+    let list = try await catalog(wrapped)
+    #expect(list.sessions)
+    #expect(list.workspaces.filter(\.isSession).count == 3)
+    #expect(list.workspaces.filter(\.isAdditional).count == 3)
+    #expect(!list.workspaces[1].isSession && !list.workspaces[1].isAdditional)
+    let legacy = #"{"version":1,"workspaces":[],"bots":[],"agents":[]}"#
+    #expect(!(try await catalog(legacy).sessions))
+}
+
 @Test @MainActor func aNewWorkspaceTellsItsNameOnlyToAComputerThatKeepsIt() async throws {
     let workspace = try #require(try await catalog(sharedFolder).workspaces.first)
     let base = Data(repeating: 2, count: 32)

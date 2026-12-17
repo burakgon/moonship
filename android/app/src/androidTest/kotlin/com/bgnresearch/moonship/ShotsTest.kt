@@ -108,9 +108,15 @@ internal class ShotsTest : ProjectClient() {
         capture("keyboard-closed-$theme")
     }
 
+    private fun openNewWorkspace() {
+        ui.onNodeWithTag("new-session").performTouchInput { longClick() }
+        Thread.sleep(300)
+        click("new-workspace-menu")
+    }
+
     @Test fun newWorkspace() {
         home()
-        press("new-workspace")
+        openNewWorkspace()
         waitFor("sheet") { fleet.panel is StartForm }
         ui.onNodeWithTag("new-words").performTextInput("Make the retry test wait for the server instead of sleeping")
         waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
@@ -421,7 +427,7 @@ internal class ShotsTest : ProjectClient() {
     @Test fun chatStart() {
         home()
         val host = ui.runOnUiThread { fleet.saved.first() }
-        press("new-workspace")
+        openNewWorkspace()
         waitFor("sheet") { fleet.panel is StartForm }
         waitFor("the computer holds chats", 20_000) { "claude" in host.projects.listing.chatAgents }
         ui.onNodeWithTag("new-words").performTextInput("Tell me where the frames go")
@@ -508,7 +514,7 @@ internal class ShotsTest : ProjectClient() {
     /** A chat with the stand-in Claude Code in a workspace of its own, begun with [words]. */
     private fun startChat(words: String, answered: String): ChatRoom {
         val host = ui.runOnUiThread { fleet.saved.first() }
-        press("new-workspace")
+        openNewWorkspace()
         waitFor("sheet") { fleet.panel is StartForm }
         waitFor("the computer holds chats", 20_000) { "claude" in host.projects.listing.chatAgents }
         ui.onNodeWithTag("new-words").performTextInput(words)

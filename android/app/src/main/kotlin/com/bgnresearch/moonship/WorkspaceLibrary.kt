@@ -105,7 +105,8 @@ internal class WorkspaceLibrary(private val host: Computer) {
             val label = folder.substringAfterLast('/').ifBlank { folder.ifBlank { host.profile.name } }
             WorkspaceInfo("", label, folder, label, folder, "", ids)
         }, saved?.agents.orEmpty(), saved?.sharedWorkspaces == true,
-            saved?.workspaceTasks == true, saved?.taskAgents.orEmpty())
+            saved?.workspaceTasks == true, saved?.taskAgents.orEmpty(),
+            saved?.chatAgents.orEmpty(), saved?.sessions == true)
     }
     val active get() = host.selected?.let(listing::workspace)
     val tabs get() = if (host.profile.isBridge) active?.terminals ?: listOfNotNull(host.selected) else host.sidebar.ordered
@@ -203,10 +204,11 @@ internal class WorkspaceLibrary(private val host: Computer) {
         submit(fleet, { forget(workspace.id) }) { inspectors.remove(workspace.folder) }
     }
 
-    fun open(fleet: Fleet, workspace: WorkspaceInfo) {
+    fun open(fleet: Fleet, workspace: WorkspaceInfo, cwd: String? = null) {
         if (workspace.id.isEmpty() || workspace !in listing.workspaces) return
+        val targetCwd = cwd?.takeIf { listing.sessions && it.isNotEmpty() }
         submit(fleet, {
-            val id = open(workspace.id)
+            val id = open(workspace.id, targetCwd)
             // Layout and the opening receipt can arrive in either order.
             withTimeoutOrNull(5_000) {
                 snapshotFlow { host.sessions[id] }.first { it != null }
@@ -217,16 +219,60 @@ internal class WorkspaceLibrary(private val host: Computer) {
         }
     }
 
-    /** New tabs inherit the workspace, even if an interactive shell moved.
-     * File, Git and explicit "open here" actions keep using their own anchors. */
+    /** Opens a new numbered Session anchored to the host's home folder, with
+     * graceful fallbacks for pre-0.23 and pre-0.16 computers. */
+    fun newSession(fleet: Fleet, cwd: String? = null) {
+        if (fleet.locked || !host.interactive) return
+        if (changing) {
+            host.notice = R.string.project_busy
+            return
+        }
+        val current = listing
+        when {
+            current.sessions -> submit(fleet, {
+                val id = session(cwd?.takeIf { it.isNotEmpty() })
+                withTimeoutOrNull(5_000) {
+                    snapshotFlow { host.sessions[id] }.first { it != null }
+                } ?: throw LinkException(Failure.Timeout)
+                id
+            }, opensTerminal = true) { id ->
+                fleet.show(host, id)
+            }
+            current.sharedWorkspaces -> {
+                val known = current.workspaces.mapTo(mutableSetOf()) { it.id }
+                val existingHome = current.workspaces.firstOrNull { it.isSession(false) && !it.additional }
+                    ?: current.workspaces.firstOrNull { it.isSession(false) }
+                submit(fleet, {
+                    val home = existingHome ?: add("~").workspaces.let { list ->
+                        list.firstOrNull { it.id !in known } ?: list.firstOrNull { it.isSession(false) }
+                    } ?: throw LinkException(Failure.Remote, "Could not add this folder.")
+                    val id = if (home.terminals.isEmpty()) open(home.id) else {
+                        val used = current.workspaces.filter { it.isSession(false) }.mapTo(mutableSetOf()) { it.name.lowercase() }
+                        val title = (1..4096).map { "Session $it" }.first { it.lowercase() !in used }
+                        start(home.id, title, null, false, null, null).terminal
+                    }
+                    withTimeoutOrNull(5_000) {
+                        snapshotFlow { host.sessions[id] }.first { it != null }
+                    } ?: throw LinkException(Failure.Timeout)
+                    id
+                }, opensTerminal = true) { id ->
+                    fleet.show(host, id)
+                }
+            }
+            else -> host.newTerminal(cwd.orEmpty())
+        }
+    }
+
+    /** New tabs inherit the workspace and the active shell's live working directory. */
     fun newTerminal(fleet: Fleet, source: Session? = host.selectedSession) {
         if (fleet.selected !== host || fleet.locked || !host.interactive) return
         if (source != null && host.sessions[source.id] !== source) return
         val workspace = source?.let { listing.workspace(it.id) }
+        val liveCwd = source?.facts?.folder?.takeIf { it.isNotEmpty() }
         when {
             changing -> host.notice = R.string.project_busy
-            workspace != null && workspace.id.isNotEmpty() -> open(fleet, workspace)
-            else -> host.newTerminal(source?.workspaceFolder.orEmpty())
+            workspace != null && workspace.id.isNotEmpty() -> open(fleet, workspace, liveCwd)
+            else -> host.newTerminal(liveCwd ?: source?.workspaceFolder.orEmpty())
         }
     }
 

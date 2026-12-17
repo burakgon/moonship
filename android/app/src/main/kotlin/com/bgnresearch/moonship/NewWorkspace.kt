@@ -183,6 +183,20 @@ internal fun Fleet.lastAgent(host: Computer): String {
     return saved?.takeIf { it.isEmpty() || it in known } ?: known.firstOrNull().orEmpty()
 }
 
+internal fun Fleet.newSession(computer: Computer? = null) {
+    val host = computer ?: selected?.takeIf { it.interactive } ?: saved.firstOrNull { it.interactive }
+    if (host == null) {
+        open(Panel.Computers)
+        return
+    }
+    val liveCwd = if (host === selected) host.selectedSession?.facts?.folder?.takeIf { it.isNotEmpty() } else null
+    if (host.profile.isBridge && host.projects.available) {
+        host.projects.newSession(this, liveCwd)
+    } else {
+        host.openShell()
+    }
+}
+
 internal fun Fleet.newWorkspace(computer: Computer? = null, row: WorkspaceInfo? = null) {
     val host = computer ?: selected?.takeIf { it.projects.available } ?: saved.firstOrNull { it.projects.available }
     if (host == null) {
@@ -190,15 +204,45 @@ internal fun Fleet.newWorkspace(computer: Computer? = null, row: WorkspaceInfo? 
         return
     }
     val active = if (computer == null && host === selected) host.projects.active else null
-    val source = row ?: active?.let { mainOf(host, it) } ?: host.projects.listing.workspaces.firstOrNull { it.id.isNotEmpty() && it.folder == it.root }
-        ?: host.projects.listing.workspaces.firstOrNull { it.id.isNotEmpty() }
+    val liveCwd = if (host === selected) host.selectedSession?.facts?.folder?.takeIf { it.isNotEmpty() } else null
+    val listing = host.projects.listing
+    val all = listing.workspaces.filter { it.id.isNotEmpty() }
+    val lastUsed: (WorkspaceInfo) -> Long = { ws ->
+        ws.terminals.mapNotNull(host.sessions::get).maxOfOrNull { it.lastUsed } ?: 0L
+    }
+    val source = row ?: pickWorkspaceTarget(all, active, liveCwd, listing.sessions, lastUsed)?.let { mainOf(host, it) }
     if (source == null) open(AddProject(host))
     else open(StartForm(this, host, source, here = row != null))
 }
 
+internal fun pickWorkspaceTarget(
+    workspaces: List<WorkspaceInfo>,
+    active: WorkspaceInfo?,
+    liveCwd: String?,
+    hostSessions: Boolean,
+    lastUsed: (WorkspaceInfo) -> Long = { 0L },
+): WorkspaceInfo? {
+    if (active != null && !active.isSession(hostSessions)) return active
+    val projects = workspaces.filter { !it.isSession(hostSessions) }
+    val byCwd = liveCwd?.takeIf { it.startsWith('/') }?.let { dir ->
+        projects
+            .filter { it.folder.isNotEmpty() && (dir == it.folder || dir.startsWith(it.folder + "/")) }
+            .maxWithOrNull(compareBy<WorkspaceInfo> { it.folder.length }.thenBy { it.folder == it.root && !it.additional })
+    }
+    val recent = projects.filter { lastUsed(it) > 0L }.maxByOrNull(lastUsed)
+    return byCwd
+        ?: recent
+        ?: projects.firstOrNull { it.folder == it.root }
+        ?: projects.firstOrNull()
+        ?: active
+        ?: workspaces.firstOrNull()
+}
+
 /** The project's own row for any workspace of it. */
 private fun mainOf(host: Computer, row: WorkspaceInfo) =
-    host.projects.listing.workspaces.firstOrNull { it.id.isNotEmpty() && it.root == row.root && it.folder == it.root } ?: row
+    host.projects.listing.workspaces.firstOrNull { it.id.isNotEmpty() && it.root == row.root && it.folder == it.root && !it.additional }
+        ?: host.projects.listing.workspaces.firstOrNull { it.id.isNotEmpty() && it.root == row.root && it.folder == it.root }
+        ?: row
 
 /** One workspace on its way: asked for on the sheet and made while the user goes on. */
 internal class Starting(val id: Long, val order: Order, private val before: Set<String>, val moves: Long) {
@@ -242,7 +286,10 @@ internal fun Fleet.start(form: StartForm) {
                 order.place.find(list) ?: throw StartProblem(host.app.getString(R.string.start_branch_gone))
             }
             val used = host.projects.listing.workspaces.filter { it.root == order.source.root }.map { it.name.lowercase() }.toSet()
-            val names = if (order.task) listOf("") else {
+            val isSession = order.source.isSession(host.projects.listing.sessions)
+            val names = if (order.task) listOf("") else if (order.words.isBlank() && isSession) {
+                (1..60).map { "Session $it" }.filter { it.lowercase() !in used }.take(20)
+            } else {
                 val first = if (order.words.isBlank()) host.app.getString(R.string.start_default_name) else firstLine(order.words)
                 (0 until 60).map { if (it == 0) first else "$first ${it + 1}" }.filter { it.lowercase() !in used }.take(20)
             }
