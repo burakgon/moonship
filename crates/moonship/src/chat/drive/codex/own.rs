@@ -46,12 +46,16 @@ pub struct Own {
     pub beside: bool,
     /// The note that the server does not answer, while it is shown.
     pub away: Option<String>,
+    /// The conversation begun here has no name yet. Codex's own program
+    /// names one by its first message; its server does not, and a list of
+    /// conversations shows only those with a name.
+    pub unnamed: bool,
 }
 
 impl Own {
     pub fn new(chat: &str, folder: &str, chosen: Chosen) -> Own {
         let gate = Gate::new(crate::chat::trust::Agent::Codex, "Codex", folder, crate::chat::trust::codex_config());
-        Own { chat: chat.to_owned(), gate, chosen, coming: None, path: None, signin: false, beside: false, away: None }
+        Own { chat: chat.to_owned(), gate, chosen, coming: None, path: None, signin: false, beside: false, away: None, unnamed: false }
     }
 
     /// Starts looking for the server, unless that is under way: on a

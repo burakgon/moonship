@@ -786,7 +786,7 @@ mod tests {
 
     fn talk(title: &str, agent: &str, folder: &str, terminal: Option<u32>, running: bool) -> Conversation {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, running, terminal }
+        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, chat: true, running, terminal }
     }
 
     /// The conversations of a computer, newest first, with the project

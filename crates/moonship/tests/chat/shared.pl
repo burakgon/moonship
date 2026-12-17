@@ -245,7 +245,7 @@ sub hear {
     my $not = sub { give($client, { id => $id, error => { code => $_[0], message => $_[1] } }) };
     if ($method eq 'initialize') { $client->{up} = 1; $client->{since} = $count + 1; return $ok->({ userAgent => "stand-in/0.178.0 ($params->{clientInfo}{name}; $params->{clientInfo}{version})" }) }
     if ($method eq 'initialized') { return }
-    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox)) unless $method =~ m{^thread/(items|turns)/list$};
+    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox name)) unless $method =~ m{^thread/(items|turns)/list$};
     if ($method eq 'thread/loaded/list') { return $ok->({ data => [map { $_->{id} } sort { $a->{n} <=> $b->{n} } grep { $_->{loaded} } values %threads], nextCursor => undef }) }
     if ($method eq 'model/list') {
         my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
@@ -266,6 +266,7 @@ sub hear {
     $t = undef if $t && $method eq 'thread/resume' && !@{ $t->{turns} } && !$client->{joined}{ $t->{id} };
     $t or return defined $id ? $not->(-32600, $method eq 'thread/resume' ? "no rollout found for thread id $params->{threadId}" : 'thread not found') : undef;
     if ($method eq 'thread/read') { return $ok->({ thread => thread_of($t) }) }
+    if ($method eq 'thread/name/set') { name($t, $params->{name}); return $ok->({}) }
     if ($method eq 'thread/resume') {
         $client->{joined}{ $t->{id} } = 1;
         $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });

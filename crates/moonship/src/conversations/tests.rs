@@ -318,8 +318,8 @@ fn a_title_is_one_line_of_at_most_120_characters_that_shows() {
 #[test]
 fn a_conversation_is_told_with_where_it_is_open() {
     let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, running: true };
-    assert_eq!(c.json(Some(4)), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000,"running":true,"terminal":4}}"#));
-    assert_eq!(Conversation { running: false, ..c.clone() }.json(None), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000}}"#));
+    assert_eq!(c.json(true, Some(4)), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000,"chat":true,"running":true,"terminal":4}}"#));
+    assert_eq!(Conversation { running: false, ..c.clone() }.json(false, None), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000}}"#));
     assert_eq!(command("claude", ONE), Some(vec!["claude".into(), "--resume".into(), ONE.into()]));
     assert_eq!(command("claude", "--dangerously-skip-permissions"), None);
     assert_eq!(command("pi", ONE), None);

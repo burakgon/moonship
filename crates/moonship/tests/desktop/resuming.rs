@@ -113,14 +113,13 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
     assert!(file[at - 1].starts_with("item New Tab\t"), "{file:#?}");
     app.ask("command 83");
     assert_eq!(listed(&mut app, 5)[0], "*Flaky bridge test | Claude Code | Open");
-    // → offers what can be: Codex in a Terminal alone.
+    // → offers what can be: here as a chat or in a Terminal.
     send_key(&mut app, DOWN, 0);
     send_key(&mut app, RIGHT, 0);
-    assert_eq!(app.menu(), ["Resume in a Terminal"]);
+    assert_eq!(app.menu(), ["Resume as a Chat", "Resume in a Terminal"]);
     app.choose("Resume in a Terminal");
     until(|| started(&host.0).contains(&format!("codex resume {codex} in {orbit}\n")));
-    // Claude Code as either. Its folder opens as a project, as Open
-    // Folder… would.
+    // Its folder opens as a project, as Open Folder… would.
     app.ask("command 83");
     listed(&mut app, 5);
     for _ in 0..2 {
@@ -143,9 +142,11 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
         "Rename the socket | Codex · Orbit | Open",
     ];
     assert_eq!(listed(&mut app, 5), rows);
-    for _ in 0..2 {
-        send_key(&mut app, DOWN, 0);
-    }
+    // Antigravity's goes on in its own program only: nothing else is offered.
+    send_key(&mut app, DOWN, 0);
+    send_key(&mut app, RIGHT, 0);
+    assert_eq!(app.menu(), ["Resume in a Terminal"]);
+    send_key(&mut app, DOWN, 0);
     send_key(&mut app, RETURN, 0);
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains(&format!("\npane {chat} ")));
     assert_eq!(host.ok(&["layout"]).matches("tab ").count(), tabs);

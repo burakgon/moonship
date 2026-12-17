@@ -11,6 +11,9 @@ const GONE: &str = "8b3f5e4c-ad60-4b7c-9e9f-2a3b4c5d6e7f";
 const HELD: &str = "9c4a6f5d-be71-4c8d-8fa0-3b4c5d6e7f80";
 const AGY: &str = "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a";
 
+/// What a row says of a conversation that can go on as a chat.
+const CHAT: &str = r#","chat":true"#;
+
 /// A made-up home: conversations of Claude Code in two folders and in one
 /// gone, of Codex and of Antigravity.
 fn made_up(host: &Host) -> (String, String, String) {
@@ -48,10 +51,10 @@ fn conversations_are_listed_newest_first_and_resumed_in_their_own_folder_never_t
     let all = |terminals: [&str; 4]| -> String {
         format!(
             r#"{{"version":1,"conversations":[{},{},{},{}]}}"#,
-            listed("claude", ONE, "Flaky bridge test", &orbit, 1_797_000_400_000, terminals[0]),
-            listed("codex", codex_id, "Rename the socket", &atlas, 1_797_000_300_000, terminals[1]),
+            listed("claude", ONE, "Flaky bridge test", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", terminals[0])),
+            listed("codex", codex_id, "Rename the socket", &atlas, 1_797_000_300_000, &format!("{CHAT}{}", terminals[1])),
             listed("antigravity", AGY, "Draw the picker", &orbit, 1_797_000_200_000, terminals[2]),
-            listed("claude", TWO, "Yeni seçici 🎨", &atlas, 1_797_000_100_000, terminals[3]),
+            listed("claude", TWO, "Yeni seçici 🎨", &atlas, 1_797_000_100_000, &format!("{CHAT}{}", terminals[3])),
         )
     };
     assert_eq!(host.ok(&["projects", "conversations"]), all(["", "", "", ""]));
@@ -66,14 +69,14 @@ fn conversations_are_listed_newest_first_and_resumed_in_their_own_folder_never_t
     // It opened as a project, as Open Folder… does.
     let list = host.ok(&["projects", "list"]);
     assert!(list.contains(&format!(r#""folder":{orbit:?},"git":false,"branch":"","stage":"doing","terminals":[{one}]"#)), "{list}");
-    // Only Claude Code goes on as a chat yet; Codex in a Terminal.
-    assert_eq!(host.fails(&["projects", "resume", "codex", codex_id, "chat"]), "moonship: Codex cannot go on as a chat yet. Resume it in a Terminal.\n");
     let codex = integer(&host.ok(&["projects", "resume", "codex", codex_id]), "terminal");
     until(|| host.ok(&["read", &codex.to_string()]).contains(&format!("resumed codex {codex_id}")));
     assert!(started(&host.0).contains(&format!("codex resume {codex_id} in {atlas}\n")), "{}", started(&host.0));
     // One whose agent is not here.
     assert_eq!(host.fails(&["projects", "resume", "antigravity", AGY]), "moonship: Antigravity is not installed on this computer.\n");
     agent(&host.0, "agy");
+    // Antigravity goes on in a Terminal alone yet, as its row says.
+    assert_eq!(host.fails(&["projects", "resume", "antigravity", AGY, "chat"]), "moonship: Antigravity cannot go on as a chat yet. Resume it in a Terminal.\n");
     let agy = integer(&host.ok(&["projects", "resume", "antigravity", AGY]), "terminal");
     until(|| host.ok(&["read", &agy.to_string()]).contains(&format!("resumed agy {AGY}")));
     assert!(started(&host.0).contains(&format!("agy --conversation {AGY} in {orbit}\n")), "{}", started(&host.0));
@@ -110,12 +113,12 @@ fn a_conversation_that_cannot_be_resumed_says_why_in_plain_words() {
     fs::create_dir_all(host.0.join(".claude/sessions")).unwrap();
     fs::write(host.0.join(format!(".claude/sessions/{}.json", elsewhere.id())), format!(r#"{{"pid":{},"sessionId":"{HELD}","cwd":{orbit:?},"kind":"interactive"}}"#, elsewhere.id())).unwrap();
     let list = host.ok(&["projects", "conversations"]);
-    assert!(list.starts_with(&format!(r#"{{"version":1,"conversations":[{}"#, listed("claude", HELD, "Held elsewhere", &orbit, 1_797_000_600_000, r#","running":true"#))), "{list}");
+    assert!(list.starts_with(&format!(r#"{{"version":1,"conversations":[{}"#, listed("claude", HELD, "Held elsewhere", &orbit, 1_797_000_600_000, &format!(r#"{CHAT},"running":true"#)))), "{list}");
     assert_eq!(refused(&["claude", HELD]), "This conversation is running outside Moonship. Resume it once it has ended there.");
     assert_eq!(refused(&["claude", HELD, "chat"]), "This conversation is running outside Moonship. Resume it once it has ended there.");
     elsewhere.kill().unwrap();
     elsewhere.wait().unwrap();
-    assert!(host.ok(&["projects", "conversations"]).starts_with(&format!(r#"{{"version":1,"conversations":[{}"#, listed("claude", HELD, "Held elsewhere", &orbit, 1_797_000_600_000, ""))));
+    assert!(host.ok(&["projects", "conversations"]).starts_with(&format!(r#"{{"version":1,"conversations":[{}"#, listed("claude", HELD, "Held elsewhere", &orbit, 1_797_000_600_000, CHAT))));
     assert!(started(&host.0).is_empty(), "{}", started(&host.0));
 }
 

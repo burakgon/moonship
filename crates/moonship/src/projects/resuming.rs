@@ -12,7 +12,8 @@ use std::path::Path;
 pub(super) fn list(mut stream: UnixStream) -> Result<String, String> {
     let held = held(&mut stream)?;
     let all = conversations::list();
-    let told: Vec<String> = all.iter().map(|c| c.json(terminal_of(&held, c.agent, &c.id))).collect();
+    let chats: Vec<&str> = crate::chat::agents().into_iter().filter(|agent| crate::chat::resumes_as_chat(agent)).collect();
+    let told: Vec<String> = all.iter().map(|c| c.json(chats.contains(&c.agent), terminal_of(&held, c.agent, &c.id))).collect();
     Ok(format!(r#"{{"version":1,"conversations":[{}]}}"#, told.join(",")))
 }
 

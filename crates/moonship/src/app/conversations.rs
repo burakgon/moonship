@@ -13,6 +13,8 @@ pub struct Conversation {
     pub folder: String,
     /// When it was last used, in milliseconds since 1970.
     pub used: u64,
+    /// It can go on as a chat there.
+    pub chat: bool,
     /// A live process outside Moonship's tabs may have it.
     pub running: bool,
     /// The Terminal of that computer it is open in.
@@ -96,6 +98,7 @@ pub fn read(body: &str) -> Option<Vec<Conversation>> {
             title: text("title").filter(|title| !title.is_empty())?,
             folder: text("folder")?,
             used: row.num("used").filter(|n| *n >= 0.0)? as u64,
+            chat: row.flag("chat"),
             running: row.flag("running"),
             terminal,
         })
@@ -109,11 +112,11 @@ mod tests {
 
     #[test]
     fn what_a_computer_tells_is_read_and_what_is_not_whole_is_left_out() {
-        let body = r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"Fix \"it\" 🚀","folder":"/w","used":5,"running":true,"terminal":3,"later":1},{"agent":"codex","id":"b","title":"","folder":"/w","used":4},{"agent":"codex","id":"c","title":"Bad\u001b[2J","folder":"/w","used":4},{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}]}"#;
+        let body = r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"Fix \"it\" 🚀","folder":"/w","used":5,"chat":true,"running":true,"terminal":3,"later":1},{"agent":"codex","id":"b","title":"","folder":"/w","used":4},{"agent":"codex","id":"c","title":"Bad\u001b[2J","folder":"/w","used":4},{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}]}"#;
         let rows = read(body).unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, running: true, terminal: Some(3) });
-        assert!(!rows[0].elsewhere() && !rows[1].running && rows[1].terminal.is_none());
+        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3) });
+        assert!(!rows[0].elsewhere() && !rows[1].chat && !rows[1].running && rows[1].terminal.is_none());
         assert_eq!(read(r#"{"version":2,"conversations":[]}"#), None);
     }
 }

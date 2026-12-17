@@ -86,9 +86,11 @@ pub fn told(choice: &crate::models::Choice) -> Vec<String> {
 }
 
 /// Whether a conversation of `agent` held in its own program can go on as
-/// a chat: the one place this is decided, for the computer and its windows.
+/// a chat: the one place this is decided. Who lists conversations is told
+/// it with each, so that a window or a phone need not know the rule of the
+/// computer it looks at.
 pub fn resumes_as_chat(agent: &str) -> bool {
-    agent == "claude"
+    matches!(agent, "claude" | "codex")
 }
 
 /// The program of a Terminal a client named as `chat:AGENT`, alone or with

@@ -29,11 +29,10 @@ impl Viewer {
         Belongs { here: here.unwrap_or_default(), projects }
     }
 
-    /// Whether the computer in front takes it as a chat, and it is asked
-    /// for, or agents open so: the one rule of which agent goes on as a
-    /// chat is the computer's.
+    /// Whether it goes on as a chat: its computer says it can, and it is
+    /// asked for, or agents open so.
     fn as_chat(&self, conversation: &Conversation, chat: Option<bool>) -> bool {
-        crate::chat::resumes_as_chat(&conversation.agent) && self.program_for(&conversation.agent, chat).starts_with("chat:")
+        conversation.chat && self.program_for(&conversation.agent, chat).starts_with("chat:")
     }
 
     /// The tab that has it, or one where it goes on: nothing is started
@@ -76,8 +75,7 @@ impl Viewer {
     /// agent can, or in a Terminal.
     pub(super) fn resume_menu(&mut self, view: View, route: Connection, conversation: Conversation, row: Rect) {
         let mut menu = Menu::new();
-        let chats = self.bar.as_ref().is_some_and(|bar| bar.projects.chat_agents.contains(&conversation.agent));
-        if chats && crate::chat::resumes_as_chat(&conversation.agent) {
+        if conversation.chat {
             menu.add("Resume as a Chat", Offer::Resume(route.clone(), conversation.clone(), true));
         }
         menu.add("Resume in a Terminal", Offer::Resume(route, conversation, false));

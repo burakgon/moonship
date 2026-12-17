@@ -472,3 +472,39 @@ fn records(ms: &Moonship) -> String {
     let name = std::fs::read_dir(&at).unwrap().flatten().next().unwrap().file_name().into_string().unwrap();
     name.trim_end_matches(".jsonl").rsplit('-').take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("-")
 }
+
+#[test]
+fn a_conversation_begun_in_a_chat_has_a_name_by_which_it_is_found_and_resumed_once_its_tab_is_closed() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, _) = chat(&ms, &[]);
+    send(&mut client, "\n  Rename  the socket\nin every place, please");
+    turn(&mut client, "done");
+    let session = thread(&ms);
+    logs(&ms, &format!("thread/name/set {session} name=Rename the socket"));
+    send(&mut client, "and its lock");
+    turn(&mut client, "done");
+    assert_eq!(log(&ms).matches("thread/name/set").count(), 1, "named once: {}", log(&ms));
+    let row = |more: &str| format!(r#""id":"{session}","title":"Rename the socket","folder":"{}","#, folder(&ms).display()) + more;
+    let list = ms.ok(&["projects", "conversations"]);
+    assert!(list.contains(&row("")) && list.contains(&format!(r#","chat":true,"terminal":{id}}}"#)), "{list}");
+    // Asked for while it is open, it is shown; once closed, it goes on.
+    let resumed = || ms.ok(&["projects", "resume", "codex", &session, "chat"]).trim().to_owned();
+    assert_eq!(resumed(), format!(r#"{{"version":1,"terminal":{id},"open":true}}"#));
+    ms.ok(&["close", &id]);
+    let opened = resumed();
+    let again = opened.strip_prefix(r#"{"version":1,"terminal":"#).and_then(|rest| rest.strip_suffix('}')).unwrap_or_else(|| panic!("{opened}")).to_owned();
+    assert_ne!(again, id);
+    let (mut client, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":100}"#);
+    let mut said = first.join("\n");
+    if !said.contains("You said: and its lock") {
+        said += &client.until(|l| l.contains("You said: and its lock")).join("\n");
+    }
+    assert!(said.contains("in every place, please"), "{said}");
+    send(&mut client, "go on");
+    assert!(turn(&mut client, "done").contains("You said: go on"));
+    assert!(log(&ms).contains(&format!("turn/start {session} ")) && log(&ms).matches("thread/start").count() == 1, "{}", log(&ms));
+    let list = ms.ok(&["projects", "conversations"]);
+    assert_eq!(list.matches(&row("")).count(), 1, "{list}");
+    assert!(list.contains(&format!(r#","chat":true,"terminal":{again}}}"#)), "{list}");
+}

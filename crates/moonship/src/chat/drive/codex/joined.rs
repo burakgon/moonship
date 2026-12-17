@@ -454,6 +454,7 @@ impl Joined {
         let Some(own) = self.own_mut() else { return true };
         let (effort, plan) = (own.chosen.effort.take(), own.chosen.mode.take().is_some_and(|mode| mode == "plan"));
         own.chosen = Chosen::default();
+        own.unnamed = true;
         let mut settings = self.thread();
         if let Some(effort) = effort {
             settings.set("effort", effort.as_str());
@@ -643,6 +644,11 @@ impl Joined {
     /// is new. A chat's own was said in its Terminal only while that shows
     /// it; of the rest, where is not known.
     fn person(&mut self, item: &J, turn: &str) {
+        if self.own_mut().is_some_and(|own| std::mem::take(&mut own.unnamed))
+            && let Some(name) = items::user(item).str("text").and_then(crate::conversations::titled)
+        {
+            self.call("thread/name/set", self.thread().with("name", name), For::Rest);
+        }
         let opens = self.turn.as_ref().is_some_and(|now| now.id == turn && !now.told);
         if let Some(told) = item.str("clientId").and_then(|uuid| self.out.found(uuid)) {
             self.events.extend(told);

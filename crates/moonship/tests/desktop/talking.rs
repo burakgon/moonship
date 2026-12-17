@@ -1137,7 +1137,7 @@ fn codex_starts_as_a_chat_of_its_own_from_the_window() {
     let mut app = open(&host);
     see(&mut app, "\nbutton new-tab ");
     until(|| app.menu_of("button new-tab").iter().any(|m| m == "As a Chat"));
-    assert_eq!(app.menu_of("button new-tab"), ["Terminal", "Codex", "As a Chat", "In a Terminal"]);
+    assert_eq!(app.menu_of("button new-tab"), ["Terminal", "Codex", "Resume a Conversation…", "As a Chat", "In a Terminal"]);
     app.choose("As a Chat");
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
     app.menu_of("button new-tab");

@@ -245,9 +245,9 @@ pub fn not_installed(agent: &str) -> String {
 }
 
 impl Conversation {
-    /// As `projects conversations` tells it, with the Terminal it is open
-    /// in, if it is.
-    pub fn json(&self, terminal: Option<u32>) -> String {
+    /// As `projects conversations` tells it: whether it can go on as a
+    /// chat here, and the Terminal it is open in, if it is.
+    pub fn json(&self, chat: bool, terminal: Option<u32>) -> String {
         let mut text = format!(
             r#"{{"agent":"{}","id":{},"title":{},"folder":{},"used":{}"#,
             self.agent,
@@ -256,6 +256,9 @@ impl Conversation {
             quoted(&self.folder),
             self.used
         );
+        if chat {
+            text += r#","chat":true"#;
+        }
         if self.running {
             text += r#","running":true"#;
         }
@@ -270,7 +273,7 @@ impl Conversation {
 /// control characters and marks that turn text around, blanks made one, and
 /// at most `TITLE` characters, never cutting a character that is drawn as
 /// one.
-fn titled(text: &str) -> Option<String> {
+pub fn titled(text: &str) -> Option<String> {
     let line = text.split(['\r', '\n', '\u{2028}', '\u{2029}']).find(|line| !line.trim().is_empty())?;
     let shown: String = line.chars().filter(|&c| !c.is_control() && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
     let words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
