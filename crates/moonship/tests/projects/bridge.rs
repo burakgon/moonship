@@ -159,7 +159,7 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
     let card = there.ok(&["projects", "add", folder.to_str().unwrap()]);
     let id = field(&card, "id");
     let news = watcher.read();
-    assert_eq!(news.len(), 1 + 5 * 4 + 2 * 8 + 2 * 4);
+    assert_eq!(news.len(), 1 + 5 * 4 + 2 * 8 + 3 * 4 + 8);
     assert!(!String::from_utf8_lossy(&news).contains("Private name"));
     let added = revision_of(&news);
     assert_ne!(first, added);
@@ -177,6 +177,48 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
     let forgotten = now();
     assert_ne!(forgotten, closed);
     until(|| watcher.projects_revision() == forgotten);
+}
+
+/// Since when the one agent of a computer is as it is, and the computer's
+/// clock as it was told: the last of a Sidebar.
+fn since_of(frame: &[u8]) -> Option<(u64, u64)> {
+    let (told, clock) = frame.split_at(frame.len() - 8);
+    let last = told.last_chunk::<16>()?;
+    (last[..8] == [1, 0, 0, 0, 1, 0, 0, 0]).then(|| (u64::from_le_bytes(last[8..].try_into().unwrap()), u64::from_le_bytes(clock.try_into().unwrap())))
+}
+
+#[test]
+fn a_follower_hears_since_when_an_agent_is_as_it_is_and_an_update_keeps_it() {
+    let (there, here) = (Host::new(), Host::new());
+    here.bridge_to(&there);
+    let says = |status: &str| format!(r"printf '\033]7501;state={status}:app=test-agent\007'; read x; ");
+    let script = format!("{}{}{}{}exec cat", says("working"), says("working"), says("blocked"), says("idle"));
+    assert_eq!(there.ok(&["open", "--", "sh", "-c", &script]).trim(), "1");
+    let mut watcher = here.client(19, &[]);
+    let mut next = || loop {
+        let frame = watcher.read();
+        if let Some(since) = Some(&frame).filter(|frame| frame[0] == 13).and_then(|frame| since_of(frame)) {
+            return since;
+        }
+    };
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let (began, clock) = next();
+    assert!(began <= clock && clock <= now() && clock + 20 > now(), "{began} {clock}");
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    // That it still works is no news, and an update takes the time along.
+    there.ok(&["write", "1", "\r"]);
+    let asked = || since_of(&here.client(12, &[]).read());
+    until(|| asked().is_some_and(|(since, clock)| since == began && clock >= began + 2));
+    there.ok(&["handoff"]);
+    until(|| asked().is_some_and(|(since, _)| since == began));
+    // It asks: that is news, and so is its rest after that.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    there.ok(&["write", "1", "\r"]);
+    until(|| asked().is_some_and(|(since, _)| since > began));
+    let (asks, _) = asked().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    there.ok(&["write", "1", "\r"]);
+    until(|| asked().is_some_and(|(since, _)| since > asks));
 }
 
 #[test]

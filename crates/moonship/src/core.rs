@@ -12,7 +12,7 @@ use crate::claude;
 use crate::codex;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
-use crate::layout::{self, Conversation, Layout, Resume, Untold};
+use crate::layout::{self, Conversation, Layout, Phase, Resume, Untold};
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::restore;
 use crate::resume;
@@ -394,6 +394,10 @@ impl Core {
         }
         for (&id, t) in &self.terminals {
             self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
+            // Nothing tells since when one is as it is that the Core before
+            // this one did not know of.
+            let seen = if self.layout.stamped(id) { seconds() } else { 0 };
+            self.layout.stamp(id, phase(id, t, &self.layout), seen);
         }
         // What sessions in the background told a Terminal that need not show
         // them, as the hook of before did; then what those Terminals show
@@ -451,7 +455,7 @@ impl Core {
     /// now, and no older than what the same program last told.
     fn heard_resume(&mut self, id: u32, body: &[u8]) {
         let (Some(t), Some(token)) = (self.terminals.get(&id), self.layout.token(id)) else { return };
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let now = seconds();
         let Some(heard) = resume::hear(body, token, now) else { return };
         // A program there tells for itself now, even one already gone.
         self.resuming.remove(&id);
@@ -890,6 +894,7 @@ impl Core {
                     self.changed.insert(id);
                 }
             }
+            self.stamp();
             // No follower needs to hear of it.
             if std::mem::take(&mut self.memory_changed) && self.keeper_current {
                 self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
@@ -1161,7 +1166,7 @@ impl Core {
                     None => Reply::Failed { reason: "no live Terminal owns that process".into() },
                 }
             }
-            Request::Layout => Reply::Sidebar(self.layout.sidebar().with_projects(self.projects.revision())),
+            Request::Layout => Reply::Sidebar(self.sidebar()),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
                 self.change_layout(|layout| layout.join(id, target, side?))
@@ -1558,6 +1563,9 @@ impl Core {
         let layout_changed = std::mem::take(&mut self.layout_changed) | self.projects.take_changed();
         let changed = std::mem::take(&mut self.changed);
         let fds: Vec<RawFd> = self.followers.keys().copied().collect();
+        // All are told the same.
+        let wanted = self.followers.values().any(|follower| layout_changed || follower.sidebar_due);
+        let sidebar = wanted.then(|| Reply::Sidebar(self.sidebar()).encode());
         for fd in fds {
             let Some(follower) = self.followers.get_mut(&fd) else { continue };
             follower.sidebar_due |= layout_changed;
@@ -1566,11 +1574,14 @@ impl Core {
                 continue;
             }
             let mut frames = Vec::new();
-            if std::mem::take(&mut follower.sidebar_due) {
-                let frame = Reply::Sidebar(self.layout.sidebar().with_projects(self.projects.revision())).encode();
-                if follower.sidebar.as_ref() != Some(&frame) {
-                    frames.extend_from_slice(&frame);
-                    follower.sidebar = Some(frame);
+            if std::mem::take(&mut follower.sidebar_due)
+                && let Some(frame) = &sidebar
+            {
+                // That the clock at its end goes on is no news.
+                let news = |told: &Vec<u8>| told[..told.len() - 8] != frame[..frame.len() - 8];
+                if follower.sidebar.as_ref().is_none_or(news) {
+                    frames.extend_from_slice(frame);
+                    follower.sidebar = Some(frame.clone());
                 }
             }
             for id in std::mem::take(&mut follower.due) {
@@ -2061,6 +2072,22 @@ impl Core {
         let (upto, screen) = (t.received, checkpoint(&t.screen, t.last_checkpoint as usize));
         t.last_checkpoint = screen.len() as u64;
         self.send_keeper_screen(id, screen, |screen| ToKeeper::Checkpoint { id, upto, screen });
+    }
+
+    /// What the Sidebar shows, told by this computer's clock.
+    fn sidebar(&self) -> layout::Sidebar {
+        layout::Sidebar { clock: seconds(), ..self.layout.sidebar().with_projects(self.projects.revision()) }
+    }
+
+    /// Notes since when the Agents that changed are as they are now.
+    fn stamp(&mut self) {
+        let now = seconds();
+        for &id in &self.changed {
+            let Some(t) = self.terminals.get(&id) else { continue };
+            if self.layout.stamp(id, phase(id, t, &self.layout), now) {
+                (self.layout_changed, self.memory_changed) = (true, true);
+            }
+        }
     }
 
     /// Judges the Status of the Agent in a Terminal, if it is one, after
@@ -2579,6 +2606,30 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     // This flag directs clients to Inbox controls requiring an opener.
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);
     wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id) }
+}
+
+/// Seconds since 1970, by this computer's clock.
+pub fn seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+/// What goes on in a Terminal's Agent, as `Facts::attention_status` tells it:
+/// none where there is no Agent.
+fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
+    let status = speaking(t.screen.records()).map(|r| r.status).or_else(|| layout.inferred(id).map(|(status, _)| status));
+    let asks = layout.questions.count(id) > 0;
+    if t.exit_status.is_some() {
+        return (status.is_some() || asks).then_some(Phase::Ended);
+    }
+    if asks {
+        return Some(Phase::Asks);
+    }
+    Some(match status? {
+        vt::Status::Idle | vt::Status::Done => Phase::Rests,
+        vt::Status::Working => Phase::Works,
+        vt::Status::Blocked => Phase::Asks,
+        vt::Status::Error => Phase::Failed,
+    })
 }
 
 fn status_word(status: vt::Status) -> &'static str {

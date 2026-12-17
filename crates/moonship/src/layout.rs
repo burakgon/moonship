@@ -266,6 +266,9 @@ pub struct Layout {
     /// The Status guessed for each Agent that asks for attention but
     /// reports no Status, with what it asked for.
     inferred: BTreeMap<u32, (vt::Status, String)>,
+    /// What goes on in each Terminal with an Agent, and since when, in
+    /// seconds since 1970: 0 where no Core saw it begin.
+    since: BTreeMap<u32, (Phase, u64)>,
     /// The process group the Core last saw run in front of each Terminal's
     /// shell while an Agent there was watched: a Core that comes after a
     /// crash finds the shell in front again and knows it left meanwhile.
@@ -306,6 +309,19 @@ pub struct Layout {
     pub questions: crate::questions::Open,
     pub launches: crate::launch::Recent,
 }
+
+/// What goes on in an Agent, as far as it matters since when. One that is
+/// done rests, also once it calls itself idle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Rests,
+    Works,
+    Asks,
+    Failed,
+    Ended,
+}
+
+const PHASES: [Phase; 5] = [Phase::Rests, Phase::Works, Phase::Asks, Phase::Failed, Phase::Ended];
 
 /// The most characters a name of a Terminal has: far more than a row of the
 /// Sidebar shows.
@@ -514,6 +530,7 @@ impl Layout {
         self.marks.remove(&id);
         self.programs.remove(&id);
         self.inferred.remove(&id);
+        self.since.remove(&id);
         self.fronts.remove(&id);
         self.gone.remove(&id);
         self.folders.remove(&id);
@@ -574,7 +591,7 @@ impl Layout {
         named.extend(self.programs.keys().chain(self.inferred.keys()).chain(self.focus.as_ref()));
         named.extend(self.fronts.keys().chain(&self.gone).chain(self.folders.keys()));
         named.extend(self.tokens.keys().chain(self.resumes.keys()));
-        named.extend(self.names.keys().chain(self.workspaces.keys()));
+        named.extend(self.names.keys().chain(self.workspaces.keys()).chain(self.since.keys()));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
         }
@@ -632,6 +649,24 @@ impl Layout {
     /// The Status guessed for an Agent, and what it asked for.
     pub fn inferred(&self, id: u32) -> Option<(vt::Status, &str)> {
         self.inferred.get(&id).map(|(status, asked)| (*status, asked.as_str()))
+    }
+
+    /// Notes what goes on in Terminal `id` at second `now`, `None` where
+    /// there is no Agent. Returns whether that is news.
+    pub fn stamp(&mut self, id: u32, phase: Option<Phase>, now: u64) -> bool {
+        if self.since.get(&id).map(|&(phase, _)| phase) == phase {
+            return false;
+        }
+        match phase {
+            Some(phase) => self.since.insert(id, (phase, now)),
+            None => self.since.remove(&id),
+        };
+        true
+    }
+
+    /// Whether it is known what went on in Terminal `id` before.
+    pub fn stamped(&self, id: u32) -> bool {
+        self.since.contains_key(&id)
     }
 
     /// How many times an Agent came to need the user.
@@ -835,6 +870,8 @@ impl Layout {
             projects_revision: 0,
             chats: self.chats(),
             talks: self.talks(),
+            since: self.since.iter().filter(|(_, (_, since))| *since > 0).map(|(&id, &(_, since))| (id, since)).collect(),
+            clock: 0,
         }
     }
 
@@ -1043,7 +1080,7 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        let version = if !self.workspaces.is_empty() { VERSION } else if !self.launches.is_empty() { 12 }
+        let version = if !self.since.is_empty() { VERSION } else if !self.workspaces.is_empty() { 13 } else if !self.launches.is_empty() { 12 }
             else if !self.questions.is_empty() { 11 } else if self.consultations.all().is_empty() { 8 } else { 9 };
         w.tag(version);
         self.helpers.write_rows(&self.rows, &mut w);
@@ -1110,6 +1147,12 @@ impl Layout {
             w.u32(self.workspaces.len() as u32);
             for (&id, workspace) in &self.workspaces {
                 w.u32(id).str(workspace);
+            }
+        }
+        if version >= 14 {
+            w.u32(self.since.len() as u32);
+            for (&id, &(phase, since)) in &self.since {
+                w.u32(id).u32(phase as u32).u64(since);
             }
         }
         w.finish()
@@ -1227,6 +1270,12 @@ impl Layout {
                 layout.workspaces.insert(id, workspace);
             }
         }
+        if version >= 14 {
+            for _ in 0..r.u32()? {
+                let (id, phase, since) = (r.u32()?, r.u32()?, r.u64()?);
+                layout.since.insert(id, (*PHASES.get(phase as usize)?, since));
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -1244,8 +1293,9 @@ impl Layout {
 /// 9 live consultations, 10 active questions and 11 recently closed item
 /// digests to ignore replayed hook messages. Version 12 remembers recent
 /// agent tab launches across a live upgrade. Version 13 remembers the
-/// launch workspace. Write older encodings when no new data is present.
-const VERSION: u8 = 13;
+/// launch workspace, 14 since when each Agent is as it is. Write older
+/// encodings when no new data is present.
+const VERSION: u8 = 14;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.
@@ -1463,6 +1513,12 @@ pub struct Sidebar {
     /// stopping it, with the agent's session. After `chats`, which is
     /// written, empty, before it.
     pub talks: Vec<(u32, String)>,
+    /// Since which second the Agent in a Terminal works, waits, rests or is
+    /// gone, by the clock of the computer it runs on: none where that is
+    /// not known, and none from a Core before 0.24.
+    pub since: Vec<(u32, u64)>,
+    /// That clock, as this is told. Another computer's may be hours off.
+    pub clock: u64,
 }
 
 impl Sidebar {
@@ -1473,6 +1529,16 @@ impl Sidebar {
 
     pub fn contains(&self, id: u32) -> bool {
         self.helpers.parent(id).is_some() || self.rows.iter().any(|row| row.contains(id))
+    }
+
+    /// Tells by the clock that says `now` since when everything is as it
+    /// is, and not by that of the computer this came from.
+    pub fn by_clock(mut self, now: u64) -> Self {
+        for (_, since) in &mut self.since {
+            *since = now.saturating_sub(self.clock.saturating_sub(*since));
+        }
+        self.clock = now;
+        self
     }
 
     pub fn write(&self, w: &mut Writer) {
@@ -1495,6 +1561,12 @@ impl Sidebar {
                 w.u32(*id).str(name);
             }
         }
+        w.u32(self.since.len() as u32);
+        for &(id, since) in &self.since {
+            w.u32(id).u64(since);
+        }
+        // Last of all: a follower that is told only what is new leaves it out.
+        w.u64(self.clock);
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -1520,7 +1592,13 @@ impl Sidebar {
             None => Some(Vec::new()),
         };
         let (chats, talks) = (named()?, named()?);
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks })
+        let since = match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 12 => (0..n).map(|_| Some((r.u32()?, r.u64()?))).collect::<Option<_>>()?,
+            Some(_) => return None,
+            None => Vec::new(),
+        };
+        let clock = r.u64().unwrap_or_default();
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock })
     }
 }
 
@@ -1631,7 +1709,7 @@ mod tests {
         let bytes = w.finish();
         assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])), Some(sidebar.clone()));
         // Before 0.18 a reader stopped at the revisions: it finds them zero.
-        let end = bytes.len() - (4 + 4 + 4 + 32) - 4;
+        let end = bytes.len() - (4 + 4 + 4 + 32) - 4 - (4 + 8);
         let older = Sidebar::read(&mut Reader(&bytes[5..end])).unwrap();
         assert_eq!(older, Sidebar { chats: Vec::new(), ..sidebar });
         assert!(format!("{older}").lines().all(|line| !line.starts_with("chat ")));
@@ -1655,7 +1733,7 @@ mod tests {
             Some(_) => return None,
             None => Vec::new(),
         };
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks: Vec::new() })
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, ..Sidebar::default() })
     }
 
     #[test]
@@ -1671,7 +1749,7 @@ mod tests {
             // A reader of 0.18 reads the chats, a count of none among them.
             assert_eq!(read_as_0_18(&bytes[5..]), Some(Sidebar { talks: Vec::new(), ..sidebar.clone() }));
             // Before 0.18 a reader stopped at the revisions.
-            let end = bytes.len() - chats.iter().chain(&sidebar.talks).map(|(_, name)| 4 + 4 + name.len()).sum::<usize>() - 2 * 4;
+            let end = bytes.len() - chats.iter().chain(&sidebar.talks).map(|(_, name)| 4 + 4 + name.len()).sum::<usize>() - 2 * 4 - (4 + 8);
             let older = Sidebar::read(&mut Reader(&bytes[5..end])).unwrap();
             assert_eq!(older, Sidebar { chats: Vec::new(), talks: Vec::new(), ..sidebar });
         }
@@ -1681,9 +1759,55 @@ mod tests {
         let mut w = Writer::default();
         sidebar.write(w.tag(13));
         let bytes = w.finish();
-        assert!(bytes.ends_with(&[0; 8 + 8 + 4 + 4]));
+        assert!(bytes.ends_with(&[0; 8 + 8 + 4 + 4 + (4 + 8)]));
         assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])).as_ref(), Some(&sidebar));
         assert_eq!(read_as_0_18(&bytes[5..]), Some(sidebar));
+    }
+
+    #[test]
+    fn since_when_each_agent_is_as_it_is_comes_last_with_the_clock_it_is_told_by() {
+        let talks = vec![(3, "0c1d2e3f-0000-4000-8000-000000000003".to_owned())];
+        let sidebar = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], talks, since: vec![(3, 5000), (4, 4400)], clock: 5060, ..Sidebar::default() };
+        let mut w = Writer::default();
+        sidebar.write(w.tag(13));
+        let bytes = w.finish();
+        assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])), Some(sidebar.clone()));
+        assert!(bytes.ends_with(&5060u64.to_le_bytes()));
+        // A Core before 0.24 says nothing of it, and a reader of then leaves
+        // it unread.
+        let before = bytes.len() - (4 + 2 * (4 + 8) + 8);
+        let plain = Sidebar { since: vec![], clock: 0, ..sidebar.clone() };
+        assert_eq!(Sidebar::read(&mut Reader(&bytes[5..before])), Some(plain.clone()));
+        assert_eq!(read_as_0_18(&bytes[5..]), Some(Sidebar { talks: vec![], ..plain }));
+        // A count that the bytes cannot hold is no Sidebar.
+        let mut torn = bytes[5..before].to_vec();
+        torn.extend(9u32.to_le_bytes());
+        assert_eq!(Sidebar::read(&mut Reader(&torn)), None);
+        // Told by a clock an hour behind: a minute ago is a minute ago.
+        let here = sidebar.by_clock(8660);
+        assert_eq!((here.since, here.clock), (vec![(3, 8600), (4, 8000)], 8660));
+    }
+
+    #[test]
+    fn since_when_an_agent_is_as_it_is_outlives_the_core_and_goes_with_its_terminal() {
+        let mut layout = Layout::default();
+        layout.add(1);
+        layout.add(2);
+        assert!(!layout.stamp(1, None, 50) && layout.stamp(1, Some(Phase::Works), 100));
+        // More of the same is no news.
+        assert!(!layout.stamp(1, Some(Phase::Works), 160));
+        assert!(layout.stamp(1, Some(Phase::Rests), 200));
+        // One that was as it is before anybody looked tells no time.
+        assert!(layout.stamp(2, Some(Phase::Asks), 0) && layout.stamped(2));
+        assert_eq!(layout.sidebar().since, [(1, 200)]);
+        let read = Layout::decode(&layout.encode()).unwrap();
+        assert_eq!((read.sidebar().since, read.stamped(2)), (vec![(1, 200)], true));
+        assert!(layout.stamp(2, None, 210) && !layout.stamped(2));
+        layout.remove(1);
+        assert!(!layout.stamped(1));
+        // Without any the bytes are those of before.
+        assert_eq!(Layout::decode(&layout.encode()).unwrap().sidebar().since, []);
+        assert!(layout.encode()[4] < VERSION);
     }
 
     #[test]

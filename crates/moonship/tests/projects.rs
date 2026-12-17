@@ -207,11 +207,14 @@ impl Client {
     }
 }
 
-/// The revision of the projects in a Sidebar of no chats: before the counts
-/// of its chats and its followed conversations.
+/// The revision of the projects in a Sidebar of no chats and no agents:
+/// before the counts of its chats, of its followed conversations and of
+/// since when its agents are as they are, and the clock at its end.
 fn revision_of(frame: &[u8]) -> u64 {
-    assert!(frame.len() >= 1 + 5 * 4 + 2 * 8 + 2 * 4 && frame.ends_with(&[0; 8]), "missing Sidebar revisions");
-    u64::from_le_bytes(*frame[..frame.len() - 8].last_chunk().unwrap())
+    assert!(frame.len() > 5 * 4 + 2 * 8 + 3 * 4 + 8, "missing Sidebar revisions");
+    let (told, clock) = frame.split_at(frame.len() - 8);
+    assert!(told.ends_with(&[0; 12]) && clock != [0; 8], "more in the Sidebar than expected");
+    u64::from_le_bytes(*told[..told.len() - 12].last_chunk().unwrap())
 }
 
 #[path = "projects/bridge.rs"]
