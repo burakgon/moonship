@@ -3761,12 +3761,12 @@ final class Flows: XCTestCase {
         let answer = app.buttons["ask-answer"].firstMatch
         XCTAssertFalse(answer.isEnabled)
         XCTAssertFalse(app.buttons["ask-terminal"].exists)
-        button("ask-choice-2").tap()
+        button("ask-choice-choice-2").tap()
         capture("A question asked in a Terminal", fold: false)
         answer.tap()
         // It did not go: why, what was chosen still is, and the way there.
         XCTAssertTrue(said("There is an unsent answer in the Terminal.").waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(button("ask-choice-2").isSelected, app.debugDescription)
+        XCTAssertTrue(button("ask-choice-choice-2").isSelected, app.debugDescription)
         capture("An answer that did not go", fold: false)
         button("ask-terminal").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
@@ -3777,19 +3777,28 @@ final class Flows: XCTestCase {
         // The next one is answered here, with words of one's own.
         asked("Which checks should run before a commit?", "2 of 3")
         XCTAssertFalse(said("There is an unsent answer").exists, app.debugDescription)
-        button("ask-choice-1").tap()
-        button("ask-choice-3").tap()
-        let own = app.textFields["ask-own"].firstMatch
+        button("ask-choice-choice-1").tap()
+        button("ask-choice-choice-3").tap()
+        let own = app.descendants(matching: .any)["ask-own"].firstMatch
         own.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         own.typeText("and lint")
         // A test's own typing sends the keyboard away for a moment.
         Thread.sleep(forTimeInterval: 2)
         capture("Several choices and words", fold: false)
+        // What is being written is in sight, between the title and the buttons.
+        XCTAssertTrue(own.isHittable && own.frame.maxY <= answer.frame.minY, app.debugDescription)
         XCTAssertTrue(answer.isHittable, app.debugDescription)
         answer.tap()
         asked("Where does it go out?", "3 of 3")
-        button("ask-choice-1").tap()
+        // Longer words go on below, in sight; a choice takes their place.
+        own.tap()
+        own.typeText("To those who asked for it first, and to all the others a week later")
+        Thread.sleep(forTimeInterval: 2)
+        capture("Longer words of one's own", fold: false)
+        XCTAssertTrue(
+            own.isHittable && own.frame.height > 36 && own.frame.maxY <= answer.frame.minY, app.debugDescription)
+        button("ask-choice-choice-1").tap()
         answer.tap()
         // One was answered there: all are shown before they go.
         XCTAssertTrue(

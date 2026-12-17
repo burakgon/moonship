@@ -199,6 +199,9 @@ import Testing
         #expect(ChatAsk.press(cut: false, whole: false, seenEnd: true) == .send)
         // A card that comes while someone writes waits a moment before a press counts.
         #expect(ChatAsk.settle(typing: true) == .milliseconds(1500))
+        // Blank words are no answer: without one a question is passed over.
+        #expect(ChatAsk.words(" \n ") == nil && ChatAsk.words(nil) == nil)
+        #expect(ChatAsk.words(" Water \n") == "Water")
         #expect(ChatAsk.settle(typing: false) == .zero)
     }
 

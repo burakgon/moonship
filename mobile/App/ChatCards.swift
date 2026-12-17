@@ -94,6 +94,13 @@ enum ChatAsk {
             : String(localized: "\(count) more lines", bundle: bundle)
     }
 
+    /// Words of one's own as they answer a question: blank ones are none, and
+    /// an answer without any would pass the question over.
+    static func words(_ own: String?) -> String? {
+        let words = (own ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty ? nil : words
+    }
+
     /// A card that comes while someone types takes nothing for a moment.
     static func settle(typing: Bool) -> Duration { typing ? .milliseconds(1500) : .zero }
 
@@ -266,7 +273,8 @@ struct ChatApprovalCard: View {
             defer { sending = false }
             do {
                 try await feed.session.request(line)
-                if words { feed.draft = "" }
+                // What was typed on since is the next message.
+                if words, feed.draft.trimmingCharacters(in: .whitespacesAndNewlines) == draft { feed.draft = "" }
             } catch ChatFailure.refused(let words) {
                 feed.refuse(item.id, words)
             } catch {}
@@ -611,6 +619,7 @@ struct ChatQuestionCard: View {
     @State private var index = 0
     @State private var chosen: [String: [String]] = [:]
     @State private var own: [String: String] = [:]
+    @State private var rows = ScrollPosition(edge: .top)
     @State private var sending = false
     @FocusState private var writing: Bool
 
@@ -638,6 +647,7 @@ struct ChatQuestionCard: View {
         if index + 1 < questions.count {
             index += 1
             writing = false
+            rows.scrollTo(edge: .top)
             return
         }
         sending = true
@@ -646,9 +656,7 @@ struct ChatQuestionCard: View {
         for question in questions {
             guard let id = question["id"]?.string else { continue }
             var list = chosen[id] ?? []
-            if let words = own[id]?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty {
-                list.append(words)
-            }
+            if let words = ChatAsk.words(own[id]) { list.append(words) }
             answers[id] = list
         }
         Task {
@@ -665,7 +673,7 @@ struct ChatQuestionCard: View {
         let question = questions.indices.contains(index) ? questions[index] : ChatValue.object([:])
         let id = question["id"]?.string ?? ""
         let many = question["many"]?.bool ?? false
-        let none = (chosen[id] ?? []).isEmpty && (own[id] ?? "").isEmpty
+        let none = (chosen[id] ?? []).isEmpty && ChatAsk.words(own[id]) == nil
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
@@ -720,25 +728,34 @@ struct ChatQuestionCard: View {
                         .accessibilityIdentifier("ask-choice-" + choiceID)
                     }
                     if question["own"]?.bool == true {
-                        HStack(spacing: 12) {
-                            let on = !(own[id] ?? "").isEmpty
+                        HStack(alignment: .top, spacing: 12) {
+                            let on = ChatAsk.words(own[id]) != nil
                             Image(
                                 systemName: many
                                     ? (on ? "checkmark.square.fill" : "square")
                                     : (on ? "largecircle.fill.circle" : "circle")
                             )
                             .chatFont(size: 20).foregroundStyle(on ? Color.primary : Ink.tertiary)
-                            TextField("Something else…", text: Binding(get: { own[id] ?? "" }, set: { own[id] = $0 }))
-                                .chatFont(size: 16).focused($writing).accessibilityIdentifier("ask-own")
-                                .onChange(of: own[id] ?? "") {
-                                    if !many && !(own[id] ?? "").isEmpty { chosen[id] = [] }
-                                }
+                            TextField(
+                                "Something else…", text: Binding(get: { own[id] ?? "" }, set: { own[id] = $0 }),
+                                axis: .vertical
+                            )
+                            .chatFont(size: 16).lineLimit(1...5).focused($writing)
+                            .accessibilityIdentifier("ask-own")
+                            .onChange(of: own[id] ?? "") {
+                                if !many && ChatAsk.words(own[id]) != nil { chosen[id] = [] }
+                            }
                         }
                         .padding(12)
                     }
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            // What is being written, at the end, stays in sight: as the keyboard comes, and as it grows.
+            .scrollPosition($rows)
+            .onChange(of: [writing ? 1 : 0, room, CGFloat((own[id] ?? "").count)]) {
+                if writing { rows.scrollTo(edge: .bottom) }
+            }
             .frame(maxHeight: max(72, room - chrome))
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) {
@@ -768,7 +785,10 @@ struct ChatQuestionCard: View {
                 .foregroundStyle(Color(rgb: theme.background))
                 // Nothing chosen yet: it looks as unready as it is.
                 .background(Color.primary.opacity(none ? 0.3 : 1), in: .rect(cornerRadius: 14))
-                .keyboardShortcut(.defaultAction)
+                // Return is a new line in words of one's own.
+                .keyboardShortcut(
+                    writing ? KeyboardShortcut(.return, modifiers: .command) : .defaultAction
+                )
                 .disabled(none)
                 .accessibilityIdentifier("ask-answer")
             }
