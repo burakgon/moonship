@@ -26,12 +26,19 @@ connection fails, the card tells you why and keeps what you typed. The address
 also takes `--port`, `--identity`, `--host-key-alias` and `--bin`, for a
 Moonship that is not where its installer puts it.
 
-A Linux computer without Moonship is no obstacle. The card says so, and
+A computer without Moonship is no obstacle. The card says so, and
 **Install and Connect** puts it there and goes on: one program of 8 MB, in
 `~/.local/lib/moonship` with a link in `~/.local/bin`, for your account alone.
-It runs on any distribution, on Intel, AMD and Arm processors, and uses no
-administrator rights. Nothing is put on a computer without that press. A Mac
-gets Moonship the way yours did.
+It runs on any Linux distribution, on Intel, AMD and Arm processors, and on
+Macs with Apple silicon, and uses no administrator rights. Nothing is put on a
+computer without that press.
+
+On a Mac, stay logged in at its screen; the screen may be locked. What you
+start from afar then belongs to your own session there, with your keychain
+open, so Claude Code is signed in as it is when you sit at that Mac. When
+something first wants your Documents, Desktop or Downloads folder, macOS asks
+for it on that Mac's screen. If nobody is logged in, as after a restart, the
+programs run all the same, and Claude Code asks you to sign in.
 
 To work in both directions, add each computer on the other one. Neither gets
 into the other by itself.

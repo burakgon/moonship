@@ -21,6 +21,8 @@ mod json;
 mod keeper;
 mod begin;
 mod launch;
+#[cfg(target_os = "macos")]
+mod launchd;
 mod layout;
 mod link;
 mod mcp;
