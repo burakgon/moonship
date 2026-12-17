@@ -917,7 +917,7 @@ fn what_was_sent_with_a_message_stands_over_it_and_opens_as_files_opens_it() {
 }
 
 /// A picture as a PNG, `width` by `height`, of one colour.
-fn png(width: u32, height: u32) -> Vec<u8> {
+pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
     fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
         out.extend((data.len() as u32).to_be_bytes());
         let start = out.len();

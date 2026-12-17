@@ -26,6 +26,10 @@ in the list. The **+** beside a computer does the same there.
   agent’s first message, and the workspace takes its name from the first line.
   Shift+Return makes a new line. Leave the field empty to open the agent and
   talk to it there.
+- **Pictures and files.** Drop them anywhere on the card. They stand over
+  the field as in a chat, each with an × to take it off. A chat gets them
+  with its first message. An agent in a terminal gets their paths after
+  your words, written as a drop into a terminal writes them.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
 - **The agent.** It is the one you used last for this project’s computer.
@@ -47,7 +51,8 @@ The card closes at once, and the list says **Starting…** until the workspace
 is there. Start another one or go on with something else: you are taken to
 the new one only if you stayed. What you type meanwhile goes to it. If it
 can’t be made, the row says why. Choose it to get the card back with
-everything you wrote. Escape closes the card and keeps the words for next time.
+everything you wrote. Escape closes the card and keeps the words for next time,
+and the pictures and files until the window closes.
 
 **New Workspace from Here…** in the menu of a row goes on from that branch.
 

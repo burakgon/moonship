@@ -27,6 +27,9 @@ pub(super) struct Starting {
     /// has it for the next window.
     draft: String,
     written: String,
+    /// The pictures and files that were on it, by their paths: for as long
+    /// as the window is open, never in the file.
+    files: Vec<String>,
     starts: Vec<Start>,
     count: u64,
     /// Tells the window the Terminal of the one it waits for.
@@ -58,6 +61,10 @@ impl Starting {
             self.written = self.draft.clone();
         }
         std::mem::take(&mut self.draft)
+    }
+
+    fn take_files(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.files)
     }
 
     fn keep_words(&mut self) {
@@ -119,8 +126,8 @@ impl Viewer {
             self.starting.early = Some(Instant::now());
             return;
         }
-        let words = self.starting.take_words();
-        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, words).with_form(self.settings.chat));
+        let draft = (self.starting.take_words(), self.starting.take_files());
+        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat));
         self.pressed = None;
         view.request_frame();
     }
@@ -134,6 +141,7 @@ impl Viewer {
             {
                 bar.projects.refresh();
             }
+            self.starting.files = card.paths();
             self.starting.draft = card.words.field.value;
         }
         native::set_pointer(Pointer::Arrow);
@@ -314,6 +322,7 @@ impl Viewer {
         // tab of the row that folder has. An earlier Moonship keeps one row
         // for a folder whatever it is called.
         if order.place == Place::Folder
+            && order.files.is_empty()
             && (order.words.trim().is_empty() || !bar.projects.named_workspaces)
             && let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned()
         {

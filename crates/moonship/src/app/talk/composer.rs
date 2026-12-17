@@ -13,6 +13,8 @@ use crate::app::{
     sidebar::Rect,
     theme::Theme,
 };
+pub use crate::app::attached::{File, THUMB};
+use crate::app::attached::{self, TILE};
 use crate::chat::js::J;
 use std::path::PathBuf;
 
@@ -20,71 +22,10 @@ use std::path::PathBuf;
 const ROW: f64 = 21.;
 const ROWS_LEAST: f64 = 2.;
 const ROWS_MOST: f64 = 8.;
-/// A file's tile over the field, and a picture's own in it.
-const TILE: f64 = 52.;
-pub const THUMB: f64 = 44.;
 /// A queued message's row over the composer, and the menu's rows.
 const QUEUED: f64 = 34.;
 const MENU_ROW: f64 = 30.;
 const MENU_WIDTH: f64 = 430.;
-/// The largest part of a file said at once: under 3 MB once in base64.
-const PART: usize = 2 << 20;
-
-/// A file that goes with the next message.
-#[derive(Debug, Clone)]
-pub struct File {
-    pub name: String,
-    pub kind: String,
-    pub bytes: u64,
-    pub path: PathBuf,
-    /// Its id in the chat, once the program took it, and how much of it is
-    /// there.
-    pub id: Option<String>,
-    pub sent: u64,
-    pub failed: Option<String>,
-    /// The key of the request under way for it.
-    pub asking: Option<String>,
-}
-
-impl File {
-    pub fn of(path: &str) -> Option<File> {
-        let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
-        let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
-        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None })
-    }
-
-    pub fn ready(&self) -> bool {
-        self.id.is_some() && self.sent >= self.bytes && self.failed.is_none()
-    }
-
-    pub fn picture(&self) -> bool {
-        self.kind.starts_with("image/")
-    }
-
-    /// The next part of it to say, from where it got to.
-    pub fn part(&self) -> Option<String> {
-        use std::io::{Read, Seek};
-        let mut f = std::fs::File::open(&self.path).ok()?;
-        f.seek(std::io::SeekFrom::Start(self.sent)).ok()?;
-        let mut buf = vec![0; PART.min((self.bytes - self.sent) as usize)];
-        f.read_exact(&mut buf).ok()?;
-        Some(crate::resume::encoded(&buf))
-    }
-}
-
-/// The type a file is said to be of, by its name.
-fn kind_of(name: &str) -> &'static str {
-    match name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "heic" => "image/heic",
-        "pdf" => "application/pdf",
-        "txt" | "md" | "rs" | "swift" | "kt" | "py" | "js" | "ts" | "json" | "toml" | "yaml" | "yml" | "sh" | "log" | "csv" => "text/plain",
-        _ => "application/octet-stream",
-    }
-}
 
 /// A menu over the field: files to name, or the agent's commands.
 #[derive(Debug, Clone, PartialEq)]
@@ -400,30 +341,8 @@ impl Composer {
         let mut inner_y = card.y + px(13.);
         // Files over the field.
         if !self.files.is_empty() {
-            let mut x = card.x + px(12.);
-            for (n, file) in self.files.iter().enumerate() {
-                let label = file.name.clone();
-                let size = if let Some(why) = &file.failed { why.clone() } else if file.ready() { bytes(file.bytes) } else { format!("{} %", (file.sent * 100).checked_div(file.bytes.max(1)).unwrap_or(0)) };
-                // A picture is itself, 44 points square; another file its
-                // symbol.
-                let thumb = shown.thumbs.get(n).copied().flatten();
-                let lead = if thumb.is_some() { 4. + THUMB + 9. } else { 11. + 15. + 9. };
-                let w = px((text::wide(Style::Entry, &label).max(text::wide(Style::Note, &size)) + lead + 8.).min(240.));
-                let tile = Rect { x, y: inner_y, width: w, height: px(TILE) };
-                p.fill(tile, 11., tint(c.label, 0x14));
-                match thumb {
-                    Some(key) => p.marks.push(Mark::Picture { key, x: tile.x + px(4.), y: tile.y + px(4.), width: px(THUMB) as u16, height: px(THUMB) as u16 }),
-                    None => p.sized(Rect { x: tile.x + px(11.), width: px(15.), ..tile }, if file.picture() { Icon::Picture } else { Icon::File }, 15., c.secondary),
-                }
-                let words = Rect { x: tile.x + px(lead), y: tile.y + px(9.), width: tile.width - px(lead + 8.), height: px(18.) };
-                p.text(words, &label, Style::Entry, Align::Start, c.label);
-                p.text(Rect { y: words.y + px(18.), height: px(14.), ..words }, &size, Style::Note, Align::Start, if file.failed.is_some() { c.status[4] } else { c.tertiary });
-                let x_box = Rect { x: tile.x + tile.width - px(12.), y: tile.y - px(5.), width: px(17.), height: px(17.) };
-                p.fill(x_box, 8.5, tint(c.label, 0xff));
-                p.sized(x_box, Icon::Close, 11., t.background);
-                hits.push((Press::Unfile(n), x_box));
-                x += w + px(7.);
-            }
+            let boxes = attached::paint(p, t, &self.files, &shown.thumbs, card.x + px(12.), inner_y, card.width - px(24.));
+            hits.extend(boxes.into_iter().map(|(n, x_box)| (Press::Unfile(n), x_box)));
             inner_y += px(TILE + 9.);
         }
         let rows = self.field_rows(width, scale);
@@ -567,15 +486,6 @@ impl Composer {
     }
 }
 
-/// A file's size, as people say it.
-pub fn bytes(n: u64) -> String {
-    match n {
-        0..1000 => format!("{n} bytes"),
-        1000..1_000_000 => format!("{} KB", n.div_ceil(1000)),
-        _ => format!("{:.1} MB", n as f64 / 1e6),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,11 +511,5 @@ mod tests {
         assert_eq!(c.menu.as_ref().unwrap().items.len(), 1);
         assert!(c.accept());
         assert_eq!(c.text(), "/compact ");
-    }
-
-    #[test]
-    fn sizes_read_as_people_say_them() {
-        assert_eq!(bytes(412_000), "412 KB");
-        assert_eq!(bytes(1_500_000), "1.5 MB");
     }
 }

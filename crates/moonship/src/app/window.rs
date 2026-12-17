@@ -830,7 +830,7 @@ fn a_second_cut_during_resize_cannot_silence_the_window_or_repeat_a_command() {
 /// A path as a shell reads it, one word, as Ghostty writes a file dropped
 /// on it (`Ghostty.Shell.escape`): a backslash before each character a
 /// shell would take otherwise.
-fn shell_escaped(path: &str) -> String {
+pub(crate) fn shell_escaped(path: &str) -> String {
     const SPECIAL: &str = "\\ ()[]{}<>\"'`!#$&;|*?\t";
     let mut escaped = String::with_capacity(path.len());
     for c in path.chars() {

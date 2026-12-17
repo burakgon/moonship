@@ -15,6 +15,7 @@
 
 - The agent’s menu on the New workspace card has As a Chat and In a Terminal, and its chip says which, such as “Claude Code as a Chat”. No chip of its own any more.
 - Choose the model and its effort there too, before the agent starts: the chip says “Opus 5.5 · High”. Your agent’s settings stay as they are. The + beside the tabs starts it the same way.
+- Drop pictures and files anywhere on the card. They sit over your words as in a chat. A chat gets them with your first message. An agent in a terminal gets their paths after your words.
 - `moonship projects create` and `share` take `--model` and `--effort`.
 
 ## 0.18.1 · 2026-12-17

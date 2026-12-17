@@ -761,3 +761,96 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     until(|| started(&host) != before);
     assert!(started(&host).contains("--model claude-haiku-5-5 --effort high "), "{}", started(&host));
 }
+
+/// The names of the files over the card's field, from the left.
+fn card_files(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    scene.lines().filter_map(|l| l.strip_prefix("new-file ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().split(" | ").next().unwrap().to_owned()).collect()
+}
+
+/// Two pictures and a notes file, in a folder whose name has a space.
+fn three_files(host: &Client) -> [std::path::PathBuf; 3] {
+    let shots = host.0.join("Screen Shots");
+    std::fs::create_dir_all(&shots).unwrap();
+    let files = [shots.join("login (1).png"), shots.join("b.png"), shots.join("notes.txt")];
+    std::fs::write(&files[0], super::talking::png(64, 48)).unwrap();
+    std::fs::write(&files[1], super::talking::png(32, 32)).unwrap();
+    std::fs::write(&files[2], "the steps\n").unwrap();
+    files
+}
+
+#[test]
+fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_terminal() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let [first, second, notes] = three_files(&host);
+    new_card(&mut app);
+    app.ask("commit Fix the login");
+    // Anywhere on the card: beside Start, and on the field.
+    let [x, y, w, h] = rect_of(&app.scene(), "new-workspace card ");
+    app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), second.display()));
+    let [fx, fy, fw, fh] = rect_of(&app.scene(), "new-words field ");
+    app.ask(&format!("drop {} {}\tfile:{}", fx + fw / 2, fy + fh / 2, notes.display()));
+    assert_eq!(card_files(&mut app), ["login (1).png", "b.png", "notes.txt"]);
+    assert_eq!(words(&mut app), "Fix the login");
+    // They stand over the field, inside the card, and each has its ×.
+    let [tx, ty, tw, th] = rect_of(&app.scene(), "new-file 2 ");
+    assert!(ty + th <= fy && tx + tw <= x + w && ty > y, "{}", app.scene());
+    app.click("new-unfile 1");
+    assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
+    // Kept with the words while the card is put away.
+    app.ask(ESCAPE);
+    assert!(!app.scene().contains("new-workspace card "));
+    new_card(&mut app);
+    assert_eq!((words(&mut app), card_files(&mut app)), ("Fix the login".to_owned(), vec!["login (1).png".to_owned(), "notes.txt".to_owned()]));
+    until(|| chip(&mut app, "place") == "New branch from main");
+    app.ask(RETURN);
+    // Named by the words alone; the paths go after them, as a drop into a
+    // Terminal writes them.
+    until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
+    let row = app.row("local.Fix_the_login").unwrap();
+    let quoted = |path: &std::path::Path| path.display().to_string().replace(' ', "\\ ").replace('(', "\\(").replace(')', "\\)");
+    let told = format!("told Fix the login {} {}", quoted(&first), quoted(&notes));
+    let mut screen = String::new();
+    let seen = (0..300).any(|_| {
+        screen = host.ok(&["read", &row.terminal]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        screen.replace('\n', "").contains(&told)
+    });
+    assert!(seen, "{told}\n{screen}");
+    // A workspace started is the end of them.
+    new_card(&mut app);
+    assert_eq!((words(&mut app), card_files(&mut app)), (String::new(), Vec::<String>::new()));
+}
+
+#[test]
+fn a_chat_started_from_the_card_gets_its_pictures_and_files_with_its_first_message() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    install_in(&host, ".local/bin/codex", AGENT);
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    let [first, _, notes] = three_files(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Why is the login cut?");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
+    assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
+    pick(&mut app, "place", "Work in the Project Folder");
+    app.ask(RETURN);
+    until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
+    let chat = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("chat ")).unwrap().split(' ').next().unwrap().to_owned();
+    // One message, with both files, as the composer sends them.
+    until(|| host.run(&["chat", "read", &chat, "--json"]).status.success() && host.ok(&["chat", "read", &chat, "--json"]).contains(r#""name":"notes.txt""#));
+    let read = host.ok(&["chat", "read", &chat, "--json"]);
+    assert_eq!(read.matches(r#""kind":"user""#).count(), 1, "{read}");
+    assert!(read.contains("Why is the login cut?") && read.contains(r#""name":"login (1).png""#) && read.contains(r#""bytes":10"#), "{read}");
+    // Not in the words: the agent gets them as files.
+    assert!(!read.contains("Screen Shots/notes.txt"), "{read}");
+}

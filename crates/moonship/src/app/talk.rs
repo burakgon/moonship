@@ -8,7 +8,7 @@ mod asking;
 mod composer;
 mod feed;
 mod find;
-mod pictures;
+pub(crate) mod pictures;
 mod line;
 pub mod markdown;
 mod model;
