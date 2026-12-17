@@ -3,7 +3,7 @@
 //! choices, one of several at a time, what was answered before it goes, and
 //! a plan to start on. Read only where the screen shows all there is to
 //! choose: anything else is none.
-use super::prompt::{self, broke, joined, row, rule};
+use super::prompt::{self, broke, joined, named, row, rule};
 use vt::{Attrs, Cell, Color, Screen};
 
 /// What the Terminal asks with one of these dialogs.
@@ -131,9 +131,10 @@ fn lines(rows: &[String], cols: usize) -> String {
 }
 
 /// Where the keys stand that a dialog takes: the last thing on the screen,
-/// drawn quietly, in more than a row where that is narrow.
+/// but for the name of a session that has one, drawn quietly, in more than a
+/// row where that is narrow.
 fn keys(screen: &Screen) -> Option<usize> {
-    let last = (0..screen.size().1 as usize).rev().find(|&at| !cells(screen, at).is_empty())?;
+    let last = (0..screen.size().1 as usize).rev().find(|&at| !cells(screen, at).is_empty() && !named(screen, at))?;
     let first = (0..last).rev().find(|&at| cells(screen, at).is_empty())? + 1;
     let quiet = |cell: &Cell| cell.style.attrs.contains(Attrs::DIM) || cell.style.fg != Color::DEFAULT;
     let said: Vec<String> = (first..=last).flat_map(|at| row(screen, at, 0).0.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect();
@@ -377,9 +378,17 @@ mod tests {
         assert_eq!(typed.own.name, "DuckDB, as\n2. it is one file");
         assert!(Asks::Question(first.clone()).same(&Asks::Question(typed)) && Asks::Question(first).same(&Asks::Question(empty)));
         // One that a person sees above the prompt is none.
-        rows.extend(["", "❯ "]);
-        let above = screen(80, &rows);
+        let mut shown = rows.clone();
+        shown.extend(["", "❯ "]);
+        let above = screen(80, &shown);
         assert!(asks(&above).is_none() && !stands(&above));
+        // A session that has a name shows it under what it asks: in a rule,
+        // or with nothing left of the rule where it is long.
+        for name in [format!("\x1b[37m{} \x1b[36m日本語\x1b[37m ─", "─".repeat(71)), format!(" \x1b[36m{}…\x1b[37m ─", "n".repeat(76))] {
+            let mut named = rows.clone();
+            named.push(&name);
+            assert_eq!(question(&screen(80, &named)), question(&screen(80, &rows)), "{name}");
+        }
     }
 
     #[test]
@@ -498,7 +507,12 @@ mod tests {
         typed.splice(14..15, ["   \x1b[94m❯\x1b[39m \x1b[2;37m3. \x1b[0mLeave out 1.", "        and keep the rest."]);
         let Some(Asks::Plan(changed, _)) = asks(&screen(52, &typed)) else { panic!("no plan") };
         assert_eq!((changed.cursor, changed.own.name.as_str()), (Some(3), "Leave out 1.\nand keep the rest."));
-        assert!(Asks::Plan(first, shown).same(&Asks::Plan(changed, Vec::new())));
+        assert!(Asks::Plan(first.clone(), shown.clone()).same(&Asks::Plan(changed, Vec::new())));
+        // The same in a session that has a name.
+        let name = format!("\x1b[37m{} \x1b[36mAlpha\x1b[37m ─", "─".repeat(44));
+        let mut named = rows.to_vec();
+        named.push(&name);
+        assert_eq!(asks(&screen(52, &named)), Some(Asks::Plan(first, shown)));
     }
 
     #[test]

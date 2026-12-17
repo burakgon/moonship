@@ -89,12 +89,21 @@ pub(super) fn rule(screen: &Screen, at: usize) -> bool {
     text.chars().count() + 1 >= screen.size().0 as usize && text.chars().all(|c| c == '─')
 }
 
+/// A rule with the session's name near its right end, as Claude Code draws
+/// the one over its prompt and the one under a dialog once the session has a
+/// name: a long one leaves none of the rule before it.
+pub(super) fn named(screen: &Screen, at: usize) -> bool {
+    let shows = |cell: usize| screen.line(at).get(cell).map(|c| screen.text(c).trim());
+    let cols = screen.size().0 as usize;
+    cols > 4 && shows(cols - 1) == Some("─") && shows(cols - 2).is_some_and(str::is_empty) && row(screen, at, 0).0.starts_with(['─', ' '])
+}
+
 /// The line a message is typed on, if the screen shows it: `❯` between two
 /// rules, at the bottom. A picker, a pager or a question has none.
 pub fn prompt(screen: &Screen) -> Option<Prompt> {
     let rows = screen.size().1 as usize;
     let below = (0..rows).rev().find(|&at| rule(screen, at))?;
-    let above = (below.saturating_sub(24)..below).rev().find(|&at| rule(screen, at))?;
+    let above = (below.saturating_sub(24)..below).rev().find(|&at| rule(screen, at) || named(screen, at))?;
     // Older versions draw `>` where `❯` stands.
     if above + 1 >= below || !row(screen, above + 1, 0).0.starts_with(['❯', '>']) {
         return None;
@@ -251,6 +260,26 @@ mod tests {
         // A picker has none.
         let picker = screen(&["  Select model", "    1.  Default (recommended)", "  ❯ 5.  Haiku 5.5 ✔", "  ↑/↓ to navigate · enter to save · esc to cancel"]);
         assert_eq!(prompt(&picker), None);
+    }
+
+    #[test]
+    fn a_session_s_name_stands_in_the_rule_over_its_prompt_and_under_an_approval() {
+        let below = format!("\x1b[37m{RULE}");
+        let named = |name: &str, cells: usize| format!("\x1b[37m{} \x1b[36m{name}\x1b[37m ─", "─".repeat(77 - cells));
+        // Letters may be two cells wide; a long name leaves nothing of the rule.
+        let long = format!(" \x1b[36m{}…\x1b[37m ─", "n".repeat(76));
+        for upper in [named("Alpha", 5), named("Ay planı (Branch)", 17), named("日本語", 6), long] {
+            let read = prompt(&screen(&[&upper, "❯ half a thought", "  and its rest", &below, "  ⏸ manual mode on"]));
+            assert_eq!(read, Some(Prompt { draft: "half a thought\nand its rest".into(), stashed: false }), "{upper}");
+        }
+        let stashed = screen(&["\x1b[2m◐ medium · /effort · draft stashed", &named("Alpha", 5), "❯ ", &below]);
+        assert_eq!(prompt(&stashed), Some(Prompt { draft: String::new(), stashed: true }));
+        // A row of an answer that only ends in such a sign is none of it.
+        assert_eq!(prompt(&screen(&["── a note ─", "❯ quoted", &below])), None);
+        let asks = [&below, " Bash command", "", " touch a.txt", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " \x1b[2mesc to cancel", &named("Alpha", 5)];
+        let menu = menu(&screen(&asks)).unwrap();
+        assert_eq!((menu.question.as_str(), menu.answers.len()), ("Do you want to proceed?", 2));
+        assert_eq!(menu.body.as_deref(), Some("Bash command\n\ntouch a.txt"));
     }
 
     #[test]
