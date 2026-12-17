@@ -4082,6 +4082,86 @@ final class Flows: XCTestCase {
         }
     }
 
+    /// From the +: Codex as a chat of its own, whose turn goes on while its
+    /// Terminal is shown and which loses what is taken back there, and
+    /// Antigravity in a Terminal. Each tab is called by its conversation
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=every).
+    func testCodexAsAChatAndAntigravityFromThePlusAreCalledByTheirConversations() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "every" else {
+            throw XCTSkip("Use every stand-in (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=every).")
+        }
+        try startProjectFixture()
+        func plus(_ agent: String, _ form: String, picture: String? = nil) {
+            button("workspace-new-tab").tap()
+            let item = app.buttons.matching(
+                NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", agent, form)
+            ).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
+            if let picture { capture(picture, fold: false) }
+            item.tap()
+        }
+        func front(_ name: String) {
+            let tab = app.buttons.matching(
+                NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND selected == true AND label CONTAINS %@", name)
+            ).firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 20), "\(name): \(app.debugDescription)")
+            XCTAssertTrue(tab.isHittable, "\(name) is out of sight: \(app.debugDescription)")
+        }
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        func shows(_ words: String) -> Bool {
+            XCTWaiter().wait(
+                for: [
+                    XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", words), object: grid)
+                ], timeout: 20) == .completed
+        }
+
+        plus("Codex", "Chat", picture: "New tab with every agent")
+        let field = element("chat-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        front("Codex")
+        // A project it does not know: whether to trust it comes first, and the words wait.
+        let allow = element("ask-allow")
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(allow.label, "Trust and Go On")
+        write("begun from the phone", in: field)
+        front("begun from the phone")
+        capture("Codex asks for trust", fold: false)
+        press(allow)
+        XCTAssertTrue(said("You said: begun from the phone").waitForExistence(timeout: 20), app.debugDescription)
+        // The turn goes on in its Terminal, and nobody is asked.
+        write("slow and long", in: field)
+        XCTAssertTrue(said("word9").waitForExistence(timeout: 20), app.debugDescription)
+        capture("Codex works", fold: false)
+        button("change-form").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(shows("resumed "), grid.debugDescription)
+        XCTAssertFalse(said("Codex is not done yet.").exists)
+        capture("Codex in its Terminal", fold: false)
+        // Taken back there, it is gone from the chat with its answer.
+        button("keyboard").tap()
+        app.typeText("/rewind\n")
+        XCTAssertTrue(shows("rewinding"), grid.debugDescription)
+        button("change-form").tap()
+        XCTAssertTrue(said("You said: begun from the phone").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("slow and long").waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(said("word9").exists, app.debugDescription)
+        write("and once more", in: field)
+        XCTAssertTrue(said("You said: and once more").waitForExistence(timeout: 20), app.debugDescription)
+        front("begun from the phone")
+        capture("Codex goes on", fold: false)
+
+        plus("Antigravity", "Terminal")
+        XCTAssertTrue(shows("Stand-in Antigravity in a terminal"), app.debugDescription)
+        front("Antigravity")
+        button("keyboard").tap()
+        app.typeText("draw the rows again\n")
+        XCTAssertTrue(shows("You said: draw the rows again"), grid.debugDescription)
+        front("draw the rows again")
+        capture("Antigravity by its conversation", fold: false)
+    }
+
     /// An agent at work in a Terminal is never stopped to go on as a chat
     /// without a yes; with it, Esc stops it, and the conversation goes on
     /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).

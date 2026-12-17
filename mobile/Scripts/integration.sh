@@ -83,15 +83,18 @@ printf 'SetEnv XDG_CONFIG_HOME=%s/.config MOONSHIP_RUNTIME_DIR=%s/run MOONSHIP_S
 # Keep desktop skill and hook reads and writes in the disposable HOME.
 printf ' HOME=%s ZDOTDIR=%s CODEX_HOME=%s/.codex CLAUDE_CONFIG_DIR=%s/.claude OPENCODE_CONFIG_DIR=%s/.config/opencode PI_CODING_AGENT_DIR=%s/.pi/agent' \
     "$dir" "$dir" "$dir" "$dir" "$dir" "$dir" >>"$dir/configuration"
-if [[ "${MS_TEST_CHAT_AGENT:-}" == 1 ]]; then
+if [[ -n "${MS_TEST_CHAT_AGENT:-}" ]]; then
     # The engine's stand-in for Claude Code (claude.pl) speaks its protocol: a
     # chat started here talks with it, and no real agent runs.
     mkdir -p "$dir/.local/bin"
     install -m 700 crates/moonship/tests/chat/claude.pl "$dir/.local/bin/claude"
-    # Those of Codex and Antigravity are typed by their path: no menu has them.
-    mkdir -p "$dir/stand-ins"
-    install -m 700 crates/moonship/tests/chat/shared.pl "$dir/stand-ins/codex"
-    install -m 700 crates/moonship/tests/chat/agy.pl "$dir/stand-ins/agy"
+    # Those of Codex and Antigravity are typed by their path: no menu has
+    # them, unless `every` installs all three.
+    others="$dir/stand-ins"
+    if [[ "$MS_TEST_CHAT_AGENT" == every ]]; then others="$dir/.local/bin"; fi
+    mkdir -p "$others"
+    install -m 700 crates/moonship/tests/chat/shared.pl "$others/codex"
+    install -m 700 crates/moonship/tests/chat/agy.pl "$others/agy"
     # What it sees when told to `look`: MS_TEST_PICTURES, a folder of PNGs, or
     # plain ones of every shape.
     if [[ -n "${MS_TEST_PICTURES:-}" ]]; then
