@@ -62,7 +62,13 @@ final class Flows: XCTestCase {
             }
         }
         let tabs = app.descendants(matching: .any)["workspace-tabs"].firstMatch
-        for _ in 0..<3 where shell.exists && !shell.isHittable { tabs.swipeRight() }
+        // By its place: a tab past the edge, asked whether it can be pressed, fails the flow. The strip
+        // reaches up under the title, where a swipe goes back to the list: the finger goes along the tabs.
+        for _ in 0..<3 where shell.exists && shell.frame.midX < tabs.frame.minX {
+            let (corner, y) = (app.coordinate(withNormalizedOffset: .zero), shell.frame.midY)
+            corner.withOffset(CGVector(dx: tabs.frame.minX + 40, dy: y)).press(
+                forDuration: 0.05, thenDragTo: corner.withOffset(CGVector(dx: tabs.frame.maxX - 40, dy: y)))
+        }
         if shell.exists && !shell.isSelected { shell.tap() }
     }
 
@@ -4059,6 +4065,8 @@ final class Flows: XCTestCase {
         let from = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         let to = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         let screen = Double(feed.frame.height)
+        // At the largest type the pages are too long for three of them.
+        let pages = large ? 2 : 3
         // What a drag moves, less what the finger moves before the list does.
         let drag = screen * 0.4 - 20
         var result = measured()
@@ -4074,10 +4082,10 @@ final class Flows: XCTestCase {
                     thenHoldForDuration: distance < drag ? 2 : 0.1)
             }
             result = measured()
-            if result["pagesUnderAStillFinger"] as? Int ?? 0 >= 3 { break }
+            if result["pagesUnderAStillFinger"] as? Int ?? 0 >= pages { break }
         }
         print("Measured: \(result)")
-        XCTAssertGreaterThanOrEqual(result["pagesUnderAStillFinger"] as? Int ?? 0, 3, "\(result)")
+        XCTAssertGreaterThanOrEqual(result["pagesUnderAStillFinger"] as? Int ?? 0, pages, "\(result)")
         XCTAssertEqual(result["pageMovesOverHalfAPoint"] as? Int, 0, "\(result)")
         XCTAssertEqual(result["pagesWithoutARowInSight"] as? Int, 0, "\(result)")
         XCTAssertGreaterThan(result["stillFrames"] as? Int ?? 0, 0, "\(result)")
