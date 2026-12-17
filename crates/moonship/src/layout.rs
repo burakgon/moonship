@@ -635,6 +635,32 @@ impl Layout {
             .collect()
     }
 
+    /// The Claude Code conversation the programs in Terminal `id` told of,
+    /// the nearest to the Terminal's own of those this user's: its process,
+    /// session and folder, if it named one.
+    pub fn conversation(&self, id: u32) -> Option<(i32, String, Option<String>)> {
+        self.resumes_by(id)
+            .filter(|(_, r)| r.uid == crate::sys::uid())
+            .filter_map(|(pid, r)| match crate::resume::trusted(&r.argv)?.as_slice() {
+                [agent, how, session] if agent == "claude" && how == "--resume" => {
+                    let folder = [&r.cwd, &r.folder].into_iter().find(|f| !f.is_empty()).cloned();
+                    Some((r.depth, pid, session.clone(), folder))
+                }
+                _ => None,
+            })
+            .min_by_key(|found| found.0)
+            .map(|(_, pid, session, folder)| (pid, session, folder))
+    }
+
+    /// Each Terminal whose Claude Code conversation can be followed as a
+    /// chat, with the conversation's session: one its program told of, in a
+    /// Terminal that holds no chat.
+    pub fn talks(&self) -> Vec<(u32, String)> {
+        let chats = self.chats();
+        let free = self.resumes.keys().copied().filter(|id| !chats.iter().any(|(chat, _)| chat == id));
+        free.filter_map(|id| self.conversation(id).map(|(_, session, _)| (id, session))).collect()
+    }
+
     /// The program a Terminal was opened to run; empty if not known.
     pub fn program(&self, id: u32) -> &str {
         self.programs.get(&id).map_or("", String::as_str)
@@ -651,6 +677,7 @@ impl Layout {
             inbox_revision: self.consultations.revision(),
             projects_revision: 0,
             chats: self.chats(),
+            talks: self.talks(),
         }
     }
 
@@ -1268,6 +1295,10 @@ pub struct Sidebar {
     /// by the chat's own report of how it opens again. A reader of before
     /// 0.18 leaves it unread, and shows those Terminals as Terminals.
     pub chats: Vec<(u32, String)>,
+    /// Each Terminal whose conversation can be followed as a chat without
+    /// stopping it, with the agent's session. After `chats`, which is
+    /// written, empty, before it.
+    pub talks: Vec<(u32, String)>,
 }
 
 impl Sidebar {
@@ -1290,13 +1321,19 @@ impl Sidebar {
         }
         self.helpers.write(w);
         w.u32(self.focus.map_or(0, |id| id.wrapping_add(1)));
-        let chats = !self.chats.is_empty();
+        let chats = !self.chats.is_empty() || !self.talks.is_empty();
         if self.inbox_revision != 0 || self.projects_revision != 0 || chats { w.u64(self.inbox_revision); }
         if self.projects_revision != 0 || chats { w.u64(self.projects_revision); }
         if chats {
             w.u32(self.chats.len() as u32);
             for (id, chat) in &self.chats {
                 w.u32(*id).str(chat);
+            }
+        }
+        if !self.talks.is_empty() {
+            w.u32(self.talks.len() as u32);
+            for (id, session) in &self.talks {
+                w.u32(*id).str(session);
             }
         }
     }
@@ -1318,12 +1355,13 @@ impl Sidebar {
         let focus = r.u32()?.checked_sub(1);
         let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
         let projects_revision = if r.0.len() >= 8 { r.u64()? } else { 0 };
-        let chats = match r.u32() {
-            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<_>>()?,
-            Some(_) => return None,
-            None => Vec::new(),
+        let mut named = || match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>(),
+            Some(_) => None,
+            None => Some(Vec::new()),
         };
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats })
+        let (chats, talks) = (named()?, named()?);
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks })
     }
 }
 
@@ -1354,6 +1392,9 @@ impl fmt::Display for Sidebar {
         }
         for (id, chat) in &self.chats {
             writeln!(f, "chat {id} {chat}")?;
+        }
+        if !self.talks.is_empty() {
+            writeln!(f, "talks {}", list(&self.talks.iter().map(|(id, _)| *id).collect::<Vec<_>>()))?;
         }
         Ok(())
     }
@@ -1435,6 +1476,51 @@ mod tests {
         let older = Sidebar::read(&mut Reader(&bytes[5..end])).unwrap();
         assert_eq!(older, Sidebar { chats: Vec::new(), ..sidebar });
         assert!(format!("{older}").lines().all(|line| !line.starts_with("chat ")));
+    }
+
+    /// How a reader of 0.18 reads a Sidebar: up to its chats, the rest left
+    /// unread.
+    fn read_as_0_18(bytes: &[u8]) -> Option<Sidebar> {
+        let mut r = Reader(bytes);
+        let mut budget = r.0.len();
+        let n = r.u32()?;
+        let mut rows = (0..n).map(|_| Node::decode(&mut r, 0, &mut budget)).collect::<Option<_>>()?;
+        let mut ids = || -> Option<Vec<u32>> { (0..r.u32()?).map(|_| r.u32()).collect() };
+        let (pinned, unseen) = (ids()?, ids()?);
+        let helpers = Helpers::read(&mut r, &mut rows)?;
+        let focus = r.u32()?.checked_sub(1);
+        let inbox_revision = if r.0.is_empty() { 0 } else { r.u64()? };
+        let projects_revision = if r.0.len() >= 8 { r.u64()? } else { 0 };
+        let chats = match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<_>>()?,
+            Some(_) => return None,
+            None => Vec::new(),
+        };
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks: Vec::new() })
+    }
+
+    #[test]
+    fn the_talks_a_sidebar_names_come_last_and_readers_of_before_read_the_rest() {
+        let chat = "0123456789abcdef0123456789abcdef".to_owned();
+        for chats in [vec![], vec![(4, chat)]] {
+            let talks = vec![(3, "0c1d2e3f-0000-4000-8000-000000000003".to_owned()), (5, "0c1d2e3f-0000-4000-8000-000000000005".to_owned())];
+            let sidebar = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4), Node::Terminal(5)], focus: Some(4), chats: chats.clone(), talks, ..Sidebar::default() };
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            let bytes = w.finish();
+            assert_eq!(crate::wire::Reply::decode(&bytes[4..]), Some(crate::wire::Reply::Sidebar(sidebar.clone())));
+            // A reader of 0.18 reads the chats, a count of none among them.
+            assert_eq!(read_as_0_18(&bytes[5..]), Some(Sidebar { talks: Vec::new(), ..sidebar.clone() }));
+            // Before 0.18 a reader stopped at the revisions.
+            let end = bytes.len() - chats.iter().chain(&sidebar.talks).map(|(_, name)| 4 + 4 + name.len()).sum::<usize>() - 2 * 4;
+            let older = Sidebar::read(&mut Reader(&bytes[5..end])).unwrap();
+            assert_eq!(older, Sidebar { chats: Vec::new(), talks: Vec::new(), ..sidebar });
+        }
+        // Without talks it is as 0.18 wrote it.
+        let sidebar = Sidebar { rows: vec![Node::Terminal(4)], chats: vec![(4, "0123456789abcdef0123456789abcdef".into())], ..Sidebar::default() };
+        let mut w = Writer::default();
+        sidebar.write(w.tag(13));
+        assert_eq!(read_as_0_18(&w.finish()[5..]), Some(sidebar));
     }
 
     #[test]

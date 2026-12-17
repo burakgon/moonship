@@ -156,7 +156,7 @@ pub fn ask_running(request: &Request) -> io::Result<Option<Reply>> {
     }
 }
 
-fn exchange(stream: &mut UnixStream, request: &Request) -> io::Result<Reply> {
+pub(crate) fn exchange(stream: &mut UnixStream, request: &Request) -> io::Result<Reply> {
     wire::send(stream, &request.encode())?;
     let message = wire::receive(stream, wire::MAX_FRAME)?;
     Reply::decode(&message).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed reply"))

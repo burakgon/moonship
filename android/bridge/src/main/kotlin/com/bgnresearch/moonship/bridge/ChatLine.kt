@@ -63,6 +63,8 @@ class ChatState internal constructor(val json: JSONObject) {
     val limitName: String? = json.optJSONObject("limit")?.optString("name")?.ifEmpty { null }
     val signin: Boolean = json.optBoolean("signin")
     val form: String = json.optString("form", "chat")
+    /** The conversation goes on in its Terminal's own program (0.19): this only shows it, and types there. */
+    val follows: Boolean = json.optBoolean("follows")
     val working get() = phase in setOf("starting", "working", "asking", "compacting", "stopping")
 
     fun option(id: String) = options.firstOrNull { it.id == id }

@@ -17,6 +17,15 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `{"error":"Terminal 4 holds no chat."}` and the stream ends; a host before 0.18 ends it at once, with nothing.
 - Which Terminals hold a chat: the `Sidebar` tells, in a field at its end, `chats`: a u32 count, then for each a u32
   Terminal id and the chat's id (32 hexadecimal digits) as a string. A reader before 0.18 leaves it unread.
+- Which Terminals run a Claude Code conversation that can be shown as a chat without stopping it (0.19): after `chats`,
+  `talks`, written as `chats` is: a u32 count, then for each a u32 Terminal id and the agent's session as a string.
+  `chats` is written, with a count of 0, whenever `talks` is. A client that remembers how a person looks at a
+  conversation remembers it by its session: a Terminal's number is given again after a reboot. Such a Terminal holds no
+  chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which serves the same
+  socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends when the
+  Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one serves both.
+  `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
+  seconds for its socket.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
@@ -101,6 +110,9 @@ STATE:
      "context":{"used":84000,"of":1000000}?,
      "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
      "background":3?,                     sub-agents still at work in the background; absent when none
+     "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said
+                                          and chosen there comes here; `can` has "stop" (one Esc there) while it works,
+                                          and nothing to write with until it has "queue"; the model is `locked`
      "form":"chat|terminal"}
 
 `turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
@@ -116,6 +128,7 @@ has no `turn`; a message sent into a running turn has it.
 
     user    {"text","files":[{"name","type","bytes","path"}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?}
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
+            "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.
     text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams
     thought {"text","ms"?,"open"?}
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
@@ -138,6 +151,9 @@ has no `turn`; a message sent into a running turn has it.
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only.
+            A card of a conversation that goes on in its Terminal (`follows`) may have no choices and
+            `"action":{"id":"terminal","name":"Show Terminal"}`: it is answered there, and the client shows that
+            Terminal; it ends `answered` by "Terminal" once it no longer asks.
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"}}
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any

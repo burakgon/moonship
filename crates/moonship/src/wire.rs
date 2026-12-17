@@ -159,6 +159,9 @@ pub enum Request {
     /// a new Tab in its place, from the resume command the agent reported,
     /// once the agent there is gone. Answered `Opened`.
     AsChat { id: u32 },
+    /// The Claude Code conversation in Terminal `id` and the Terminal's
+    /// Status, for a follower that shows it as a chat. Answered `Talk`.
+    Talk { id: u32 },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -292,6 +295,9 @@ pub enum Reply {
     Text { text: String },
     /// Copy mode's cursor, and the oldest row still kept.
     Moved { at: (u64, u32), start: u64 },
+    /// A Terminal's Claude Code conversation: its session, folder and
+    /// process, and the Terminal's Status, its kind and message.
+    Talk { session: String, folder: String, pid: i32, status: String, kind: String, message: String },
 }
 
 /// What the Sidebar shows of a Terminal: its title, the program it was
@@ -429,6 +435,7 @@ impl Request {
     pub const RECORD_TAG: u8 = 57;
     pub const CHAT_TAG: u8 = 59;
     pub const AS_CHAT_TAG: u8 = 60;
+    pub const TALK_TAG: u8 = 61;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -480,6 +487,7 @@ impl Request {
             Request::Preview { service } => w.tag(Self::PREVIEW_TAG).bytes(service),
             Request::Chat { id, inside } => w.tag(Self::CHAT_TAG).u32(*id).u32(u32::from(*inside)),
             Request::AsChat { id } => w.tag(Self::AS_CHAT_TAG).u32(*id),
+            Request::Talk { id } => w.tag(Self::TALK_TAG).u32(*id),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -624,6 +632,7 @@ impl Request {
             Self::PREVIEW_TAG => Request::Preview { service: r.bytes()?.try_into().ok()? },
             Self::CHAT_TAG => Request::Chat { id: r.u32()?, inside: r.u32()? != 0 },
             Self::AS_CHAT_TAG => Request::AsChat { id: r.u32()? },
+            Self::TALK_TAG => Request::Talk { id: r.u32()? },
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -726,6 +735,7 @@ impl Reply {
             Reply::Text { text } => w.tag(18).str(text),
             Reply::ProjectSnapshot(snapshot) => { snapshot.write(w.tag(25)); &mut w }
             Reply::Moved { at, start } => w.tag(19).u64(at.0).u32(at.1).u64(*start),
+            Reply::Talk { session, folder, pid, status, kind, message } => w.tag(26).str(session).str(folder).u32(*pid as u32).str(status).str(kind).str(message),
         };
         w.finish()
     }
@@ -807,6 +817,8 @@ impl Reply {
             }
             18 => Reply::Text { text: r.str()? },
             19 => Reply::Moved { at: (r.u64()?, r.u32()?), start: r.u64()? },
+            // What a newer Core adds at its end is left unread.
+            26 => return Some(Reply::Talk { session: r.str()?, folder: r.str()?, pid: r.u32()? as i32, status: r.str()?, kind: r.str()?, message: r.str()? }),
             _ => return None,
         };
         r.end(reply)
@@ -1123,6 +1135,7 @@ mod tests {
             (44, Request::Preview { service: [7; 16] }),
             (59, Request::Chat { id: 7, inside: true }),
             (60, Request::AsChat { id: 7 }),
+            (61, Request::Talk { id: 7 }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),
@@ -1254,6 +1267,8 @@ mod tests {
         for backwards in [true, false] {
             check(Request::CopyFind { id: 3, from, text: "word".into(), backwards });
         }
+        let talk = Reply::Talk { session: "8f0c".into(), folder: "/tmp/orbit".into(), pid: 4242, status: "blocked".into(), kind: "permission".into(), message: "approve Bash: ls".into() };
+        assert_eq!(Reply::decode(&talk.encode()[4..]), Some(talk));
         let reply = Reply::Moved { at: from, start: from.0 - 8 };
         assert_eq!(Reply::decode(&reply.encode()[4..]), Some(reply));
         let invalid = Writer::default().tag(31).u32(3).u64(2).u32(5).u32(255).u32(1).str("").finish();

@@ -91,11 +91,14 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                 }
             }
         }
-        if (current != null) Box {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f)).testTag("workspace-tools")) {
-                Round(S.More, t(R.string.more)) { more = true }
+        if (current != null) Row(Modifier.height(44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))) {
+            state.otherForm(current)?.let { asChat ->
+                Round(asChat.formSign, t(asChat.formName), Modifier.testTag("workspace-form")) { state.showForm(Target(current), asChat) }
             }
-            MoreMenu(state, Target(current), more) { more = false }
+            Box(Modifier.testTag("workspace-tools")) {
+                Round(S.More, t(R.string.more)) { more = true }
+                MoreMenu(state, Target(current), more) { more = false }
+            }
         }
     }
     TabStrip(state)
@@ -133,6 +136,13 @@ private fun RowScope.WideTools(state: WorkspaceState) {
                     Text(ship.ahead.toString(), color = ink.muted, fontSize = 13.sp)
                 }
             }
+        }
+    }
+    state.otherForm(current)?.let { asChat ->
+        val label = t(asChat.formName)
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { state.showForm(Target(current), asChat) }
+            .semantics { contentDescription = label }.testTag("workspace-form"), contentAlignment = Alignment.Center) {
+            Sign(asChat.formSign, tint = ink.muted, size = 20.dp)
         }
     }
     Box {
@@ -310,21 +320,39 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
             dismiss(); state.openChanges()
         }
         Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }
-        // A Claude Code Terminal not started as a chat goes on as one, in its place.
-        val claude = target.session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude
-        if (claude && host.chat(target.id) == null && AgentProgram.Claude.chatName in host.projects.listing.chatAgents)
-            Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target) }
-        // A chat goes on as the agent's own program in the Terminal, and back.
-        host.chat(target.id)?.let { room ->
-            val terminal = room.state?.form == "terminal"
-            Choice(if (terminal) G.MessagesSquare else G.SquareTerminal,
-                if (terminal) R.string.chat_as_chat else R.string.chat_as_terminal, "chat-form") {
-                dismiss(); if (terminal) state.continueAsChat(target) else room.changeForm("terminal")
-            }
+        val form = state.otherForm(target.session)
+        if (form != null) Choice(if (form) G.MessagesSquare else G.SquareTerminal, form.formName, "chat-form") {
+            dismiss(); state.showForm(target, form)
         }
+        // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
+        else if (AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
+            target.session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude)
+            Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target) }
         HorizontalDivider(color = ink.hairline)
         if (!target.session.raw) Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { dismiss(); state.rename = target }
         Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) { dismiss(); state.closing = CloseIntent(target) }
+    }
+}
+
+/** The form the conversation in [session]'s tab is not shown in: true, as a chat; false, in its Terminal. None where
+ * the tab has no conversation with two. */
+internal fun WorkspaceState.otherForm(session: Session): Boolean? {
+    if (session.raw || session.ended || session.document != null) return null
+    host.chat(session.id)?.let { return it.state?.form == "terminal" }
+    return if (session.id in host.sidebar.talks) !session.talk.chat else null
+}
+
+private val Boolean.formName get() = if (this) R.string.chat_show else R.string.chat_show_terminal
+private val Boolean.formSign get() = if (this) S.Chat else S.Prompt
+
+/** One that goes on in its Terminal only looks different, at once. For a chat its program gives way to the agent's own,
+ * or the other way, so one at work is asked about first. */
+internal fun WorkspaceState.showForm(target: Target, asChat: Boolean) {
+    val room = host.chat(target.id)
+    when {
+        room == null -> host.showTalk(target.session, asChat)
+        asChat -> continueAsChat(target)
+        else -> room.changeForm("terminal")
     }
 }
 

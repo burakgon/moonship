@@ -357,43 +357,6 @@ impl Claude {
         self.events.push(Event::Set(note));
     }
 
-    /// What an Edit, MultiEdit or Write asks to do, as a diff of the file
-    /// as it is at this moment: the lines it changes, three around them,
-    /// their numbers; a new file whole. Where the file says nothing of the
-    /// edit, the edit's own text, line by line.
-    fn change(&self, input: &J, unseen: &mut Option<&'static str>) -> Option<String> {
-        let path = input.str("file_path")?;
-        let shown = self.relative(path);
-        let now = std::fs::read_to_string(path).ok();
-        if now.is_none() && std::path::Path::new(path).exists() {
-            *unseen = Some("The file could not be read: the change is shown as Claude gave it.");
-        }
-        if let Some(content) = input.str("content") {
-            return Some(crate::chat::diff::unified(&shown, now.as_deref(), content));
-        }
-        let edits: Vec<(String, String, bool)> = match input.get("edits") {
-            Some(J::Arr(edits)) => edits.iter().map(|e| (e.str("old_string").unwrap_or_default().to_owned(), e.str("new_string").unwrap_or_default().to_owned(), e.flag("replace_all"))).collect(),
-            _ => vec![(input.str("old_string")?.to_owned(), input.str("new_string").unwrap_or_default().to_owned(), input.flag("replace_all"))],
-        };
-        let applied = now.as_ref().and_then(|now| {
-            edits.iter().try_fold(now.clone(), |text, (old, new, all)| {
-                (!old.is_empty() && text.contains(old.as_str())).then(|| if *all { text.replace(old.as_str(), new) } else { text.replacen(old.as_str(), new, 1) })
-            })
-        });
-        Some(match (now, applied) {
-            (Some(now), Some(after)) => crate::chat::diff::unified(&shown, Some(&now), &after),
-            (now, _) => {
-                if now.is_some() {
-                    *unseen = Some("The edit does not fit the file as it is now: it is shown as Claude gave it.");
-                }
-                edits.iter().map(|(old, new, _)| crate::chat::diff::unified(&shown, Some(old), new)).collect()
-            }
-        })
-    }
-
-    fn relative(&self, path: &str) -> String {
-        shown_path(path, &self.folder)
-    }
 
     /// A line Claude said.
     fn frame(&mut self, line: &str) {
@@ -819,59 +782,10 @@ impl Claude {
     }
 
     fn tool_done(&mut self, tool: Tool, block: &J, result: &J, frame: &J) {
-        let mut item = tool.item;
-        let content = match block.get("content") {
-            Some(J::Str(text)) => text.clone(),
-            Some(J::Arr(parts)) => parts.iter().filter_map(|p| p.str("text")).collect::<Vec<_>>().join("\n"),
-            _ => String::new(),
-        };
-        let refused = frame.arr("tool_result_meta").iter().any(|m| m.str("non_execution_kind").is_some_and(|k| k.contains("reject")))
-            || content.starts_with("The user doesn't want to proceed");
-        let failed = block.flag("is_error");
-        item.set("state", if refused { "refused" } else if failed { "failed" } else { "done" });
-        item.set("ms", tool.began.elapsed().as_millis() as f64);
-        let (_, _, done, _) = describe(&tool.name, &tool.input, &self.folder);
-        item.set("title", done);
-        match tool.name.as_str() {
-            "Bash" => {
-                let out = match (result.str("stdout"), result.str("stderr")) {
-                    (Some(out), Some(err)) if !err.is_empty() => format!("{out}\n{err}"),
-                    (Some(out), _) => out.to_owned(),
-                    _ => content.clone(),
-                };
-                item.set("out", out);
-                if let Some(code) = content.strip_prefix("Exit code ").and_then(|r| r.split_whitespace().next()).and_then(|c| c.parse::<f64>().ok()) {
-                    item.set("exit", code);
-                } else if !failed {
-                    item.set("exit", 0.0);
-                }
-            }
-            "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
-                if let Some(diff) = patch(result, &self.relative(tool.input.str("file_path").unwrap_or_default())) {
-                    item.set("add", diff.1 as f64);
-                    item.set("del", diff.2 as f64);
-                    item.set("diff", diff.0);
-                }
-                if result.str("type") == Some("create") {
-                    item.set("title", "Created");
-                }
-                if failed {
-                    item.set("out", content);
-                }
-            }
-            "Read" if !failed => {}
-            // A sub-agent's report alone, never the words Claude wraps it
-            // in for itself; none where the report is inside the step.
-            "Task" | "Agent" => {
-                let report = report_of(result, &content);
-                if !report.is_empty() && self.said_inside.get(&tool.id).is_none_or(|said| said.trim() != report) {
-                    item.set("out", report);
-                }
-            }
-            _ => {
-                item.set("out", content);
-            }
-        }
+        let refused = frame.arr("tool_result_meta").iter().any(|m| m.str("non_execution_kind").is_some_and(|k| k.contains("reject")));
+        let said = self.said_inside.get(&tool.id).map(String::as_str);
+        let item = tool.item.with("ms", tool.began.elapsed().as_millis() as f64);
+        let item = step_end(item, &tool.name, &tool.input, block, result, refused, &self.folder, said);
         self.events.push(Event::Set(item));
     }
 
@@ -1053,48 +967,7 @@ impl Claude {
             item.set("title", title);
             item.set("questions", J::Arr(questions));
         } else {
-            item.set("of", "allow");
-            // Why the card shows less than it should, if it must.
-            let mut unseen: Option<&'static str> = None;
-            let (title, code, what) = match tool.as_str() {
-                "ExitPlanMode" => ("Start on this plan?".to_owned(), None, None),
-                "Bash" => ("Run this command?".to_owned(), input.str("command").map(str::to_owned), None),
-                "Edit" | "MultiEdit" => ("Make this edit?".to_owned(), self.change(&input, &mut unseen), input.str("file_path").map(|p| self.relative(p))),
-                "Write" => ("Write this file?".to_owned(), self.change(&input, &mut unseen), input.str("file_path").map(|p| self.relative(p))),
-                "NotebookEdit" => ("Edit this notebook?".to_owned(), input.str("new_source").map(str::to_owned), input.str("notebook_path").map(|p| self.relative(p))),
-                "WebFetch" => ("Fetch this page?".to_owned(), None, input.str("url").map(str::to_owned)),
-                "WebSearch" => ("Search the web?".to_owned(), None, input.str("query").map(str::to_owned)),
-                _ => {
-                    // Whatever the tool is given, whole, as readable JSON.
-                    let name = if tool.starts_with("mcp__") { tool_name(&tool) } else { request.str("display_name").unwrap_or(&tool).to_owned() };
-                    (format!("Allow {name}?"), Some(input.pretty()), None)
-                }
-            };
-            item.set("title", title);
-            if let Some(code) = code {
-                item.set("code", code);
-            }
-            if let Some(unseen) = unseen {
-                item.set("partial", unseen);
-            }
-            if let Some(what) = what {
-                item.set("what", what);
-            }
-            let why = if tool == "ExitPlanMode" { input.str("plan") } else { request.str("description").or_else(|| input.str("description")) };
-            // Claude names a file as the reason for editing it: no reason.
-            let mut said: Vec<String> = why.filter(|w| item.str("what") != Some(&self.relative(w)) && *w != item.str("what").unwrap_or_default()).map(str::to_owned).into_iter().collect();
-            // What a command is let do beside itself, in words.
-            if tool == "Bash" {
-                if input.flag("dangerouslyDisableSandbox") {
-                    said.push("Runs outside the sandbox.".into());
-                }
-                if input.flag("run_in_background") {
-                    said.push("Goes on in the background.".into());
-                }
-            }
-            if !said.is_empty() {
-                item.set("why", said.join("\n"));
-            }
+            item = allow_card(item, &tool, &input, request.str("display_name"), request.str("description"), &self.folder);
             let mut choices = vec![J::obj().with("id", "allow").with("name", if tool == "ExitPlanMode" { "Yes, Go Ahead" } else { "Allow" }).with("main", true)];
             if let Some((words, kept)) = standing(&tool, &suggestions, &self.folder) {
                 // The rules whole, as Claude has them.
@@ -1699,6 +1572,148 @@ impl Driver for Claude {
 /// once done, and what it works on.
 /// A path as a person reads it: in the folder, from there; in the home
 /// folder, from `~`; else whole.
+/// What an Edit, MultiEdit or Write asks to do, as a diff of the file as it
+/// is at this moment: the lines it changes, three around them, their
+/// numbers; a new file whole. Where the file says nothing of the edit, the
+/// edit's own text, line by line.
+fn change(input: &J, folder: &str, unseen: &mut Option<&'static str>) -> Option<String> {
+    let path = input.str("file_path")?;
+    let shown = shown_path(path, folder);
+    let now = std::fs::read_to_string(path).ok();
+    if now.is_none() && std::path::Path::new(path).exists() {
+        *unseen = Some("The file could not be read: the change is shown as Claude gave it.");
+    }
+    if let Some(content) = input.str("content") {
+        return Some(crate::chat::diff::unified(&shown, now.as_deref(), content));
+    }
+    let edits: Vec<(String, String, bool)> = match input.get("edits") {
+        Some(J::Arr(edits)) => edits.iter().map(|e| (e.str("old_string").unwrap_or_default().to_owned(), e.str("new_string").unwrap_or_default().to_owned(), e.flag("replace_all"))).collect(),
+        _ => vec![(input.str("old_string")?.to_owned(), input.str("new_string").unwrap_or_default().to_owned(), input.flag("replace_all"))],
+    };
+    let applied = now.as_ref().and_then(|now| {
+        edits.iter().try_fold(now.clone(), |text, (old, new, all)| {
+            (!old.is_empty() && text.contains(old.as_str())).then(|| if *all { text.replace(old.as_str(), new) } else { text.replacen(old.as_str(), new, 1) })
+        })
+    });
+    Some(match (now, applied) {
+        (Some(now), Some(after)) => crate::chat::diff::unified(&shown, Some(&now), &after),
+        (now, _) => {
+            if now.is_some() {
+                *unseen = Some("The edit does not fit the file as it is now: it is shown as Claude gave it.");
+            }
+            edits.iter().map(|(old, new, _)| crate::chat::diff::unified(&shown, Some(old), new)).collect()
+        }
+    })
+}
+
+/// The card for Claude's ask to use `tool` with `input`, without its
+/// choices: what it asks, the command, the change as a diff, the path, and
+/// why, in Claude's words and in what the command may do beside itself.
+pub(super) fn allow_card(mut item: J, tool: &str, input: &J, display: Option<&str>, description: Option<&str>, folder: &str) -> J {
+    item.set("of", "allow");
+    // Why the card shows less than it should, if it must.
+    let mut unseen: Option<&'static str> = None;
+    let (title, code, what) = match tool {
+        "ExitPlanMode" => ("Start on this plan?".to_owned(), None, None),
+        "Bash" => ("Run this command?".to_owned(), input.str("command").map(str::to_owned), None),
+        "Edit" | "MultiEdit" => ("Make this edit?".to_owned(), change(input, folder, &mut unseen), input.str("file_path").map(|p| shown_path(p, folder))),
+        "Write" => ("Write this file?".to_owned(), change(input, folder, &mut unseen), input.str("file_path").map(|p| shown_path(p, folder))),
+        "NotebookEdit" => ("Edit this notebook?".to_owned(), input.str("new_source").map(str::to_owned), input.str("notebook_path").map(|p| shown_path(p, folder))),
+        "WebFetch" => ("Fetch this page?".to_owned(), None, input.str("url").map(str::to_owned)),
+        "WebSearch" => ("Search the web?".to_owned(), None, input.str("query").map(str::to_owned)),
+        _ => {
+            // Whatever the tool is given, whole, as readable JSON.
+            let name = if tool.starts_with("mcp__") { tool_name(tool) } else { display.unwrap_or(tool).to_owned() };
+            (format!("Allow {name}?"), Some(input.pretty()), None)
+        }
+    };
+    item.set("title", title);
+    if let Some(code) = code {
+        item.set("code", code);
+    }
+    if let Some(unseen) = unseen {
+        item.set("partial", unseen);
+    }
+    if let Some(what) = what {
+        item.set("what", what);
+    }
+    let why = if tool == "ExitPlanMode" { input.str("plan") } else { description.or_else(|| input.str("description")) };
+    // Claude names a file as the reason for editing it: no reason.
+    let mut said: Vec<String> = why.filter(|w| item.str("what") != Some(&shown_path(w, folder)) && *w != item.str("what").unwrap_or_default()).map(str::to_owned).into_iter().collect();
+    // What a command is let do beside itself, in words.
+    if tool == "Bash" {
+        if input.flag("dangerouslyDisableSandbox") {
+            said.push("Runs outside the sandbox.".into());
+        }
+        if input.flag("run_in_background") {
+            said.push("Goes on in the background.".into());
+        }
+    }
+    if !said.is_empty() {
+        item.set("why", said.join("\n"));
+    }
+    item
+}
+
+/// A step whose tool's result came: its state, its title in the past,
+/// what it printed or changed (the diff), or the sub-agent's report alone,
+/// none where `said` inside the step is that report. `refused` where the
+/// person said no; `ms` is the caller's.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J, refused: bool, folder: &str, said: Option<&str>) -> J {
+    let content = match block.get("content") {
+        Some(J::Str(text)) => text.clone(),
+        Some(J::Arr(parts)) => parts.iter().filter_map(|p| p.str("text")).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    };
+    let refused = refused || content.starts_with("The user doesn't want to proceed");
+    let failed = block.flag("is_error");
+    item.set("state", if refused { "refused" } else if failed { "failed" } else { "done" });
+    let (_, _, done, _) = describe(name, input, folder);
+    item.set("title", done);
+    match name {
+        "Bash" => {
+            let out = match (result.str("stdout"), result.str("stderr")) {
+                (Some(out), Some(err)) if !err.is_empty() => format!("{out}\n{err}"),
+                (Some(out), _) => out.to_owned(),
+                _ => content.clone(),
+            };
+            item.set("out", out);
+            if let Some(code) = content.strip_prefix("Exit code ").and_then(|r| r.split_whitespace().next()).and_then(|c| c.parse::<f64>().ok()) {
+                item.set("exit", code);
+            } else if !failed {
+                item.set("exit", 0.0);
+            }
+        }
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
+            if let Some(diff) = patch(result, &shown_path(input.str("file_path").unwrap_or_default(), folder)) {
+                item.set("add", diff.1 as f64);
+                item.set("del", diff.2 as f64);
+                item.set("diff", diff.0);
+            }
+            if result.str("type") == Some("create") {
+                item.set("title", "Created");
+            }
+            if failed {
+                item.set("out", content);
+            }
+        }
+        "Read" if !failed => {}
+        // A sub-agent's report alone, never the words Claude wraps it
+        // in for itself; none where the report is inside the step.
+        "Task" | "Agent" => {
+            let report = report_of(result, &content);
+            if !report.is_empty() && said.is_none_or(|said| said.trim() != report) {
+                item.set("out", report);
+            }
+        }
+        _ => {
+            item.set("out", content);
+        }
+    }
+    item
+}
+
 fn shown_path(path: &str, folder: &str) -> String {
     if let Some(inside) = path.strip_prefix(folder).and_then(|p| p.strip_prefix('/')) {
         return inside.to_owned();
@@ -1709,7 +1724,7 @@ fn shown_path(path: &str, folder: &str) -> String {
     }
 }
 
-fn describe(name: &str, input: &J, folder: &str) -> (&'static str, String, String, String) {
+pub(super) fn describe(name: &str, input: &J, folder: &str) -> (&'static str, String, String, String) {
     let rel = |key: &str| shown_path(input.str(key).unwrap_or_default(), folder);
     let s = |key: &str| input.str(key).unwrap_or_default().to_owned();
     let (verb, doing, done, what) = match name {
@@ -1746,7 +1761,7 @@ fn ended_as(status: Option<&str>) -> Option<&'static str> {
 /// end, as much as a step keeps, how many bytes are missing before it, and
 /// the exit code from the line Claude adds at the end ("[exited with code
 /// 3]", "[killed]"), which is not shown. Only a plain file is read.
-fn output_of(path: &str) -> Option<(String, usize, Option<f64>)> {
+pub(super) fn output_of(path: &str) -> Option<(String, usize, Option<f64>)> {
     use std::io::{Read, Seek, SeekFrom};
     if !std::fs::metadata(path).ok()?.is_file() {
         return None;
@@ -1885,7 +1900,7 @@ fn patch(result: &J, path: &str) -> Option<(String, usize, usize)> {
 
 /// A model's name as its id reads: `claude-haiku-4-5-20251001` is "Haiku
 /// 4.5", `claude-sonnet-5[1m]` "Sonnet 5"; another id is itself.
-fn model_name(id: &str) -> String {
+pub(super) fn model_name(id: &str) -> String {
     let bare = id.split('[').next().unwrap_or(id);
     let Some(rest) = bare.strip_prefix("claude-") else { return id.to_owned() };
     let mut parts = rest.split('-');
@@ -2004,97 +2019,20 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
 /// Claude said and did in it, as items. For a conversation that went on
 /// in a Terminal, or began there.
 pub fn said_since(session: &str, after: Option<&str>, folder: &str) -> Vec<J> {
-    let Some(text) = transcript(session).and_then(|p| std::fs::read_to_string(p).ok()) else { return Vec::new() };
-    let mut items: Vec<J> = Vec::new();
-    let mut skipping = after.is_some();
-    let mut turn: Option<(usize, f64, f64, bool)> = None;
-    let mut steps: HashMap<String, usize> = HashMap::new();
-    let close = |items: &mut Vec<J>, turn: &mut Option<(usize, f64, f64, bool)>| {
-        if let Some((at, began, last, finished)) = turn.take() {
-            items[at].set("end", if finished { "done" } else { "unknown" });
-            if finished {
-                items[at].set("ms", (last - began).max(0.0));
-            }
-        }
-    };
-    for entry in text.lines().filter_map(J::parse_agent) {
-        let message = entry.get("message").cloned().unwrap_or_default();
-        let when = entry.str("timestamp").and_then(iso_ms).unwrap_or(0.0);
-        match entry.str("type") {
-            Some("user") => {
-                let words = match message.get("content") {
-                    Some(J::Str(t)) => Some(t.clone()),
-                    Some(J::Arr(blocks)) if !blocks.iter().any(|b| b.str("type") == Some("tool_result")) => {
-                        Some(blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n"))
-                    }
-                    _ => None,
-                };
-                let person = words.as_ref().is_some_and(|w| !w.trim().is_empty() && !w.starts_with('<') && !w.starts_with("[Request interrupted")) && !entry.flag("isMeta");
-                if skipping {
-                    if entry.str("uuid") == after {
-                        skipping = false;
-                        // What follows in that turn is known already.
-                        turn = None;
-                        steps.clear();
-                    }
-                    continue;
-                }
-                if person {
-                    close(&mut items, &mut turn);
-                    let uuid = entry.str("uuid").unwrap_or_default();
-                    items.push(J::obj().with("id", format!("u-{uuid}")).with("kind", "user").with("text", words.unwrap_or_default()).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal"));
-                    turn = Some((items.len(), when, when, false));
-                    items.push(J::obj().with("id", format!("t-{uuid}")).with("kind", "turn").with("began", when));
-                    continue;
-                }
-                for result in message.arr("content").iter().filter(|b| b.str("type") == Some("tool_result")) {
-                    if let Some(&at) = steps.get(result.str("tool_use_id").unwrap_or_default()) {
-                        items[at].set("state", if result.flag("is_error") { "failed" } else { "done" });
-                    }
-                }
-            }
-            Some("assistant") if !skipping => {
-                let Some((at, _, _, _)) = turn else { continue };
-                let tid = items[at].str("id").unwrap_or_default().to_owned();
-                let id = message.str("id").unwrap_or_default().to_owned();
-                for (k, block) in message.arr("content").iter().enumerate() {
-                    match block.str("type") {
-                        Some(kind @ ("text" | "thinking")) => {
-                            let words = block.str("text").or_else(|| block.str("thinking")).unwrap_or_default();
-                            if !words.trim().is_empty() {
-                                let kind = if kind == "text" { "text" } else { "thought" };
-                                items.push(J::obj().with("id", format!("{id}.r{k}")).with("kind", kind).with("turn", tid.as_str()).with("text", words));
-                            }
-                        }
-                        Some("tool_use") => {
-                            let name = block.str("name").unwrap_or_default();
-                            if matches!(name, "AskUserQuestion" | "ExitPlanMode" | "TodoWrite") {
-                                continue;
-                            }
-                            let input = block.get("input").cloned().unwrap_or_default();
-                            let (verb, _, done, what) = describe(name, &input, folder);
-                            steps.insert(block.str("id").unwrap_or_default().to_owned(), items.len());
-                            items.push(J::obj().with("id", block.str("id").unwrap_or_default()).with("kind", "step").with("turn", tid.as_str()).with("verb", verb).with("title", done).with("what", what).with("state", "stopped"));
-                        }
-                        _ => {}
-                    }
-                }
-                let finished = message.str("stop_reason") == Some("end_turn") && !message.arr("content").iter().any(|b| b.str("type") == Some("tool_use"));
-                if let Some(t) = turn.as_mut() {
-                    t.2 = when;
-                    t.3 = finished;
-                }
-            }
-            _ => {}
-        }
-    }
-    close(&mut items, &mut turn);
-    items
+    use std::io::BufRead;
+    let Some(file) = transcript(session).and_then(|p| std::fs::File::open(p).ok()) else { return Vec::new() };
+    let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
+    let items = super::transcript::items(&mut super::transcript::Transcript::new(folder), lines);
+    let Some(after) = after else { return items };
+    // What follows the turn of that message: it is known already.
+    let (user, turn) = (format!("u-{after}"), format!("t-{after}"));
+    let Some(at) = items.iter().position(|item| item.str("id") == Some(user.as_str())) else { return Vec::new() };
+    items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect()
 }
 
 /// A time as Claude's transcript writes it, `2026-12-16T15:05:24.774Z`, in
 /// milliseconds since 1970.
-fn iso_ms(text: &str) -> Option<f64> {
+pub(super) fn iso_ms(text: &str) -> Option<f64> {
     let n = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
     let (y, m, d, h, min, s) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
     let ms = text.get(19..).and_then(|r| r.strip_prefix('.')).and_then(|r| r.get(..3)).and_then(|r| r.parse::<i64>().ok()).unwrap_or(0);

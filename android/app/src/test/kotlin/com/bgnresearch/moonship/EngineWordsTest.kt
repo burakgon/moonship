@@ -39,9 +39,13 @@ class EngineWordsTest {
         // An unknown verb keeps its title.
         assertEquals("Thinking hard", words.step("Thinking hard", "ponder", "done"))
         // The trust question's words, as the coordinator gave them.
-        assertEquals("Bu klasöre güveniyor musun?", words.say("Do you trust this folder?"))
+        assertEquals("Bu klasöre güveniyor musunuz?", words.say("Do you trust this folder?"))
         assertEquals("Güven ve Sürdür", words.say("Trust and Go On"))
         assertEquals("Güvenme", words.say("Don’t Trust"))
+        // What the list says of a chat that asks, and a conversation in its Terminal.
+        assertEquals("cargo bench idle_frames çalıştırılsın mı?", words.say("Run cargo bench idle_frames?"))
+        assertEquals("Bu komut çalıştırılsın mı?", words.say("Run this command?"))
+        assertEquals("Terminali Göster", words.say("Show Terminal"))
         // A place filled in: a command that is being run.
         assertEquals("Çalıştırılıyor: cargo bench idle_frames", words.say("Running cargo bench idle_frames"))
         assertEquals("Web'de aranıyor: ghostty font", words.say("Searching the web ghostty font"))

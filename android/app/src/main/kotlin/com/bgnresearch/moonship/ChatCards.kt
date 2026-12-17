@@ -143,7 +143,7 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
             if (!cardSeen && it.boundsInWindow().height > 0f) cardSeen = true
         })
         room.answerProblem[card.id]?.let { Text(said(it), Modifier.padding(top = 10.dp), color = ink.warning, fontSize = 14.sp) }
-        Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (no != null || main != null) Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (no != null) CardButton(said(no.optString("name")), false, ready, Modifier.weight(1f).testTag("deny-${card.id}")) {
                 // No words go with an answer to the trust question.
                 room.answer(card, no.optString("id"), room.draft.trim().ifEmpty { null }?.takeIf { !card.json.optBoolean("trust") })
@@ -155,6 +155,12 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
         for (choice in standing) Row(Modifier.padding(top = 10.dp)) {
             CardButton(visible(said(choice.optString("name")), breaks = false), false, ready, Modifier.weight(1f).testTag("standing-${choice.optString("id")}")) {
                 allow(choice.optString("id"))
+            }
+        }
+        // What is asked in the agent's own Terminal can be seen there, and some of it only answered there.
+        card.json.optJSONObject("action")?.takeIf { it.optString("id") == ChatRoom.TERMINAL }?.let { action ->
+            Row(Modifier.padding(top = 10.dp)) {
+                CardButton(said(action.optString("name")), choices.isEmpty(), true, Modifier.weight(1f).testTag("ask-terminal-${card.id}")) { room.showTerminal() }
             }
         }
     }
@@ -336,7 +342,7 @@ internal fun Blocked(room: ChatRoom) {
     when {
         // Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
         chat.signin && room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "signin" } ->
-            Line(t(R.string.chat_signin, name), t(R.string.chat_signin_action), "chat-signin") { room.changeForm("terminal") }
+            Line(t(R.string.chat_signin, name), t(R.string.chat_signin_action), "chat-signin") { room.showTerminal() }
         // The agent's own note says it, with its action, where there is one.
         limit != null && limit > System.currentTimeMillis() &&
             room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "continue-at-reset" } -> {
@@ -359,7 +365,7 @@ private fun Line(words: String, action: String?, tag: String, act: () -> Unit) {
     }
 }
 
-/** Going on as a Terminal, or back, stops what runs: said first, asked once. */
+/** A chat's other form stops what runs: said first, asked once. */
 @Composable
 internal fun FormQuestion(room: ChatRoom, form: String) {
     val doing = room.state?.doing?.let { said(it) }
@@ -369,15 +375,18 @@ internal fun FormQuestion(room: ChatRoom, form: String) {
 }
 
 @Composable
-internal fun FormQuestion(form: String, stops: String, problem: String?, stopping: Boolean, cancel: () -> Unit, go: () -> Unit) {
+internal fun FormQuestion(form: String, stops: String, problem: String?, stopping: Boolean, cancel: () -> Unit,
+    /** On a computer before 0.19 a chat takes the place of the agent's Terminal. */
+    goesOn: Boolean = false, go: () -> Unit) {
+    val terminal = form == "terminal"
     androidx.compose.material3.AlertDialog(
         onDismissRequest = cancel,
         containerColor = ink.card,
-        title = { Text(t(if (form == "terminal") R.string.chat_as_terminal_title else R.string.chat_as_chat_title)) },
+        title = { Text(t(if (goesOn) R.string.chat_continue_chat_title else if (terminal) R.string.chat_show_terminal_title else R.string.chat_show_title)) },
         text = { Text(problem?.let { said(it) } ?: stops, color = if (problem != null) ink.danger else ink.muted) },
         confirmButton = {
             androidx.compose.material3.TextButton(go, Modifier.testTag("form-confirm"), enabled = !stopping) {
-                Text(t(if (form == "terminal") R.string.chat_as_terminal else R.string.chat_as_chat), color = ink.danger)
+                Text(t(if (goesOn) R.string.chat_continue_chat else if (terminal) R.string.chat_stop_show_terminal else R.string.chat_stop_show), color = ink.danger)
             }
         },
         dismissButton = { androidx.compose.material3.TextButton(cancel, Modifier.testTag("form-cancel")) { Text(t(R.string.cancel), color = ink.text) } },

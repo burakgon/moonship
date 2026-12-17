@@ -26,7 +26,7 @@ const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mo
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
-       moonship chat form ID terminal|chat | continue TERMINAL | connect ID";
+       moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL";
 
 /// The agents a chat can be held with, by the names clients use.
 const AGENTS: [&str; 3] = ["claude", "antigravity", "codex"];
@@ -188,6 +188,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         }
         ["continue", id] => continue_as_chat(id),
         ["connect", id] => relay(id).map(|()| 0),
+        ["follow", terminal] => follow(terminal).map(|()| 0),
         ["answer", id, ask, choice] => {
             person()?;
             answer(id, ask, choice)
@@ -425,7 +426,7 @@ fn program(start: Start) -> Result<(), String> {
     };
     let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
     let path = host::socket_path(&terminal);
-    let listener = host::listen(&path)?;
+    let listener = host::listen(&path, true)?;
     let interactive = crate::sys::window_size(0).is_ok();
     let raw = if interactive { crate::sys::RawMode::editor(0).ok() } else { None };
     let mut show = show::Show::new(talk.head.str("agent").unwrap_or_default(), interactive);
@@ -447,6 +448,73 @@ fn program(start: Start) -> Result<(), String> {
     host.run()
 }
 
+/// `moonship chat follow TERMINAL`: the Claude Code conversation that goes
+/// on in Terminal `terminal`, shown as a chat at the Terminal's socket
+/// without stopping it, until a minute after its last client. Two started
+/// at once: the first serves both.
+fn follow(terminal: &str) -> Result<(), String> {
+    let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
+    let path = host::socket_path(&terminal.to_string());
+    if UnixStream::connect(&path).is_ok() {
+        return Ok(());
+    }
+    let mut follow = drive::follow::Follow::open(terminal)?;
+    let listener = match host::listen(&path, false) {
+        Ok(listener) => listener,
+        Err(_) if UnixStream::connect(&path).is_ok() => return Ok(()),
+        Err(why) => return Err(why),
+    };
+    follow.read();
+    let chat = journal::new_id()?;
+    let head = J::obj()
+        .with("chat", chat.as_str())
+        .with("agent", "claude")
+        .with("name", "Claude Code")
+        .with("folder", follow.folder())
+        .with("session", follow.session())
+        .with("version", env!("CARGO_PKG_VERSION"))
+        .with("created", js::now_ms());
+    let fleeting = path.with_file_name(format!("follow-{}.jsonl", std::process::id()));
+    let talk = talk::Talk::fleeting(&chat, head, &fleeting)?;
+    // Nothing is shown here: it has no Terminal of its own.
+    let mut show = show::Show::new("claude", false);
+    show.pause(true);
+    host::Host::new(talk, Box::new(follow), show, listener, path, None)?.run()
+}
+
+/// A connection to the chat of Terminal `terminal` on this computer: its
+/// own program's, else one that follows the Claude Code conversation that
+/// goes on there, started for it, in 3 seconds at most.
+pub fn reach(terminal: u32) -> Result<UnixStream, String> {
+    use std::process::{Command, Stdio};
+    let path = host::socket_path(&terminal.to_string());
+    if let Ok(stream) = UnixStream::connect(&path) {
+        return Ok(stream);
+    }
+    let none = || format!("Terminal {terminal} holds no chat.");
+    let exe = std::env::current_exe().map_err(|_| none())?;
+    let mut command = Command::new(exe);
+    command.args(["chat", "follow", &terminal.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env_remove("MOONSHIP_TERMINAL");
+    let mut child = crate::sys::detached(&mut command).map_err(|_| none())?;
+    let until = Instant::now() + Duration::from_secs(3);
+    let reached = loop {
+        if let Ok(stream) = UnixStream::connect(&path) {
+            break Ok(stream);
+        }
+        // It ended: there is no conversation to follow, or another serves it.
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            break UnixStream::connect(&path).map_err(|_| none());
+        }
+        if Instant::now() >= until {
+            break Err(none());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // It is collected once it ends, here or with this process.
+    let _ = std::thread::Builder::new().name("chat-follow".into()).spawn(move || child.wait());
+    reached
+}
+
 /// Whether `argv` is how a chat opens again: `moonship chat --open CHAT`,
 /// and if so, which.
 pub fn opened_by(argv: &[String]) -> Option<&str> {
@@ -463,7 +531,7 @@ pub fn opened_by(argv: &[String]) -> Option<&str> {
 /// in a line, and the stream ends.
 pub fn bridge(mut channel: UnixStream, terminal: u32, inside: bool) {
     let _ = std::thread::Builder::new().name("chat-bridge".into()).spawn(move || {
-        let chat = match UnixStream::connect(host::socket_path(&terminal.to_string())) {
+        let chat = match reach(terminal) {
             Ok(chat) => chat,
             Err(_) => {
                 let line = J::obj().with("error", format!("Terminal {terminal} holds no chat.")).text();
@@ -558,8 +626,8 @@ fn stream(id: &str) -> Result<UnixStream, String> {
         None => {
             let path = if journal::valid(id) {
                 chats().into_iter().find(|(_, hello)| hello.str("chat") == Some(id)).map(|(path, _)| path).ok_or_else(|| format!("chat {id} is not open here"))?
-            } else if id.parse::<u32>().is_ok() {
-                host::socket_path(id)
+            } else if let Ok(terminal) = id.parse::<u32>() {
+                return reach(terminal).map_err(|_| format!("there is no chat in {id}"));
             } else {
                 return Err(format!("{id} is neither a Terminal nor a chat"));
             };

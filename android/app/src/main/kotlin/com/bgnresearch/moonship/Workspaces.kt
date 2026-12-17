@@ -77,7 +77,9 @@ internal fun Session.says(): String {
     if (f.exitStatus != null) return t(R.string.space_ended)
     val text = turn?.let { it.question.takeIf { _ -> it.waiting }.orEmpty().ifBlank { it.answer.ifBlank { it.question } } }
         .orEmpty().ifBlank { f.message }
-    return visibleText(text.summaryLine()).ifBlank {
+    val line = text.summaryLine()
+    // A chat asks in the engine's own words.
+    return visibleText(if (id in host.sidebar.chats) said(line) else line).ifBlank {
         if (f.openAsyncQuestions > 0 || f.kind == "question") t(R.string.space_question) else ""
     }
 }

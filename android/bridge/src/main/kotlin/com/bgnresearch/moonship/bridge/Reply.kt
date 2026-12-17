@@ -116,11 +116,14 @@ private fun Reader.sidebar(): Sidebar {
     // The chats follow both revisions: 0.18 writes them whenever it has a chat.
     val both = remaining >= 8
     val projects = if (both) long() else 0
+    val chats = if (both && remaining >= 4) chats(ids) else emptyMap()
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
         inboxRevision = inbox,
         projectsRevision = projects,
-        chats = if (both && remaining >= 4) chats(ids) else emptyMap(),
+        chats = chats,
+        // 0.19 names the conversations that go on in their Terminals after the chats.
+        talks = if (both && remaining >= 4) talks(ids - chats.keys) else emptyMap(),
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar
@@ -138,6 +141,18 @@ private fun Reader.chats(terminals: Set<Int>): Map<Int, String> {
         chats[terminal] = chat
     }
     return chats
+}
+
+/** Each Terminal once, with the session its agent told. */
+private fun Reader.talks(terminals: Set<Int>): Map<Int, String> {
+    val n = count(stride = 8)
+    val talks = HashMap<Int, String>(n)
+    repeat(n) {
+        val terminal = id()
+        val session = string()
+        verify(terminal in terminals && session.isNotEmpty() && talks.put(terminal, session) == null)
+    }
+    return talks
 }
 
 private fun Reader.turn(): Turn {

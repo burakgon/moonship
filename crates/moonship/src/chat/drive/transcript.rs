@@ -1,0 +1,523 @@
+//! Claude Code's own transcript of a conversation, `<session>.jsonl`, read
+//! line by line as a chat's items: for a conversation that goes on in a
+//! Terminal, followed as it grows, or read once to go on with it as a chat.
+//! Claude writes each block of its answer as a record of its own once the
+//! block is whole, a tool's result once it ran, and the end of a turn.
+use super::Event;
+use super::claude::{describe, iso_ms, output_of, step_end};
+use crate::chat::js::J;
+use std::collections::HashMap;
+
+/// A turn that runs: its item's id, and when it began.
+#[derive(Debug)]
+struct Turn {
+    id: String,
+    began: f64,
+}
+
+/// A step whose result has not come, or whose work goes on in the
+/// background.
+#[derive(Debug)]
+struct Open {
+    item: J,
+    name: String,
+    input: J,
+    began: f64,
+    behind: bool,
+    output: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Transcript {
+    folder: String,
+    events: Vec<Event>,
+    turn: Option<Turn>,
+    /// The message that ended the last turn and that turn: what more of
+    /// that message comes belongs to it.
+    ended: Option<(String, String)>,
+    steps: HashMap<String, Open>,
+    /// What the person typed while Claude worked, told already: its words
+    /// and its item, until Claude takes it.
+    queued: Vec<(String, String)>,
+    /// Words Claude took into the turn that ran, as the person typed them.
+    absorbed: Vec<String>,
+    /// The tool Claude asked for last and has no result of yet.
+    asked: Option<(String, String, J)>,
+    /// The model that answered last, and the context it was given.
+    pub model: Option<String>,
+    pub used: Option<f64>,
+    /// Steps keep no output nor diff: the older part of a long conversation.
+    pub lean: bool,
+    /// When the last record was written.
+    pub last: f64,
+}
+
+/// Where `needle` is in `hay`.
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The text between `<name>` and `</name>` in a notice of Claude's.
+fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let at = text.find(&open)? + open.len();
+    let end = text[at..].find(&format!("</{name}>"))?;
+    Some(&text[at..at + end])
+}
+
+impl Transcript {
+    pub fn new(folder: &str) -> Transcript {
+        Transcript { folder: folder.to_owned(), ..Transcript::default() }
+    }
+
+    /// Whether a line may tell anything: most of a transcript's bytes are
+    /// requests, listings and snapshots no item is made of, passed over
+    /// before they are parsed.
+    pub fn wanted(line: &[u8]) -> bool {
+        let head = &line[..line.len().min(192)];
+        if let Some(rest) = head.strip_prefix(b"{\"type\":\"") {
+            return [&b"user\""[..], b"assistant\"", b"system\"", b"queue-operation\""].iter().any(|kind| rest.starts_with(kind));
+        }
+        if let Some(at) = find(head, b"\"attachment\":{\"type\":\"") {
+            return head[at + 22..].starts_with(b"queued_command\"");
+        }
+        find(head, b"\"isSidechain\":true").is_none()
+    }
+
+    /// One line of the transcript.
+    pub fn line(&mut self, line: &[u8]) {
+        if !Self::wanted(line) {
+            return;
+        }
+        let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
+        let when = record.str("timestamp").and_then(iso_ms).unwrap_or(self.last);
+        self.last = self.last.max(when);
+        match record.str("type") {
+            Some("user") => self.user(&record, when),
+            Some("assistant") => self.assistant(&record, when),
+            Some("system") => self.system(&record, when),
+            Some("queue-operation") => self.queue(&record, when),
+            Some("attachment") => self.attachment(&record),
+            _ => {}
+        }
+    }
+
+    /// What it made of the lines since.
+    pub fn take(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Whether a turn runs, as far as the transcript tells.
+    pub fn running(&self) -> bool {
+        self.turn.is_some()
+    }
+
+    /// The turn that runs, as far as the transcript tells.
+    pub fn turn(&self) -> Option<String> {
+        self.turn_id()
+    }
+
+    /// The tool Claude asked to use last, with no result yet: its step's
+    /// id, its name and what it is given.
+    pub fn asked(&self) -> Option<&(String, String, J)> {
+        self.asked.as_ref()
+    }
+
+    /// Ends the turn that runs, as `how`: nothing more of it will come.
+    pub fn finish(&mut self, how: &'static str) {
+        let last = self.last;
+        self.end(how, last, None);
+    }
+
+    fn set(&mut self, item: J) {
+        self.events.push(Event::Set(item));
+    }
+
+    fn turn_id(&self) -> Option<String> {
+        self.turn.as_ref().map(|t| t.id.clone())
+    }
+
+    fn begin(&mut self, id: String, when: f64) {
+        self.set(J::obj().with("id", id.as_str()).with("kind", "turn").with("began", when));
+        self.turn = Some(Turn { id, began: when });
+        self.ended = None;
+    }
+
+    /// The turn ends: what is open in it ends with it in the chat, but for
+    /// work in the background.
+    fn end(&mut self, how: &'static str, when: f64, ms: Option<f64>) {
+        let Some(turn) = self.turn.take() else { return };
+        let ms = ms.unwrap_or(when - turn.began).max(0.0);
+        self.set(J::obj().with("id", turn.id.as_str()).with("kind", "turn").with("began", turn.began).with("end", how).with("ms", ms));
+        self.steps.retain(|_, open| open.behind);
+        self.asked = None;
+        self.ended = Some((String::new(), turn.id));
+    }
+
+    fn user(&mut self, record: &J, when: f64) {
+        let message = record.get("message").cloned().unwrap_or_default();
+        let results: Vec<J> = message.arr("content").iter().filter(|b| b.str("type") == Some("tool_result")).cloned().collect();
+        if !results.is_empty() {
+            for block in results {
+                self.result(&block, record, when);
+            }
+            return;
+        }
+        let words = match message.get("content") {
+            Some(J::Str(text)) => text.clone(),
+            Some(J::Arr(blocks)) => blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n"),
+            _ => return,
+        };
+        if words.starts_with("[Request interrupted by user") {
+            self.end("stopped", when, None);
+            return;
+        }
+        let uuid = record.str("uuid").unwrap_or_default().to_owned();
+        if record.get("origin").and_then(|o| o.str("kind")) == Some("task-notification") || words.starts_with("<task-notification>") {
+            self.notice(&words, when);
+            // Claude goes on by itself with what came back.
+            if self.turn.is_none() {
+                self.begin(format!("t-{uuid}"), when);
+            }
+            return;
+        }
+        if record.flag("isMeta") || record.flag("isCompactSummary") || words.trim().is_empty() || words.starts_with('<') {
+            return;
+        }
+        // The next message of the person: a turn still open ended unseen.
+        self.end("unknown", when, None);
+        let user = J::obj().with("id", format!("u-{uuid}")).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+        self.set(user);
+        self.begin(format!("t-{uuid}"), when);
+    }
+
+    fn assistant(&mut self, record: &J, when: f64) {
+        let message = record.get("message").cloned().unwrap_or_default();
+        let uuid = record.str("uuid").unwrap_or_default().to_owned();
+        let id = message.str("id").unwrap_or_default().to_owned();
+        if let Some(model) = message.str("model").filter(|m| !m.starts_with('<')) {
+            self.model = Some(model.to_owned());
+        }
+        if let Some(usage) = message.get("usage") {
+            let used: f64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| usage.num(k)).sum();
+            if used > 0.0 {
+                self.used = Some(used);
+            }
+        }
+        // The turn it belongs to: the one that runs, the one its message
+        // ended, else one Claude began by itself.
+        let turn = match (&self.turn, &self.ended) {
+            (Some(turn), _) => turn.id.clone(),
+            (None, Some((message, turn))) if *message == id && !id.is_empty() => turn.clone(),
+            _ => {
+                self.begin(format!("t-{uuid}"), when);
+                format!("t-{uuid}")
+            }
+        };
+        let blocks = message.arr("content").to_vec();
+        if record.flag("isApiErrorMessage") {
+            let text = blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n");
+            self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "bad").with("text", text).with("turn", turn.as_str()));
+            self.end("failed", when, None);
+            return;
+        }
+        for (k, block) in blocks.iter().enumerate() {
+            match block.str("type") {
+                Some(kind @ ("text" | "thinking")) => {
+                    let words = block.str("text").or_else(|| block.str("thinking")).unwrap_or_default();
+                    if !words.trim().is_empty() {
+                        let kind = if kind == "text" { "text" } else { "thought" };
+                        self.set(J::obj().with("id", format!("r-{uuid}.{k}")).with("kind", kind).with("text", words).with("turn", turn.as_str()));
+                    }
+                }
+                Some("tool_use") => self.tool_use(block, &turn, when),
+                _ => {}
+            }
+        }
+        let tools = blocks.iter().any(|b| b.str("type") == Some("tool_use"));
+        let said = blocks.iter().any(|b| b.str("type") == Some("text"));
+        if message.str("stop_reason") == Some("end_turn") && said && !tools && self.turn.as_ref().is_some_and(|t| t.id == turn) {
+            self.end("done", when, None);
+            self.ended = Some((id, turn));
+        }
+    }
+
+    fn tool_use(&mut self, block: &J, turn: &str, when: f64) {
+        let id = block.str("id").unwrap_or_default().to_owned();
+        let name = block.str("name").unwrap_or_default().to_owned();
+        let input = block.get("input").cloned().unwrap_or_default();
+        self.asked = Some((id.clone(), name.clone(), input.clone()));
+        match name.as_str() {
+            // Asked of the person: a card, not a step.
+            "AskUserQuestion" | "ExitPlanMode" => return,
+            "TodoWrite" => {
+                let steps: Vec<J> = input
+                    .arr("todos")
+                    .iter()
+                    .map(|t| {
+                        let state = match t.str("status") {
+                            Some("completed") => "done",
+                            Some("in_progress") => "doing",
+                            _ => "next",
+                        };
+                        J::obj().with("text", t.str("content").unwrap_or_default()).with("state", state)
+                    })
+                    .collect();
+                self.set(J::obj().with("id", format!("plan-{turn}")).with("kind", "plan").with("steps", J::Arr(steps)).with("turn", turn));
+                return;
+            }
+            _ => {}
+        }
+        let (verb, doing, _, what) = describe(&name, &input, &self.folder);
+        let item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", verb).with("title", doing).with("what", what).with("state", "doing").with("turn", turn);
+        self.set(item.clone());
+        self.steps.insert(id, Open { item, name, input, began: when, behind: false, output: None });
+    }
+
+    fn result(&mut self, block: &J, record: &J, when: f64) {
+        let id = block.str("tool_use_id").unwrap_or_default().to_owned();
+        if self.asked.as_ref().is_some_and(|(asked, _, _)| *asked == id) {
+            self.asked = None;
+        }
+        let Some(open) = self.steps.remove(&id) else { return };
+        let told = record.get("toolUseResult").cloned().unwrap_or_default();
+        let result = if matches!(told, J::Obj(_)) { told.clone() } else { J::obj() };
+        // It goes on in the background: a sub-agent, or a command.
+        let output = result.str("backgroundOutputPath").map(str::to_owned);
+        if result.flag("isAsync") || result.str("status") == Some("async_launched") || result.str("backgroundTaskId").is_some_and(|t| !t.is_empty()) {
+            let item = open.item.with("background", true).with("began", open.began.round());
+            self.set(item.clone());
+            self.steps.insert(id, Open { item, behind: true, output, ..open });
+            return;
+        }
+        let stopped = record.str("toolCallEnded") == Some("stopped_during_run");
+        let refused = record.str("toolDenialKind").is_some() || told.as_str() == Some("User rejected tool use");
+        let item = open.item.with("ms", (when - open.began).max(0.0));
+        let mut item = step_end(item, &open.name, &open.input, block, &result, refused && !stopped, &self.folder, None);
+        if stopped {
+            item.set("state", "stopped");
+        }
+        if self.lean {
+            item.remove("out");
+            item.remove("diff");
+        }
+        self.set(item);
+    }
+
+    /// Claude's notice of work in the background that ended.
+    fn notice(&mut self, words: &str, when: f64) {
+        let Some(open) = tag(words, "tool-use-id").and_then(|id| self.steps.remove(id)) else { return };
+        let how = match tag(words, "status") {
+            Some("failed") => "failed",
+            Some("killed" | "stopped") => "stopped",
+            _ => "done",
+        };
+        let mut item = open.item.with("state", how).with("ms", (when - open.began).max(0.0));
+        let (_, _, done, _) = describe(&open.name, &open.input, &self.folder);
+        item.set("title", done);
+        if !self.lean {
+            match open.name.as_str() {
+                "Agent" | "Task" => {
+                    if let Some(report) = tag(words, "result").map(str::trim).filter(|r| !r.is_empty()) {
+                        item.set("out", report);
+                    }
+                }
+                "Bash" => {
+                    if let Some((out, cut, exit)) = tag(words, "output-file").or(open.output.as_deref()).and_then(output_of) {
+                        item.set("out", out);
+                        if cut > 0 {
+                            item.set("cut", cut as f64);
+                        }
+                        if let Some(exit) = exit {
+                            item.set("exit", exit);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.set(item);
+    }
+
+    fn system(&mut self, record: &J, when: f64) {
+        match record.str("subtype") {
+            Some("turn_duration") => {
+                let ms = record.num("durationMs");
+                self.end("done", when, ms);
+            }
+            Some("compact_boundary") => {
+                let uuid = record.str("uuid").unwrap_or_default();
+                self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted."));
+            }
+            _ => {}
+        }
+    }
+
+    fn queue(&mut self, record: &J, when: f64) {
+        let words = record.str("content").unwrap_or_default().to_owned();
+        match record.str("operation") {
+            Some("enqueue") if !words.starts_with('<') && !words.trim().is_empty() => {
+                let id = format!("q-{}-{}", when as u64, self.queued.len());
+                let mut user = J::obj().with("id", id.as_str()).with("kind", "user").with("text", words.as_str()).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+                if let Some(turn) = self.turn_id() {
+                    user.set("turn", turn);
+                }
+                self.set(user);
+                self.queued.push((words, id));
+            }
+            // It begins the next turn as a message of its own.
+            Some("dequeue") if !self.queued.is_empty() => {
+                let (_, id) = self.queued.remove(0);
+                self.events.push(Event::Gone(vec![id]));
+            }
+            // Taken into the turn that runs.
+            Some("remove") => {
+                if let Some(at) = self.queued.iter().position(|(queued, _)| *queued == words) {
+                    self.queued.remove(at);
+                    self.absorbed.push(words);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn attachment(&mut self, record: &J) {
+        let attachment = record.get("attachment").cloned().unwrap_or_default();
+        if attachment.str("type") != Some("queued_command") || attachment.get("origin").and_then(|o| o.str("kind")).is_some_and(|k| k != "human") {
+            return;
+        }
+        let words = attachment.str("prompt").unwrap_or_default().to_owned();
+        if let Some(at) = self.absorbed.iter().position(|a| *a == words) {
+            self.absorbed.remove(at);
+            return;
+        }
+        // Taken in, never told queued.
+        let id = format!("u-{}", attachment.str("source_uuid").or_else(|| record.str("uuid")).unwrap_or_default());
+        let mut user = J::obj().with("id", id).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+        if let Some(turn) = self.turn_id() {
+            user.set("turn", turn);
+        }
+        self.set(user);
+    }
+}
+
+/// The items of a whole transcript, in order, each as it ended up: what a
+/// read of it once shows.
+pub fn items(reader: &mut Transcript, lines: impl Iterator<Item = Vec<u8>>) -> Vec<J> {
+    let mut items: Vec<J> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut gone = std::collections::HashSet::new();
+    let mut take = |events: Vec<Event>, items: &mut Vec<J>| {
+        for event in events {
+            match event {
+                Event::Set(item) => {
+                    let id = item.str("id").unwrap_or_default().to_owned();
+                    match at.get(&id) {
+                        Some(&i) => items[i] = item,
+                        None => {
+                            at.insert(id, items.len());
+                            items.push(item);
+                        }
+                    }
+                }
+                Event::Gone(ids) => gone.extend(ids),
+                _ => {}
+            }
+        }
+    };
+    for line in lines {
+        reader.line(&line);
+        let events = reader.take();
+        take(events, &mut items);
+    }
+    reader.finish("unknown");
+    let events = reader.take();
+    take(events, &mut items);
+    items.retain(|item| !gone.contains(item.str("id").unwrap_or_default()));
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(lines: &[&str]) -> Vec<J> {
+        let mut reader = Transcript::new("/tmp/orbit");
+        items(&mut reader, lines.iter().map(|l| l.as_bytes().to_vec()))
+    }
+
+    #[test]
+    fn requests_listings_and_snapshots_are_passed_over_unparsed() {
+        assert!(!Transcript::wanted(br#"{"type":"api-request-blob","sessionId":"x","blob":"..."}"#));
+        assert!(!Transcript::wanted(br#"{"parentUuid":null,"isSidechain":false,"attachment":{"type":"skill_listing","x":1}}"#));
+        assert!(Transcript::wanted(br#"{"parentUuid":null,"isSidechain":false,"attachment":{"type":"queued_command","prompt":"a"}}"#));
+        assert!(Transcript::wanted(br#"{"type":"queue-operation","operation":"enqueue"}"#));
+        assert!(Transcript::wanted(br#"{"parentUuid":"a","isSidechain":false,"promptId":"p","type":"user"}"#));
+        assert!(!Transcript::wanted(br#"{"parentUuid":"a","isSidechain":true,"type":"user"}"#));
+    }
+
+    #[test]
+    fn a_turn_its_steps_and_its_end_come_as_the_claude_driver_makes_them() {
+        let items = read(&[
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.853Z","message":{"role":"user","content":"Run it"}}"#,
+            r#"{"type":"assistant","uuid":"a1","timestamp":"2026-12-16T23:13:13.265Z","message":{"id":"m1","model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"sleep 8 && echo over"}}],"stop_reason":"tool_use","usage":{"input_tokens":2,"cache_read_input_tokens":20824,"cache_creation_input_tokens":24566}}}"#,
+            r#"{"type":"user","uuid":"r1","timestamp":"2026-12-16T23:13:21.298Z","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"over","is_error":false}]},"toolUseResult":{"stdout":"over","stderr":"","interrupted":false}}"#,
+            r#"{"type":"assistant","uuid":"a2","timestamp":"2026-12-16T23:13:22.216Z","message":{"id":"m2","content":[{"type":"text","text":"It printed over."}],"stop_reason":"end_turn"}}"#,
+            r#"{"type":"system","subtype":"turn_duration","durationMs":10415,"uuid":"s1","timestamp":"2026-12-16T23:13:22.248Z"}"#,
+        ]);
+        let text: Vec<String> = items.iter().map(J::text).collect();
+        assert_eq!(text.len(), 4, "{text:#?}");
+        assert!(text[0].contains(r#""id":"u-u1","kind":"user","text":"Run it""#) && text[0].contains(r#""by":"Terminal""#), "{}", text[0]);
+        assert!(text[1].contains(r#""id":"t-u1","kind":"turn""#) && text[1].contains(r#""end":"done""#) && text[1].contains(r#""ms":10363"#), "{}", text[1]);
+        assert!(text[2].contains(r#""id":"toolu_1","kind":"step","verb":"run","title":"Ran","what":"sleep 8 && echo over","state":"done""#), "{}", text[2]);
+        assert!(text[2].contains(r#""ms":8033"#) && text[2].contains(r#""out":"over""#) && text[2].contains(r#""exit":0"#), "{}", text[2]);
+        assert!(text[3].contains(r#""kind":"text","text":"It printed over.","turn":"t-u1""#), "{}", text[3]);
+    }
+
+    /// As Claude Code 2.1.350 wrote them, cut to what is read.
+    const QUEUED: [&str; 7] = [
+        r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.853Z","message":{"role":"user","content":"Run the shell command: sleep 8 && echo over"}}"#,
+        r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-16T23:13:14.824Z","sessionId":"s","content":"Also tell me the capital of Norway."}"#,
+        r#"{"type":"queue-operation","operation":"remove","timestamp":"2026-12-16T23:13:21.300Z","sessionId":"s","content":"Also tell me the capital of Norway.","reason":"absorbed_mid_turn"}"#,
+        r#"{"parentUuid":"r1","isSidechain":false,"attachment":{"type":"queued_command","prompt":"Also tell me the capital of Norway.","source_uuid":"c1","origin":{"kind":"human"}},"type":"attachment","uuid":"q1","timestamp":"2026-12-16T23:13:14.824Z"}"#,
+        r#"{"type":"user","uuid":"u2","timestamp":"2026-12-16T23:13:25.825Z","message":{"role":"user","content":"Write a.txt"}}"#,
+        r#"{"type":"user","uuid":"r2","timestamp":"2026-12-16T23:13:27.000Z","message":{"role":"user","content":[{"tool_use_id":"toolu_w","type":"tool_result","content":"The user doesn't want to proceed with this tool use.","is_error":true}]},"toolUseResult":"User rejected tool use","toolDenialKind":"user-rejected"}"#,
+        r#"{"type":"user","uuid":"i2","timestamp":"2026-12-16T23:13:27.100Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#,
+    ];
+
+    #[test]
+    fn a_message_typed_while_claude_works_is_told_once_and_a_refusal_and_an_interruption_end_their_turn() {
+        let mut lines = QUEUED.to_vec();
+        let write = r#"{"type":"assistant","uuid":"a2","timestamp":"2026-12-16T23:13:26.000Z","message":{"id":"m2","content":[{"type":"tool_use","id":"toolu_w","name":"Write","input":{"file_path":"/tmp/orbit/a.txt","content":"x\n"}}],"stop_reason":"tool_use"}}"#;
+        lines.insert(5, write);
+        let text: Vec<String> = read(&lines).iter().map(J::text).collect();
+        let queued: Vec<&String> = text.iter().filter(|t| t.contains("capital of Norway")).collect();
+        assert_eq!(queued.len(), 1, "{text:#?}");
+        assert!(queued[0].contains(r#""by":"Terminal","turn":"t-u1""#), "{}", queued[0]);
+        let step = text.iter().find(|t| t.contains(r#""id":"toolu_w""#)).unwrap();
+        assert!(step.contains(r#""state":"refused""#), "{step}");
+        let turn = text.iter().find(|t| t.contains(r#""id":"t-u2""#)).unwrap();
+        assert!(turn.contains(r#""end":"stopped""#), "{turn}");
+    }
+
+    #[test]
+    fn work_in_the_background_ends_with_claudes_notice_and_the_turn_it_begins_by_itself() {
+        let items = read(&[
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:09:43.038Z","message":{"role":"user","content":"Count the files with a sub-agent"}}"#,
+            r#"{"type":"assistant","uuid":"a1","timestamp":"2026-12-16T23:09:44.556Z","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_a","name":"Agent","input":{"description":"Count files in folder","prompt":"ls"}}],"stop_reason":"tool_use"}}"#,
+            r#"{"type":"user","uuid":"r1","timestamp":"2026-12-16T23:09:44.600Z","message":{"role":"user","content":[{"tool_use_id":"toolu_a","type":"tool_result","content":"Async agent launched"}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"x"}}"#,
+            r#"{"type":"assistant","uuid":"a2","timestamp":"2026-12-16T23:09:45.500Z","message":{"id":"m2","content":[{"type":"text","text":"It runs."}],"stop_reason":"end_turn"}}"#,
+            r#"{"type":"system","subtype":"turn_duration","durationMs":2518,"uuid":"s1","timestamp":"2026-12-16T23:09:45.556Z"}"#,
+            r#"{"type":"user","uuid":"n1","timestamp":"2026-12-16T23:09:47.163Z","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>x</task-id>\n<tool-use-id>toolu_a</tool-use-id>\n<status>completed</status>\n<result>The folder has 2 files.</result>\n</task-notification>"}}"#,
+            r#"{"type":"assistant","uuid":"a3","timestamp":"2026-12-16T23:09:48.188Z","message":{"id":"m3","content":[{"type":"text","text":"Two files."}],"stop_reason":"end_turn"}}"#,
+        ]);
+        let text: Vec<String> = items.iter().map(J::text).collect();
+        let step = text.iter().find(|t| t.contains(r#""id":"toolu_a""#)).unwrap();
+        assert!(step.contains(r#""state":"done""#) && step.contains(r#""background":true"#) && step.contains(r#""out":"The folder has 2 files.""#), "{step}");
+        assert!(step.contains(r#""ms":2607"#), "{step}");
+        let own = text.iter().find(|t| t.contains(r#""id":"t-n1""#)).unwrap();
+        assert!(own.contains(r#""end":"done""#), "{own}");
+        assert!(text.iter().any(|t| t.contains(r#""text":"Two files.","turn":"t-n1""#)), "{text:#?}");
+        assert!(!text.iter().any(|t| t.contains("task-notification")), "{text:#?}");
+    }
+}

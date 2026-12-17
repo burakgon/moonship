@@ -77,8 +77,10 @@ pub fn socket_path(terminal: &str) -> PathBuf {
 }
 
 /// Listens at `path`: a socket of a program that has ended is taken over,
-/// one that answers is not.
-pub fn listen(path: &Path) -> Result<UnixListener, String> {
+/// one that answers is not, but for one that only follows the Terminal's
+/// conversation, which gives way to a chat (`take`). One program at a time
+/// looks and binds.
+pub fn listen(path: &Path, take: bool) -> Result<UnixListener, String> {
     let runtime = crate::runtime::Runtime::locate();
     runtime.ensure_private().map_err(|e| e.to_string())?;
     let folder = path.parent().ok_or("no folder for the socket")?;
@@ -87,8 +89,26 @@ pub fn listen(path: &Path) -> Result<UnixListener, String> {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|e| e.to_string())?;
         std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     }
+    let lock = std::fs::File::open(folder).map_err(|e| e.to_string())?;
+    let started = Instant::now();
+    while !sys::try_lock(&lock).map_err(|e| e.to_string())? {
+        if started.elapsed() > Duration::from_secs(3) {
+            return Err("another chat starts in this Terminal".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     if path.exists() {
-        if UnixStream::connect(path).is_ok() {
+        if let Ok(mut other) = UnixStream::connect(path).map_err(drop).and_then(|other| if take { Ok(other) } else { Err(()) }) {
+            // One that follows goes, and takes its socket with it.
+            let _ = other.write_all(b"{\"do\":\"yield\"}\n");
+            let gone = Instant::now() + Duration::from_secs(2);
+            while path.exists() && Instant::now() < gone {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if path.exists() && UnixStream::connect(path).is_ok() {
+                return Err("another chat already runs in this Terminal".into());
+            }
+        } else if UnixStream::connect(path).is_ok() {
             return Err("another chat already runs in this Terminal".into());
         }
         let _ = std::fs::remove_file(path);
@@ -182,6 +202,10 @@ pub struct Host {
     leaving_front: Option<Instant>,
     /// What was said in the Terminal, read on a thread of its own.
     reading: Option<std::sync::mpsc::Receiver<Vec<J>>>,
+    /// The socket's own file: only it is removed at the end.
+    own: Option<u64>,
+    /// A chat starts in the Terminal: this one, which follows, gives way.
+    yielded: bool,
 }
 
 fn identity(path: &Path) -> Option<u64> {
@@ -204,7 +228,6 @@ impl Host {
             driver,
             show,
             listener,
-            path,
             kq,
             clients: HashMap::new(),
             keeper: keeper(),
@@ -221,7 +244,10 @@ impl Host {
             front: None,
             going: None,
             leaving_front: None,
+            own: identity(&path),
             reading: None,
+            yielded: false,
+            path,
         })
     }
 
@@ -266,6 +292,10 @@ impl Host {
             self.talk.tick(now);
             self.forms(now);
             self.settle();
+            if self.yielded || self.driver.over() {
+                return Ok(());
+            }
+            self.driver.clients(self.clients.len());
             if !self.rested && self.front.is_none() && self.going.is_none() && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
                 self.rested = true;
                 self.driver.rest();
@@ -413,7 +443,7 @@ impl Host {
     /// Quiet, and the app was updated meanwhile: the program goes on as the
     /// new one, in place, from the journal.
     fn replace_if_updated(&mut self) {
-        let Some((path, id)) = &self.exe else { return };
+        let Some((path, id)) = self.exe.as_ref().filter(|_| !self.driver.follows()) else { return };
         if identity(path).is_none_or(|now| now == *id) {
             return;
         }
@@ -429,10 +459,11 @@ impl Host {
         let error = sys::exec(&program, &argv, &env);
         // It could not: this one goes on.
         eprintln!("moonship: the update could not take over this chat ({error})");
-        let _ = listen(&self.path).map(|listener| {
+        let _ = listen(&self.path, true).map(|listener| {
             let _ = self.kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
             self.listener = listener;
         });
+        self.own = identity(&self.path);
     }
 
     /// Keeps the computer awake while a turn runs; it may still sleep when
@@ -516,7 +547,8 @@ impl Host {
         }
         // Sub-agents at work in the background keep it awake as a turn does.
         let behind = self.talk.state().num("background").is_some_and(|n| n > 0.0);
-        self.awake(working || behind);
+        // A conversation followed is the Terminal's to keep awake.
+        self.awake((working || behind) && !self.driver.follows());
         self.talk.publish_state();
         let lines = self.talk.take_out();
         if !lines.is_empty() {
@@ -620,6 +652,11 @@ impl Host {
                 }
                 continue;
             };
+            // A chat that starts in the Terminal: one that follows goes.
+            if value.str("do") == Some("yield") && self.driver.follows() {
+                self.yielded = true;
+                return;
+            }
             // A client that speaks for a program in a Terminal says so, as
             // `moonship chat connect` does there: from then on it may only
             // read, send and stop. Nothing makes one a person's again.
@@ -735,7 +772,10 @@ impl Drop for Host {
         self.awake(false);
         self.driver.end();
         self.talk.forget_unsent();
-        let _ = std::fs::remove_file(&self.path);
+        // A socket another program took over is that one's.
+        if self.own.is_some() && identity(&self.path) == self.own {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 

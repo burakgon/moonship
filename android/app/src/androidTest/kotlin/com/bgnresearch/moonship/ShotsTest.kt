@@ -485,13 +485,95 @@ internal class ShotsTest : ProjectClient() {
         waitFor("a second chat", 30_000) {
             host.projects.listing.workspace(room.terminal)?.terminals?.count { host.sidebar.chats[it] != null } == 2
         }
-        // Claude Code in its own program goes on as a chat, in its place (AsChat).
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** Claude Code that goes on in its Terminal (0.19) shows as a chat and in its Terminal, and is told nothing of it. */
+    @Test fun chatFollowed() {
+        home()
+        openMain()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        val workspace = ui.runOnUiThread { host.projects.active!!.id }
+        press("workspace-new-tab")
+        Thread.sleep(400)
+        click("launch-claude")
+        var terminal = 0
+        waitFor("its conversation is named", 30_000) { terminal = host.selected ?: 0; terminal in host.sidebar.talks }
+        val session = ui.runOnUiThread { host.sessions[terminal]!! }
+        fun type(words: String) = ui.runOnUiThread { session.write("$words\r".toByteArray()) }
+        fun seen(tag: String, there: Boolean = true) =
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() == there }
+        fun said(words: String) = waitFor(words, 20_000) { host.talk(terminal)?.items.orEmpty().any { it.kind == "text" && words in it.text } }
+        Thread.sleep(1_000)
+        type("count the frames")
+        waitFor("answered there") { session.screen?.text?.contains("answered") == true }
+        // Begun while its Terminal was in view, it did not turn by itself.
+        ui.onNodeWithTag("chat").assertDoesNotExist()
+        capture("followed-terminal-$theme")
+        press("workspace-form")
+        seen("chat")
+        said("Terminal answer to: count the frames")
+        Thread.sleep(800)
+        capture("followed-chat-$theme")
+        val room = ui.runOnUiThread { host.talk(terminal)!! }
+        assertTrue("it goes on in its Terminal", ui.runOnUiThread { room.state?.follows == true })
+        // It goes on there meanwhile.
+        type("and the panes")
+        said("Terminal answer to: and the panes")
+        type("status working")
+        waitFor("at work there") { session.signal == Signal.Working }
+        type("append turn")
+        waitFor("at work here") { room.state?.working == true }
+        seen("chat-stop")
+        Thread.sleep(600)
+        capture("followed-works-$theme")
+        // Back in its Terminal, nothing was asked and nothing stopped.
+        press("workspace-form")
+        seen("chat", false)
+        ui.onNodeWithTag("form-confirm").assertDoesNotExist()
+        assertEquals(Signal.Working, session.signal)
+        // The form stays with the tab.
+        ui.runOnUiThread { fleet.home() }
+        click("workspace-$workspace")
+        waitFor("the tab again") { host.selected == terminal && fleet.selected === host }
+        Thread.sleep(600)
+        ui.onNodeWithTag("chat").assertDoesNotExist()
+        press("workspace-tools")
+        Thread.sleep(600)
+        capture("followed-menu-$theme")
+        click("chat-form")
+        seen("chat")
+        // What only its Terminal can answer leads there.
+        type("status blocked permission")
+        waitFor("its card", 20_000) { room.asking != null }
+        val card = ui.runOnUiThread { room.asking!!.id }
+        seen("ask-terminal-$card")
+        Thread.sleep(800)
+        capture("followed-card-$theme")
+        ui.onNodeWithTag("ask-terminal-$card").performClick()
+        seen("chat", false)
+        // The agent ends: the Terminal is back by itself.
+        press("workspace-form")
+        seen("chat")
+        type("status done")
+        type("/exit")
+        waitFor("no conversation any more", 20_000) { terminal !in host.sidebar.talks }
+        seen("chat", false)
+        seen("workspace-form", false)
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** Claude Code in its own program, on a computer of 0.18 (run with its binary): a chat takes its Terminal's place (AsChat). */
+    @Test fun chatContinues() {
+        home()
+        openMain()
+        val host = ui.runOnUiThread { fleet.saved.first() }
         press("workspace-new-tab")
         Thread.sleep(400)
         click("launch-claude")
         var terminal = 0
         waitFor("Claude Code in a Terminal", 30_000) {
-            terminal = host.selected?.takeIf { host.chat(it) == null && it != room.terminal } ?: 0
+            terminal = host.selected?.takeIf { host.chat(it) == null } ?: 0
             val facts = host.sessions[terminal]?.facts
             terminal != 0 && facts != null && "claude" in listOf(facts.app, facts.program.substringAfterLast('/'))
         }

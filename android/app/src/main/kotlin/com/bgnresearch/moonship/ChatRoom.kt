@@ -31,7 +31,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** One chat of a computer, as the phone holds it: its [ChatLine] over the
  * computer's current Bridge, and what is drawn. It outlives a Bridge: on the
  * next one it says hello with what it holds and hears only what changed. */
-internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String) {
+internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
+    /** The conversation goes on in its Terminal's own program: this shows it, and what is written is typed there. */
+    val follows: Boolean = false) {
     /** How this phone signs its answers. */
     val by: String = deviceName(host.app)
     val line = ChatLine(terminal, "android ${BuildConfig.VERSION_NAME}", by)
@@ -61,6 +63,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
     /** When each step was first seen doing something, for its running time. */
     private val seen = HashMap<String, Long>()
     private var bridge: Bridge? = null
+    /** The conversation that went on in the Terminal ended. */
+    val over get() = follows && (refused != null || state?.phase == "ended")
+    /** Whether something can be written to the agent here: to one in its Terminal only where its computer types it there. */
+    val writes get() = !follows || state?.can?.contains("queue") == true
 
     // Writing (CONTRACT §5, the composer).
     private val keep = ChatKeep(host.app, host.id, chat)
@@ -202,7 +208,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
 
     fun act(item: ChatItem, action: String) {
         // Signing in is done in the agent's own program, in the Terminal.
-        if (action == "signin") return changeForm("terminal")
+        if (action == "signin" || action == TERMINAL) return showTerminal()
         actProblem.remove(item.id)
         host.scope.launch {
             try { line.act(item.id, action) }
@@ -210,6 +216,11 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
             catch (refused: ChatRefusal) { actProblem[item.id] = refused.words }
             catch (_: Exception) {}
         }
+    }
+
+    /** The agent's own program, in the Terminal: one that goes on there only comes into view. */
+    fun showTerminal() {
+        if (follows) host.sessions[terminal]?.let { host.showTalk(it, asChat = false) } else changeForm("terminal")
     }
 
     /** A form change that would stop what runs, waiting for the person's word. */
@@ -407,6 +418,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String)
     }
 
     companion object {
+        /** The action of a card or a note that leads to the agent's own program. */
+        const val TERMINAL = "terminal"
+
         fun deviceName(app: android.content.Context): String =
             Settings.Global.getString(app.contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
     }

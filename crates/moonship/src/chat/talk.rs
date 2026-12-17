@@ -123,6 +123,14 @@ impl Talk {
         Ok(Self::with(chat, head, journal, Vec::new()))
     }
 
+    /// A conversation kept nowhere: its journal, at `path`, is unlinked as
+    /// soon as it is made, so that nothing of it stays, after a crash too.
+    pub fn fleeting(chat: &str, head: J, path: &std::path::Path) -> Result<Talk, String> {
+        let journal = Journal::create(path, &head).map_err(io)?;
+        let _ = std::fs::remove_file(path);
+        Ok(Self::with(chat, head, journal, Vec::new()))
+    }
+
     /// The conversation `chat` of this computer, as its journal left it:
     /// what was being sent is `unsure`, a turn that never ended ended
     /// `unknown`, a card that waited is gone. Nothing is sent again. `first`
@@ -867,7 +875,8 @@ impl Talk {
         if self.in_terminal() {
             can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear")));
         }
-        if stuck && self.running.is_some() {
+        // A conversation followed in a Terminal is stopped with Esc alone.
+        if stuck && self.running.is_some() && !self.told.flag("follows") {
             can.push(J::from("hard"));
         }
         // A new workspace's setup under way is stopped as a turn is, before
@@ -876,7 +885,7 @@ impl Talk {
             can.push(J::from("stop"));
         }
         state.set("can", J::Arr(can));
-        for key in ["context", "limit", "signin", "setup", "background"] {
+        for key in ["context", "limit", "signin", "setup", "background", "follows"] {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }
@@ -979,6 +988,8 @@ impl Talk {
         let reads = matches!(what, "page" | "item" | "commands");
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "file" | "part") {
             Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
+        } else if self.told.flag("follows") && matches!(what, "send" | "file" | "part" | "edit" | "drop" | "go") && !self.told.arr("can").iter().any(|c| c.as_str() == Some("queue")) {
+            Err("Write to this conversation in its Terminal.".to_owned())
         } else {
             match what {
                 "send" => self.send(who, &key, request, driver),
@@ -1116,6 +1127,10 @@ impl Talk {
             Some("open") => {}
             _ => return Err("It was withdrawn.".into()),
         }
+        // A card of the Terminal's with nothing to choose here.
+        if ask.get("action").is_some_and(|a| a.str("id") == Some("terminal")) && ask.arr("choices").is_empty() && ask.arr("questions").is_empty() {
+            return Err("Answer it in the Terminal.".into());
+        }
         let mut answer = J::obj().with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() });
         if ask.str("of") == Some("choose") {
             let given = request.get("answers").filter(|a| matches!(a, J::Obj(_))).ok_or("Answer each question.")?;
@@ -1151,6 +1166,9 @@ impl Talk {
         let id = request.str("id").unwrap_or_default();
         let value = request.get("value").cloned().unwrap_or_default();
         let option = self.told.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned().ok_or("This agent has no such option.")?;
+        if option.flag("locked") && self.told.flag("follows") {
+            return Err("Choose it in the Terminal.".into());
+        }
         if option.flag("locked") {
             return Err("It can't change while it works.".into());
         }
