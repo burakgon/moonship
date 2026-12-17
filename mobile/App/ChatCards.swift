@@ -551,6 +551,17 @@ struct ChatApprovalCard: View {
                 rowHeight = $0
             }
             if pinned && !standing.isEmpty { standingButtons }
+            // Once an answer did not go: the way to where it can.
+            if !choices.isEmpty, feed.refused[item.id] != nil, asked["action"]?["id"]?.string == "terminal" {
+                Button {
+                    feed.showTerminal()
+                } label: {
+                    label(String(localized: "Show Terminal"), height: 48)
+                }
+                .buttonStyle(.plain).chatFont(size: 16, weight: .medium)
+                .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
+                .accessibilityIdentifier("ask-terminal")
+            }
             if whole?["cut"]?.bool == true {
                 // Even the whole is cut, past 4 MB: said, as the program says it.
                 Text("Only the first 4 MB are shown.").chatFont(size: 14).foregroundStyle(Ink.waitingText)
