@@ -4,10 +4,11 @@
 //! go by item and number (`{"do":"picture"}`), never by path. They are what
 //! the agent saw: a file on the disk may have changed since, or be gone. A
 //! chat keeps them on a shelf beside its journal; a conversation that goes
-//! on in a Terminal has them where its agent writes it down (`Place`).
+//! on in a Terminal has them where its agent writes it down (`Place`), where
+//! the agent looked (`Seen`), or in files without a name (`Loose`).
 
-use super::js::J;
-use std::collections::HashMap;
+use super::js::{self, J};
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,10 @@ const MOST: usize = 20;
 pub const PART: usize = 192 << 10;
 /// The most a chat keeps of its pictures: past it the oldest go.
 const SHELF_MAX: u64 = 256 << 20;
-/// What a file sent may have before the size of its picture is said.
+/// The most in one file without a name: past it another begins, and the
+/// one before the last goes.
+const LOOSE_MAX: u64 = 64 << 20;
+/// What a file may have before the size of its picture is said.
 const HEAD: u64 = 1 << 20;
 /// Told of a picture whose bytes are nowhere any more.
 pub const GONE: &str = "The picture is no longer there.";
@@ -158,9 +162,12 @@ pub fn of_file(path: &Path) -> Option<Facts> {
     if len > BYTES_MAX as u64 {
         return None;
     }
-    let mut head = vec![0; len.min(HEAD) as usize];
-    file.read_exact_at(&mut head, 0).ok()?;
-    facts(&head)
+    // It is most often in the first few thousand bytes.
+    [32 << 10, HEAD].into_iter().find_map(|most| {
+        let mut head = vec![0; len.min(most) as usize];
+        file.read_exact_at(&mut head, 0).ok()?;
+        facts(&head)
+    })
 }
 
 /// The bytes in base64 of one part of a tool's result or of a message, if
@@ -168,14 +175,16 @@ pub fn of_file(path: &Path) -> Option<Facts> {
 /// agents hand it on (ACP), and as Codex does.
 fn data(part: &J) -> Option<&str> {
     match part.str("type")? {
-        "image" => part.get("source").unwrap_or(part).str("data"),
+        "image" => part.get("source").unwrap_or(part).str("data").or_else(|| within(part.str("url")?)),
         "content" => data(part.get("content")?),
-        "input_image" | "inputImage" => {
-            let url = part.str("image_url").or_else(|| part.str("imageUrl"))?;
-            Some(url.strip_prefix("data:")?.split_once(";base64,")?.1)
-        }
+        "input_image" | "inputImage" => within(part.str("image_url").or_else(|| part.str("imageUrl"))?),
         _ => None,
     }
+}
+
+/// The bytes in base64 that are in an address itself.
+fn within(url: &str) -> Option<&str> {
+    Some(url.strip_prefix("data:")?.split_once(";base64,")?.1)
 }
 
 /// What an item says of the picture whose bytes in base64 are `data`.
@@ -216,6 +225,20 @@ pub fn give(step: &mut J, content: Option<&J>, place: Option<Place>) {
     }
     step.set(FROM, from(&pictures, place));
     step.set("pictures", J::Arr(pictures.into_iter().map(|(_, said)| said).collect()));
+}
+
+/// Gives a step the picture its agent looked at in the file at `path`, if
+/// the file is what it was then, at `until`; one of just now is copied, as
+/// the agent may write the next over it.
+pub fn file(step: &mut J, path: &Path, until: Option<f64>) {
+    let Some((seen, facts)) = Seen::new(path).zip(of_file(path)) else { return };
+    // A file's time and Codex's clock are not read in the same moment.
+    if until.is_some_and(|until| seen.changed as f64 / 1e6 > until + 2000.0) {
+        return;
+    }
+    let fresh = until.is_none_or(|until| js::now_ms() - until < 30_000.0);
+    step.set(FROM, seen.j().with("fresh", fresh));
+    step.set("pictures", J::Arr(vec![said(facts, seen.len as usize)]));
 }
 
 /// Gives a message of the person's the pictures that went with it, as its
@@ -287,6 +310,94 @@ impl Place {
     }
 }
 
+/// A file an agent looked at, and which it was then.
+#[derive(Debug, Clone, PartialEq)]
+struct Seen {
+    path: PathBuf,
+    device: u64,
+    node: u64,
+    len: u64,
+    /// When it was changed last, in nanoseconds.
+    changed: i64,
+}
+
+impl Seen {
+    fn of(path: &Path, meta: &std::fs::Metadata) -> Option<Seen> {
+        let changed = meta.mtime().checked_mul(1_000_000_000)?.checked_add(meta.mtime_nsec())?;
+        (meta.is_file() && meta.len() <= BYTES_MAX as u64).then(|| Seen { path: path.to_owned(), device: meta.dev(), node: meta.ino(), len: meta.len(), changed })
+    }
+
+    fn new(path: &Path) -> Option<Seen> {
+        Seen::of(path, &std::fs::metadata(path).ok()?)
+    }
+
+    fn j(&self) -> J {
+        J::obj().with("file", self.path.display().to_string()).with("device", self.device.to_string()).with("node", self.node.to_string()).with("len", self.len).with("changed", self.changed.to_string())
+    }
+
+    fn read(from: &J) -> Option<Seen> {
+        let number = |key: &str| from.str(key)?.parse().ok();
+        Some(Seen { path: PathBuf::from(from.str("file")?), device: number("device")?, node: number("node")?, len: from.num("len")? as u64, changed: from.str("changed")?.parse().ok()? })
+    }
+
+    /// The picture, if the file still is what it was.
+    fn picture(&self) -> Option<Vec<u8>> {
+        let mut file = std::fs::File::open(&self.path).ok()?;
+        if Seen::of(&self.path, &file.metadata().ok()?).as_ref() != Some(self) {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(self.len as usize);
+        std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
+        Some(bytes)
+    }
+}
+
+/// The pictures of a conversation kept nowhere that are written down nowhere
+/// else: in files that lose their names as soon as they are made, so that
+/// nothing of them stays, after a crash too.
+#[derive(Debug)]
+struct Loose {
+    path: PathBuf,
+    /// The last two, each with its number and how much it has.
+    files: VecDeque<(u64, std::fs::File, u64)>,
+}
+
+impl Loose {
+    /// Puts a picture down: the number of its file, where it begins there,
+    /// and its length.
+    fn put(&mut self, bytes: &[u8]) -> std::io::Result<(u64, u64, usize)> {
+        if self.files.back().is_none_or(|(_, _, len)| len + bytes.len() as u64 > LOOSE_MAX) {
+            let number = self.files.back().map_or(0, |(number, _, _)| number + 1);
+            let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&self.path)?;
+            std::fs::remove_file(&self.path)?;
+            self.files.push_back((number, file, 0));
+            if self.files.len() > 2 {
+                self.files.pop_front();
+            }
+        }
+        let Some((number, file, len)) = self.files.back_mut() else { return Err(std::io::ErrorKind::NotFound.into()) };
+        let at = *len;
+        file.write_all_at(bytes, at)?;
+        *len += bytes.len() as u64;
+        Ok((*number, at, bytes.len()))
+    }
+
+    fn picture(&self, (number, at, len): (u64, u64, usize)) -> Option<Vec<u8>> {
+        let (_, file, _) = self.files.iter().find(|(n, _, _)| *n == number)?;
+        let mut bytes = vec![0; len];
+        file.read_exact_at(&mut bytes, at).ok()?;
+        Some(bytes)
+    }
+}
+
+/// Where the pictures of one item are.
+#[derive(Debug, Clone)]
+enum Whence {
+    Place(Place),
+    Seen(Seen),
+    Loose(Vec<(u64, u64, usize)>),
+}
+
 /// What a record an agent wrote down has of the call, or the message, that
 /// is called `key` there.
 fn content<'a>(record: &'a J, key: &str) -> Option<&'a J> {
@@ -314,7 +425,8 @@ pub struct Shelf {
     folder: Option<PathBuf>,
     /// How much it holds.
     most: u64,
-    places: HashMap<String, Place>,
+    loose: Option<Loose>,
+    places: HashMap<String, Whence>,
     /// Places read in with items said elsewhere, to be put on the shelf.
     waiting: Vec<(String, Place)>,
     copying: Option<std::thread::JoinHandle<()>>,
@@ -357,6 +469,12 @@ impl Shelf {
         Shelf { folder, most: SHELF_MAX, ..Shelf::default() }
     }
 
+    /// That of a conversation kept nowhere: what is written down nowhere
+    /// else goes to files made at `path`, which lose their name at once.
+    pub fn loose(path: PathBuf) -> Shelf {
+        Shelf { loose: Some(Loose { path, files: VecDeque::new() }), ..Shelf::default() }
+    }
+
     /// Takes in where the pictures of item `id` are, as its driver said.
     pub fn take(&mut self, id: &str, from: &J) {
         self.out.retain(|(out, _, _)| out != id);
@@ -364,12 +482,27 @@ impl Shelf {
             if self.folder.is_some() {
                 self.waiting.push((id.to_owned(), place.clone()));
             }
-            self.places.insert(id.to_owned(), place);
+            self.places.insert(id.to_owned(), Whence::Place(place));
             return;
         }
-        let (Some(folder), J::Arr(all)) = (&self.folder, from) else { return };
-        for (n, data) in all.iter().enumerate() {
-            let Some(bytes) = data.as_str().and_then(|data| crate::resume::base64(data.as_bytes())) else { continue };
+        let all: Vec<Option<Vec<u8>>> = match (Seen::read(from), from) {
+            (Some(seen), _) if self.folder.is_none() && !from.flag("fresh") => {
+                self.places.insert(id.to_owned(), Whence::Seen(seen));
+                return;
+            }
+            (Some(seen), _) => vec![seen.picture()],
+            (None, J::Arr(all)) => all.iter().map(|data| crate::resume::base64(data.as_str()?.as_bytes())).collect(),
+            _ => return,
+        };
+        if let Some(loose) = &mut self.loose {
+            let nowhere = (u64::MAX, 0, 0);
+            let there = all.iter().map(|bytes| bytes.as_ref().and_then(|bytes| loose.put(bytes).ok()).unwrap_or(nowhere)).collect();
+            self.places.insert(id.to_owned(), Whence::Loose(there));
+            return;
+        }
+        let Some(folder) = &self.folder else { return };
+        for (n, bytes) in all.into_iter().enumerate() {
+            let Some(bytes) = bytes else { continue };
             let held = shelved(folder);
             let mut over = (held.iter().map(|(_, size, _)| size).sum::<u64>() + bytes.len() as u64).saturating_sub(self.most);
             for (_, size, oldest) in held {
@@ -443,7 +576,11 @@ impl Shelf {
         if let Some(path) = path {
             return file(Path::new(path));
         }
-        self.folder.as_deref().and_then(|folder| file(&named(folder, id, n))).or_else(|| self.places.get(id)?.picture(n))
+        self.folder.as_deref().and_then(|folder| file(&named(folder, id, n))).or_else(|| match self.places.get(id)? {
+            Whence::Place(place) => place.picture(n),
+            Whence::Seen(seen) => seen.picture().filter(|_| n == 0),
+            Whence::Loose(there) => self.loose.as_ref()?.picture(*there.get(n)?),
+        })
     }
 }
 

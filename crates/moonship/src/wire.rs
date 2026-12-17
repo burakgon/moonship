@@ -299,7 +299,7 @@ pub enum Reply {
     /// process, and the Terminal's Status, its kind and message.
     /// `reports`: how many Status reports the Terminal has made, so that
     /// one ask is told from the next.
-    Talk { session: String, folder: String, pid: i32, status: String, kind: String, message: String, reports: u64 },
+    Talk { session: String, folder: String, pid: i32, status: String, kind: String, message: String, reports: u64, agent: String },
 }
 
 /// What the Sidebar shows of a Terminal: its title, the program it was
@@ -737,7 +737,9 @@ impl Reply {
             Reply::Text { text } => w.tag(18).str(text),
             Reply::ProjectSnapshot(snapshot) => { snapshot.write(w.tag(25)); &mut w }
             Reply::Moved { at, start } => w.tag(19).u64(at.0).u32(at.1).u64(*start),
-            Reply::Talk { session, folder, pid, status, kind, message, reports } => w.tag(26).str(session).str(folder).u32(*pid as u32).str(status).str(kind).str(message).u64(*reports),
+            Reply::Talk { session, folder, pid, status, kind, message, reports, agent } => {
+                w.tag(26).str(session).str(folder).u32(*pid as u32).str(status).str(kind).str(message).u64(*reports).str(agent)
+            }
         };
         w.finish()
     }
@@ -820,7 +822,7 @@ impl Reply {
             18 => Reply::Text { text: r.str()? },
             19 => Reply::Moved { at: (r.u64()?, r.u32()?), start: r.u64()? },
             // What a newer Core adds at its end is left unread.
-            26 => return Some(Reply::Talk { session: r.str()?, folder: r.str()?, pid: r.u32()? as i32, status: r.str()?, kind: r.str()?, message: r.str()?, reports: r.u64()? }),
+            26 => return Some(Reply::Talk { session: r.str()?, folder: r.str()?, pid: r.u32()? as i32, status: r.str()?, kind: r.str()?, message: r.str()?, reports: r.u64()?, agent: r.str().unwrap_or_else(|| "claude".into()) }),
             _ => return None,
         };
         r.end(reply)
@@ -1269,8 +1271,11 @@ mod tests {
         for backwards in [true, false] {
             check(Request::CopyFind { id: 3, from, text: "word".into(), backwards });
         }
-        let talk = Reply::Talk { session: "8f0c".into(), folder: "/tmp/orbit".into(), pid: 4242, status: "blocked".into(), kind: "permission".into(), message: "approve Bash: ls".into(), reports: 7 };
-        assert_eq!(Reply::decode(&talk.encode()[4..]), Some(talk));
+        let talk = Reply::Talk { session: "8f0c".into(), folder: "/tmp/orbit".into(), pid: 4242, status: "blocked".into(), kind: "permission".into(), message: "approve Bash: ls".into(), reports: 7, agent: "codex".into() };
+        let bytes = talk.encode();
+        assert_eq!(Reply::decode(&bytes[4..]), Some(talk));
+        // A Core of before knew Claude Code's alone, and named nobody.
+        assert!(matches!(Reply::decode(&bytes[4..bytes.len() - 4 - 5]), Some(Reply::Talk { agent, reports: 7, .. }) if agent == "claude"));
         let reply = Reply::Moved { at: from, start: from.0 - 8 };
         assert_eq!(Reply::decode(&reply.encode()[4..]), Some(reply));
         let invalid = Writer::default().tag(31).u32(3).u64(2).u32(5).u32(255).u32(1).str("").finish();

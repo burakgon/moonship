@@ -51,7 +51,7 @@ impl Client {
     }
 
     /// Whether the chat ended the connection within five seconds.
-    fn ends(&mut self) -> bool {
+    pub(super) fn ends(&mut self) -> bool {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             match self.lines.recv_timeout(Duration::from_millis(100)) {

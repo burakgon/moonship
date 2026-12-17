@@ -478,38 +478,53 @@ fn program(start: Start) -> Result<(), String> {
     host.run()
 }
 
-/// `moonship chat follow TERMINAL`: the Claude Code conversation that goes
-/// on in Terminal `terminal`, shown as a chat at the Terminal's socket
-/// without stopping it, until a minute after its last client. Two started
-/// at once: the first serves both.
+/// `moonship chat follow TERMINAL`: the conversation that goes on in an
+/// agent's own program in Terminal `terminal`, shown as a chat at the
+/// Terminal's socket without stopping it, until a minute after its last
+/// client. Two started at once: the first serves both.
 fn follow(terminal: &str) -> Result<(), String> {
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
     let path = host::socket_path(&terminal.to_string());
     if UnixStream::connect(&path).is_ok() {
         return Ok(());
     }
-    let mut follow = drive::follow::Follow::open(terminal)?;
+    let (watch, told) = drive::watch::Watch::open(terminal)?;
+    let (agent, name) = match told.agent.as_str() {
+        "claude" => ("claude", "Claude Code"),
+        "codex" => ("codex", "Codex"),
+        _ => return Err("This Moonship cannot show that agent's conversation.".into()),
+    };
     let listener = match host::listen(&path, false) {
         Ok(listener) => listener,
         Err(_) if UnixStream::connect(&path).is_ok() => return Ok(()),
         Err(why) => return Err(why),
     };
-    follow.read();
+    let session = told.session.clone();
+    let (driver, folder): (Box<dyn drive::Driver>, String) = if agent == "codex" {
+        let joined = drive::codex::joined::Joined::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
+        let folder = joined.folder().to_owned();
+        (Box::new(joined), folder)
+    } else {
+        let mut follow = drive::follow::Follow::new(watch, told);
+        follow.read();
+        let folder = follow.folder().to_owned();
+        (Box::new(follow), folder)
+    };
     let chat = journal::new_id()?;
     let head = J::obj()
         .with("chat", chat.as_str())
-        .with("agent", "claude")
-        .with("name", "Claude Code")
-        .with("folder", follow.folder())
-        .with("session", follow.session())
+        .with("agent", agent)
+        .with("name", name)
+        .with("folder", folder)
+        .with("session", session)
         .with("version", env!("CARGO_PKG_VERSION"))
         .with("created", js::now_ms());
     let fleeting = path.with_file_name(format!("follow-{}.jsonl", std::process::id()));
     let talk = talk::Talk::fleeting(&chat, head, &fleeting)?;
     // Nothing is shown here: it has no Terminal of its own.
-    let mut show = show::Show::new("claude", false);
+    let mut show = show::Show::new(agent, false);
     show.pause(true);
-    host::Host::new(talk, Box::new(follow), show, listener, path, None)?.run()
+    host::Host::new(talk, driver, show, listener, path, None)?.run()
 }
 
 /// Whether the program at `path` that follows a conversation is gone: it
@@ -536,6 +551,25 @@ fn gave_way(path: &std::path::Path) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     }
     !path.exists()
+}
+
+/// Tells whoever came to `listener`, at `path`, for a chat `why` there is
+/// none: the one that started this does within a moment. The next starts
+/// another.
+fn tell(listener: &std::os::unix::net::UnixListener, path: &std::path::Path, why: &str) {
+    let line = J::obj().with("error", why).text() + "\n";
+    let until = Instant::now() + Duration::from_secs(1);
+    let _ = listener.set_nonblocking(true);
+    let mut told = false;
+    while Instant::now() < until {
+        match listener.accept() {
+            Ok((mut client, _)) => told |= client.write_all(line.as_bytes()).is_ok(),
+            Err(_) if told && !path.exists() => break,
+            Err(_) if told => drop(std::fs::remove_file(path)),
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    let _ = std::fs::remove_file(path);
 }
 
 /// A connection to the chat of Terminal `terminal` on this computer: its

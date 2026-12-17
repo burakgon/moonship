@@ -10,22 +10,16 @@
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
+use super::watch::{EVERY, Told, Watch};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
-use crate::wire::{Reply, Request};
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod asked;
 
-/// How often the transcript and the Core are looked at while a client is
-/// there.
-const EVERY: Duration = Duration::from_millis(250);
-/// How long it waits for a client once the last has gone.
-const ALONE: Duration = Duration::from_secs(60);
 /// Of a long conversation, how much of its end keeps the steps' outputs
 /// and diffs.
 const KEPT: u64 = 16 << 20;
@@ -77,23 +71,9 @@ enum Step {
     Lands,
 }
 
-/// What the Terminal's program does, as the Core tells it.
-#[derive(Debug, Default, Clone, PartialEq)]
-struct Told {
-    /// The process the conversation goes on in, and its session.
-    pid: i32,
-    session: String,
-    folder: String,
-    status: String,
-    kind: String,
-    message: String,
-    reports: u64,
-}
-
 #[derive(Debug)]
 pub struct Follow {
-    terminal: u32,
-    core: Option<UnixStream>,
+    watch: Watch,
     told: Told,
     /// The sessions it has followed: another one after each `/clear`.
     served: Vec<String>,
@@ -104,9 +84,6 @@ pub struct Follow {
     partial: Vec<u8>,
     reader: Transcript,
     events: Vec<Event>,
-    next: Instant,
-    clients: usize,
-    alone: Option<Instant>,
     over: bool,
     /// The turn one Esc was pressed in: never a second.
     stopped: Option<String>,
@@ -144,30 +121,11 @@ pub struct Follow {
     notes: u32,
 }
 
-/// The ask of the Core, or why there is none.
-fn ask(core: &mut UnixStream, terminal: u32) -> std::io::Result<Result<Told, String>> {
-    match crate::cli::exchange(core, &Request::Talk { id: terminal })? {
-        Reply::Talk { session, folder, pid, status, kind, message, reports } => Ok(Ok(Told { pid, session, folder, status, kind, message, reports })),
-        Reply::Failed { reason } => Ok(Err(reason)),
-        _ => Ok(Err("This Moonship cannot show a Terminal's conversation.".into())),
-    }
-}
-
-fn core() -> Option<UnixStream> {
-    let core = crate::cli::connect_running().ok().flatten()?;
-    let _ = core.set_read_timeout(Some(Duration::from_secs(2)));
-    Some(core)
-}
-
 impl Follow {
-    /// The conversation in Terminal `terminal`, as the Core tells of it:
-    /// `read` reads it.
-    pub fn open(terminal: u32) -> Result<Follow, String> {
-        let mut core = core().ok_or("Moonship is not running.")?;
-        let told = ask(&mut core, terminal).map_err(|e| e.to_string())??;
-        Ok(Follow {
-            terminal,
-            core: Some(core),
+    /// The conversation the Core `told` of: `read` reads it.
+    pub fn new(watch: Watch, told: Told) -> Follow {
+        Follow {
+            watch,
             reader: Transcript::new(&told.folder),
             told,
             served: Vec::new(),
@@ -176,9 +134,6 @@ impl Follow {
             read: 0,
             partial: Vec::new(),
             events: Vec::new(),
-            next: Instant::now(),
-            clients: 0,
-            alone: Some(Instant::now()),
             over: false,
             stopped: None,
             card: None,
@@ -197,7 +152,7 @@ impl Follow {
             lands: std::env::var("MOONSHIP_FOLLOW_LANDS_MS").ok().and_then(|ms| ms.parse().ok()).map_or(LANDS, Duration::from_millis),
             drawn: None,
             notes: 0,
-        })
+        }
     }
 
     /// Reads the conversation so far.
@@ -210,11 +165,6 @@ impl Follow {
             self.reader.finish("done");
             self.tell();
         }
-    }
-
-    /// The session, as the chat's head names it.
-    pub fn session(&self) -> &str {
-        &self.told.session
     }
 
     pub fn folder(&self) -> &str {
@@ -484,50 +434,35 @@ impl Follow {
 
     /// The Terminal's screen as it is now.
     fn screen(&self) -> Result<vt::Screen, String> {
-        crate::screen_of(&self.terminal.to_string())
+        crate::screen_of(&self.watch.terminal.to_string())
     }
 
     /// Writes into the Terminal, as keys typed there, while it shows this
     /// conversation still: Claude Code's list of sessions has a prompt, too,
     /// where words begin a new one.
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        if self.core.is_none() {
-            self.core = core();
-        }
-        let failed = || "The Terminal could not be written to.".to_owned();
-        let core = self.core.as_mut().ok_or_else(failed)?;
-        let there = ask(core, self.terminal).map(|told| told.is_ok_and(|told| told.pid == self.told.pid));
-        match there.and_then(|there| if there { crate::cli::exchange(core, &Request::Write { id: self.terminal, bytes: bytes.to_vec() }).map(Some) } else { Ok(None) }) {
-            Ok(None) => Err(ELSEWHERE.into()),
-            Ok(Some(Reply::Failed { .. })) => Err(failed()),
-            Ok(Some(_)) => Ok(()),
-            Err(_) => {
-                self.core = None;
-                Err(failed())
-            }
+        let pid = self.told.pid;
+        match self.watch.write(bytes, |told| told.pid == pid) {
+            Some(true) => Ok(()),
+            Some(false) => Err(ELSEWHERE.into()),
+            None => Err("The Terminal could not be written to.".into()),
         }
     }
 
     /// Asks the Core what goes on in the Terminal.
     fn hear(&mut self, now: Instant) {
-        self.next = now + EVERY;
-        if self.core.is_none() {
-            self.core = core();
-        }
-        let Some(core) = self.core.as_mut() else { return };
-        match ask(core, self.terminal) {
-            Ok(Ok(told)) if told.pid != self.told.pid => self.end(now),
-            Ok(Ok(told)) => {
+        match self.watch.hear(now) {
+            Some(Ok(told)) if told.pid != self.told.pid => self.end(now),
+            Some(Ok(told)) => {
                 self.heard(told);
                 self.landed(now);
                 self.look();
             }
-            Ok(Err(_)) => self.end(now),
-            // The Core went, as for an update: the next is asked.
-            Err(_) => self.core = None,
+            Some(Err(_)) => self.end(now),
+            None => return,
         }
         if self.held.is_some() {
-            self.next = now + STEP;
+            self.watch.again(now + STEP);
         }
     }
 
@@ -818,14 +753,7 @@ impl Driver for Follow {
     }
 
     fn clients(&mut self, count: usize) {
-        if count == self.clients {
-            return;
-        }
-        if count > 0 && self.clients == 0 {
-            self.next = Instant::now();
-        }
-        self.clients = count;
-        self.alone = (count == 0).then(Instant::now);
+        self.watch.clients(count);
     }
 
     fn wake(&self) -> Option<Instant> {
@@ -833,21 +761,17 @@ impl Driver for Follow {
             return Some(Instant::now());
         }
         let typing = self.out.front().map(|o| o.at).or(self.drawn);
-        let polling = match self.alone {
-            Some(since) => since + ALONE,
-            None => self.next,
-        };
-        [Some(polling), typing].into_iter().flatten().min()
+        [Some(self.watch.wake()), typing].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
-        if self.alone.is_some_and(|since| now >= since + ALONE) && self.out.is_empty() {
+        if self.watch.left(now) && self.out.is_empty() {
             self.over = true;
             return;
         }
         self.typing(now);
         self.drawn(now);
-        if (self.clients > 0 || !self.out.is_empty()) && now >= self.next {
+        if self.watch.due(now, !self.out.is_empty()) {
             self.hear(now);
         }
     }

@@ -10,6 +10,7 @@ mod browser;
 mod capabilities;
 mod chat;
 mod claude;
+mod codex;
 mod cli;
 mod consult;
 mod directory;

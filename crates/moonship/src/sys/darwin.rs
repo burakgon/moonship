@@ -30,6 +30,7 @@ unsafe extern "C" {
         timeout: *const Timespec,
     ) -> c_int;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+    fn sysctl(name: *mut c_int, parts: u32, old: *mut c_void, size: *mut usize, new: *mut c_void, new_size: usize) -> c_int;
     fn proc_listpgrppids(group: Pid, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_listchildpids(pid: Pid, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
@@ -203,6 +204,41 @@ pub fn folder(pid: Pid) -> Option<String> {
     let path = &info[WORKING_FOLDER..WORKING_FOLDER + MAXPATHLEN];
     let path = &path[..path.iter().position(|&b| b == 0)?];
     String::from_utf8(path.to_vec()).ok().filter(|path| path.starts_with('/'))
+}
+
+/// The variable `name` in the environment this user's process `pid` was
+/// started with.
+pub fn variable(pid: Pid, name: &str) -> Option<std::ffi::OsString> {
+    use std::os::unix::ffi::OsStringExt;
+    // CTL_KERN, KERN_PROCARGS2.
+    let (mut asked, mut size) = ([1, 49, pid], 0usize);
+    // SAFETY: with no room given, the kernel writes the size alone; then no
+    // more than the size of the buffer it is given.
+    unsafe {
+        if sysctl(asked.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
+            return None;
+        }
+        let mut raw = vec![0u8; size];
+        if sysctl(asked.as_mut_ptr(), 3, raw.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) != 0 {
+            return None;
+        }
+        raw.truncate(size);
+        super::variable_in(environment(&raw)?, name).map(std::ffi::OsString::from_vec)
+    }
+}
+
+/// Where the environment begins in what KERN_PROCARGS2 gives: the count of
+/// arguments, the program's path and the NULs that fill it up, the
+/// arguments, then the variables.
+fn environment(raw: &[u8]) -> Option<&[u8]> {
+    let count = i32::from_ne_bytes(raw.get(..4)?.try_into().ok()?);
+    let path = raw.get(4..)?;
+    let path = &path[path.iter().position(|&b| b == 0)?..];
+    let mut rest = &path[path.iter().position(|&b| b != 0)?..];
+    for _ in 0..count {
+        rest = &rest[rest.iter().position(|&b| b == 0)? + 1..];
+    }
+    Some(rest)
 }
 
 /// `struct termios`.

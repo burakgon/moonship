@@ -1,12 +1,16 @@
 //! Codex over `codex app-server`: JSON-RPC 2.0, one object a line, both
 //! ways (t3.md 2.2, orca.md 2.2, `codex-json/`, Codex 0.178). One process
-//! per chat, one thread in it. Item ids are Codex's own.
+//! per chat, one thread in it. Item ids are Codex's own. `joined` is for a
+//! conversation that goes on in a Terminal; `items` is what both tell.
 //!
 //! Not offered yet: no real turn has run through this file, as Codex had
 //! no quota left while it was written; only its handshake, `model/list`
 //! and an ephemeral `thread/start` were tried on the real one. Set
 //! `PROVEN` once a real turn with an approval has run through it; until
 //! then `moonship chat --agent codex --unproven` starts it, for tests.
+
+pub mod items;
+pub mod joined;
 
 use super::process::Process;
 use super::{Driver, Event, Message};
@@ -27,8 +31,8 @@ const BOOT: Duration = Duration::from_secs(60);
 #[derive(Debug)]
 struct Ask {
     request: J,
-    kind: String,
-    input: J,
+    method: String,
+    params: J,
     item: J,
 }
 
@@ -141,27 +145,7 @@ impl Codex {
     }
 
     fn options(&self) -> J {
-        let model = self.model.clone().unwrap_or_default();
-        let found = self.models.iter().find(|m| m.str("id") == Some(model.as_str()));
-        let choices: Vec<J> = self
-            .models
-            .iter()
-            .filter(|m| !m.flag("hidden"))
-            .map(|m| J::obj().with("id", m.str("id").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default()).with("about", m.str("description").unwrap_or_default()))
-            .collect();
-        let shown = found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned();
-        let mut options = vec![J::obj().with("id", "model").with("name", "Model").with("value", model.as_str()).with("shown", shown).with("choices", J::Arr(choices))];
-        let efforts: Vec<J> = found
-            .map(|m| m.arr("supportedReasoningEfforts").to_vec())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|e| e.str("reasoningEffort"))
-            .map(|e| J::obj().with("id", e).with("name", crate::models::effort_label(e)))
-            .collect();
-        if !efforts.is_empty() {
-            let value = self.effort.clone().unwrap_or_default();
-            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value.as_str()).with("shown", crate::models::effort_label(&value)).with("choices", J::Arr(efforts)));
-        }
+        let mut options = items::options(&self.models, self.model.as_deref().unwrap_or_default(), self.effort.as_deref().unwrap_or_default());
         let mode = self.mode.clone().unwrap_or_else(|| "settings".into());
         let modes = [("settings", "As in your settings", "Codex's own"), ("ask", "Ask before edits", "untrusted, read-only"), ("edit", "Edit without asking", "on-request, workspace-write"), ("full", "Full access", "never, danger-full-access")];
         let shown = modes.iter().find(|m| m.0 == mode).map_or("As in your settings", |m| m.1);
@@ -290,24 +274,15 @@ impl Codex {
                 }
             }
             "turn/completed" => {
-                let turn = params.get("turn").cloned().unwrap_or_default();
-                let how = match turn.str("status") {
-                    Some("completed") => "done",
-                    Some("interrupted") => "stopped",
-                    _ => "failed",
-                };
-                if how == "failed" {
-                    let words = turn.get("error").and_then(|e| e.str("message")).unwrap_or("The turn failed.").to_owned();
-                    self.note("bad", &words);
+                let (how, why) = items::ended(&params.get("turn").cloned().unwrap_or_default());
+                if let Some(why) = why {
+                    self.note("bad", &why);
                 }
                 self.end(how);
             }
             "thread/tokenUsage/updated" => {
-                let usage = params.get("tokenUsage").cloned().unwrap_or_default();
-                // The last request's, not the total, fills the window.
-                let used = usage.get("last").and_then(|l| l.num("totalTokens").or_else(|| l.num("inputTokens"))).unwrap_or(0.0);
-                if let Some(of) = usage.num("modelContextWindow") {
-                    self.events.push(Event::State(J::obj().with("context", J::obj().with("used", used).with("of", of))));
+                if let Some(context) = items::context(&params) {
+                    self.events.push(Event::State(J::obj().with("context", context)));
                 }
             }
             "error" => {
@@ -320,86 +295,18 @@ impl Codex {
 
     fn item(&mut self, item: J, done: bool) {
         let id = item.str("id").unwrap_or_default().to_owned();
-        let open = !done;
-        let out = match item.str("type").unwrap_or_default() {
-            "userMessage" => {
-                if let Some(client) = item.str("clientId")
-                    && let Some((our, started)) = self.sent.get_mut(client)
-                    && !*started
-                {
-                    *started = true;
-                    let our = our.clone();
-                    self.events.push(Event::Sent(our));
-                }
-                None
+        if item.str("type") == Some("userMessage") {
+            if let Some(client) = item.str("clientId")
+                && let Some((our, started)) = self.sent.get_mut(client)
+                && !*started
+            {
+                *started = true;
+                let our = our.clone();
+                self.events.push(Event::Sent(our));
             }
-            "agentMessage" => Some(J::obj().with("kind", "text").with("text", item.str("text").unwrap_or_default())),
-            "reasoning" => {
-                let text = item.arr("summary").iter().filter_map(J::as_str).collect::<Vec<_>>().join("\n");
-                Some(J::obj().with("kind", "thought").with("text", text))
-            }
-            "commandExecution" => {
-                let failed = item.str("status") == Some("failed") || item.num("exitCode").is_some_and(|c| c != 0.0);
-                let mut step = J::obj()
-                    .with("kind", "step")
-                    .with("verb", "run")
-                    .with("title", if done { "Ran" } else { "Running" })
-                    .with("what", item.str("command").unwrap_or_default())
-                    .with("state", if !done { "doing" } else if failed { "failed" } else { "done" });
-                if done {
-                    step.set("out", item.str("aggregatedOutput").unwrap_or_default());
-                    if let Some(code) = item.num("exitCode") {
-                        step.set("exit", code);
-                    }
-                    if let Some(ms) = item.num("durationMs") {
-                        step.set("ms", ms);
-                    }
-                } else {
-                    step.set("out", "");
-                }
-                Some(step)
-            }
-            "fileChange" => {
-                let changes = item.arr("changes");
-                let paths: Vec<String> = changes.iter().filter_map(|c| c.str("path")).map(|p| p.strip_prefix(&self.folder).map(|r| r.trim_start_matches('/')).unwrap_or(p).to_owned()).collect();
-                let mut diff = String::new();
-                let (mut add, mut del) = (0, 0);
-                for (change, path) in changes.iter().zip(&paths) {
-                    // Codex's diffs have no headers of their own.
-                    diff += &format!("--- a/{path}\n+++ b/{path}\n");
-                    for line in change.str("diff").unwrap_or_default().lines() {
-                        add += usize::from(line.starts_with('+') && !line.starts_with("+++"));
-                        del += usize::from(line.starts_with('-') && !line.starts_with("---"));
-                        diff += line;
-                        diff.push('\n');
-                    }
-                }
-                let state = match (done, item.str("status")) {
-                    (false, _) => "doing",
-                    (true, Some("failed")) => "failed",
-                    (true, Some("declined")) => "refused",
-                    _ => "done",
-                };
-                Some(J::obj().with("kind", "step").with("verb", "edit").with("title", if done { "Edited" } else { "Editing" }).with("what", paths.join(", ")).with("state", state).with("add", add).with("del", del).with("diff", diff))
-            }
-            "mcpToolCall" | "dynamicToolCall" => Some(
-                J::obj()
-                    .with("kind", "step")
-                    .with("verb", "tool")
-                    .with("title", if done { "Called" } else { "Calling" })
-                    .with("what", format!("{} · {}", item.str("server").or_else(|| item.str("namespace")).unwrap_or_default(), item.str("tool").unwrap_or_default()))
-                    .with("state", if done { "done" } else { "doing" }),
-            ),
-            "webSearch" => Some(J::obj().with("kind", "step").with("verb", "fetch").with("title", if done { "Searched the web" } else { "Searching the web" }).with("what", item.str("query").unwrap_or_default()).with("state", if done { "done" } else { "doing" })),
-            "contextCompaction" if done => Some(J::obj().with("kind", "note").with("tone", "plain").with("text", "Context compacted.")),
-            _ => None,
-        };
-        let Some(mut out) = out else { return };
-        out.set("id", id.as_str());
-        if open && matches!(out.str("kind"), Some("text" | "thought")) {
-            out.set("open", true);
+            return;
         }
-        let out = J::Obj([vec![("id".to_owned(), J::Str(id.clone()))], out.members().iter().filter(|(k, _)| k != "id").cloned().collect()].concat());
+        let Some(out) = items::item(&item, done, &self.folder) else { return };
         self.items.insert(id, out.clone());
         self.events.push(Event::Set(out));
     }
@@ -407,87 +314,20 @@ impl Codex {
     /// Codex asks: a card for the person, or an answer it is given at once.
     fn asked(&mut self, id: &J, method: &str, params: J) {
         let key = format!("ask-{}", match id { J::Num(n) => n.to_string(), J::Str(s) => s.clone(), _ => "0".into() });
-        let mut item = J::obj().with("id", key.as_str()).with("kind", "ask").with("state", "open");
-        if let Some(step) = params.str("itemId") {
-            item.set("step", step);
-        }
-        match method {
-            "item/commandExecution/requestApproval" => {
-                let command = params.str("command").unwrap_or_default().to_owned();
-                item.set("of", "allow");
-                item.set("title", "Run this command?");
-                if command.is_empty() {
-                    item.set("partial", super::PARTIAL);
-                } else {
-                    item.set("code", command.as_str());
-                }
-                if let Some(why) = params.str("reason") {
-                    item.set("why", why);
-                }
-                // Codex keeps a session answer for this exact command only.
-                let choices = vec![
-                    J::obj().with("id", "allow").with("name", "Allow").with("main", true),
-                    J::obj()
-                        .with("id", "always")
-                        .with("name", if command.chars().count() <= 40 { format!("Always allow {command} in this chat") } else { "Always allow this command in this chat".to_owned() })
-                        .with("about", command.as_str())
-                        .with("standing", true),
-                    J::obj().with("id", "deny").with("name", "Don’t Allow").with("no", true),
-                ];
-                item.set("choices", J::Arr(choices));
-            }
-            "item/fileChange/requestApproval" => {
-                let change = params.str("itemId").and_then(|i| self.items.get(i)).cloned().unwrap_or_default();
-                item.set("of", "allow");
-                item.set("title", "Make these edits?");
-                if let Some(what) = change.str("what") {
-                    item.set("what", what);
-                }
-                match change.str("diff").filter(|d| !d.is_empty()) {
-                    Some(diff) => {
-                        item.set("code", diff);
-                        item.set("diff", diff);
-                    }
-                    // Codex names the change by its item only.
-                    None => item.set("partial", super::PARTIAL),
-                }
-                if let Some(why) = params.str("reason") {
-                    item.set("why", why);
-                }
-                let choices = vec![
-                    J::obj().with("id", "allow").with("name", "Allow").with("main", true),
-                    J::obj().with("id", "always").with("name", "Allow these edits for the rest of this chat").with("standing", true),
-                    J::obj().with("id", "deny").with("name", "Don’t Allow").with("no", true),
-                ];
-                item.set("choices", J::Arr(choices));
-            }
-            "item/tool/requestUserInput" => {
-                let questions: Vec<J> = params
-                    .arr("questions")
-                    .iter()
-                    .map(|q| {
-                        let choices: Vec<J> = q.arr("options").iter().map(|o| J::obj().with("id", o.str("label").unwrap_or_default()).with("name", o.str("label").unwrap_or_default()).with("about", o.str("description").unwrap_or_default())).collect();
-                        J::obj().with("id", q.str("id").unwrap_or_default()).with("title", q.str("question").or_else(|| q.str("header")).unwrap_or_default()).with("own", q.flag("isOther")).with("choices", J::Arr(choices))
-                    })
-                    .collect();
-                item.set("of", "choose");
-                item.set("title", questions.first().and_then(|q| q.str("title")).unwrap_or("A question"));
-                item.set("questions", J::Arr(questions));
-            }
-            "mcpServer/elicitation/request" => {
+        let change = params.str("itemId").and_then(|i| self.items.get(i));
+        let Some(item) = items::card(&key, method, &params, change) else {
+            if method == "mcpServer/elicitation/request" {
                 self.reply(id, J::obj().with("action", "decline"));
                 return;
             }
-            _ => {
-                // Never left waiting (t3.md, trap 9).
-                let error = J::obj().with("code", -32000.0).with("message", format!("Moonship does not answer {method}"));
-                if let Some(p) = self.process.as_mut() {
-                    p.say(&J::obj().with("id", id.clone()).with("error", error).text());
-                }
-                return;
+            // Never left waiting (t3.md, trap 9).
+            let error = J::obj().with("code", -32000.0).with("message", format!("Moonship does not answer {method}"));
+            if let Some(p) = self.process.as_mut() {
+                p.say(&J::obj().with("id", id.clone()).with("error", error).text());
             }
-        }
-        self.asks.insert(key, Ask { request: id.clone(), kind: method.to_owned(), input: params, item: item.clone() });
+            return;
+        };
+        self.asks.insert(key, Ask { request: id.clone(), method: method.to_owned(), params, item: item.clone() });
         self.events.push(Event::Set(item));
     }
 
@@ -534,24 +374,6 @@ impl Codex {
         }
         self.events.push(Event::State(J::obj().with("phase", J::Null)));
     }
-
-    fn input(message: &Message) -> J {
-        let mut input = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            if file.str("type").is_some_and(|t| t.starts_with("image/"))
-                && let Ok(bytes) = std::fs::read(path)
-            {
-                let url = format!("data:{};base64,{}", file.str("type").unwrap_or_default(), crate::resume::encoded(&bytes));
-                input.push(J::obj().with("type", "image").with("url", url));
-                continue;
-            }
-            text += &format!("\n\n[Attached file: {path}]");
-        }
-        input.push(J::obj().with("type", "text").with("text", text));
-        J::Arr(input)
-    }
 }
 
 impl Driver for Codex {
@@ -591,7 +413,7 @@ impl Driver for Codex {
         self.start()?;
         let uuid = super::claude::uuid_of(message.key);
         self.sent.insert(uuid.clone(), (message.id.to_owned(), false));
-        let input = Self::input(message);
+        let input = items::input(message.text, message.files, true);
         if message.steer {
             let turn = self.turn.clone().ok_or("Codex has no turn to read it in.")?;
             let params = J::obj().with("threadId", self.thread.as_str()).with("expectedTurnId", turn).with("input", input).with("clientUserMessageId", uuid);
@@ -619,21 +441,7 @@ impl Driver for Codex {
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let id = ask.str("id").unwrap_or_default();
         let info = self.asks.remove(id).ok_or("Codex no longer waits for this.")?;
-        let result = if info.kind == "item/tool/requestUserInput" {
-            let mut answers = J::obj();
-            for (question, values) in answer.get("answers").map(J::members).unwrap_or_default() {
-                answers.set(question, J::obj().with("answers", values.clone()));
-            }
-            J::obj().with("answers", answers)
-        } else {
-            let decision = match answer.str("choice") {
-                Some("allow") => "accept",
-                Some("always") => "acceptForSession",
-                _ => "decline",
-            };
-            J::obj().with("decision", decision)
-        };
-        self.reply(&info.request, result);
+        self.reply(&info.request, items::reply(&info.method, &info.params, answer));
         // "Don't, do this instead": the words go to the turn as a message.
         let mut told = false;
         if let (Some(words), Some(turn)) = (answer.str("words").filter(|w| !w.trim().is_empty()), self.turn.clone()) {
@@ -641,7 +449,6 @@ impl Driver for Codex {
             let input = J::Arr(vec![J::obj().with("type", "text").with("text", words)]);
             self.call("turn/steer", J::obj().with("threadId", self.thread.as_str()).with("expectedTurnId", turn).with("input", input), "steer", false);
         }
-        let _ = info.input;
         Ok(told)
     }
 
@@ -725,21 +532,5 @@ impl Driver for Codex {
         }
         command.current_dir(&self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN");
         Ok(command)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_change_without_headers_gets_them_and_its_counts() {
-        let mut codex = Codex::new("c", "/w", "t", None, None, None);
-        let item = J::parse(r#"{"type":"fileChange","id":"f1","status":"completed","changes":[{"path":"/w/src/a.rs","kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-a\n+b\n+c"}]}"#).unwrap();
-        codex.item(item, true);
-        let Event::Set(step) = codex.events.pop().unwrap() else { panic!() };
-        assert_eq!(step.str("diff"), Some("--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n+c\n"));
-        assert_eq!((step.num("add"), step.num("del")), (Some(2.0), Some(1.0)));
-        assert_eq!(step.str("id"), Some("f1"));
     }
 }

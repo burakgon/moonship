@@ -122,6 +122,14 @@ pub fn listener_id(pid: Pid, fd: RawFd, _address: std::net::SocketAddr) -> Optio
         .ok()
 }
 
+/// The variable `name` in the environment this user's process `pid` was
+/// started with.
+pub fn variable(pid: Pid, name: &str) -> Option<std::ffi::OsString> {
+    use std::os::unix::ffi::OsStringExt;
+    let raw = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    super::variable_in(&raw, name).map(std::ffi::OsString::from_vec)
+}
+
 pub fn folder(pid: Pid) -> Option<String> {
     std::fs::read_link(format!("/proc/{pid}/cwd"))
         .ok()?

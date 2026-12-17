@@ -1,0 +1,658 @@
+//! Codex's items, requests and answers in the chat's words: the same for a
+//! chat that runs a `codex app-server` of its own and for one that joins the
+//! server a Codex in a Terminal speaks with (`codex-ts/`, Codex 0.178).
+
+use crate::chat::drive::PARTIAL;
+use crate::chat::drive::claude::shown_path;
+use crate::chat::js::J;
+use crate::chat::pictures;
+use std::path::Path;
+
+/// A command as a person writes it. Codex gives the line its shell runs:
+/// `/bin/zsh -lc 'cargo test'`.
+pub fn bare(command: &str) -> String {
+    let script = |words: Vec<String>| match <[String; 3]>::try_from(words) {
+        Ok([shell, how, script]) if matches!(shell.rsplit('/').next(), Some("zsh" | "bash" | "sh" | "dash" | "fish")) && matches!(how.as_str(), "-lc" | "-c" | "-ic" | "-lic") => Some(script),
+        _ => None,
+    };
+    crate::settings::words(command).and_then(script).unwrap_or_else(|| command.to_owned())
+}
+
+/// How a step ended, from its `status`.
+fn state(item: &J, done: bool) -> &'static str {
+    match item.str("status") {
+        Some("failed") if done => "failed",
+        Some("declined") if done => "refused",
+        _ if done => "done",
+        _ => "doing",
+    }
+}
+
+/// A step: its verb, what it is called while it is done and after, what it
+/// is about, and how far it is.
+fn step(verb: &str, titles: (&str, &str), what: &str, state: &str) -> J {
+    let title = if state == "doing" { titles.0 } else { titles.1 };
+    J::obj().with("kind", "step").with("verb", verb).with("title", title).with("what", what).with("state", state)
+}
+
+/// Adds to `all` what it has not.
+fn once(all: &mut Vec<String>, one: String) {
+    if !one.is_empty() && !all.contains(&one) {
+        all.push(one);
+    }
+}
+
+/// A command: one that only looks, as Codex reads it, by what it looks at.
+fn ran(item: &J, done: bool, folder: &str) -> J {
+    let command = bare(item.str("command").unwrap_or_default());
+    let actions = item.arr("commandActions");
+    let kinds = |kind: &str| actions.iter().any(|a| a.str("type") == Some(kind));
+    let looks = !actions.is_empty() && actions.iter().all(|a| matches!(a.str("type"), Some("read" | "listFiles" | "search"))) && item.str("source") != Some("userShell");
+    let (mut read, mut sought) = (Vec::new(), Vec::new());
+    for action in actions.iter().filter(|_| looks) {
+        let path = action.str("path").filter(|p| !p.is_empty()).map(|p| shown_path(p, folder));
+        match (action.str("type"), action.str("query").filter(|q| !q.is_empty())) {
+            (Some("read"), _) => once(&mut read, path.or_else(|| action.str("name").map(str::to_owned)).unwrap_or_default()),
+            (Some("search"), Some(query)) => once(&mut sought, path.map_or_else(|| query.to_owned(), |path| format!("{query} in {path}"))),
+            _ => once(&mut sought, path.unwrap_or_default()),
+        }
+    }
+    let (out, exit) = (item.str("aggregatedOutput").unwrap_or_default(), item.num("exitCode"));
+    let mut state = state(item, done);
+    // A search that finds nothing says so with its exit code.
+    if state == "failed" && looks && exit == Some(1.0) && out.trim().is_empty() {
+        state = "done";
+    }
+    let mut step = if kinds("search") && looks && !sought.is_empty() {
+        step("search", ("Searching", "Searched"), &sought.join(", "), state)
+    } else if !read.is_empty() {
+        step("read", ("Reading", "Read"), &read.join(", "), state)
+    } else if looks {
+        step("search", ("Listing", "Listed"), if sought.is_empty() { &command } else { sought[0].as_str() }, state)
+    } else {
+        step("run", ("Running", "Ran"), &command, state)
+    };
+    step.set("out", out);
+    if done {
+        if let Some(code) = exit {
+            step.set("exit", code);
+        }
+        if let Some(ms) = item.num("durationMs") {
+            step.set("ms", ms);
+        }
+    }
+    step
+}
+
+/// A change to files, as one diff. Codex gives a new or deleted file bare,
+/// and a changed one without the lines that name it.
+fn changed(item: &J, done: bool, folder: &str) -> J {
+    let changes = item.arr("changes");
+    let kind = |c: &J| c.get("kind").and_then(|k| k.str("type")).unwrap_or("update").to_owned();
+    let (mut diff, mut add, mut del, mut paths) = (String::new(), 0u64, 0u64, Vec::new());
+    for change in changes {
+        let path = shown_path(change.str("path").unwrap_or_default(), folder);
+        let body = change.str("diff").unwrap_or_default();
+        let whole = |sign: char| body.lines().map(|line| format!("{sign}{line}\n")).collect::<String>();
+        let lines = body.lines().count() as u64;
+        match kind(change).as_str() {
+            "add" => {
+                diff += &format!("--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines} @@\n{}", whole('+'));
+                add += lines;
+            }
+            "delete" => {
+                diff += &format!("--- a/{path}\n+++ /dev/null\n@@ -1,{lines} +0,0 @@\n{}", whole('-'));
+                del += lines;
+            }
+            _ => {
+                let to = change.get("kind").and_then(|k| k.str("move_path")).map(|to| shown_path(to, folder));
+                let body = to.as_ref().and_then(|_| body.rsplit_once("\n\nMoved to: ")).map_or(body, |(body, _)| body);
+                diff += &format!("--- a/{path}\n+++ b/{}\n", to.as_deref().unwrap_or(&path));
+                for line in body.lines() {
+                    add += u64::from(line.starts_with('+') && !line.starts_with("+++"));
+                    del += u64::from(line.starts_with('-') && !line.starts_with("---"));
+                    diff += line;
+                    diff.push('\n');
+                }
+            }
+        }
+        once(&mut paths, path);
+    }
+    let all = |of: &str| !changes.is_empty() && changes.iter().all(|c| kind(c) == of);
+    let titles = if all("add") {
+        ("Writing", "Wrote")
+    } else if all("delete") {
+        ("Deleting", "Deleted")
+    } else {
+        ("Editing", "Edited")
+    };
+    step("edit", titles, &paths.join(", "), state(item, done)).with("add", add).with("del", del).with("diff", diff)
+}
+
+/// The words a tool gave.
+fn said(parts: &[J]) -> String {
+    let words = parts.iter().filter(|p| matches!(p.str("type"), Some("text" | "inputText" | "input_text"))).filter_map(|p| p.str("text"));
+    words.collect::<Vec<_>>().join("\n")
+}
+
+fn called(item: &J, done: bool) -> J {
+    let tool = item.str("tool").or_else(|| item.str("name")).unwrap_or_default();
+    let what = match item.str("server").or_else(|| item.str("namespace")).filter(|s| !s.is_empty()) {
+        Some(server) => format!("{server} · {tool}"),
+        None => tool.to_owned(),
+    };
+    let failed = item.get("success") == Some(&J::Bool(false)) || item.get("error").is_some_and(|e| *e != J::Null);
+    let mut step = step("tool", ("Calling", "Called"), &what, if done && failed { "failed" } else { state(item, done) });
+    let parts = item.get("result").and_then(|r| r.get("content")).or_else(|| item.get("contentItems"));
+    let words = item.get("error").and_then(|e| e.str("message")).map(str::to_owned).unwrap_or_else(|| said(parts.map(J::as_arr).unwrap_or_default()));
+    if !words.is_empty() {
+        step.set("out", words);
+    }
+    if let Some(ms) = item.num("durationMs") {
+        step.set("ms", ms);
+    }
+    pictures::give(&mut step, parts, None);
+    step
+}
+
+fn sought(item: &J, done: bool) -> J {
+    let action = item.get("action").cloned().unwrap_or_default();
+    let query = || {
+        let all: Vec<&str> = action.arr("queries").iter().filter_map(J::as_str).collect();
+        if all.is_empty() { action.str("query").or_else(|| item.str("query")).unwrap_or_default().to_owned() } else { all.join(", ") }
+    };
+    let state = if done { "done" } else { "doing" };
+    let url = action.str("url").unwrap_or_default();
+    match action.str("type") {
+        Some("openPage" | "open_page") if !url.is_empty() => step("fetch", ("Opening", "Opened"), url, state),
+        Some("findInPage" | "find_in_page") if !url.is_empty() => step("fetch", ("Searching", "Searched"), &format!("{} in {url}", action.str("pattern").unwrap_or_default()), state),
+        _ => step("fetch", ("Searching the web", "Searched the web"), &query(), state),
+    }
+}
+
+/// The first line of what a sub-agent is told.
+fn line(text: &str) -> &str {
+    text.trim().lines().next().unwrap_or_default()
+}
+
+fn asked(item: &J, done: bool) -> Option<J> {
+    let titles = match item.str("tool")? {
+        "spawnAgent" => ("Asking a sub-agent", "Asked a sub-agent"),
+        "sendInput" | "sendMessage" | "followupTask" => ("Telling a sub-agent", "Told a sub-agent"),
+        "wait" => ("Waiting for sub-agents", "Waited for sub-agents"),
+        _ => return None,
+    };
+    let mut step = step("agent", titles, line(item.str("prompt").unwrap_or_default()), state(item, done));
+    let words: Vec<&str> = item.get("agentsStates").map(J::members).unwrap_or_default().iter().filter_map(|(_, agent)| agent.str("message")).filter(|m| !m.trim().is_empty()).collect();
+    if done && !words.is_empty() {
+        step.set("out", words.join("\n\n"));
+    }
+    Some(step)
+}
+
+/// What a sub-agent did, told of it by its name.
+fn met(item: &J) -> Option<J> {
+    let title = match item.str("kind")? {
+        "started" => "Asked a sub-agent",
+        "interacted" => "Told a sub-agent",
+        "interrupted" => "Stopped a sub-agent",
+        _ => "Heard from a sub-agent",
+    };
+    let name = item.str("agentPath").unwrap_or_default().rsplit('/').next().unwrap_or_default();
+    Some(step("agent", (title, title), name, "done"))
+}
+
+/// How an item is called in the chat: as Codex calls it, while that fits.
+pub fn id(id: &str) -> String {
+    if id.len() <= 64 && !id.contains(['"', '\\']) {
+        return id.to_owned();
+    }
+    crate::sys::sha256(id.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The chat's item for one of Codex's that is `done` or goes on; none for
+/// what a chat does not show. What a person said is `user`'s.
+pub fn item(item: &J, done: bool, folder: &str) -> Option<J> {
+    let words = |key: &str| item.str(key).unwrap_or_default().to_owned();
+    let mut out = match item.str("type")? {
+        "agentMessage" | "plan" => J::obj().with("kind", "text").with("text", words("text")),
+        "reasoning" => {
+            let of = |key: &str| item.arr(key).iter().filter_map(J::as_str).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
+            let text = Some(of("summary")).filter(|t| !t.is_empty()).unwrap_or_else(|| of("content"));
+            if text.is_empty() {
+                return None;
+            }
+            J::obj().with("kind", "thought").with("text", text)
+        }
+        "commandExecution" => ran(item, done, folder),
+        "fileChange" => changed(item, done, folder),
+        "mcpToolCall" | "dynamicToolCall" => called(item, done),
+        // Of what a tool gave by another road only its pictures are told.
+        "functionCallOutput" => {
+            let mut step = called(item, done);
+            pictures::give(&mut step, item.get("output"), None);
+            step.get("pictures")?;
+            step
+        }
+        "collabAgentToolCall" => asked(item, done)?,
+        "subAgentActivity" => met(item)?,
+        "webSearch" => sought(item, done),
+        "imageView" => {
+            let path = item.str("path").unwrap_or_default();
+            let mut step = step("read", ("Looking at", "Looked at"), &shown_path(path, folder), if done { "done" } else { "doing" });
+            // The picture as it was then: the file may have changed since.
+            pictures::file(&mut step, Path::new(path), item.num("completedAtMs"));
+            step
+        }
+        "imageGeneration" => {
+            let mut step = step("tool", ("Making a picture", "Made a picture"), line(item.str("revisedPrompt").unwrap_or_default()), if item.get("failure").is_some_and(|f| *f != J::Null) { "failed" } else { state(item, done) });
+            match (item.str("result"), item.str("savedPath")) {
+                (Some(data), _) if !data.is_empty() => pictures::give(&mut step, Some(&J::Arr(vec![J::obj().with("type", "image").with("data", data)])), None),
+                (_, Some(path)) => pictures::file(&mut step, Path::new(path), None),
+                _ => {}
+            }
+            step
+        }
+        "sleep" => step("run", ("Waiting", "Waited"), &format!("{} s", (item.num("durationMs").unwrap_or(0.0) / 1000.0).round()), if done { "done" } else { "doing" }),
+        "enteredReviewMode" => J::obj().with("kind", "note").with("tone", "plain").with("text", format!("Review: {}", line(item.str("review").unwrap_or_default()))),
+        "exitedReviewMode" if done => J::obj().with("kind", "text").with("text", words("review")),
+        "contextCompaction" if done => J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted."),
+        _ => return None,
+    };
+    if !done && matches!(out.str("kind"), Some("text" | "thought")) {
+        out.set("open", true);
+    }
+    let J::Obj(mut members) = out else { return None };
+    members.insert(0, ("id".to_owned(), J::Str(id(item.str("id")?))));
+    Some(J::Obj(members))
+}
+
+/// What a person said to Codex, as an item of theirs that has no `id` yet.
+pub fn user(item: &J) -> J {
+    let content = item.arr("content");
+    let mut text = content.iter().filter(|p| p.str("type") == Some("text")).filter_map(|p| p.str("text")).collect::<Vec<_>>().join("\n");
+    let mut files = Vec::new();
+    for part in content {
+        let path = match part.str("type") {
+            Some("localImage") => part.str("path").unwrap_or_default(),
+            Some("image") => "",
+            _ => continue,
+        };
+        // Its mark in the words stands for the picture.
+        let mark = format!("[Image #{}]", files.len() + 1);
+        text = text.replacen(&mark, "", 1);
+        let name = path.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("Picture");
+        let mut file = J::obj().with("name", name).with("type", "image/png").with("bytes", 0u64);
+        if let Some(facts) = Some(path).filter(|p| !p.is_empty()).and_then(|p| pictures::of_file(Path::new(p))) {
+            file.set("type", facts.kind);
+            file.set("bytes", std::fs::metadata(path).map_or(0, |m| m.len()));
+            file.set("path", path);
+            file.set("w", u64::from(facts.width));
+            file.set("h", u64::from(facts.height));
+        }
+        files.push(file);
+    }
+    let mut user = J::obj().with("kind", "user").with("text", text.trim()).with("files", J::Arr(files)).with("state", "sent");
+    if content.iter().any(|p| p.str("type") == Some("image")) {
+        pictures::send(&mut user, item.get("content"), &[], None);
+    }
+    user
+}
+
+/// The answers Codex takes to a request, each as the chat's choice and as
+/// what it is told: those it names, else those it always takes.
+fn answers(method: &str, params: &J) -> Vec<(J, J)> {
+    let choice = |id: &str, name: &str| J::obj().with("id", id).with("name", name);
+    let plain = |decision: &str| J::obj().with("decision", decision);
+    if method == "item/permissions/requestApproval" {
+        let give = |scope: &str| J::obj().with("permissions", params.get("permissions").cloned().unwrap_or_default()).with("scope", scope);
+        return vec![
+            (choice("allow", "Allow").with("main", true), give("turn")),
+            (choice("always", "Allow in this chat").with("standing", true), give("session")),
+            (choice("deny", "Don’t Allow").with("no", true), J::obj().with("permissions", J::obj()).with("scope", "turn")),
+        ];
+    }
+    if method == "mcpServer/elicitation/request" {
+        let meta = params.get("_meta").cloned().unwrap_or_default();
+        let lasts = |how: &str| meta.get("persist").is_some_and(|p| p.as_str() == Some(how) || p.as_arr().iter().any(|p| p.as_str() == Some(how)));
+        let accept = || J::obj().with("action", "accept").with("content", J::obj());
+        let mut all = vec![(choice("allow", "Allow").with("main", true), accept())];
+        for (how, id, name) in [("session", "always", "Allow in this chat"), ("always", "ever", "Always allow")] {
+            if lasts(how) {
+                all.push((choice(id, name).with("standing", true), accept().with("_meta", J::obj().with("persist", how))));
+            }
+        }
+        all.push((choice("deny", "Don’t Allow").with("no", true), J::obj().with("action", "decline")));
+        return all;
+    }
+    let command = bare(params.str("command").unwrap_or_default());
+    let always = match method {
+        "item/fileChange/requestApproval" => "Allow these edits for the rest of this chat".to_owned(),
+        _ if command.is_empty() || command.chars().count() > 40 => "Always allow this command in this chat".to_owned(),
+        _ => format!("Always allow {command} in this chat"),
+    };
+    let named = params.arr("availableDecisions");
+    let usual = ["accept", "acceptForSession", "decline"].map(J::from);
+    let named = if named.is_empty() { &usual[..] } else { named };
+    let declines = named.iter().any(|d| d.as_str() == Some("decline"));
+    let of = |decision: &J| {
+        if let Some(rule) = decision.get("acceptWithExecpolicyAmendment") {
+            let words: Vec<&str> = rule.arr("execpolicy_amendment").iter().filter_map(J::as_str).collect();
+            let rule = words.join(" ");
+            let name = if rule.chars().count() <= 40 { format!("Always allow commands that begin with {rule}") } else { "Always allow commands that begin like this".to_owned() };
+            return Some((choice("rule", &name).with("about", rule).with("standing", true), decision.clone()));
+        }
+        if let Some(rule) = decision.get("applyNetworkPolicyAmendment").and_then(|d| d.get("network_policy_amendment")) {
+            let host = rule.str("host").unwrap_or_default();
+            return Some(match rule.str("action") {
+                Some("allow") => (choice("host", &format!("Always allow {host}")).with("standing", true), decision.clone()),
+                _ => (choice("no-host", &format!("Never allow {host}")).with("no", true), decision.clone()),
+            });
+        }
+        Some(match decision.as_str()? {
+            "accept" => (choice("allow", "Allow").with("main", true), decision.clone()),
+            "acceptForSession" if method == "item/fileChange/requestApproval" => (choice("always", &always).with("standing", true), decision.clone()),
+            "acceptForSession" => (choice("always", &always).with("about", command.as_str()).with("standing", true), decision.clone()),
+            "decline" => (choice("deny", "Don’t Allow").with("no", true), decision.clone()),
+            // It ends the turn as well.
+            "cancel" => (choice("cancel", if declines { "Don’t Allow and Stop" } else { "Don’t Allow" }).with("no", true), decision.clone()),
+            _ => return None,
+        })
+    };
+    let mut all: Vec<(J, J)> = named.iter().filter_map(of).map(|(choice, decision)| (choice, J::obj().with("decision", decision))).collect();
+    if !all.iter().any(|(choice, _)| choice.flag("no")) {
+        all.push((choice("deny", "Don’t Allow").with("no", true), plain("decline")));
+    }
+    all
+}
+
+/// What a command may do beside itself, in words.
+fn access(permissions: &J) -> Option<String> {
+    let mut all = Vec::new();
+    if permissions.get("network").is_some_and(|n| n.flag("enabled")) {
+        all.push("use the network".to_owned());
+    }
+    let files = permissions.get("fileSystem").cloned().unwrap_or_default();
+    let paths = |of: &[J]| of.iter().filter_map(J::as_str).collect::<Vec<_>>().join(", ");
+    for (key, does) in [("read", "read"), ("write", "write in")] {
+        if !files.arr(key).is_empty() {
+            all.push(format!("{does} {}", paths(files.arr(key))));
+        }
+    }
+    for entry in files.arr("entries") {
+        let path = entry.get("path").cloned().unwrap_or_default();
+        let place = path.str("path").or_else(|| path.str("pattern")).map(str::to_owned).unwrap_or_else(|| path.get("value").map(J::text).unwrap_or_default());
+        all.push(format!("{} {place}", entry.str("access").unwrap_or("use")));
+    }
+    (!all.is_empty()).then(|| format!("It may then {}.", all.join(", ")))
+}
+
+/// The card for what Codex asks with `method`, called `key`; `change` is the
+/// chat's item of the edit it asks to make. None for what only its own
+/// program can answer.
+pub fn card(key: &str, method: &str, params: &J, change: Option<&J>) -> Option<J> {
+    let mut card = J::obj().with("id", key).with("kind", "ask").with("state", "open").with("of", "allow");
+    if let Some(step) = params.str("itemId") {
+        card.set("step", id(step));
+    }
+    let mut why: Vec<String> = params.str("reason").filter(|r| !r.trim().is_empty()).map(str::to_owned).into_iter().collect();
+    match method {
+        "item/commandExecution/requestApproval" => {
+            let command = bare(params.str("command").unwrap_or_default());
+            let host = params.get("networkApprovalContext").and_then(|n| n.str("host"));
+            card.set("title", if let Some(host) = host { format!("Allow access to {host}?") } else { "Run this command?".to_owned() });
+            if command.is_empty() && host.is_none() {
+                card.set("partial", PARTIAL);
+            } else if !command.is_empty() {
+                card.set("code", command);
+            }
+            why.extend(params.get("additionalPermissions").and_then(access));
+        }
+        "item/fileChange/requestApproval" => {
+            card.set("title", "Make these edits?");
+            if let Some(what) = change.and_then(|c| c.str("what")) {
+                card.set("what", what);
+            }
+            match change.and_then(|c| c.str("diff")).filter(|d| !d.is_empty()) {
+                Some(diff) => {
+                    card.set("code", diff);
+                    card.set("diff", diff);
+                }
+                // Codex names the change by its item only.
+                None => card.set("partial", PARTIAL),
+            }
+            why.extend(params.str("grantRoot").map(|root| format!("It may then write in {root}.")));
+        }
+        "item/permissions/requestApproval" => {
+            card.set("title", "Allow more access?");
+            match params.get("permissions").and_then(access) {
+                Some(more) => why.push(more),
+                None => card.set("partial", PARTIAL),
+            }
+        }
+        // A tool of an MCP server; a form or a page of one is its own.
+        "mcpServer/elicitation/request" => {
+            let asks = params.get("requestedSchema").and_then(|s| s.get("properties")).is_some_and(|p| !p.members().is_empty());
+            let meta = params.get("_meta").cloned().unwrap_or_default();
+            if params.str("mode") != Some("form") || asks || meta.str("codex_approval_kind") != Some("mcp_tool_call") {
+                return None;
+            }
+            card.set("title", params.str("message").unwrap_or("Use this tool?"));
+            if let Some(given) = meta.get("tool_params").filter(|p| !p.members().is_empty()) {
+                card.set("code", given.pretty());
+            }
+            why.extend(meta.str("tool_description").map(|d| line(d).to_owned()));
+        }
+        "item/tool/requestUserInput" => {
+            let asked = params.arr("questions");
+            // What is secret is typed there, where it does not show.
+            if asked.is_empty() || asked.iter().any(|q| q.flag("isSecret")) {
+                return None;
+            }
+            let questions: Vec<J> = asked
+                .iter()
+                .map(|q| {
+                    let choices: Vec<J> = q.arr("options").iter().map(|o| J::obj().with("id", o.str("label").unwrap_or_default()).with("name", o.str("label").unwrap_or_default()).with("about", o.str("description").unwrap_or_default())).collect();
+                    let own = q.flag("isOther") || choices.is_empty();
+                    J::obj().with("id", q.str("id").unwrap_or_default()).with("title", q.str("question").or_else(|| q.str("header")).unwrap_or_default()).with("own", own).with("choices", J::Arr(choices))
+                })
+                .collect();
+            card.set("of", "choose");
+            card.set("title", questions[0].str("title").unwrap_or("A question"));
+            card.set("questions", J::Arr(questions));
+            return Some(card);
+        }
+        _ => return None,
+    }
+    if !why.is_empty() {
+        card.set("why", why.join("\n"));
+    }
+    Some(card.with("choices", J::Arr(answers(method, params).into_iter().map(|(choice, _)| choice).collect())))
+}
+
+/// What Codex is told for a person's answer to `card`'s request.
+pub fn reply(method: &str, params: &J, answer: &J) -> J {
+    if method == "item/tool/requestUserInput" {
+        let mut all = J::obj();
+        for (question, values) in answer.get("answers").map(J::members).unwrap_or_default() {
+            let asked = params.arr("questions").iter().find(|q| q.str("id") == Some(question));
+            let offered = |value: &str| asked.is_some_and(|q| q.arr("options").iter().any(|o| o.str("label") == Some(value)));
+            // Words of one's own go as Codex's own program gives them.
+            let told = values.as_arr().iter().filter_map(J::as_str).map(|value| if offered(value) { J::from(value) } else { J::Str(format!("user_note: {value}")) });
+            all.set(question, J::obj().with("answers", J::Arr(told.collect())));
+        }
+        return J::obj().with("answers", all);
+    }
+    let all = answers(method, params);
+    let chosen = all.iter().find(|(choice, _)| choice.str("id") == answer.str("choice"));
+    // An answer nobody offered is a no.
+    let no = all.iter().find(|(choice, _)| choice.flag("no"));
+    chosen.or(no).map(|(_, told)| told.clone()).unwrap_or_default()
+}
+
+/// A message's words and files as Codex takes them: pictures by their
+/// `data`, or by where they are.
+pub fn input(text: &str, files: &[J], data: bool) -> J {
+    let (mut input, mut text) = (Vec::new(), text.to_owned());
+    for file in files {
+        let path = file.str("path").unwrap_or_default();
+        let picture = file.str("type").filter(|t| t.starts_with("image/"));
+        match (picture, data) {
+            (Some(_), false) => input.push(J::obj().with("type", "localImage").with("path", path)),
+            (Some(kind), true) if let Ok(bytes) = std::fs::read(path) => {
+                input.push(J::obj().with("type", "image").with("url", format!("data:{kind};base64,{}", crate::resume::encoded(&bytes))));
+            }
+            _ => text += &format!("\n\n[Attached file: {path}]"),
+        }
+    }
+    let text = text.trim_start();
+    if !text.is_empty() {
+        input.push(J::obj().with("type", "text").with("text", text).with("text_elements", J::Arr(Vec::new())));
+    }
+    J::Arr(input)
+}
+
+/// What a person may choose: the models Codex offers and the one it uses,
+/// and how much that thinks.
+pub fn options(models: &[J], model: &str, effort: &str) -> Vec<J> {
+    let option = |id: &str, name: &str, value: &str, shown: &str, choices: Vec<J>| J::obj().with("id", id).with("name", name).with("value", value).with("shown", shown).with("choices", J::Arr(choices));
+    let named = |m: &J| J::obj().with("id", m.str("id").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default()).with("about", m.str("description").unwrap_or_default());
+    let found = models.iter().find(|m| m.str("id") == Some(model) || m.str("model") == Some(model));
+    let shown = found.and_then(|m| m.str("displayName")).unwrap_or(model);
+    let mut all = vec![option("model", "Model", model, shown, models.iter().filter(|m| !m.flag("hidden")).map(named).collect())];
+    let efforts: Vec<J> = found.map(|m| m.arr("supportedReasoningEfforts")).unwrap_or_default().iter().filter_map(|e| e.str("reasoningEffort")).map(|e| J::obj().with("id", e).with("name", crate::models::effort_label(e))).collect();
+    if !efforts.is_empty() {
+        let effort = if effort.is_empty() { found.and_then(|m| m.str("defaultReasoningEffort")).unwrap_or_default() } else { effort };
+        all.push(option("effort", "Effort", effort, &crate::models::effort_label(effort), efforts));
+    }
+    all
+}
+
+/// How full the conversation is, from what Codex tells of its tokens: the
+/// last request's, not the total, fill the window.
+pub fn context(params: &J) -> Option<J> {
+    let usage = params.get("tokenUsage")?;
+    let used = usage.get("last").and_then(|l| l.num("totalTokens").or_else(|| l.num("inputTokens"))).unwrap_or(0.0);
+    Some(J::obj().with("used", used).with("of", usage.num("modelContextWindow")?))
+}
+
+/// How a turn ended, and why it failed.
+pub fn ended(turn: &J) -> (&'static str, Option<String>) {
+    match turn.str("status") {
+        Some("completed") => ("done", None),
+        Some("interrupted") => ("stopped", None),
+        _ => ("failed", Some(turn.get("error").and_then(|e| e.str("message")).unwrap_or("The turn failed.").to_owned())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(line: &str, done: bool) -> String {
+        item(&J::parse(line).unwrap(), done, "/w").map(|item| item.text()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_command_is_told_as_a_person_writes_it_and_one_that_looks_by_what_it_looks_at() {
+        let ran = |rest: &str, done| told(&format!(r#"{{"type":"commandExecution","id":"c",{rest}}}"#), done);
+        assert_eq!(
+            ran(r#""command":"/bin/zsh -lc 'cargo test'","commandActions":[{"type":"unknown","command":"cargo test"}],"status":"completed","aggregatedOutput":"ok\n","exitCode":0,"durationMs":12"#, true),
+            r#"{"id":"c","kind":"step","verb":"run","title":"Ran","what":"cargo test","state":"done","out":"ok\n","exit":0,"ms":12}"#
+        );
+        let reads = r#""command":"sed -n 1,9p a.rs; cat b.rs","commandActions":[{"type":"read","command":"sed","name":"a.rs","path":"/w/src/a.rs"},{"type":"read","command":"cat","name":"b.rs","path":"/w/src/a.rs"}]"#;
+        assert!(ran(&format!(r#"{reads},"status":"inProgress""#), false).contains(r#""verb":"read","title":"Reading","what":"src/a.rs","state":"doing""#));
+        let search = r#""command":"rg -n todo src","commandActions":[{"type":"search","command":"rg","query":"todo","path":"src"}]"#;
+        // Nothing found is no failure; nor is one that did not run a search.
+        assert!(ran(&format!(r#"{search},"status":"failed","aggregatedOutput":"","exitCode":1"#), true).contains(r#""title":"Searched","what":"todo in src","state":"done""#));
+        assert!(ran(&format!(r#"{search},"status":"failed","aggregatedOutput":"rg: no such","exitCode":2"#), true).contains(r#""state":"failed""#));
+        assert!(ran(r#""command":"ls","commandActions":[{"type":"listFiles","command":"ls"}],"status":"completed""#, true).contains(r#""title":"Listed","what":"ls""#));
+        // One a person ran is their command, whatever it does.
+        assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"Ran","what":"rg -n todo src""#));
+        assert!(ran(r#""command":"rm x","commandActions":[],"status":"declined""#, true).contains(r#""state":"refused""#));
+    }
+
+    #[test]
+    fn changes_to_files_are_one_diff_with_the_lines_that_name_them() {
+        let changed = |changes: &str| told(&format!(r#"{{"type":"fileChange","id":"f","status":"completed","changes":[{changes}]}}"#), true);
+        assert!(changed(r#"{"path":"/w/a.rs","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-a\n+b"}"#).contains(r#""title":"Edited","what":"a.rs","state":"done","add":1,"del":1,"diff":"--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n""#));
+        assert!(changed(r#"{"path":"/w/n.txt","kind":{"type":"add"},"diff":"one\ntwo\n"}"#).contains(r#""title":"Wrote","what":"n.txt","state":"done","add":2,"del":0,"diff":"--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n""#));
+        assert!(changed(r#"{"path":"/w/n.txt","kind":{"type":"delete"},"diff":"one\n"}"#).contains(r#""title":"Deleted","what":"n.txt","state":"done","add":0,"del":1,"diff":"--- a/n.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-one\n""#));
+        let moved = changed(r#"{"path":"/w/a.rs","kind":{"type":"update","move_path":"/w/b.rs"},"diff":"@@ -1 +1 @@\n-a\n+b\n\nMoved to: /w/b.rs"},{"path":"/w/c.rs","kind":{"type":"add"},"diff":"c\n"}"#);
+        assert!(moved.contains(r#""title":"Edited","what":"a.rs, c.rs""#) && moved.contains(r#"--- a/a.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-a\n+b\n--- /dev/null"#), "{moved}");
+    }
+
+    #[test]
+    fn tools_searches_and_sub_agents_are_steps_and_what_a_chat_does_not_show_is_none() {
+        assert!(told(r#"{"type":"mcpToolCall","id":"m","server":"lab","tool":"paint","status":"completed","result":{"content":[{"type":"text","text":"Painted"}]},"durationMs":3}"#, true).contains(r#""verb":"tool","title":"Called","what":"lab · paint","state":"done","out":"Painted","ms":3"#));
+        assert!(told(r#"{"type":"mcpToolCall","id":"m","server":"lab","tool":"paint","status":"completed","error":{"message":"No paint"}}"#, true).contains(r#""state":"failed","out":"No paint""#));
+        assert!(told(r#"{"type":"webSearch","id":"w","query":"rust kqueue","action":{"type":"search","query":"rust kqueue","queries":null}}"#, true).contains(r#""title":"Searched the web","what":"rust kqueue""#));
+        assert!(told(r#"{"type":"webSearch","id":"w","query":"","action":{"type":"openPage","url":"https://e.com"}}"#, true).contains(r#""title":"Opened","what":"https://e.com""#));
+        assert!(told(r#"{"type":"collabAgentToolCall","id":"a","tool":"spawnAgent","status":"completed","prompt":"Look\nthere","agentsStates":{}}"#, true).contains(r#""verb":"agent","title":"Asked a sub-agent","what":"Look","state":"done""#));
+        assert_eq!(told(r#"{"type":"reasoning","id":"r","summary":[],"content":[]}"#, true), "");
+        assert_eq!(told(r#"{"type":"reasoning","id":"r","summary":["**One**","Two"],"content":["raw"]}"#, true), r#"{"id":"r","kind":"thought","text":"**One**\n\nTwo"}"#);
+        assert_eq!(told(r#"{"type":"hookPrompt","id":"h"}"#, true), "");
+        // A name too long for a client is a short one of its own.
+        assert_eq!((id("call_1").as_str(), id(&"x".repeat(90)).len()), ("call_1", 32));
+    }
+
+    fn asked(method: &str, params: &str) -> (J, J) {
+        let params = J::parse(params).unwrap();
+        (card("k", method, &params, None).unwrap_or(J::Null), params)
+    }
+
+    fn names(card: &J) -> Vec<String> {
+        card.arr("choices").iter().filter_map(|c| c.str("name")).map(str::to_owned).collect()
+    }
+
+    fn answered(method: &str, params: &J, choice: &str) -> String {
+        reply(method, params, &J::obj().with("choice", choice)).text()
+    }
+
+    #[test]
+    fn what_codex_asks_is_a_card_whose_choices_are_the_answers_it_takes() {
+        let command = "item/commandExecution/requestApproval";
+        let (shown, params) = asked(command, r#"{"itemId":"c","command":"curl https://e.com","networkApprovalContext":{"host":"e.com","protocol":"https"},"availableDecisions":["accept","acceptForSession",{"applyNetworkPolicyAmendment":{"network_policy_amendment":{"host":"e.com","action":"allow"}}},{"applyNetworkPolicyAmendment":{"network_policy_amendment":{"host":"e.com","action":"deny"}}},"cancel"]}"#);
+        assert_eq!(shown.str("title"), Some("Allow access to e.com?"));
+        assert_eq!(names(&shown), ["Allow", "Always allow curl https://e.com in this chat", "Always allow e.com", "Never allow e.com", "Don’t Allow"]);
+        assert_eq!(answered(command, &params, "host"), r#"{"decision":{"applyNetworkPolicyAmendment":{"network_policy_amendment":{"host":"e.com","action":"allow"}}}}"#);
+        assert_eq!(answered(command, &params, "cancel"), r#"{"decision":"cancel"}"#);
+        // One nobody offered is a no.
+        assert_eq!(answered(command, &params, "everything"), r#"{"decision":{"applyNetworkPolicyAmendment":{"network_policy_amendment":{"host":"e.com","action":"deny"}}}}"#);
+        // An older Codex names no answers.
+        let (shown, params) = asked(command, r#"{"itemId":"c","command":"make","additionalPermissions":{"network":{"enabled":true},"fileSystem":{"write":["/opt"]}}}"#);
+        assert_eq!(names(&shown), ["Allow", "Always allow make in this chat", "Don’t Allow"]);
+        assert_eq!(shown.str("why"), Some("It may then use the network, write in /opt."));
+        assert_eq!(answered(command, &params, "deny"), r#"{"decision":"decline"}"#);
+
+        let more = "item/permissions/requestApproval";
+        let (shown, params) = asked(more, r#"{"itemId":"c","reason":"To install","permissions":{"network":{"enabled":true},"fileSystem":null}}"#);
+        assert_eq!((shown.str("title"), shown.str("why")), (Some("Allow more access?"), Some("To install\nIt may then use the network.")));
+        assert_eq!(answered(more, &params, "always"), r#"{"permissions":{"network":{"enabled":true},"fileSystem":null},"scope":"session"}"#);
+        assert_eq!(answered(more, &params, "deny"), r#"{"permissions":{},"scope":"turn"}"#);
+
+        let tool = "mcpServer/elicitation/request";
+        let (shown, params) = asked(tool, r#"{"mode":"form","message":"Allow lab to run paint?","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"colour":"blue"},"tool_description":"Paints\nthe wall","persist":["session"]}}"#);
+        assert_eq!((shown.str("title"), shown.str("why"), names(&shown)), (Some("Allow lab to run paint?"), Some("Paints"), vec!["Allow".to_owned(), "Allow in this chat".into(), "Don’t Allow".into()]));
+        assert_eq!(answered(tool, &params, "always"), r#"{"action":"accept","content":{},"_meta":{"persist":"session"}}"#);
+        assert_eq!(answered(tool, &params, "deny"), r#"{"action":"decline"}"#);
+        // A form of a server's own, a page to sign in on, a secret and what
+        // nobody knows yet are its program's.
+        for (method, params) in [
+            (tool, r#"{"mode":"form","message":"Your name?","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}}}}"#),
+            (tool, r#"{"mode":"url","message":"Sign in","url":"https://e.com"}"#),
+            ("item/tool/requestUserInput", r#"{"questions":[{"id":"q","question":"Token?","isSecret":true,"options":[]}]}"#),
+            ("item/something/new", "{}"),
+        ] {
+            assert_eq!(asked(method, params).0, J::Null, "{method} {params}");
+        }
+    }
+
+    #[test]
+    fn a_person_s_words_come_with_their_pictures_and_go_by_where_those_are() {
+        let said = user(&J::parse(r#"{"type":"userMessage","content":[{"type":"localImage","path":"/nowhere/shot.png"},{"type":"text","text":"[Image #1] What is it?"}]}"#).unwrap());
+        assert_eq!((said.str("text"), said.arr("files")[0].str("name")), (Some("What is it?"), Some("shot.png")));
+        let files = [J::parse(r#"{"name":"shot.png","type":"image/png","path":"/nowhere/shot.png"}"#).unwrap(), J::parse(r#"{"name":"log.txt","type":"text/plain","path":"/nowhere/log.txt"}"#).unwrap()];
+        assert_eq!(input("Look", &files, false).text(), r#"[{"type":"localImage","path":"/nowhere/shot.png"},{"type":"text","text":"Look\n\n[Attached file: /nowhere/log.txt]","text_elements":[]}]"#);
+    }
+}

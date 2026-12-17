@@ -302,6 +302,13 @@ pub fn host_name() -> Option<String> {
     std::str::from_utf8(&name[..end]).ok().map(str::to_owned)
 }
 
+/// The value of variable `name` in an environment as the kernel keeps it:
+/// `NAME=VALUE`, each ended by a NUL.
+fn variable_in(environment: &[u8], name: &str) -> Option<Vec<u8>> {
+    let mut variables = environment.split(|&b| b == 0).take_while(|v| !v.is_empty());
+    variables.find_map(|v| v.strip_prefix(name.as_bytes())?.strip_prefix(b"=")).map(<[u8]>::to_vec)
+}
+
 /// The user this process runs as.
 pub fn uid() -> u32 {
     // SAFETY: getuid cannot fail.
@@ -775,4 +782,21 @@ unsafe fn run_child(
 pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
     // SAFETY: TIOCSWINSZ reads one `struct winsize`.
     check(unsafe { ioctl(fd, TIOCSWINSZ, size as *const Winsize) }).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_s_environment_tells_its_variables_by_their_whole_names() {
+        let kept = b"HOMER=simpson\0HOME=/home/ada\0EMPTY=\0\0LATER=no\0";
+        assert_eq!(variable_in(kept, "HOME").as_deref(), Some(&b"/home/ada"[..]));
+        assert_eq!(variable_in(kept, "EMPTY").as_deref(), Some(&b""[..]));
+        assert_eq!((variable_in(kept, "HOM"), variable_in(kept, "LATER")), (None, None));
+        let own = std::process::id() as Pid;
+        assert_eq!(variable(own, "PATH"), std::env::var_os("PATH"));
+        assert_eq!(variable(own, "MOONSHIP_NOBODY_SET_THIS"), None);
+        assert_eq!(variable(Pid::MAX, "PATH"), None);
+    }
 }

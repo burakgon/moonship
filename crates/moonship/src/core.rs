@@ -8,9 +8,10 @@ mod conversations;
 mod line_editor;
 mod projects;
 use crate::claude;
+use crate::codex;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
-use crate::layout::{self, Background, Layout, Resume};
+use crate::layout::{self, Background, Conversation, Layout, Resume};
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::restore;
 use crate::resume;
@@ -378,6 +379,9 @@ impl Core {
                 self.layout.forget_resumes(pid, |r| r.started == started);
             }
         }
+        for pid in self.layout.codexes() {
+            self.layout.serves(pid, codex::server(pid).is_some());
+        }
         for (&id, t) in &self.terminals {
             self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
         }
@@ -460,7 +464,9 @@ impl Core {
                 // Where it works now stands in for a folder it did not name.
                 let folder = if cwd.is_none() { sys::folder(heard.pid).unwrap_or_default() } else { String::new() };
                 let (started, depth, uid, time, cwd) = (owner.started, depth_below(heard.pid, top), sys::uid(), heard.time, cwd.unwrap_or_default());
+                let server = codex::resumes(&argv) && codex::server(heard.pid).is_some();
                 self.layout.set_resume(id, heard.pid, Resume { started, depth, uid, time, argv, cwd, folder });
+                self.layout.serves(heard.pid, server);
                 if !self.hear_end(heard.pid) {
                     self.layout.forget_resumes(heard.pid, |r| r.started == started);
                 }
@@ -486,7 +492,7 @@ impl Core {
         }
         // One in the background goes on there: no other can take it up.
         let own = self.layout.teller(id).is_some_and(|(_, own)| own);
-        let Some((pid, session, folder)) = self.layout.conversation(id).filter(|_| own) else {
+        let Some(Conversation { pid, session, folder, .. }) = self.layout.conversation(id).filter(|_| own) else {
             return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation to go on with.".into() };
         };
         // Its program ends for this: never in the middle of its work, nor
@@ -581,9 +587,9 @@ impl Core {
         self.layout_changed |= self.layout.talks() != talks;
     }
 
-    /// The Claude Code conversation Terminal `id` shows, for a follower that
-    /// shows it as a chat: its session, folder and process, and the
-    /// Terminal's Status. Failed once the Terminal, its conversation or
+    /// The conversation an agent's program shows in Terminal `id`, for a
+    /// follower that shows it as a chat: the agent, its session, folder and
+    /// process, and the Terminal's Status. Failed once the Terminal, its conversation or
     /// its program is gone, or a chat holds it: the follower ends.
     fn talk(&mut self, id: u32) -> Reply {
         self.check_left(id);
@@ -593,13 +599,13 @@ impl Core {
         if self.layout.chats().iter().any(|(chat, _)| *chat == id) {
             return Reply::Failed { reason: "This Terminal holds a chat.".into() };
         }
-        let Some((pid, session, folder)) = self.layout.conversation(id) else {
-            return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation.".into() };
+        let Some(Conversation { agent: whose, pid, session, folder }) = self.layout.conversation(id) else {
+            return Reply::Failed { reason: "This Terminal tells of no conversation.".into() };
         };
         let agent = agent(id, terminal, &self.layout);
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
         let (status, kind, message) = agent.map(|a| (a.status, a.kind, a.message)).unwrap_or_default();
-        Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version() }
+        Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version(), agent: whose.into() }
     }
 
     /// Asks to hear when process `pid` ends; false if it has ended.

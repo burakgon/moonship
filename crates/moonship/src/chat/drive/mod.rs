@@ -11,7 +11,9 @@ pub mod process;
 pub mod follow;
 pub mod prompt;
 pub mod setup;
+pub mod socket;
 pub mod transcript;
+pub mod watch;
 
 /// A command without the `cd` into the chat's own folder it begins with,
 /// as agents write in front of nearly every command in a worktree:

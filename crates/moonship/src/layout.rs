@@ -66,6 +66,16 @@ pub struct Background {
     pub folder: String,
 }
 
+/// A conversation an agent's own program shows in a Terminal: whose it is,
+/// the process it goes on in, its session and its folder, if told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conversation {
+    pub agent: &'static str,
+    pub pid: i32,
+    pub session: String,
+    pub folder: Option<String>,
+}
+
 /// How a program in a Terminal said it may be resumed after a reboot (OSC
 /// 7577).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,6 +288,9 @@ pub struct Layout {
     /// What the Terminals show whose Claude Code left its own conversation
     /// to the background. Kept nowhere: each Core finds it out.
     away: BTreeMap<u32, Away>,
+    /// The Codex programs whose server others can join; found again by each
+    /// Core.
+    served: BTreeSet<i32>,
     /// The name the user gave each Terminal, which the Sidebar shows in
     /// place of its title: it names the Terminal, not what runs in it, so
     /// it comes back after a reboot, as Rex brings back its panes' labels.
@@ -657,39 +670,59 @@ impl Layout {
             .collect()
     }
 
-    /// The Claude Code conversation Terminal `id` shows: its process,
-    /// session and folder, if it named one. The one its programs told of,
-    /// or, once that was left to the background, the one shown from there:
-    /// none while it isn't known which.
-    pub fn conversation(&self, id: u32) -> Option<(i32, String, Option<String>)> {
+    /// The conversation Terminal `id` shows in an agent's own program. The
+    /// one its programs told of, or, once Claude Code left that to the
+    /// background, the one shown from there: none while it isn't known
+    /// which.
+    pub fn conversation(&self, id: u32) -> Option<Conversation> {
         let told = self.told(id)?;
-        match self.away.get(&id).filter(|away| away.from == told.0) {
-            Some(away) => away.shows.as_ref().map(|shown| (shown.pid, shown.session.clone(), Some(shown.folder.clone()))),
+        match self.away.get(&id).filter(|away| away.from == told.pid) {
+            Some(away) => away.shows.as_ref().map(|shown| Conversation { agent: told.agent, pid: shown.pid, session: shown.session.clone(), folder: Some(shown.folder.clone()) }),
             None => Some(told),
         }
     }
 
-    /// The Claude Code conversation the programs in Terminal `id` told of,
-    /// the nearest to the Terminal's own of those this user's.
-    fn told(&self, id: u32) -> Option<(i32, String, Option<String>)> {
+    /// The conversation the programs in Terminal `id` told of, the nearest to
+    /// the Terminal's own of those this user's: Claude Code's, whose
+    /// transcript is read, or Codex's, joined at the server it speaks with.
+    fn told(&self, id: u32) -> Option<Conversation> {
         self.resumes_by(id)
             .filter(|(_, r)| r.uid == crate::sys::uid())
-            .filter_map(|(pid, r)| match crate::resume::trusted(&r.argv)?.as_slice() {
-                [agent, how, session] if agent == "claude" && how == "--resume" => {
-                    let folder = [&r.cwd, &r.folder].into_iter().find(|f| !f.is_empty()).cloned();
-                    Some((r.depth, pid, session.clone(), folder))
-                }
-                _ => None,
+            .filter_map(|(pid, r)| {
+                let argv = crate::resume::trusted(&r.argv)?;
+                let (agent, session) = match argv.as_slice() {
+                    [agent, how, session] if agent == "claude" && how == "--resume" => ("claude", session),
+                    [agent, how, session] if agent == "codex" && how == "resume" && self.served.contains(&pid) => ("codex", session),
+                    _ => return None,
+                };
+                let folder = [&r.cwd, &r.folder].into_iter().find(|f| !f.is_empty()).cloned();
+                Some((r.depth, Conversation { agent, pid, session: session.clone(), folder }))
             })
-            .min_by_key(|found| found.0)
-            .map(|(_, pid, session, folder)| (pid, session, folder))
+            .min_by_key(|(depth, _)| *depth)
+            .map(|(_, told)| told)
+    }
+
+    /// The processes that told how to resume a Codex that speaks with a
+    /// server.
+    pub fn codexes(&self) -> Vec<i32> {
+        self.resumes.values().flatten().filter(|(_, r)| crate::codex::resumes(&r.argv)).map(|(&pid, _)| pid).collect()
+    }
+
+    /// Whether the Codex in process `pid` speaks with a server that others
+    /// can join.
+    pub fn serves(&mut self, pid: i32, server: bool) {
+        if server {
+            self.served.insert(pid);
+        } else {
+            self.served.remove(&pid);
+        }
     }
 
     /// The process that told of Terminal `id`'s Claude Code conversation,
     /// and whether it shows that one still.
     pub fn teller(&self, id: u32) -> Option<(i32, bool)> {
-        let (pid, ..) = self.told(id)?;
-        Some((pid, self.away.get(&id).is_none_or(|away| away.from != pid)))
+        let told = self.told(id).filter(|told| told.agent == "claude")?;
+        Some((told.pid, self.away.get(&id).is_none_or(|away| away.from != told.pid)))
     }
 
     /// The process of the conversation from the background that Terminal `id`
@@ -701,7 +734,7 @@ impl Layout {
     /// Claude Code in Terminal `id` shows its own conversation no longer, but
     /// `shows`, or it isn't known what.
     pub fn leave(&mut self, id: u32, shows: Option<Background>) {
-        if let Some((from, ..)) = self.told(id) {
+        if let Some((from, _)) = self.teller(id) {
             self.away.insert(id, Away { from, shows });
         }
     }
@@ -711,13 +744,13 @@ impl Layout {
         self.away.remove(&id);
     }
 
-    /// Each Terminal whose Claude Code conversation can be followed as a
-    /// chat, with the conversation's session: the one it shows, in a
-    /// Terminal that holds no chat.
+    /// Each Terminal whose conversation can be followed as a chat, with the
+    /// conversation's session: the one it shows, in a Terminal that holds no
+    /// chat.
     pub fn talks(&self) -> Vec<(u32, String)> {
         let chats = self.chats();
         let free = self.resumes.keys().copied().filter(|id| !chats.iter().any(|(chat, _)| chat == id));
-        free.filter_map(|id| self.conversation(id).map(|(_, session, _)| (id, session))).collect()
+        free.filter_map(|id| self.conversation(id).map(|shown| (id, shown.session))).collect()
     }
 
     /// The program a Terminal was opened to run; empty if not known.
@@ -902,6 +935,7 @@ impl Layout {
             }
         }
         self.resumes.retain(|_, by| !by.is_empty());
+        self.served.retain(|pid| self.resumes.values().any(|by| by.contains_key(pid)));
         self.away.retain(|id, away| self.resumes.get(id).is_some_and(|by| by.contains_key(&away.from)));
         changed
     }
@@ -1580,6 +1614,33 @@ mod tests {
         assert!(bytes.ends_with(&[0; 8 + 8 + 4 + 4]));
         assert_eq!(Sidebar::read(&mut Reader(&bytes[5..])).as_ref(), Some(&sidebar));
         assert_eq!(read_as_0_18(&bytes[5..]), Some(sidebar));
+    }
+
+    #[test]
+    fn a_codex_is_followed_where_others_can_join_its_server_and_never_left_to_the_background() {
+        let told = |argv: [&str; 3], depth| Resume { started: 1, depth, uid: crate::sys::uid(), time: 1, argv: argv.map(str::to_owned).to_vec(), cwd: "/w".into(), folder: String::new() };
+        let mut layout = Layout::default();
+        layout.add(1);
+        let session = "019b7c1e-0000-7000-8000-000000000001";
+        layout.set_resume(1, 10, told(["codex", "resume", session], 1));
+        assert!(layout.talks().is_empty(), "nobody knows its server yet");
+        assert_eq!(layout.codexes(), [10]);
+        layout.serves(10, true);
+        assert_eq!(layout.conversation(1), Some(Conversation { agent: "codex", pid: 10, session: session.into(), folder: Some("/w".into()) }));
+        assert_eq!(layout.talks(), [(1, session.to_owned())]);
+        // Claude Code alone leaves its conversation to the background.
+        assert_eq!(layout.teller(1), None);
+        // The nearest to the Terminal's own program is the one it shows.
+        let other = "8f0c1d2e-0000-4000-8000-000000000002";
+        layout.set_resume(1, 12, told(["claude", "--resume", other], 2));
+        assert_eq!(layout.talks(), [(1, session.to_owned())]);
+        // A Core that takes over looks for the server again.
+        let mut read = Layout::decode(&layout.encode()).unwrap();
+        assert_eq!((read.codexes(), read.talks()), (vec![10], vec![(1, other.to_owned())]));
+        read.serves(10, true);
+        assert_eq!(read.talks(), [(1, session.to_owned())]);
+        layout.serves(10, false);
+        assert_eq!(layout.talks(), [(1, other.to_owned())]);
     }
 
     #[test]

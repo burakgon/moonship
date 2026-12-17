@@ -1,0 +1,338 @@
+#!/usr/bin/perl
+# A stand-in for the `codex` a person runs in a Terminal and for the server in the background it shares, in
+# one program: for whoever joins, JSON-RPC over a WebSocket on the Unix socket under CODEX_HOME, as Codex
+# 0.178 answered in the lab; in the Terminal its own keys, words and reports. What a message begins with says
+# what it does; lines that begin with a slash drive the stand-in itself.
+use strict;
+use warnings;
+use Digest::SHA;
+use IO::Select;
+use IO::Socket::UNIX;
+use JSON::PP;
+use MIME::Base64;
+use Time::HiRes;
+$| = 1;
+$SIG{PIPE} = 'IGNORE';
+my $json = JSON::PP->new->canonical->utf8;
+my ($yes, $no) = (JSON::PP::true, JSON::PP::false);
+sub logged { open my $log, '>>', "$ENV{HOME}/codex.log" or return; print $log "@_\n"; close $log }
+logged('argv', @ARGV);
+if (grep { $_ eq 'app-server' } @ARGV) { exit 1 }
+my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
+my $alone = grep { $_ eq '--no-daemon' } @ARGV;
+my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0, 0);
+my ($typed, $old, $planned) = ('', 0, 0);
+
+sub ms { int(Time::HiRes::time() * 1000) }
+sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
+sub uuid { sprintf '01a27f80-72f5-71e3-adb7-%06x%06x', $$ % 0x1000000, ++$count }
+sub shown { my ($text) = @_; $text =~ s/\n/\r\n/g; print "$text\r\n" }
+sub status { print "\e]7501;state=$_[0]:app=codex\e\\" }
+sub report {
+    my ($more) = @_;
+    return unless defined $ENV{OSC7577_TOKEN};
+    my $body = "pid=$$:time=" . time . ":$more";
+    print "\e]7577;$body:mac=" . Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}") . "\e\\";
+}
+sub tells { my ($t) = @_; report('argv=' . join ',', map { encode_base64($_, '') } 'codex', 'resume', $t->{id}, $alone ? '--no-daemon' : ()) }
+
+# The server's side: frames, and what goes to each client.
+sub frame {
+    my ($kind, $body) = @_;
+    my $n = length $body;
+    return pack('CC', 0x80 | $kind, $n) . $body if $n < 126;
+    return pack('CCn', 0x80 | $kind, 126, $n) . $body if $n < 65536;
+    return pack('CCNN', 0x80 | $kind, 127, 0, $n) . $body;
+}
+sub give {
+    my ($client, $message) = @_;
+    my $bytes = frame(1, $json->encode($message));
+    $client->{sock}->blocking(1);
+    while (length $bytes) { my $n = syswrite $client->{sock}, $bytes; last unless $n; substr $bytes, 0, $n, '' }
+    $client->{sock}->blocking(0);
+}
+# Everyone hears of a conversation begun after they came, and of those they joined.
+sub hears { my ($client, $t) = @_; $client->{joined}{ $t->{id} } || $client->{since} <= $t->{n} }
+sub note {
+    my ($t, $method, %params) = @_;
+    give($_, { method => $method, params => { threadId => $t->{id}, %params } }) for grep { $_->{up} && hears($_, $t) } @clients;
+}
+sub begun { my ($name, %more) = @_; my $id = uuid(); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => 1, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', %more } }
+sub shown_turn { my ($turn) = @_; return { map { $_ => $turn->{$_} } qw(id status error startedAt completedAt durationMs) } }
+sub activity { my ($t) = @_; return { type => $t->{turn} ? 'active' : 'idle', $t->{turn} ? (activeFlags => []) : () } }
+
+sub started { my ($t, $item) = @_; $item->{id} //= uuid(); $t->{open}{ $item->{id} } = { item => $item, turn => $t->{turn}{id}, began => ms() }; note($t, 'item/started', turnId => $t->{turn}{id}, item => $item, startedAtMs => ms()); return $item }
+sub done {
+    my ($t, $item) = @_;
+    my $open = delete $t->{open}{ $item->{id} } // { turn => $t->{turn}{id}, began => ms() };
+    push @{ $t->{items} }, { turnId => $open->{turn}, item => $item, startedAtMs => $open->{began}, completedAtMs => ms() };
+    note($t, 'item/completed', turnId => $open->{turn}, item => $item, completedAtMs => ms());
+}
+sub grows { my ($t, $item, $more) = @_; $item->{text} .= $more; note($t, 'item/' . ($item->{type} eq 'plan' ? 'plan' : 'agentMessage') . '/delta', turnId => $t->{turn}{id}, itemId => $item->{id}, delta => $more) }
+sub says { my ($t, $text, $type) = @_; my $item = started($t, { type => $type // 'agentMessage', text => '' }); grows($t, $item, $_) for split /(?<= )/, $text; done($t, $item); shown("• $text") if $t == $thread }
+sub person { my ($t, $content, $uuid) = @_; my $item = started($t, { type => 'userMessage', clientId => $uuid, content => $content }); done($t, $item); shown('› ' . join ' ', map { $_->{text} // "[$_->{type}]" } @$content) if $t == $thread }
+sub ended {
+    my ($t, $how, $why) = @_;
+    my $turn = delete $t->{turn} or return;
+    @$turn{qw(status completedAt durationMs error)} = ($how, time, ms() - $turn->{began}, defined $why ? { message => $why } : undef);
+    delete $t->{open}{$_} for grep { $t->{open}{$_}{item}{type} ne 'commandExecution' } keys %{ $t->{open} };
+    resolved($_) for grep { $asks{$_}{t} == $t } keys %asks;
+    note($t, 'thread/status/changed', status => activity($t));
+    note($t, 'thread/tokenUsage/updated', turnId => $turn->{id}, tokenUsage => { last => { totalTokens => 1234 }, modelContextWindow => 272000 });
+    note($t, 'turn/completed', turn => shown_turn($turn));
+    return if $t != $thread;
+    if ($how eq 'completed' && $planned && $t->{mode} eq 'plan') { $planned = 2; shown('Implement this plan?') }
+    status('done');
+}
+sub begins {
+    my ($t, $content, $uuid) = @_;
+    my $first = !@{ $t->{turns} };
+    if ($t->{turn}) {
+        # Read in the turn that runs: what it was saying is left.
+        delete $t->{open}{$_} for grep { $t->{open}{$_}{item}{type} ne 'commandExecution' } keys %{ $t->{open} };
+        person($t, $content, $uuid);
+    } else {
+        $t->{turn} = { id => uuid(), status => 'inProgress', startedAt => time, began => ms() };
+        push @{ $t->{turns} }, $t->{turn};
+        note($t, 'thread/status/changed', status => activity($t));
+        note($t, 'turn/started', turn => shown_turn($t->{turn}));
+        status('working') if $t == $thread;
+        person($t, $content, $uuid);
+        tells($t) if $first && $t == $thread;
+    }
+    my $turn = $t->{turn};
+    after(0.02, sub { acts($t, join('', map { $_->{text} // '' } @$content)) if ($t->{turn} // 0) == $turn });
+    return $turn->{id};
+}
+
+# What it asks: the first answer counts, from a client or from its own keys.
+sub asks {
+    my ($t, $method, $words, $params, $then) = @_;
+    my $id = $asked++;
+    $asks{$id} = { id => $id, t => $t, method => $method, params => { threadId => $t->{id}, turnId => $t->{turn}{id}, %$params }, then => $then };
+    give($_, { id => $id, method => $method, params => $asks{$id}{params} }) for grep { $_->{up} && hears($_, $t) } @clients;
+    shown($words);
+    status('blocked:kind=permission');
+}
+sub resolved { my ($id) = @_; my $ask = delete $asks{$id} or return; note($ask->{t}, 'serverRequest/resolved', requestId => $id); status('working') if !%asks; return $ask }
+sub answered { my ($id, $result, $by) = @_; my $ask = resolved($id) or return; logged('answer', $by, $json->encode($result)); shown('answered'); $ask->{then}->($result) }
+sub decided { ($_[0]{decision} // '') =~ /^accept/ || ref($_[0]{decision}) }
+
+sub command {
+    my ($t, $line, $asks, $then) = @_;
+    my $item = started($t, { type => 'commandExecution', id => uuid(), command => "/bin/zsh -lc '$line'", commandActions => [{ type => 'unknown', command => $line }], status => 'inProgress', aggregatedOutput => undef });
+    my $run = sub {
+        note($t, 'item/commandExecution/outputDelta', turnId => $t->{turn}{id}, itemId => $item->{id}, delta => "ran $line\n");
+        done($t, { %$item, status => 'completed', aggregatedOutput => "ran $line\n", exitCode => 0, durationMs => 1200 });
+        $then->();
+    };
+    return $run->() unless $asks;
+    my $words = "Would you like to run the following command?\n" . ($t == $thread ? '' : "Thread: $t->{nick}\n") . "\$ $line";
+    asks($t, 'item/commandExecution/requestApproval', $words, { itemId => $item->{id}, command => $item->{command}, reason => 'To measure it', availableDecisions => ['accept', { acceptWithExecpolicyAmendment => { execpolicy_amendment => [split ' ', $line] } }, 'cancel'] }, sub {
+        return $run->() if decided($_[0]);
+        done($t, { %$item, status => 'declined' });
+        ended($t, 'interrupted');
+    });
+}
+sub acts {
+    my ($t, $text) = @_;
+    my ($word, $rest) = $text =~ /^(\S+)\s*(.*)/s ? ($1, $2) : ('', '');
+    my $end = sub { says($t, 'Finished.'); ended($t, 'completed') };
+    if ($word eq 'slow') {
+        my ($turn, $item, $n, $more) = ($t->{turn}, started($t, { type => 'agentMessage', text => '' }), 0);
+        $more = sub { return if ($t->{turn} // 0) != $turn || !$t->{open}{ $item->{id} }; grows($t, $item, 'word' . $n++ . ' '); after(0.02, $more) };
+        return $more->();
+    }
+    return command($t, $rest, 0, $end) if $word eq 'run';
+    return command($t, $rest, 1, $end) if $word eq 'approve';
+    if ($word eq 'behind') {
+        started($t, { type => 'commandExecution', id => 'behind-1', command => $rest, commandActions => [], status => 'inProgress' });
+        return $end->();
+    }
+    if ($word eq 'edit') {
+        my $item = started($t, { type => 'fileChange', status => 'inProgress', changes => [{ path => "$ENV{PWD}/notes.txt", kind => { type => 'add' }, diff => "Hello\nthere\n" }] });
+        return asks($t, 'item/fileChange/requestApproval', 'Would you like to make the following edits?', { itemId => $item->{id}, reason => undef }, sub {
+            done($t, { %$item, status => decided($_[0]) ? 'completed' : 'declined' });
+            $end->();
+        });
+    }
+    if ($word eq 'question') {
+        my $asked = [{ id => 'q1', header => 'Colour', question => 'Which colour?', isOther => $yes, isSecret => $rest eq 'secret' ? $yes : $no, options => [{ label => 'Red', description => 'Warm' }, { label => 'Blue', description => 'Cold' }] }];
+        return asks($t, 'item/tool/requestUserInput', 'Which colour?', { itemId => uuid(), questions => $asked }, sub { says($t, 'Answers: ' . $json->encode($_[0]{answers})); ended($t, 'completed') });
+    }
+    if ($word eq 'spawn') {
+        my $child = begun(undef, parent => $t->{id}, nick => 'Turing');
+        done($t, { type => 'collabAgentToolCall', id => uuid(), tool => 'spawnAgent', status => 'completed', prompt => $rest, receiverThreadIds => [$child->{id}], agentsStates => {} });
+        begins($child, [{ type => 'text', text => $rest }], undef);
+        return $end->();
+    }
+    if ($word eq 'plan') { $planned = 1; says($t, "# Plan\n- One\n- Two\n", 'plan'); return ended($t, 'completed') }
+    if ($word eq 'fail') { return ended($t, 'failed', 'The model is at capacity.') }
+    if ($word eq 'look') { done($t, { type => 'imageView', id => uuid(), path => $rest }); return $end->() }
+    says($t, "You said: $text");
+    ended($t, 'completed');
+}
+sub settings { my ($t) = @_; return { model => $t->{model}, effort => $t->{effort}, collaborationMode => { mode => $t->{mode}, settings => { model => $t->{model}, reasoning_effort => $t->{effort} } } } }
+sub chosen {
+    my ($t, $params) = @_;
+    $t->{model} = $params->{model} if defined $params->{model};
+    $t->{effort} = $params->{effort} if defined $params->{effort};
+    if (my $mode = $params->{collaborationMode}) { $t->{mode} = $mode->{mode}; $t->{effort} = $mode->{settings}{reasoning_effort} }
+    note($t, 'thread/settings/updated', threadSettings => settings($t));
+}
+sub page {
+    my ($params, @all) = @_;
+    my $at = $params->{cursor} // 0;
+    my $limit = $params->{limit} // 25;
+    $limit = 100 if $limit > 100;
+    @all = reverse @all if ($params->{sortDirection} // 'asc') eq 'desc';
+    my @page = @all[$at .. ($at + $limit - 1 > $#all ? $#all : $at + $limit - 1)];
+    return { data => \@page, nextCursor => $at + $limit > $#all ? undef : '' . ($at + $limit) };
+}
+sub thread_of { my ($t) = @_; return { id => $t->{id}, cwd => $ENV{PWD}, name => $t->{name}, status => activity($t), parentThreadId => $t->{parent}, agentNickname => $t->{nick}, source => 'vscode' } }
+
+sub hear {
+    my ($client, $in) = @_;
+    my ($method, $id, $params) = ($in->{method}, $in->{id}, $in->{params} // {});
+    if (!defined $method) { return defined $id && $asks{$id} ? answered($id, $in->{result} // {}, 'chat') : undef }
+    my $ok = sub { give($client, { id => $id, result => $_[0] }) };
+    my $not = sub { give($client, { id => $id, error => { code => $_[0], message => $_[1] } }) };
+    if ($method eq 'initialize') { $client->{up} = 1; $client->{since} = $count + 1; return $ok->({ userAgent => "stand-in/0.178.0 ($params->{clientInfo}{name}; $params->{clientInfo}{version})" }) }
+    if ($method eq 'initialized') { return }
+    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(clientUserMessageId input collaborationMode model effort turnId limit)) unless $method =~ m{^thread/(items|turns)/list$};
+    if ($method eq 'thread/loaded/list') { return $ok->({ data => [map { $_->{id} } sort { $a->{n} <=> $b->{n} } grep { $_->{loaded} } values %threads], nextCursor => undef }) }
+    if ($method eq 'model/list') {
+        my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
+        return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low' }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
+    }
+    if ($method eq 'config/read') { return $ok->({ config => { model => 'gpt-6.3-astra', model_reasoning_effort => 'high' } }) }
+    my $t = $threads{ $params->{threadId} // '' } or return defined $id ? $not->(-32600, 'thread not found') : undef;
+    if ($method eq 'thread/read') { return $ok->({ thread => thread_of($t) }) }
+    if ($method eq 'thread/resume') {
+        $client->{joined}{ $t->{id} } = 1;
+        $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });
+        # What goes on is told again, whole; and what waits for an answer.
+        give($client, { method => 'item/started', params => { threadId => $t->{id}, turnId => $_->{turn}, item => $_->{item}, startedAtMs => $_->{began} } }) for grep { $_->{item}{type} ne 'commandExecution' } values %{ $t->{open} };
+        give($client, { id => $_->{id}, method => $_->{method}, params => $_->{params} }) for grep { $_->{t} == $t } map { $asks{$_} } sort { $a <=> $b } keys %asks;
+        return;
+    }
+    if ($method eq 'thread/turns/list') { return $ok->(page($params, map { shown_turn($_) } @{ $t->{turns} })) }
+    if ($method eq 'thread/items/list') {
+        return $not->(-32600, 'Invalid request: unknown variant `thread/items/list`') if $old;
+        my @on = map { { turnId => $_->{turn}, item => $_->{item}, startedAtMs => $_->{began}, completedAtMs => undef } } grep { $_->{item}{type} eq 'commandExecution' } values %{ $t->{open} };
+        return $ok->(page($params, @{ $t->{items} }, @on));
+    }
+    if ($method eq 'thread/backgroundTerminals/list') { return $ok->({ data => [map { { itemId => $_->{item}{id}, command => $_->{item}{command} } } grep { $_->{item}{type} eq 'commandExecution' } values %{ $t->{open} }], nextCursor => undef }) }
+    if ($method eq 'thread/settings/update') { $ok->({}); return chosen($t, $params) }
+    if ($method eq 'turn/start') {
+        chosen($t, $params) if $params->{collaborationMode};
+        # One it takes as the connection goes: nobody hears that it did.
+        away() if $json->encode($params->{input}) =~ /lost on the way/;
+        my $turn = begins($t, $params->{input}, $params->{clientUserMessageId});
+        return if !$client->{sock}->opened;
+        return $ok->({ turn => { id => $turn, status => 'inProgress' } });
+    }
+    if ($method eq 'turn/interrupt') { $ok->({}); shown('interrupted') if $t == $thread; return ended($t, 'interrupted') }
+    if ($method eq 'thread/compact/start') {
+        $ok->({});
+        $t->{turn} = { id => uuid(), status => 'inProgress', startedAt => time, began => ms() };
+        push @{ $t->{turns} }, $t->{turn};
+        note($t, 'thread/status/changed', status => activity($t));
+        note($t, 'turn/started', turn => shown_turn($t->{turn}));
+        my $item = started($t, { type => 'contextCompaction' });
+        return after(0.1, sub { done($t, $item); ended($t, 'completed') });
+    }
+    $not->(-32601, "unknown method $method") if defined $id;
+}
+sub opens {
+    my $path = "$home/app-server-control/app-server-control.sock";
+    mkdir $_ for $home, "$home/app-server-control";
+    # Codex keeps the socket where its path is short, and a link to it here.
+    my $short = "/tmp/codex-stand-in-$$";
+    unlink $short, $path;
+    $listener = IO::Socket::UNIX->new(Local => $short, Listen => 8) or die "no socket: $!";
+    symlink $short, $path or die "no link: $!";
+}
+sub away { close $_->{sock} for @clients; @clients = (); if ($listener) { close $listener; $listener = undef } unlink "/tmp/codex-stand-in-$$"; shown('the server is away') }
+END { unlink "/tmp/codex-stand-in-$$" if $listener }
+
+# Its Terminal's side.
+sub line {
+    my ($line) = @_;
+    if ($line =~ m{^/new}) { report('clear=1'); $thread = undef; status('idle'); return shown('a new conversation') }
+    if ($line =~ m{^/open (\d+)}) { report('clear=1'); ($thread) = (grep { !$_->{parent} } sort { $a->{n} <=> $b->{n} } values %threads)[$1]; tells($thread); status('idle'); return shown('opened') }
+    if ($line eq '/away') { return away() }
+    if ($line eq '/back') { opens(); return shown('the server is back') }
+    if ($line eq '/elsewhere') { $thread->{loaded} = 0; return shown('not here') }
+    if ($line eq '/old') { $old = 1; return shown('older') }
+    if ($line =~ m{^/blocked (\w+)}) { status($1 eq 'on' ? 'blocked:kind=permission' : 'done'); return shown("blocked $1") }
+    if ($line =~ m{^/mode (\w+) (\w+)}) { chosen($thread, { collaborationMode => { mode => $1, settings => { reasoning_effort => $2 } } }); return shown("mode $1") }
+    if ($line eq '/ends') { my $open = $thread->{open}{'behind-1'}; done($thread, { %{ $open->{item} }, status => 'completed', aggregatedOutput => "served\n", exitCode => 0, durationMs => 5000 }); return shown('it ended') }
+    if ($line =~ m{^/many (\d+)}) {
+        # A long conversation: turns of four items each.
+        for my $n (1 .. $1) {
+            my $turn = { id => uuid(), status => 'completed', startedAt => time, completedAt => time, durationMs => 1000 + $n, began => ms() };
+            push @{ $thread->{turns} }, $turn;
+            push @{ $thread->{items} }, map { { turnId => $turn->{id}, item => $_, startedAtMs => ms(), completedAtMs => ms() } } { type => 'userMessage', id => uuid(), content => [{ type => 'text', text => "message $n" }] }, (map { { type => 'commandExecution', id => uuid(), command => "step $n $_", commandActions => [], status => 'completed', aggregatedOutput => '', exitCode => 0 } } 1, 2), { type => 'agentMessage', id => uuid(), text => "answer $n" };
+        }
+        return shown('many');
+    }
+    $thread //= begun($line);
+    begins($thread, [{ type => 'text', text => $line }], uuid());
+}
+sub key {
+    my ($key) = @_;
+    if ($planned == 2 && $key eq "\e") { $planned = 0; logged('esc', 'plan'); print "\e[2J\e[H"; return shown('the plan stays') }
+    if (%asks && $typed eq '' && $key =~ /[y\e]/) {
+        my ($id) = sort { $a <=> $b } keys %asks;
+        return answered($id, { decision => $key eq 'y' ? 'accept' : 'cancel' }, 'Terminal');
+    }
+    if ($key eq "\e") { logged('esc'); return ended($thread, 'interrupted') if $thread; return }
+    if ($key =~ /[\r\n]/) { (my $line, $typed) = ($typed, ''); return line($line) if $line ne ''; return }
+    $typed .= $key;
+}
+
+system 'stty', '-icanon', '-echo', 'min', '1' if -t STDIN;
+opens() unless $alone;
+shown('Stand-in Codex in a terminal');
+status('idle');
+while (1) {
+    my $wait = @later ? $later[0][0] - Time::HiRes::time() : 60;
+    my $select = IO::Select->new(\*STDIN, $listener ? $listener : (), map { $_->{sock} } @clients);
+    for my $ready ($select->can_read($wait > 0 ? $wait : 0)) {
+        if ($ready == \*STDIN) {
+            sysread(STDIN, my $keys, 4096) or exit 0;
+            key($_) for split //, $keys;
+        } elsif ($listener && $ready == $listener) {
+            my $sock = $listener->accept or next;
+            $sock->blocking(0);
+            push @clients, { sock => $sock, raw => '', joined => {}, up => 0, since => 0 };
+        } else {
+            my ($client) = grep { $_->{sock} == $ready } @clients or next;
+            my $n = sysread $ready, $client->{raw}, 1 << 20, length $client->{raw};
+            if (!$n && !(!defined $n && $!{EAGAIN})) { close $ready; @clients = grep { $_ != $client } @clients; next }
+            if (!$client->{spoken}) {
+                next unless $client->{raw} =~ s/^(.*?\r\n\r\n)//s;
+                my ($key) = $1 =~ /^Sec-WebSocket-Key: (\S+)/mi;
+                print {$ready} "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " . encode_base64(Digest::SHA::sha1("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"), '') . "\r\n\r\n";
+                $ready->flush;
+                $client->{spoken} = 1;
+            }
+            while (length $client->{raw} >= 2) {
+                my ($kind, $n) = unpack 'CC', $client->{raw};
+                my $at = 2;
+                $n &= 0x7f;
+                if ($n == 126) { last if length $client->{raw} < 4; $n = unpack 'n', substr $client->{raw}, 2, 2; $at = 4 }
+                elsif ($n == 127) { last if length $client->{raw} < 10; (undef, $n) = unpack 'NN', substr $client->{raw}, 2, 8; $at = 10 }
+                last if length $client->{raw} < $at + 4 + $n;
+                my $mask = substr $client->{raw}, $at, 4;
+                my $body = substr $client->{raw}, $at + 4, $n;
+                substr $client->{raw}, 0, $at + 4 + $n, '';
+                $body ^= substr $mask x (int($n / 4) + 1), 0, $n;
+                hear($client, $json->decode($body)) if ($kind & 15) == 1;
+                last unless grep { $_ == $client } @clients;
+            }
+        }
+    }
+    while (@later && $later[0][0] <= Time::HiRes::time()) { (shift @later)->[1]->() }
+}

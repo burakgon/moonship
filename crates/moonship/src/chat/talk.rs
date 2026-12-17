@@ -135,7 +135,7 @@ impl Talk {
         let _ = std::fs::remove_file(path);
         let mut talk = Self::with(chat, head, journal, Vec::new());
         talk.files = Some(path.with_extension("files"));
-        talk.pictures = Shelf::default();
+        talk.pictures = Shelf::loose(path.with_extension("pictures"));
         Ok(talk)
     }
 
