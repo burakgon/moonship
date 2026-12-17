@@ -752,6 +752,7 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
         press(&mut app, 0x24, 0, ["\r"; 3]);
     }
     app.click("talk-card answer");
+    until(|| row(&mut app)[3] > 0);
     let [_, _, _, one] = row(&mut app);
     assert!(app.scene().contains(" written \n"), "{}", app.scene());
     // As much as it needs, in as many lines as that takes.
@@ -769,6 +770,7 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     // Over its first line are the choices; the words wait in their row.
     press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
     assert!(app.scene().contains(" at 1 chosen ") && app.scene().contains(" left .Water, as cold"), "{}", app.scene());
+    see(&mut app, "\ntalk-card own ");
     app.ask("click-on talk-card own");
     assert!(app.scene().contains(" written .Water, as cold"), "{}", app.scene());
     // Escape is out of the row, and no answer: Claude goes on asking.
@@ -876,6 +878,8 @@ fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
     let chats = || host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count();
     let tabs = || host.ok(&["layout"]).lines().filter(|l| l.starts_with("tab ")).count();
     // Everybody starts with Terminals; under "+" the other form is a line.
+    // It comes once the window knows which agents can be chats.
+    until(|| app.menu_of("button new-tab").iter().any(|m| m == "As a Chat"));
     let menu = app.menu_of("button new-tab");
     assert!(menu.iter().filter(|m| *m == "Claude Code").count() == 1 && menu.iter().any(|m| m == "As a Chat") && menu.iter().any(|m| m == "In a Terminal"), "{menu:?}");
     app.choose("Claude Code");
