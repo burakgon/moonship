@@ -51,6 +51,14 @@ class EngineWordsTest {
         assertEquals("Web’de arıyor: ghostty font", words.say("Searching the web ghostty font"))
     }
 
+    @Test fun whyACardAsksIsSaidLineByLine() {
+        assertEquals("Bir alt ajan için: Turing\nTo measure it\nArdından ağı kullanabilir.",
+            words.lines("For a sub-agent: Turing\nTo measure it\nIt may then use the network."))
+        assertEquals("Ardından şuraya yazabilir: /opt.", words.lines("It may then write in /opt."))
+        assertEquals("e.com adresine erişilsin mi?", words.say("Allow access to e.com?"))
+        assertEquals("cargo bench ile başlayan komutlara her zaman izin ver", words.say("Always allow commands that begin with cargo bench"))
+    }
+
     @Test fun whatIsNotInTheTableStaysAsItCame() {
         for (text in listOf("", "Measure the frames a hidden pane draws", "cargo test render", "Allow github › create_pull_request ")) {
             assertEquals(text, words.say(text))

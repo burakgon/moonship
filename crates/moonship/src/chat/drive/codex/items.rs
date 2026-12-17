@@ -366,25 +366,41 @@ fn answers(method: &str, params: &J) -> Vec<(J, J)> {
     all
 }
 
-/// What a command may do beside itself, in words.
-fn access(permissions: &J) -> Option<String> {
+/// What a yes lets Codex do beyond what it may already, a sentence each.
+fn access(permissions: &J) -> Vec<String> {
+    const ALL: &str = "all files";
     let mut all = Vec::new();
     if permissions.get("network").is_some_and(|n| n.flag("enabled")) {
-        all.push("use the network".to_owned());
+        all.push("It may then use the network.".to_owned());
     }
     let files = permissions.get("fileSystem").cloned().unwrap_or_default();
-    let paths = |of: &[J]| of.iter().filter_map(J::as_str).collect::<Vec<_>>().join(", ");
-    for (key, does) in [("read", "read"), ("write", "write in")] {
-        if !files.arr(key).is_empty() {
-            all.push(format!("{does} {}", paths(files.arr(key))));
-        }
-    }
+    let mut may = |access: &str, place: &str| {
+        all.push(match access {
+            "write" if place == ALL => "It may then write anywhere.".to_owned(),
+            "write" => format!("It may then write in {place}."),
+            "deny" => format!("It still may not read {place}."),
+            _ => format!("It may then read {place}."),
+        })
+    };
     for entry in files.arr("entries") {
         let path = entry.get("path").cloned().unwrap_or_default();
-        let place = path.str("path").or_else(|| path.str("pattern")).map(str::to_owned).unwrap_or_else(|| path.get("value").map(J::text).unwrap_or_default());
-        all.push(format!("{} {place}", entry.str("access").unwrap_or("use")));
+        let special = path.get("value").cloned().unwrap_or_default();
+        let place = match special.str("kind") {
+            Some("root") => ALL,
+            Some("minimal") => "the system’s own files",
+            Some("project_roots") => special.str("subpath").unwrap_or("the project’s folder"),
+            Some("tmpdir" | "slash_tmp") => "temporary files",
+            _ => path.str("path").or_else(|| path.str("pattern")).or_else(|| special.str("path")).unwrap_or("a place it does not name"),
+        };
+        may(entry.str("access").unwrap_or_default(), place);
     }
-    (!all.is_empty()).then(|| format!("It may then {}.", all.join(", ")))
+    // As an older Codex tells the same.
+    if files.arr("entries").is_empty() {
+        for access in ["read", "write"] {
+            files.arr(access).iter().filter_map(J::as_str).for_each(|place| may(access, place));
+        }
+    }
+    all
 }
 
 /// The card for what Codex asks with `method`, called `key`; `change` is the
@@ -406,7 +422,7 @@ pub fn card(key: &str, method: &str, params: &J, change: Option<&J>) -> Option<J
             } else if !command.is_empty() {
                 card.set("code", command);
             }
-            why.extend(params.get("additionalPermissions").and_then(access));
+            why.extend(params.get("additionalPermissions").map(access).unwrap_or_default());
         }
         "item/fileChange/requestApproval" => {
             card.set("title", "Make these edits?");
@@ -425,10 +441,11 @@ pub fn card(key: &str, method: &str, params: &J, change: Option<&J>) -> Option<J
         }
         "item/permissions/requestApproval" => {
             card.set("title", "Allow more access?");
-            match params.get("permissions").and_then(access) {
-                Some(more) => why.push(more),
-                None => card.set("partial", PARTIAL),
+            let more = params.get("permissions").map(access).unwrap_or_default();
+            if more.is_empty() {
+                card.set("partial", PARTIAL);
             }
+            why.extend(more);
         }
         // A tool of an MCP server; a form or a page of one is its own.
         "mcpServer/elicitation/request" => {
@@ -626,9 +643,9 @@ mod tests {
         // One nobody offered is a no.
         assert_eq!(answered(command, &params, "everything"), r#"{"decision":{"applyNetworkPolicyAmendment":{"network_policy_amendment":{"host":"e.com","action":"deny"}}}}"#);
         // An older Codex names no answers.
-        let (shown, params) = asked(command, r#"{"itemId":"c","command":"make","additionalPermissions":{"network":{"enabled":true},"fileSystem":{"write":["/opt"]}}}"#);
+        let (shown, params) = asked(command, r#"{"itemId":"c","command":"make","additionalPermissions":{"network":{"enabled":true},"fileSystem":{"read":null,"write":["/opt"]}}}"#);
         assert_eq!(names(&shown), ["Allow", "Always allow make in this chat", "Don’t Allow"]);
-        assert_eq!(shown.str("why"), Some("It may then use the network, write in /opt."));
+        assert_eq!(shown.str("why"), Some("It may then use the network.\nIt may then write in /opt."));
         assert_eq!(answered(command, &params, "deny"), r#"{"decision":"decline"}"#);
 
         let more = "item/permissions/requestApproval";
@@ -636,6 +653,10 @@ mod tests {
         assert_eq!((shown.str("title"), shown.str("why")), (Some("Allow more access?"), Some("To install\nIt may then use the network.")));
         assert_eq!(answered(more, &params, "always"), r#"{"permissions":{"network":{"enabled":true},"fileSystem":null},"scope":"session"}"#);
         assert_eq!(answered(more, &params, "deny"), r#"{"permissions":{},"scope":"turn"}"#);
+        let (shown, _) = asked(more, r#"{"itemId":"c","permissions":{"network":null,"fileSystem":{"read":["/etc"],"write":null,"entries":[{"access":"read","path":{"type":"special","value":{"kind":"root"}}},{"access":"write","path":{"type":"path","path":"/opt"}},{"access":"write","path":{"type":"special","value":{"kind":"root"}}},{"access":"deny","path":{"type":"glob_pattern","pattern":"**/.env"}}]}}}"#);
+        assert_eq!(shown.str("why"), Some("It may then read all files.\nIt may then write in /opt.\nIt may then write anywhere.\nIt still may not read **/.env."));
+        // One that asks for what this does not know is no card to allow.
+        assert!(asked(more, r#"{"itemId":"c","permissions":{"camera":true}}"#).0.str("partial").is_some());
 
         let tool = "mcpServer/elicitation/request";
         let (shown, params) = asked(tool, r#"{"mode":"form","message":"Allow lab to run paint?","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"colour":"blue"},"tool_description":"Paints\nthe wall","persist":["session"]}}"#);

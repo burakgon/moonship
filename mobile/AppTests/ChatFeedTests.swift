@@ -239,6 +239,9 @@ import Testing
         }
         // What is not ours, the agent's own words, stays as it came.
         #expect(words.local("Which color?") == "Which color?")
+        #expect(
+            words.lines("For a sub-agent: Turing\nTo measure it\nIt may then use the network.")
+                == "Bir alt ajan için: Turing\nTo measure it\nArdından ağı kullanabilir.")
         #expect(words.local("Allow mcp__db__query?") == "mcp__db__query kullanılsın mı?")
         // The phone carries the same list, in Turkish.
         let bundled = try #require(

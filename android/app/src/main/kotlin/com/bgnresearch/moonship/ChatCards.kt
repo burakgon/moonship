@@ -139,7 +139,7 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
         if (card.json.optBoolean("cut") && room.fetched[card.id] == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 8.dp),
             color = ink.muted, fontSize = 13.5.sp)
         card.json.optString("why").takeIf { it.isNotEmpty() }?.let {
-            Text(visible(said(it), breaks = false), Modifier.padding(top = 10.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp)
+            Text(visible(saidLines(it), breaks = false), Modifier.padding(top = 10.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp)
         }
         card.json.optString("partial").takeIf { it.isNotEmpty() }?.let {
             Text(said(it), Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)

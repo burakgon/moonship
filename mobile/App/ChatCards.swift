@@ -57,6 +57,12 @@ struct ChatWords: Sendable {
         return english
     }
 
+    /// Words of more than one line, each said on its own: one of the
+    /// engine's may stand under the agent's.
+    func lines(_ english: String) -> String {
+        english.components(separatedBy: "\n").map(local).joined(separator: "\n")
+    }
+
     static func local(_ english: String) -> String { shared.local(english) }
 }
 
@@ -392,7 +398,7 @@ struct ChatApprovalCard: View {
     /// Why it asks, and what of it is missing.
     @ViewBuilder private func after(_ member: String) -> some View {
         if let words = asked[member]?.string, !words.isEmpty {
-            Text(verbatim: ChatVisible.text(ChatWords.local(words))).chatFont(size: 14.5)
+            Text(verbatim: ChatVisible.text(ChatWords.shared.lines(words))).chatFont(size: 14.5)
                 .foregroundStyle(member == "partial" ? Ink.waitingText : Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
         }

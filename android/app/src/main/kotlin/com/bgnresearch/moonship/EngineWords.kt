@@ -39,6 +39,9 @@ internal class EngineWords(table: String) {
         return text
     }
 
+    /** Words of more than one line, each said on its own: one of the engine's may stand under the agent's. */
+    fun lines(text: String): String = text.split('\n').joinToString("\n", transform = ::say)
+
     /** A step's title: as the table says it, else by its verb and state, else as it came. */
     fun step(title: String, verb: String, state: String): String {
         val told = say(title)
@@ -85,4 +88,12 @@ internal fun said(text: String): String {
     val language = LocalConfiguration.current.locales[0].language
     if (language != "tr" || text.isEmpty()) return text
     return EngineWords.of(LocalContext.current, language)?.say(text) ?: text
+}
+
+/** Why a card asks, line by line: the agent's own words, and the engine's under them. */
+@Composable
+internal fun saidLines(text: String): String {
+    val language = LocalConfiguration.current.locales[0].language
+    if (language != "tr" || text.isEmpty()) return text
+    return EngineWords.of(LocalContext.current, language)?.lines(text) ?: text
 }
