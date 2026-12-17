@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 const ONE: &str = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
 const TWO: &str = "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e";
 const THREE: &str = "8b3f5e4c-ad60-4b7c-9e9f-2a3b4c5d6e7f";
+const FOUR: &str = "9c406f5d-be71-4c8d-8fa0-3b4c5d6e7f80";
 
 /// A made-up home, gone with the test.
 struct Home(PathBuf);
@@ -235,10 +236,17 @@ fn antigravity_offers_each_conversation_a_person_typed_in() {
         // Typed outside a conversation.
         line("/help", 1_797_000_001_000, &orbit, None),
         line("Make it smaller", 1_797_000_002_000, &atlas, Some(ONE)),
+        // Its own commands say nothing: one opened and left is none.
+        line("/model", 1_797_000_002_500, &orbit, Some(TWO)),
         line("Önizlemeyi düzelt 🔧", 1_797_000_003_000, &orbit, Some(TWO)),
+        line("/exit", 1_797_000_004_000, &atlas, Some(TWO)),
+        line("/resume", 1_797_000_005_000, &orbit, Some(THREE)),
+        // Another is a message, as is a path.
+        line("/review the picker", 1_797_000_001_500, &orbit, Some(FOUR)),
     ].join("\n"));
     let found = read("antigravity", &agy);
-    assert_eq!(titles(&found), [(ONE, "Draw the new picker"), (TWO, "Önizlemeyi düzelt 🔧")]);
+    assert_eq!(titles(&found), [(ONE, "Draw the new picker"), (TWO, "Önizlemeyi düzelt 🔧"), (FOUR, "/review the picker")]);
+    assert_eq!((found[1].used, found[1].folder.as_str()), (1_797_000_003_000, orbit.as_str()));
     assert_eq!((found[0].used, found[0].folder.as_str()), (1_797_000_002_000, atlas.as_str()));
     assert_eq!(command("antigravity", ONE), Some(vec!["agy".into(), "--conversation".into(), ONE.into()]));
 }

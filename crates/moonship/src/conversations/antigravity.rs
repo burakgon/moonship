@@ -1,7 +1,7 @@
 //! Antigravity writes a line for each message a person types into
 //! `history.jsonl` in its own folder: the words, when, the folder and the
-//! conversation. Its first line titles a conversation and its last says
-//! when and where it was used last.
+//! conversation. The first message titles a conversation and the last says
+//! when and where it was used last; a command of its program's is neither.
 use super::{Conversation, Held, Memo, MOST};
 use crate::chat::js::J;
 use std::collections::{HashMap, HashSet};
@@ -25,6 +25,10 @@ pub(super) fn read(home: &Path, _: &mut Memo, only: Option<&str>) -> Vec<Convers
         // A line of no conversation is none of these.
         let Some(id) = told.str("conversationId").filter(|id| crate::resume::uuid(id) && only.is_none_or(|only| only == *id)) else { continue };
         let (Some(words), Some(at), Some(folder)) = (told.str("display"), told.num("timestamp"), told.str("workspace")) else { continue };
+        let command = words.trim().strip_prefix('/').and_then(|words| words.split_whitespace().next());
+        if command.is_some_and(|command| crate::antigravity::COMMANDS.contains(&command)) {
+            continue;
+        }
         let at = at.max(0.0) as u64;
         match found.get_mut(id) {
             Some(was) => {

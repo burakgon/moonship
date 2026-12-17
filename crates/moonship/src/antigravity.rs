@@ -14,6 +14,13 @@ use std::path::{Path, PathBuf};
 /// How it calls itself in its reports.
 pub const APP: &str = "antigravity";
 
+/// Commands of its own program: its server knows nothing of them, and they
+/// say nothing in a conversation.
+pub const COMMANDS: [&str; 37] = [
+    "add-dir", "agents", "artifact", "btw", "changelog", "clear", "config", "context", "copy", "credits", "diff", "effort", "exit", "feedback", "fork", "help", "hooks", "keybindings", "logout", "mcp",
+    "model", "new", "permissions", "plugin", "projects", "quit", "record", "remote-control", "resume", "rewind", "skills", "statusline", "tasks", "thinking", "title", "usage", "voice",
+];
+
 /// The conversation that resumes with `argv`, if it is one of Antigravity's.
 pub fn resumes(argv: &[String]) -> Option<String> {
     match <[String; 3]>::try_from(resume::trusted(argv)?) {

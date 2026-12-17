@@ -9,7 +9,7 @@
 //! as it did, the conversation stays in the Terminal, and that is said.
 
 use super::steps;
-use crate::antigravity::server;
+use crate::antigravity::{COMMANDS, server};
 use crate::chat::drive::calls::{Came, Calls, Failed, Place};
 use crate::chat::drive::claude::uuid_of;
 use crate::chat::drive::follow::said_with;
@@ -33,11 +33,6 @@ const KIN: usize = 16;
 const GONE: &str = "Antigravity’s server does not answer.";
 const OTHER: &str = "This version of Antigravity shows its conversation in the Terminal only.";
 const ASKS: &str = "Antigravity asks something in the Terminal.";
-/// Commands of its own program, which the server knows nothing of.
-const COMMANDS: [&str; 37] = [
-    "add-dir", "agents", "artifact", "btw", "changelog", "clear", "config", "context", "copy", "credits", "diff", "effort", "exit", "feedback", "fork", "help", "hooks", "keybindings", "logout", "mcp",
-    "model", "new", "permissions", "plugin", "projects", "quit", "record", "remote-control", "resume", "rewind", "skills", "statusline", "tasks", "thinking", "title", "usage", "voice",
-];
 
 /// What a call was for.
 #[derive(Debug)]
