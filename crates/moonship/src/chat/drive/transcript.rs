@@ -27,6 +27,16 @@ struct Open {
     output: Option<String>,
 }
 
+/// A message a client sent: its words, the files whose paths went with
+/// them, its item, and whether Claude has it.
+#[derive(Debug)]
+struct Ours {
+    words: String,
+    files: Vec<String>,
+    id: String,
+    sent: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Transcript {
     folder: String,
@@ -41,9 +51,8 @@ pub struct Transcript {
     queued: Vec<(String, String, bool)>,
     /// Words Claude took into the turn that ran, as the person typed them.
     absorbed: Vec<String>,
-    /// Messages a client sent, typed into the Terminal for it: their words
-    /// and items, and whether Claude has them.
-    ours: Vec<(String, String, bool)>,
+    /// Messages a client sent, typed into the Terminal for it.
+    ours: Vec<Ours>,
     /// The file Claude keeps the conversation's plan in, once it plans.
     pub plan: Option<std::path::PathBuf>,
     /// The ids of the plans it asked to start on.
@@ -91,6 +100,33 @@ fn unpaste(words: &str) -> String {
     }
     out.push_str(rest);
     out.trim().to_owned()
+}
+
+/// Words without the `[Image #1]` Claude Code puts before them for each
+/// picture that was pasted with them.
+pub(super) fn unmarked(words: &str) -> &str {
+    let mut rest = words;
+    while let Some(number) = rest.trim_start().strip_prefix("[Image #") {
+        let after = number.trim_start_matches(|c: char| c.is_ascii_digit());
+        let Some(after) = after.strip_prefix(']').filter(|_| after.len() < number.len()) else { break };
+        rest = after.trim_start();
+    }
+    rest
+}
+
+/// Words without the lines that are one of `files`: Claude Code takes the
+/// path of a picture out of what was pasted, and leaves any other.
+fn without(words: &str, files: &[String]) -> String {
+    words.lines().filter(|line| !files.iter().any(|file| file == line.trim_end())).collect::<Vec<_>>().join("\n")
+}
+
+/// The words of a message: its text, or that of its blocks.
+fn words_of(content: Option<&J>) -> String {
+    match content {
+        Some(J::Str(text)) => text.clone(),
+        Some(J::Arr(blocks)) => blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
 }
 
 /// The text between `<name>` and `</name>` in a notice of Claude's.
@@ -155,20 +191,19 @@ impl Transcript {
         self.turn.is_some()
     }
 
-    /// A client's message `id`, typed into the Terminal as `words`: what
-    /// Claude makes of it is told of that item.
-    pub fn expect(&mut self, words: &str, id: &str) {
-        self.ours.push((same(words), id.to_owned(), false));
+    /// A client's message `id`, typed into the Terminal as `words`, the
+    /// paths of `files` among them: what Claude makes of it is told of that
+    /// item.
+    pub fn expect(&mut self, words: &str, files: Vec<String>, id: &str) {
+        self.ours.push(Ours { words: same(&without(words, &files)), files, id: id.to_owned(), sent: false });
     }
 
     /// The client's message whose words these are, told sent once.
     fn claim(&mut self, words: &str, keep: bool) -> Option<String> {
-        let words = same(words);
-        let at = self.ours.iter().position(|(ours, _, _)| *ours == words)?;
-        let (_, id, sent) = &mut self.ours[at];
-        let id = id.clone();
-        if !*sent {
-            *sent = true;
+        let at = self.ours.iter().position(|ours| if ours.files.is_empty() { ours.words == same(words) } else { ours.words == same(&without(unmarked(words), &ours.files)) })?;
+        let ours = &mut self.ours[at];
+        let id = ours.id.clone();
+        if !std::mem::replace(&mut ours.sent, true) {
             self.events.push(Event::Sent(id.clone()));
         }
         if !keep {
@@ -245,12 +280,7 @@ impl Transcript {
             }
             return;
         }
-        let words = match message.get("content") {
-            Some(J::Str(text)) => text.clone(),
-            Some(J::Arr(blocks)) => blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n"),
-            _ => return,
-        };
-        let words = unpaste(&words);
+        let words = unpaste(&words_of(message.get("content")));
         if words.starts_with("[Request interrupted by user") {
             self.end("stopped", when, None);
             return;
@@ -508,7 +538,7 @@ impl Transcript {
         if attachment.str("type") != Some("queued_command") || attachment.get("origin").and_then(|o| o.str("kind")).is_some_and(|k| k != "human") {
             return;
         }
-        let words = unpaste(attachment.str("prompt").unwrap_or_default());
+        let words = unpaste(&words_of(attachment.get("prompt")));
         if let Some(at) = self.absorbed.iter().position(|a| *a == words) {
             self.absorbed.remove(at);
             return;
@@ -660,6 +690,31 @@ mod tests {
         assert!(step.contains(r#""state":"refused""#), "{step}");
         let turn = text.iter().find(|t| t.contains(r#""id":"t-u2""#)).unwrap();
         assert!(turn.contains(r#""end":"stopped""#), "{turn}");
+    }
+
+    #[test]
+    fn a_message_with_pictures_is_the_client_s_own_and_one_typed_while_claude_works_is_told_once_with_its_words() {
+        let picture = r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}"#;
+        // Sent by a client: the path of the picture is a mark there, that of
+        // another file stays in the words.
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.expect("Which colour?\n/tmp/f1-red.png\n/tmp/f2-note.txt", vec!["/tmp/f1-red.png".into(), "/tmp/f2-note.txt".into()], "i2");
+        reader.expect("/tmp/f3-red.png", vec!["/tmp/f3-red.png".into()], "i3");
+        reader.line(format!(r##"{{"type":"user","uuid":"u1","timestamp":"2026-12-17T10:25:52.998Z","message":{{"role":"user","content":[{{"type":"text","text":"[Image #1] Which colour?\n/tmp/f2-note.txt"}},{picture}]}}}}"##).as_bytes());
+        reader.line(format!(r##"{{"type":"user","uuid":"u2","timestamp":"2026-12-17T10:25:58.998Z","message":{{"role":"user","content":[{{"type":"text","text":"[Image #2]"}},{picture}]}}}}"##).as_bytes());
+        let told = reader.take();
+        let sent: Vec<&Event> = told.iter().filter(|e| matches!(e, Event::Sent(_))).collect();
+        assert_eq!(sent, [&Event::Sent("i2".into()), &Event::Sent("i3".into())]);
+        assert!(!told.iter().any(|e| matches!(e, Event::Set(item) if item.str("kind") == Some("user"))), "told twice: {told:?}");
+        // Typed in the Terminal while Claude works: its words stand in blocks.
+        let queue = |operation: &str| format!(r##"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-17T08:01:56.746Z","content":"[Image #4] Look at this"}}"##);
+        let attachment = format!(r##"{{"parentUuid":"p","isSidechain":false,"attachment":{{"type":"queued_command","prompt":[{{"type":"text","text":"[Image #4] Look at this"}},{picture}],"source_uuid":"s1","origin":{{"kind":"human"}}}},"type":"attachment","uuid":"a1","timestamp":"2026-12-17T08:01:57.745Z"}}"##);
+        let items = read(&[&queue("enqueue"), &queue("remove"), &attachment]);
+        let words: Vec<&str> = items.iter().filter(|i| i.str("kind") == Some("user")).filter_map(|i| i.str("text")).collect();
+        assert_eq!(words, ["[Image #4] Look at this"]);
+        // Never told queued: the words of its blocks.
+        let items = read(&[&attachment]);
+        assert_eq!(items[0].str("text"), Some("[Image #4] Look at this"));
     }
 
     #[test]

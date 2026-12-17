@@ -361,6 +361,47 @@ fn a_message_from_a_client_is_pasted_into_the_terminal_once_what_was_typed_there
 }
 
 #[test]
+fn pictures_go_with_a_message_into_the_terminal_where_claude_code_marks_each_before_the_words() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    // A picture, and a file that is none: "\x89PNG…" and words.
+    let mut file = |name: &str, kind: &str, bytes: usize, data: &str| {
+        let file = field(&client.ask(&format!(r#"{{"do":"file","name":"{name}","type":"{kind}","bytes":{bytes}}}"#)), "file").unwrap();
+        let part = client.ask(&format!(r#"{{"do":"part","file":"{file}","data":"{data}"}}"#));
+        assert!(part.contains(&format!(r#""got":{bytes}"#)), "{part}");
+        file
+    };
+    let (red, blue, note) = (file("red.png", "image/png", 8, "iVBORw0KGgo="), file("blue.png", "image/png", 8, "iVBORw0KGgo="), file("note.txt", "text/plain", 6, "aGVsbG8K"));
+    let sent = client.ask(&format!(r#"{{"do":"send","text":"Which colours?","files":["{red}","{blue}","{note}"]}}"#));
+    let mine = field(&sent, "id").unwrap();
+    let lines = client.until(|l| l.contains("Terminal answer to: [Image #1] [Image #2] Which colours?")).join("\n");
+    assert!(lines.contains(&format!(r#""id":"{mine}""#)) && lines.contains(r#""state":"sent""#) && !lines.contains(r#""state":"failed""#), "{lines}");
+    assert!(!lines.contains(r#""by":"Terminal""#), "told twice: {lines}");
+    let note = lines.split('"').flat_map(|s| s.split("\\n")).find(|s| s.starts_with('/') && s.ends_with("/note.txt")).unwrap().to_owned();
+    assert!(lines.contains(&format!("Which colours?\\n{note}")), "a file that is no picture stays a path: {lines}");
+    // One alone, with no words.
+    let alone = client.ask(&format!(r#"{{"do":"send","text":"","files":["{red}"]}}"#));
+    let alone = field(&alone, "id").unwrap();
+    let lines = client.until(|l| l.contains("Terminal answer to: [Image #3]")).join("\n");
+    assert!(lines.contains(&format!(r#""id":"{alone}""#)) && lines.contains(r#""state":"sent""#) && !lines.contains(r#""by":"Terminal""#), "{lines}");
+    // The agent may read a file later than anyone follows: it outlives the
+    // program, and what never was sent does not.
+    let unsent = field(&client.ask(r#"{"do":"file","name":"never.txt","type":"text/plain","bytes":6}"#), "file").unwrap();
+    client.ask(&format!(r#"{{"do":"part","file":"{unsent}","data":"aGVsbG8K"}}"#));
+    ms.ok(&["close", &id]);
+    assert!(client.ends());
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "hello\n");
+    let left = || std::fs::read_dir(ms.dir.join("run/chat")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".files")).count();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while left() > 0 {
+        assert!(Instant::now() < deadline, "its folder stayed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn an_approval_is_answered_by_its_number_while_the_screen_still_asks_it_and_messages_wait_meanwhile() {
     let ms = agents();
     let id = claude_terminal(&ms);

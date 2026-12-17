@@ -9,7 +9,7 @@
 //! gone, or the Terminal shows another, which has a follower of its own.
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
-use super::transcript::Transcript;
+use super::transcript::{Transcript, unmarked};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use crate::wire::{Reply, Request};
@@ -36,6 +36,9 @@ const STEP: Duration = Duration::from_millis(50);
 /// How long Claude Code may take to put what is typed aside, and to show a
 /// paste.
 const SHOWS: Duration = Duration::from_secs(2);
+/// How long it may take to show a paste with files: it reads the pictures
+/// among them first.
+const READS: Duration = Duration::from_secs(15);
 /// How long a message may stay in the prompt after its Return before it is
 /// told unsure.
 const LANDS: Duration = Duration::from_secs(20);
@@ -555,8 +558,7 @@ impl Follow {
             // Taken once the prompt no longer shows it: empty, the words put
             // aside back, or something else drawn in its place. The
             // transcript then only ties it to its turn.
-            let words = out.words.clone();
-            let taken = self.screen().ok().map(|screen| prompt::prompt(&screen).is_none_or(|p| !shows(&p.draft, &words)));
+            let taken = self.screen().ok().map(|screen| prompt::prompt(&screen).is_none_or(|p| !out.shown(&p.draft)));
             let id = self.out[0].id.clone();
             if taken == Some(true) {
                 self.events.push(Event::Sent(id));
@@ -596,16 +598,17 @@ impl Follow {
             }
             Step::Waits | Step::Stashes if shown.draft.is_empty() => {
                 // Pasted as a person pastes: nothing in it acts as a key.
-                self.write(&modes.paste(&words)).map(|()| (Step::Pastes, now + SHOWS))
+                let takes = if out.files.is_empty() { SHOWS } else { READS };
+                self.write(&modes.paste(&words)).map(|()| (Step::Pastes, now + takes))
             }
             Step::Stashes if now >= until => return self.fail("There is unsent text in the Terminal's own prompt.", now),
-            Step::Pastes if shows(&shown.draft, &words) => {
-                let id = out.id.clone();
+            Step::Pastes if out.shown(&shown.draft) => {
+                let (id, files, command) = (out.id.clone(), out.paths(), out.text.trim_start().starts_with('/'));
                 // Return as a write of its own, once the paste is in.
                 self.write(b"\r").map(|()| {
                     // A command is not written down as said.
-                    if !words.starts_with('/') {
-                        self.reader.expect(&words, &id);
+                    if !command {
+                        self.reader.expect(&words, files, &id);
                     }
                     (Step::Lands, now + self.lands)
                 })
@@ -858,11 +861,11 @@ impl Driver for Follow {
         if words.starts_with('!') {
             words.insert(0, ' ');
         }
-        for path in message.files.iter().filter_map(|f| f.str("path")) {
+        for path in paths(message.files) {
             if !words.is_empty() {
                 words.push('\n');
             }
-            words.push_str(path);
+            words.push_str(&path);
         }
         let now = Instant::now();
         let at = if self.out.is_empty() { now } else { now + LANDS };
@@ -963,14 +966,36 @@ fn shows_tool(screen: &vt::Screen, name: &str, input: &J) -> bool {
     }
 }
 
+/// The paths of a message's files, as they go into its words.
+fn paths(files: &[J]) -> Vec<String> {
+    files.iter().filter_map(|f| f.str("path")).map(str::to_owned).collect()
+}
+
+impl Out {
+    fn paths(&self) -> Vec<String> {
+        paths(&self.files)
+    }
+
+    /// Whether the field shows this message.
+    fn shown(&self, draft: &str) -> bool {
+        let alone = self.text.trim().is_empty() && !self.files.is_empty();
+        shows(draft, &self.words, alone)
+    }
+}
+
 /// Whether the field shows what was just pasted: its beginning, or Claude
-/// Code's short form of a long paste.
-fn shows(draft: &str, words: &str) -> bool {
+/// Code's short form of a long paste, after a mark for each picture whose
+/// path was among the words; of pictures `alone`, nothing but the marks.
+fn shows(draft: &str, words: &str, alone: bool) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let bare = unmarked(draft);
+    if alone && bare.trim().is_empty() && !draft.trim().is_empty() {
+        return true;
+    }
     // The prompt's first row holds the first line, or its start.
     let first = words.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
     let begins: String = squash(first).chars().take(40).collect();
-    draft.contains("[Pasted text #") || (!begins.is_empty() && squash(draft).starts_with(&begins))
+    draft.contains("[Pasted text #") || (!begins.is_empty() && squash(bare).starts_with(&begins))
 }
 
 #[cfg(test)]
@@ -990,11 +1015,18 @@ mod tests {
 
     #[test]
     fn a_paste_shows_by_its_first_line_or_as_pasted_text() {
-        assert!(shows("Say the single word two.", "Say the single word two."));
-        assert!(shows("first line", "first line\nsecond line\nthird"));
-        assert!(shows("Run the shell command: sleep 12 && echo over and then some more words that wr", "Run the shell command: sleep 12 && echo over and then some more words that wrap"));
-        assert!(shows("[Pasted text #1 +60 lines]", "line 1\nline 2"));
-        assert!(!shows("half a thought", "from the window"));
-        assert!(!shows("", "from the window"));
+        assert!(shows("Say the single word two.", "Say the single word two.", false));
+        assert!(shows("first line", "first line\nsecond line\nthird", false));
+        assert!(shows("Run the shell command: sleep 12 && echo over and then some more words that wr", "Run the shell command: sleep 12 && echo over and then some more words that wrap", false));
+        assert!(shows("[Pasted text #1 +60 lines]", "line 1\nline 2", false));
+        assert!(!shows("half a thought", "from the window", false));
+        assert!(!shows("", "from the window", false));
+        // A picture's path becomes a mark before the words; of pictures
+        // alone, nothing else stands there.
+        assert!(shows("[Image #1] [Image #12] Look at these", "Look at these\n/tmp/a.png\n/tmp/b.jpg", false));
+        assert!(shows("[Image #3] [Pasted text #4 +11 lines]", "line 1\nline 2\n/tmp/a.png", false));
+        assert!(shows("[Image #7]", "/tmp/a.png", true) && shows("/tmp/a.png", "/tmp/a.png", true));
+        assert!(!shows("[Image #7]", "Look at this\n/tmp/a.png", false), "its words are not there yet");
+        assert!(!shows("", "/tmp/a.png", true) && !shows("half a thought", "/tmp/a.png", true));
     }
 }

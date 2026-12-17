@@ -144,7 +144,8 @@ has no `turn`; a message sent into a running turn has it.
             lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
             else now." (a picker, a pager, a question) when it cannot go. Words that begin with `!` go with a
-            space before them, so that they stay words. Files go as their paths in its words. When the Terminal
+            space before them, so that they stay words. Files go as their paths in its words, and stay on
+            that computer for 30 days; Claude Code takes a picture in from its path (0.19.2). When the Terminal
             shows something of its own in place of its prompt (after `/model`, or with such a failure), a note
             says "Claude Code shows this in the Terminal." with the action `terminal`.
             "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.

@@ -58,6 +58,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $n = 0;
     # Key by key, as a real one: Esc stops what it does.
     system('stty', '-icanon') if -t STDIN;
+    require MIME::Base64;
+    # The pictures pasted with what is typed, and how many there were ever.
+    my ($marked, @pictures) = (0);
     my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef, 0);
     my ($rows, $cols) = (24, 80);
     # Sessions in the background, as `←` on an empty prompt moves one there:
@@ -303,6 +306,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 $paste .= $key while $paste !~ /\e\[201~$/ && sysread(STDIN, $key, 1);
                 $paste =~ s/\e\[201~$//; $paste =~ s/\r\n?/\n/g;
                 if ($ask) { logged('pasted', length $paste); my $words = $paste; utf8::decode($words); $asked->($words); $fresh = Time::HiRes::time(); next }
+                # A line that is the path of a picture is taken out, and a mark
+                # for it stands before the rest, as Claude Code does.
+                my ($marks, @kept) = ('');
+                for my $row (split /\n/, $paste, -1) {
+                    my $bytes = '';
+                    if ($row =~ m{^/} && open my $from, '<:raw', $row) { local $/; $bytes = <$from> // '' }
+                    if ($bytes =~ /^(?:\x89PNG|\xff\xd8\xff)/) { push @pictures, $bytes; $marks .= '[Image #' . ++$marked . '] ' } else { push @kept, $row }
+                }
+                if ($marks ne '') { $paste = join "\n", @kept; $typed .= $marks; select undef, undef, undef, 0.1 }
                 my $lines = () = $paste =~ /\n/g;
                 if ($lines > 1) { $pasted = $paste; $pastes++; $typed .= "[Pasted text #$pastes +" . ($lines + 1) . " lines]" } else { $typed .= $paste }
                 logged('pasted', length $paste); $draw->(); next
@@ -338,7 +350,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # Told `deaf`, one Return does nothing: the words stay.
         if ($deaf) { $deaf = 0; next }
         my $line = defined $pasted ? $typed =~ s/\[Pasted text #\d+ \+\d+ lines\]/$pasted/r : $typed;
-        ($typed, $pasted) = ('', undef);
+        $line =~ s/ $// if @pictures;
+        my @with = map { { type => 'image', source => { type => 'base64', media_type => /^\x89/ ? 'image/png' : 'image/jpeg', data => MIME::Base64::encode_base64($_, '') } } } @pictures;
+        ($typed, $pasted, @pictures) = ('', undef);
         $draw->();
         utf8::decode($line);
         next if $line eq '';
@@ -446,7 +460,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         $n++;
         open my $t, '>>', $file;
-        print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => $line } }), "\n";
+        print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }), "\n";
         print $t $json->encode({ type => 'assistant', uuid => "ta-$$-$n", timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }), "\n";
         close $t;
         if ($late) { $late = 0; $report->() }

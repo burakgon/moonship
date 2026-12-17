@@ -278,7 +278,7 @@ impl Follow {
         if !modes.bracketed_paste {
             return Err(ELSE.into());
         }
-        let now = self.step(asked, &modes.paste(words), |q| shows(&q.own.name, words))?;
+        let now = self.step(asked, &modes.paste(words), |q| shows(&q.own.name, words, false))?;
         std::thread::sleep(PASTED);
         Ok(now)
     }

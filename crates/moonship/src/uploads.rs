@@ -54,6 +54,27 @@ pub fn part(id: &str, offset: &str, data: &str) -> Result<String, String> {
     part_in(&folder()?, id, offset, data)
 }
 
+/// Takes in a file that came whole at `path`, named `name`: where it is kept.
+pub fn keep(path: &Path, name: &str) -> Result<PathBuf, String> {
+    keep_in(&folder()?, path, name)
+}
+
+fn keep_in(all: &Path, path: &Path, name: &str) -> Result<PathBuf, String> {
+    let bytes = fs::metadata(path).map_err(io)?.len();
+    let id = begin_in(all, name, &bytes.to_string())?;
+    let own = all.join(&id);
+    let name = clean_name(name).ok_or("A file needs a name.")?;
+    let (coming, done) = (own.join(format!("{name}{COMING}")), own.join(&name));
+    // Where it came may be another disk.
+    let moved = fs::rename(path, &done).or_else(|_| fs::copy(path, &done).map(|_| drop(fs::remove_file(path))));
+    let _ = fs::remove_file(&coming);
+    if let Err(e) = moved {
+        let _ = fs::remove_dir_all(&own);
+        return Err(io(e));
+    }
+    Ok(done)
+}
+
 fn begin_in(all: &Path, name: &str, bytes: &str) -> Result<String, String> {
     let Some(name) = clean_name(name) else { return Err("A file needs a name.".into()) };
     let bytes: u64 = bytes.parse().map_err(|_| "A file needs its size.")?;
@@ -140,6 +161,22 @@ mod tests {
         assert_eq!(clean_name(".env").as_deref(), Some(".env"));
         assert_eq!([clean_name(""), clean_name("."), clean_name("..")], [None, None, None]);
         assert_eq!(clean_name(&"x".repeat(300)).map(|n| n.len()), Some(200));
+    }
+
+    #[test]
+    fn a_file_that_came_whole_is_kept_under_its_name_and_goes_from_where_it_came() {
+        let all = std::env::temp_dir().join(format!("ms-files-keep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&all);
+        fs::create_dir_all(&all).unwrap();
+        let came = all.join("f1-notes.txt");
+        fs::write(&came, "hello\n").unwrap();
+        let kept = keep_in(&all.join("files"), &came, "a/notes.txt").unwrap();
+        assert_eq!((fs::read_to_string(&kept).unwrap().as_str(), kept.file_name().unwrap().to_str()), ("hello\n", Some("a_notes.txt")));
+        assert!(!came.exists() && kept.starts_with(all.join("files")));
+        assert_eq!(fs::read_dir(kept.parent().unwrap()).unwrap().count(), 1, "nothing else beside it");
+        assert_eq!(under_way(&all.join("files")), 0);
+        assert!(keep_in(&all.join("files"), &came, "gone.txt").is_err());
+        fs::remove_dir_all(&all).unwrap();
     }
 
     #[test]

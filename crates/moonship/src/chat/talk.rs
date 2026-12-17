@@ -107,8 +107,8 @@ pub struct Talk {
     /// Each send's key, by the user item it made.
     sends: HashMap<String, String>,
     uploads: Vec<Upload>,
-    /// Where files uploaded are kept, when not beside the journal: those of
-    /// a conversation kept nowhere go with its program.
+    /// Where files uploaded come, when not beside the journal: those of a
+    /// conversation kept nowhere, and not sent, go with its program.
     files: Option<std::path::PathBuf>,
     /// Items as they became whole, for the transcript in the Terminal.
     shown: Vec<J>,
@@ -1068,6 +1068,10 @@ impl Talk {
             let upload = id.as_str().and_then(|id| self.uploads.iter_mut().find(|u| u.id == id)).ok_or("A file is not uploaded.")?;
             if upload.got < upload.bytes {
                 return Err(format!("{} is not uploaded whole.", upload.name));
+            }
+            // The agent may read it long after this program has ended.
+            if self.files.is_some() && !upload.sent {
+                upload.path = crate::uploads::keep(&upload.path, &upload.name)?;
             }
             upload.sent = true;
             files.push(
