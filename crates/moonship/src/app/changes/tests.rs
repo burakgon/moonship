@@ -238,9 +238,13 @@ fn notes_are_there_once_the_row_of_a_review_has_its_name_and_those_written_since
     }
     ui.write(Some(0));
     ui.writing_mut().unwrap().body.insert(" then");
-    let edition = ui.review.edition;
+    let (edition, sent) = (ui.review.edition, ui.origin());
     ui.home.workspace = "orbit".into();
     books.settle(&mut ui);
+    // Notes that were on their way to an agent meanwhile are this one's.
+    assert!(sent.is(&ui) && ui.origin().is(&ui));
+    ui.home.terminal += 1;
+    assert!(!sent.is(&ui) && ui.origin().is(&ui));
     let words = |ui: &Changes| ui.review.notes.iter().map(|note| note.body.clone()).collect::<Vec<_>>();
     assert_eq!(words(&ui), ["Kept", "Since"]);
     assert!(ui.review.edition > edition);

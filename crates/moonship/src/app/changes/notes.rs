@@ -223,6 +223,8 @@ impl Review {
 #[derive(Clone)]
 pub struct Origin {
     workspace: String,
+    /// The one of its Terminals the review is of.
+    terminal: u32,
     connection: Connection,
 }
 
@@ -241,8 +243,10 @@ impl Origin {
         kept::path("notes", &[self.connection.name(), &self.workspace])
     }
 
+    /// Also once a row that only stood for its Terminals has its name.
     pub fn is(&self, changes: &Changes) -> bool {
-        self.connection.same(&changes.connection) && self.workspace == changes.home.workspace
+        let named = self.workspace == changes.home.workspace || Projects::stands_in(&self.workspace) && self.terminal == changes.home.terminal;
+        named && self.connection.same(&changes.connection)
     }
 }
 
@@ -318,7 +322,7 @@ fn batch(notes: &[Note]) -> Result<String, &'static str> {
 
 impl Changes {
     pub fn origin(&self) -> Origin {
-        Origin { workspace: self.home.workspace.clone(), connection: self.connection.clone() }
+        Origin { workspace: self.home.workspace.clone(), terminal: self.home.terminal, connection: self.connection.clone() }
     }
 
     /// Writes down what changed of the notes, for when the window is gone.

@@ -152,7 +152,7 @@ impl Viewer {
         let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) else { return };
         for review in self.changes.iter_mut().chain(&mut self.editors.reviews) {
             if Projects::stands_in(&review.home.workspace) && review.connection.same(&self.connection)
-                && let Some(home) = Home::of(bar, review.home.terminal, self.shipping.older())
+                && let Some(home) = Home::of(bar, review.home.terminal, self.shipping.older()).filter(|home| !Projects::stands_in(&home.workspace))
             {
                 review.home = home;
                 self.notebooks.settle(review);
