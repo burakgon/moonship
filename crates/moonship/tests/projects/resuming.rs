@@ -151,3 +151,18 @@ fn one_just_resumed_is_not_resumed_again_before_its_agent_tells() {
     let again = integer(&host.ok(&["projects", "resume", "claude", ONE]), "terminal");
     assert_ne!(again, one);
 }
+
+#[test]
+fn one_whose_agent_has_ended_in_its_tab_may_be_resumed_again() {
+    let host = Host::new();
+    agent(&host.0, "codex");
+    let (_, atlas, codex) = made_up(&host);
+    let first = integer(&host.ok(&["projects", "resume", "codex", &codex]), "terminal");
+    until(|| host.ok(&["projects", "conversations"]).contains(&format!(r#","terminal":{first}}}"#)));
+    // It ends; its tab stays, with a shell.
+    host.ok(&["write", &first.to_string(), "\r"]);
+    until(|| !host.ok(&["projects", "conversations"]).contains(r#","terminal":"#));
+    let again = integer(&host.ok(&["projects", "resume", "codex", &codex]), "terminal");
+    assert_ne!(again, first);
+    until(|| started(&host.0).matches(&format!("codex resume {codex} in {atlas}\n")).count() == 2);
+}

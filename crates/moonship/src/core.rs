@@ -289,10 +289,10 @@ struct Core {
     codexes: BTreeMap<u32, codex::Shown>,
     /// Finds still stepping through a Terminal's history, one slice a turn.
     finds: Vec<PendingFind>,
-    /// The conversation each Terminal was opened to resume, until its agent
-    /// tells which one it has: a second resume in that moment would start
-    /// it twice.
-    resuming: BTreeMap<u32, (&'static str, String)>,
+    /// The conversation each Terminal was opened to resume, and when, until
+    /// its agent tells which one it has: a second resume in that moment
+    /// would start it twice.
+    resuming: BTreeMap<u32, (&'static str, String, Instant)>,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
 }
@@ -450,6 +450,8 @@ impl Core {
         let (Some(t), Some(token)) = (self.terminals.get(&id), self.layout.token(id)) else { return };
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
         let Some(heard) = resume::hear(body, token, now) else { return };
+        // A program there tells for itself now, even one already gone.
+        self.resuming.remove(&id);
         if self.layout.resume(id, heard.pid).is_some_and(|told| told.time > heard.time) {
             return;
         }

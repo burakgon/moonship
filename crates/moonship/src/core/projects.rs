@@ -169,10 +169,14 @@ impl Core {
     /// and in a chat, whose conversation its file tells.
     fn holding(&mut self) -> String {
         let mut held = self.layout.held();
-        let told: BTreeSet<u32> = held.iter().map(|(terminal, ..)| *terminal).chain(self.layout.chats().into_iter().map(|(terminal, _)| terminal)).collect();
+        let told: BTreeSet<u32> = held.iter().map(|(terminal, ..)| *terminal).collect();
         let terminals = &self.terminals;
-        self.resuming.retain(|terminal, _| terminals.get(terminal).is_some_and(|t| t.exit_status.is_none()));
-        held.extend(self.resuming.iter().filter(|(terminal, _)| !told.contains(terminal)).map(|(terminal, (agent, id))| (*terminal, *agent, id.clone())));
+        // Until its agent tells, and a short while at most: one that never
+        // tells, or ends before it does, leaves only a shell in its tab.
+        self.resuming.retain(|terminal, (.., since)| {
+            !told.contains(terminal) && since.elapsed() < Duration::from_secs(30) && terminals.get(terminal).is_some_and(|t| t.exit_status.is_none())
+        });
+        held.extend(self.resuming.iter().map(|(terminal, (agent, id, _))| (*terminal, *agent, id.clone())));
         let held = held.into_iter().map(|(terminal, agent, id)| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{}}}"#, crate::json::quoted(&id)));
         let chats = self.layout.chats().into_iter().map(|(terminal, chat)| format!(r#"{{"terminal":{terminal},"chat":{}}}"#, crate::json::quoted(&chat)));
         format!(r#"{{"version":1,"held":[{}],"chats":[{}]}}"#, held.collect::<Vec<_>>().join(","), chats.collect::<Vec<_>>().join(","))
@@ -199,7 +203,7 @@ impl Core {
             std::io::ErrorKind::Other => e.to_string(),
             _ => "Cannot start the shell. Check the settings on this computer.".into(),
         })?;
-        self.resuming.insert(terminal, (agent, id.to_owned()));
+        self.resuming.insert(terminal, (agent, id.to_owned(), Instant::now()));
         // The name of the lasting program, as for one brought back.
         if let Some(name) = shell.first().and_then(|s| Path::new(s).file_name()).filter(|_| !chat) {
             self.layout.set_program(terminal, name.to_string_lossy().into_owned());

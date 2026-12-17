@@ -126,6 +126,10 @@ fn what_no_person_said_and_what_a_program_ran_are_not_offered() {
     // Its folder named, in a line cut off where its beginning is read.
     std::fs::write(&wrong, format!("{}\n{}", person(&orbit, "Found at last"), record("user", &orbit, &format!(r#","message":{{"content":"{}"#, "x".repeat(300 << 10))))).unwrap();
     assert_eq!(titles(&read("claude", &claude)), [(THREE, "Found at last")]);
+    // One begun in a Moonship chat is a person's, and offered.
+    let chat = |cwd: &str, words: &str| person(cwd, words).replace(r#""entrypoint":"cli""#, r#""entrypoint":"moonship""#);
+    home.claude(&orbit, TWO, &[chat(&orbit, "Draw the chat")]);
+    assert_eq!(titles(&read("claude", &claude)), [(TWO, "Draw the chat"), (THREE, "Found at last")]);
 }
 
 #[test]
