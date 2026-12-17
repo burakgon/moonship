@@ -1,7 +1,9 @@
 //! A conversation in its other form: as a chat, or in its Terminal. One that
 //! goes on in its Terminal only looks different. For a chat that has the
 //! Terminal, what runs there ends either way, so an agent at work is asked
-//! about first, and stopped as a person stops it: by one Esc.
+//! about first, and stopped as a person stops it: by one Esc. One whose
+//! agent goes on through it, a turn and all, as Codex at its server does,
+//! changes at once.
 use super::*;
 use crate::app::question::{Question, Tone, Words};
 use crate::app::talk::Act;
@@ -54,6 +56,9 @@ impl Viewer {
     }
 
     fn change_form(&mut self, view: View, id: u32, chat: bool) {
+        if self.talks.can(&self.connection, id, "terminal") {
+            return self.talks.act(&self.connection, id, Act::Form(chat));
+        }
         let Some(agent) = self.at_work(id) else { return self.stop_for_form(view, id, chat) };
         let words = Words { card: "form question", cancel: "cancel", accept: "confirm" };
         let lines = vec![(Tone::Busy, "This stops what it does now. The conversation goes on from there.".into())];

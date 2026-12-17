@@ -250,7 +250,8 @@ extension Fleet {
     /// is never stopped for it without a yes.
     func changeForm(_ host: Computer, _ id: TerminalID) {
         guard host.canInteract, let form = host.otherForm(of: id) else { return }
-        if host.atWork(id) {
+        // A chat whose turn goes on through it changes at once.
+        if host.atWork(id) && host.terminals[id]?.chatFeedKeepsItsTurn != true {
             formQuestion = FormQuestion(computer: host.id, terminal: id, form: form)
         } else {
             go(on: host, id, as: form)
@@ -270,6 +271,11 @@ extension Fleet {
         // A chat stops its own turn first.
         if terminal.chatForm == "chat" {
             terminal.chatFeed().continueAs("terminal")
+            return
+        }
+        // Nor is one whose turn goes on through it stopped to come back.
+        if terminal.chatFeedKeepsItsTurn {
+            terminal.chatFeed().continueAs("chat")
             return
         }
         Task {

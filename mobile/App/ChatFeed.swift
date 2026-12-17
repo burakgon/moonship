@@ -322,12 +322,17 @@ extension ChatFeed {
             || ["working", "asking", "compacting", "stopping", "starting"].contains(state?.phase ?? "")
     }
 
+    /// Whether its turn goes on through a change of form: its agent's own
+    /// program joins the conversation where it is, as Codex's does.
+    var keepsItsTurn: Bool { state?.can.contains("terminal") == true }
+
     /// Goes on as the agent's own program in the Terminal ("terminal") or
-    /// back as a chat. A turn that runs is stopped first, as on the desktop.
+    /// back as a chat. A turn that runs is stopped first, as on the desktop,
+    /// unless it goes on through it.
     func continueAs(_ form: String) {
         Task {
             do {
-                if form == "terminal" && busy {
+                if form == "terminal" && busy && !keepsItsTurn {
                     try await session.request(["do": "stop"])
                     for _ in 0..<100 where busy { try await Task.sleep(for: .milliseconds(100)) }
                 }
@@ -349,4 +354,8 @@ extension Terminal {
         guard chatID != nil else { return nil }
         return chatFeed().state?.form ?? "chat"
     }
+
+    /// Whether the chat it holds goes on through a change of form, a turn
+    /// and all.
+    var chatFeedKeepsItsTurn: Bool { chatID != nil && chatFeed().keepsItsTurn }
 }

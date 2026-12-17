@@ -651,7 +651,8 @@ impl Talk {
         match act {
             super::Act::Form(chat) => {
                 let form = if chat { "chat" } else { "terminal" };
-                if !chat && self.working() {
+                // Unless the turn goes on through it.
+                if !chat && self.working() && !self.can("terminal") {
                     self.composer.warning = Some("Stopping it, then it goes on as a Terminal.".into());
                     self.form_after_stop = Some(form);
                     self.stop();

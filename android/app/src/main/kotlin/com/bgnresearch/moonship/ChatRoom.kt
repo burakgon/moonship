@@ -247,18 +247,22 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** Why the program would not change its form, in its words. */
     var formProblem by mutableStateOf<String?>(null)
 
-    /** Only while nothing runs; otherwise what would be stopped is said first. */
+    /** Whether its turn goes on through a change of form: its agent's own program joins the conversation where it
+     * is, as Codex's does. */
+    val keepsItsTurn: Boolean get() = state?.can?.contains("terminal") == true
+
+    /** Only while nothing runs, unless it goes on through it; otherwise what would be stopped is said first. */
     fun changeForm(form: String) {
         formProblem = null
-        if (state?.working == true) formQuestion = form else form(form)
+        if (state?.working == true && !keepsItsTurn) formQuestion = form else form(form)
     }
 
     /** Chat or terminal: the same conversation, the other way. The program changes it only while nothing runs,
-     * so what runs is stopped first, once the person said so. */
+     * so what runs is stopped first, once the person said so; one whose turn goes on through it changes at once. */
     fun form(form: String) {
         host.scope.launch {
             try {
-                if (state?.working == true) {
+                if (state?.working == true && !keepsItsTurn) {
                     formStopping = true
                     line.stop(state?.can?.contains("hard") == true)
                     withTimeoutOrNull(20_000) { snapshotFlow { state?.working == true }.first { !it } }

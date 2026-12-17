@@ -346,11 +346,12 @@ private val Boolean.formName get() = if (this) R.string.chat_show else R.string.
 private val Boolean.formSign get() = if (this) S.Chat else S.Prompt
 
 /** One that goes on in its Terminal only looks different, at once. For a chat its program gives way to the agent's own,
- * or the other way, so one at work is asked about first. */
+ * or the other way, so one at work is asked about first; one whose turn goes on through it changes at once. */
 internal fun WorkspaceState.showForm(target: Target, asChat: Boolean) {
     val room = host.chat(target.id)
     when {
         room == null -> host.showTalk(target.session, asChat)
+        asChat && room.keepsItsTurn -> room.form("chat")
         asChat -> continueAsChat(target)
         else -> room.changeForm("terminal")
     }

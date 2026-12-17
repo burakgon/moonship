@@ -129,7 +129,10 @@ STATE:
      "asks":["i40"],                      items that wait for an answer, oldest first
      "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves
      "can":["images","steer","queue","terminal","compact","clear","stop"],   "hard" too, ten seconds into a stop;
-                                          no compact or clear while the form is terminal
+                                          no compact or clear while the form is terminal; "terminal": it goes on as
+                                          its Terminal at any time and comes back, a turn and all, and what is sent
+                                          meanwhile goes on to the agent (Codex, 0.23); without it a client stops a
+                                          turn first
      "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on
@@ -278,7 +281,9 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      `send` takes a file once all its bytes are in
     {"key","do":"act","id":"i50","action":"continue-at-reset"}       the action of a note
     {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
-                                                                     terminal: bring the chat back first
+                                                                     terminal: bring the chat back first; the form
+                                                                     changes only while nothing runs, unless `can` has
+                                                                     "terminal"
 
 ## Rules that keep trust
 
