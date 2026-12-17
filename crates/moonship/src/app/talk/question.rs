@@ -391,8 +391,13 @@ impl Talk {
         let many = q.flag("many");
         let count = choices.len() + usize::from(q.flag("own"));
         let mine = asking.own.get(asking.question);
-        let lines = mine.map_or(1, |own| own.rows(width, scale));
+        let all = mine.map_or(1, |own| own.rows(width, scale));
         let cut = self.card_cap.get().filter(|cap| *cap < natural).map(|cap| natural - cap);
+        // One's own words never take more than the card shows: the rest of
+        // them moves in their row.
+        let room = ((f64::from(inside.height) / scale - 18.) / LINE).max(1.) as usize;
+        let lines = if cut.is_some() { all.min(room) } else { all };
+        let cut = cut.map(|most| most - LINE * (all - lines) as f64);
         let mut scroll = cut.map_or(0., |most| self.card_scroll.min(most));
         if let Some(most) = cut.filter(|_| asking.reveal) {
             let top = 9. + (0..asking.at).map(|n| laid.row(n, lines)).sum::<f64>();
@@ -402,7 +407,7 @@ impl Talk {
         if cut.is_some() {
             p.marks.push(Mark::Clip(Some(inside)));
         }
-        let (mut place, mut caret) = (Rect::default(), None);
+        let (mut place, mut written, mut caret) = (Rect::default(), false, None);
         let mut oy = head_end - px(scroll) + px(9.);
         for n in 0..count {
             let own = mine.filter(|_| n == choices.len());
@@ -422,10 +427,13 @@ impl Talk {
             }
             let words = Rect { x: badge.x + px(31.), y: r.y + px(9.), width: r.width - px(51.), height: px(LINE) };
             let seen = if cut.is_some() { meet(r, inside) } else { r };
+            if own.is_some() && asking.writing {
+                // As wide as it is laid out, also where it is out of sight.
+                place = Rect { width: own_width(width, scale), height: px(LINE * lines as f64), ..words };
+                written = seen.height == r.height;
+            }
             match own {
-                // Written where it stands, as wide as it is laid out.
-                Some(own) if asking.writing && seen.height == r.height => {
-                    place = Rect { width: own_width(width, scale), height: px(LINE * lines as f64), ..words };
+                Some(own) if written => {
                     if own.words.field.value.is_empty() && own.words.field.composing.is_empty() {
                         p.text(Rect { x: words.x + px(3.), ..words }, "Your own words", Style::Cell, Align::Start, c.tertiary);
                     }
@@ -483,7 +491,7 @@ impl Talk {
         }
         self.card_scroll = scroll;
         (self.own_place, self.own_caret) = (place, caret);
-        if place.height > 0 {
+        if written {
             self.dock_hits = vec![(super::composer::Press::Field, place)];
         }
         if let Some(a) = &mut self.asking {
