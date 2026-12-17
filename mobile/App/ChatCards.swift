@@ -87,6 +87,13 @@ enum ChatAsk {
         return seenEnd ? .send : .show
     }
 
+    /// "1 more line", "3 more lines": what is below what is in view.
+    static func moreLines(_ count: Int, bundle: Bundle = .main) -> String {
+        count == 1
+            ? String(localized: "1 more line", bundle: bundle)
+            : String(localized: "\(count) more lines", bundle: bundle)
+    }
+
     /// A card that comes while someone types takes nothing for a moment.
     static func settle(typing: Bool) -> Duration { typing ? .milliseconds(1500) : .zero }
 
@@ -200,9 +207,15 @@ struct ChatApprovalCard: View {
                 }
         }
         guard let code = asked["code"]?.string, !code.isEmpty else { return [] }
+        return Self.lines(code, drawn: asked["drawn"]?.bool == true).map { ($0, 0) }
+    }
+
+    /// A command's lines, each break it holds shown as ␊; not where the
+    /// breaks are only the screen's that drew it (`drawn`).
+    static func lines(_ code: String, drawn: Bool) -> [String] {
         let parts = code.split(separator: "\n", omittingEmptySubsequences: false)
         return parts.enumerated().map { at, part in
-            (ChatVisible.text(String(part)) + (at < parts.count - 1 ? "␊" : ""), 0)
+            ChatVisible.text(String(part)) + (!drawn && at < parts.count - 1 ? "␊" : "")
         }
     }
 
@@ -452,7 +465,7 @@ struct ChatApprovalCard: View {
                 Button {
                     showEnd()
                 } label: {
-                    Label(String(localized: "\(hidden) more lines"), systemImage: "chevron.down").labelStyle(
+                    Label(ChatAsk.moreLines(hidden), systemImage: "chevron.down").labelStyle(
                         .titleAndIcon
                     )
                     .chatFont(size: 13.5).foregroundStyle(Ink.secondary)

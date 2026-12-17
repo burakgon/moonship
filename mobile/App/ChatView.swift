@@ -426,7 +426,7 @@ struct ChatDiff: View {
                             ? Ink.added.opacity(0.12) : line.hasPrefix("-") ? Ink.removed.opacity(0.12) : .clear)
             }
             if lines.count > 12 {
-                Button("\(lines.count - 12) more lines") { fleet.panel = .changes(host.id, terminal.id) }
+                Button(ChatAsk.moreLines(lines.count - 12)) { fleet.panel = .changes(host.id, terminal.id) }
                     .chatFont(size: 13).padding(.top, 6)
             }
         }
