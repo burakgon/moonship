@@ -84,15 +84,13 @@ pub(super) enum Offer {
     OpenAs(bool),
     /// A chat's own: its form, and what its "…" did.
     TalkDo(u32, TalkDo),
-    /// A Terminal of an agent that can be a chat, which then goes on as one.
-    AsChat(u32),
+    /// The conversation of a Terminal as a chat, or in its Terminal.
+    Show(u32, bool),
 }
 
 /// What a chat's menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TalkDo {
-    Terminal,
-    Chat,
     Find,
     CopyLast,
     Compact,
@@ -455,19 +453,15 @@ impl Viewer {
         if bar.browsers.page(id).is_some() {
             return self.page_tab_menu(id);
         }
-        // A chat goes on as its agent's own program, and back; a Terminal of
-        // an agent this computer can talk with goes on as a chat.
-        let talk = self.talks.form(&self.connection, bar, id);
-        match talk.as_deref() {
-            Some("chat") => menu.add("Continue as Terminal", Offer::TalkDo(id, TalkDo::Terminal)),
-            Some(_) => menu.add("Continue as Chat", Offer::TalkDo(id, TalkDo::Chat)),
-            None if bar.terminal_facts(id).is_some_and(|f| f.exited.is_none() && f.agent() == "claude") && bar.projects.chat_agents.iter().any(|a| a == "claude") => {
-                menu.add("Continue as Chat", Offer::AsChat(id));
-            }
+        // A conversation that has two forms shows in the other.
+        let shows = self.talks.shows(&self.connection, bar, id);
+        match shows {
+            Some(true) => menu.add("Show Terminal", Offer::Show(id, false)),
+            Some(false) => menu.add("Show as Chat", Offer::Show(id, true)),
             None => {}
         }
         menu.add("Rename…", Offer::Rename(id));
-        if talk.as_deref() == Some("chat") {
+        if shows == Some(true) {
             menu.rule();
             menu.command("Find…", Offer::TalkDo(id, TalkDo::Find), "f", COMMAND);
             menu.add("Copy Last Answer", Offer::TalkDo(id, TalkDo::CopyLast));
@@ -661,7 +655,7 @@ impl Viewer {
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::OpenAs(chat) => self.set_open_as(view, chat),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
-            Offer::AsChat(id) => self.change_form(view, id, true),
+            Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::File(item) => {
                 if let Some(file) = &mut self.files {
@@ -767,8 +761,6 @@ impl Viewer {
                     let _ = view.set_pasteboard_text(&text);
                 }
             }
-            TalkDo::Terminal => self.change_form(view, id, false),
-            TalkDo::Chat => self.change_form(view, id, true),
             TalkDo::Compact => self.talks.act(&self.connection, id, crate::app::talk::Act::Compact),
             TalkDo::Clear => self.talks.act(&self.connection, id, crate::app::talk::Act::Clear),
         }

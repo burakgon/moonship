@@ -2,6 +2,12 @@
 
 ## 0.19.0 · 2026-12-17
 
+### Read the same conversation as a chat or in its terminal
+
+- Press Chat above the tabs, and the Claude Code in that terminal shows as a chat: its answers as text, its steps as lines, its questions as cards. Nothing is stopped. Press Terminal, and you are back in its own program. ⌥⌘T does both.
+- It works for every Claude Code, also one you started by typing claude in a shell, and on your other computers.
+- Moonship remembers what you chose for each conversation.
+
 ### A new workspace that can run the project
 
 - Your `.env` files come along: ignored `.env`, `.env.*` and `.dev.vars` files are copied into a new workspace. A `.worktreeinclude` still says exactly which.

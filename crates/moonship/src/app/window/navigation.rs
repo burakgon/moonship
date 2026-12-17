@@ -215,6 +215,12 @@ impl Viewer {
             Button::Split if self.split_document(view, at) => return,
             Button::Split => Command::NewPaneRight,
             Button::Section(panel) => return self.show_panel(view, panel),
+            Button::Form(chat) => {
+                if let Some(id) = self.bar.as_ref().and_then(Bar::selection) {
+                    self.show_form(view, id, chat);
+                }
+                return;
+            }
             Button::Close(id) => return self.close(view, id),
             Button::Add | Button::More | Button::PageMenu(_) => return,
         };

@@ -61,7 +61,9 @@ pub fn signed() -> String {
 }
 
 impl Line {
-    pub fn open(view: View, route: &Connection, terminal: u32) -> Line {
+    /// To the chat of Terminal `terminal`, or to one that follows the
+    /// conversation that goes on there, started for it.
+    pub fn open(view: View, route: &Connection, terminal: u32, follow: bool) -> Line {
         let shared = Arc::new(Shared {
             heard: Mutex::default(),
             writer: Mutex::default(),
@@ -80,7 +82,7 @@ impl Line {
             let mut delay = Duration::from_millis(100);
             let mut told = false;
             while inner.alive.load(Ordering::Acquire) {
-                let lost = match connect(&route, terminal) {
+                let lost = match connect(&route, terminal, follow) {
                     Ok(stream) => {
                         delay = Duration::from_millis(100);
                         told = false;
@@ -159,11 +161,13 @@ fn hear(shared: &Shared, heard: Heard, waker: &desktop::window::Waker) {
 
 /// The socket of a Terminal's chat on this computer; or, through the Bridge
 /// of the computer the window shows, its stream.
-fn connect(route: &Connection, terminal: u32) -> Result<UnixStream, String> {
+fn connect(route: &Connection, terminal: u32, follow: bool) -> Result<UnixStream, String> {
     if route.remote() {
         let mut stream = route.stream(false).map_err(|_| "This computer is not connected.".to_owned())?;
         wire::send(&mut stream, &Request::Chat { id: terminal, inside: false }.encode()).map_err(|_| "This computer is not connected.".to_owned())?;
         Ok(stream)
+    } else if follow {
+        crate::chat::reach(terminal)
     } else {
         let path = crate::runtime::Runtime::locate().dir.join("chat").join(format!("{terminal}.sock"));
         UnixStream::connect(path).map_err(|_| "The chat’s program does not answer.".to_owned())

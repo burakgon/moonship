@@ -1,6 +1,7 @@
-//! A conversation goes on in its other form: as a chat, or as the agent's own
-//! program in the Terminal. Either way what runs there ends, so an agent at
-//! work is asked about first, and stopped as a person stops it: by one Esc.
+//! A conversation in its other form: as a chat, or in its Terminal. One that
+//! goes on in its Terminal only looks different. For a chat that has the
+//! Terminal, what runs there ends either way, so an agent at work is asked
+//! about first, and stopped as a person stops it: by one Esc.
 use super::*;
 use crate::app::question::{Question, Tone, Words};
 use crate::app::talk::Act;
@@ -16,6 +17,33 @@ pub(super) struct Stopping {
 }
 
 impl Viewer {
+    /// The other form of the conversation in front, if it has two.
+    pub(super) fn other_form(&mut self, view: View) {
+        let shown = self.bar.as_ref().and_then(|bar| {
+            let id = bar.selection()?;
+            Some((id, self.talks.shows(&self.connection, bar, id)?))
+        });
+        if let Some((id, chat)) = shown {
+            self.show_form(view, id, !chat);
+        }
+    }
+
+    /// The conversation in Terminal `id` as a chat, or in its Terminal.
+    pub(super) fn show_form(&mut self, view: View, id: u32, chat: bool) {
+        let Some(bar) = &self.bar else { return };
+        if self.talks.shows(&self.connection, bar, id) == Some(chat) {
+            return;
+        }
+        if bar.chat_of(id).is_some() {
+            return self.change_form(view, id, chat);
+        }
+        self.talks.show(view, &self.connection, bar, id, chat);
+        for pane in self.panes.iter_mut().filter(|pane| pane.id == id) {
+            pane.close_finding(view);
+        }
+        view.request_frame();
+    }
+
     /// The agent in Terminal `id`, if it works or waits for an answer.
     fn at_work(&self, id: u32) -> Option<String> {
         let facts = self.bar.as_ref()?.terminal_facts(id).filter(|f| f.exited.is_none())?;
@@ -25,11 +53,11 @@ impl Viewer {
         })
     }
 
-    pub(super) fn change_form(&mut self, view: View, id: u32, chat: bool) {
+    fn change_form(&mut self, view: View, id: u32, chat: bool) {
         let Some(agent) = self.at_work(id) else { return self.stop_for_form(view, id, chat) };
         let words = Words { card: "form question", cancel: "cancel", accept: "confirm" };
         let lines = vec![(Tone::Busy, "This stops what it does now. The conversation goes on from there.".into())];
-        let accept = if chat { "Stop and Continue as Chat" } else { "Stop and Continue as Terminal" };
+        let accept = if chat { "Stop and Show as Chat" } else { "Stop and Show Terminal" };
         self.ask(view, confirm::Matter::Form { id, chat }, Question::new(words, format!("{agent} is not done yet."), lines, accept));
     }
 
@@ -40,7 +68,7 @@ impl Viewer {
             return self.talks.act(&self.connection, id, Act::Form(false));
         }
         if self.at_work(id).is_none() {
-            return self.as_chat(view, id);
+            return self.talks.act(&self.connection, id, Act::Form(true));
         }
         // A second Esc would open Claude Code's own list of messages.
         let _ = self.requests.send((Request::Write { id, bytes: vec![0x1b] }, None));
@@ -56,19 +84,9 @@ impl Viewer {
             return;
         }
         match self.at_work(id) {
-            None => self.as_chat(view, id),
+            None => self.talks.act(&self.connection, id, Act::Form(true)),
             Some(agent) if Instant::now() >= until => self.opening_failed(view, &format!("{agent} did not stop. Stop it in its Terminal, then try again.")),
             Some(_) => self.stopping = Some(Stopping { route, id, until }),
-        }
-    }
-
-    /// A chat that went on as a Terminal comes back; a Terminal of an agent
-    /// gets a chat in its place.
-    fn as_chat(&mut self, view: View, id: u32) {
-        if self.bar.as_ref().is_some_and(|bar| bar.chat_of(id).is_some()) {
-            self.talks.act(&self.connection, id, Act::Form(true));
-        } else {
-            self.start_terminal(view, Request::AsChat { id }, Some("Claude Code"));
         }
     }
 }

@@ -403,7 +403,9 @@ fn open(
         (path, seen)
     });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
-    super::kept::tidy("notes");
+    for kind in ["notes", "forms"] {
+        super::kept::tidy(kind);
+    }
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -1230,12 +1232,15 @@ impl Handler for Viewer {
             self.place();
             view.request_frame();
         }
-        if let Some(bar) = &self.bar && self.talks.sync(view, &self.connection, bar, wake) {
-            view.request_frame();
-        }
-        if let Some(bar) = &self.bar {
+        if let Some(bar) = &mut self.bar {
+            let mut changed = self.talks.sync(view, &self.connection, bar, wake);
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
+            }
+            let form = bar.selection().and_then(|id| self.talks.shows(&self.connection, bar, id));
+            changed |= bar.show_form(form);
+            if changed {
+                view.request_frame();
             }
         }
         if self.talks.take_closed() {
@@ -1406,6 +1411,7 @@ impl Viewer {
                     super::talk::Want::Changes => self.toggle_changes(view),
                     super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
                     super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
+                    super::talk::Want::Terminal(id) => self.show_form(view, id, false),
                     super::talk::Want::Choose => {
                         if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
                             eprintln!("moonship: {reason}");
@@ -1586,6 +1592,7 @@ impl Viewer {
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
                         Command::Review => self.toggle_changes(view),
+                        Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
@@ -3853,6 +3860,7 @@ fn shortcut_of(key: &native::Key) -> Option<Command> {
         (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
         (COMMAND, 0x1f) => Command::OpenFolder,
         (held, 0x05) if held == COMMAND | OPTION => Command::Review,
+        (held, 0x11) if held == COMMAND | OPTION => Command::SwitchForm,
         (CONTROL, TAB) => Command::NextTerminal,
         (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
         (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
