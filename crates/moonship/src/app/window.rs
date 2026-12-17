@@ -2948,6 +2948,10 @@ impl Viewer {
     /// Where the App draws each thing, a line each: the Sidebar's rows,
     /// then the Panes, as `pane <id> <x> <y> <width> <height>`, in pixels.
     fn describe(&self) -> String {
+        // As the next frame will have it: a card may have closed since the last.
+        if let Some(bar) = &self.bar {
+            bar.covered.set(self.starting.in_front());
+        }
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
         self.describe_link(&mut rows);
@@ -3166,7 +3170,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
-            bar.covered = self.starting.in_front();
+            bar.covered.set(self.starting.in_front());
         }
         let page = self.review_area();
         let reads = !self.writing_message();

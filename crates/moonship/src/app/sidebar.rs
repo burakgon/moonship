@@ -8,6 +8,7 @@ pub(super) mod panel;
 mod tabs;
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -463,7 +464,7 @@ pub struct Bar {
     pub away: bool,
     /// Whether a card such as New Workspace stands over the window: the
     /// empty page then says nothing of its own.
-    pub covered: bool,
+    pub covered: Cell<bool>,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -518,7 +519,7 @@ impl Bar {
             spin: 0,
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
-            covered: false,
+            covered: Cell::new(false),
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -788,7 +789,7 @@ impl Bar {
 
     /// What a window without a Terminal offers.
     fn empty_buttons(&self) -> Vec<(Button, Rect)> {
-        if !self.nothing() || self.covered {
+        if !self.nothing() || self.covered.get() {
             return Vec::new();
         }
         let area = self.main_area();
