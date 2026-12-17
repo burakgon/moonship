@@ -167,7 +167,13 @@ fn command(rows: &[String]) -> Option<(String, String)> {
     if lines.iter().all(|t| t.trim().is_empty()) || lines.iter().any(|t| t.starts_with('│')) {
         return None;
     }
-    let about: Vec<&str> = rows[named + 1..open].iter().chain(&rows[close + 1..]).map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
+    // Said in sentences: where the screen broke one, it goes on.
+    let about: Vec<String> = [&rows[named + 1..open], &rows[close + 1..]]
+        .iter()
+        .flat_map(|said| said.split(|t| t.trim().is_empty()))
+        .filter(|said| !said.is_empty())
+        .map(|said| said.iter().map(|t| t.trim()).collect::<Vec<_>>().join(" "))
+        .collect();
     Some((lines.join("\n"), about.join("\n")))
 }
 
@@ -256,6 +262,9 @@ mod tests {
         let mut warned = dialog.to_vec();
         warned[8] = " It writes outside the project";
         assert_eq!(super::menu(&screen(&warned)).unwrap().command.unwrap().1, "Append two lines to out.txt\nIt writes outside the project");
+        let mut broken = dialog.to_vec();
+        broken.splice(2..3, [" Append two lines", " to out.txt"]);
+        assert_eq!(super::menu(&screen(&broken)).unwrap().command.unwrap().1, "Append two lines to out.txt");
         let mut plain = dialog.to_vec();
         (plain[5], plain[6]) = (" mkdir -p notes && date >", "  notes/first.txt");
         assert_eq!(super::menu(&screen(&plain)).unwrap().command.unwrap().0, "mkdir -p notes && date >\n notes/first.txt");

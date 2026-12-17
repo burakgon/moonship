@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -72,11 +73,12 @@ private fun CardTitle(text: String) {
 
 @Composable
 private fun CardButton(text: String, main: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.height(46.dp).clip(RoundedCornerShape(15.dp))
+    // An agent's own answer can be long: its button grows, and shows all of it.
+    Box(modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(15.dp))
         .background(if (main) ink.text else ink.text.copy(alpha = .10f))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(text, Modifier.padding(horizontal = 10.dp), color = (if (main) ink.base else ink.text).copy(alpha = if (enabled) 1f else .45f),
-            fontSize = 16.sp, fontWeight = if (main) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+        Text(text, Modifier.padding(horizontal = 12.dp, vertical = 11.dp), color = (if (main) ink.base else ink.text).copy(alpha = if (enabled) 1f else .45f),
+            fontSize = 16.sp, lineHeight = 21.sp, fontWeight = if (main) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center)
     }
 }
 
@@ -126,8 +128,7 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
             val quiet = ink.quiet
             // A diff's lines are a file's lines: its breaks are plain; a command's show as ␊.
             val text = remember(diff, code, added) { if (diff.isNotEmpty()) diffText(visible(diff, breaks = false), added, removed, quiet)
-                // A tool's input as JSON: its line breaks are its layout, not part of what is given.
-                else androidx.compose.ui.text.AnnotatedString(visible(code, breaks = !code.trimStart().let { it.startsWith("{") || it.startsWith("[") })) }
+                else androidx.compose.ui.text.AnnotatedString(given(card, code)) }
             AskedCode(room, card, text, codeEnd, (space * .45f).coerceIn(64.dp, 260.dp)) { codeSeen = true }
         }
         if (card.json.optBoolean("cut") && room.fetched[card.id] == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 8.dp),
@@ -224,6 +225,11 @@ internal fun diffText(diff: String, added: Color, removed: Color, quiet: Color) 
         if (color == null) append(line) else { pushStyle(androidx.compose.ui.text.SpanStyle(color = color)); append(line); pop() }
     }
 }
+
+/** What an approval is for, as it is: its own line breaks as ␊. Those of a tool's input as JSON are its layout, and
+ * those of one read from the agent's screen (`"drawn":true`) are the screen's: neither is part of what is given. */
+internal fun given(card: ChatItem, code: String): String =
+    visible(code, breaks = !card.json.optBoolean("drawn") && !code.trimStart().let { it.startsWith("{") || it.startsWith("[") })
 
 /** What a program will be given, as it is: line breaks as ␊ (and a break), other control characters as their pictures,
  * bidirectional and invisible marks as ‹U+202E›. [breaks] false keeps a line break as a plain break. */

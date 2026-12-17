@@ -233,6 +233,32 @@ fn until(mut condition: impl FnMut() -> bool) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+/// What a Terminal shows with its rows put together, and no spaces: a row
+/// that ends with one loses it.
+fn rows_of(host: &Client, terminal: &str) -> String {
+    host.ok(&["read", terminal]).replace(['\n', ' '], "")
+}
+
+/// Waits until a Terminal shows `words`, wherever its rows break them, and
+/// tells what it showed instead.
+#[track_caller]
+fn until_written(host: &Client, terminal: &str, words: &str) {
+    let (words, deadline) = (words.replace(' ', ""), std::time::Instant::now() + std::time::Duration::from_secs(8));
+    loop {
+        let screen = rows_of(host, terminal);
+        if screen.contains(&words) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{words:?} is not in {screen:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A path as a drop into a Terminal writes it.
+fn dropped(path: &std::path::Path) -> String {
+    path.display().to_string().replace(' ', "\\ ").replace('(', "\\(").replace(')', "\\)")
+}
+
 /// Waits until the scene has these words, and tells what it had instead.
 #[track_caller]
 fn see(app: &mut App, what: &str) {

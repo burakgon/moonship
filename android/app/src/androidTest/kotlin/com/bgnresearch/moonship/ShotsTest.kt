@@ -555,7 +555,8 @@ internal class ShotsTest : ProjectClient() {
         seen("chat")
         // An approval its Terminal shows whole is answered here.
         type("status blocked kind=permission")
-        type("menu")
+        // Its answers can be long, and all of each is to be seen.
+        type("menu one moon and two moons and three moons on the way to Orbit")
         waitFor("its card", 20_000) { room.asking != null }
         val approval = ui.runOnUiThread { room.asking!!.id }
         seen("allow-main-$approval")
@@ -565,7 +566,6 @@ internal class ShotsTest : ProjectClient() {
         waitFor("answered") { room.asking == null }
         type("status working")
         waitFor("at work again") { session.signal == Signal.Working }
-        Thread.sleep(900)
         // What only its Terminal can answer leads there.
         type("status blocked kind=question")
         waitFor("its card", 20_000) { room.asking != null }

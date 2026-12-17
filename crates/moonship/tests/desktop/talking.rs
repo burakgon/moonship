@@ -238,7 +238,7 @@ fn escape_stops_the_turn_and_up_brings_back_what_was_said() {
     press(&mut app, 0x35, 0, ["\u{1b}", "\u{1b}", "\u{1b}"]);
     // The chat itself says it, not only its row.
     until(|| app.scene().lines().any(|l| l.starts_with("talk-fold i2 ") && l.contains("Stopped")));
-    assert!(!app.scene().contains("talk-dock stop "));
+    until(|| !app.scene().contains("talk-dock stop "));
     until(|| host.ok(&["chat", "read", &id]).contains("Stopped"));
     press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
     assert_eq!(composer(&mut app), "Go on with the bench");

@@ -61,29 +61,45 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my ($rows, $cols) = ((-t STDIN ? `stty size` : '') =~ /^(\d+) (\d+)/);
     ($rows, $cols) = (24, 80) unless $rows;
     my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
+    # A row longer than the screen goes on in the next, indented.
+    my $fold = sub {
+        my ($row, $wide, $in) = @_;
+        my @folded;
+        while (length $row > $wide) {
+            my $at = rindex($row, ' ', $wide);
+            $at = $wide if $at <= length $in;
+            push @folded, substr($row, 0, $at);
+            $row = $in . (substr($row, $at) =~ s/^ //r);
+        }
+        (@folded, $row)
+    };
     # Once told `box`, it draws its own in the last twelve rows, as Claude
     # Code's: its line between two rules, with a dim suggestion when empty;
     # what it asks, from an upper rule down to numbered answers (`menu`: a
-    # new file, `menu WORD`: a command, `menu folded`: one it shows in
-    # part); or a picker (/model). What it says goes on above.
+    # new file, `menu WORDS`: a command, `menu folded`: one it shows in
+    # part), higher where its words are long; or a picker (/model). What it
+    # says goes on above.
+    my $high = 12;
     my $draw = sub {
         return unless $box;
         my $rule = "\e[37m" . ('─' x $cols) . "\e[0m";
         my $dashes = "\e[2m" . ('╌' x $cols) . "\e[0m";
         my $shown = $typed; utf8::decode($shown);
-        my @answers = (" \e[34m❯\e[0m \e[2m1. \e[0mYes", '', "   \e[2m3. \e[0mNo", '', " \e[2mesc to cancel\e[0m");
+        my $more = $menu eq 'file' ? 'Yes, allow all edits during this session' : "Yes, and don't ask again for printf $menu";
+        my @answers = (" \e[34m❯\e[0m \e[2m1. \e[0mYes", $fold->("   2. $more", $cols - 1, ' ' x 6), "   \e[2m3. \e[0mNo", '', " \e[2mesc to cancel\e[0m");
         my @rows = $picker
             ? ('  Select model', "  \e[34m❯\e[0m 1. Default (recommended)", '    2. Haiku 5.5', '', '  esc to cancel')
             : $menu eq 'file'
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Create file', ' b.txt', $dashes, '    1 y', $dashes, ' Do you want to create b.txt?', @answers)
             : $menu ne ''
-            ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', " Run $menu", $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : " │ printf $menu", $dashes, ' Do you want to proceed?', @answers)
+            ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
             : ($stash ne '' ? "\e[2mdraft stashed\e[0m" : '', $rule, '❯ ' . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown), $rule, "  \e[2m? for shortcuts\e[0m");
-        $rows[8] = $menu eq 'file' ? '   2. Yes, allow all edits during this session' : "   2. Yes, and don't ask again for printf $menu" if $menu ne '' && !$picker;
-        unshift @rows, '' while @rows < 12;
+        my $now = @rows > 12 ? @rows : 12;
+        unshift @rows, '' while @rows < $high || @rows < 12;
+        $high = $now;
         utf8::encode($_) for @rows;
         print "\e7";
-        print "\e[" . ($rows - 11 + $_) . ";1H\e[2K$rows[$_]" for 0 .. 11;
+        print "\e[" . ($rows - $#rows + $_) . ";1H\e[2K$rows[$_]" for 0 .. $#rows;
         print "\e8";
     };
     my $say = sub { if ($box) { print "\e7\e[" . ($rows - 12) . ";1H\n$_[0]\e8" } else { print "$_[0]\n" } };
@@ -127,7 +143,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # message that follows it, as a slow hook of Claude Code's does.
         if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
-        if ($line =~ /^menu(?: (\w+))?$/) { $menu = $1 // 'file'; $draw->(); next }
+        if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }
         if ($line eq '/model') { $picker = 1; $draw->(); next }
         if ($line eq 'swallow') { $swallow = 1; $say->('swallowing'); next }
         if ($line eq 'deaf') { $deaf = 1; $say->('deaf'); next }

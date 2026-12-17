@@ -377,6 +377,7 @@ fn what_is_typed_before_the_folders_are_read_finds_one_among_them() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace studio.Atlas ");
+    see(&mut app, "\nopen-folder studio ");
     std::fs::write(&slow, "").unwrap();
     app.click("open-folder studio");
     app.ask("commit cod");
@@ -847,15 +848,7 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
     // Terminal writes them.
     until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
     let row = app.row("local.Fix_the_login").unwrap();
-    let quoted = |path: &std::path::Path| path.display().to_string().replace(' ', "\\ ").replace('(', "\\(").replace(')', "\\)");
-    let told = format!("told Fix the login {} {}", quoted(&first), quoted(&notes));
-    let mut screen = String::new();
-    let seen = (0..300).any(|_| {
-        screen = host.ok(&["read", &row.terminal]);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        screen.replace('\n', "").contains(&told)
-    });
-    assert!(seen, "{told}\n{screen}");
+    until_written(&host, &row.terminal, &format!("told Fix the login {} {}", dropped(&first), dropped(&notes)));
     // A workspace started is the end of them.
     new_card(&mut app);
     assert_eq!((words(&mut app), card_files(&mut app)), (String::new(), Vec::<String>::new()));
@@ -916,16 +909,11 @@ fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_befor
     until(|| app.row("local.Fix_the_login_and_the_logout").is_some_and(|row| row.front));
     let row = app.row("local.Fix_the_login_and_the_logout").unwrap();
     // The picture as it was pasted, in a folder of the window's own.
-    let mut screen = String::new();
-    let path = (0..300).find_map(|_| {
-        screen = host.ok(&["read", &row.terminal]).replace('\n', "");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let at = screen.find("told Fix the login and the logout ")?;
-        let rest = &screen[at + "told Fix the login and the logout ".len()..];
-        let end = rest.find(".png")?;
-        Some(rest[..end + 4].replace("\\ ", " "))
-    });
-    let path = path.unwrap_or_else(|| panic!("{screen}"));
+    until_written(&host, &row.terminal, "told Fix the login and the logout");
+    until_written(&host, &row.terminal, ".png");
+    let screen = rows_of(&host, &row.terminal);
+    let (_, rest) = screen.split_once("toldFixtheloginandthelogout").unwrap();
+    let path = rest.split_inclusive(".png").next().unwrap().replace('\\', " ");
     assert!(path.ends_with("/Pasted Picture 1.png"), "{path}");
     assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&picture).unwrap());
 }
@@ -1025,19 +1013,6 @@ fn behind_the_card_the_empty_page_says_nothing_of_its_own() {
     see(&mut app, "\nbutton start-folder ");
 }
 
-/// What the agent was told in Terminal `terminal` of `host`, once it says
-/// `words`: the rest of that line, its rows put together.
-fn told_after(host: &Client, terminal: &str, words: &str) -> String {
-    let mut screen = String::new();
-    let seen = (0..400).find_map(|_| {
-        screen = host.ok(&["read", terminal]).replace('\n', "");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let at = screen.find(words)?;
-        Some(screen[at + words.len()..].to_owned())
-    });
-    seen.unwrap_or_else(|| panic!("{words}\n{screen}"))
-}
-
 /// The files another computer took, by their names there.
 fn taken(there: &Client) -> Vec<std::path::PathBuf> {
     let Ok(folders) = std::fs::read_dir(there.0.join("state/files")) else { return vec![] };
@@ -1083,12 +1058,12 @@ fn files_go_over_to_an_agent_in_a_terminal_of_another_computer_which_is_told_the
     app.ask(RETURN);
     until(|| app.row("studio.Fix_the_login").is_some_and(|row| row.front));
     let terminal = app.row("studio.Fix_the_login").unwrap().terminal;
-    let told = told_after(&pair.there, &terminal, "told Fix the login ");
     // Their paths there, as a drop writes them, with what was sent.
+    until_written(&pair.there, &terminal, "told Fix the login");
     let there = taken(&pair.there);
     assert_eq!(there.len(), 2, "{there:?}");
-    let quoted = |path: &std::path::Path| path.display().to_string().replace(' ', "\\ ").replace('(', "\\(").replace(')', "\\)");
-    assert!(told.starts_with(&format!("{} {}", quoted(&there[0]), quoted(&there[1]))) || told.starts_with(&format!("{} {}", quoted(&there[1]), quoted(&there[0]))), "{told}\n{there:?}");
+    let named = |name: &str| dropped(there.iter().find(|p| p.ends_with(name)).unwrap());
+    until_written(&pair.there, &terminal, &format!("told Fix the login {} {}", named("login (1).png"), named("notes.txt")));
     for (here, name) in [(&first, "login (1).png"), (&notes, "notes.txt")] {
         let path = there.iter().find(|p| p.ends_with(name)).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), std::fs::read(here).unwrap());
@@ -1172,10 +1147,10 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
     app.ask(RETURN);
     until(|| app.row("studio.Read_the_dump").is_some_and(|row| row.front));
     let terminal = app.row("studio.Read_the_dump").unwrap().terminal;
-    let told = told_after(&pair.there, &terminal, "told Read the dump ");
+    until_written(&pair.there, &terminal, "told Read the dump");
     let there = taken(&pair.there);
     let whole = there.iter().find(|p| p.ends_with("big.bin")).unwrap_or_else(|| panic!("{there:?}"));
-    assert!(told.starts_with(&whole.display().to_string()), "{told}");
+    until_written(&pair.there, &terminal, &format!("told Read the dump {}", dropped(whole)));
     assert_eq!(std::fs::read(whole).unwrap(), std::fs::read(&big).unwrap());
     let _ = std::fs::remove_file(&marker);
 }

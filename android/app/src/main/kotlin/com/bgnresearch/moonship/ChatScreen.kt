@@ -530,7 +530,7 @@ private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val removed = ink.danger
     val quiet = ink.quiet
     if (code != null && whole) Text(remember(code, diff, added) {
-        if (diff != null) diffText(visible(diff, breaks = false), added, removed, quiet) else AnnotatedString(visible(code, breaks = true))
+        if (diff != null) diffText(visible(diff, breaks = false), added, removed, quiet) else AnnotatedString(given(item, code))
     }, Modifier.padding(start = 26.dp, bottom = 6.dp).fillMaxWidth()
         .clip(RoundedCornerShape(10.dp)).background(ink.text.copy(alpha = .06f)).padding(horizontal = 11.dp, vertical = 8.dp)
         .testTag("answered-whole-${item.id}"), color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
