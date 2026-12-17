@@ -1,5 +1,16 @@
 # Moonship release notes
 
+## 0.22.0 · 2026-12-17
+
+### A Codex with your own options shows as a chat, too
+
+- Start Codex as you like, with `codex --yolo` or `codex -m`, and press **Chat** above the tabs after your first message. It goes on with what you allowed it, whether you write in the chat or in the terminal. Until now only a plain `codex` could be shown as a chat. One started with `-c`, `-p` or `--no-daemon` runs by itself and stays in the terminal.
+
+### The chat goes back when you do
+
+- Take a message back in the terminal of Claude Code or Codex, or stop one before its answer and send it again, and it is gone from the chat as well. The chat kept it, though the agent no longer knew of it. With Claude Code it goes once you send the next message.
+- A command that Claude answers, such as `/commit`, stands in the chat as you typed it in the terminal. Only its answer did.
+
 ## 0.21.0 · 2026-12-17
 
 ### Pictures in a terminal, and on your phone
