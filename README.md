@@ -52,7 +52,7 @@ The branch starts from the latest commit on your Git server. Files you haven’t
 
 In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like on the card, and change it whenever you want: the conversation goes on.
 
-A Claude Code that you started yourself, by typing `claude` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
+An agent that you started yourself, by typing `claude`, `codex` or `agy` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
@@ -64,7 +64,7 @@ A Claude Code that you started yourself, by typing `claude` in a shell, shows as
 - **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Drop pictures and files on the field, type **@** for a file and **/** for a command.
 - **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 
-Claude Code and Antigravity can be used this way, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
+Claude Code, Codex and Antigravity can be used this way, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
 
 ## See who needs you
 

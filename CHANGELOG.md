@@ -1,15 +1,26 @@
 # Moonship release notes
 
-## 0.20.0 · 2026-12-18
+## 0.20.0 · 2026-12-17
+
+### Codex and Antigravity show as a chat, too
+
+- Press Chat above the tabs, and the Codex or Antigravity in that terminal shows as a chat, as Claude Code does: its answers while it writes them, its steps, its changes as diffs, its questions and approvals as cards. Press Terminal, and you are back in its own program. Nothing is stopped either way.
+- It is one conversation. What you write in the chat is in the terminal at once, and the other way round. An approval counts once, whether you give it in the terminal, in the chat or on your phone.
+- It works for the ones you started by typing codex or agy in a shell, from their first message on, also on your other computers and on the iPhone, iPad and Android.
+- Change Codex’s model, effort and mode from the chat, and start on its plan from there.
+- An Antigravity in a terminal comes back with its conversation after the computer restarts.
+- Good to know: Codex needs version 0.156 or later, and one started with options of its own, such as --yolo, stays in the terminal for now.
 
 ### See what your agent sees
 
 - Pictures an agent looks at stand in the chat, right under the step that read them: a screenshot, a drawing, what a tool gave it. When the work folds away they stay in sight, small.
 - Press one to see it large. ← and → go through every picture of the conversation, Open gives it to your computer’s own viewer, and Esc takes you back.
 - A picture you sent is shown the same way, also one you pasted into Claude Code in its terminal.
+- This is on Mac and Linux now. The iPhone, iPad and Android follow.
 
 ### Put right
 
+- A link to a file in an answer opens it in Files, at the line it names. A file that is not in the project is shown in its folder. Such links did nothing before.
 - A turn that changed one file says “1 file”.
 
 ## 0.19.2 · 2026-12-17

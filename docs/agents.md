@@ -20,11 +20,17 @@ Claude Code, Codex, OpenCode, Pi and Antigravity report this by themselves. Any 
 
 ## As a chat or in a terminal
 
-Claude Code and Antigravity have two forms. In a **terminal** you work with their own program. As a **chat** Moonship talks with them for you and shows the conversation as text, steps and cards. Both use your own account, your settings and your agent’s permissions.
+Claude Code, Codex and Antigravity have two looks. In a **terminal** you work with their own program. As a **chat** Moonship shows the conversation as text, steps and cards. Both use your own account, your settings and your agent’s permissions.
 
-**A Claude Code you started in a terminal**, also by typing `claude` in a shell, can be read and answered as a chat while it goes on there. Press **Chat** above the tabs, or **⌥⌘T** on Mac and **Ctrl+Alt+Shift+T** on Linux. **Terminal** brings its own program back, with nothing stopped and nothing lost either way. Moonship remembers what you chose for each conversation, in every window and after a restart. What can only be chosen in the terminal, such as a list Claude Code draws itself, has a button that takes you there. The chat is of the session the terminal shows: after ← has left one to the background, open another from Claude Code’s list, and its chat is there.
+**An agent you started in a terminal**, also by typing `claude`, `codex` or `agy` in a shell, can be read and answered as a chat while it goes on there. Press **Chat** above the tabs, or **⌥⌘T** on Mac and **Ctrl+Alt+Shift+T** on Linux. **Terminal** brings its own program back, with nothing stopped and nothing lost either way. It is one conversation: what you write or allow in one is in the other at once. Moonship remembers what you chose for each conversation, in every window and after a restart. What can only be chosen in the terminal, such as a list the agent draws itself, has a button that takes you there. The chat is of the conversation the terminal shows: open another one there, and its chat is there.
 
-**To start as a chat**, choose the form in the agent’s menu on the **New workspace** card, or under the agents behind **+**. Moonship remembers it. The same menu has the agent’s models and their effort, for this start only. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it.
+| In a terminal | Good to know |
+|---|---|
+| Claude Code | After ← has left a session to the background, open another from its list, and that one’s chat is there. Model, effort and mode are changed in the terminal |
+| Codex | From version 0.156 and from the first message on. Model, effort and mode can be changed in the chat. One started with options that change its settings, such as `--yolo` or `-m`, or with `--no-daemon`, stays in the terminal. What a sub-agent asks is answered there |
+| Antigravity | From the first message on. Model and mode are changed in the terminal |
+
+**To start as a chat**, which Claude Code and Antigravity can, choose the form in the agent’s menu on the **New workspace** card, or under the agents behind **+**. Moonship remembers it. The same menu has the agent’s models and their effort, for this start only. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it.
 
 | To | Do this |
 |---|---|

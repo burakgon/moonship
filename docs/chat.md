@@ -17,8 +17,9 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `{"error":"Terminal 4 holds no chat."}` and the stream ends; a host before 0.18 ends it at once, with nothing.
 - Which Terminals hold a chat: the `Sidebar` tells, in a field at its end, `chats`: a u32 count, then for each a u32
   Terminal id and the chat's id (32 hexadecimal digits) as a string. A reader before 0.18 leaves it unread.
-- Which Terminals run a Claude Code conversation that can be shown as a chat without stopping it (0.19): after `chats`,
-  `talks`, written as `chats` is: a u32 count, then for each a u32 Terminal id and the agent's session as a string.
+- Which Terminals run a conversation that can be shown as a chat without stopping it (Claude Code's from 0.19, Codex's
+  and Antigravity's from 0.20): after `chats`, `talks`, written as `chats` is: a u32 count, then for each a u32 Terminal
+  id and the agent's session as a string. Which agent it is, the chat's hello says.
   From 0.19 both are always written, if only as a count of 0: a client that finds `talks` knows that conversations are
   followed there, and offers no change of form that stops an agent. A client that remembers how a person looks at a
   conversation remembers it by its session: a Terminal's number is given again after a reboot. Such a Terminal holds no
@@ -32,6 +33,9 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   down of those that run (`sessions/PID.json`), is the Terminal's title, and no other has that name. A list of sessions
   has no Status, and no chat. A follower is of one process: it ends when the Terminal shows another's conversation,
   and before it types anything there it asks whether the Terminal shows its own still.
+  A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. An Antigravity is there
+  with the conversation whose lock (`presence/ID.lock`) it keeps open, while it has written down where its own server is
+  heard. A follower joins either's server as one more client (ADR-0023): nothing is typed into the Terminal.
   `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
@@ -123,7 +127,7 @@ STATE:
      "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said
                                           and chosen there comes here; `phase` is its Status's (working, asking,
                                           quiet) with or without a turn; "stop" is one Esc there, only while it
-                                          works, never "hard"; the model is `locked`, chosen there
+                                          works, never "hard"; an option that is `locked` is chosen there
      "form":"chat|terminal"}
 
 `turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
@@ -143,7 +147,9 @@ has no `turn`; a message sent into a running turn has it.
             the Terminal, whose mark (`[Image #1]`) is not among the words then. One without them may still be a
             picture at `path`, from before 0.20.0.
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
-            A conversation that goes on in its Terminal (`follows`) gets a message pasted into its prompt, what
+            A Codex or Antigravity that goes on in its Terminal (`follows`) is given a message by its own server,
+            pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
+            gets it pasted into its prompt, what
             was typed there put aside first and back after; held while it asks. It is `sent` once the prompt
             lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
@@ -181,12 +187,15 @@ has no `turn`; a message sent into a running turn has it.
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only.
-            A card of a conversation that goes on in its Terminal (`follows`) is answered with the keys a person would
-            press there, each only while the screen still asks the same. Each Status report, a new question on the
-            screen, or a plan written anew is a new ask. Answered in the Terminal, it ends `answered` by "Terminal",
-            also when what stands there next can't be read. The `action`
+            A conversation that goes on in its Terminal (`follows`) asks there, too. Answered there, a card ends
+            `answered` by "Terminal", with the `choice` or `answers` where the agent tells them. Codex's and
+            Antigravity's cards are answered at their own server, which takes the first answer from wherever it comes.
+            Claude Code's are answered with the keys a person would
+            press there, each only while the screen still asks the same: each Status report, a new question on the
+            screen, or a plan written anew is a new ask, and what stands there next may not be readable. The `action`
             {"id":"terminal","name":"Show Terminal"} shows that Terminal; a card without choices is answered only
             there, its title what is asked and `why` the answers ("Tea · Coffee").
+            Of Claude Code in a Terminal:
             - An approval has the answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those
               that allow more whole as `standing`). Where Claude Code has not written its tool down, the card is its
               dialog as the screen shows it (`code`, for a command the command alone, with what else the dialog says in

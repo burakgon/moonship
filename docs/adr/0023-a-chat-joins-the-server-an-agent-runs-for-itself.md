@@ -1,0 +1,25 @@
+# A chat joins the server an agent runs for itself
+
+From 0.19 a Claude Code in a Terminal shows as a chat while it goes on there (ADR-0022), read from its transcript and answered with a person's keys. People work with more than one agent, and the same press had nothing to show for the others.
+
+Codex and Antigravity are built in another way. The program in the Terminal is the client of a server on the same computer: one for all of a person's Codex (`app-server`, on a socket in `CODEX_HOME`, from 0.156), and one for each Antigravity (on 127.0.0.1, with a port and a word it writes down for this account alone). From 0.20 a follower joins that server as one more client, and the Terminal's own program stays another:
+
+- **Both see the same conversation as it happens.** Words grow in the chat as the agent writes them, steps and diffs come from the agent itself, and what one client says or answers is in the other at once.
+- **Nothing is typed and no screen is read.** A message, an answer and a stop are calls of the agent's own. An approval counts once, whoever gives it, because the server takes one answer. What only its own program can do or ask has one button, Show Terminal.
+- **The conversation is the one the Terminal shows.** Codex tells it (OSC 7577). Antigravity tells nobody, and keeps the lock of the one it shows open: the Core looks which that is, and keeps it as if it had been told, so it also comes back with it after a reboot. When the Terminal goes on with another conversation, the chat of the old one ends.
+- **What cannot be joined is not offered, or says why.** A Codex that runs by itself has no server to join. A server that answers in an unknown way ends the chat with a sentence, never with half a conversation.
+
+## Considered options
+
+- **Reading their records on the disk**: Codex writes a file of lines and Antigravity a database of its own making. Both are behind what the Terminal shows, neither has an open question in it, and answering would still need keys.
+- **Keys and the screen, as with Claude Code**: works with any agent in principle, and each would need its own reading of a screen that changes with every version. Claude Code has no server to join, so it keeps that way.
+- **A second process on the same conversation** (`resume`, or Antigravity over ACP): two programs then write one conversation, and the one in the Terminal doesn't hear of it.
+- **Offering only a chat of its own for them**: exact as well, and no help to whoever typed `codex` in a shell an hour ago.
+
+## Consequences
+
+- Codex's model, effort and mode can be changed in the chat, and they change in the Terminal. Antigravity's are chosen in its Terminal; the chat shows the model.
+- There is a chat from the first message on: before it there is no conversation to join.
+- A Codex started with settings of its own (`--yolo`, `-m`, `-c`) doesn't tell its conversation, and one with `--no-daemon` has no server. They stay in the Terminal.
+- What a sub-agent of Codex asks is told in the chat and answered in the Terminal: an answer from beside would leave the question standing there.
+- Antigravity's calls are not documented. They are read carefully, nothing about the account is ever asked, and a new version can mean that its conversation is in the Terminal only until Moonship knows it.
