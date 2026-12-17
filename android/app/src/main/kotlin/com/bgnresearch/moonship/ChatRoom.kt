@@ -457,7 +457,8 @@ internal sealed interface ChatRow {
     data class Run(val id: String, val items: List<ChatItem>) : ChatRow { override val key get() = "r" + id }
     /** A finished turn, folded with the pictures of its work or open. */
     data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>) : ChatRow { override val key get() = "f" + turn.id }
-    data class Files(val turn: ChatItem) : ChatRow { override val key get() = "c" + turn.id }
+    /** Under a finished turn: the files it changed, and the button that copies its last words. */
+    data class Foot(val turn: ChatItem, val words: ChatItem?) : ChatRow { override val key get() = "c" + turn.id }
     data class Answered(val item: ChatItem) : ChatRow { override val key get() = "a" + item.id }
     data class Note(val item: ChatItem) : ChatRow { override val key get() = "n" + item.id }
     /** A turn that ended with a failure of its own. */
@@ -494,17 +495,19 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     val plain = item.json.optString("end") == "done" && own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) }
                     if (!plain || open) rows.add(ChatRow.Fold(item, open,
                         if (open) emptyList() else members[item.id].orEmpty().filter { it.kind == "step" }.flatMap(ChatPicture::of)))
+                    val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
                     if (open) addAll(rows, own, agents, opened, running = false)
                     else {
                         // Folded: what the person said and decided, its notes and its last words stay, and a failure of the turn itself.
-                        val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
                         for (member in own) if (member === last || member.kind == "user" || decided(member)) row(member, 0, agents, opened)?.let(rows::add)
                         for (member in own) if (member.kind == "note") rows.add(ChatRow.Note(member))
                         // What the turn left running in the background is in sight until it ends.
                         for (member in own) if (member.kind == "step" && member.state == "doing") add(rows, member, 0, agents, opened)
                     }
                     if (item.json.optString("end") in setOf("failed", "unknown")) rows.add(ChatRow.Lost(item))
-                    if (item.json.optInt("files") > 0) rows.add(ChatRow.Files(item))
+                    // Alone, the button stands right under the words it copies, or nowhere.
+                    val under = last != null && (rows.lastOrNull() as? ChatRow.Words)?.item === last
+                    if (item.json.optInt("files") > 0 || under) rows.add(ChatRow.Foot(item, last))
                 } else addAll(rows, own, agents, opened, running = true)
             }
             else -> if (item.turn == null || turns[item.turn] == null) row(item, 0, agents, opened)?.let(rows::add)

@@ -121,6 +121,9 @@
     <string name="chat_not_trusted">Güvenilmedi:</string>
     <string name="chat_picture">Resim, %1$s</string>
     <string name="chat_picture_loaded">Yüklendi</string>
+    <string name="chat_fullness">%1$s / %2$s token · %%%3$d</string>
+    <string name="chat_fullness_name">Konuşmanın doluluğu</string>
+    <string name="chat_copy_command">Komutu kopyala</string>
     <string name="chat_picture_place">%1$d / %2$d</string>
     <string name="chat_picture_broken">Bu resim gösterilemiyor.</string>
     <string name="chat_file_elsewhere">Bu dosya projede değil.</string>

@@ -4299,6 +4299,74 @@ final class Flows: XCTestCase {
         capture("Long chat", fold: false)
     }
 
+    /// What a turn came to, a command and code are copied by the button
+    /// beside them, which says so; a command stands whole in its opened
+    /// step; and the ring by Send says how full the conversation is
+    /// (MS_TEST_CHAT_PLAY=copy).
+    func testAnAnswerAndACommandAreCopiedAndTheRingSaysHowFullItIs() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "copy" else {
+            throw XCTSkip("Play the conversation to copy from in the fixture (MS_TEST_CHAT_PLAY=copy).")
+        }
+        continueAfterFailure = false
+        app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
+        openShellWorkspace()
+        let tab = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Copying'")
+        ).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
+        if tab.frame.maxX > app.windows.firstMatch.frame.maxX - 44 {
+            button("workspace-tab-3").press(forDuration: 0.05, thenDragTo: button("workspace-tab-1"))
+        }
+        tab.tap()
+        XCTAssertTrue(element("chat-feed").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("Idle frames cost nothing now").waitForExistence(timeout: 10), app.debugDescription)
+        // One under each answer, as wide as a finger.
+        let copies = app.buttons.matching(identifier: "chat-copy")
+        XCTAssertEqual(copies.count, 2, app.debugDescription)
+        let last = copies.element(boundBy: 1)
+        XCTAssertGreaterThanOrEqual(min(last.frame.width, last.frame.height), 43)
+        capture("To copy", fold: false)
+        last.tap()
+        wait(for: last, label: "Copied")
+        wait(for: last, label: "Copy")
+        // The turn opened, and its command.
+        button("Worked for 1 m 12 s").tap()
+        let step = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ran'")).firstMatch
+        XCTAssertTrue(step.waitForExistence(timeout: 5), app.debugDescription)
+        step.tap()
+        let command = app.buttons["chat-copy-command"]
+        XCTAssertTrue(command.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'basename' AND label ENDSWITH 'done'"))
+                .firstMatch.exists, app.debugDescription)
+        command.tap()
+        wait(for: command, label: "Copied")
+        capture("A command, whole", fold: false)
+        // What was copied is what is pasted.
+        let field = element("chat-field")
+        field.tap()
+        field.press(forDuration: 1.2)
+        let paste = app.menuItems["Paste"].firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), app.debugDescription)
+        paste.tap()
+        let pasted = NSPredicate(format: "value BEGINSWITH 'for crate in' AND value ENDSWITH 'done'")
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pasted, object: field)], timeout: 5), .completed,
+            app.debugDescription)
+        let ring = app.buttons["chat-fullness"]
+        XCTAssertEqual(ring.value as? String, "84K of 1M tokens · 8%")
+        ring.tap()
+        XCTAssertTrue(app.staticTexts["84K of 1M tokens · 8%"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("How full it is", fold: false)
+    }
+
+    private func wait(for element: XCUIElement, label: String) {
+        let says = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [says], timeout: 5), .completed, "\(label): \(element.debugDescription)")
+    }
+
     /// The app on the fixture's long chat, its feed in sight.
     /// Claude Code followed in its Terminal (MS_TEST_CHAT_PLAY=follow: a
     /// played chat the app reads as followed, -MoonshipTestTalks): a chat at

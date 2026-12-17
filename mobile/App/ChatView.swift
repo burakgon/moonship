@@ -199,28 +199,39 @@ struct ChatRowView: View {
                 item: item, said: feed.said[item.id], me: feed.session.by, host: host, terminal: terminal,
                 whole: feed.opened.contains("whole-" + item.id)
             ) { toggle("whole-" + item.id) }
-        case .files(let turn):
-            Button {
-                fleet.panel = .changes(host.id, terminal.id)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.branch").chatFont(size: 13)
-                    let files = turn["files"]?.int ?? 0
-                    files == 1 ? Text("1 file") : Text("\(files) files")
-                    if let add = turn["add"]?.int, add > 0 {
-                        Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
-                    }
-                    if let del = turn["del"]?.int, del > 0 {
-                        Text(verbatim: "−\(del)").foregroundStyle(Ink.removed)
-                    }
+        case .foot(let turn, let words):
+            HStack(spacing: 0) {
+                let files = turn["files"]?.int ?? 0
+                if files > 0 { changes(files, of: turn).padding(.trailing, 15) }
+                if let words {
+                    // As far in as the words it copies.
+                    ChatCopyButton(words: words.copied).padding(.leading, -15).padding(.vertical, files > 0 ? -4 : -10)
+                        .accessibilityIdentifier("chat-copy")
                 }
-                .chatFont(size: 14.5, digits: true)
-                .padding(.horizontal, 12).frame(height: 36)
-                .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 10))
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens Changes")
         }
+    }
+
+    private func changes(_ files: Int, of turn: ChatItem) -> some View {
+        Button {
+            fleet.panel = .changes(host.id, terminal.id)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch").chatFont(size: 13)
+                files == 1 ? Text("1 file") : Text("\(files) files")
+                if let add = turn["add"]?.int, add > 0 {
+                    Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
+                }
+                if let del = turn["del"]?.int, del > 0 {
+                    Text(verbatim: "−\(del)").foregroundStyle(Ink.removed)
+                }
+            }
+            .chatFont(size: 14.5, digits: true)
+            .padding(.horizontal, 12).frame(height: 36)
+            .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens Changes")
     }
 
     /// A line of work: a step, or what a sub-agent thought and said in one.
@@ -392,7 +403,7 @@ struct ChatStep: View {
                                 .foregroundStyle(item.state == "failed" ? Ink.failed : Ink.secondary)
                         }
                     }
-                    .frame(width: mark)
+                    .frame(width: mark).accessibilityHidden(true)
                     // The verb keeps its width; what it acted on takes the rest, cut in its middle.
                     Text(verbatim: ChatWords.local(item["title"]?.string ?? "")).chatFont(size: 14.5, weight: .medium)
                         .fixedSize()
@@ -427,15 +438,34 @@ struct ChatStep: View {
     }
 
     @ViewBuilder private var detail: some View {
+        // What ran, whole, as its line has no room for it; then what it printed.
+        let ran = item["verb"]?.string == "run" ? item.copied : ""
+        let printed = item["out"]?.string ?? ""
+        let out = printed.lastIndex { !$0.isNewline }.map { String(printed[...$0]) } ?? ""
         if let diff = item["diff"]?.string, !diff.isEmpty {
             ChatDiff(diff: diff, host: host, terminal: terminal)
-        } else if let out = item["out"]?.string, !out.isEmpty {
-            ScrollView {
-                Text(verbatim: out).chatFont(size: 12.5, design: .monospaced)
-                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        } else if !ran.isEmpty || !out.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                if !ran.isEmpty {
+                    HStack(alignment: .top, spacing: 0) {
+                        Text(verbatim: ran).chatFont(size: 12.5, design: .monospaced).lineLimit(12)
+                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        ChatCopyButton(name: "Copy command", words: ran)
+                            .padding(.vertical, -14).padding(.trailing, -14)
+                            .accessibilityIdentifier("chat-copy-command")
+                    }
+                }
+                if !ran.isEmpty && !out.isEmpty { Rectangle().fill(Ink.rule).frame(height: 1) }
+                if !out.isEmpty {
+                    ScrollView {
+                        Text(verbatim: out).chatFont(size: 12.5, design: .monospaced)
+                            .foregroundStyle(ran.isEmpty ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
+                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .frame(maxHeight: 240).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .defaultScrollAnchor(.bottom)
-            .frame(maxHeight: 240).fixedSize(horizontal: false, vertical: true)
             .padding(10).background(Color(rgb: theme.foreground).opacity(0.05), in: .rect(cornerRadius: 10))
         }
     }

@@ -33,6 +33,10 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -653,6 +657,39 @@ internal class ShotsTest : ProjectClient() {
         assertTrue(place in ui.onNodeWithTag("project-lines").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
         Thread.sleep(700)
         capture("links-file-$theme")
+    }
+
+    /** What a turn came to and a command are copied by the button beside them, which says so; the ring by Send says how full it is. */
+    @Test fun chatCopies() {
+        home()
+        val room = chat("Copy from a chat")
+        waitFor("the whole conversation", 20_000) { room.items.any { it.id == "x2" } }
+        Thread.sleep(800)
+        capture("copy-$theme")
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        fun copied() = ui.runOnUiThread { clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
+        fun says(tag: String, label: Int) = ui.waitUntil(5_000) {
+            ui.onAllNodes(hasAnyAncestor(hasTestTag(tag)) and hasContentDescription(context.getString(label))).fetchSemanticsNodes().size == 1
+        }
+        fun copy(tag: String) = ui.onNode(hasAnyAncestor(hasTestTag(tag)) and hasClickAction()).performClick()
+        copy("copy-x2")
+        says("copy-x2", R.string.copied)
+        assertEquals(room.items.first { it.id == "x2" }.text, copied())
+        says("copy-x2", R.string.copy)
+        // The turn opened, and its command whole.
+        ui.onNodeWithTag("fold-t2").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("step-s1").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("step-s1").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("ran-s1").fetchSemanticsNodes().isNotEmpty() }
+        copy("copy-s1")
+        says("copy-s1", R.string.copied)
+        assertEquals(room.items.first { it.id == "s1" }.json.getString("what"), copied())
+        capture("copy-command-$theme")
+        ui.onNodeWithTag("chat-fullness").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("chat-fullness-words").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("chat-fullness-words").assertTextEquals(context.getString(R.string.chat_fullness, "84K", "1M", 8))
+        Thread.sleep(500)
+        capture("copy-full-$theme")
     }
 
     @Test fun chatFollowed() {

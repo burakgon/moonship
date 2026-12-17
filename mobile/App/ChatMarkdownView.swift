@@ -188,9 +188,13 @@ struct ChatCode: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !lang.isEmpty {
-                Text(verbatim: Self.name(lang)).font(.caption.weight(.medium)).foregroundStyle(Ink.secondary)
-                    .modifier(SaidBy(name: said, words: Self.name(lang)))
+            HStack(spacing: 0) {
+                if !lang.isEmpty {
+                    Text(verbatim: Self.name(lang)).font(.caption.weight(.medium)).foregroundStyle(Ink.secondary)
+                        .modifier(SaidBy(name: said, words: Self.name(lang)))
+                }
+                Spacer(minLength: 0)
+                ChatCopyButton(name: "Copy code", words: text).padding(.vertical, -14).padding(.trailing, -14)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: text).chatFont(size: ChatType.code, design: .monospaced)

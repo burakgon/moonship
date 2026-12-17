@@ -22,12 +22,55 @@ import Testing
 
     @Test func aFinishedTurnFoldsToItsHeadItsLastWordsAndItsFiles() {
         let rows = ChatFeed.rows(finished, state: nil, opened: [])
-        #expect(ids(rows) == ["u1", "turn-t1", "b", "files-t1"])
+        #expect(ids(rows) == ["u1", "turn-t1", "b", "foot-t1"])
+    }
+
+    @Test func whatATurnCameToIsCopiedUnderItsWords() {
+        func feet(_ items: [ChatItem]) -> [String] {
+            ChatFeed.rows(items, state: nil, opened: []).compactMap { row in
+                guard case .foot(_, let words) = row else { return nil }
+                return words?.copied ?? "files alone"
+            }
+        }
+        #expect(feet(finished) == ["Last"])
+        func turn(_ more: [String: Any]) -> ChatItem {
+            item(["id": "t", "kind": "turn", "at": 1, "began": 0].merging(more) { $1 })
+        }
+        let words = item(["id": "x", "kind": "text", "at": 2, "turn": "t", "text": "**Yes**, it does."])
+        let runs = item(["id": "a", "kind": "step", "at": 3, "turn": "t", "verb": "run", "state": "doing"])
+        // As it was written, also where nothing changed; not while it goes on.
+        #expect(feet([turn(["ms": 900, "end": "done"]), words]) == ["**Yes**, it does."])
+        #expect(feet([turn([:]), words]).isEmpty)
+        // Under a step that goes on in the background it would be that step's.
+        #expect(feet([turn(["ms": 900, "end": "done"]), words, runs]).isEmpty)
+        #expect(feet([turn(["ms": 900, "end": "done", "files": 1]), words, runs]) == ["**Yes**, it does."])
+        #expect(feet([turn(["ms": 900, "end": "stopped", "files": 1]), runs]) == ["files alone"])
+    }
+
+    @Test func aStepIsCopiedAsItsLineNamesIt() {
+        let step = ["id": "s", "kind": "step", "verb": "run", "what": "cd /w && make\nmake test"]
+        #expect(item(step).copied == "cd /w && make\nmake test")
+        #expect(item(step.merging(["short": "make\nmake test"]) { $1 }).copied == "make\nmake test")
+    }
+
+    @Test func howFullAConversationIsStandsInWords() {
+        // The simulator speaks Turkish or English.
+        func says(_ used: Double, _ of: Double, _ english: String, _ turkish: String) {
+            #expect([english, turkish].contains(ChatFullness.words(used: used, of: of)))
+        }
+        says(84_000, 1_000_000, "84K of 1M tokens · 8%", "84K / 1M token · %8")
+        says(28_400, 512_000, "28K of 512K tokens · 6%", "28K / 512K token · %6")
+        says(999_600, 1_500_000, "1M of 1.5M tokens · 67%", "1M / 1,5M token · %67")
+        says(900, 200_000, "900 of 200K tokens · 0%", "900 / 200K token · %0")
+        // Nothing is said where the agent doesn't tell it.
+        #expect(ChatFullness(ChatState(json: ["phase": "quiet"])) == nil)
+        #expect(ChatFullness(ChatState(json: ["context": ["used": 84000]])) == nil)
+        #expect(ChatFullness(ChatState(json: ["context": ["used": 84000, "of": 1_000_000]])) != nil)
     }
 
     @Test func anOpenedTurnShowsEverything() {
         let rows = ChatFeed.rows(finished, state: nil, opened: ["t1"])
-        #expect(ids(rows) == ["u1", "turn-t1", "a", "steps-s", "b", "files-t1"])
+        #expect(ids(rows) == ["u1", "turn-t1", "a", "steps-s", "b", "foot-t1"])
     }
 
     @Test func aTurnCutByAPageWaitsForItsHead() {

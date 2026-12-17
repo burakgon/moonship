@@ -29,6 +29,7 @@ class ChatRowsTest {
                 is ChatRow.Fold -> "fold" + row.pictures.joinToString("") { " ${it.name}" }
                 is ChatRow.Words -> "words ${row.item.text}"
                 is ChatRow.Step -> "${"  ".repeat(row.depth)}step ${row.item.id}"
+                is ChatRow.Foot -> "foot" + (row.words?.let { " ${it.copied}" } ?: "")
                 else -> row.javaClass.simpleName
             }
         }
@@ -44,8 +45,34 @@ class ChatRowsTest {
             """{"id":"s2","kind":"step","at":3,"verb":"agent","title":"Agent","what":"Look","state":"done","turn":"t1"},""" +
             """{"id":"s3","kind":"step","at":4,"verb":"read","title":"Read","what":"two.png","in":"s2",$shown},""" +
             """{"id":"x1","kind":"text","at":5,"text":"Seen.","turn":"t1"}"""
-        assertEquals(listOf("fold one.png two.png", "words Seen."), rows(set))
-        assertEquals(listOf("fold", "step s1", "step s2", "words Seen."), rows(set, mapOf("t1" to true)))
+        assertEquals(listOf("fold one.png two.png", "words Seen.", "foot Seen."), rows(set))
+        assertEquals(listOf("fold", "step s1", "step s2", "words Seen.", "foot Seen."), rows(set, mapOf("t1" to true)))
+    }
+
+    @Test fun whatATurnCameToIsCopiedRightUnderItsWordsOrBesideItsFiles() {
+        fun turn(rest: String) = """{"id":"t","kind":"turn","at":1,"began":0$rest}"""
+        val words = """{"id":"x","kind":"text","at":2,"text":"**Yes**, it does.","turn":"t"}"""
+        val runs = step("a", 3, """"turn":"t","state":"doing"""")
+        assertEquals(listOf("words **Yes**, it does.", "foot **Yes**, it does."), rows(turn(""","ms":900,"end":"done"""") + "," + words))
+        assertEquals(listOf("words **Yes**, it does."), rows(turn("") + "," + words, working = true))
+        // Under a step that goes on in the background it would be that step's.
+        assertEquals(listOf("fold", "words **Yes**, it does.", "step a"), rows(turn(""","ms":900,"end":"done"""") + "," + words + "," + runs))
+        assertEquals("foot **Yes**, it does.", rows(turn(""","ms":900,"end":"done","files":1""") + "," + words + "," + runs).last())
+        assertEquals("foot", rows(turn(""","ms":900,"end":"stopped","files":1""") + "," + runs).last())
+    }
+
+    @Test fun aStepIsCopiedAsItsLineNamesIt() {
+        val steps = items("""{"id":"a","kind":"step","at":1,"verb":"run","what":"cd /w && make\nmake test"},""" +
+            """{"id":"b","kind":"step","at":2,"verb":"run","what":"cd /w && make\nmake test","short":"make\nmake test"}""")
+        assertEquals(listOf("cd /w && make\nmake test", "make\nmake test"), steps.map { it.copied })
+    }
+
+    @Test fun howFullAConversationIsStandsInNumbers() {
+        val turkish = java.util.Locale.forLanguageTag("tr")
+        assertEquals(Triple("84K", "1M", 8), fullness(84_000, 1_000_000, turkish))
+        assertEquals(Triple("28K", "512K", 6), fullness(28_400, 512_000, turkish))
+        assertEquals(Triple("1M", "1,5M", 67), fullness(999_600, 1_500_000, turkish))
+        assertEquals(Triple("900", "200K", 0), fullness(900, 200_000, turkish))
     }
 
     @Test fun aSubAgentsStepsLieUnderItAndTheLastIsSeenWhileItWorks() {
@@ -64,10 +91,10 @@ class ChatRowsTest {
             step("r", 3, """"turn":"t","state":"done""""), """{"id":"x","kind":"text","turn":"t","at":4,"text":"It runs."}""",
         ).joinToString(",")
         assertEquals(listOf("fold", "words It runs.", "step a"), rows(turn("doing")))
-        assertEquals(listOf("fold", "words It runs."), rows(turn("done")))
+        assertEquals(listOf("fold", "words It runs.", "foot It runs."), rows(turn("done")))
         // What the sub-agent says afterwards is never the turn's last word.
         val later = turn("done") + "," + """{"id":"y","kind":"text","turn":"t","in":"a","at":9,"text":"Two callers."}"""
-        assertEquals(listOf("fold", "words It runs."), rows(later))
+        assertEquals(listOf("fold", "words It runs.", "foot It runs."), rows(later))
     }
 
     private fun item(json: String): ChatItem = items(json).last()
@@ -81,10 +108,10 @@ class ChatRowsTest {
             if (step) step("r", 3, """"turn":"t","state":"done"""") else null, """{"id":"x","kind":"text","turn":"t","at":4,"text":"Set up."}""",
         ).joinToString(","))
         val told = """"state":"answered","answer":{"by":"MacBook","answers":{"q1":["1"]}}"""
-        assertEquals(listOf("fold", "Answered", "words Set up."), turn(told, step = true))
+        assertEquals(listOf("fold", "Answered", "words Set up.", "foot Set up."), turn(told, step = true))
         // To answer is no work of the agent's.
-        assertEquals(listOf("Answered", "words Set up."), turn(told, step = false))
-        assertEquals(listOf("fold", "words Set up."), turn(""""state":"gone"""", step = true))
+        assertEquals(listOf("Answered", "words Set up.", "foot Set up."), turn(told, step = false))
+        assertEquals(listOf("fold", "words Set up.", "foot Set up."), turn(""""state":"gone"""", step = true))
     }
 
     @Test fun aMessageLiesWhereItWasSaidAlsoWithinATurn() {
@@ -93,7 +120,7 @@ class ChatRowsTest {
             step("a", 3, """"turn":"t","state":"done""""), """{"id":"w","kind":"user","at":4,"text":"Leave out 2.","state":"sent"}""",
             """{"id":"x","kind":"text","turn":"t","at":5,"text":"Left out."}""", """{"id":"v","kind":"user","at":6,"text":"Now begin","state":"sent"}""",
         ).joinToString(",")
-        assertEquals(listOf("Said", "fold", "Said", "words Left out.", "Said"), rows(turn(""","ms":11000,"end":"done"""")))
+        assertEquals(listOf("Said", "fold", "Said", "words Left out.", "foot Left out.", "Said"), rows(turn(""","ms":11000,"end":"done"""")))
         assertEquals(listOf("Said", "step a", "Said", "words Left out.", "Said"), rows(turn(""), working = true))
         // One that still waits is over the composer.
         assertEquals(listOf("Said", "step a", "words Left out.", "Said"), rows(turn("").replace(""""Leave out 2.","state":"sent"""", """"Leave out 2.","state":"waiting""""), working = true))
@@ -123,8 +150,8 @@ class ChatRowsTest {
             """{"id":"h","kind":"thought","turn":"t","at":2,"text":"Hm.","ms":$ms}""",
             """{"id":"x","kind":"text","turn":"t","at":3,"text":"Both are back."}""",
         ).joinToString(","))
-        assertEquals(listOf("words Both are back."), turn(1200, "done"))
-        assertEquals(listOf("fold", "words Both are back."), turn(9000, "done"))
-        assertEquals(listOf("fold", "words Both are back."), turn(1200, "stopped"))
+        assertEquals(listOf("words Both are back.", "foot Both are back."), turn(1200, "done"))
+        assertEquals(listOf("fold", "words Both are back.", "foot Both are back."), turn(9000, "done"))
+        assertEquals(listOf("fold", "words Both are back.", "foot Both are back."), turn(1200, "stopped"))
     }
 }

@@ -83,7 +83,6 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             }
         }
     }
-    val copy = { text: String -> context.copy(text); host.notice = R.string.copied }
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
         val tall = maxHeight
         Column(Modifier.widthIn(max = CHAT_COLUMN).fillMaxSize()) {
@@ -95,7 +94,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     // What was said and is not yet taken waits at the end, in the app.
                     items(room.outbox.asReversed(), key = { "o" + it.key }) { outgoing -> Waiting(room, outgoing) }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
-                        ChatRowView(room, session, state, row, link, copy)
+                        ChatRowView(room, session, state, row, link)
                     }
                     if (room.loadingOlder) item("older") {
                         Box(Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) { WorkSign(size = 18.dp) }
@@ -207,16 +206,23 @@ private fun PlanBar(room: ChatRoom, plan: ChatItem) {
 @Composable
 private fun ChatRowView(
     room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow,
-    link: (String) -> Unit, copy: (String) -> Unit,
+    link: (String) -> Unit,
 ) {
     when (row) {
         is ChatRow.Said -> Said(room, row.item)
-        is ChatRow.Words -> Words(row.item, link, copy)
+        is ChatRow.Words -> Words(row.item, link)
         is ChatRow.Fold -> Fold(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
         is ChatRow.Run -> RunRow(room, row)
-        is ChatRow.Files -> FilesButton(row.turn) { state.fleet.open(ReviewPage(session)) }
+        is ChatRow.Foot -> {
+            val files = row.turn.json.optInt("files") > 0
+            Row(Modifier.padding(top = if (files) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (files) FilesButton(row.turn) { state.fleet.open(ReviewPage(session)) }
+                // As far in as the words it copies.
+                row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}")) }
+            }
+        }
         is ChatRow.Answered -> AnsweredRow(room, row.item)
         is ChatRow.Note -> NoteRow(room, row.item)
         is ChatRow.Lost -> LostRow(room, row.turn)
@@ -260,10 +266,10 @@ private fun Said(room: ChatRoom, item: ChatItem) {
 }
 
 @Composable
-private fun Words(item: ChatItem, link: (String) -> Unit, copy: (String) -> Unit) {
+private fun Words(item: ChatItem, link: (String) -> Unit) {
     val blocks = remember(item.text, item.open) { readCached(item.text, item.open) }
     SelectionContainer {
-        ChatMarkdownView(blocks, link, copy, Modifier.fillMaxWidth().padding(top = 8.dp).testTag("words-${item.id}"))
+        ChatMarkdownView(blocks, link, Modifier.fillMaxWidth().padding(top = 8.dp).testTag("words-${item.id}"))
     }
     if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, fontSize = 13.5.sp)
 }
@@ -353,7 +359,7 @@ private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
 @Composable
 private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, item: ChatItem, depth: Int) {
     val json = item.json
-    val opens = json.has("diff") || item.out.isNotEmpty() || json.optString("verb") == "agent" || (json.opt("cut") as? Number)?.toInt()?.let { it > 0 } == true
+    val opens = json.has("diff") || item.out.isNotEmpty() || json.optString("verb") == "agent" || (json.optString("verb") == "run" && item.copied.isNotEmpty()) || (json.opt("cut") as? Number)?.toInt()?.let { it > 0 } == true
     val open = room.opened[item.id] == true
     val openLabel = t(R.string.chat_opened)
     val foldedLabel = t(R.string.chat_folded)
@@ -424,16 +430,27 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
                     fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        item.out.isNotEmpty() -> {
+        else -> {
+            // What ran, whole, as its line has no room for it; then what it printed.
+            val ran = if (json.optString("verb") == "run") item.copied else ""
             val cut = json.opt("cut").let { it as? Number }?.toInt() ?: 0
-            SelectionContainer {
-                Column(Modifier.padding(start = 28.dp, top = 2.dp, bottom = 6.dp).fillMaxWidth().heightIn(max = 240.dp)
-                    .clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .05f)).verticalScroll(rememberScrollState(Int.MAX_VALUE))
-                    .padding(12.dp)) {
-                    if (cut > 0) Text(t(R.string.chat_earlier, android.text.format.Formatter.formatShortFileSize(LocalContext.current, cut.toLong())),
-                        color = ink.quiet, fontSize = 12.sp)
-                    Text(item.out.trimEnd('\n'), Modifier.horizontalScroll(rememberScrollState()), color = ink.text,
-                        fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 19.sp, softWrap = false)
+            if (ran.isNotEmpty() || item.out.isNotEmpty()) Column(Modifier.padding(start = 28.dp, top = 2.dp, bottom = 6.dp).fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .05f))) {
+                if (ran.isNotEmpty()) Row {
+                    SelectionContainer(Modifier.weight(1f).padding(start = 12.dp, top = 11.dp, bottom = 10.dp)) {
+                        Text(ran, Modifier.testTag("ran-${item.id}"), color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp,
+                            lineHeight = 19.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
+                    }
+                    ChatCopyButton(ran, Modifier.testTag("copy-${item.id}"), t(R.string.chat_copy_command))
+                }
+                if (ran.isNotEmpty() && item.out.isNotEmpty()) Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(1.dp).background(ink.text.copy(alpha = .08f)))
+                if (item.out.isNotEmpty()) SelectionContainer {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState(Int.MAX_VALUE)).padding(12.dp)) {
+                        if (cut > 0) Text(t(R.string.chat_earlier, android.text.format.Formatter.formatShortFileSize(LocalContext.current, cut.toLong())),
+                            color = ink.quiet, fontSize = 12.sp)
+                        Text(item.out.trimEnd('\n'), Modifier.horizontalScroll(rememberScrollState()), color = if (ran.isEmpty()) ink.text else ink.muted,
+                            fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 19.sp, softWrap = false)
+                    }
                 }
             }
         }
@@ -513,7 +530,7 @@ private fun FilesButton(turn: ChatItem, open: () -> Unit) {
     val files = turn.json.optInt("files")
     val add = turn.json.optInt("add")
     val del = turn.json.optInt("del")
-    Row(Modifier.padding(top = 12.dp).height(36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f))
+    Row(Modifier.height(36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f))
         .clickable(role = Role.Button, onClick = open).padding(horizontal = 13.dp).testTag("files-${turn.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Sign(S.Branch, tint = ink.text, size = 15.dp)

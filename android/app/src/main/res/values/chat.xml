@@ -121,6 +121,9 @@
     <string name="chat_not_trusted">Not trusted:</string>
     <string name="chat_picture">Picture, %1$s</string>
     <string name="chat_picture_loaded">Loaded</string>
+    <string name="chat_fullness">%1$s of %2$s tokens · %3$d%%</string>
+    <string name="chat_fullness_name">Conversation length</string>
+    <string name="chat_copy_command">Copy command</string>
     <string name="chat_picture_place">%1$d of %2$d</string>
     <string name="chat_picture_broken">This picture can’t be shown.</string>
     <string name="chat_file_elsewhere">This file is not in the project.</string>

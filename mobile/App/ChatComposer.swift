@@ -281,7 +281,10 @@ struct ChatComposer: View {
                 .accessibilityIdentifier("chat-options")
             }
             Spacer(minLength: 4)
-            action
+            HStack(spacing: 8) {
+                ChatFullness(feed.state)
+                action
+            }
         }
         .foregroundStyle(.primary)
     }

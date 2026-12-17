@@ -138,27 +138,26 @@ internal fun languageName(lang: String): String = when (lang.lowercase()) {
 internal fun ChatMarkdownView(
     blocks: List<MdBlock>,
     link: (String) -> Unit,
-    copy: (String) -> Unit,
     modifier: Modifier = Modifier,
     color: Color = ink.text,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for (block in blocks) Block(block, link, copy, color)
+        for (block in blocks) Block(block, link, color)
     }
 }
 
 @Composable
-private fun Block(block: MdBlock, link: (String) -> Unit, copy: (String) -> Unit, color: Color) {
+private fun Block(block: MdBlock, link: (String) -> Unit, color: Color) {
     when (block) {
         is MdBlock.Paragraph -> MdText(spans(block.spans, link), style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line), color = color)
         is MdBlock.Heading -> MdText(
             spans(block.spans, link), Modifier.padding(top = 4.dp).semantics { heading() }, color = color,
             style = TextStyle(fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; else -> 17.sp }, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
         )
-        is MdBlock.Code -> CodeBlock(block, copy)
+        is MdBlock.Code -> CodeBlock(block)
         is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(ink.text.copy(alpha = .16f)))
-            ChatMarkdownView(block.blocks, link, copy, Modifier.padding(start = 12.dp), ink.muted)
+            ChatMarkdownView(block.blocks, link, Modifier.padding(start = 12.dp), ink.muted)
         }
         is MdBlock.Listing -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line)
@@ -174,7 +173,7 @@ private fun Block(block: MdBlock, link: (String) -> Unit, copy: (String) -> Unit
                     }
                     Text(mark, Modifier.widthIn(min = wide).padding(end = 6.dp), color = if (item.check == true) ink.good else ink.muted,
                         style = style, textAlign = TextAlign.End)
-                    ChatMarkdownView(item.blocks, link, copy, Modifier.weight(1f), color)
+                    ChatMarkdownView(item.blocks, link, Modifier.weight(1f), color)
                 }
             }
         }
@@ -184,13 +183,13 @@ private fun Block(block: MdBlock, link: (String) -> Unit, copy: (String) -> Unit
 }
 
 @Composable
-private fun CodeBlock(block: MdBlock.Code, copy: (String) -> Unit) {
+private fun CodeBlock(block: MdBlock.Code) {
     // On a phone the block moves sideways like a table and never wraps.
     val codeScroll = rememberScrollState()
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.text.copy(alpha = .06f))) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(languageName(block.lang).ifEmpty { " " }, Modifier.weight(1f), color = ink.muted, fontSize = 12.5.sp)
-            Tool(G.Copy, t(R.string.agent_copy_code), color = ink.muted) { copy(block.text) }
+            ChatCopyButton(block.text, label = t(R.string.agent_copy_code))
         }
         Text(
             block.text,

@@ -165,8 +165,9 @@ final class ChatFeed {
         case steps(id: String, folded: [ChatItem], shown: [ChatItem])
         case note(ChatItem)
         case ask(ChatItem)
-        /// "4 files +42 −7" under a finished turn.
-        case files(ChatItem)
+        /// Under a finished turn: "4 files +42 −7", and the button that
+        /// copies its last words.
+        case foot(ChatItem, words: ChatItem?)
 
         var id: String {
             switch self {
@@ -174,7 +175,7 @@ final class ChatFeed {
                 item.id
             case .turn(let item, _, _): "turn-" + item.id
             case .steps(let id, _, _): "steps-" + id
-            case .files(let item): "files-" + item.id
+            case .foot(let item, _): "foot-" + item.id
             }
         }
     }
@@ -230,12 +231,16 @@ final class ChatFeed {
             guard step.state == "doing", let last = work.last(where: { $0.kind == "step" }) else { return [step] }
             return [step] + lines(last)
         }
-        /// What stays under a folded turn's last words.
-        func foot(_ turn: ChatItem) {
+        /// What stays under a finished turn's last words.
+        func foot(_ turn: ChatItem, words: ChatItem? = nil) {
+            let files = (turn["files"]?.int ?? 0) > 0
+            var words = words
             if !opened.contains(turn.id), let left = running[turn.id] {
                 rows.append(.steps(id: left[0].id, folded: [], shown: left.flatMap(lines)))
+                // Alone under a step, the button would be that step's.
+                if !files { words = nil }
             }
-            if (turn["files"]?.int ?? 0) > 0 { rows.append(.files(turn)) }
+            if files || words != nil { rows.append(.foot(turn, words: words)) }
         }
         var steps = [ChatItem]()
         // A step whose approval is still open isn't drawn as running: the card is it.
@@ -284,7 +289,7 @@ final class ChatFeed {
             }
             if let turn, finished, item.id == lastWords[turn.id] {
                 flushSteps(open: false)
-                foot(turn)
+                foot(turn, words: item)
             }
         }
         flushSteps(open: state?.phase == "working")

@@ -1,4 +1,5 @@
 "%@ of %@" = "%@ / %@";
+"%@ of %@ tokens · %lld%%" = "%1$@ / %2$@ token · %%%3$lld";
 "%@ • %@" = "%@ • %@";
 "%@ • %@\n%@" = "%@ • %@\n%@";
 "%@ • %@\n%@ · ~/.moonship-uploads" = "%@ • %@\n%@ · ~/.moonship-uploads";
@@ -136,6 +137,8 @@
 "Copied" = "Kopyalandı";
 "Copy" = "Kopyala";
 "Copy code" = "Kodu kopyala";
+"Copy command" = "Komutu kopyala";
+"Conversation length" = "Konuşmanın doluluğu";
 "Copy folder path" = "Klasör yolunu kopyala";
 "Copy line" = "Satırı kopyala";
 "Copy link" = "Bağlantıyı kopyala";

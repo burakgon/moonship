@@ -11,6 +11,7 @@ output_script="$PWD/mobile/Scripts/output.py"
 codex_script="$PWD/mobile/Scripts/offline-question.py"
 long_chat="$PWD/mobile/Scripts/long-chat.py"
 follow_chat="$PWD/mobile/Scripts/follow-chat.py"
+copy_chat="$PWD/mobile/Scripts/copy-chat.py"
 if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
     codex_cli="$(command -v codex)" || { echo "Install Codex CLI for this optional check." >&2; exit 1; }
 fi
@@ -144,6 +145,12 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == follow ]]; then
     python3 -I "$follow_chat" "$MS_TEST_DIR/follow-chat.jsonl"
     played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/follow-chat.jsonl")
     fixture rename "$played" "Claude Code"
+fi
+# MS_TEST_CHAT_PLAY=copy: a finished conversation, to copy from.
+if [[ "${MS_TEST_CHAT_PLAY:-}" == copy ]]; then
+    python3 -I "$copy_chat" "$MS_TEST_DIR/copy-chat.jsonl"
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/copy-chat.jsonl")
+    fixture rename "$played" "Copying"
 fi
 fixture focus "$first"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then
