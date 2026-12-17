@@ -185,7 +185,7 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
     // are written: nothing is made if one does not get there.
     let over;
     let files = if order.task && !chat && connection.remote() && !order.files.is_empty() {
-        over = super::sending::over(connection, &order.files, &|_, _| {}).map_err(|why| format!("{why} Press Start to send it again."))?;
+        over = super::sending::over(connection, &order.files, &|_, _| {}).map_err(|why| if why == crate::projects::UNKNOWN { super::projects::older(connection) } else { format!("{why} Press Start to send it again.") })?;
         &over
     } else {
         &order.files

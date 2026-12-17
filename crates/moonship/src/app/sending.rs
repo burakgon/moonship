@@ -10,7 +10,8 @@ use std::io::Read;
 /// Sends each file at `paths` to the computer of `connection`, in parts:
 /// their paths there, in their order. `went` hears how many bytes of all of
 /// them went, and of how many. A file that was cut off is begun anew the
-/// next time.
+/// next time. [`crate::projects::UNKNOWN`] from one before 0.19, which takes
+/// none.
 pub fn over(connection: &Connection, paths: &[String], went: &dyn Fn(u64, u64)) -> Result<Vec<String>, String> {
     let sizes: Vec<u64> = paths.iter().map(|path| std::fs::metadata(path).map_or(0, |m| m.len())).collect();
     let all: u64 = sizes.iter().sum();
@@ -18,7 +19,7 @@ pub fn over(connection: &Connection, paths: &[String], went: &dyn Fn(u64, u64)) 
     let mut there = vec![];
     for path in paths {
         let name = std::path::Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-        let lost = |why: String| format!("{name} did not reach {}: {}", connection.name(), plain(why));
+        let lost = |why: String| if why == crate::projects::UNKNOWN { why } else { format!("{name} did not reach {}: {}", connection.name(), plain(why)) };
         let mut file = std::fs::File::open(path).map_err(|e| lost(e.to_string()))?;
         let bytes = file.metadata().map_err(|e| lost(e.to_string()))?.len();
         let id = projects::request(connection, &["upload", &name, &bytes.to_string()]).map_err(lost)?;

@@ -50,7 +50,12 @@ impl Viewer {
                 told[1].store(all, Ordering::Relaxed);
                 waker.wake();
             };
-            let answer = crate::app::sending::over(&connection, &files, &tell).map(|there| {
+            let answer = match crate::app::sending::over(&connection, &files, &tell) {
+                // One not heard of yet that turns out to take none: as there.
+                Err(why) if why == crate::projects::UNKNOWN => Ok(files),
+                answer => answer,
+            };
+            let answer = answer.map(|there| {
                 let mut there = there.into_iter();
                 let text: Vec<String> = items.into_iter().map(|item| match item {
                     Dropped::File(_) => there.next().map(|path| shell_escaped(&path)).unwrap_or_default(),

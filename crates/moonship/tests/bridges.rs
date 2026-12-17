@@ -102,8 +102,14 @@ impl Pair {
     /// A window here, and over there a computer that still runs 0.15, 0.16
     /// or 0.18, as far as the Bridge tells.
     fn earlier(version: &str) -> Self {
+        let [ask, tell] = Self::as_of(version);
+        Self::through(&ask, &tell)
+    }
+    /// What makes of the computer over there one of that version, on the way
+    /// there and back.
+    fn as_of(version: &str) -> [String; 2] {
         let filter = |way: &str| format!("/usr/bin/perl -e '{}' {way} {version}", EARLIER.replace('\'', r"'\''"));
-        Self::through(&format!("{} | ", filter("ask")), &format!(" | {}", filter("tell")))
+        [format!("{} | ", filter("ask")), format!(" | {}", filter("tell"))]
     }
     fn through(ask: &str, tell: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
@@ -493,11 +499,15 @@ impl App {
     /// fails the test instead of holding up all the others.
     #[track_caller]
     fn ask(&mut self, command: &str) -> String {
-        use std::io::Write;
-        writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
-        let answer = self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"));
+        let answer = self.answer(command);
         assert!(answer.starts_with("ok"), "{command}: {}", answer.replace("\\n", "\n"));
         answer + "\n"
+    }
+    /// What the window answers, also that it cannot.
+    fn answer(&mut self, command: &str) -> String {
+        use std::io::Write;
+        writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
+        self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"))
     }
 }
 impl Drop for App {

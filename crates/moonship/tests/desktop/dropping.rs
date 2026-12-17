@@ -3,24 +3,30 @@
 //! and their paths there are written.
 use super::*;
 
-/// Passes on what the window sends to the other computer, each part of a
-/// file only once the file `hold` is gone.
+/// Passes on what the window sends to the other computer, what it is to hold
+/// only once the file `hold` is gone.
 const HOLD: &str = r#"
-use strict; my ($hold) = @ARGV; binmode STDIN; binmode STDOUT; $| = 1;
+use strict; my ($hold, $what) = @ARGV; binmode STDIN; binmode STDOUT; $| = 1;
 sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
-    if ($data =~ /^.{4}\x38.{8}upload-part/s) { select(undef, undef, undef, 0.02) while -e $hold }
+    if ($data =~ /$what/s) { select(undef, undef, undef, 0.02) while -e $hold }
     print $head, $data;
 }
 "#;
 
-/// Two computers, and the file that holds back what goes over while it is
+/// What the window sends: each part of a file, that it asks for a Terminal's
+/// screen, and for the computer's projects.
+const PART: &str = r"^.{4}\x38.{8}upload-part";
+const ATTACH: &str = r"^.{4}\x09";
+const PROJECTS: &str = r"^.{4}\x38.*list$";
+
+/// Two computers, and the file that holds back `what` goes over while it is
 /// there.
-fn holding() -> (Pair, std::path::PathBuf) {
+fn holding(what: &str, [ask, tell]: [String; 2]) -> (Pair, std::path::PathBuf) {
     let hold = std::env::temp_dir().join(format!("ms-hold-{}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::write(&hold, "").unwrap();
-    (Pair::through(&format!("/usr/bin/perl -e '{}' '{}' | ", HOLD.replace('\'', r"'\''"), hold.display()), ""), hold)
+    (Pair::through(&format!("/usr/bin/perl -e '{}' '{}' '{what}' | {ask}", HOLD.replace('\'', r"'\''"), hold.display()), &tell), hold)
 }
 
 /// The Pane of Terminal 1 as the scene has it.
@@ -41,7 +47,7 @@ fn taken(there: &Client) -> Vec<std::path::PathBuf> {
 
 #[test]
 fn files_dropped_on_a_terminal_of_another_computer_go_over_and_their_paths_there_are_written() {
-    let (pair, hold) = holding();
+    let (pair, hold) = holding(PART, Default::default());
     terminal_in(&pair.there, "Atlas", "There");
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
@@ -72,7 +78,7 @@ fn files_dropped_on_a_terminal_of_another_computer_go_over_and_their_paths_there
 
 #[test]
 fn files_that_came_while_another_terminal_was_in_view_are_named_in_their_own_once_it_is_back() {
-    let (pair, hold) = holding();
+    let (pair, hold) = holding(PART, Default::default());
     terminal_in(&pair.there, "Atlas", "There");
     // The same number, on this computer.
     assert_eq!(terminal_in(&pair.here, "Orbit", "Here"), "1");
@@ -84,6 +90,7 @@ fn files_that_came_while_another_terminal_was_in_view_are_named_in_their_own_onc
     let [x, y, w, h] = pane(&mut app);
     app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, notes.display()));
     see(&mut app, "\npane-sending 1 Sending a file to studio… ");
+    see(&mut app, "\nworkspace local.Orbit ");
     app.click("workspace local.Orbit");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
     assert!(!app.scene().contains("\npane-sending "), "{}", app.scene());
@@ -97,8 +104,24 @@ fn files_that_came_while_another_terminal_was_in_view_are_named_in_their_own_onc
 }
 
 #[test]
+fn what_is_dropped_on_a_terminal_that_is_still_coming_is_written_once_it_is_here() {
+    let (pair, hold) = holding(ATTACH, Default::default());
+    terminal_in(&pair.there, "Atlas", "There");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\npane 1 ");
+    let [x, y, w, h] = pane(&mut app);
+    app.ask(&format!("drop {} {}\ttext:dropped early", x + w / 2, y + h / 2));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!rows_of(&pair.there, "1").contains("droppedearly"));
+    std::fs::remove_file(&hold).unwrap();
+    until_written(&pair.there, "1", "dropped early");
+}
+
+/// Also where it was not heard of yet what that computer can do.
+#[test]
 fn on_a_computer_before_0_19_a_drop_writes_the_paths_of_this_one_as_before() {
-    let pair = Pair::earlier("0.18");
+    let (pair, hold) = holding(PROJECTS, Pair::as_of("0.18"));
     terminal_in(&pair.there, "Atlas", "There");
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
@@ -107,6 +130,10 @@ fn on_a_computer_before_0_19_a_drop_writes_the_paths_of_this_one_as_before() {
     std::fs::write(&notes, "the steps\n").unwrap();
     let [x, y, w, h] = pane(&mut app);
     app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, notes.display()));
+    std::fs::remove_file(&hold).unwrap();
     until_written(&pair.there, "1", &dropped(&notes));
+    see(&mut app, "\nworkspace studio.Atlas ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, notes.display()));
+    until(|| rows_of(&pair.there, "1").matches(&dropped(&notes).replace(' ', "")).count() == 2);
     assert!(taken(&pair.there).is_empty() && !app.scene().contains("pane-sending"));
 }
