@@ -3600,6 +3600,37 @@ final class Flows: XCTestCase {
         capture("Started", fold: false)
     }
 
+    /// An answer's link to a file opens the file beside the chat, at its line;
+    /// one to a file elsewhere says that it is not in the project.
+    func testAFileAnAnswerLinksToOpensAtItsLine() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture(list: true)
+        startChat("[Guide](Guide.md:2) [Notes](/private/elsewhere/notes.txt)", answered: "You said: Guide Notes")
+        capture("Links to files", fold: false)
+        // The first words of an answer are one element to the test, so a
+        // finger goes to where each link stands after "You said: ".
+        func tap(_ link: CGFloat) {
+            said("You said: Guide Notes").coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: link, dy: 0)).tap()
+        }
+        tap(106)
+        let editor = element("project-editor-actions")
+        XCTAssertTrue(editor.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(button("workspace-file-Guide.md").exists, app.debugDescription)
+        XCTAssertEqual(element("project-position").label, "Ln 2, Col 1")
+        capture("The file at its line", fold: false)
+        app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Claude Code'")
+        ).firstMatch.tap()
+        XCTAssertTrue(said("You said: Guide Notes").waitForExistence(timeout: 10), app.debugDescription)
+        tap(154)
+        XCTAssertTrue(app.staticTexts["This file is not in the project."].waitForExistence(timeout: 10), app.debugDescription)
+        capture("A file elsewhere", fold: false)
+        button("OK").tap()
+    }
+
     /// A chat started on the phone, with the engine's stand-in for Claude Code
     /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1): its answer streams, it asks,
     /// Allow on the phone ends the turn; the list's waiting row opens on the
@@ -3611,18 +3642,7 @@ final class Flows: XCTestCase {
             throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
         }
         try startProjectFixture(list: true)
-        button("new-workspace").tap()
-        let field = element("new-workspace-task")
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        button("new-workspace-agent").tap()
-        button("Claude Code").tap()
-        field.tap()
-        field.typeText("look at the page")
-        button("start-workspace").tap()
-        let allow = element("ask-allow")
-        XCTAssertTrue(allow.waitForExistence(timeout: 30), app.debugDescription)
-        press(allow)
-        XCTAssertTrue(said("Seen.").waitForExistence(timeout: 30), app.debugDescription)
+        startChat("look at the page", answered: "Seen.")
         let pictures = app.buttons.matching(identifier: "chat-picture")
         let loaded = pictures.matching(NSPredicate(format: "value == %@", "Loaded"))
         func all(_ count: Int) {
@@ -4177,8 +4197,8 @@ final class Flows: XCTestCase {
     }
 
     /// New workspace as a chat with Claude Code: its folder trusted, its first
-    /// words answered.
-    private func startChat(_ words: String) {
+    /// words answered: with themselves, as the stand-in does, or with others.
+    private func startChat(_ words: String, answered: String? = nil) {
         button("new-workspace").tap()
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
@@ -4193,7 +4213,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 3))
         // A folder not yet trusted asks first; one trusted before goes on.
         let allow = element("ask-allow")
-        let answer = said("You said: " + words)
+        let answer = said(answered ?? "You said: " + words)
         for _ in 0..<60 where !allow.exists && !answer.exists { usleep(500_000) }
         if allow.exists && !answer.exists { press(allow) }
         XCTAssertTrue(answer.waitForExistence(timeout: 30), app.debugDescription)

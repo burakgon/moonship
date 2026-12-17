@@ -82,6 +82,7 @@ struct ChatView: View {
             }
         }
         .background(Color(rgb: theme.background))
+        .modifier(ChatLinks(host: host, terminal: terminal, feed: feed))
         .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
             ChatLook(feed: feed, picture: $0)
         }

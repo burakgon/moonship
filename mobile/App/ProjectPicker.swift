@@ -25,9 +25,7 @@ struct ProjectPicker: View {
     @State private var draft: ProjectDraft?
     @FocusState private var focused: Bool
 
-    private var available: Bool {
-        host.canInteract && host.terminals[terminal.id] === terminal
-    }
+    private var available: Bool { host.has(terminal) }
 
     private var drafts: [ProjectDraft] {
         terminal.projectDrafts.filter(\.retained)
@@ -326,10 +324,10 @@ struct ProjectPicker: View {
             guard available, let bridge = host.bridge else { throw ProjectFileIssue.offline }
             let files = try await bridge.projectFiles(terminal: terminal.id, in: folder)
             guard ticket == token, !Task.isCancelled else { return }
-            try validate(files)
+            try host.check(files, of: terminal)
             if let initial {
                 guard files.root.utf8.elementsEqual(initial.root.utf8) else { throw ProjectFileIssue.changed }
-                let value = try await read(initial.path, in: files)
+                let value = try await host.read(initial.path, in: files, of: terminal)
                 guard ticket == token, !Task.isCancelled else { return }
                 present(value, line: initial.line)
             } else {
@@ -360,43 +358,13 @@ struct ProjectPicker: View {
         } catch {}
     }
 
-    private func validate(_ files: ProjectFiles) throws {
-        guard available else { throw ProjectFileIssue.offline }
-        guard files.matches(host.bridge?.greeting, terminal: terminal.id, folder: terminal.facts.folder) else {
-            throw ProjectFileIssue.changed
-        }
-    }
-
-    private func read(_ path: String, in files: ProjectFiles) async throws -> ProjectDraft {
-        try validate(files)
-        if let item = terminal.projectDrafts.first(where: {
-            $0.file.key == files.key && $0.file.path.utf8.elementsEqual(path.utf8)
-                && $0.matches(host, terminal) && ($0.retained || $0.inTab)
-        }) {
-            return item
-        }
-        guard let bridge = host.bridge else { throw ProjectFileIssue.offline }
-        let branch = terminal.workspaceBranch
-        let file = try await bridge.openFile(path, in: files)
-        try Task.checkCancellation()
-        try validate(files)
-        guard branch == terminal.workspaceBranch else { throw ProjectFileIssue.changed }
-        let opened = ProjectDraft(file, root: files.root)
-        opened.branch = branch
-        return opened
-    }
-
     private func present(_ value: ProjectDraft, line: Int?) {
         if inInspector && (fleet.panel != nil || fleet.currentTerminal !== terminal) { return }
         if standalone {
             guard case .project(host.id, terminal.id) = fleet.panel, fleet.currentTerminal === terminal else { return }
         }
         focused = false
-        if !value.inTab {
-            terminal.projectDrafts.removeAll { (!$0.inTab && !$0.retained) || $0 === value }
-            terminal.projectDrafts.insert(value, at: 0)
-        }
-        terminal.recentFiles.remember(value.file.path, in: value.file.key)
+        terminal.keep(value)
         if let line { value.go(to: line) }
         if inInspector || standalone {
             if standalone { fleet.panel = nil }
@@ -414,13 +382,57 @@ struct ProjectPicker: View {
         action = Task {
             defer { if token == ticket { opening = nil } }
             do {
-                let value = try await read(files.paths[i], in: files)
+                let value = try await host.read(files.paths[i], in: files, of: terminal)
                 guard !Task.isCancelled, ticket == token else { return }
                 present(value, line: line)
             } catch {
                 if token == ticket && !Task.isCancelled { notice = ProjectCopy.message(error) }
             }
         }
+    }
+}
+
+extension Computer {
+    /// Whether a terminal is still its own, and can be worked with.
+    func has(_ terminal: Terminal) -> Bool { canInteract && terminals[terminal.id] === terminal }
+
+    /// Throws when a project's files are no longer those of the terminal.
+    func check(_ files: ProjectFiles, of terminal: Terminal) throws {
+        guard has(terminal) else { throw ProjectFileIssue.offline }
+        guard files.matches(bridge?.greeting, terminal: terminal.id, folder: terminal.facts.folder) else {
+            throw ProjectFileIssue.changed
+        }
+    }
+
+    /// A file of a terminal's project, or what is being written in it.
+    func read(_ path: String, in files: ProjectFiles, of terminal: Terminal) async throws -> ProjectDraft {
+        try check(files, of: terminal)
+        if let item = terminal.projectDrafts.first(where: {
+            $0.file.key == files.key && $0.file.path.utf8.elementsEqual(path.utf8)
+                && $0.matches(self, terminal) && ($0.retained || $0.inTab)
+        }) {
+            return item
+        }
+        guard let bridge else { throw ProjectFileIssue.offline }
+        let branch = terminal.workspaceBranch
+        let file = try await bridge.openFile(path, in: files)
+        try Task.checkCancellation()
+        try check(files, of: terminal)
+        guard branch == terminal.workspaceBranch else { throw ProjectFileIssue.changed }
+        let opened = ProjectDraft(file, root: files.root)
+        opened.branch = branch
+        return opened
+    }
+}
+
+extension Terminal {
+    /// Keeps a file that was opened before the others.
+    func keep(_ file: ProjectDraft) {
+        if !file.inTab {
+            projectDrafts.removeAll { (!$0.inTab && !$0.retained) || $0 === file }
+            projectDrafts.insert(file, at: 0)
+        }
+        recentFiles.remember(file.file.path, in: file.file.key)
     }
 }
 

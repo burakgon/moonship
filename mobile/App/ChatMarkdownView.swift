@@ -66,7 +66,7 @@ struct ChatBlockView: View {
             Text(words).chatFont(size: ChatType.text)
                 .lineSpacing(ChatType.leading).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-                .modifier(SaidBy(name: said, words: String(words.characters)))
+                .modifier(SaidBy(name: said, words: String(words.characters), links: ChatSpans.links(words)))
         case .heading(let level, let spans):
             // The runs carry the font, so the heading's size and weight go into them.
             Text(
@@ -143,13 +143,18 @@ enum ChatSpans {
             piece.font = font
             if span.strike { piece.strikethroughStyle = .single }
             if span.code { piece.backgroundColor = Color(rgb: theme.foreground).opacity(0.08) }
-            if let link = span.link, !link.isEmpty, let url = URL(string: link) {
+            if let link = span.link, !link.isEmpty, let url = ChatLink(link)?.url ?? URL(string: link) {
                 piece.link = url
                 piece.underlineStyle = .single
             }
             result += piece
         }
         return result
+    }
+
+    /// The links among the words, in order.
+    static func links(_ words: AttributedString) -> [(words: String, url: URL)] {
+        words.runs[\.link].compactMap { url, range in url.map { (String(words[range].characters), $0) } }
     }
 
     /// The width of the longest word of a cell, at most 180 points.
@@ -251,12 +256,28 @@ struct ChatTable: View {
     }
 }
 
-/// Who said it, said before the words to VoiceOver, as Messages does.
+/// Who said it, said before the words to VoiceOver, as Messages does. Words
+/// with a label of their own hide their links: those are actions then.
 struct SaidBy: ViewModifier {
     let name: String?
     let words: String
+    var links: [(words: String, url: URL)] = []
+    @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
-        if let name { content.accessibilityLabel(Text("\(name) said, \(words)")) } else { content }
+        if let name {
+            content.accessibilityLabel(Text("\(name) said, \(words)"))
+                .accessibilityActions {
+                    ForEach(links.indices, id: \.self) { n in
+                        Button {
+                            openURL(links[n].url)
+                        } label: {
+                            Text("Open \(links[n].words)")
+                        }
+                    }
+                }
+        } else {
+            content
+        }
     }
 }
