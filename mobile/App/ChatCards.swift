@@ -376,6 +376,23 @@ struct ChatApprovalCard: View {
         }
     }
 
+    /// All of what is asked, from its title to its end.
+    @ViewBuilder private var rows: some View {
+        titleRow.id("title")
+        whatRow.id("what")
+        ForEach(Array(lines.enumerated()), id: \.offset) { at, line in codeLine(at, line) }
+        ForEach(["why", "partial"].filter { !(asked[$0]?.string ?? "").isEmpty }, id: \.self) {
+            after($0).id("after-" + $0)
+        }
+        if lines.isEmpty, !(asked["what"]?.string ?? "").isEmpty, asked["code"] == nil {
+            afterWhat.id("after-what")
+        }
+        // The end of what is asked: once it has been in view, Allow counts.
+        Color.clear.frame(height: 1).id("after-end")
+        // Where the room is short, the standing answers follow the end.
+        if !pinned && !standing.isEmpty { standingButtons.padding(.top, 10).id("after-standing") }
+    }
+
     private func codeLine(_ at: Int, _ line: (text: String, tone: Int)) -> some View {
         codeText(at, line).id("line-\(at)")
     }
@@ -408,22 +425,14 @@ struct ChatApprovalCard: View {
         let hidden = ChatAsk.hidden(lines: lines.count, shown: shown)
         VStack(alignment: .leading, spacing: 10) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    titleRow.id("title")
-                    whatRow.id("what")
-                    ForEach(Array(lines.enumerated()), id: \.offset) { at, line in codeLine(at, line) }
-                    ForEach(["why", "partial"].filter { !(asked[$0]?.string ?? "").isEmpty }, id: \.self) {
-                        after($0).id("after-" + $0)
-                    }
-                    if lines.isEmpty, !(asked["what"]?.string ?? "").isEmpty, asked["code"] == nil {
-                        afterWhat.id("after-what")
-                    }
-                    // The end of what is asked: once it has been in view, Allow counts.
-                    Color.clear.frame(height: 1).id("after-end")
-                    // Where the room is short, the standing answers follow the end.
-                    if !pinned && !standing.isEmpty { standingButtons.padding(.top, 10).id("after-standing") }
+                // A lazy stack guesses the height of what it has not laid out, and
+                // keeps room for it: only for more rows than any screen has.
+                if lines.count > 60 {
+                    LazyVStack(alignment: .leading, spacing: 0) { rows }.scrollTargetLayout()
+                } else {
+                    VStack(alignment: .leading, spacing: 0) { rows }
+                        .frame(maxWidth: .infinity, alignment: .leading).scrollTargetLayout()
                 }
-                .scrollTargetLayout()
             }
             .scrollPosition($position)
             // What must show is measured laid out whole: the lazy stack lays out
