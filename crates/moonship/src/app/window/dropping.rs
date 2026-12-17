@@ -1,7 +1,8 @@
 //! What is dropped on a Terminal is written as Ghostty writes it: a file by
 //! its path, escaped for a shell. In a Terminal of another computer the
 //! files go over first and their paths there are written, with one quiet
-//! line in the Pane while they go; a picture pasted there goes so too.
+//! line in the Pane while they go. A picture that is pasted, and files
+//! copied in the Finder, are written so too.
 use super::*;
 use crate::app::card;
 use std::fmt::Write as _;
@@ -73,11 +74,11 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// A picture pasted with no text: on another computer it goes over and
-    /// its path there is written, as a dropped one's. Here a program reads
-    /// the pasteboard itself.
+    /// A picture pasted with no text: it lies in a file now, whose path is
+    /// written as a dropped one's. Not in a Terminal of a computer that
+    /// takes no files: that could not read it.
     pub(super) fn paste_picture_into(&mut self, view: View, path: String) {
-        if self.connection.remote() && self.bar.as_ref().is_some_and(|bar| bar.projects.takes_files()) {
+        if !self.connection.remote() || self.bar.as_ref().is_some_and(|bar| bar.projects.takes_files()) {
             self.drop_into(view, self.focused, vec![Dropped::File(path)]);
         }
     }

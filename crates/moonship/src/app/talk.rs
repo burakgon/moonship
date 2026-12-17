@@ -340,7 +340,11 @@ impl Talks {
                 talk.selection = None;
                 talk.insert(text);
             }
-            Event::Paste(text) => talk.insert(text),
+            Event::Paste(text) => match view.pasteboard_files() {
+                // Files copied in the Finder go along, as dropped ones.
+                files if !files.is_empty() && !talk.writing_own() => talk.attach(&files),
+                _ => talk.insert(text),
+            },
             Event::Marked { text, selected } => {
                 if !text.is_empty() {
                     talk.over_question();

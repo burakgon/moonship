@@ -908,6 +908,12 @@ fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_befor
     app.ask("paste  and the logout");
     assert_eq!(words(&mut app), "Fix the login and the logout");
     assert_eq!(card_files(&mut app), ["Pasted Picture 1.png"]);
+    // A file copied in the Finder goes along, too, and not its name.
+    #[cfg(target_os = "macos")]
+    {
+        app.ask(&format!("paste-file {}", picture.display()));
+        assert_eq!((words(&mut app).as_str(), card_files(&mut app)), ("Fix the login and the logout", vec!["Pasted Picture 1.png".to_owned(), "shot.png".to_owned()]));
+    }
     until(|| chip(&mut app, "place") == "New branch from main");
     app.ask(RETURN);
     until(|| app.row("local.Fix_the_login_and_the_logout").is_some_and(|row| row.front));

@@ -1142,6 +1142,11 @@ impl NewWorkspace {
             Event::Text(words) | Event::Paste(words) if self.focus == Part::Edit && self.command.is_some() => {
                 let _ = self.writing_to().insert(words);
             }
+            // Files copied in the Finder go with the words, as dropped ones.
+            Event::Paste(_) if let files = view.pasteboard_files() && !files.is_empty() => {
+                let items = files.into_iter().map(Dropped::File).collect();
+                return self.input_card(view, &Event::Drop { items, x: 0., y: 0. }, size, scale);
+            }
             Event::Text(words) | Event::Paste(words) => {
                 self.focus = Part::Words;
                 self.write(words);

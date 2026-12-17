@@ -749,6 +749,13 @@ impl View {
     }
     /// A PNG picture pasted from a pasteboard of its own that holds no
     /// text: for tests.
+    /// None apart: files on this clipboard come as text, their paths.
+    pub fn pasteboard_files(self) -> Vec<String> {
+        Vec::new()
+    }
+    pub fn paste_file(self, _: &str) -> Result<(), String> {
+        Err("files come as text here".into())
+    }
     pub fn paste_picture(self, png: &[u8]) -> Result<(), String> {
         if state().clipboard.borrow().is_none() {
             return Err("no pasteboard of its own".into());

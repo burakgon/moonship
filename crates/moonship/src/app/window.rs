@@ -2051,7 +2051,11 @@ impl Viewer {
                 self.drop_into(view, target, items);
             }
             Event::Paste(text) => {
-                self.terminal_paste(view, self.focused, text);
+                // Files copied in the Finder are written as dropped ones.
+                match view.pasteboard_files() {
+                    files if files.is_empty() => self.terminal_paste(view, self.focused, text),
+                    files => self.drop_into(view, self.focused, files.into_iter().map(Dropped::File).collect()),
+                }
                 if self.control {
                     self.stats.typed = Some(Instant::now());
                 }
@@ -3608,6 +3612,7 @@ impl Viewer {
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
             // A picture on the pasteboard, alone, from a PNG file, and Paste.
             ["paste-picture", ..] => reply(std::fs::read(line.split_once(' ').map_or("", |(_, path)| path)).map_err(|e| e.to_string()).and_then(|png| view.paste_picture(&png))),
+            ["paste-file", ..] => reply(view.paste_file(line.split_once(' ').map_or("", |(_, path)| path))),
             // A path given to the App from outside its window, as the Dock
             // and Finder give one.
             ["open-path", ..] => {

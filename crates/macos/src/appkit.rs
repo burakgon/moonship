@@ -1347,6 +1347,15 @@ impl View {
         })
     }
 
+    /// The files on the pasteboard Paste uses, as copied in the Finder, by
+    /// their paths: its text is only their names.
+    pub fn pasteboard_files(self) -> Vec<String> {
+        let Ok(pasteboard) = self.pasteboard() else { return Vec::new() };
+        // SAFETY: a live pasteboard, read within the pool.
+        let items = objc::autoreleasepool(|| unsafe { dropped_items(pasteboard) });
+        items.into_iter().filter_map(|item| if let Dropped::File(path) = item { Some(path) } else { None }).collect()
+    }
+
     /// Puts text on the pasteboard Copy uses, as plain text.
     pub fn set_pasteboard_text(self, text: &str) -> Result<(), String> {
         let (kind, string) = (cf::string(PLAIN_TEXT)?, cf::string(text)?);
@@ -1411,6 +1420,29 @@ impl View {
             unsafe {
                 clear_contents(pasteboard);
                 if set_data_for_type(pasteboard, data.as_id(), kind.as_id()) { Ok(()) } else { Err("the pasteboard refused the picture".to_owned()) }
+            }
+        })?;
+        // SAFETY: a live view, which implements the method.
+        unsafe { paste_message(self.0, std::ptr::null_mut()) };
+        Ok(())
+    }
+
+    /// Puts a file on the view's own pasteboard, as Copy in the Finder
+    /// does, with its name as text, and chooses Paste: for tests.
+    pub fn paste_file(self, path: &str) -> Result<(), String> {
+        if state_of(self.0).pasteboard_name.borrow().is_none() {
+            return Err("no pasteboard of its own".into());
+        }
+        let pasteboard = self.pasteboard()?;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let written = format!("file://{}", path.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect::<String>());
+        let (url_kind, url, text_kind, name) = (cf::string(FILE_URL)?, cf::string(&written)?, cf::string(PLAIN_TEXT)?, cf::string(name)?);
+        objc::autoreleasepool(|| {
+            // SAFETY: a live pasteboard and strings.
+            unsafe {
+                clear_contents(pasteboard);
+                let put = set_string_for_type(pasteboard, url.as_id(), url_kind.as_id()) && set_string_for_type(pasteboard, name.as_id(), text_kind.as_id());
+                if put { Ok(()) } else { Err("the pasteboard refused the file".to_owned()) }
             }
         })?;
         // SAFETY: a live view, which implements the method.
@@ -2667,6 +2699,10 @@ extern "C" fn scroll_wheel(this: Id, _: Sel, event: Id) {
 extern "C" fn paste(this: Id, _: Sel, _: Id) {
     if let Some(text) = View(this).pasteboard_text() {
         deliver(this, Event::Paste(text));
+    } else if let files = View(this).pasteboard_files()
+        && !files.is_empty()
+    {
+        deliver(this, Event::Paste(files.join("\n")));
     } else if let Some(path) = View(this).pasted_picture() {
         deliver(this, Event::Picture(path));
     }

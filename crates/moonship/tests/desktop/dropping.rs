@@ -76,6 +76,36 @@ fn files_dropped_on_a_terminal_of_another_computer_go_over_and_their_paths_there
     until_written(&pair.there, "1", &dropped(&pasted));
 }
 
+/// On this computer the path of a picture from the clipboard is written, as
+/// a dropped file's, for every agent and the shell; so is that of a file
+/// copied in the Finder, whose name alone the clipboard has as text.
+#[test]
+fn a_picture_and_a_copied_file_are_pasted_into_a_terminal_here_by_their_paths() {
+    let host = Client::new();
+    assert_eq!(terminal_in(&host, "Orbit", "Here"), "1");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\npane 1 ");
+    let picture = host.0.join("shot.png");
+    std::fs::write(&picture, super::talking::png(40, 30)).unwrap();
+    app.ask(&format!("paste-picture {}", picture.display()));
+    let there = std::env::temp_dir().join(format!("moonship-pictures-{}", app.child.id())).join("Pasted Picture 1.png");
+    until_written(&host, "1", &dropped(&there));
+    assert_eq!(std::fs::read(&there).unwrap(), std::fs::read(&picture).unwrap());
+    #[cfg(target_os = "macos")]
+    {
+        let shots = host.0.join("Screen Shots");
+        std::fs::create_dir_all(&shots).unwrap();
+        let notes = shots.join("çizim (1).txt");
+        std::fs::write(&notes, "the steps\n").unwrap();
+        app.ask(&format!("paste-file {}", notes.display()));
+        until_written(&host, "1", &dropped(&notes));
+        // Text is text, as before.
+        app.ask("paste plain words");
+        until_written(&host, "1", "plain words");
+    }
+}
+
 #[test]
 fn files_that_came_while_another_terminal_was_in_view_are_named_in_their_own_once_it_is_back() {
     let (pair, hold) = holding(PART, Default::default());

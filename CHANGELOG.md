@@ -1,5 +1,24 @@
 # Moonship release notes
 
+## 0.21.0 · 2026-12-17
+
+### Pictures in a terminal, and on your phone
+
+- ⌘V pastes a picture into a terminal. Take a screenshot to the clipboard, press ⌘V, and Claude Code, Codex or Antigravity has it. On Linux it is Ctrl+Shift+V. It worked only in terminals of your other computers.
+- Files you copied in the Finder go in the same way: into a terminal as their paths, into a chat or the New workspace card as files. Only their names were pasted.
+- The pictures an agent looks at, and those you sent, stand in the chat on the iPhone, iPad and Android, too: small under their steps, large when you press them. Swipe to the next, pinch to look closer, share one.
+- A link to a file in an answer opens that file at its line on the iPhone, iPad and Android as well.
+
+### Take things along from a chat
+
+- Copy an answer with the button under it: you get it as it was written, with its Markdown. Point at an earlier answer, at a command or at what you said, and it has the button, too. On the iPhone, iPad and Android the button stands under every answer, beside code, and beside the command of an opened step.
+- Open a step, and the command it ran is there whole, over what it printed. Of a command of many lines one saw only the first.
+- A small ring beside Send shows how full the conversation is. Point at it for the numbers, or press it on a phone. It is there where the agent tells them: with Codex, with Antigravity, and in chats you start with Claude Code after the first answer. A Claude Code in a terminal has it once it has compacted its conversation by itself.
+
+### Put right
+
+- On the iPhone and iPad the round buttons keep their signs in place at the largest text sizes, and VoiceOver can follow the links in an answer.
+
 ## 0.20.0 · 2026-12-17
 
 ### Codex and Antigravity show as a chat, too

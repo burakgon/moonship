@@ -38,10 +38,12 @@ Claude Code, Codex and Antigravity have two looks. In a **terminal** you work wi
 | Add to what it is doing | Return while it works: it reads your words at its next step |
 | Let a message wait | ⌘Return, or Ctrl+Return on Linux. Press the waiting one to change it |
 | Stop it | Esc with an empty field, or the button |
-| Send pictures and files | **+**, or drop them on the field |
+| Send pictures and files | **+**, or drop or paste them on the field |
 | Name a file or use a command | **@** or **/** |
 | Choose model, effort or mode | Under the field |
-| See what a step did | Press it: a change shows its diff, a command its output |
+| See what a step did | Press it: a change shows its diff, a command its output, and itself where its line has no room for it |
+| Copy an answer, a command or what you said | The button under the newest answer. Point at the others for theirs |
+| See how full the conversation is | The ring beside Send, where the agent tells it |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux |
 
 The first chat in a folder asks whether you trust it, as Claude Code’s own program does: an agent can run files there, and settings kept in the folder can run commands without asking. Your yes counts for the whole repository, and a folder you already trust in Claude Code isn’t asked about again.
@@ -59,6 +61,8 @@ For programs: [what is said with a chat](chat.md).
 **Set Up Agents…** in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away.
 
 Moonship refreshes its skill when the app is updated. It leaves a skill alone that you changed or took away. An agent that keeps skills in memory may need a new conversation.
+
+**Give an agent in a terminal a picture** by pasting it: a screenshot on the clipboard goes in with ⌘V, or Ctrl+Shift+V on Linux. Moonship writes its path, which Claude Code, Codex and Antigravity take as the picture. Files you copied in the Finder or drop on the terminal go in the same way.
 
 ## Let them work together
 
