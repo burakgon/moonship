@@ -78,6 +78,11 @@ impl Starting {
     pub(super) fn underway(&self) -> bool {
         self.starts.iter().any(Start::underway)
     }
+
+    /// This one is still being made: what becomes of it is told by itself.
+    pub(super) fn making(&self, id: u64) -> bool {
+        self.starts.iter().any(|start| start.id == id && start.underway())
+    }
 }
 
 impl Viewer {
