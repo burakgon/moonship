@@ -5,6 +5,7 @@
 use super::feed::{self, Act, Body, Built, Row};
 use super::line::{Heard, Line};
 use super::model::{Changed, Conversation};
+use super::pictures::Source;
 use super::text::{self, Ink};
 use crate::app::{
     card::{self, Paint, tint},
@@ -87,6 +88,8 @@ pub enum Hit {
     Link(String),
     File(String, usize),
     Copy(String),
+    /// A picture of an item, by its number there.
+    Picture(String, usize),
     Jump,
     Text(Point),
 }
@@ -189,6 +192,11 @@ pub struct Talk {
     /// Pictures sent and to be sent, as thumbnails; and how a thread that
     /// made one wakes the window.
     pub(super) pictures: super::pictures::Pictures,
+    /// The picture shown large in the chat's place, by its item and its
+    /// number there, and what of it the pointer is over and pressed.
+    pub(super) looking: Option<(String, usize)>,
+    pub(super) look_hover: Option<super::looking::Spot>,
+    pub(super) look_pressed: Option<super::looking::Spot>,
     pub(super) waker: desktop::window::Waker,
 }
 
@@ -210,6 +218,9 @@ pub enum Want {
     /// The Terminal of the conversation shown, in its place.
     Terminal(u32),
     Clipboard(String),
+    /// A picture of the conversation, by its name, to be opened as the
+    /// system opens one.
+    Picture(String, std::sync::Arc<Vec<u8>>),
 }
 
 impl Talk {
@@ -275,6 +286,9 @@ impl Talk {
             find: None,
             found_drawn: 0,
             pictures: Default::default(),
+            looking: None,
+            look_hover: None,
+            look_pressed: None,
             waker: view.waker(),
             files: None,
             files_coming: None,
@@ -387,6 +401,8 @@ impl Talk {
             self.opened = feed::Opened::default();
             self.selection = None;
             self.follow = true;
+            self.asked.retain(|(_, request)| request.str("do") != Some("picture"));
+            self.pictures.renew();
         }
         self.follow_ask();
         // An approval past 64 KB came as its beginning: it is fetched whole
@@ -663,6 +679,7 @@ impl Talk {
                 }
             }
             Hit::Copy(text) => self.wants.push(Want::Clipboard(text.clone())),
+            Hit::Picture(id, n) => self.look(id, *n),
             Hit::Jump => self.follow_end(),
             Hit::Text(_) => {}
         }
@@ -787,9 +804,16 @@ impl Talk {
     /// Draws the chat over its pane.
     pub fn paint(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
         self.spin = spin;
+        self.pictures.begin();
+        p.fill(frame.room, 0., tint(t.background, 0xff));
+        if self.looks() {
+            self.paint_look(frame, p, t);
+            self.caret = None;
+            self.fetch();
+            return;
+        }
         let (height, end) = self.settle(frame);
         let c = &t.chrome;
-        p.fill(frame.room, 0., tint(t.background, 0xff));
         let origin = self.origin(frame, height);
         let scale = frame.scale;
         let px = |v: f64| (v * scale).round() as i32;
@@ -818,7 +842,14 @@ impl Talk {
             };
             let found = query.as_deref().map(|q| (q, current.as_ref().filter(|(id, _)| *id == row.id).map(|(_, n)| *n)));
             let (pictures, waker) = (&mut self.pictures, &self.waker);
-            let mut want = |path: &str, w: i32, h: i32| pictures.want(waker, path, w.max(0) as usize, h.max(0) as usize, feed::THUMB_RADIUS * scale);
+            let mut want = |chip: &feed::Chip, w: i32, h: i32| {
+                let source = match &chip.of {
+                    Some((id, n)) => Source::Item(id.clone(), *n),
+                    None => Source::File(chip.path.clone()),
+                };
+                let (w, h) = (w.max(0) as usize, h.max(0) as usize);
+                pictures.want(waker, &source, w, h, feed::THUMB_RADIUS * scale).ok_or_else(|| pictures.never(&source, w, h))
+            };
             let hovered = match &hover {
                 Some(Hit::Act(h)) => Some(h),
                 _ => None,
@@ -834,6 +865,14 @@ impl Talk {
         }
         let caret = self.paint_writing(frame, p, t);
         self.caret = caret;
+        self.fetch();
+    }
+
+    /// Asks for the pictures in sight that are not here yet.
+    fn fetch(&mut self) {
+        for request in self.pictures.next() {
+            self.ask(request);
+        }
     }
 
     /// The chat in words, for the control channel.
@@ -868,6 +907,10 @@ impl Talk {
             let r = jump(frame);
             let _ = writeln!(out, "talk-jump {} {} {} {} {}", self.terminal, r.x, r.y, r.width, r.height);
         }
+        if self.looking.is_some() {
+            self.describe_look(frame, out);
+            return;
+        }
         self.describe_writing(out);
         self.describe_cards(out);
         let Some((_, built)) = &self.built else { return };
@@ -898,6 +941,14 @@ impl Talk {
             let words = feed::words(row).replace('\n', "⏎");
             let words: String = words.chars().take(160).collect();
             let _ = writeln!(out, "talk-{kind} {} {x} {y} {w} {h} {words}", row.id);
+            if let Body::Files { chips } = &row.body {
+                let px = |v: f64| (v * scale).round() as i32;
+                for chip in chips.iter().filter(|chip| chip.of.is_some()) {
+                    let (id, n) = chip.of.as_ref().unwrap();
+                    let name = if chip.more > 0 { format!("+{}", chip.more) } else { chip.name.clone() };
+                    let _ = writeln!(out, "talk-picture {id}/{n} {} {} {} {} {name}", x + px(chip.x), y + px(chip.y), px(chip.width), px(chip.height));
+                }
+            }
         }
     }
 }
@@ -1036,7 +1087,11 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     // computer said where it is.
     if let Body::Files { chips } = &row.body {
         let chip = chips.iter().find(|c| x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + c.height)?;
-        return (!chip.path.is_empty()).then(|| Hit::File(chip.path.clone(), 1));
+        return match (&chip.act, &chip.of) {
+            (Some(act), _) => Some(Hit::Act(act.clone())),
+            (None, Some((id, n))) => Some(Hit::Picture(id.clone(), *n)),
+            (None, None) => (!chip.path.is_empty()).then(|| Hit::File(chip.path.clone(), 1)),
+        };
     }
     if let Some(laid) = laid_of(row) {
         let (tx, ty) = (x - text_left(row), y - text_top(row));
@@ -1093,7 +1148,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
 type Marked<'s> = (Option<&'s (Point, Point)>, Option<(&'s str, Option<usize>)>);
 
 #[allow(clippy::too_many_arguments)]
-fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, (lit, hovered): (bool, Option<&Act>), (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&str, i32, i32) -> Option<u64>) -> usize {
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, (lit, hovered): (bool, Option<&Act>), (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&feed::Chip, i32, i32) -> Result<u64, bool>) -> usize {
     let mut shown = 0;
     let c = &t.chrome;
     let scale = frame.scale;
@@ -1268,11 +1323,22 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 let r = Rect { x: x + px(chip.x), y: y + px(chip.y), width: px(chip.width), height: px(chip.height) };
                 if chip.thumb {
                     // The picture itself, once read; its place till then.
-                    match want(&chip.path, r.width, r.height) {
-                        Some(key) => p.marks.push(Mark::Picture { key, x: r.x, y: r.y, width: r.width as u16, height: r.height as u16 }),
+                    match want(chip, r.width, r.height) {
+                        Ok(key) => {
+                            feed::edge(p, r, c.label);
+                            p.marks.push(Mark::Picture { key, x: r.x, y: r.y, width: r.width as u16, height: r.height as u16 });
+                        }
+                        // One of the chat's waits quietly; its symbol says
+                        // that it cannot be shown here.
+                        Err(never) if chip.of.is_some() => {
+                            p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
+                            if never {
+                                p.sized(r, Icon::Picture, 18., c.tertiary);
+                            }
+                        }
                         // Till it is read, or where it cannot be: its
                         // symbol and its name.
-                        None => {
+                        Err(_) => {
                             p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
                             p.sized(Rect { height: r.height - px(18.), ..r }, Icon::Picture, 18., c.tertiary);
                             p.text(Rect { x: r.x + px(8.), y: r.y + r.height - px(30.), width: r.width - px(16.), height: px(18.) }, &chip.name, Style::Note, Align::Center, c.secondary);
@@ -1282,7 +1348,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 }
                 if chip.more > 0 {
                     p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x14));
-                    p.text(r, &format!("+{}", chip.more), Style::Heading, Align::Center, c.label);
+                    p.text(r, &format!("+{}", chip.more), if chip.act.is_some() { Style::Entry } else { Style::Heading }, Align::Center, c.label);
                     continue;
                 }
                 p.fill(r, 10., tint(c.label, 0x14));
@@ -1296,7 +1362,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let mut at = x + px(11.);
             p.sized(Rect { x: at, width: px(14.), ..r }, Icon::Branch, 14., c.label);
             at += px(14. + 8.);
-            for (words, ink) in [(format!("{files} files"), c.label), (format!("+{add}"), c.status[3]), (format!("−{del}"), c.status[4])] {
+            for (words, ink) in [(feed::of_files(*files), c.label), (format!("+{add}"), c.status[3]), (format!("−{del}"), c.status[4])] {
                 let ww = text::wide(Style::Entry, &words);
                 p.text(Rect { x: at, width: px(ww) + 2, ..r }, &words, Style::Entry, Align::Start, ink);
                 at += px(ww + 8.);

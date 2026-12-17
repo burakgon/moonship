@@ -1421,6 +1421,7 @@ impl Viewer {
                         }
                     }
                     super::talk::Want::Clipboard(_) => {}
+                    super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -2531,6 +2532,20 @@ impl Viewer {
             self.links_opened.push(uri.to_owned());
         } else if let Err(reason) = native::open_url(uri) {
             eprintln!("moonship: {reason}");
+        }
+    }
+
+    /// Has the system open a picture of a conversation: as a file of its
+    /// own, which goes after a day.
+    fn open_picture(&mut self, name: &str, bytes: &[u8]) {
+        match super::talk::pictures::kept(name, bytes) {
+            Ok(path) if self.control => self.links_opened.push(path.display().to_string()),
+            Ok(path) => {
+                if let Err(reason) = native::open_url(&format!("file://{}", path.display())) {
+                    eprintln!("moonship: {reason}");
+                }
+            }
+            Err(reason) => eprintln!("moonship: {reason}"),
         }
     }
 

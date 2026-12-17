@@ -389,7 +389,7 @@ impl NewWorkspace {
         let Some(waker) = &self.waker else { return vec![None; self.files.len()] };
         let side = (attached::THUMB * scale).round() as usize;
         let mut pictures = self.pictures.borrow_mut();
-        self.files.iter().map(|f| if f.picture() { pictures.want(waker, &f.path.to_string_lossy(), side, side, 6. * scale) } else { None }).collect()
+        self.files.iter().map(|f| if f.picture() { pictures.want(waker, &crate::app::talk::pictures::Source::File(f.path.to_string_lossy().into_owned()), side, side, 6. * scale) } else { None }).collect()
     }
 
     /// The model chosen for the agent, with its effort, as its chip says

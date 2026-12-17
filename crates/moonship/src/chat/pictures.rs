@@ -63,8 +63,8 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
         }
         ("image/png", be32(bytes, 16)?, be32(bytes, 20)?)
     } else if bytes.starts_with(b"\xff\xd8\xff") {
-        let (width, height) = jpeg(bytes)?;
-        ("image/jpeg", width, height)
+        let (width, height, way) = jpeg(bytes)?;
+        if way > 4 { ("image/jpeg", height, width) } else { ("image/jpeg", width, height) }
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
         ("image/gif", le16(bytes, 6)?, le16(bytes, 8)?)
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12)? == b"WEBP" {
@@ -77,10 +77,16 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
     fits.then_some(Facts { kind, width, height })
 }
 
+/// Which way a picture's pixels lie, 1 to 8, as Exif counts them: 1 where
+/// they lie as they are seen.
+pub fn way(bytes: &[u8]) -> u32 {
+    if bytes.starts_with(b"\xff\xd8\xff") { jpeg(bytes).map_or(1, |(_, _, way)| way) } else { 1 }
+}
+
 /// A JPEG's size, from the frame's header, which comes after what else it
-/// says of itself.
-fn jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
-    let (mut at, mut turned) = (2, false);
+/// says of itself, and which way its pixels lie.
+fn jpeg(bytes: &[u8]) -> Option<(u32, u32, u32)> {
+    let (mut at, mut way) = (2, 1);
     loop {
         if *bytes.get(at)? != 0xff {
             return None;
@@ -100,11 +106,10 @@ fn jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
                 }
                 let body = at + 4;
                 if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
-                    let (height, width) = (be16(bytes, body + 1)?, be16(bytes, body + 3)?);
-                    return Some(if turned { (height, width) } else { (width, height) });
+                    return Some((be16(bytes, body + 3)?, be16(bytes, body + 1)?, way));
                 }
-                if marker == 0xe1 && let Some(way) = bytes.get(body..at + 2 + len).and_then(orientation) {
-                    turned = (5..=8).contains(&way);
+                if marker == 0xe1 && let Some(said) = bytes.get(body..at + 2 + len).and_then(orientation) {
+                    way = if (1..=8).contains(&said) { said } else { 1 };
                 }
                 at += 2 + len;
             }

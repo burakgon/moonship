@@ -90,8 +90,64 @@ fn pixels(bytes: &[u8], most: usize) -> Result<(usize, usize, Vec<u8>), String> 
     Ok((w, h, data))
 }
 
+library!(c"libgdk_pixbuf-2.0.so.0",
+    gdk_pixbuf_loader_new() -> Ptr;
+    gdk_pixbuf_loader_write(loader: Ptr, data: *const u8, size: usize, error: Ptr) -> i32;
+    gdk_pixbuf_loader_close(loader: Ptr, error: Ptr) -> i32;
+    gdk_pixbuf_loader_get_pixbuf(loader: Ptr) -> Ptr;
+    gdk_pixbuf_get_width(image: Ptr) -> i32;
+    gdk_pixbuf_get_height(image: Ptr) -> i32;
+    gdk_pixbuf_get_rowstride(image: Ptr) -> i32;
+    gdk_pixbuf_get_n_channels(image: Ptr) -> i32;
+    gdk_pixbuf_get_bits_per_sample(image: Ptr) -> i32;
+    gdk_pixbuf_read_pixels(image: Ptr) -> *const u8;
+);
+
+library!(c"libgobject-2.0.so.0",
+    g_object_unref(object: Ptr);
+);
+
+/// The pixels of a picture that is no PNG, by the library every GTK program
+/// brings along; none where there is none.
+fn others(bytes: &[u8], most: usize) -> Result<(usize, usize, Vec<u8>), String> {
+    if super::handle(c"libgdk_pixbuf-2.0.so.0") == 0 || super::handle(c"libgobject-2.0.so.0") == 0 {
+        return Err("this computer has nothing that reads such a picture".into());
+    }
+    let none = ptr::null_mut();
+    // SAFETY: the loader owns its picture, whose pixels are read, within the
+    // rows it says it has, before the loader is let go of.
+    unsafe {
+        let loader = gdk_pixbuf_loader_new();
+        let written = gdk_pixbuf_loader_write(loader, bytes.as_ptr(), bytes.len(), none) != 0;
+        let closed = gdk_pixbuf_loader_close(loader, none) != 0;
+        let image = if written && closed { gdk_pixbuf_loader_get_pixbuf(loader) } else { none };
+        let read = || {
+            if image.is_null() {
+                return Err("not a picture that can be read".to_owned());
+            }
+            let (w, h) = (gdk_pixbuf_get_width(image).max(0) as usize, gdk_pixbuf_get_height(image).max(0) as usize);
+            let (stride, channels) = (gdk_pixbuf_get_rowstride(image).max(0) as usize, gdk_pixbuf_get_n_channels(image) as usize);
+            if w == 0 || h == 0 || w.saturating_mul(h) > most || !matches!(channels, 3 | 4) || gdk_pixbuf_get_bits_per_sample(image) != 8 || stride < w * channels {
+                return Err(format!("a picture of {w} by {h} pixels"));
+            }
+            let from = gdk_pixbuf_read_pixels(image);
+            let mut data = Vec::with_capacity(w * h * 4);
+            for y in 0..h {
+                let row = std::slice::from_raw_parts(from.add(y * stride), w * channels);
+                for px in row.chunks_exact(channels) {
+                    data.extend_from_slice(&[px[0], px[1], px[2], if channels == 4 { px[3] } else { 255 }]);
+                }
+            }
+            Ok((w, h, data))
+        };
+        let pixels = read();
+        g_object_unref(loader);
+        pixels
+    }
+}
+
 pub fn render(bytes: &[u8], most: usize) -> Result<(usize, usize, Vec<u8>), String> {
-    let (w, h, mut data) = pixels(bytes, most)?;
+    let (w, h, mut data) = if bytes.starts_with(b"\x89PNG") { pixels(bytes, most)? } else { others(bytes, most)? };
     for px in data.as_chunks_mut::<4>().0 {
         let a = u16::from(px[3]);
         for c in &mut px[..3] {

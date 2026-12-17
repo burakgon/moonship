@@ -1,5 +1,17 @@
 # Moonship release notes
 
+## 0.20.0 · 2026-12-18
+
+### See what your agent sees
+
+- Pictures an agent looks at stand in the chat, right under the step that read them: a screenshot, a drawing, what a tool gave it. When the work folds away they stay in sight, small.
+- Press one to see it large. ← and → go through every picture of the conversation, Open gives it to your computer’s own viewer, and Esc takes you back.
+- A picture you sent is shown the same way, also one you pasted into Claude Code in its terminal.
+
+### Put right
+
+- A turn that changed one file says “1 file”.
+
 ## 0.19.2 · 2026-12-17
 
 ### Put right

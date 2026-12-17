@@ -1378,6 +1378,111 @@ fn a_picture_sent_is_shown_as_itself_and_one_to_send_too() {
     see(&mut app, " asked 2 made 2 failed 0");
 }
 
+fn encoded(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digit = |chunk: &[u8], n: usize| {
+        let bits = chunk.iter().chain([&0, &0]).take(3).fold(0, |bits, byte| bits << 8 | u32::from(*byte));
+        if n > chunk.len() { '=' } else { DIGITS[(bits >> (18 - 6 * n) & 63) as usize] as char }
+    };
+    bytes.chunks(3).flat_map(|chunk| (0..4).map(move |n| digit(chunk, n))).collect()
+}
+
+/// A step that looked at pictures of these sizes, as an agent's driver tells
+/// it: how large each is, and their bytes for the chat alone.
+fn looked(id: &str, what: &str, sizes: &[(u32, u32)]) -> String {
+    let all: Vec<Vec<u8>> = sizes.iter().map(|&(w, h)| png(w, h)).collect();
+    let told: Vec<String> = all.iter().zip(sizes).map(|(bytes, (w, h))| format!(r#"{{"type":"image/png","bytes":{},"w":{w},"h":{h}}}"#, bytes.len())).collect();
+    let bytes: Vec<String> = all.iter().map(|bytes| format!("\"{}\"", encoded(bytes))).collect();
+    format!(r#"{{"id":"{id}","kind":"step","turn":"t1","state":"done","verb":"read","title":"Read","what":"{what}","pictures":[{}],"from":[{}]}}"#, told.join(","), bytes.join(","))
+}
+
+#[test]
+fn what_an_agent_looked_at_is_under_its_step_and_large_on_a_press() {
+    let host = Client::new();
+    let step = |n: usize| format!(r#",{{"id":"r{n}","kind":"step","turn":"t1","state":"done","verb":"run","title":"Ran","what":"cargo check"}}"#);
+    let script = |turn: &str, more: &str| format!(
+        "{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{}",
+        format_args!(r#"{{"after":0,"set":[{{"id":"u1","kind":"user","text":"Look at it","files":[],"state":"sent"}},{{"id":"t1","kind":"turn","began":-70000{turn}}},{},{}{more}]}}"#,
+            looked("one", "/tmp/Orbit/shots/first run.png", &[(800, 500)]), looked("many", "Took shots", &[(300, 600), (600, 400), (600, 400), (600, 400), (600, 400), (20, 20)]))
+    );
+    play(&host, &script("", ""));
+    let mut app = open(&host);
+    // Under its step, at its final size before it is here, and then itself:
+    // asked of the chat, as from any other computer.
+    see(&mut app, "\ntalk-picture one/0 ");
+    let scene = app.scene();
+    let [x, _, w, h] = rect_of(&scene, "talk-picture one/0 ");
+    assert_eq!((w, h), (2 * 192, 2 * 120), "{scene}");
+    let [step_x, step_y, _, step_h] = rect_of(&scene, "talk-step one ");
+    let [files_x, files_y, ..] = rect_of(&scene, "talk-files one ");
+    assert!(x == files_x && files_x > step_x && files_y >= step_y + step_h, "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("talk-picture one/0 ") && l.ends_with(" first run.png")), "{scene}");
+    // As many as go in a line, then how many more.
+    let many = scene.lines().filter(|l| l.starts_with("talk-picture many/")).count();
+    let last = scene.lines().rfind(|l| l.starts_with("talk-picture many/")).unwrap().to_owned();
+    assert!(many < 6 && last.ends_with(&format!(" +{}", 7 - many)) && last.starts_with(&format!("talk-picture many/{} ", many - 1)), "{scene}");
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-pictures 1 ") && l.ends_with(&format!(" asked {many} made {many} failed 0"))));
+    // Large on a press, with the others a key away, through every step.
+    app.click("talk-picture one/0");
+    see(&mut app, "\ntalk-look one/0 ");
+    let scene = app.scene();
+    assert!(scene.contains(" first run.png 800 × 500 1 of 7") && !scene.contains("\ntalk-step ") && !scene.contains("\ntalk-look-button before "), "{scene}");
+    let [_, _, w, h] = rect_of(&scene, "talk-look one/0 ");
+    assert!(w > 2 * 400 && (w * 500 - h * 800).abs() < 2 * 800, "{scene}");
+    press(&mut app, 0x7c, 0, [""; 3]);
+    see(&mut app, "\ntalk-look many/0 ");
+    app.click("talk-look-button after");
+    see(&mut app, "\ntalk-look many/1 ");
+    app.click("talk-look-button before");
+    see(&mut app, "\ntalk-look many/0 ");
+    for _ in 0..9 {
+        press(&mut app, 0x7c, 0, [""; 3]);
+    }
+    see(&mut app, "\ntalk-look many/5 ");
+    assert!(!app.scene().contains("\ntalk-look-button after "), "{}", app.scene());
+    // A small one is no larger than a point for each of its pixels.
+    assert_eq!(rect_of(&app.scene(), "talk-look many/5 ")[2..], [40, 40]);
+    // Opened by the system as a file of its own, the bytes that are shown.
+    let mut opened = String::new();
+    until(|| {
+        app.click("talk-look-button open");
+        let links = app.ask("links");
+        opened = links.split_whitespace().find(|word| word.starts_with('/')).unwrap_or_default().to_owned();
+        !opened.is_empty()
+    });
+    assert!(opened.contains("/pictures/Took-shots-") && opened.ends_with(".png"), "{opened}");
+    assert_eq!(std::fs::read(&opened).unwrap(), png(20, 20));
+    // Esc leaves it, and so does a press beside it; the one that was folded
+    // into "+3" is the first not seen.
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\ntalk-look "));
+    app.click(last.rsplit_once(' ').unwrap().0.split(' ').take(2).collect::<Vec<_>>().join(" ").as_str());
+    see(&mut app, &format!("\ntalk-look many/{} ", many - 1));
+    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button open ");
+    app.ask(&format!("mouse down 0 {} {}", x - 60, y + 10));
+    app.ask(&format!("mouse up 0 {} {}", x - 60, y + 10));
+    until(|| !app.scene().contains("\ntalk-look "));
+    // Steps folded away while it works leave their pictures, small.
+    play(&host, &script("", &(1..4).map(step).collect::<String>()));
+    see(&mut app, "\ntab 2 ");
+    app.click("tab 2");
+    see(&mut app, "\ntalk-step r3 ");
+    let scene = app.scene();
+    assert!(!scene.contains("\ntalk-step one ") && scene.contains("\ntalk-fold one "), "{scene}");
+    assert_eq!(rect_of(&scene, "talk-picture many/5 ")[3], 2 * 56, "{scene}");
+    // So does a turn that ended, and opens to them as they were.
+    play(&host, &script(r#","end":"done","ms":65000"#, r#",{"id":"x1","kind":"text","turn":"t1","text":"It looks right."}"#));
+    see(&mut app, "\ntab 3 ");
+    app.click("tab 3");
+    see(&mut app, " Worked for 1 m 5 s");
+    let scene = app.scene();
+    assert!(!scene.contains("\ntalk-step ") && scene.contains("\ntalk-picture many/5 "), "{scene}");
+    assert_eq!(rect_of(&scene, "talk-files t1 ")[3], 2 * 56, "{scene}");
+    app.click("talk-fold t1");
+    see(&mut app, "\ntalk-step one ");
+    assert_eq!(rect_of(&app.scene(), "talk-picture one/0 ")[3], 2 * 120, "{}", app.scene());
+}
+
 #[test]
 fn a_held_queue_is_said_only_while_something_waits_in_it() {
     let host = Client::new();

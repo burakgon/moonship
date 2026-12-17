@@ -1,78 +1,195 @@
-//! Pictures sent with a message, or about to be, as thumbnails: read and
-//! scaled on a thread of their own, never in a frame, given to the
-//! renderer, and let go of with the chat.
+//! The pictures of a chat, and those about to be sent: read from a file, or
+//! asked of the chat's program part by part; scaled on a thread of their
+//! own, never in a frame; given to the renderer, and let go of with the chat
+//! or where too many were made.
 
 use crate::app::renderer;
-use std::collections::HashSet;
+use crate::chat::js::J;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 /// The most pixels of a picture read for a thumbnail.
 const MOST: usize = 64 << 20;
+/// How much is kept of what was made, and of what came of the chat's, past
+/// what is in sight.
+const MADE_MOST: usize = 64 << 20;
+const CAME_MOST: usize = 48 << 20;
+/// How many are asked of the chat at once, and the largest taken.
+const AT_ONCE: usize = 3;
+const LARGEST: usize = 64 << 20;
 
-/// A thumbnail to make: of the picture at `path`, `width` by `height`
-/// pixels, its corners rounded `radius` pixels.
+/// Which picture: the file at a path on this computer, or one of an item of
+/// the chat by its number there, whose bytes the chat's program has.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Source {
+    File(String),
+    Item(String, usize),
+}
+
+/// A thumbnail to make: of these bytes or of those at a path, `width` by
+/// `height` pixels, its corners rounded `radius` pixels.
 struct Job {
     key: u64,
-    path: PathBuf,
+    bytes: Result<Arc<Vec<u8>>, PathBuf>,
     width: usize,
     height: usize,
     radius: f64,
 }
 
+/// A picture of an item: its id, and its number there.
+type Which = (String, usize);
+
 #[derive(Default)]
 pub struct Pictures {
     ask: Option<mpsc::Sender<Job>>,
     done: Option<mpsc::Receiver<(u64, bool)>>,
-    /// The thumbnails asked for, and those that could not be made.
-    asked: HashSet<u64>,
+    /// The thumbnails asked for, each with its size in bytes and the frame
+    /// that drew it last, and those that could not be made.
+    asked: HashMap<u64, (usize, u64)>,
     failed: HashSet<u64>,
     made: usize,
+    /// Frames drawn.
+    frame: u64,
+    /// Of the chat's: those this frame wants that are not here, those on
+    /// their way with what came of them, those that came, the one wanted
+    /// last at the end, and those that are nowhere any more.
+    missing: Vec<Which>,
+    coming: HashMap<Which, Vec<u8>>,
+    came: VecDeque<(Which, Arc<Vec<u8>>)>,
+    gone: HashSet<Which>,
 }
 
-/// The key of a thumbnail of the picture at `path`, so large.
-pub fn key(path: &str, width: usize, height: usize) -> u64 {
+/// The key of a thumbnail of a picture, so large.
+fn key(source: &Source, width: usize, height: usize) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (path, width, height).hash(&mut h);
+    (source, width, height).hash(&mut h);
     h.finish()
 }
 
 impl Pictures {
-    /// The thumbnail of the picture at `path`, `width` by `height` pixels:
-    /// its key once it can be drawn; asked for if it was not. None while
-    /// it is being made, or when it cannot be.
-    pub fn want(&mut self, waker: &desktop::window::Waker, path: &str, width: usize, height: usize, radius: f64) -> Option<u64> {
-        let key = key(path, width, height);
+    /// A frame begins: what it does not ask for is not fetched.
+    pub fn begin(&mut self) {
+        self.frame += 1;
+        self.missing.clear();
+    }
+
+    /// The thumbnail of a picture, `width` by `height` pixels: its key once
+    /// it can be drawn; asked for if it was not. None while it is being
+    /// made, or when it cannot be.
+    pub fn want(&mut self, waker: &desktop::window::Waker, source: &Source, width: usize, height: usize, radius: f64) -> Option<u64> {
+        let key = key(source, width, height);
         if self.failed.contains(&key) || width == 0 || height == 0 {
             return None;
         }
-        if self.asked.insert(key) {
-            if self.ask.is_none() {
-                let (ask, asked) = mpsc::channel::<Job>();
-                let (answer, done) = mpsc::channel();
-                let waker = waker.clone();
-                std::thread::spawn(move || {
-                    for job in asked {
-                        let made = std::fs::read(&job.path).ok().and_then(|bytes| thumbnail(&bytes, job.width, job.height, job.radius));
-                        let ok = made.is_some();
-                        if let Some(pixels) = made {
-                            renderer::give_picture(job.key, job.width, job.height, pixels);
-                        }
-                        if answer.send((job.key, ok)).is_err() {
-                            return;
-                        }
-                        waker.wake();
-                    }
-                });
-                (self.ask, self.done) = (Some(ask), Some(done));
-            }
-            if let Some(ask) = &self.ask {
-                let _ = ask.send(Job { key, path: PathBuf::from(path), width, height, radius });
-            }
-            return None;
+        if let Some((_, last)) = self.asked.get_mut(&key) {
+            *last = self.frame;
+            return renderer::has_picture(key).then_some(key);
         }
-        renderer::has_picture(key).then_some(key)
+        let bytes = match source {
+            Source::File(path) => Err(PathBuf::from(path)),
+            Source::Item(id, n) => Ok(self.bytes(id, *n)?),
+        };
+        if self.ask.is_none() {
+            let (ask, asked) = mpsc::channel::<Job>();
+            let (answer, done) = mpsc::channel();
+            let waker = waker.clone();
+            std::thread::spawn(move || {
+                for job in asked {
+                    let made = match &job.bytes {
+                        Ok(bytes) => thumbnail(bytes, job.width, job.height, job.radius),
+                        Err(path) => std::fs::read(path).ok().and_then(|bytes| thumbnail(&bytes, job.width, job.height, job.radius)),
+                    };
+                    let ok = made.is_some();
+                    if let Some(pixels) = made {
+                        renderer::give_picture(job.key, job.width, job.height, pixels);
+                    }
+                    if answer.send((job.key, ok)).is_err() {
+                        return;
+                    }
+                    waker.wake();
+                }
+            });
+            (self.ask, self.done) = (Some(ask), Some(done));
+        }
+        self.asked.insert(key, (width * height * 4, self.frame));
+        if let Some(ask) = &self.ask {
+            let _ = ask.send(Job { key, bytes, width, height, radius });
+        }
+        None
+    }
+
+    /// The bytes of picture `n` of item `id`, asked for where they are not
+    /// here.
+    pub fn bytes(&mut self, id: &str, n: usize) -> Option<Arc<Vec<u8>>> {
+        let which = (id.to_owned(), n);
+        if let Some(at) = self.came.iter().position(|(w, _)| *w == which) {
+            let one = self.came.remove(at)?;
+            let bytes = one.1.clone();
+            self.came.push_back(one);
+            return Some(bytes);
+        }
+        if !self.gone.contains(&which) && !self.coming.contains_key(&which) && !self.missing.contains(&which) {
+            self.missing.push(which);
+        }
+        None
+    }
+
+    /// Whether a picture can never be drawn here: it could not be read, or
+    /// is nowhere any more.
+    pub fn never(&self, source: &Source, width: usize, height: usize) -> bool {
+        self.failed.contains(&key(source, width, height)) || matches!(source, Source::Item(id, n) if self.gone(id, *n))
+    }
+
+    /// Whether a picture of an item is nowhere any more.
+    pub fn gone(&self, id: &str, n: usize) -> bool {
+        self.gone.contains(&(id.to_owned(), n))
+    }
+
+    /// What to ask the chat's program for next, a few at once.
+    pub fn next(&mut self) -> Vec<J> {
+        let free = AT_ONCE.saturating_sub(self.coming.len()).min(self.missing.len());
+        let next: Vec<Which> = self.missing.drain(..free).collect();
+        next.into_iter()
+            .map(|which| {
+                let request = asking(&which, 0);
+                self.coming.insert(which, Vec::new());
+                request
+            })
+            .collect()
+    }
+
+    /// Takes in a part that came; what to ask for after it, and whether
+    /// there is something new to draw.
+    pub fn heard(&mut self, request: &J, answer: &J) -> (Option<J>, bool) {
+        let which = (request.str("id").unwrap_or_default().to_owned(), request.num("n").unwrap_or(0.) as usize);
+        let Some(held) = self.coming.get_mut(&which) else { return (None, false) };
+        let all = answer.num("bytes").unwrap_or(0.) as usize;
+        let part = answer.str("data").and_then(|data| crate::resume::base64(data.as_bytes())).unwrap_or_default();
+        let follows = answer.num("from") == Some(held.len() as f64) && !part.is_empty() && held.len() + part.len() <= all && all <= LARGEST;
+        if !follows {
+            self.coming.remove(&which);
+            self.gone.insert(which);
+            return (None, true);
+        }
+        held.extend_from_slice(&part);
+        if held.len() < all {
+            return (Some(asking(&which, held.len())), false);
+        }
+        let bytes = self.coming.remove(&which).unwrap_or_default();
+        self.came.push_back((which, Arc::new(bytes)));
+        while self.came.len() > 1 && self.came.iter().map(|(_, b)| b.len()).sum::<usize>() > CAME_MOST {
+            self.came.pop_front();
+        }
+        (None, true)
+    }
+
+    /// Another program holds the chat: what it was asked is asked again,
+    /// and what the last one did not have, too.
+    pub fn renew(&mut self) {
+        self.coming.clear();
+        self.gone.clear();
     }
 
     /// How many thumbnails were asked for, made, and could not be.
@@ -92,16 +209,84 @@ impl Pictures {
             }
             any = true;
         }
+        // Past what is kept, those longest out of sight go.
+        let mut held: usize = self.asked.values().map(|(size, _)| size).sum();
+        if any && held > MADE_MOST {
+            let mut out: Vec<(u64, u64, usize)> = self.asked.iter().filter(|(_, (_, last))| last + 1 < self.frame).map(|(key, (size, last))| (*last, *key, *size)).collect();
+            out.sort_unstable();
+            for (_, key, size) in out {
+                if held <= MADE_MOST {
+                    break;
+                }
+                held -= size;
+                self.asked.remove(&key);
+                renderer::forget_pictures(&[key]);
+            }
+        }
         any
     }
+}
 
+fn asking((id, n): &Which, from: usize) -> J {
+    J::obj().with("do", "picture").with("id", id.as_str()).with("n", *n).with("from", from)
+}
+
+/// Keeps a picture as a file the system can open, named as it is called and
+/// as what it is; those of before yesterday go.
+pub fn kept(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let folder = crate::runtime::Runtime::locate().dir.join("pictures");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
+    for old in std::fs::read_dir(&folder)?.flatten() {
+        if old.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(86_400))) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let extension = match crate::chat::pictures::facts(bytes).map(|f| f.kind) {
+        Some("image/png") => "png",
+        Some("image/jpeg") => "jpg",
+        Some("image/gif") => "gif",
+        Some("image/webp") => "webp",
+        _ => return Err(std::io::Error::other("not a picture")),
+    };
+    let stem: String = name.rsplit_once('.').map_or(name, |(stem, _)| stem).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).take(60).collect();
+    let mark: String = crate::sys::sha256(bytes)[..3].iter().map(|b| format!("{b:02x}")).collect();
+    let path = folder.join(format!("{}-{mark}.{extension}", if stem.trim_matches('-').is_empty() { "picture" } else { stem.trim_matches('-') }));
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path)?.write_all(bytes)?;
+    Ok(path)
 }
 
 impl Drop for Pictures {
     fn drop(&mut self) {
-        let keys: Vec<u64> = self.asked.iter().copied().collect();
+        let keys: Vec<u64> = self.asked.keys().copied().collect();
         renderer::forget_pictures(&keys);
     }
+}
+
+/// A picture's pixels as they are seen, where they lie another `way`.
+fn upright(width: usize, height: usize, pixels: Vec<u8>, way: u32) -> (usize, usize, Vec<u8>) {
+    if !(2..=8).contains(&way) || pixels.len() != width * height * 4 {
+        return (width, height, pixels);
+    }
+    let (w, h) = if way > 4 { (height, width) } else { (width, height) };
+    let mut out = Vec::with_capacity(pixels.len());
+    for y in 0..h {
+        for x in 0..w {
+            let (sx, sy) = match way {
+                2 => (width - 1 - x, y),
+                3 => (width - 1 - x, height - 1 - y),
+                4 => (x, height - 1 - y),
+                5 => (y, x),
+                6 => (y, height - 1 - x),
+                7 => (width - 1 - y, height - 1 - x),
+                _ => (width - 1 - y, x),
+            };
+            let at = (sy * width + sx) * 4;
+            out.extend_from_slice(&pixels[at..at + 4]);
+        }
+    }
+    (w, h, out)
 }
 
 /// A picture's pixels made `width` by `height`: the middle of it, as much
@@ -110,6 +295,7 @@ impl Drop for Pictures {
 /// by alpha, as a texture takes them.
 pub fn thumbnail(bytes: &[u8], width: usize, height: usize, radius: f64) -> Option<Vec<u8>> {
     let (sw, sh, source) = desktop::png::render(bytes, MOST).ok()?;
+    let (sw, sh, source) = upright(sw, sh, source, crate::chat::pictures::way(bytes));
     if sw == 0 || sh == 0 {
         return None;
     }
@@ -171,6 +357,60 @@ fn round(pixels: &mut [u8], width: usize, height: usize, radius: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_photograph_is_turned_the_way_it_was_held() {
+        // Three by two, each pixel its number; the corner that is stored
+        // first is where Exif says it is seen.
+        let pixels: Vec<u8> = (0..6u8).flat_map(|n| [n, 0, 0, 255]).collect();
+        let seen = |way: u32| {
+            let (w, h, out) = upright(3, 2, pixels.clone(), way);
+            (w, h, out.as_chunks::<4>().0.iter().map(|px| px[0]).collect::<Vec<_>>())
+        };
+        assert_eq!(seen(1), (3, 2, vec![0, 1, 2, 3, 4, 5]));
+        assert_eq!(seen(2), (3, 2, vec![2, 1, 0, 5, 4, 3]));
+        assert_eq!(seen(3), (3, 2, vec![5, 4, 3, 2, 1, 0]));
+        assert_eq!(seen(4), (3, 2, vec![3, 4, 5, 0, 1, 2]));
+        assert_eq!(seen(5), (2, 3, vec![0, 3, 1, 4, 2, 5]));
+        assert_eq!(seen(6), (2, 3, vec![3, 0, 4, 1, 5, 2]));
+        assert_eq!(seen(7), (2, 3, vec![5, 2, 4, 1, 3, 0]));
+        assert_eq!(seen(8), (2, 3, vec![2, 5, 1, 4, 0, 3]));
+        assert_eq!(seen(9), seen(1));
+    }
+
+    #[test]
+    fn a_picture_comes_part_by_part_a_few_at_once_and_only_while_it_is_in_sight() {
+        let mut p = Pictures::default();
+        p.begin();
+        for n in 0..5 {
+            assert!(p.bytes("a", n).is_none());
+            // Wanted twice in a frame, it is asked for once.
+            assert!(p.bytes("a", n).is_none());
+        }
+        let asked = p.next();
+        assert_eq!(asked.iter().map(J::text).collect::<Vec<_>>(), (0..3).map(|n| format!(r#"{{"do":"picture","id":"a","n":{n},"from":0}}"#)).collect::<Vec<_>>());
+        assert!(p.next().is_empty());
+        let part = |from: usize, bytes: &[u8], all: usize| J::obj().with("type", "image/png").with("bytes", all).with("from", from).with("data", crate::resume::encoded(bytes));
+        let (more, new) = p.heard(&asked[0], &part(0, b"abc", 5));
+        assert!(!new && p.bytes("a", 0).is_none());
+        let (none, new) = p.heard(&more.unwrap(), &part(3, b"de", 5));
+        assert!(none.is_none() && new);
+        assert_eq!(p.bytes("a", 0).as_deref(), Some(&b"abcde".to_vec()));
+        // Scrolled on, only what is in sight comes next.
+        p.begin();
+        assert!(p.bytes("b", 0).is_none());
+        assert_eq!(p.next().iter().map(|j| j.str("id").unwrap().to_owned()).collect::<Vec<_>>(), ["b"]);
+        // An answer that says there is none, one out of its order and one
+        // longer than it said are the end of it; a stray one is nothing.
+        let error = J::obj().with("error", "The picture is no longer there.");
+        assert!(p.heard(&asked[1], &error).1 && p.gone("a", 1) && p.bytes("a", 1).is_none());
+        assert!(p.heard(&asked[2], &part(9, b"abc", 20)).1 && p.gone("a", 2));
+        assert!(!p.heard(&asked[2], &part(0, b"abc", 20)).1);
+        p.begin();
+        assert!(p.bytes("a", 1).is_none() && p.missing.is_empty(), "what is gone is not asked for again");
+        p.renew();
+        assert!(p.bytes("a", 1).is_none() && p.missing.len() == 1, "until another program answers");
+    }
 
     #[test]
     fn corners_go_clear_and_the_middle_stays() {

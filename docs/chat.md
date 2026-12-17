@@ -137,7 +137,11 @@ Ids are opaque and never reused in a chat. A queued message is a `user` item `wa
 `set` gives it its new `at`, after everything before it. The message that opens a turn comes before the `turn` item and
 has no `turn`; a message sent into a running turn has it.
 
-    user    {"text","files":[{"name","type","bytes","path"}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?}
+    user    {"text","files":[{"name","type","bytes","path","w"?,"h"?}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?}
+            A file with `w` and `h` is a picture that can be shown, so large in points for the eye (turned as it is
+            meant to be): {"do":"picture"} gives it, the same way for one sent from the chat and for one typed into
+            the Terminal, whose mark (`[Image #1]`) is not among the words then. One without them may still be a
+            picture at `path`, from before 0.20.0.
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
             A conversation that goes on in its Terminal (`follows`) gets a message pasted into its prompt, what
             was typed there put aside first and back after; held while it asks. It is `sent` once the prompt
@@ -154,7 +158,10 @@ has no `turn`; a message sent into a running turn has it.
                                                     to start on is one, right before its card
     thought {"text","ms"?,"open"?}
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
-            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?}
+            failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?,"pictures"?}
+            `pictures` are those the agent looked at or a tool gave it, at most 20: [{"type","bytes","w","h"}], `type`
+            one of image/png, image/jpeg, image/gif, image/webp, read from what they are and not from what they are
+            called; {"do":"picture"} gives them. One that is none of these, or is broken, is not among them.
             `what` is a path in the folder, a command, words searched; `short` a command for the line, without a leading
             `cd` into the chat's own folder, `what` staying whole. `diff` is unified, at most 64 KB; `out` at most 4 KB of
             the end here, `cut` how much is missing; {"do":"item"} gives up to 1 MB.
@@ -236,6 +243,13 @@ other conversation there refuses the request (0.19.1). Versions before take it f
 
     {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole, up to 4 MB; past that its
                                                                      longest parts cut, and `cut` says so
+    {"key","do":"picture","id":"i32","n":0,"from":0}                 → {"re","type","bytes","from","data":BASE64}: the
+                                                                     picture `n` of a step's `pictures` or a message's
+                                                                     `files`, from the byte `from` on, at most 192 KB at a
+                                                                     time; asked again with the next `from` until `bytes`
+                                                                     are there, and an empty `data` is its end. `bytes`
+                                                                     may differ from the item's. "The picture is no longer
+                                                                     there." once its file is gone
     {"inside":true}                                                  this client speaks for a program in a Terminal:
                                                                      from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]}

@@ -11,6 +11,7 @@ mod find;
 mod forms;
 pub(crate) mod pictures;
 mod line;
+mod looking;
 pub mod markdown;
 mod model;
 mod question;
@@ -224,6 +225,11 @@ impl Talks {
             talk.files = files;
         }
         let frame = Self::frame(talk, &shown, scale);
+        if talk.looks() && talk.look_input(view, &frame, event) {
+            let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
+            self.wants.append(&mut talk.wants);
+            return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
+        }
         let mut focus = None;
         match event {
             Event::Mouse(m) => {
@@ -243,7 +249,7 @@ impl Talks {
                         _ if card.is_some() => Pointer::Link,
                         (Some(composer::Press::Field), _) => Pointer::Text,
                         (Some(_), _) => Pointer::Link,
-                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Jump)) => Pointer::Link,
+                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Jump)) => Pointer::Link,
                         (None, Some(Hit::Text(_))) => Pointer::Text,
                         (None, None) => Pointer::Arrow,
                     });

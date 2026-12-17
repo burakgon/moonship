@@ -135,7 +135,7 @@ impl Talk {
             .composer
             .files
             .iter()
-            .map(|f| if f.picture() { self.pictures.want(&self.waker, &f.path.to_string_lossy(), side, side, 6. * frame.scale) } else { None })
+            .map(|f| if f.picture() { self.pictures.want(&self.waker, &super::pictures::Source::File(f.path.to_string_lossy().into_owned()), side, side, 6. * frame.scale) } else { None })
             .collect();
         let shown = Shown {
             queued,
@@ -241,6 +241,13 @@ impl Talk {
     pub(super) fn answered(&mut self, request: &J, answer: &J) -> bool {
         let error = answer.str("error").map(str::to_owned);
         match request.str("do").unwrap_or_default() {
+            "picture" => {
+                let (more, new) = self.pictures.heard(request, answer);
+                if let Some(more) = more {
+                    self.ask(more);
+                }
+                new
+            }
             "answer" => {
                 if let Some(error) = error {
                     self.refused(request, error);

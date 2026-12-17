@@ -43,18 +43,23 @@ pub enum Body {
     Summary { files: u64, add: u64, del: u64 },
     /// An item of a kind this window does not know, by its title.
     Other { title: String },
-    /// What was sent with a message: a chip for each file, a picture's with
-    /// its symbol, where it is from the row's left and top.
+    /// What was sent with a message, a chip for each file and a tile for
+    /// each picture, or the pictures of steps, where each is from the row's
+    /// left and top.
     Files { chips: Vec<Chip> },
 }
 
-/// A file sent with a message, as a chip.
-#[derive(Debug, Clone)]
+/// A file sent with a message, as a chip; or a picture, as itself.
+#[derive(Debug, Clone, Default)]
 pub struct Chip {
     pub name: String,
     pub picture: bool,
     /// Where the chat's computer keeps it; empty where it was not said.
     pub path: String,
+    /// The item it is a picture of, and its number there.
+    pub of: Option<(String, usize)>,
+    /// What a press does other than show the picture.
+    pub act: Option<Act>,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -74,6 +79,110 @@ pub const THUMB_RADIUS: f64 = 8.;
 /// The pictures shown before "+3", and how wide that is.
 const THUMBS_MOST: usize = 3;
 const MORE: f64 = 64.;
+/// A picture in the conversation, at most and at least; and how high those
+/// of steps folded away are, as wide as they are at most and at least.
+const TILE: (f64, f64) = (240., 120.);
+const TILE_LEAST: (f64, f64) = (48., 28.);
+const SMALL: f64 = 56.;
+const SMALL_WIDE: (f64, f64) = (112., 40.);
+/// How wide "+12" is beside small ones.
+const SMALL_MORE: f64 = 44.;
+
+/// A picture of an item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub id: String,
+    pub n: usize,
+    pub name: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The pictures of an item, as far as they say how large they are: what was
+/// sent with a message, or what a step looked at.
+pub fn pictures(item: &Item) -> Vec<Picture> {
+    let all = item.j.arr(if item.kind == "user" { "files" } else { "pictures" });
+    let name = |p: &crate::chat::js::J| {
+        let of = p.str("name").unwrap_or_else(|| item.str("what").lines().next().unwrap_or_default());
+        let last = of.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+        if last.is_empty() { item.j.str("title").unwrap_or("Picture").to_owned() } else { last.to_owned() }
+    };
+    all.iter()
+        .enumerate()
+        .filter_map(|(n, p)| {
+            let side = |k: &str| p.num(k).filter(|v| *v >= 1.);
+            Some(Picture { id: item.id.clone(), n, name: name(p), width: side("w")?, height: side("h")? })
+        })
+        .collect()
+}
+
+/// Pictures side by side, as many as go into `room`, then how many more: of
+/// a step, or of a message, the first; of what is folded away, small, the
+/// last, and what opens it before them.
+fn tiles(pictures: &[Picture], room: f64, fold: Option<&Act>) -> Vec<Chip> {
+    let more = if fold.is_some() { SMALL_MORE } else { MORE };
+    // In a narrow pane the first leaves room for how many more there are.
+    let widest = if pictures.len() > 1 { room - more - CHIP_GAP } else { room };
+    let side = |p: &Picture| -> (f64, f64) {
+        if fold.is_some() {
+            return ((p.width * SMALL / p.height).round().min(SMALL_WIDE.0).min(widest).max(SMALL_WIDE.1), SMALL);
+        }
+        let by = (TILE.0.min(widest) / p.width).min(TILE.1 / p.height).min(1.);
+        ((p.width * by).round().max(TILE_LEAST.0), (p.height * by).round().max(TILE_LEAST.1))
+    };
+    let order: Vec<&Picture> = if fold.is_some() { pictures.iter().rev().collect() } else { pictures.iter().collect() };
+    let mut shown = vec![];
+    let mut wide = 0.;
+    for (k, p) in order.iter().enumerate() {
+        let (w, _) = side(p);
+        let rest = if k + 1 < order.len() { more + CHIP_GAP } else { 0. };
+        if k > 0 && wide + w + rest > room {
+            break;
+        }
+        wide += w + CHIP_GAP;
+        shown.push(*p);
+    }
+    let hidden = order.get(shown.len()).map(|p| (p.id.clone(), p.n));
+    let count = order.len() - shown.len();
+    if fold.is_some() {
+        shown.reverse();
+    }
+    let high = shown.iter().map(|p| side(p).1).fold(0., f64::max);
+    let mut x = 0.;
+    let mut chips = vec![];
+    let rest = |x: f64| Chip { picture: true, of: hidden.clone(), act: fold.cloned(), x, width: more, height: high, more: count, ..Chip::default() };
+    if count > 0 && fold.is_some() {
+        chips.push(rest(0.));
+        x = more + CHIP_GAP;
+    }
+    for p in shown {
+        let (w, h) = side(p);
+        chips.push(Chip { name: p.name.clone(), picture: true, of: Some((p.id.clone(), p.n)), x, width: w, height: h, thumb: true, ..Chip::default() });
+        x += w + CHIP_GAP;
+    }
+    if count > 0 && fold.is_none() {
+        chips.push(rest(x));
+    }
+    chips
+}
+
+/// A thin line round a picture: one as dark as the chat's ground is seen to
+/// end.
+pub fn edge(p: &mut crate::app::card::Paint<'_, '_>, r: crate::app::sidebar::Rect, label: [u8; 3]) {
+    let line = p.px(0.5).max(1);
+    let around = crate::app::sidebar::Rect { x: r.x - line, y: r.y - line, width: r.width + 2 * line, height: r.height + 2 * line };
+    p.fill(around, THUMB_RADIUS + 0.5, crate::app::card::tint(label, 0x24));
+}
+
+/// How many files a turn changed, in words.
+pub fn of_files(n: u64) -> String {
+    format!("{n} file{}", if n == 1 { "" } else { "s" })
+}
+
+/// How far chips reach to the right and down.
+fn reach(chips: &[Chip]) -> (f64, f64) {
+    (chips.iter().map(|c| c.x + c.width).fold(0., f64::max), chips.iter().map(|c| c.y + c.height).fold(0., f64::max))
+}
 
 /// A line of a box: a diff's, a command's output, what was found.
 #[derive(Debug, Clone)]
@@ -295,6 +404,7 @@ enum Kind {
     Summary,
     Note,
     Files,
+    Pictures,
 }
 
 pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, now: f64) -> Built {
@@ -348,6 +458,8 @@ impl<'a> Builder<'a> {
         match (last, kind) {
             (Files, Bubble) => 6.,
             (_, Bubble | Files) => 22.,
+            (_, Pictures) => 6.,
+            (Pictures, Step) => 8.,
             (Bubble, Fold) => 16.,
             (_, Fold) => 8.,
             (Bubble, Text) => 16.,
@@ -374,6 +486,17 @@ impl<'a> Builder<'a> {
     fn laid(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
         self.used.insert((item.id.clone(), part));
         self.cache.get(item, part, how)
+    }
+
+    /// The pictures of steps under a line that folds them away, small.
+    fn folded(&mut self, of: &Item, steps: &[&Item], fold: &Act) {
+        let seen: Vec<Picture> = steps.iter().flat_map(|step| pictures(step)).collect();
+        if seen.is_empty() {
+            return;
+        }
+        let chips = tiles(&seen, self.width, Some(fold));
+        let (wide, high) = reach(&chips);
+        self.push(of, 5, Kind::Pictures, high, 0., wide, Body::Files { chips }, None);
     }
 
     /// Says how the last row's words are laid out.
@@ -407,6 +530,8 @@ impl<'a> Builder<'a> {
             if opened {
                 self.run_of(inside, false);
             } else {
+                let steps: Vec<&Item> = inside.iter().copied().filter(|i| i.kind == "step").collect();
+                self.folded(turn, &steps, &Act::Turn(turn.id.clone()));
                 // Folded: what the person said into it, its last words, and
                 // what asks for a hand.
                 let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
@@ -433,7 +558,7 @@ impl<'a> Builder<'a> {
             if let (Some(files), Some(add), Some(del)) = (turn.j.num("files"), turn.j.num("add"), turn.j.num("del"))
                 && files > 0.
             {
-                let label = format!("{} files", files as u64);
+                let label = of_files(files as u64);
                 let width = 11. + 14. + 8. + text::wide(Style::Entry, &label) + 8. + text::wide(Style::Entry, &format!("+{add}")) + 8. + text::wide(Style::Entry, &format!("−{del}")) + 11.;
                 self.push(turn, 2, Kind::Summary, 30., 0., width, Body::Summary { files: files as u64, add: add as u64, del: del as u64 }, Some(Act::Changes(turn.id.clone())));
             }
@@ -472,7 +597,10 @@ impl<'a> Builder<'a> {
                 if folded > 1 && !self.opened.runs.contains(&run[0].id) {
                     let mut kept = 0;
                     let label = summary(run.iter().filter(|i| !doing(i)).take(folded).copied());
-                    self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: false }, Some(Act::Run(run[0].id.clone())));
+                    let act = Act::Run(run[0].id.clone());
+                    self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: false }, Some(act.clone()));
+                    let away: Vec<&Item> = run.iter().copied().filter(|i| !doing(i)).take(folded).collect();
+                    self.folded(run[0], &away, &act);
                     for step in &run {
                         if !doing(step) && kept < folded {
                             kept += 1;
@@ -523,6 +651,19 @@ impl<'a> Builder<'a> {
                         let kind = f.str("type").unwrap_or_default();
                         self.cache.thumbs && f.str("path").is_some_and(|p| p.starts_with('/')) && (kind == "image/png" || cfg!(target_os = "macos") && kind.starts_with("image/"))
                     };
+                    // Those that say how large they are are asked of the chat
+                    // itself, wherever it is.
+                    let told = pictures(item);
+                    let is_told = |f: &crate::chat::js::J| f.num("w").is_some_and(|w| w >= 1.) && f.num("h").is_some_and(|h| h >= 1.);
+                    if !told.is_empty() {
+                        chips = tiles(&told, room, None);
+                        (widest, y) = reach(&chips);
+                        y += CHIP_GAP;
+                        let top = y;
+                        // Their line ends at their foot.
+                        chips.iter_mut().for_each(|c| c.y = top - CHIP_GAP - c.height);
+                    }
+                    let readable = |f: &crate::chat::js::J| !is_told(f) && readable(f);
                     let pictures: Vec<&crate::chat::js::J> = files.iter().filter(|f| readable(f)).collect();
                     // As many as go beside each other, with room for "+3"
                     // where there are more.
@@ -534,37 +675,37 @@ impl<'a> Builder<'a> {
                     };
                     for f in &pictures[..shown] {
                         let (w, h) = (THUMB.0.min(room), THUMB.1);
-                        chips.push(Chip { name: f.str("name").unwrap_or("picture").to_owned(), picture: true, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w, height: h, thumb: true, more: 0 });
+                        chips.push(Chip { name: f.str("name").unwrap_or("picture").to_owned(), picture: true, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w, height: h, thumb: true, ..Chip::default() });
                         x += w + CHIP_GAP;
                         widest = widest.max(x - CHIP_GAP);
                     }
                     if pictures.len() > shown {
-                        chips.push(Chip { name: String::new(), picture: true, path: String::new(), x, y, width: MORE, height: THUMB.1, thumb: false, more: pictures.len() - shown });
+                        chips.push(Chip { picture: true, x, y, width: MORE, height: THUMB.1, more: pictures.len() - shown, ..Chip::default() });
                         x += MORE + CHIP_GAP;
                         widest = widest.max(x - CHIP_GAP);
                     }
                     if !pictures.is_empty() {
                         (x, y) = (0., y + THUMB.1 + CHIP_GAP);
                     }
-                    for f in files.iter().filter(|f| !readable(f)) {
+                    for f in files.iter().filter(|f| !readable(f) && !is_told(f)) {
                         let name = f.str("name").unwrap_or("file").to_owned();
                         let w = (11. + 15. + 8. + text::wide(Style::Entry, &name) + 12.).min(room);
                         if x > 0. && x + w > room {
                             (x, y) = (0., y + CHIP + CHIP_GAP);
                         }
                         let picture = f.str("type").is_some_and(|t| t.starts_with("image/"));
-                        chips.push(Chip { name, picture, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w, height: CHIP, thumb: false, more: 0 });
+                        chips.push(Chip { name, picture, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w, height: CHIP, ..Chip::default() });
                         x += w + CHIP_GAP;
                         widest = widest.max(x - CHIP_GAP);
                     }
                     let _ = (x, y);
                     let high = chips.iter().map(|c| c.y + c.height).fold(0., f64::max);
                     // Each line of chips ends at the right.
-                    let mut lines: Vec<f64> = chips.iter().map(|c| c.y).collect();
+                    let mut lines: Vec<f64> = chips.iter().map(|c| c.y + c.height).collect();
                     lines.dedup();
                     for &line in &lines {
-                        let end = chips.iter().filter(|c| c.y == line).map(|c| c.x + c.width).fold(0., f64::max);
-                        for c in chips.iter_mut().filter(|c| c.y == line) {
+                        let end = chips.iter().filter(|c| c.y + c.height == line).map(|c| c.x + c.width).fold(0., f64::max);
+                        for c in chips.iter_mut().filter(|c| c.y + c.height == line) {
                             c.x += widest - end;
                         }
                     }
@@ -791,6 +932,13 @@ impl<'a> Builder<'a> {
             Body::Step { icon, ink, verb: verb_text, what, right, depth, opens, open, spins },
             opens.then(|| Act::Step(item.id.clone())),
         );
+        // What it looked at is in sight, opened or not.
+        let seen = pictures(item);
+        if !seen.is_empty() {
+            let chips = tiles(&seen, width - indent - 25., None);
+            let (wide, high) = reach(&chips);
+            self.push(item, 4, Kind::Pictures, high, indent + 25., wide, Body::Files { chips }, None);
+        }
         if open {
             let room = width - indent - 25.;
             if has("diff") {
@@ -1002,7 +1150,7 @@ pub fn words(row: &Row) -> String {
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
-        Body::Files { chips } => chips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "),
+        Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
     }
 }
 
@@ -1037,6 +1185,31 @@ mod tests {
                 other => format!("{other:?}").split_whitespace().next().unwrap_or_default().to_owned(),
             })
             .collect()
+    }
+
+    #[test]
+    fn pictures_stay_within_their_pane_however_narrow_and_small() {
+        let of = |sizes: &[(f64, f64)]| -> Vec<Picture> {
+            sizes.iter().enumerate().map(|(n, &(width, height))| Picture { id: "s".into(), n, name: "Picture".into(), width, height }).collect()
+        };
+        let many = of(&[(2560., 1600.), (1179., 2556.), (2560., 1600.), (20., 20.), (9000., 10.), (10., 9000.)]);
+        let fold = Act::Turn("t".into());
+        for room in (120..900).step_by(7).map(f64::from) {
+            for fold in [None, Some(&fold)] {
+                for count in 1..=many.len() {
+                    let chips = tiles(&many[..count], room, fold);
+                    let (end, _) = reach(&chips);
+                    assert!(end <= room, "{count} in {room}: {end}");
+                    // None is left out without being counted.
+                    let hidden = chips.iter().map(|c| c.more).max().unwrap();
+                    assert_eq!(chips.iter().filter(|c| c.more == 0).count() + hidden, count);
+                    assert!(chips.windows(2).all(|two| two[0].x + two[0].width + CHIP_GAP <= two[1].x), "{count} in {room}");
+                }
+            }
+        }
+        // As they are where there is room: none larger than its own pixels.
+        let chips = tiles(&of(&[(2560., 1600.), (60., 50.)]), 900., None);
+        assert_eq!((chips[0].width, chips[0].height, chips[1].width, chips[1].height), (192., 120., 60., 50.));
     }
 
     const DONE: &str = r#"{"n":1,"set":[{"id":"u","kind":"user","at":1,"text":"Go","state":"sent"},{"id":"t","kind":"turn","at":2,"began":0,"ms":72000,"end":"done","files":4,"add":42,"del":7},{"id":"s1","kind":"step","turn":"t","at":3,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"x1","kind":"text","turn":"t","at":4,"text":"First."},{"id":"s2","kind":"step","turn":"t","at":5,"verb":"edit","title":"Edited","what":"a.rs","state":"done","add":3,"del":1},{"id":"x2","kind":"text","turn":"t","at":6,"text":"Done."}]}"#;
