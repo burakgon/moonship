@@ -7,11 +7,12 @@
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_uint, c_ulong, c_void};
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::ptr;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
@@ -793,6 +794,26 @@ unsafe fn run_child(
         write(2, msg.as_ptr().cast(), msg.len());
         _exit(127)
     }
+}
+
+/// Where a hangup is told, once this program hears one.
+static HANGUPS: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn hung_up(_: c_int) {
+    // SAFETY: `write` may be called in a handler, and the pipe's end stays
+    // open as long as the program runs.
+    unsafe { write(HANGUPS.load(Ordering::Relaxed), [0u8].as_ptr().cast(), 1) };
+}
+
+/// Hears a hangup from now on instead of ending by it: what is returned has
+/// something to read once one came. What this program starts ends by one as
+/// ever, as a handler is gone with `exec`.
+pub fn hear_hangup() -> io::Result<io::PipeReader> {
+    let (hears, tells) = io::pipe()?;
+    HANGUPS.store(OwnedFd::from(tells).into_raw_fd(), Ordering::Relaxed);
+    // SAFETY: the handler does nothing but write to that pipe.
+    unsafe { signal(SIGHUP, hung_up as extern "C" fn(c_int) as usize) };
+    Ok(hears)
 }
 
 /// Sets a terminal's size; its foreground process group gets SIGWINCH.

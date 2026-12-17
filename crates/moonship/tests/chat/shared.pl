@@ -104,7 +104,7 @@ sub note {
     give($_, { method => $method, params => { threadId => $t->{id}, %params } }) for grep { $_->{up} && hears($_, $t) } @clients;
 }
 sub begun { my ($name, %more) = @_; my $id = $more{parent} ? uuid() : $next; recorded($id); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', %more } }
-sub shown_turn { my ($turn) = @_; return { map { $_ => $turn->{$_} } qw(id status error startedAt completedAt durationMs) } }
+sub shown_turn { my ($turn) = @_; return { map { $_ => $turn->{$_} } qw(id status error startedAt completedAt durationMs rootTurnId) } }
 sub activity { my ($t) = @_; return { type => $t->{turn} ? 'active' : 'idle', $t->{turn} ? (activeFlags => []) : () } }
 
 sub started { my ($t, $item) = @_; $item->{id} //= uuid(); $t->{open}{ $item->{id} } = { item => $item, turn => $t->{turn}{id}, began => ms() }; note($t, 'item/started', turnId => $t->{turn}{id}, item => $item, startedAtMs => ms()); return $item }
@@ -138,7 +138,7 @@ sub begins {
         delete $t->{open}{$_} for grep { $t->{open}{$_}{item}{type} ne 'commandExecution' } keys %{ $t->{open} };
         person($t, $content, $uuid);
     } else {
-        $t->{turn} = { id => uuid(), status => 'inProgress', startedAt => time, began => ms() };
+        $t->{turn} = { id => uuid(), status => 'inProgress', startedAt => time, began => ms(), rootTurnId => $t->{root} };
         push @{ $t->{turns} }, $t->{turn};
         note($t, 'thread/status/changed', status => activity($t));
         note($t, 'turn/started', turn => shown_turn($t->{turn}));
@@ -215,7 +215,7 @@ sub acts {
         return asks($t, 'item/tool/requestUserInput', 'Which colour?', { itemId => uuid(), questions => $asked }, sub { says($t, 'Answers: ' . $json->encode($_[0]{answers})); ended($t, 'completed') });
     }
     if ($word eq 'spawn') {
-        my $child = begun(undef, parent => $t->{id}, nick => 'Turing');
+        my $child = begun(undef, parent => $t->{id}, nick => 'Turing', root => $t->{turn}{id});
         done($t, { type => 'collabAgentToolCall', id => uuid(), tool => 'spawnAgent', status => 'completed', prompt => $rest, receiverThreadIds => [$child->{id}], agentsStates => {} });
         begins($child, [{ type => 'text', text => $rest }], undef);
         return $end->();
@@ -289,6 +289,7 @@ sub hear {
         my @on = map { { turnId => $_->{turn}, item => $_->{item}, startedAtMs => $_->{began}, completedAtMs => undef } } grep { $_->{item}{type} eq 'commandExecution' } values %{ $t->{open} };
         return $ok->(page($params, @{ $t->{items} }, @on));
     }
+    if ($method eq 'thread/backgroundTerminals/clean') { logged("$method $t->{id} open=" . join ',', sort keys %{ $t->{open} }); $t->{open} = {}; return $ok->({}) }
     if ($method eq 'thread/backgroundTerminals/list') { return $ok->({ data => [map { { itemId => $_->{item}{id}, command => $_->{item}{command} } } grep { $_->{item}{type} eq 'commandExecution' } values %{ $t->{open} }], nextCursor => undef }) }
     if ($method eq 'thread/settings/update') { $ok->({}); return chosen($t, $params) }
     if ($method eq 'turn/start') {

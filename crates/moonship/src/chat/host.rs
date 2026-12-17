@@ -221,6 +221,8 @@ pub struct Host {
     session: String,
     /// A chat starts in the Terminal: this one, which follows, gives way.
     yielded: bool,
+    /// Can be read once the Terminal was closed.
+    closing: io::PipeReader,
 }
 
 fn identity(path: &Path) -> Option<u64> {
@@ -236,6 +238,8 @@ impl Host {
         if interactive {
             kq.change(0, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
         }
+        let closing = sys::hear_hangup().map_err(|e| e.to_string())?;
+        kq.change(closing.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
         let quiet = std::env::var("MOONSHIP_CHAT_QUIET_MS").ok().and_then(|ms| ms.parse().ok()).map_or(QUIET, Duration::from_millis);
         let exe = std::env::current_exe().ok().and_then(|path| Some((identity(&path)?, path))).map(|(id, path)| (path, id));
         // One that was killed here had no time to take back what it said.
@@ -265,6 +269,7 @@ impl Host {
             session: String::new(),
             reading: None,
             yielded: false,
+            closing,
             path,
         })
     }
@@ -292,6 +297,11 @@ impl Host {
                     // Before the first is answered: what is followed may be
                     // over since the last one left.
                     self.driver.clients(self.clients.len());
+                } else if fd == self.closing.as_raw_fd() {
+                    // The agent's guard ends what is left here.
+                    self.driver.closed();
+                    self.let_go();
+                    std::process::exit(129);
                 } else if fd == 0 && self.interactive && event.filter == sys::EVFILT_READ {
                     self.keys();
                 } else if self.clients.contains_key(&fd) {
@@ -542,6 +552,17 @@ impl Host {
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0);
         }
         self.watched = fds;
+    }
+
+    /// The socket goes, with what was said beside it; one another program
+    /// took over is that one's.
+    fn let_go(&self) {
+        if self.own.is_some() && identity(&self.path) == self.own {
+            let _ = std::fs::remove_file(&self.path);
+            if !self.session.is_empty() {
+                let _ = std::fs::remove_file(session_path(&self.path));
+            }
+        }
     }
 
     /// Says beside the socket which conversation of its agent this is, once
@@ -806,13 +827,7 @@ impl Drop for Host {
         self.awake(false);
         self.driver.end();
         self.talk.forget_unsent();
-        // A socket another program took over is that one's.
-        if self.own.is_some() && identity(&self.path) == self.own {
-            let _ = std::fs::remove_file(&self.path);
-            if !self.session.is_empty() {
-                let _ = std::fs::remove_file(session_path(&self.path));
-            }
-        }
+        self.let_go();
     }
 }
 

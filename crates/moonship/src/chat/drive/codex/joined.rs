@@ -32,11 +32,16 @@ const ASKS: &str = "Codex asks something in the Terminal.";
 /// One that was started to run without the server, where another runs.
 const ALONE: &str = "This Codex runs by itself, so its conversation is in the Terminal only.";
 const OLD: &str = "This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.";
-/// How often a server that went is looked for once it was away long.
+/// How often a server that went is looked for once it was away long: less
+/// and less, as each look runs a program of Codex's. A message looks at once.
 const SLOWER: Duration = Duration::from_secs(5);
+const SLOWEST: Duration = Duration::from_secs(60);
 /// How soon Codex's own program, put in a chat's Terminal before it has a
 /// conversation, begins one there.
 const THERE: Duration = Duration::from_secs(10);
+/// How long Codex's server may take to hear that the tab was closed: the
+/// Keeper ends what is left there after a second.
+const CLOSING: Duration = Duration::from_millis(500);
 /// What Codex's own program sends for a yes to its plan.
 const IMPLEMENT: &str = "Implement the plan.";
 /// Commands of that program, which the server knows nothing of.
@@ -165,6 +170,9 @@ pub struct Joined {
     asks: HashMap<String, Ask>,
     /// The conversations of its sub-agents, with the name of each.
     kin: HashMap<String, String>,
+    /// The conversations of sub-agents that began a turn while this was here,
+    /// each with the turn it is in.
+    helping: HashMap<String, Option<String>>,
     /// The edits they make, while they do.
     edits: HashMap<String, J>,
     /// What a person said here, with the mode it begins its turn in.
@@ -256,6 +264,7 @@ impl Joined {
             planned: false,
             asks: HashMap::new(),
             kin: HashMap::new(),
+            helping: HashMap::new(),
             edits: HashMap::new(),
             out: Outbox::new(),
             models: Vec::new(),
@@ -855,6 +864,16 @@ impl Joined {
                 let beside = Beside { thread, name: None, request: request.clone(), method: method.to_owned(), params };
                 self.call("thread/read", read, For::Whose(beside));
             }
+            // A sub-agent's turn names the one of this conversation that it
+            // is for. It can go on once that is over.
+            (None, "turn/started") => {
+                let turn = params.get("turn").cloned().unwrap_or_default();
+                let of = turn.str("rootTurnId").unwrap_or_default();
+                if self.over_turns.contains(of) || self.turn.as_ref().is_some_and(|now| now.id == of) {
+                    self.helping.insert(thread, turn.str("id").map(str::to_owned));
+                }
+            }
+            (None, "turn/completed") => drop(self.helping.get_mut(&thread).and_then(Option::take)),
             (None, "item/started") => self.edits.extend(edit.cloned().map(|edit| (name, edit))),
             (None, "item/completed") => drop(self.edits.remove(&name)),
             (None, "serverRequest/resolved") => self.resolved(&params),
@@ -1128,16 +1147,17 @@ impl Joined {
     fn lost(&mut self, now: Instant) {
         self.socket = None;
         self.pending.clear();
+        self.helping.clear();
         self.here = self.turn.take().filter(|turn| turn.told).map(|turn| turn.id).or(self.here.take());
         self.events.extend(self.out.lost());
         for (_, ask) in self.asks.drain() {
             self.events.push(Event::Set(ask.item.with("state", "gone")));
         }
         self.away.get_or_insert((now, now));
-        // A chat's own is looked for slower once it was away long.
-        let slower = self.own_ref().is_some();
+        let own = self.own_ref().is_some();
         if let Some((since, next)) = self.away.as_mut() {
-            *next = now + if slower && now >= *since + AWAY { SLOWER } else { AGAIN };
+            let away = now.saturating_duration_since(*since);
+            *next = now + if own && away >= AWAY { (away / 4).clamp(SLOWER, SLOWEST) } else { AGAIN };
         }
     }
 
@@ -1362,6 +1382,9 @@ impl Driver for Joined {
         }
         let item = J::obj().with("id", message.id).with("kind", "user").with("text", message.text).with("files", J::Arr(message.files.to_vec())).with("key", message.key);
         self.out.put(uuid_of(message.key), item, message.text, false, None);
+        if let Some((_, next)) = self.away.as_mut() {
+            *next = Instant::now();
+        }
         self.give(Instant::now());
         // Its turn begins when Codex says so.
         Ok(false)
@@ -1410,6 +1433,24 @@ impl Driver for Joined {
             self.speak(said_with(ask, &words, "sending"), &words, after, None);
         }
         Ok(true)
+    }
+
+    fn closed(&mut self) {
+        // The server would go on, seen by nobody. Codex's own program leaves
+        // it so; who closes a chat that works has been asked, and means it.
+        if self.own_ref().is_none() || self.session.is_empty() {
+            return;
+        }
+        let own = (self.session.clone(), self.turn.as_ref().map(|turn| turn.id.clone()));
+        let until = Instant::now() + CLOSING;
+        for (thread, turn) in std::iter::once(own).chain(std::mem::take(&mut self.helping)) {
+            let thread = J::obj().with("threadId", thread);
+            if let Some(turn) = turn {
+                let _ = self.exchange("turn/interrupt", thread.clone().with("turnId", turn), until);
+            }
+            // What its commands left running.
+            let _ = self.exchange("thread/backgroundTerminals/clean", thread, until);
+        }
     }
 
     fn stop(&mut self, _hard: bool) -> Result<(), String> {

@@ -316,6 +316,10 @@ pub trait Driver {
     fn control(&mut self, what: &str, request: &J) -> Result<(), String>;
     /// Ends the agent: the program is ending.
     fn end(&mut self) {}
+    /// The Terminal was closed, and this program ends at once: what works
+    /// for the chat outside it is told to stop. What runs here is ended by
+    /// its guard.
+    fn closed(&mut self) {}
     /// Whether it follows a conversation that goes on in a Terminal: the
     /// program then keeps nothing, never keeps the computer awake, and
     /// gives way to a chat that starts there.

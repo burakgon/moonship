@@ -388,6 +388,54 @@ fn what_its_terminal_takes_back_is_gone_from_a_chat_of_its_own_which_goes_on() {
     assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
 }
 
+/// The server goes on with a turn whoever leaves. A chat that is closed ends
+/// what it asked for, as with an agent whose process is its own.
+#[test]
+fn closing_a_chat_stops_codex_there_and_the_sub_agents_that_still_work_for_it() {
+    let ms = agents();
+    stand_in(&ms);
+    let stops = || log(&ms).lines().filter(|line| line.starts_with("turn/interrupt ")).count();
+    // At work, as a chat and with Codex's own program in its Terminal.
+    for form in ["chat", "terminal"] {
+        let (id, mut client, _) = chat(&ms, &["--first", "slow words"]);
+        client.until(|l| l.contains("word3"));
+        let thread = thread(&ms);
+        if form == "terminal" {
+            assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+            ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {thread}"))));
+        }
+        ms.ok(&["close", &id]);
+        logs(&ms, &format!("turn/interrupt {thread} turnId="));
+    }
+    assert_eq!(stops(), 2);
+    // Its own turn is over, and a sub-agent's is not.
+    let (id, mut client, _) = chat(&ms, &["--first", "spawn slow words"]);
+    turn(&mut client, "done");
+    ms.ok(&["close", &id]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while stops() < 3 {
+        assert!(Instant::now() < deadline, "{}", log(&ms));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!log(&ms).contains(&format!("turn/interrupt {} ", thread(&ms))), "its own is over: {}", log(&ms));
+    // So does what a command left running.
+    let (id, mut client, _) = chat(&ms, &["--first", "behind pnpm dev"]);
+    turn(&mut client, "done");
+    ms.ok(&["close", &id]);
+    logs(&ms, &format!("thread/backgroundTerminals/clean {} open=behind-1", thread(&ms)));
+    // One with nothing to stop stops nothing; nor does one that is killed,
+    // which goes on where it was once it is opened again.
+    let (id, mut client, _) = chat(&ms, &["--first", "hello"]);
+    turn(&mut client, "done");
+    ms.ok(&["close", &id]);
+    let (_, mut client, _) = chat(&ms, &["--first", "slow end"]);
+    client.until(|l| l.contains("word3"));
+    let pid = process(&program(&ms, &["--first", "slow end"]).join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(stops(), 3, "{}", log(&ms));
+}
+
 #[test]
 fn what_a_sub_agent_asks_is_answered_in_a_chat_of_its_own() {
     let ms = agents();
