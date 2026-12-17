@@ -505,6 +505,9 @@ internal class ShotsTest : ProjectClient() {
             ui.waitUntil(10_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() == there }
         fun said(words: String) = waitFor(words, 20_000) { host.talk(terminal)?.items.orEmpty().any { it.kind == "text" && words in it.text } }
         Thread.sleep(1_000)
+        // It draws its prompt as Claude Code does, so that the chat can write there.
+        type("box")
+        waitFor("its prompt") { session.screen?.text?.contains("boxed") == true }
         type("count the frames")
         waitFor("answered there") { session.screen?.text?.contains("answered") == true }
         // Begun while its Terminal was in view, it did not turn by itself.
@@ -520,11 +523,18 @@ internal class ShotsTest : ProjectClient() {
         // It goes on there meanwhile.
         type("and the panes")
         said("Terminal answer to: and the panes")
+        // Written here, it goes into that Terminal, once.
+        ui.onNodeWithTag("chat-field").performTextInput("What about the list?")
+        ui.onNodeWithTag("chat-send").performClick()
+        said("Terminal answer to: What about the list?")
+        waitFor("sent once") { room.items.filter { it.kind == "user" && "What about the list?" in it.text }.map { it.state } == listOf("sent") }
+        // At work as its Status says, with or without a turn written down.
         type("status working")
         waitFor("at work there") { session.signal == Signal.Working }
-        type("append turn")
         waitFor("at work here") { room.state?.working == true }
         seen("chat-stop")
+        type("append turn")
+        waitFor("its steps") { room.items.any { it.kind == "step" } }
         Thread.sleep(600)
         capture("followed-works-$theme")
         // Back in its Terminal, nothing was asked and nothing stopped.
@@ -543,8 +553,21 @@ internal class ShotsTest : ProjectClient() {
         capture("followed-menu-$theme")
         click("chat-form")
         seen("chat")
+        // An approval its Terminal shows whole is answered here.
+        type("status blocked kind=permission")
+        type("menu")
+        waitFor("its card", 20_000) { room.asking != null }
+        val approval = ui.runOnUiThread { room.asking!!.id }
+        seen("allow-main-$approval")
+        Thread.sleep(800)
+        capture("followed-approval-$theme")
+        ui.onNodeWithTag("allow-main-$approval").performClick()
+        waitFor("answered") { room.asking == null }
+        type("status working")
+        waitFor("at work again") { session.signal == Signal.Working }
+        Thread.sleep(900)
         // What only its Terminal can answer leads there.
-        type("status blocked permission")
+        type("status blocked kind=question")
         waitFor("its card", 20_000) { room.asking != null }
         val card = ui.runOnUiThread { room.asking!!.id }
         seen("ask-terminal-$card")

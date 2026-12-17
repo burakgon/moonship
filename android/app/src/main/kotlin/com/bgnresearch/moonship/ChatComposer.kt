@@ -59,6 +59,9 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     val asking = chat?.asks?.isNotEmpty() == true
     // The trust question (`"trust":true`) takes no words: what is written goes into the queue.
     val beforehand = room.asking?.json?.optBoolean("trust") == true
+    // Words take the place of a no, where the card has one: what only its Terminal answers has none.
+    val refusable = !beforehand && room.asking?.json?.optJSONArray("choices")
+        ?.let { a -> (0 until a.length()).any { a.optJSONObject(it)?.optBoolean("no") == true } } == true
     var field by remember(room) { mutableStateOf(TextFieldValue(room.draft, TextRange(room.draft.length))) }
     LaunchedEffect(room.draft) { if (room.draft != field.text) field = TextFieldValue(room.draft, TextRange(room.draft.length)) }
     var sheet by remember(room) { mutableStateOf(false) }
@@ -71,8 +74,8 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
     val hint = when {
         room.editing != null -> t(R.string.chat_editing)
-        asking && !beforehand -> t(R.string.chat_hint_instead)
-        beforehand -> t(R.string.chat_hint_next)
+        refusable -> t(R.string.chat_hint_instead)
+        asking -> t(R.string.chat_hint_next)
         working -> t(R.string.chat_hint_add)
         // Only an empty conversation asks what to do; after a turn, the next step.
         room.items.any { it.kind == "turn" } -> t(R.string.chat_hint_next)
