@@ -1,0 +1,223 @@
+//! Claude Code's own questions on a card, and the answer to one: pressed and
+//! typed in the Terminal as a person would, each key once the screen shows
+//! what the one before it did.
+use super::{Follow, SHOWS, pasted, shows};
+use crate::chat::drive::asks::{self, Asks, Question};
+use crate::chat::drive::{Driver, Event};
+use crate::chat::js::J;
+use std::time::{Duration, Instant};
+
+/// How often the screen is looked at for what a key did.
+const LOOK: Duration = Duration::from_millis(15);
+const ELSE: &str = "The Terminal asks something else now.";
+const UNSENT: &str = "There is unsent text in the Terminal's own prompt.";
+
+/// What the screen shows while a dialog is answered.
+enum Seen {
+    /// The same still, as it is now.
+    Same(Asks),
+    /// The next of the questions asked at once, or what was answered.
+    Next(Asks),
+    /// A dialog it shows only part of.
+    Cut,
+    Gone,
+}
+
+impl Seen {
+    /// It was answered: neither it nor a part of it is there.
+    fn over(&self) -> bool {
+        matches!(self, Seen::Next(_) | Seen::Gone)
+    }
+}
+
+impl Follow {
+    /// The card of what one of Claude Code's own dialogs asks: another one
+    /// for another question, with no Status report between.
+    pub(super) fn dialog(&mut self, asks: Asks) {
+        let before = self.shown.replace(asks.clone());
+        if before.as_ref().is_some_and(|before| before.same(&asks)) {
+            return;
+        }
+        // A card the Status's words made is of the same ask.
+        let told = self.card.take_if(|_| before.is_none()).and_then(|card| card.str("id").map(str::to_owned));
+        self.asked_there();
+        self.asked += 1;
+        let id = told.unwrap_or_else(|| format!("ask-{}-{}", self.told.reports, self.asked));
+        (self.held, self.looking, self.menu) = (None, None, None);
+        let mut card = J::obj().with("id", id).with("kind", "ask").with("state", "open");
+        match &asks {
+            Asks::Question(question) => {
+                let choices: Vec<J> = question
+                    .choices
+                    .iter()
+                    .enumerate()
+                    .map(|(k, choice)| {
+                        let one = J::obj().with("id", (k + 1).to_string()).with("name", choice.name.as_str());
+                        if choice.about.is_empty() { one } else { one.with("about", choice.about.as_str()) }
+                    })
+                    .collect();
+                let mut one = J::obj().with("id", "q1").with("title", question.title.as_str()).with("own", true).with("choices", J::Arr(choices));
+                if question.many {
+                    one.set("many", true);
+                }
+                card = card.with("of", "choose").with("title", question.title.as_str()).with("questions", J::Arr(vec![one]));
+                if question.heads.is_empty() {
+                    // With no other to go on to, not answering it stops Claude.
+                    card.set("skip", "stop");
+                } else {
+                    card = card.with("number", (question.at + 1) as f64).with("count", question.heads.len() as f64);
+                }
+            }
+            Asks::Review(said) => {
+                let choices = vec![J::obj().with("id", "1").with("name", "Submit Answers").with("main", true), J::obj().with("id", "2").with("name", "Cancel").with("no", true)];
+                card = card.with("of", "allow").with("title", "Send these answers?").with("why", said.join("\n")).with("choices", J::Arr(choices));
+            }
+        }
+        if let Some(turn) = self.reader.turn() {
+            card.set("turn", turn);
+        }
+        card.set("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+        self.events.push(Event::Set(card.clone()));
+        self.card = Some(card);
+    }
+
+    /// A client's answer to the dialog of the card: the numbers of its
+    /// choices and words of one's own, or none of both to pass it over.
+    pub(super) fn choose(&mut self, asked: &Asks, answer: &J) -> Result<(), String> {
+        let after = match asked {
+            Asks::Question(question) => {
+                let values = answer.get("answers").and_then(|a| a.get("q1")).map(|v| v.as_arr().iter().filter_map(J::as_str).map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
+                let after = self.fill(asked, question, &values)?;
+                if !self.answered.contains(&question.at) {
+                    self.answered.push(question.at);
+                }
+                // Each was answered from a chat: what is shown before they
+                // go asks nothing new.
+                match after {
+                    Seen::Next(review @ Asks::Review(_)) if self.answered.len() == question.heads.len() => self.press(&review, b"1", Seen::over).ok(),
+                    after => Some(after),
+                }
+            }
+            Asks::Review(_) => {
+                let key = answer.str("choice").ok_or(ELSE)?;
+                if !matches!(self.seen(asked)?, Seen::Same(_)) {
+                    return Err(ELSE.into());
+                }
+                Some(self.press(asked, key.as_bytes(), Seen::over)?)
+            }
+        };
+        (self.card, self.shown) = (None, None);
+        if let Some(Seen::Next(next)) = after {
+            self.dialog(next);
+        }
+        Ok(())
+    }
+
+    /// Fills in the question on the screen and goes on: what is there after.
+    fn fill(&mut self, asked: &Asks, question: &Question, values: &[String]) -> Result<Seen, String> {
+        let own = question.choices.len() + 1;
+        let (numbers, words): (Vec<&String>, Vec<&String>) = values.iter().partition(|v| v.parse::<usize>().is_ok_and(|n| (1..own).contains(&n)));
+        let numbers: Vec<usize> = numbers.iter().filter_map(|n| n.parse().ok()).collect();
+        let words = pasted(words.first().map_or("", |w| w.trim()));
+        let Seen::Same(Asks::Question(mut now)) = self.seen(asked)? else { return Err(ELSE.into()) };
+        // Words typed there are the person's, unless they are these.
+        let typed = !now.own.name.is_empty();
+        if typed && (words.is_empty() || !shows(&now.own.name, &words)) {
+            return Err(UNSENT.into());
+        }
+        // In the row for one's own words a digit is a word.
+        if now.cursor == Some(own) && !typed {
+            now = self.step(asked, b"\x1b[A", |q| q.cursor != Some(own))?;
+        }
+        if numbers.is_empty() && words.is_empty() {
+            if question.heads.is_empty() {
+                self.stop(false)?;
+                return Ok(Seen::Gone);
+            }
+            return self.press(asked, b"\x1b[C", Seen::over);
+        }
+        if !question.many {
+            if let Some(number) = numbers.first().filter(|_| words.is_empty()) {
+                return self.press(asked, number.to_string().as_bytes(), Seen::over);
+            }
+            if now.cursor != Some(own) {
+                self.step(asked, own.to_string().as_bytes(), |q| q.cursor == Some(own))?;
+            }
+            if !typed {
+                self.type_own(asked, &words)?;
+            }
+            return self.press(asked, b"\r", Seen::over);
+        }
+        for (k, choice) in question.choices.iter().enumerate() {
+            let on = numbers.contains(&(k + 1));
+            if now.choices.get(k).is_some_and(|c| c.on) != on && !choice.name.is_empty() {
+                now = self.step(asked, (k + 1).to_string().as_bytes(), |q| q.choices.get(k).is_some_and(|c| c.on) == on)?;
+            }
+        }
+        if !words.is_empty() && !typed {
+            while now.cursor != Some(own) {
+                let before = now.cursor;
+                now = self.step(asked, b"\x1b[B", |q| q.cursor != before)?;
+            }
+            now = self.type_own(asked, &words)?;
+        }
+        // Down to the row that goes on.
+        while now.cursor.is_some() {
+            let before = now.cursor;
+            now = self.step(asked, b"\x1b[B", |q| q.cursor != before)?;
+        }
+        self.press(asked, b"\r", Seen::over)
+    }
+
+    /// Words of one's own, into their row, where the cursor is: pasted, so
+    /// that nothing in them acts as a key.
+    fn type_own(&mut self, asked: &Asks, words: &str) -> Result<Question, String> {
+        let modes = self.screen()?.modes();
+        if !modes.bracketed_paste {
+            return Err(ELSE.into());
+        }
+        self.step(asked, &modes.paste(words), |q| shows(&q.own.name, words))
+    }
+
+    /// A key that leaves the question there, and what it is then.
+    fn step(&mut self, asked: &Asks, keys: &[u8], done: impl Fn(&Question) -> bool) -> Result<Question, String> {
+        match self.press(asked, keys, |seen| matches!(seen, Seen::Same(Asks::Question(q)) if done(q)) || seen.over())? {
+            Seen::Same(Asks::Question(question)) => Ok(question),
+            _ => Err(ELSE.into()),
+        }
+    }
+
+    /// Writes `keys`, and waits until the screen shows what they do.
+    fn press(&mut self, asked: &Asks, keys: &[u8], done: impl Fn(&Seen) -> bool) -> Result<Seen, String> {
+        self.write(keys).map_err(|_| "The Terminal could not be written to.".to_owned())?;
+        let until = Instant::now() + SHOWS;
+        loop {
+            let seen = self.seen(asked)?;
+            if done(&seen) {
+                return Ok(seen);
+            }
+            if Instant::now() >= until {
+                return Err("The Terminal did not take the answer.".into());
+            }
+            std::thread::sleep(LOOK);
+        }
+    }
+
+    /// What the screen shows of the dialog, never half a frame of it.
+    fn seen(&self, asked: &Asks) -> Result<Seen, String> {
+        let until = Instant::now() + SHOWS / 4;
+        let screen = loop {
+            let screen = self.screen()?;
+            if !screen.modes().synchronized || Instant::now() >= until {
+                break screen;
+            }
+            std::thread::sleep(LOOK);
+        };
+        Ok(match asks::asks(&screen) {
+            Some(now) if now.same(asked) => Seen::Same(now),
+            Some(next) => Seen::Next(next),
+            None if asks::stands(&screen) => Seen::Cut,
+            None => Seen::Gone,
+        })
+    }
+}

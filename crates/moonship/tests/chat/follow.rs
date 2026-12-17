@@ -445,6 +445,125 @@ fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next(
     assert!(folded.contains(r#""choices":[]"#) && refused.contains("Answer it in the Terminal."), "{folded}\n{refused}");
 }
 
+/// Three questions asked at once, as the tool AskUserQuestion is given them.
+const THREE: &str = r#"[{"question":"Which database should the project use?","header":"Database","multiSelect":false,"options":[{"label":"SQLite (Recommended)","description":"One file."},{"label":"PostgreSQL","description":"A server."}]},{"question":"Which checks should run before a commit?\nAll of them take a minute.","header":"Checks","multiSelect":true,"options":[{"label":"Unit tests","description":"About 4 seconds."},{"label":"Clippy","description":"About 9 seconds."},{"label":"Format","description":"Under a second."}]},{"question":"Where does it go out?","header":"Release","multiSelect":false,"options":[{"label":"GitHub","description":"As a release."},{"label":"Nowhere yet","description":"It stays here."}]}]"#;
+
+/// The open card that asks `title`, in what came `before` or comes: its id
+/// and its line.
+fn card(client: &mut Client, before: &str, title: &str) -> (String, String) {
+    let of = |l: &str| {
+        let open = l.split(r#"{"id":"ask-"#).skip(1).find(|card| card.contains(r#""state":"open""#) && card.contains(title))?;
+        Some((format!("ask-{}", open.split('"').next()?), open.to_owned()))
+    };
+    before.lines().find_map(of).unwrap_or_else(|| client.until(|l| of(l).is_some()).last().and_then(|l| of(l)).unwrap())
+}
+
+/// What the chat tells until it took the answer to a question, or refused.
+fn chosen(client: &mut Client, ask: &str, values: &str) -> String {
+    client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":{values}}}}}"#)).join("\n")
+}
+
+#[test]
+fn claude_code_s_own_questions_are_answered_one_after_another_from_their_cards() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    records(&ms, "three", &[THREE.to_owned()]);
+    ms.ok(&["write", &id, "ask three\r"]);
+    let (first, asked) = card(&mut client, "", "Which database should the project use?");
+    assert!(asked.contains(r#""questions":[{"id":"q1","title":"Which database should the project use?","own":true,"choices":[{"id":"1","name":"SQLite (Recommended)","about":"One file."},{"id":"2","name":"PostgreSQL","about":"A server."}]}]"#), "{asked}");
+    assert!(asked.contains(r#""number":1,"count":3"#) && asked.contains(r#""action":{"id":"terminal","name":"Show Terminal"}"#) && !asked.contains("skip"), "{asked}");
+    // The answer is one key; the next question is a card of its own, at once.
+    let answered = chosen(&mut client, &first, r#"["2"]"#);
+    assert!(answered.contains(r#""ok":true"#), "{answered}\n{}", ms.ok(&["read", &id]));
+    let (second, asked) = card(&mut client, &answered, "Which checks should run before a commit?");
+    assert!(asked.contains(r#""title":"Which checks should run before a commit?\nAll of them take a minute.","own":true"#) && asked.contains(r#""many":true"#) && asked.contains(r#""number":2,"count":3"#), "{asked}");
+    assert_ne!(first, second);
+    // Several, and words of one's own beside them, which stay words.
+    let answered = chosen(&mut client, &second, r#"["1","3","2 more: lint\u001b[201~\r and links"]"#);
+    assert!(answered.contains(r#""ok":true"#), "{answered}\n{}", ms.ok(&["read", &id]));
+    let (third, asked) = card(&mut client, &answered, "Where does it go out?");
+    assert!(asked.contains(r#""number":3,"count":3"#) && !asked.contains("many"), "{asked}");
+    let answered = chosen(&mut client, &third, r#"["To both,\nin two lines"]"#);
+    assert!(answered.contains(r#""ok":true"#), "{answered}\n{}", ms.ok(&["read", &id]));
+    // Each was answered here: they go with no further question.
+    let after = answered + &client.until(|l| l.contains("Told: ")).join("\n");
+    assert!(after.contains("= PostgreSQL; ") && after.contains("= Unit tests, Format, 2 more: lint[201~\\n and links; ") && after.contains("= To both,\\nin two lines"), "{after}");
+    assert!(!after.contains("Send these answers?") && !after.contains(r#""by":"Terminal"}"#), "{after}");
+    assert_eq!(log(&ms).lines().filter(|l| l.starts_with("chose")).collect::<Vec<_>>(), ["chose 2", "chose 1", "chose 3", "chose 3", "chose 1"], "{}", log(&ms));
+}
+
+#[test]
+fn a_question_answered_in_the_terminal_gives_way_to_the_next_and_what_was_answered_is_shown_before_it_goes() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    records(&ms, "three", &[THREE.to_owned()]);
+    ms.ok(&["write", &id, "ask three\r"]);
+    let (first, _) = card(&mut client, "", "Which database should the project use?");
+    ms.ok(&["write", &id, "1"]);
+    let lines = client.until(|l| l.contains("Which checks should")).join("\n");
+    let (second, _) = card(&mut client, &lines, "Which checks should");
+    assert!(lines.contains(&format!(r#""id":"{first}""#)) && lines.contains(r#""answer":{"by":"Terminal"}"#), "{lines}");
+    let late = chosen(&mut client, &first, r#"["2"]"#);
+    assert!(late.contains("Terminal answered it already."), "{late}");
+    // Ticked there, it is the same question still, and what is chosen here
+    // is what counts.
+    ms.ok(&["write", &id, "2"]);
+    shows(&ms, &id, "    2. [✔] Clippy");
+    std::thread::sleep(Duration::from_millis(600));
+    let answered = chosen(&mut client, &second, r#"["3"]"#);
+    assert!(answered.contains(r#""ok":true"#), "{answered}\n{}", ms.ok(&["read", &id]));
+    let (third, _) = card(&mut client, &answered, "Where does it go out?");
+    // Passed over: it goes without an answer, once the person says so.
+    let passed = chosen(&mut client, &third, "[]");
+    assert!(passed.contains(r#""ok":true"#), "{passed}");
+    let (review, asked) = card(&mut client, &passed, "Send these answers?");
+    assert!(asked.contains(r#""of":"allow""#) && asked.contains(r#""why":"Database: SQLite (Recommended)\nChecks: Format\nRelease: Not answered""#), "{asked}");
+    let sent = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{review}","choice":"1"}}"#)).join("\n");
+    assert!(sent.contains(r#""ok":true"#), "{sent}");
+    let told = sent + &client.until(|l| l.contains("Told: ")).pop().unwrap();
+    assert!(told.contains("= SQLite (Recommended); ") && told.contains("= Format; ") && told.contains("= none"), "{told}");
+}
+
+#[test]
+fn a_lone_question_passed_over_stops_claude_and_words_typed_there_are_the_person_s() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    records(&ms, "one", &[r#"[{"question":"Tea or coffee?","header":"Drink","multiSelect":false,"options":[{"label":"Tea","description":"Hot."},{"label":"Coffee","description":"Hot, too."}]}]"#.to_owned()]);
+    ms.ok(&["write", &id, "ask one\r"]);
+    let (ask, asked) = card(&mut client, "", "Tea or coffee?");
+    assert!(asked.contains(r#""skip":"stop""#) && !asked.contains("number"), "{asked}");
+    // Someone writes an answer there: it is not written over.
+    ms.ok(&["write", &id, "3"]);
+    ms.ok(&["write", &id, "Wat"]);
+    shows(&ms, &id, "  ❯ 3. Wat");
+    let refused = chosen(&mut client, &ask, r#"["1"]"#);
+    assert!(refused.contains("There is unsent text in the Terminal's own prompt."), "{refused}");
+    assert!(!log(&ms).contains("answers"), "{}", log(&ms));
+    ms.ok(&["write", &id, "er\r"]);
+    client.until(|l| l.contains("Told: Tea or coffee? = Water"));
+    // Asked again: passed over, it is one Esc, and the turn ends stopped.
+    ms.ok(&["write", &id, "ask one\r"]);
+    let (ask, _) = card(&mut client, "", "Tea or coffee?");
+    let passed = chosen(&mut client, &ask, "[]");
+    assert!(passed.contains(r#""ok":true"#), "{passed}");
+    if !passed.contains(r#""end":"stopped""#) {
+        client.until(|l| l.contains(r#""end":"stopped""#));
+    }
+    assert_eq!(log(&ms).lines().filter(|l| matches!(*l, "esc" | "declined")).collect::<Vec<_>>(), ["esc", "declined"]);
+    // One whose dialog cannot be read is told in the Status's words, and
+    // answered there.
+    let msg = "YW5zd2VyOiBUZWEgb3IgY29mZmVlPyAoVGVhIChSZWNvbW1lbmRlZCkgwrcgQ29mZmVlKQ==";
+    ms.ok(&["write", &id, &format!("status blocked kind=question:msg={msg}\r")]);
+    let (_, asked) = card(&mut client, "", "Tea or coffee?");
+    assert!(asked.contains(r#""of":"allow","title":"Tea or coffee?","why":"Tea (Recommended) · Coffee""#) && asked.contains(r#""choices":[]"#), "{asked}");
+}
+
 fn logged_once(ms: &Moonship, line: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !log(ms).lines().any(|l| l == line) {

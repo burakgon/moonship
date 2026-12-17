@@ -43,7 +43,7 @@ fn folded(text: &str) -> bool {
 }
 
 /// A row's text, and its text with spaces for what is drawn dim.
-fn row(screen: &Screen, at: usize, from: usize) -> (String, String) {
+pub(super) fn row(screen: &Screen, at: usize, from: usize) -> (String, String) {
     let (mut all, mut bright) = (String::new(), String::new());
     // The second half of a wide character shows nothing.
     for cell in screen.line(at).iter().skip(from).filter(|cell| cell.width() > 0) {
@@ -60,7 +60,7 @@ fn row(screen: &Screen, at: usize, from: usize) -> (String, String) {
 
 /// Whether the screen broke a line between two of its rows: what comes next
 /// had no room left, beside the column it keeps free.
-fn broke(above: &str, below: &str, cols: usize) -> bool {
+pub(super) fn broke(above: &str, below: &str, cols: usize) -> bool {
     let next = below.split_whitespace().next().unwrap_or_default();
     above.chars().count() + 1 + next.chars().count() >= cols
 }
@@ -68,7 +68,7 @@ fn broke(above: &str, below: &str, cols: usize) -> bool {
 /// The rows of a line the screen broke, as the line was: with a space
 /// between two, but none inside a path longer than a row, which it broke,
 /// too.
-fn joined<'a>(rows: impl IntoIterator<Item = &'a str>, cols: usize) -> String {
+pub(super) fn joined<'a>(rows: impl IntoIterator<Item = &'a str>, cols: usize) -> String {
     let (mut line, mut full) = (String::new(), false);
     for row in rows {
         let words = row.trim();
@@ -84,7 +84,7 @@ fn joined<'a>(rows: impl IntoIterator<Item = &'a str>, cols: usize) -> String {
     line
 }
 
-fn rule(screen: &Screen, at: usize) -> bool {
+pub(super) fn rule(screen: &Screen, at: usize) -> bool {
     let (text, _) = row(screen, at, 0);
     text.chars().count() + 1 >= screen.size().0 as usize && text.chars().all(|c| c == '─')
 }

@@ -7,6 +7,7 @@
 //! answer on the screen. Nothing of it is kept: it ends a minute after its
 //! last client, or once the Terminal, its conversation or its program is
 //! gone.
+use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::Transcript;
 use super::{Driver, Event, Message};
@@ -17,6 +18,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+mod asked;
 
 /// How often the transcript and the Core are looked at while a client is
 /// there.
@@ -39,6 +42,10 @@ const LANDS: Duration = Duration::from_secs(20);
 /// How long what a message opened in the Terminal in place of its prompt
 /// may stand before the chat tells of it.
 const DRAWN: Duration = Duration::from_millis(1500);
+
+/// How long the card of a question waits for its dialog: Claude Code draws
+/// it right after its Status tells of it.
+const HELD: Duration = Duration::from_millis(600);
 
 /// A client's message on its way into the Terminal.
 #[derive(Debug)]
@@ -109,6 +116,12 @@ pub struct Follow {
     /// by it, or by a new question on the screen; kept once a client
     /// answered, until it asks no more.
     asking: Option<u64>,
+    /// What Claude Code asks with a dialog of its own, as the screen showed
+    /// it last; which of several questions clients answered; and until when
+    /// the card waits for the dialog.
+    shown: Option<Asks>,
+    answered: Vec<usize>,
+    held: Option<Instant>,
     lands: Duration,
     /// A message was taken: by then the prompt is back, or Claude Code works
     /// or asks, else it shows something of its own there.
@@ -159,6 +172,9 @@ impl Follow {
             menu: None,
             looking: None,
             asking: None,
+            shown: None,
+            answered: Vec::new(),
+            held: None,
             lands: std::env::var("MOONSHIP_FOLLOW_LANDS_MS").ok().and_then(|ms| ms.parse().ok()).map_or(LANDS, Duration::from_millis),
             drawn: None,
             notes: 0,
@@ -194,9 +210,7 @@ impl Follow {
         // A card answered there ends before what came after it is read; one
         // that Stop's Esc refused goes with its turn.
         if !asks {
-            self.asking = None;
-            self.menu = None;
-            self.looking = None;
+            (self.asking, self.menu, self.looking, self.shown, self.held) = (None, None, None, None, None);
             self.asked_there();
         }
         if told.session != self.told.session {
@@ -222,7 +236,15 @@ impl Follow {
         self.grow();
         if asks && self.asking != Some(self.told.reports) {
             self.asked_there();
-            self.ask_card();
+            self.asking = Some(self.told.reports);
+            self.shown = None;
+            self.answered.clear();
+            if self.told.kind == "question" {
+                self.held = Some(Instant::now() + HELD);
+                self.look();
+            } else {
+                self.ask_card();
+            }
         }
         self.tell_state();
     }
@@ -318,7 +340,22 @@ impl Follow {
         if self.asking.is_none() {
             return;
         }
-        let Some(menu) = self.screen().ok().as_ref().and_then(prompt::menu) else { return };
+        let screen = self.screen().ok().filter(|screen| !screen.modes().synchronized);
+        if let Some(asks) = screen.as_ref().and_then(asks::asks) {
+            return self.dialog(asks);
+        }
+        // Answered there: the Status tells of it, or the next question.
+        if self.shown.is_some() {
+            return;
+        }
+        if let Some(until) = self.held {
+            if Instant::now() >= until {
+                self.held = None;
+                self.ask_card();
+            }
+            return;
+        }
+        let Some(menu) = screen.as_ref().and_then(prompt::menu) else { return };
         if self.menu.as_ref().is_some_and(|before| !before.same(&menu)) {
             self.asked_there();
             return self.ask_card();
@@ -623,6 +660,20 @@ impl Follow {
     }
 }
 
+impl Follow {
+    /// Words with an answer are the next message, once the prompt is back:
+    /// a no ends Claude Code's turn.
+    fn say_after(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+        if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
+            let id = format!("{}-words", ask.str("id").unwrap_or_default());
+            self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sending")));
+            let message = Message { id: &id, key: "", text: words, files: &[], steer: false };
+            self.send(&message)?;
+        }
+        Ok(())
+    }
+}
+
 impl Driver for Follow {
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         Err("It goes on in its Terminal already.".into())
@@ -685,6 +736,9 @@ impl Driver for Follow {
             // The Core went, as for an update: the next is asked.
             Err(_) => self.core = None,
         }
+        if self.held.is_some() {
+            self.next = now + STEP;
+        }
     }
 
     fn events(&mut self) -> Vec<Event> {
@@ -694,9 +748,7 @@ impl Driver for Follow {
     /// Typed into the Terminal, one message at a time; the files as their
     /// paths. The turn is the transcript's.
     fn send(&mut self, message: &Message) -> Result<bool, String> {
-        // As a paste keeps them: no control character but tabs and line ends.
-        let text = message.text.trim_end().replace("\r\n", "\n").replace('\r', "\n");
-        let mut words: String = text.chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect();
+        let mut words = pasted(message.text.trim_end());
         // A paste that begins with `!` runs as a command in Claude Code's
         // prompt: a space before it keeps it words, as Claude keeps them.
         if words.starts_with('!') {
@@ -717,6 +769,10 @@ impl Driver for Follow {
     /// The number of the answer, pressed once the screen still shows the
     /// same question with the same answers.
     fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
+        if let Some(asked) = self.shown.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id"))) {
+            self.choose(&asked, answer)?;
+            return self.say_after(ask, answer);
+        }
         let menu = self.menu.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id") && !c.arr("choices").is_empty())).ok_or("Answer it in the Terminal.")?;
         let number: u32 = answer.str("choice").and_then(|c| c.parse().ok()).ok_or("That is not one of the choices.")?;
         if !prompt::menu(&self.screen()?).is_some_and(|now| now.same(&menu)) || !menu.answers.iter().any(|(n, _)| *n == number) {
@@ -724,15 +780,7 @@ impl Driver for Follow {
         }
         self.write(number.to_string().as_bytes())?;
         self.card = None;
-        // Words with the answer are the next message, once the prompt is
-        // back: a no ends Claude Code's turn.
-        if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
-            let id = format!("{}-words", ask.str("id").unwrap_or_default());
-            self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sending")));
-            let message = Message { id: &id, key: "", text: words, files: &[], steer: false };
-            self.send(&message)?;
-        }
-        Ok(())
+        self.say_after(ask, answer)
     }
 
     /// One Esc into the Terminal, as a person stops Claude Code there; never
@@ -765,6 +813,11 @@ impl Driver for Follow {
     fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
         Err("Do it in the Terminal.".into())
     }
+}
+
+/// Words as a paste keeps them: no control character but tabs and line ends.
+fn pasted(words: &str) -> String {
+    words.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect()
 }
 
 /// A question as the Status tells it, and the answers it offers behind it:

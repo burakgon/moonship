@@ -4,6 +4,7 @@
 //! file beside this one.
 
 pub mod acp;
+pub mod asks;
 pub mod claude;
 pub mod codex;
 pub mod process;

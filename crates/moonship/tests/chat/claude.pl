@@ -57,7 +57,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $n = 0;
     # Key by key, as a real one: Esc stops what it does.
     system('stty', '-icanon') if -t STDIN;
-    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0);
+    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef);
     my ($rows, $cols) = ((-t STDIN ? `stty size` : '') =~ /^(\d+) (\d+)/);
     ($rows, $cols) = (24, 80) unless $rows;
     my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
@@ -80,6 +80,35 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # part), higher where its words are long; or a picker (/model). What it
     # says goes on above.
     my $high = 12;
+    # The dialog of its own questions, as Claude Code 2.1.351 draws it:
+    # $ask has the questions, which one is shown (one past the last is what
+    # was answered), the row the cursor is on, and of each what is ticked,
+    # typed and answered.
+    my $asks = sub {
+        my ($q, $n) = ($ask->{questions}[$ask->{at}], scalar @{ $ask->{questions} });
+        my $grey = "\e[2m\e[37m";
+        my $tabs = join ' ', map { my $named = " $_->[0]" . ($_->[1] ? ' ✔ ' : ' '); $_->[2] ? "\e[1m\e[7m$named\e[0m" : $named }
+            (map { [$ask->{questions}[$_]{header}, $ask->{said}[$_] ne '', $_ == $ask->{at}] } 0 .. $n - 1), ['Submit', 0, $ask->{at} == $n];
+        my @rows = ("\e[0m" . ('─' x $cols), $n == 1 ? "  \e[1mAsk\e[0m$grey · \e[0m$q->{header}" : "  \e[1mAsk\e[0m $tabs", '');
+        my $row = sub { my ($at, $words) = @_; my $on = $ask->{cursor} == $at; ($on ? "  \e[94m❯\e[0m" : '   ') . " $grey" . ($at + 1) . ".\e[0m " . ($on ? "\e[94m" : '') . "$words\e[0m" };
+        if ($ask->{at} == $n) {
+            push @rows, map { "  \e[1m$ask->{questions}[$_]{header}:\e[0m  " . ($ask->{said}[$_] eq '' ? "${grey}Not answered\e[0m" : $ask->{said}[$_]) } 0 .. $n - 1;
+            return (@rows, '', $row->(0, 'Submit answers'), $row->(1, 'Cancel'), '', "  $grey↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\e[0m");
+        }
+        my @asked = map { $fold->($_, $cols - 6, '') } split /\n/, $q->{question};
+        push @rows, map { (@asked > 1 ? "  \e[2m│\e[0m " : '  ') . $_ } @asked;
+        my ($many, @o) = ($q->{multiSelect}, @{ $q->{options} });
+        my $box = sub { $many ? ($ask->{on}[$ask->{at}]{$_[0]} ? "\e[92m[✔]\e[0m " : '[ ] ') : '' };
+        my $in = ' ' x ($many ? 11 : 7);
+        for my $k (0 .. $#o) {
+            push @rows, $row->($k, $box->($k) . $o[$k]{label}), map { "$in$grey$_\e[0m" } $fold->($o[$k]{description}, $cols - length($in) - 2, '');
+        }
+        my $own = $ask->{words}[$ask->{at}];
+        my @own = split /\n/, $own;
+        push @rows, $row->(scalar @o, $box->(scalar @o) . ($own eq '' ? ($ask->{cursor} == @o ? "\e[39m\e[2m" : "\e[37m") . 'Type something else' : "\e[39m$own[0]")), map { "$in$_" } @own[1 .. $#own];
+        push @rows, ($ask->{cursor} > @o ? "  \e[94m❯\e[0m    " : ' ' x 7) . "\e[1m" . ($n == 1 ? 'Submit' : 'Next') . "\e[0m" if $many;
+        (@rows, '', "  $grey↑/↓ to navigate · " . ($n == 1 ? '' : '←/→ to switch · ') . ($many ? 'space to toggle' : 'enter to select') . " · esc to cancel\e[0m")
+    };
     my $draw = sub {
         return unless $box;
         my $rule = "\e[37m" . ('─' x $cols) . "\e[0m";
@@ -87,7 +116,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my $shown = $typed; utf8::decode($shown);
         my $more = $menu eq 'file' ? 'Yes, allow all edits during this session' : "Yes, and don't ask again for printf $menu";
         my @answers = (" \e[34m❯\e[0m \e[2m1. \e[0mYes", $fold->("   2. $more", $cols - 1, ' ' x 6), "   \e[2m3. \e[0mNo", '', " \e[2mesc to cancel\e[0m");
-        my @rows = $picker
+        my @rows = $ask
+            ? $asks->()
+            : $picker
             ? ('  Select model', "  \e[34m❯\e[0m 1. Default (recommended)", '    2. Haiku 5.5', '', '  esc to cancel')
             : $menu eq 'file'
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Create file', ' b.txt', $dashes, '    1 y', $dashes, ' Do you want to create b.txt?', @answers)
@@ -103,6 +134,55 @@ unless (grep { $_ eq '-p' } @ARGV) {
         print "\e8";
     };
     my $say = sub { if ($box) { print "\e7\e[" . ($rows - 12) . ";1H\n$_[0]\e8" } else { print "$_[0]\n" } };
+    # A question answered, the next is shown, and at last it is told.
+    my $over = sub {
+        my ($told, $refused) = @_;
+        my $input = { questions => $ask->{questions} };
+        my $id = $ask->{id};
+        $ask = undef;
+        logged($refused ? 'declined' : "answers $told");
+        $write->($json->encode({ type => 'assistant', uuid => "aa-$id", timestamp => '2026-12-16T15:00:07.000Z', message => { id => "m-$id", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_$id", name => 'AskUserQuestion', input => $input }] } }) . "\n"
+            . $json->encode({ type => 'user', uuid => "ar-$id", timestamp => '2026-12-16T15:00:08.000Z', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_$id", content => $refused ? "The user doesn't want to proceed with this tool use." : $told, is_error => $refused ? JSON::PP::true : JSON::PP::false }] } }) . "\n"
+            . ($refused ? $json->encode({ type => 'user', uuid => "ai-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user for tool use]' }] } })
+                : $json->encode({ type => 'assistant', uuid => "at-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { id => "mt-$id", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Told: $told" }] } })) . "\n");
+        print "\e]7501;state=idle:app=claude-code\e\\"; $working = 0; $draw->();
+    };
+    my $next = sub {
+        ($ask->{at}, $ask->{cursor}) = ($ask->{at} + 1, 0);
+        my @q = @{ $ask->{questions} };
+        return $draw->() unless @q == 1 && $ask->{at} == 1;
+        $over->("$q[0]{question} = $ask->{said}[0]");
+    };
+    my $asked = sub {
+        my ($key) = @_;
+        my @q = @{ $ask->{questions} };
+        my $at = $ask->{at};
+        if ($key eq 'esc') { logged('esc'); return $over->('', 1) }
+        if ($at == @q) {
+            logged("chose $key") if $key =~ /^[12]$/;
+            return $over->(join '; ', map { "$q[$_]{question} = " . ($ask->{said}[$_] eq '' ? 'none' : $ask->{said}[$_]) } 0 .. $#q) if $key eq '1';
+            return $over->('', 1) if $key eq '2';
+            return;
+        }
+        my ($many, @o) = ($q[$at]{multiSelect}, @{ $q[$at]{options} });
+        my $ticked = sub { join ', ', map({ $o[$_]{label} } grep { $ask->{on}[$at]{$_} } 0 .. $#o), ($ask->{words}[$at] ne '' ? $ask->{words}[$at] : ()) };
+        my $last = @o + ($many ? 1 : 0);
+        if ($key eq 'up') { $ask->{cursor}-- if $ask->{cursor} > 0 }
+        elsif ($key eq 'down') { $ask->{cursor}++ if $ask->{cursor} < $last }
+        elsif ($key eq 'right') { return $next->() if @q > 1; $ask->{cursor} = $last if $many }
+        elsif ($key eq "\r") {
+            if ($many) { if ($ask->{cursor} > @o) { $ask->{said}[$at] = $ticked->(); return $next->() } }
+            else { my $said = $ask->{cursor} == @o ? $ask->{words}[$at] : $o[$ask->{cursor}]{label}; if ($said ne '') { $ask->{said}[$at] = $said; return $next->() } }
+        }
+        elsif ($ask->{cursor} == @o) { $ask->{words}[$at] .= $key; $ask->{on}[$at]{ scalar @o } = 1 }
+        elsif ($key =~ /^\d$/ && $key >= 1 && $key <= @o + 1) {
+            logged("chose $key");
+            if ($many) { $ask->{on}[$at]{ $key - 1 } ^= 1 }
+            elsif ($key > @o) { $ask->{cursor} = $key - 1 }
+            else { $ask->{said}[$at] = $o[$key - 1]{label}; return $next->() }
+        }
+        $draw->();
+    };
     $SIG{TERM} = sub { print "\e[r"; exit 0 };
     while (sysread(STDIN, my $key, 1)) {
         if ($key eq "\e") {
@@ -113,16 +193,19 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 my $paste = '';
                 $paste .= $key while $paste !~ /\e\[201~$/ && sysread(STDIN, $key, 1);
                 $paste =~ s/\e\[201~$//; $paste =~ s/\r\n?/\n/g;
+                if ($ask) { logged('pasted', length $paste); my $words = $paste; utf8::decode($words); $asked->($words); next }
                 my $lines = () = $paste =~ /\n/g;
                 if ($lines > 1) { $pasted = $paste; $pastes++; $typed .= "[Pasted text #$pastes +" . ($lines + 1) . " lines]" } else { $typed .= $paste }
                 logged('pasted', length $paste); $draw->(); next
             }
             if ($picker) { $picker = 0; $draw->(); next }
+            if ($ask) { $asked->({ '' => 'esc', '[A' => 'up', '[B' => 'down', '[C' => 'right' }->{$more} // ''); next }
             logged('esc');
             # As Claude Code's own: what ran is cut off, in its transcript.
             $write->($json->encode({ type => 'user', uuid => "ti-$$-$n", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] } }) . "\n") if $working;
             print "\e]7501;state=idle:app=claude-code\e\\"; $say->('stopped'); ($typed, $working, $menu, $pasted) = ('', 0, '', undef); $draw->(); next
         }
+        if ($ask) { $asked->($key eq "\n" ? "\r" : $key); next }
         if ($menu ne '') { if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; $draw->() } next }
         next if $picker;
         # Ctrl+S puts what is typed aside, and brings it back.
@@ -144,11 +227,23 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
         if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }
+        # Asks what the test wrote, as the tool AskUserQuestion is given it.
+        if ($line =~ /^ask (\w+)$/) {
+            require MIME::Base64;
+            open my $asking, '<', "$ENV{HOME}/records/$1.jsonl" or die "no question $1";
+            my $q = $json->decode(join '', <$asking>);
+            $ask = { id => "$$-" . ++$n, questions => $q, at => 0, cursor => 0, said => [map { '' } @$q], words => [map { '' } @$q], on => [map { {} } @$q] };
+            my $msg = "answer: $q->[0]{question} (" . join(' · ', map { $_->{label} } @{ $q->[0]{options} }) . ')';
+            $msg =~ s/\n/ /g; utf8::encode($msg);
+            $write->($json->encode({ type => 'user', uuid => "ua-$ask->{id}", timestamp => '2026-12-16T15:00:06.000Z', message => { role => 'user', content => 'Ask me' } }) . "\n");
+            print "\e]7501;state=blocked:app=claude-code:kind=question:msg=" . MIME::Base64::encode_base64($msg, '') . "\e\\";
+            $working = 1; $draw->(); next
+        }
         if ($line eq '/model') { $picker = 1; $draw->(); next }
         if ($line eq 'swallow') { $swallow = 1; $say->('swallowing'); next }
         if ($line eq 'deaf') { $deaf = 1; $say->('deaf'); next }
         # What its hooks tell Moonship: `status working` and the like.
-        if ($line =~ /^status (\w+)(?: (.+))?$/) { $working = $1 =~ /^(working|blocked)$/; print "\e]7501;state=$1:app=claude-code" . ($2 ? ":$2" : '') . "\e\\"; $say->('told'); $draw->(); next }
+        if (my ($state, $more) = $line =~ /^status (\w+)(?: (.+))?$/) { $working = $state =~ /^(working|blocked)$/; print "\e]7501;state=$state:app=claude-code" . ($more ? ":$more" : '') . "\e\\"; $say->('told'); $draw->(); next }
         # Records the test wrote, as Claude Code writes them while it works.
         if ($line =~ /^append (\w+)$/) {
             open my $records, '<', "$ENV{HOME}/records/$1.jsonl" or die "no records $1";
