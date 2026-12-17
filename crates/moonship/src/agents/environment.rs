@@ -55,13 +55,13 @@ pub(crate) fn publishing_env(cmd: &mut Command, github: bool) {
 }
 
 /// Resume trusts only a bare name. Never run a path from a report.
-pub fn resolve(agent: super::Agent) -> Option<PathBuf> {
+pub fn resolve(agent: &str) -> Option<PathBuf> {
     LOGIN.get_or_init(probe).as_ref().and_then(|login| {
         std::env::split_paths(&login.path)
             .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(agent.name()))
+            .map(|dir| dir.join(agent))
             .find(|file| sys::executable(file))
-    }).or_else(|| agent.program())
+    }).or_else(|| crate::directory::program(agent))
 }
 
 /// The shell does not choose the executable. In particular a workspace

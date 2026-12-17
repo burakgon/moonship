@@ -81,8 +81,8 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
     let name = path.file_name().and_then(|n| n.to_str()).filter(|n| agents::interactive(n)).ok_or("Unknown agent")?;
     let path = if path.is_absolute() {
         path.to_owned()
-    } else if let Some(agent) = Agent::named(program) {
-        agents::resolve(agent).ok_or("Agent unavailable")?
+    } else if program == name {
+        agents::resolve(name).ok_or("Agent unavailable")?
     } else {
         return Err("Unknown agent".into());
     };

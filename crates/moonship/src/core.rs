@@ -598,13 +598,19 @@ impl Core {
             return;
         }
         let top = t.pid;
-        let Some(pid) = sys::process(top).map(|program| if program.foreground > 0 { program.foreground } else { top }) else { return };
-        let told = self.layout.resume(id, pid);
-        // One that tells by itself knows best.
-        if told.is_some_and(|told| told.time > 0) {
-            return;
-        }
-        let known = told.and_then(|told| antigravity::resumes(&told.argv));
+        let kept = self.layout.resumes_by(id).filter(|(_, told)| told.time == 0).find_map(|(pid, told)| Some((pid, antigravity::resumes(&told.argv)?)));
+        let (known, pid) = match kept {
+            Some((pid, known)) => (Some(known), pid),
+            None => {
+                let front = sys::process(top).map(|program| if program.foreground > 0 { program.foreground } else { top });
+                let Some(pid) = front.and_then(antigravity::in_front) else { return };
+                // One that tells by itself knows best.
+                if self.layout.resume(id, pid).is_some() {
+                    return;
+                }
+                (None, pid)
+            }
+        };
         let talks = self.layout.talks();
         let (shows, server) = antigravity::shows(pid).unzip();
         if known != shows {
@@ -618,8 +624,11 @@ impl Core {
                 self.layout.set_resume(id, pid, Resume { started: process.started, depth: depth_below(pid, top), uid: sys::uid(), time: 0, argv, cwd: String::new(), folder });
             }
         }
-        // Its server may be heard a moment after.
-        self.layout.serves(pid, server.flatten().is_some());
+        // Its server may be heard a moment after. Once it was, the chat says
+        // itself when it does not answer.
+        if server.flatten().is_some() {
+            self.layout.serves(pid, true);
+        }
         self.layout_changed |= self.layout.talks() != talks;
     }
 

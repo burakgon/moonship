@@ -1,0 +1,342 @@
+//! The conversation an Antigravity in a Terminal has, shown as a chat:
+//! joined at the server in its own program (ADR 0023), which says nowhere
+//! but in the lock it holds which one it shows. `agy.pl` stands in for it.
+use super::claude::send;
+use super::follow::say;
+use super::joined::{answer, card, listed, talks, turn};
+use super::*;
+
+/// A Terminal running Antigravity's own program, the stand-in.
+fn agy_terminal(ms: &Moonship) -> String {
+    write_program(&ms.dir.join("bin/agy"), include_str!("agy.pl").as_bytes());
+    let id = ms.open(&["agy"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Antigravity in a terminal")));
+    id
+}
+
+/// One that said something already, and a client of its chat.
+fn joined(ms: &Moonship) -> (String, Client) {
+    let id = agy_terminal(ms);
+    say(ms, &id, "hello", "• You said: hello", 1);
+    talks(ms, &id);
+    let (client, _) = Client::reach(ms, &id);
+    (id, client)
+}
+
+/// Waits until the stand-in logged a line with `wanted` in it.
+fn logs(ms: &Moonship, wanted: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let log = std::fs::read_to_string(ms.dir.join("home/agy.log")).unwrap_or_default();
+        if let Some(line) = log.lines().find(|line| line.contains(wanted)) {
+            return line.to_owned();
+        }
+        assert!(Instant::now() < deadline, "no {wanted}:\n{log}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn shows(ms: &Moonship, id: &str, line: &str) {
+    ms.wait_for_screen(id, |rows| rows.iter().any(|r| r.trim() == line));
+}
+
+#[test]
+fn an_antigravity_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said_here() {
+    let ms = agents();
+    let id = agy_terminal(&ms);
+    assert!(!listed(&ms, &id), "nothing was said yet");
+    say(&ms, &id, "hello from there", "• You said: hello from there", 1);
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains(r#""agent":"antigravity","name":"Antigravity","folder":"/"#), "{first}");
+    assert!(first.contains(r#""text":"hello from there","files":[],"state":"sent","by":"Terminal""#), "{first}");
+    assert!(first.contains(r#""text":"You said: hello from there""#) && first.contains(r#""end":"done""#), "{first}");
+    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","compact"]"#), "{first}");
+    let first = if first.contains("Gemini") { first } else { client.until(|l| l.contains("Gemini")).pop().unwrap() };
+    assert!(first.contains(r#""shown":"Gemini 4 Neon (Low)","locked":true"#) && first.contains(r#""context":{"used":1234,"of":512000}"#), "{first}");
+    // What is said there comes as it is said, word by word.
+    ms.ok(&["write", &id, "and more\r"]);
+    let more = turn(&mut client, "done");
+    assert!(more.contains(r#""text":"and more","files":[],"state":"sent","by":"Terminal""#) && more.contains(r#""grow":{"#), "{more}");
+    assert!(more.contains(r#""text":"You said: and more"}"#), "{more}");
+    // What is said here is there, too, and is this chat's own.
+    let sent = send(&mut client, "from the chat");
+    let ours = turn(&mut client, "done");
+    assert!(ours.contains(&format!(r#""id":"{sent}","kind":"user""#)) && ours.contains(r#""state":"sent""#) && !ours.contains(r#""by":"Terminal""#), "{ours}");
+    assert!(ours.contains("You said: from the chat"), "{ours}");
+    shows(&ms, &id, "> from the chat");
+    // Into an answer that runs: one turn.
+    send(&mut client, "slow one");
+    let begun = client.until(|l| l.contains("word3")).join("\n");
+    send(&mut client, "and this");
+    let turned = begun + &turn(&mut client, "done");
+    assert!(turned.contains("You said: and this"), "{turned}");
+    assert_eq!(turned.matches(r#""kind":"turn""#).count(), 2, "begun and ended once: {turned}");
+    // Stopped, what it said stays; what it had not read waits for more.
+    send(&mut client, "slow two");
+    client.until(|l| l.contains("word3"));
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
+    let stopped = turn(&mut client, "stopped");
+    assert!(!stopped.contains(r#""gone""#) && !stopped.contains("reads your last message"), "{stopped}");
+    shows(&ms, &id, "interrupted");
+    // Commands of its own program are not the server's, one of those is.
+    let refused = client.ask_lines(r#"{"do":"send","text":"/usage"}"#).join("\n");
+    assert!(refused.contains(r#""state":"failed","why":"Antigravity takes /usage in the Terminal only.""#), "{refused}");
+    let commands = client.ask(r#"{"do":"commands"}"#);
+    assert!(commands.contains(r#"{"name":"/goal","about":"About goal","hint":""}"#) && !commands.contains("/clear"), "{commands}");
+    send(&mut client, "/goal ten tests");
+    assert!(turn(&mut client, "done").contains("You said: /goal ten tests"));
+    logs(&ms, r#""items":[{"item":{"slashCommand":{"info":{"name":"goal","type":"SLASH_COMMAND_TYPE_PROMPT"}}}},{"text":" ten tests"}]"#);
+    let sent = client.ask_lines(r#"{"do":"send","text":"/compact"}"#).join("\n");
+    let compacted = client.until(|l| l.contains("The conversation was compacted.")).join("\n");
+    assert!(compacted.contains(r#""phase":"compacting""#) && sent.contains(r#""gone":["#), "{sent}\n{compacted}");
+    turn(&mut client, "done");
+    // What goes wrong is told, also when the server takes no message.
+    send(&mut client, "fail now");
+    assert!(turn(&mut client, "failed").contains(r#""tone":"bad","text":"The model is at capacity.","more":"HTTP 503""#));
+    let refused = send(&mut client, "not this");
+    let why = client.until(|l| l.contains(&refused) && l.contains(r#""state":"failed""#)).pop().unwrap();
+    assert!(why.contains(r#""why":"Antigravity did not take it: the message is refused""#), "{why}");
+    // A picture goes by where it is, whatever its name, and one it looked
+    // at comes back.
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x04\0\0\0\x02\x08\x02\0\0\0";
+    let file = field(&client.ask(&format!(r#"{{"do":"file","name":"my shot.png","type":"image/png","bytes":{}}}"#, png.len())), "file").unwrap();
+    client.ask(&format!(r#"{{"do":"part","file":"{file}","data":"iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAAA="}}"#));
+    client.ask(&format!(r#"{{"do":"send","text":"see this","files":["{file}"]}}"#));
+    assert!(turn(&mut client, "done").contains(&format!("You said: see this with image/png my shot.png {}", png.len())));
+    send(&mut client, "look /w/nowhere.png");
+    let looked = turn(&mut client, "done");
+    assert!(looked.contains(r#""title":"Looked at","what":"/w/nowhere.png","state":"done""#) && looked.contains(r#""pictures":[{"type":"image/png","#), "{looked}");
+    // What it means to do is one list, which goes on.
+    send(&mut client, "steps");
+    let steps = turn(&mut client, "done");
+    assert!(steps.contains(r#""steps":[{"text":"Step 1","state":"done"},{"text":"Step 2","state":"doing"}]"#), "{steps}");
+    let lists: std::collections::HashSet<_> = steps.split(r#"{"id":""#).filter(|part| part.contains(r#""kind":"plan""#)).filter_map(|part| part.split('"').next()).collect();
+    assert_eq!(lists.len(), 1, "{steps}");
+    // Closed, it ends, and nothing of it stays.
+    ms.ok(&["close", &id]);
+    assert!(client.ends());
+}
+
+#[test]
+fn what_antigravity_asks_is_answered_here_or_in_its_terminal_whichever_comes_first() {
+    let ms = agents();
+    let (id, mut client) = joined(&ms);
+    send(&mut client, "approve cargo bench");
+    let (ask, shown) = card(&mut client);
+    assert!(shown.contains(r#""title":"Run this command?","code":"cargo bench","why":"To measure it","choices":[{"id":"allow","name":"Allow","main":true},"#), "{shown}");
+    assert!(shown.contains(r#"{"id":"always","name":"Always allow cargo in this chat","about":"cargo","standing":true},{"id":"deny","name":"Don’t Allow","no":true}]"#), "{shown}");
+    assert!(answer(&mut client, &ask, r#""choice":"allow""#).contains(r#""ok":true"#));
+    let ran = turn(&mut client, "done");
+    assert!(ran.contains(r#""verb":"run","title":"Ran","what":"cargo bench","state":"done""#) && ran.contains(r#""out":"ran cargo bench\n","exit":0"#), "{ran}");
+    logs(&ms, r#"answer chat {"permission":{"allow":true,"scope":"PERMISSION_SCOPE_ONCE"}}"#);
+    shows(&ms, &id, "Answered from another device.");
+    // There.
+    send(&mut client, "approve cargo doc");
+    card(&mut client);
+    ms.ok(&["write", &id, "y"]);
+    let there = turn(&mut client, "done");
+    assert!(there.contains(r#""state":"answered""#) && there.contains(r#""answer":{"by":"Terminal","choice":"allow"}"#), "{there}");
+    // A no with words: they are read with it.
+    send(&mut client, "approve rm -rf build");
+    let (ask, _) = card(&mut client);
+    let said = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny","words":"Use the trash"}}"#)).join("\n");
+    let ended = said + &turn(&mut client, "done");
+    assert!(ended.contains(r#""what":"rm -rf build","state":"refused""#) && ended.contains("You said: Use the trash"), "{ended}");
+    assert!(!ended.contains("permission check failed") && ended.contains(r#""text":"Use the trash","files":[],"state":"sent""#), "{ended}");
+    // From then on, in this conversation.
+    send(&mut client, "approve cargo test");
+    let (ask, _) = card(&mut client);
+    answer(&mut client, &ask, r#""choice":"always""#);
+    turn(&mut client, "done");
+    logs(&ms, r#"answer chat {"permission":{"allow":true,"persistGrants":{"allow":["command(cargo)"]},"scope":"PERMISSION_SCOPE_CONVERSATION"}}"#);
+    send(&mut client, "approve cargo run");
+    let unasked = turn(&mut client, "done");
+    assert!(unasked.contains(r#""what":"cargo run","state":"done""#) && !unasked.contains(r#""kind":"ask""#), "{unasked}");
+    // Questions: choices, and words of one's own; there, too.
+    send(&mut client, "question");
+    let (ask, shown) = card(&mut client);
+    assert!(shown.contains(r#""of":"choose","title":"Which colour?","questions":[{"id":"q1","title":"Which colour?","own":true,"choices":[{"id":"choice-1","name":"Red"},{"id":"choice-2","name":"Blue"}]},"#), "{shown}");
+    answer(&mut client, &ask, r#""answers":{"q1":["Teal, please"],"q2":["choice-1","choice-3"]}"#);
+    assert!(turn(&mut client, "done").contains("Answers: Teal, please; 1,3"));
+    send(&mut client, "question");
+    card(&mut client);
+    ms.ok(&["write", &id, "2"]);
+    let there = turn(&mut client, "done");
+    assert!(there.contains(r#""answer":{"by":"Terminal","answers":{"q1":["choice-2"],"q2":["choice-2"]}}"#), "{there}");
+    // An edit, with what it changes; after it, the lines around it.
+    send(&mut client, "edit");
+    let (ask, shown) = card(&mut client);
+    assert!(shown.contains(r#""title":"Make these edits?","what":"my notes.txt""#) && shown.contains(r#"-line 6\n+line six\n"#), "{shown}");
+    answer(&mut client, &ask, r#""choice":"allow""#);
+    let edited = turn(&mut client, "done");
+    assert!(edited.contains(r#""title":"Edited","what":"my notes.txt","state":"done""#) && edited.contains(r#""add":1,"del":1"#), "{edited}");
+    assert!(edited.contains(r#"@@ -3,7 +3,7 @@\n line 3\n line 4\n line 5\n-line 6\n+line six\n line 7\n line 8\n line 9\n""#), "{edited}");
+    // Stopped while it asks, nobody is asked any more.
+    send(&mut client, "approve make");
+    let (ask, _) = card(&mut client);
+    client.ask(r#"{"do":"stop"}"#);
+    let stopped = turn(&mut client, "stopped");
+    assert!(stopped.contains(&format!(r#""id":"{ask}""#)) && stopped.contains(r#""state":"gone""#), "{stopped}");
+    assert!(answer(&mut client, &ask, r#""choice":"allow""#).contains("error"));
+    // Asked in the Terminal by what this chat knows nothing of.
+    ms.ok(&["write", &id, "/blocked on\r"]);
+    let (_, shown) = card(&mut client);
+    assert!(shown.contains("Antigravity asks something in the Terminal."), "{shown}");
+    ms.ok(&["write", &id, "/blocked off\r"]);
+    client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"gone""#));
+}
+
+#[test]
+fn what_a_sub_agent_of_antigravity_asks_is_answered_here_or_there() {
+    let ms = agents();
+    let (id, mut client) = joined(&ms);
+    for there in [false, true] {
+        send(&mut client, "spawn approve cargo bench");
+        let (ask, shown) = card(&mut client);
+        assert!(shown.contains(r#""title":"Run this command?","code":"cargo bench","why":"For a sub-agent: Command Runner\nTo measure it""#) && !shown.contains(r#""step""#), "{shown}");
+        let mut told = if there {
+            ms.ok(&["write", &id, "y"]);
+            let answered = client.until(|l| l.contains(r#""state":"answered""#)).pop().unwrap();
+            assert!(answered.contains(&ask) && answered.contains(r#""answer":{"by":"Terminal","choice":"allow"}"#), "{answered}");
+            answered
+        } else {
+            let answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#)).join("\n");
+            assert!(answered.contains(r#""ok":true"#), "{answered}");
+            answered
+        };
+        if !told.contains("The sub-agent is done.") {
+            told += &client.until(|l| l.contains("The sub-agent is done.")).join("\n");
+        }
+        assert!(told.contains(r#""title":"Heard from a sub-agent","what":"Command Runner""#), "{told}");
+        turn(&mut client, "done");
+    }
+}
+
+#[test]
+fn a_connection_to_antigravity_that_broke_is_made_again_and_nothing_is_told_twice_or_lost() {
+    let ms = agents();
+    let (id, mut client) = joined(&ms);
+    send(&mut client, "behind pnpm dev");
+    let behind = turn(&mut client, "done");
+    assert!(behind.contains(r#""what":"pnpm dev""#) && behind.contains(r#""background":true"#), "{behind}");
+    ms.ok(&["write", &id, "/away\r"]);
+    shows(&ms, &id, "the server is away");
+    // Said there meanwhile, and ended; one in the background, too.
+    ms.ok(&["write", &id, "said meanwhile\r"]);
+    shows(&ms, &id, "• You said: said meanwhile");
+    ms.ok(&["write", &id, "/ends\r"]);
+    ms.ok(&["write", &id, "/back\r"]);
+    let mut back = client.until(|l| l.contains(r#""out":"up\nserved\n""#)).join("\n");
+    if !back.contains("You said: said meanwhile") {
+        back += &client.until(|l| l.contains("You said: said meanwhile")).join("\n");
+    }
+    assert!(back.contains(r#""text":"said meanwhile","files":[],"state":"sent","by":"Terminal""#), "{back}");
+    assert!(back.contains(r#""title":"Ran","what":"pnpm dev","state":"done""#), "{back}");
+    assert!(!back.contains("You said: hello"), "told twice: {back}");
+    // It broke with a message it had taken: that is found there.
+    let sent = send(&mut client, "lost on the way");
+    client.until(|l| l.contains(&sent) && l.contains(r#""state":"unsure""#));
+    shows(&ms, &id, "• You said: lost on the way");
+    ms.ok(&["write", &id, "/back\r"]);
+    let found = client.until(|l| l.contains("You said: lost on the way")).join("\n");
+    assert!(found.contains(&format!(r#""id":"{sent}","kind":"user""#)) && found.contains(r#""state":"sent""#) && !found.contains(r#""by":"Terminal""#), "{found}");
+    // And it goes on.
+    send(&mut client, "after all that");
+    assert!(turn(&mut client, "done").contains("You said: after all that"));
+}
+
+#[test]
+fn the_chat_of_an_antigravity_is_of_what_its_terminal_shows() {
+    let ms = agents();
+    let (id, mut client) = joined(&ms);
+    ms.ok(&["handoff"]);
+    ms.ok(&["write", &id, "after the handoff\r"]);
+    client.until(|l| l.contains("You said: after the handoff"));
+    turn(&mut client, "done");
+    assert!(listed(&ms, &id));
+    // Wound back there, what was said since goes here, too.
+    send(&mut client, "approve make");
+    let (ask, _) = card(&mut client);
+    answer(&mut client, &ask, r#""choice":"allow""#);
+    turn(&mut client, "done");
+    ms.ok(&["write", &id, "/rewind 2\r"]);
+    let gone = client.until(|l| l.contains(r#""gone":["#)).pop().unwrap();
+    assert!(gone.contains(&format!(r#""{ask}""#)) && gone.contains(r#""t-"#), "{gone}");
+    send(&mut client, "another way");
+    assert!(turn(&mut client, "done").contains("You said: another way"));
+    // Another conversation is another chat's.
+    ms.ok(&["write", &id, "/clear\r"]);
+    assert!(client.ends());
+    shows(&ms, &id, "a new conversation");
+    say(&ms, &id, "another one", "• You said: another one", 1);
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains("You said: another one") && !first.contains("You said: hello"), "{first}");
+    ms.ok(&["write", &id, "/open 0\r"]);
+    assert!(client.ends());
+    shows(&ms, &id, "opened");
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains("You said: hello") && first.contains("You said: another way") && !first.contains("another one") && !first.contains("make"), "{first}");
+    // One that answers otherwise than it did is said to; with its program
+    // the chat goes.
+    ms.ok(&["write", &id, "/odd\r"]);
+    shows(&ms, &id, "it answers otherwise");
+    ms.ok(&["write", &id, "/clear\r"]);
+    assert!(client.ends());
+    ms.ok(&["write", &id, "/open 0\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().filter(|r| r.trim() == "opened").count() == 2);
+    let out = ms.run(&["chat", "connect", &id]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#"{"error":"This version of Antigravity shows its conversation in the Terminal only."#), "{out:?}");
+}
+
+#[test]
+fn an_antigravity_comes_back_with_the_conversation_it_showed_after_a_reboot() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/agy"), include_str!("agy.pl").as_bytes());
+    let id = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "agy\r"]);
+    shows(&ms, &id, "Stand-in Antigravity in a terminal");
+    say(&ms, &id, "hello", "• You said: hello", 1);
+    talks(&ms, &id);
+    ms.reboot();
+    let back = ms.ok(&["restore"]).trim().to_owned();
+    // A shell waits for it there, which stays once it ends.
+    shows(&ms, &back, "resumed with 2 steps");
+    assert!(logs(&ms, "argv --conversation ").len() > 40);
+    talks(&ms, &back);
+    let (_, first) = Client::reach(&ms, &back);
+    assert!(first.join("\n").contains("You said: hello"));
+}
+
+#[test]
+fn a_long_conversation_with_antigravity_is_told_from_its_end() {
+    let ms = agents();
+    let id = agy_terminal(&ms);
+    say(&ms, &id, "hello", "• You said: hello", 1);
+    say(&ms, &id, "/many 900", "many", 1);
+    talks(&ms, &id);
+    let began = Instant::now();
+    let (mut client, first) = Client::reach(&ms, &id);
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+    let first = first.join("\n");
+    assert!(first.contains(r#""text":"answer 900""#) && first.contains(r#""end":"done""#), "{first}");
+    // Back to where it begins here.
+    let (mut before, mut all) = (String::new(), String::new());
+    for _ in 0..40 {
+        let more = if before.is_empty() { String::new() } else { format!(r#","before":"{before}""#) };
+        let page = client.ask(&format!(r#"{{"do":"page","count":200{more}}}"#));
+        let Some(oldest) = field(&page, "id") else { break };
+        if oldest == before {
+            break;
+        }
+        before = oldest;
+        all += &page;
+    }
+    assert!(all.contains("What was said before this is in the Terminal."), "{}", &all[..all.len().min(2000)]);
+    assert!(all.contains(r#""text":"answer 200""#) && !all.contains(r#""text":"answer 100""#));
+}

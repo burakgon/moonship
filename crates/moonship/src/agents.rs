@@ -26,8 +26,8 @@ pub enum Agent {
 /// Every agent Moonship knows, in the order it tells of them.
 pub const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi];
 
-/// The interactive commands that accept a workspace's first message.
-/// Antigravity has no Moonship setup or Resume adapter.
+/// The interactive commands that accept a workspace's first message and
+/// come back resumed. Antigravity has no Moonship setup.
 pub(crate) fn interactive(name: &str) -> bool {
     Agent::named(name).is_some() || name == crate::directory::ANTIGRAVITY
 }

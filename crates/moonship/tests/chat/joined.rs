@@ -22,13 +22,13 @@ fn joined(ms: &Moonship) -> (String, Client) {
     (id, client)
 }
 
-fn listed(ms: &Moonship, id: &str) -> bool {
+pub(super) fn listed(ms: &Moonship, id: &str) -> bool {
     ms.ok(&["layout"]).lines().any(|line| line == format!("talks {id}"))
 }
 
 /// Waits until the Sidebar names Terminal `id` as one whose conversation a
 /// chat shows.
-fn talks(ms: &Moonship, id: &str) {
+pub(super) fn talks(ms: &Moonship, id: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !listed(ms, id) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
@@ -50,18 +50,18 @@ fn logs(ms: &Moonship, wanted: &str) {
 }
 
 /// Every line through the end of a turn.
-fn turn(client: &mut Client, end: &str) -> String {
+pub(super) fn turn(client: &mut Client, end: &str) -> String {
     let end = format!(r#""end":"{end}""#);
     client.until(|l| l.contains(r#""kind":"turn""#) && l.contains(&end)).join("\n")
 }
 
-fn card(client: &mut Client) -> (String, String) {
+pub(super) fn card(client: &mut Client) -> (String, String) {
     let card = client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#)).pop().unwrap();
     let id = card.split(r#"{"id":""#).find(|part| part.contains(r#""kind":"ask""#)).and_then(|part| part.split('"').next()).unwrap().to_owned();
     (id, card)
 }
 
-fn answer(client: &mut Client, ask: &str, how: &str) -> String {
+pub(super) fn answer(client: &mut Client, ask: &str, how: &str) -> String {
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}",{how}}}"#))
 }
 

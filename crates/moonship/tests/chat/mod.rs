@@ -4,6 +4,7 @@ use super::*;
 use std::os::unix::net::UnixStream;
 
 mod acp;
+mod agy;
 mod behind;
 mod care;
 mod claude;

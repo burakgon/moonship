@@ -182,7 +182,11 @@ fn changed(step: &J, folder: &str) -> J {
     let (spec, edit) = (of(action, "actionSpec"), of(of(action, "actionResult"), "edit"));
     let uri = |place: &J| place.str("absoluteUri").map(path_of);
     let place = uri(edit).or_else(|| uri(of(of(spec, "createFile"), "path"))).or_else(|| uri(of(of(spec, "command"), "file"))).or_else(|| uri(of(of(spec, "deleteFile"), "path"))).or_else(|| given(step).str("Path").map(path_of));
-    let what = shown_path(&place.unwrap_or_default(), folder);
+    let place = place.unwrap_or_default();
+    // What it writes for a person to read is in a folder of its own, whose
+    // long name says nothing.
+    let own = if action.flag("isArtifactFile") { Path::new(&place).file_name().and_then(|name| name.to_str()) } else { None };
+    let what = own.map_or_else(|| shown_path(&place, folder), str::to_owned);
     let titles = if spec.get("deleteFile").is_some() {
         ("Deleting", "Deleted")
     } else if edit.flag("createFile") || spec.get("createFile").is_some() || tool(step) == "write_file" {
@@ -539,5 +543,123 @@ pub fn settled(response: &J) -> J {
         Some(told) if told.get("persistGrants").is_some() && told.str("scope") != Some("PERMISSION_SCOPE_GLOBAL") => by.with("choice", "always"),
         Some(_) => by.with("choice", "allow"),
         None => by,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(kind: &str, status: &str, more: &str) -> J {
+        let mut step = J::parse(&format!("{{{more}}}")).expect(more);
+        step.set("type", format!("CORTEX_STEP_TYPE_{kind}"));
+        step.set("status", format!("CORTEX_STEP_STATUS_{status}"));
+        let mut about = of(&step, "metadata").clone();
+        if about == J::Null {
+            about = J::obj();
+        }
+        for (key, at) in [("createdAt", "00.500"), ("startedAt", "01"), ("completedAt", "03.250")] {
+            about.set(key, format!("2026-12-17T13:00:{at}Z"));
+        }
+        step.with("metadata", about)
+    }
+
+    /// The first of a step's items, as a line: what it says, how far it is
+    /// and what came out of it.
+    fn said(kind: &str, status: &str, more: &str) -> String {
+        let items = items(&step(kind, status, more), "s1", "/w/orbit");
+        let Some(item) = items.first() else { return String::new() };
+        let words = ["title", "what", "text", "state", "out", "tone", "more"].iter().filter_map(|key| item.str(key)).collect::<Vec<_>>();
+        words.join(" | ")
+    }
+
+    #[test]
+    fn what_a_step_did_is_told_in_the_chat_s_words() {
+        let tool = |name: &str, given: &str| format!(r#""metadata":{{"toolCall":{{"name":"{name}","argumentsJson":{}}}}}"#, J::from(given).text());
+        for (kind, status, more, wanted) in [
+            ("VIEW_FILE", "DONE", r#""viewFile":{"absolutePathUri":"file:///w/orbit/my%20notes.txt"}"#.to_owned(), "Read | my notes.txt | done"),
+            ("VIEW_FILE", "ERROR", r#""viewFile":{"absolutePathUri":"file:///w/x.txt"},"error":{"shortError":"file does not exist"}"#.into(), "Read | /w/x.txt | failed | file does not exist"),
+            ("LIST_DIRECTORY", "DONE", r#""listDirectory":{"directoryPathUri":"file:///w/orbit/src"}"#.into(), "Listed | src | done"),
+            ("GREP_SEARCH", "RUNNING", r#""grepSearch":{"query":"fn main"}"#.into(), "Searching | fn main | doing"),
+            ("FIND", "DONE", r#""find":{"pattern":"*.rs"}"#.into(), "Searched | *.rs | done"),
+            ("SEARCH_WEB", "DONE", r#""searchWeb":{"query":"rust 2027"}"#.into(), "Searched the web | rust 2027 | done"),
+            ("READ_URL_CONTENT", "DONE", r#""readUrlContent":{"url":"https://example.com/"}"#.into(), "Opened | https://example.com/ | done"),
+            ("NOTIFY_USER", "DONE", r#""notifyUser":{"notificationContent":"It is **ready**."}"#.into(), "It is **ready**."),
+            ("CHECKPOINT", "GENERATING", String::new(), ""),
+            ("CHECKPOINT", "DONE", String::new(), "The conversation was compacted. | plain"),
+            ("ERROR_MESSAGE", "DONE", r#""errorMessage":{"shouldShowUser":true,"error":{"userErrorMessage":"No quota is left.","fullError":"HTTP 429"}}"#.into(), "No quota is left. | bad | HTTP 429"),
+            ("ERROR_MESSAGE", "DONE", r#""errorMessage":{"error":{"shortError":"tried again"}}"#.into(), ""),
+            // How a command ended is for the model; what it printed is not.
+            ("RUN_COMMAND", "DONE", r#""runCommand":{"commandLine":"make","exitCode":2,"combinedOutput":{"full":"Command exited with code 2.\n\nCommand output:\nno rule\r\n"}}"#.into(), "Ran | make | failed | no rule\n"),
+            ("RUN_COMMAND", "DONE", r#""runCommand":{"commandLine":"true","exitCode":0,"combinedOutput":{"full":"Duration: 12s\nCommand exited with code 0.\n\nNo output from the command."}}"#.into(), "Ran | true | done | "),
+            ("RUN_COMMAND", "CANCELED", r#""runCommand":{"commandLine":"make","exitCode":-1,"combinedOutput":{"full":"Command was terminated by signal or canceled.\n\nCommand output:\nhalf\r\n"}}"#.into(), "Ran | make | stopped | half\n"),
+            ("RUN_COMMAND", "RUNNING", r#""runCommand":{"commandLine":"make","combinedOutput":{"full":"Command output is not said so\n"}}"#.into(), "Running | make | doing | Command output is not said so\n"),
+            // What nobody is to see is not told, and a tool by its name.
+            ("GENERIC", "DONE", tool("manage_task", "{}") + r#","generic":{"result":{"result":"OK","stepRenderInfo":{"hidden":true}}}"#, ""),
+            ("GENERIC", "DONE", tool("manage_task", r#"{"toolSummary":"Look at the task"}"#) + r#","generic":{"result":{"result":"It runs."}}"#, "Called | Look at the task | done | It runs."),
+            ("GENERIC", "DONE", tool("send_message", r#"{"Message":"Go on\nthen"}"#), "Told a sub-agent | Go on | done"),
+            ("MCP_TOOL", "DONE", r#""mcpTool":{"serverName":"linear","toolCall":{"name":"list_issues"},"resultString":"3 issues"}"#.into(), "Called | linear · list_issues | done | 3 issues"),
+            ("MCP_TOOL", "ERROR", r#""mcpTool":{"serverName":"linear","toolCall":{"name":"list_issues"},"userRejected":true}"#.into(), "Called | linear · list_issues | refused"),
+            ("INVOKE_SUBAGENT", "DONE", r#""invokeSubagent":{"subagents":[{"role":"Reader","initialPrompt":"Read it all\nand say"}]}"#.into(), "Asked a sub-agent | Read it all | done"),
+            ("SYSTEM_MESSAGE", "DONE", r#""systemMessage":{"eventType":"agent_message","renderInfo":{"title":"Message from Reader (self)"},"agentMessage":{"content":"All read."}}"#.into(), "Heard from a sub-agent | Reader | done | All read."),
+            ("SYSTEM_MESSAGE", "DONE", r#""systemMessage":{"eventType":"task_notification","message":"task-30 ended"}"#.into(), ""),
+            ("NOBODY_KNOWS_YET", "DONE", String::new(), ""),
+        ] {
+            assert_eq!(said(kind, status, &more), wanted, "{kind} {more}");
+        }
+    }
+
+    #[test]
+    fn an_edit_shows_three_lines_around_what_it_changed_and_what_it_wrote_for_a_person_by_its_name() {
+        let line = |kind: &str, text: &str| format!(r#"{{"type":"UNIFIED_DIFF_LINE_TYPE_{kind}","text":"{text}"}}"#);
+        let mut lines: Vec<String> = (1..=9).map(|n| line("UNCHANGED", &format!("line {n}"))).collect();
+        lines.splice(5..6, [line("DELETE", "line 6"), line("INSERT", "line six")]);
+        lines.push(line("UNCHANGED", ""));
+        let edit = |place: &str, lines: &[String], more: &str| {
+            let action = format!(r#""codeAction":{{"actionSpec":{{{more}}},"actionResult":{{"edit":{{"absoluteUri":"{place}","diff":{{"unifiedDiff":{{"lines":[{}]}}}}}}}},"isArtifactFile":{}}}"#, lines.join(","), place.contains("brain"));
+            items(&step("CODE_ACTION", "DONE", &action), "s1", "/w/orbit").remove(0)
+        };
+        let item = edit("file:///w/orbit/notes.txt", &lines, "");
+        assert_eq!((item.str("title"), item.num("add"), item.num("del"), item.num("ms")), (Some("Edited"), Some(1.0), Some(1.0), Some(2250.0)));
+        assert_eq!(item.str("diff"), Some("--- a/notes.txt\n+++ b/notes.txt\n@@ -3,7 +3,7 @@\n line 3\n line 4\n line 5\n-line 6\n+line six\n line 7\n line 8\n line 9\n"));
+        let item = edit("file:///home/me/.gemini/brain/1/plan.md", &[line("INSERT", "1. Do it"), line("INSERT", "")], r#""createFile":{}"#);
+        assert_eq!((item.str("title"), item.str("what"), item.str("diff")), (Some("Wrote"), Some("plan.md"), Some("--- /dev/null\n+++ b/plan.md\n@@ -0,0 +1,1 @@\n+1. Do it\n")));
+    }
+
+    #[test]
+    fn a_yes_may_stand_only_where_antigravity_lets_it_stand_in_this_conversation() {
+        let asks = |more: &str| J::parse(&format!(r#"{{"permission":{{"resource":{{"action":"command","target":"git push"}}{more}}}}}"#)).unwrap();
+        let offered = |asks: &J| {
+            let card = card(&step("GENERIC", "WAITING", ""), asks, "ask-1", "s1", "/w").unwrap();
+            card.arr("choices").iter().map(|c| c.str("name").unwrap_or_default().to_owned()).collect::<Vec<_>>().join(", ")
+        };
+        let may = r#","persistSuggestionType":"PERSIST_SUGGESTION_TYPE_SUGGESTED","suggestedPersistPattern":"git push""#;
+        assert_eq!(offered(&asks("")), "Allow, Don’t Allow");
+        assert_eq!(offered(&asks(may)), "Allow, Always allow git push in this chat, Don’t Allow");
+        assert_eq!(offered(&asks(&format!(r#"{may},"approvalScopeFilter":["PERMISSION_SCOPE_ONCE"]"#))), "Allow, Don’t Allow");
+        let always = J::obj().with("choice", "always");
+        assert_eq!(reply(&asks(may), &always).text(), r#"{"permission":{"allow":true,"scope":"PERMISSION_SCOPE_CONVERSATION","persistGrants":{"allow":["command(git push)"]}}}"#);
+        // What was not offered is no yes.
+        assert_eq!(reply(&asks(""), &always).text(), r#"{"permission":{"allow":false}}"#);
+        assert_eq!(reply(&asks(may), &J::obj().with("choice", "else")).text(), r#"{"permission":{"allow":false}}"#);
+        // What only its own program can answer is no card here.
+        assert!(card(&step("GENERIC", "WAITING", ""), &J::parse(r#"{"openBrowserSetup":{}}"#).unwrap(), "ask-1", "s1", "/w").is_none());
+    }
+
+    #[test]
+    fn a_message_goes_with_its_pictures_and_comes_back_as_it_was_said() {
+        let file = |name: &str, kind: &str| J::obj().with("name", name).with("type", kind).with("path", format!("/tmp/up/{name}"));
+        let sent = message(" look here ", &[file("my shot.png", "image/png"), file("log.txt", "text/plain")], None);
+        assert_eq!(sent.text(), r#"{"items":[{"text":"look here \n\n[Attached file: /tmp/up/log.txt]"}],"media":[{"mimeType":"image/png","displayName":"my shot.png","uri":"file:///tmp/up/my%20shot.png"}]}"#);
+        let goal = J::obj().with("name", "goal");
+        assert_eq!(message("/goal ten  tests", &[], Some(&goal)).text(), r#"{"items":[{"item":{"slashCommand":{"info":{"name":"goal"}}}},{"text":" ten  tests"}]}"#);
+        let said = |input: &str| user(&step("USER_INPUT", "DONE", &format!(r#""userInput":{{{input}}}"#)));
+        let back = said(r#""items":[{"item":{"slashCommand":{"info":{"name":"goal"}}}},{"text":" ten  tests"}]"#);
+        assert_eq!(back.str("text"), Some("/goal ten  tests"));
+        // A file pointed at with @ is in the words it shows.
+        assert_eq!(said(r#""items":[{"text":"see "},{"item":{"file":{}}}],"userResponse":"see @notes.txt""#).str("text"), Some("see @notes.txt"));
+        let pictured = said(r#""items":[{"text":"look"}],"media":[{"mimeType":"image/png","uri":"/nowhere/a%20b.png","intrinsicMetadata":{"sizeBytes":"812"}}]"#);
+        let file = &pictured.arr("files")[0];
+        assert_eq!((file.str("name"), file.num("bytes"), file.str("path")), (Some("a%20b.png"), Some(812.0), Some("/nowhere/a%20b.png")));
     }
 }

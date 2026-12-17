@@ -635,6 +635,60 @@ fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
     assert_eq!(app.scene().matches("Terminal answer to: begun in a terminal").count(), 1, "{}", app.scene());
 }
 
+/// Says `words` in the chat in front, and gives what that asks its main
+/// answer. A card takes no key at first: what is pressed was meant for
+/// before it.
+fn answer(app: &mut App, words: &str, title: &str) {
+    app.ask(&format!("commit {words}"));
+    press(app, 0x24, 0, ["\r"; 3]);
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-ask ") && l.contains(title) && l.ends_with("guarded false")));
+    press(app, 0x24, COMMAND, ["\r"; 3]);
+}
+
+/// Antigravity typed in a shell: its conversation is a chat from its first
+/// message on, and the files its answers name open as Files opens them, one
+/// that is not in the project where it is.
+#[test]
+fn an_antigravity_in_a_terminal_shows_as_a_chat_whose_links_open_files() {
+    let host = Client::new();
+    let (id, say) = typed(&host, "agy", include_str!("../chat/agy.pl"));
+    say("agy", "Stand-in Antigravity in a terminal");
+    let folder = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(folder.join("my notes.md"), "# Notes\nIdle frames.\n").unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    assert!(!app.scene().contains("\nbutton show-"), "nothing was said yet: {}", app.scene());
+    say("begun in a terminal", "You said: begun in a terminal");
+    see(&mut app, "\nbutton show-chat ");
+    until(|| {
+        app.click("button show-chat");
+        app.scene().contains("\ntalk-text ")
+    });
+    see(&mut app, "You said: begun in a terminal");
+    see(&mut app, "Gemini 4 Neon (Low)");
+    answer(&mut app, "approve cargo bench", "Run this command?");
+    until(|| host.ok(&["read", &id]).contains("Answered from another device."));
+    see(&mut app, "Finished.");
+    let follow = |app: &mut App, name: &str, address: &str| {
+        app.ask(&format!("commit link {name} {address}"));
+        press(app, 0x24, 0, ["\r"; 3]);
+        let words = format!(" {name} is there.");
+        see(app, &words);
+        until(|| {
+            // It moves up as its turn ends.
+            let scene = app.scene();
+            let row = scene.lines().find(|l| l.starts_with("talk-text ") && l.ends_with(&words)).unwrap().to_owned();
+            let [x, y, _, h] = rect_of(&scene, &row);
+            app.ask(&format!("click {} {}", x + 8, y + h / 2));
+            app.ask("links").contains("/elsewhere.md") || app.scene().contains("\nfile-")
+        });
+    };
+    follow(&mut app, "elsewhere", "file:///w/elsewhere.md");
+    assert!(!app.scene().contains("\nfile-"), "{}", app.scene());
+    follow(&mut app, "notes", &format!("file://{}/my%20notes.md#L2", folder.display()));
+    until(|| app.scene().lines().any(|l| l.starts_with("file-") && l.contains("my notes.md")) && !app.scene().contains("no longer in the project"));
+}
+
 /// Codex typed in a shell: its conversation is a chat from its first message
 /// on, with its own model and modes, and what it asks is answered there.
 #[test]
@@ -659,13 +713,6 @@ fn a_codex_in_a_terminal_shows_as_a_chat_with_its_own_choices_and_cards() {
     app.click("talk-dock mode");
     assert_eq!(app.menu(), ["Default", "Plan"]);
     app.choose("Plan");
-    // A card takes no key at first: what is pressed was meant for before it.
-    let answer = |app: &mut App, words: &str, title: &str| {
-        app.ask(&format!("commit {words}"));
-        press(app, 0x24, 0, ["\r"; 3]);
-        until(|| app.scene().lines().any(|l| l.starts_with("talk-ask ") && l.contains(title) && l.ends_with("guarded false")));
-        press(app, 0x24, COMMAND, ["\r"; 3]);
-    };
     answer(&mut app, "plan it", "Implement this plan?");
     see(&mut app, "You said: Implement the plan.");
     answer(&mut app, "approve cargo bench", "Run this command?");

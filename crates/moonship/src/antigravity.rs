@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 /// How it calls itself in its reports.
 pub const APP: &str = "antigravity";
 
+/// Among how many of a Terminal's programs it is looked for.
+const AMONG: usize = 32;
+
 /// The conversation that resumes with `argv`, if it is one of Antigravity's.
 pub fn resumes(argv: &[String]) -> Option<String> {
     match <[String; 3]>::try_from(resume::trusted(argv)?) {
@@ -48,6 +51,21 @@ fn lock(pid: sys::Pid) -> Option<PathBuf> {
 pub fn shows(pid: sys::Pid) -> Option<(String, Option<Server>)> {
     let lock = lock(pid)?;
     Some((of(&lock)?.to_owned(), heard(&lock, pid)))
+}
+
+/// The process of an Antigravity that shows a conversation, in the group of
+/// programs `front` leads: itself, or one it waits for, as the shell does
+/// that stays once a resumed one ends.
+pub fn in_front(front: sys::Pid) -> Option<sys::Pid> {
+    let mut all = vec![front];
+    for at in 0..AMONG {
+        let pid = *all.get(at)?;
+        if lock(pid).is_some() {
+            return Some(pid);
+        }
+        all.extend(sys::children(pid).into_iter().filter(|child| !all.contains(child)).collect::<Vec<_>>());
+    }
+    None
 }
 
 /// Where an Antigravity's server is heard on this computer, and the word it
@@ -86,6 +104,8 @@ fn heard(lock: &Path, pid: sys::Pid) -> Option<Server> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
+    use std::process::{Command, Stdio};
 
     const ONE: &str = "80e602ad-cf0b-4478-8915-f94077020021";
     const TWO: &str = "81753db0-3de0-4333-8269-3bcf095d7301";
@@ -111,11 +131,23 @@ mod tests {
         write("cli_3.json", format!(r#"{{"pid": {own}, "httpsPort": 0, "httpPort": 61932, "csrfToken": "8befcd4e-7917"}}"#));
         let there = Server { port: 61932, token: "8befcd4e-7917".into() };
         assert_eq!((shows(own), server(own)), (Some((ONE.to_owned(), Some(there.clone()))), Some(there)));
+        assert_eq!(in_front(own), Some(own));
         // With two held, nobody knows which it shows.
         let two = hold(TWO);
         assert_eq!((shows(own), server(own)), (None, None));
         drop((one, two, other));
         assert_eq!(shows(own), None);
+        // One a shell waits for is found below it.
+        let script = format!("exec 9> '{}'; echo held; read line", home.join(format!("presence/{TWO}.lock")).display());
+        let mut shell = Command::new("/bin/sh").args(["-c", "/bin/sh -c \"$1\"; :", "sh", &script]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut said = [0; 5];
+        shell.stdout.take().unwrap().read_exact(&mut said).unwrap();
+        let front = shell.id() as sys::Pid;
+        let below = in_front(front).unwrap();
+        assert!(below != front && shows(front).is_none());
+        assert_eq!(shows(below), Some((TWO.to_owned(), None)));
+        drop(shell.stdin.take());
+        shell.wait().unwrap();
         std::fs::remove_dir_all(&home).unwrap();
     }
 
