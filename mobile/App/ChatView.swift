@@ -140,7 +140,9 @@ struct ChatRowView: View {
                 .accessibilityValue(open ? Text("Open") : Text("Folded"))
             }
         case .text(let item):
-            ChatMarkdownView(blocks: ChatMarkdown.blocks(item.text, open: item.open))
+            ChatMarkdownView(
+                blocks: ChatMarkdown.blocks(item.text, open: item.open),
+                said: feed.hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent"))
         case .thought(let item):
             ChatThought(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
         case .steps(let id, let folded, let shown):
@@ -230,6 +232,7 @@ struct ChatBubble: View {
         VStack(alignment: .trailing, spacing: 4) {
             Text(verbatim: item.text).chatFont(size: ChatType.text).lineSpacing(ChatType.leading - 2)
                 .textSelection(.enabled)
+                .accessibilityLabel(Text("You said, \(item.text)"))
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 20))
                 // At most 84 % of the feed's width.
@@ -533,14 +536,34 @@ struct ChatNote: View {
                 .foregroundStyle(
                     item["tone"]?.string == "bad"
                         ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : .primary)
-            if let action = item["action"]?.object, let id = action["id"]?.string, let name = action["name"]?.string {
-                // "Show Terminal" is the app's own: the view turns, nothing is sent.
-                Button(id == "terminal" ? String(localized: "Show Terminal") : name) {
-                    if id == "terminal" { return feed.showTerminal() }
-                    Task { try? await feed.session.request(["do": "act", "id": item.id, "action": id]) }
+            if !Self.actions(item).isEmpty {
+                // In a row where they fit, else one under the other.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { buttons }
+                    VStack(alignment: .leading, spacing: 8) { buttons }
                 }
-                .buttonStyle(.bordered).chatFont(size: 14.5, weight: .medium)
             }
+        }
+    }
+
+    /// At most three; a note of before names one in `action`.
+    static func actions(_ item: ChatItem) -> [(id: String, name: String)] {
+        let all = item["actions"]?.array ?? item["action"].map { [$0] } ?? []
+        return all.prefix(3).compactMap { action in
+            guard let id = action["id"]?.string, let name = action["name"]?.string else { return nil }
+            return (id, name)
+        }
+    }
+
+    private var buttons: some View {
+        ForEach(Self.actions(item), id: \.id) { action in
+            // "Show Terminal" is the app's own: the view turns, nothing is sent.
+            Button(action.id == "terminal" ? String(localized: "Show Terminal") : ChatWords.local(action.name)) {
+                if action.id == "terminal" { return feed.showTerminal() }
+                Task { try? await feed.session.request(["do": "act", "id": item.id, "action": action.id]) }
+            }
+            .buttonStyle(.bordered).chatFont(size: 14.5, weight: .medium).fixedSize()
+            .accessibilityIdentifier("note-action-" + action.id)
         }
     }
 }

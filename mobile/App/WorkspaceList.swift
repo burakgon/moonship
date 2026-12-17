@@ -75,13 +75,15 @@ extension Computer {
             // The computer's words for an agent that asks to trust its folder.
             case _ where facts.message == "Asks whether you trust this folder":
                 String(localized: "Asks whether you trust this folder")
-            // The engine's words for a step at work ("Asking a sub-agent: …") in the phone's language.
-            default: ChatWords.local(facts.message)
+            default: facts.message
             }
         let message =
             said.split(whereSeparator: \.isNewline).lazy
             .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
         if !message.isEmpty {
+            // The engine's own words ("Run cargo bench?", "Asking a sub-agent: …") in the phone's language.
+            let local = ChatWords.local(message)
+            guard local == message else { return local }
             // What an agent asks is a sentence, however it writes it.
             guard state(of: id) == .waiting, let first = message.first else { return message }
             return first.uppercased() + message.dropFirst()

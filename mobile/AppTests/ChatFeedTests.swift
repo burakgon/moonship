@@ -216,6 +216,20 @@ import Testing
         }
     }
 
+    @Test func aNoteOffersAtMostThreeActionsAndOneOfBefore() {
+        func ids(_ fields: [String: Any]) -> [String] {
+            ChatNote.actions(item(["id": "n", "kind": "note", "text": "Setup failed"].merging(fields) { $1 })).map(\.id)
+        }
+        let start: [String: Any] = ["id": "start", "name": "Start Anyway"]
+        let again: [String: Any] = ["id": "again", "name": "Run Again"]
+        #expect(ids(["actions": [start, again], "action": start]) == ["start", "again"])
+        #expect(ids(["action": again]) == ["again"])
+        #expect(ids([:]).isEmpty)
+        let four = (1...4).map { ["id": "a\($0)", "name": "A\($0)"] }
+        #expect(ids(["actions": four]) == ["a1", "a2", "a3"])
+        #expect(ids(["actions": [["id": "nameless"], again]]) == ["again"])
+    }
+
     @Test func anEditAndTheTrustQuestionLeaveTheirOwnLines() {
         let edit = item([
             "id": "e", "kind": "ask", "of": "allow", "title": "Write notes.md?", "what": "notes.md",

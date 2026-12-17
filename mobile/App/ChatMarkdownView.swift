@@ -4,12 +4,14 @@ import SwiftUI
 /// A chat's Markdown as blocks: the shared subset, drawn by the app.
 struct ChatMarkdownView: View {
     let blocks: [MarkdownBlock]
+    /// Who said it, for VoiceOver at its first words: "Claude Code said, …".
+    var said: String?
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(blocks.indices, id: \.self) { index in
-                ChatBlockView(block: blocks[index])
+                ChatBlockView(block: blocks[index], said: index == 0 ? said : nil)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,15 +55,18 @@ enum ChatType {
 
 struct ChatBlockView: View {
     let block: MarkdownBlock
+    var said: String?
     @Environment(\.theme) private var theme
     @ScaledMetric(relativeTo: .body) private var text = ChatType.text
 
     var body: some View {
         switch block {
         case .paragraph(let spans):
-            Text(ChatSpans.attributed(spans, theme: theme, size: text)).chatFont(size: ChatType.text)
+            let words = ChatSpans.attributed(spans, theme: theme, size: text)
+            Text(words).chatFont(size: ChatType.text)
                 .lineSpacing(ChatType.leading).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                .modifier(SaidBy(name: said, words: String(words.characters)))
         case .heading(let level, let spans):
             // The runs carry the font, so the heading's size and weight go into them.
             Text(
@@ -71,6 +76,9 @@ struct ChatBlockView: View {
                     weight: .semibold)
             )
             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            .modifier(
+                SaidBy(name: said, words: String(ChatSpans.attributed(spans, theme: theme, size: text).characters))
+            )
             .accessibilityAddTraits(.isHeader)
         case .code(let lang, let text):
             ChatCode(lang: lang, text: text)
@@ -224,5 +232,15 @@ struct ChatTable: View {
             .textSelection(.enabled)
             .padding(.vertical, 4)
         }
+    }
+}
+
+/// Who said it, said before the words to VoiceOver, as Messages does.
+struct SaidBy: ViewModifier {
+    let name: String?
+    let words: String
+
+    func body(content: Content) -> some View {
+        if let name { content.accessibilityLabel(Text("\(name) said, \(words)")) } else { content }
     }
 }

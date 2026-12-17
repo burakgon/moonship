@@ -3642,7 +3642,7 @@ final class Flows: XCTestCase {
         write("edit the renderer", in: message)
         XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
         press(allow)
-        let finished = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Finished."))
+        let finished = app.descendants(matching: .any).matching(spoken("Finished."))
         XCTAssertTrue(finished.element(boundBy: 1).waitForExistence(timeout: 20), app.debugDescription)
         // The ended turn folds its steps and answers: opened, the answer's line.
         let folds = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Worked for"))
@@ -3674,7 +3674,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(allow.isHittable, app.debugDescription)
         press(allow)
         XCTAssertTrue(
-            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Finished.")).element(
+            app.descendants(matching: .any).matching(spoken("Finished.")).element(
                 boundBy: 2
             ).waitForExistence(timeout: 20), app.debugDescription)
 
@@ -3849,8 +3849,13 @@ final class Flows: XCTestCase {
 
     /// How many texts in the chat say exactly these words: the list's rows,
     /// which show a workspace's last line, aside.
+    /// A chat's words as VoiceOver says them: who said them first.
+    private func spoken(_ words: String) -> NSPredicate {
+        NSPredicate(format: "label == %@ OR label ENDSWITH %@", words, " said, " + words)
+    }
+
     private func count(_ words: String) -> Int {
-        let exact = NSPredicate(format: "label == %@", words)
+        let exact = spoken(words)
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
         return app.staticTexts.matching(exact).count - rows.descendants(matching: .staticText).matching(exact).count
     }
@@ -3933,6 +3938,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(feed.waitForExistence(timeout: 10), app.debugDescription)
         let streaming = said("Measuring the list first")
         XCTAssertTrue(streaming.waitForExistence(timeout: 10), app.debugDescription)
+        // VoiceOver says who: "Claude Code said, …", "You said, …".
+        XCTAssertTrue(streaming.label.hasPrefix("Claude Code said, Measuring"), streaming.label)
         XCTAssertFalse(element("chat-field").exists)
         XCTAssertTrue(app.buttons["chat-stop"].exists, app.debugDescription)
         XCTAssertFalse(app.buttons["keyboard"].exists)
@@ -3973,6 +3980,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(said("Stopped after").waitForExistence(timeout: 10), app.debugDescription)
         let card = app.buttons["ask-terminal"]
         XCTAssertTrue(card.waitForExistence(timeout: 90), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Run this command?"].exists, app.debugDescription)
         capture("Followed, a card for its Terminal", fold: false)
         card.tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
@@ -3984,7 +3992,7 @@ final class Flows: XCTestCase {
         field.tap()
         app.typeText("Keep the benches")
         button("chat-send").tap()
-        XCTAssertTrue(said("Keep the benches").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["You said, Keep the benches"].waitForExistence(timeout: 10), app.debugDescription)
         capture("Followed, written to here", fold: false)
     }
 
