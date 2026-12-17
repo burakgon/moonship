@@ -92,4 +92,38 @@
     <string name="wide_choose">Bir çalışma alanı seç</string>
     <string name="start_default_name">Çalışma alanı</string>
     <string name="key_compose">Yaz</string>
+    <!-- The list (ADR-0024): a row's second line where its agent said nothing, folding, and its ages read aloud. -->
+    <string name="list_attention">Sizi bekliyor</string>
+    <string name="list_sign_in">Devam etmek için giriş yapın</string>
+    <string name="list_approval">Onayınızı bekliyor</string>
+    <string name="list_answer">Yanıtınızı bekliyor</string>
+    <string name="list_stopped">Bir hatayla durdu</string>
+    <string name="list_fold_project">Projeyi katla</string>
+    <string name="list_show_project">Projeyi aç</string>
+    <string name="list_fold">Katla</string>
+    <string name="list_show">Aç</string>
+    <plurals name="list_agents">
+        <item quantity="one">%1$d ajan</item>
+        <item quantity="other">%1$d ajan</item>
+    </plurals>
+    <plurals name="list_minutes">
+        <item quantity="one">%1$d dakika</item>
+        <item quantity="other">%1$d dakika</item>
+    </plurals>
+    <plurals name="list_hours">
+        <item quantity="one">%1$d saat</item>
+        <item quantity="other">%1$d saat</item>
+    </plurals>
+    <plurals name="list_days">
+        <item quantity="one">%1$d gün</item>
+        <item quantity="other">%1$d gün</item>
+    </plurals>
+    <plurals name="list_weeks">
+        <item quantity="one">%1$d hafta</item>
+        <item quantity="other">%1$d hafta</item>
+    </plurals>
+    <plurals name="list_years">
+        <item quantity="one">%1$d yıl</item>
+        <item quantity="other">%1$d yıl</item>
+    </plurals>
 </resources>

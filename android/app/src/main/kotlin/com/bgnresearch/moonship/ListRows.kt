@@ -1,0 +1,345 @@
+package com.bgnresearch.moonship
+
+import androidx.annotation.StringRes
+import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Sidebar
+import com.bgnresearch.moonship.bridge.Turn
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.bridge.pending
+import com.bgnresearch.moonship.bridge.waiting
+
+/* The one list of a computer, as the window has it (`crates/moonship/src/app/sidebar/list.rs`, ADR-0024): under each
+ * project its heading, the agents in its own folder in the order of the tabs, then the workspaces made for a task, each
+ * agent with the Helpers it has at work. Nothing here reads a clock or a word of the phone's: the page and the table of
+ * cases (`docs/cases/list.txt`, `ListCasesTest`) draw the same rows. */
+
+/** What a Terminal's agent is doing, by how much it asks of the person. */
+internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean = false): Signal {
+    if (facts.exitStatus != null || ended) return Signal.None
+    return when {
+        facts.status == "error" || turn?.state == Turn.State.Failed -> Signal.Failed
+        turn?.waiting == true || facts.status == "blocked" || facts.openAsyncQuestions > 0 -> Signal.Waiting
+        turn?.pending == true || facts.status == "working" -> Signal.Working
+        turn?.unread == true || facts.status == "done" && unseen -> Signal.Done
+        else -> Signal.None
+    }
+}
+
+/** A line of a row: the words its computer or its agent gave, or one of the app's own. */
+internal data class Said(val text: String = "", @param:StringRes val word: Int = 0) {
+    val isEmpty get() = text.isEmpty() && word == 0
+}
+
+/** What the list knows of one Terminal: what its computer told of it, and what this phone saw of its conversation. */
+internal class Tab(
+    val facts: Facts,
+    val signal: Signal,
+    /** What it is called, as its tab is. */
+    val name: String = facts.label,
+    /** What its agent says or asks now, one line in this phone's words; empty while it says nothing. */
+    val said: String = facts.message.summaryLine(),
+    val ended: Boolean = facts.exitStatus != null,
+    /** It holds an answer nobody looked at yet. */
+    val unseen: Boolean = false,
+) {
+    val id get() = facts.id
+    val maker get() = AgentProgram.told(facts.app, facts.program)
+
+    /** Its agent has told how it goes, or holds a conversation. */
+    private val reports get() = facts.status.isNotEmpty() || facts.conversation
+
+    /** Followed in the list: an agent from the moment it is opened until its tab is closed, any other program while it
+     * wants the person. */
+    val followed get() = maker != null || facts.program.substringAfterLast('/') == "moonship" || facts.conversation ||
+        facts.status.isNotEmpty() && !facts.inferred || signal != Signal.None || unseen
+
+    /** A Helper is listed while it works, asks or has an answer nobody read, and while it is the one open. */
+    fun shows(front: Int?) = front == id || signal != Signal.None || unseen || !ended && !reports
+
+    /** What it says: what its agent asks or says, or what runs there. */
+    val says: Said get() {
+        val f = facts
+        if (!reports) {
+            // An agent that has reported nothing yet has nothing to say.
+            if (f.app.isNotEmpty()) return Said()
+            val shell = f.name.isEmpty() && (f.title.isEmpty() || f.title == f.program)
+            return if (shell && f.program.substringAfterLast('/') in shells) Said(abbreviate(f.folder)) else Said(name)
+        }
+        if (ended) return Said(word = R.string.space_ended)
+        // What an agent asks is a sentence, however it writes it.
+        if (said.isNotEmpty()) return Said(if (signal == Signal.Waiting) said.replaceFirstChar { it.uppercase() } else said)
+        val blocked = f.status == "blocked" || f.openAsyncQuestions > 0
+        return when {
+            f.openAsyncQuestions > 0 || blocked && f.kind == "question" -> Said(word = R.string.space_question)
+            // A bell says no more than that.
+            blocked && f.inferred -> Said(word = R.string.list_attention)
+            blocked && f.kind == "auth" -> Said(word = R.string.list_sign_in)
+            blocked && f.kind == "permission" -> Said(word = R.string.list_approval)
+            blocked -> Said(word = R.string.list_answer)
+            f.status == "error" -> Said(word = R.string.list_stopped)
+            else -> Said(name)
+        }
+    }
+
+    companion object {
+        /** As the computer's messages alone tell it, without a conversation read on the phone. */
+        fun of(facts: Facts, unseen: Boolean = false) = Tab(facts, signal(facts, null, unseen), unseen = unseen)
+    }
+}
+
+/** An agent in a tab, or another program there while it wants the person. */
+internal class Agent(
+    val terminal: Int,
+    val maker: AgentProgram?,
+    val name: String,
+    /** How much of its name it shares from the start with another one's under the same project. */
+    val shared: Int,
+    val line: Said,
+    /** Since which second (of this phone's clock) it is as it is; null where the computer did not tell. */
+    val since: Long?,
+    val signal: Signal,
+) {
+    val says get() = !line.isEmpty || since != null
+}
+
+/** A Helper at work, under the agent that opened it. */
+internal class Helper(val terminal: Int, val maker: AgentProgram?, val under: Int?, val name: String, val line: Said, val signal: Signal)
+
+/** A workspace as the list shows it. */
+internal class Entry(
+    val workspace: WorkspaceInfo,
+    val hue: Int,
+    /** It is the project's own folder, which the project's heading stands for. */
+    val own: Boolean,
+    /** In the order of their tabs. */
+    val agents: List<Agent> = emptyList(),
+    val helpers: List<Helper> = emptyList(),
+    /** The Terminal that asks most, which speaks for it, and what it says. */
+    val speaker: Int? = null,
+    val signal: Signal = Signal.None,
+    val line: Said = Said(),
+    val since: Long? = null,
+) {
+    val name get() = if (own) workspace.project else workspace.name
+
+    /** Whether its agents have rows of their own: a workspace made for a task is called by what its one agent is at. */
+    val spreads get() = agents.size > if (own) 0 else 1
+    val one get() = agents.firstOrNull()?.takeIf { !spreads }
+
+    /** Whether its row has a second line: for what its one agent says, and for news of any other program. */
+    val says get() = one?.says == true || agents.isEmpty() && signal != Signal.None
+}
+
+/** What a folded project tells in its heading. */
+internal class Sum(val agents: Int, val signal: Signal, val workspace: WorkspaceInfo?, val terminal: Int?) {
+    /** Where a press on it goes: to the one that wants the person. */
+    val wants get() = terminal?.takeIf { signal != Signal.None && signal != Signal.Working }
+}
+
+internal sealed class Row(val key: String, val depth: Int)
+
+/** A project's heading, by its first workspace: [folds] where something is under it, [sum] while that is folded. */
+internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val sum: Sum?) : Row(key, 0) {
+    val name get() = entry.workspace.project
+    val branch get() = if (entry.own) entry.workspace.branch else ""
+}
+
+/** A workspace made for a task: one row by its name, or with several agents its name on a line of its own. */
+internal class TaskRow(key: String, val entry: Entry) : Row(key, 0)
+internal class AgentRow(key: String, depth: Int, val entry: Entry, val agent: Agent) : Row(key, depth)
+internal class HelperRow(key: String, depth: Int, val entry: Entry, val helper: Helper) : Row(key, depth)
+
+/** One on its way, or that could not be made: last of its project. */
+internal class StartRow(key: String, val start: Starting, val hue: Int) : Row(key, 0)
+
+/** One computer's list from the top down. [folded] holds the roots of the projects folded here, [last] the Terminal used
+ * last in each workspace, [query] what is typed in the search (a folded project shows all then). */
+internal fun listRows(
+    workspaces: List<WorkspaceInfo>,
+    sidebar: Sidebar,
+    tabs: Map<Int, Tab>,
+    folded: Set<String> = emptySet(),
+    query: String = "",
+    front: Int? = sidebar.focus,
+    last: Map<String, Int> = emptyMap(),
+    starts: List<Starting> = emptyList(),
+    hues: Map<String, Int> = hues(workspaces),
+): List<Row> {
+    val order = sidebar.ordered.withIndex().associate { (at, id) -> id to at }
+    val open = workspaces.associateWith { ws -> ws.terminals.filter { it in order && it in tabs }.sortedBy { order[it] } }
+    // A Helper stands under its opener, wherever the computer counts it.
+    val inTabs = open.values.flatten().toSet()
+    fun opened(id: Int) = generateSequence(sidebar.parents[id]) { sidebar.parents[it] }.any { it in inTabs }
+    val entries = mutableListOf<Entry>()
+    for (ws in groups(workspaces, sidebar, order)) {
+        val mine = open.getValue(ws).filterNot(::opened)
+        // What the computer did not place in a workspace is there only for its Terminals.
+        if (ws.id.isEmpty() && mine.isEmpty()) continue
+        // One folder stands for its project: any other is a row under it.
+        val own = own(ws) && entries.lastOrNull()?.workspace?.root != ws.root
+        entries += entry(ws, hues[ws.root] ?: 0, own, mine, tabs, sidebar, front, last[ws.id])
+    }
+    val rows = mutableListOf<Row>()
+    var at = 0
+    while (at < entries.size) {
+        val root = entries[at].workspace.root
+        var end = at
+        while (end < entries.size && entries[end].workspace.root == root) end++
+        block(entries.subList(at, end), starts.filter { it.order.source.root == root }, root in folded, query, rows)
+        at = end
+    }
+    // One on its way to a project not in the list yet: under a heading of its own.
+    for (start in starts.filter { started -> entries.none { it.workspace.root == started.order.source.root } }) {
+        val source = start.order.source
+        val heading = Entry(WorkspaceInfo("", source.project, source.root, source.project, source.root, "", emptyList()), hues[source.root] ?: 0, false)
+        if (query.isNotEmpty() && !start.name.contains(query, true) && !source.project.contains(query, true)) continue
+        rows += ProjectRow("p/" + source.root, heading, false, null)
+        rows += StartRow("s/" + start.id, start, heading.hue)
+    }
+    return rows
+}
+
+/** The workspaces of each project together, in the computer's order, its own folder first, what holds a pinned Terminal
+ * before the rest; projects with a pinned Terminal first. */
+private fun groups(workspaces: List<WorkspaceInfo>, sidebar: Sidebar, order: Map<Int, Int>): List<WorkspaceInfo> {
+    val roots = linkedMapOf<String, MutableList<WorkspaceInfo>>()
+    for (ws in workspaces) roots.getOrPut(ws.root) { mutableListOf() }.add(ws)
+    fun pinned(ws: WorkspaceInfo) = ws.terminals.filter { it in sidebar.pins }.minOfOrNull { order[it] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
+    val sorted = roots.values.map { all -> all.sortedWith(compareBy({ !own(it) }, ::pinned)) }
+    return (if (sidebar.pins.isEmpty()) sorted else sorted.sortedBy { all -> all.minOf(::pinned) }).flatten()
+}
+
+/** Whether a workspace is its project's own folder. */
+private fun own(ws: WorkspaceInfo) = ws.folder == ws.root || ws.name == ws.project
+
+private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, tabs: Map<Int, Tab>, sidebar: Sidebar, front: Int?, used: Int?): Entry {
+    val all = ws.terminals.filter { it in tabs }
+    val last = used?.takeIf { it in all } ?: all.firstOrNull()
+    // The one that asks most of the person speaks for the workspace; of two that ask the same, the last used does, else
+    // the later tab, as the window has it.
+    var speaker: Tab? = null
+    for (id in all) {
+        val tab = tabs.getValue(id)
+        val best = speaker
+        if (best == null || compareValuesBy(tab, best, { it.signal }, { it.id == last }) >= 0) speaker = tab
+    }
+    val agents = open.map(tabs::getValue).filter { it.followed }.map { tab ->
+        var line = tab.says
+        if (tab.ended) line = Said(word = R.string.space_ended)
+        // One that said nothing is told of by its maker's name, if the row does not say that already.
+        if (line.isEmpty || line.word == 0 && line.text == tab.name) line = Said(tab.maker?.label?.takeIf { it != tab.name }.orEmpty())
+        Agent(tab.id, tab.maker, tab.name, 0, line, sidebar.since[tab.id], tab.signal)
+    }
+    val rows = agents.map { it.terminal }.toSet()
+    val helpers = open.flatMap { sidebar.helpers(it) }.distinct().mapNotNull(tabs::get).filter { it.shows(front) }.map { tab ->
+        val line = tab.says.takeUnless { it.word == 0 && it.text == tab.name } ?: Said()
+        val under = generateSequence(sidebar.parents[tab.id]) { sidebar.parents[it] }.firstOrNull { it in rows }
+        Helper(tab.id, tab.maker, under, tab.name, line, tab.signal)
+    }
+    return Entry(ws, hue, own, agents, helpers, speaker?.id, speaker?.signal ?: Signal.None,
+        speaker?.says?.takeUnless { it.isEmpty } ?: Said(abbreviate(ws.folder)),
+        speaker?.takeIf { it.followed }?.let { sidebar.since[it.id] })
+}
+
+/** A project's heading and what stands under it. */
+private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean, query: String, rows: MutableList<Row>) {
+    // Two names under one project that begin alike are cut where they differ.
+    val all = entries.flatMap { it.agents }
+    val block = entries.map { entry ->
+        val agents = entry.agents.map { agent ->
+            val shared = all.filter { it !== agent }.maxOfOrNull { alike(agent.name, it.name) } ?: 0
+            Agent(agent.terminal, agent.maker, agent.name, shared, agent.line, agent.since, agent.signal)
+        }
+        Entry(entry.workspace, entry.hue, entry.own, agents, entry.helpers, entry.speaker, entry.signal, entry.line, entry.since)
+    }
+    val first = block.first()
+    val folds = block.size > 1 || starts.isNotEmpty() || block.any { !it.own || it.spreads || it.helpers.isNotEmpty() }
+    val root = first.workspace.root
+    val under = mutableListOf<Row>()
+    for (entry in block) under += rowsOf(entry)
+    under += starts.map { StartRow("s/" + it.id, it, first.hue) }
+    if (query.isEmpty()) {
+        val away = folded && folds
+        rows += ProjectRow("p/$root", first, folds, if (away) sum(block) else null)
+        if (!away) rows += under
+        return
+    }
+    // A project or a workspace that is found shows all under it; an agent or a Helper that is found, its heading over it.
+    if (first.workspace.project.contains(query, true) || first.own && first.workspace.found(query)) {
+        rows += ProjectRow("p/$root", first, folds, null)
+        rows += under
+        return
+    }
+    val found = under.filter { row ->
+        when (row) {
+            is TaskRow -> row.entry.workspace.found(query)
+            is AgentRow -> row.entry.workspace.found(query) && !row.entry.own || row.agent.found(query)
+            is HelperRow -> row.entry.workspace.found(query) && !row.entry.own || row.helper.name.contains(query, true) ||
+                row.helper.line.text.contains(query, true) || row.helper.maker?.label?.contains(query, true) == true
+            is StartRow -> row.start.name.contains(query, true)
+            is ProjectRow -> false
+        }
+    }.toMutableSet()
+    // What a found row stands under comes with it: the agent a Helper hangs under, the name of a task with several.
+    for (row in found.toList()) {
+        if (row is HelperRow) under.filterIsInstance<AgentRow>().firstOrNull { it.agent.terminal == row.helper.under }?.let(found::add)
+    }
+    for (row in found.toList()) {
+        if (row is AgentRow && !row.entry.own) under.filterIsInstance<TaskRow>().firstOrNull { it.entry === row.entry }?.let(found::add)
+        if (row is HelperRow && !row.entry.own) under.filterIsInstance<TaskRow>().firstOrNull { it.entry === row.entry }?.let(found::add)
+    }
+    if (found.isEmpty()) return
+    rows += ProjectRow("p/$root", first, folds, null)
+    rows += under.filter { it in found }
+}
+
+private fun WorkspaceInfo.found(query: String) = name.contains(query, true) || folder.contains(query, true) ||
+    branch.contains(query, true) || project.contains(query, true)
+
+private fun Agent.found(query: String) = name.contains(query, true) || line.text.contains(query, true) ||
+    maker?.label?.contains(query, true) == true
+
+/** The rows a workspace has under its project's heading. */
+private fun rowsOf(entry: Entry): List<Row> {
+    val key = entry.workspace.id.ifEmpty { "folder:" + entry.workspace.folder }
+    // The agents of a task that has several stand under its name.
+    val step = if (entry.own || !entry.spreads) 0 else 1
+    fun helpers(under: (Helper) -> Boolean) = entry.helpers.filter(under).map { HelperRow("h/${it.terminal}", step + 1, entry, it) }
+    val rows = mutableListOf<Row>()
+    if (!entry.own) rows += TaskRow("w/$key", entry)
+    if (!entry.spreads) return rows + helpers { true }
+    for (agent in entry.agents) {
+        rows += AgentRow("a/${agent.terminal}", step, entry, agent)
+        rows += helpers { it.under == agent.terminal }
+    }
+    return rows + helpers { it.under == null }
+}
+
+/** All that goes on in a project, told as one. */
+private fun sum(block: List<Entry>): Sum {
+    var agents = 0
+    var signal = Signal.None
+    var at: Pair<WorkspaceInfo, Int>? = null
+    for (entry in block) {
+        agents += entry.agents.size
+        for ((terminal, state) in entry.agents.map { it.terminal to it.signal } + entry.helpers.map { it.terminal to it.signal }) {
+            if (state > signal) {
+                signal = state
+                at = entry.workspace to terminal
+            }
+        }
+        if (entry.agents.isEmpty() && entry.signal > signal) {
+            signal = entry.signal
+            at = entry.speaker?.let { entry.workspace to it }
+        }
+    }
+    return Sum(agents, signal, at?.first, at?.second)
+}
+
+/** How much two names have in common from the start. */
+internal fun alike(a: String, b: String): Int {
+    var at = 0
+    while (at < a.length && at < b.length && a[at] == b[at]) at++
+    return at
+}

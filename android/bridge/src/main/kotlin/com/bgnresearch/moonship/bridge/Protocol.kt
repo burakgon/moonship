@@ -156,6 +156,11 @@ data class Sidebar(
     val talks: Map<Int, String> = emptyMap(),
     /** The computer shows a conversation that goes on in its Terminal as a chat, 0.19 or newer. */
     val follows: Boolean = false,
+    /** Since which second the agent in a Terminal works, waits, rests or is gone (0.24 on), by the clock of [clock]: none
+     * where that is not known. */
+    val since: Map<Int, Long> = emptyMap(),
+    /** The clock [since] is told by: the computer's own as it wrote this, another one's after [byClock]. */
+    val clock: Long = 0,
 ) {
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }

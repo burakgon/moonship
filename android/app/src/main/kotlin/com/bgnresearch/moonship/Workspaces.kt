@@ -55,7 +55,7 @@ internal val Session.signal: Signal
 internal val Facts.exitCode: Int?
     get() = exitStatus?.let { if (it and 0x7f == 0) (it shr 8) and 0xff else 128 + (it and 0x7f) }
 
-private val shells = setOf("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh")
+internal val shells = setOf("sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh")
 
 /** A folder as its owner reads it: the home folder as `~`. The phone is not
  * told the computer's home, so the usual places stand for it. */
@@ -107,18 +107,18 @@ internal val WorkspaceInfo.displayName get() =
     if (folder == root && !shared && (name == branch || name == project || branch.isEmpty())) project else name
 
 /** One row of the list, as the desktop draws it (`app/sidebar/list.rs`). */
-internal class Entry(val workspace: WorkspaceInfo, val hue: Int, val main: Boolean) {
+internal class Listed(val workspace: WorkspaceInfo, val hue: Int, val main: Boolean) {
     val name get() = if (main) workspace.project else workspace.name
     val aside get() = if (main) workspace.branch else workspace.project
 }
 
 /** Projects stay together in the computer's order; pinned rows come first.
  * Each project keeps its colour, the next free one where two would match. */
-internal fun Computer.entries(rows: List<WorkspaceInfo>): List<Entry> =
+internal fun Computer.entries(rows: List<WorkspaceInfo>): List<Listed> =
     entries(rows, projects.listing.workspaces, sidebar.pins)
 
 /** Pure for tests: [all] gives each project its colour, so a search never recolours one. */
-internal fun entries(rows: List<WorkspaceInfo>, all: List<WorkspaceInfo>, pins: Set<Int>): List<Entry> {
+internal fun entries(rows: List<WorkspaceInfo>, all: List<WorkspaceInfo>, pins: Set<Int>): List<Listed> {
     val hues = hues(all)
     val roots = linkedMapOf<String, MutableList<WorkspaceInfo>>()
     for (row in rows) roots.getOrPut(row.root) { mutableListOf() }.add(row)
@@ -126,7 +126,7 @@ internal fun entries(rows: List<WorkspaceInfo>, all: List<WorkspaceInfo>, pins: 
     val own = all.associateWith { folders.add(it.folder) }
     val ordered = roots.values.flatten()
     return ordered.sortedBy { row -> if (row.terminals.any { it in pins }) 0 else 1 }.map { row ->
-        Entry(row, hues[row.root] ?: 0, own[row] != false && row.folder == row.root || row.name == row.project)
+        Listed(row, hues[row.root] ?: 0, own[row] != false && row.folder == row.root || row.name == row.project)
     }
 }
 
@@ -256,7 +256,7 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, modifier: Modifier) {
             item("header/" + host.id) { ComputerHeading(fleet, host, size) }
             if (!host.profile.isBridge) item(host.id) {
                 val row = WorkspaceInfo("", host.profile.name, "", host.profile.name, "", "", host.sidebar.ordered)
-                WorkspaceRow(fleet, host, Entry(row, 0, false), size)
+                WorkspaceRow(fleet, host, Listed(row, 0, false), size)
             } else {
                 if (host.interactive && host.projects.failure != null) item("problem/" + host.id) {
                     val scope = rememberCoroutineScope()
@@ -404,7 +404,7 @@ internal fun MenuChoice(text: Int, tag: String = "", danger: Boolean = false, ch
 }
 
 @Composable
-private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListSize) {
+private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Listed, size: ListSize) {
     val row = entry.workspace
     val live = host.interactive
     val selected = fleet.selected === host && row == host.projects.active
