@@ -159,9 +159,9 @@ fn a_bridge_follower_learns_about_changes_elsewhere_without_receiving_private_co
     let card = there.ok(&["projects", "add", folder.to_str().unwrap()]);
     let id = field(&card, "id");
     let news = watcher.read();
-    assert_eq!(news.len(), 1 + 5 * 4 + 2 * 8);
+    assert_eq!(news.len(), 1 + 5 * 4 + 2 * 8 + 2 * 4);
     assert!(!String::from_utf8_lossy(&news).contains("Private name"));
-    let added = u64::from_le_bytes(*news.last_chunk().unwrap());
+    let added = revision_of(&news);
     assert_ne!(first, added);
     let now = || here.client(12, &[]).projects_revision();
     assert_eq!(now(), added);

@@ -31,9 +31,9 @@ impl Menu {
     /// The same ask, however the Terminal's width wraps it.
     pub fn same(&self, other: &Menu) -> bool {
         // A word longer than a row is broken, too.
-        let squash = |words: &Option<String>| words.as_deref().map(|w| w.split_whitespace().collect::<String>());
-        let answers = |menu: &Menu| menu.answers.iter().map(|(n, words)| (*n, squash(words))).collect::<Vec<_>>();
-        self.question == other.question && answers(self) == answers(other) && squash(&self.body) == squash(&other.body)
+        let plain = |words: &str| words.split_whitespace().collect::<String>();
+        let told = |menu: &Menu| (plain(&menu.question), menu.answers.iter().map(|(n, words)| (*n, words.as_deref().map(plain))).collect::<Vec<_>>(), menu.body.as_deref().map(plain));
+        told(self) == told(other)
     }
 }
 
@@ -42,16 +42,46 @@ fn folded(text: &str) -> bool {
     text.contains("more lines") || text.contains("ctrl+o to expand") || (text.contains("… +") && text.contains(" lines"))
 }
 
-/// A row's text, and its text without what is drawn dim.
+/// A row's text, and its text with spaces for what is drawn dim.
 fn row(screen: &Screen, at: usize, from: usize) -> (String, String) {
     let (mut all, mut bright) = (String::new(), String::new());
-    for cell in screen.line(at).iter().skip(from) {
+    // The second half of a wide character shows nothing.
+    for cell in screen.line(at).iter().skip(from).filter(|cell| cell.width() > 0) {
         let text = screen.text(cell);
-        let text = if text.is_empty() { " " } else { text };
         all.push_str(text);
-        bright.push_str(if cell.style.attrs.contains(Attrs::DIM) { " " } else { text });
+        if cell.style.attrs.contains(Attrs::DIM) {
+            bright.extend(text.chars().map(|_| ' '));
+        } else {
+            bright.push_str(text);
+        }
     }
     (all.trim_end().to_owned(), bright.trim_end().to_owned())
+}
+
+/// Whether the screen broke a line between two of its rows: what comes next
+/// had no room left, beside the column it keeps free.
+fn broke(above: &str, below: &str, cols: usize) -> bool {
+    let next = below.split_whitespace().next().unwrap_or_default();
+    above.chars().count() + 1 + next.chars().count() >= cols
+}
+
+/// The rows of a line the screen broke, as the line was: with a space
+/// between two, but none inside a path longer than a row, which it broke,
+/// too.
+fn joined<'a>(rows: impl IntoIterator<Item = &'a str>, cols: usize) -> String {
+    let (mut line, mut full) = (String::new(), false);
+    for row in rows {
+        let words = row.trim();
+        let last = line.rsplit(' ').next().unwrap_or_default();
+        let room = cols.saturating_sub(1 + row.chars().take_while(|c| *c == ' ').count());
+        let long = last.chars().chain(words.chars().take_while(|c| *c != ' ')).count() > room;
+        if !line.is_empty() && !(full && long && last.contains('/')) {
+            line.push(' ');
+        }
+        line.push_str(words);
+        full = row.trim_end().chars().count() + 1 >= cols;
+    }
+    line
 }
 
 fn rule(screen: &Screen, at: usize) -> bool {
@@ -98,14 +128,24 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
             break;
         }
     }
-    let asks = (0..first).rev().find(|&at| !row(screen, at, 0).0.trim().is_empty())?;
-    let question = row(screen, asks, 0).0.trim().to_owned();
+    // Its question, all the rows it takes.
+    let cols = screen.size().0 as usize;
+    let asked = (0..first).rev().find(|&at| !row(screen, at, 0).0.trim().is_empty())?;
+    let mut asks = asked;
+    while asks > 0 {
+        let (above, _) = row(screen, asks - 1, 0);
+        if above.trim().is_empty() || above.trim_start().starts_with(['╌', '─']) || !broke(&above, &row(screen, asks, 0).0, cols) {
+            break;
+        }
+        asks -= 1;
+    }
+    let question = joined((asks..=asked).map(|at| row(screen, at, 0).0).collect::<Vec<_>>().iter().map(String::as_str), cols);
     let mut answers: Vec<(u32, Option<String>)> = Vec::new();
     let mut at = first;
     while at < rows {
         let (text, bright) = row(screen, at, 0);
         let Some((number, column)) = answer(&text) else { break };
-        let mut words = text.chars().skip(column).collect::<String>().trim().to_owned();
+        let mut words = vec![text.chars().take(column).map(|_| ' ').chain(text.chars().skip(column)).collect::<String>()];
         at += 1;
         // Its words go on in the rows below that begin further in, until
         // one drawn dim tells about it, where they did not end dim already.
@@ -119,14 +159,14 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
             }
             about |= bright.trim().is_empty() && !dim;
             if !about {
-                words = format!("{words} {}", more.trim());
                 dim = ends_dim(&more, &bright);
+                words.push(more);
             }
             at += 1;
         }
         // The last row of the screen may cut them.
         let whole = at < rows;
-        answers.push((number, whole.then_some(words)));
+        answers.push((number, whole.then(|| joined(words.iter().map(String::as_str), cols))));
     }
     if answers.is_empty() {
         return None;
@@ -136,7 +176,7 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
     let top = (0..asks).rev().find(|&at| rule(screen, at));
     let after = (at..rows).take_while(|&k| !row(screen, k, 0).0.contains("esc to cancel")).any(|k| folded(&row(screen, k, 0).0));
     let whole = top.filter(|&top| !after && !(top + 1..asks).any(|k| folded(&row(screen, k, 0).0)));
-    let command = whole.and_then(|top| command(&(top + 1..asks).map(|k| row(screen, k, 0).0).collect::<Vec<_>>()));
+    let command = whole.and_then(|top| command(&(top + 1..asks).map(|k| row(screen, k, 0).0).collect::<Vec<_>>(), cols));
     let body = whole.map(|top| {
         let lines: Vec<String> = (top + 1..asks)
             .map(|k| row(screen, k, 0).0)
@@ -156,7 +196,7 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
 /// it is for, and the command between two dashed rows. What stands beside
 /// the command goes with it, as a warning does. `None` for any other, which
 /// is shown as it is.
-fn command(rows: &[String]) -> Option<(String, String)> {
+fn command(rows: &[String], cols: usize) -> Option<(String, String)> {
     let dashes = |t: &String| t.trim_start().starts_with('╌');
     let named = rows.iter().position(|t| !t.trim().is_empty())?;
     if rows[named].trim() != "Bash command" {
@@ -176,7 +216,7 @@ fn command(rows: &[String]) -> Option<(String, String)> {
         .iter()
         .flat_map(|said| said.split(|t| t.trim().is_empty()))
         .filter(|said| !said.is_empty())
-        .map(|said| said.iter().map(|t| t.trim()).collect::<Vec<_>>().join(" "))
+        .map(|said| joined(said.iter().map(String::as_str), cols))
         .collect();
     Some((lines.join("\n"), about.join("\n")))
 }
@@ -236,6 +276,43 @@ mod tests {
         // A question's answers tell about themselves in dim rows.
         let question = super::menu(&screen(&["  Do you like tea or coffee?", "  \x1b[34m❯\x1b[0m \x1b[2m1.\x1b[0m Tea", "       \x1b[2mYou prefer tea.", "    \x1b[2m2.\x1b[0m Coffee", "    \x1b[2m3. \x1b[0mType something else", "", "  \x1b[2m↑/↓ to navigate"])).unwrap();
         assert_eq!(question.answers, vec![(1, Some("Tea".into())), (2, Some("Coffee".into())), (3, Some("Type something else".into()))]);
+    }
+
+    #[test]
+    fn what_a_narrow_terminal_breaks_is_put_together_again_also_a_path() {
+        let rows = |rows: &[&str]| {
+            let mut screen = Screen::new(39, 24);
+            for (k, line) in rows.iter().enumerate() {
+                screen.feed(format!("\x1b[{};1H{line}\x1b[0m", k + 1).as_bytes());
+            }
+            super::menu(&screen).unwrap()
+        };
+        let (rule, dashes) = ("─".repeat(39), "╌".repeat(39));
+        let edit = rows(&[
+            &rule, " Edit file", " orbit/math.py", "", &dashes, " 1 -fn burn() {}", " 1 +fn burned() {}", &dashes, "",
+            " Do you want to make this edit to", " math.py?",
+            " ❯ 1. Yes",
+            "   2. Yes, and switch to accept edits", "      (auto-approve file edits and", "      common file commands) for this", "      session (shift+tab)",
+            "   3. No", "",
+        ]);
+        assert_eq!(edit.question, "Do you want to make this edit to math.py?");
+        assert_eq!(edit.answers[1].1.as_deref(), Some("Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)"));
+        assert_eq!(edit.body.as_deref(), Some("Edit file\norbit/math.py\n\n1 -fn burn() {}\n1 +fn burned() {}"));
+        let bash = rows(&[
+            &rule, " Bash command", " Create notes dir, write date to", " first.txt, list notes", "", &dashes, " │ echo 日本語 ✅ done", &dashes, "",
+            " Do you want to proceed?",
+            " ❯ 1. Yes",
+            "   2. Yes, and always allow access to", "      /private/tmp/ml-ao48ikwl/Develop", "      er/orbit from this project",
+            "   3. No", "",
+        ]);
+        assert_eq!(bash.answers[1].1.as_deref(), Some("Yes, and always allow access to /private/tmp/ml-ao48ikwl/Developer/orbit from this project"));
+        assert_eq!(bash.command, Some(("echo 日本語 ✅ done".into(), "Create notes dir, write date to first.txt, list notes".into())));
+        // Words that end where the row does stay two.
+        assert_eq!(joined(["   Yes, and always allow access to this", "   project"], 39), "Yes, and always allow access to this project");
+        assert_eq!(joined([" short", " rows of a list"], 39), "short rows of a list");
+        // A line of its own above a question is none of its.
+        let other = rows(&[" Claude needs a key.", " Which one?", " ❯ 1. Yes", "   2. No", ""]);
+        assert_eq!(other.question, "Which one?");
     }
 
     #[test]

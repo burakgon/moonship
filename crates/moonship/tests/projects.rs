@@ -200,12 +200,18 @@ impl Client {
                 continue;
             } // Terminal facts
             assert_eq!(frame[0], 13);
-            assert!(frame.len() >= 1 + 5 * 4 + 2 * 8, "missing Sidebar revisions");
-            let revision = u64::from_le_bytes(*frame.last_chunk().unwrap());
+            let revision = revision_of(&frame);
             assert_ne!(revision, 0);
             return revision;
         }
     }
+}
+
+/// The revision of the projects in a Sidebar of no chats: before the counts
+/// of its chats and its followed conversations.
+fn revision_of(frame: &[u8]) -> u64 {
+    assert!(frame.len() >= 1 + 5 * 4 + 2 * 8 + 2 * 4 && frame.ends_with(&[0; 8]), "missing Sidebar revisions");
+    u64::from_le_bytes(*frame[..frame.len() - 8].last_chunk().unwrap())
 }
 
 #[path = "projects/bridge.rs"]

@@ -275,10 +275,24 @@ impl Follow {
                 }
             }
             None => {
-                card = card.with("id", format!("ask-{}-{}", self.told.reports, self.asked)).with("of", "allow").with("title", "Claude Code asks something in the Terminal.");
-                let what = self.told.message.strip_prefix("approve ").or_else(|| self.told.message.strip_prefix("answer: ")).unwrap_or(&self.told.message);
-                if !what.is_empty() {
-                    card.set("what", what);
+                card = card.with("id", format!("ask-{}-{}", self.told.reports, self.asked)).with("of", "allow");
+                let said = self.told.message.as_str();
+                match said.strip_prefix("answer: ").filter(|question| !question.is_empty()) {
+                    // Its question, with the answers it offers behind.
+                    Some(question) => {
+                        let (question, answers) = question.strip_suffix(')').and_then(|q| q.rsplit_once(" (")).filter(|(_, answers)| answers.contains(" · ")).unwrap_or((question, ""));
+                        card.set("title", question);
+                        if !answers.is_empty() {
+                            card.set("why", answers);
+                        }
+                    }
+                    None => {
+                        card.set("title", "Claude Code asks something in the Terminal.");
+                        let what = said.strip_prefix("approve ").unwrap_or(said);
+                        if !what.is_empty() {
+                            card.set("what", what);
+                        }
+                    }
                 }
             }
         }
