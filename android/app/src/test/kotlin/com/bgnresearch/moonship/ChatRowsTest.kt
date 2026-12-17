@@ -26,7 +26,7 @@ class ChatRowsTest {
     private fun rows(set: String, opened: Map<String, Boolean> = emptyMap(), working: Boolean = false): List<String> =
         chatRows(items(set), opened, working).map { row ->
             when (row) {
-                is ChatRow.Fold -> "fold"
+                is ChatRow.Fold -> "fold" + row.pictures.joinToString("") { " ${it.name}" }
                 is ChatRow.Words -> "words ${row.item.text}"
                 is ChatRow.Step -> "${"  ".repeat(row.depth)}step ${row.item.id}"
                 else -> row.javaClass.simpleName
@@ -36,6 +36,17 @@ class ChatRowsTest {
     private lateinit var said: (ByteArray) -> Unit
 
     private fun step(id: String, at: Int, rest: String) = """{"id":"$id","kind":"step","at":$at,"verb":"run","title":"Ran","what":"ls",$rest}"""
+
+    @Test fun aFoldedTurnKeepsThePicturesOfItsStepsAndOfItsAgents() {
+        val shown = """"pictures":[{"type":"image/png","bytes":9,"w":80,"h":60}],"state":"done","turn":"t1""""
+        val set = """{"id":"t1","kind":"turn","at":1,"ms":9000,"end":"done"},""" +
+            """{"id":"s1","kind":"step","at":2,"verb":"read","title":"Read","what":"a/one.png",$shown},""" +
+            """{"id":"s2","kind":"step","at":3,"verb":"agent","title":"Agent","what":"Look","state":"done","turn":"t1"},""" +
+            """{"id":"s3","kind":"step","at":4,"verb":"read","title":"Read","what":"two.png","in":"s2",$shown},""" +
+            """{"id":"x1","kind":"text","at":5,"text":"Seen.","turn":"t1"}"""
+        assertEquals(listOf("fold one.png two.png", "words Seen."), rows(set))
+        assertEquals(listOf("fold", "step s1", "step s2", "words Seen."), rows(set, mapOf("t1" to true)))
+    }
 
     @Test fun aSubAgentsStepsLieUnderItAndTheLastIsSeenWhileItWorks() {
         fun agent(state: String) = listOf(

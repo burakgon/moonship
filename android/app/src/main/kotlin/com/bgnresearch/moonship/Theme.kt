@@ -108,6 +108,8 @@ internal fun MoonTheme(settings: Preferences, cinema: Boolean = false, content: 
             onSecondaryContainer = palette.tint, secondary = palette.tint, error = palette.danger,
             surfaceVariant = palette.raised, onSurfaceVariant = palette.muted, outline = palette.quiet,
             outlineVariant = palette.hairline,
+            // What a notice stands on: no bright box over a dark screen.
+            inverseSurface = if (palette.dark) palette.raised else palette.text, inverseOnSurface = if (palette.dark) palette.text else palette.base,
         )
     }
     MaterialTheme(colorScheme = scheme) {

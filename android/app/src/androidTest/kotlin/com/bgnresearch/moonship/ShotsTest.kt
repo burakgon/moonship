@@ -11,7 +11,16 @@ import androidx.compose.ui.test.moveBy
 import androidx.compose.ui.test.down
 import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.performFirstLinkClick
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -492,6 +501,160 @@ internal class ShotsTest : ProjectClient() {
     }
 
     /** Claude Code that goes on in its Terminal (0.19) shows as a chat and in its Terminal, and is told nothing of it. */
+    /** A chat with the stand-in Claude Code in a workspace of its own, begun with [words]. */
+    private fun startChat(words: String, answered: String): ChatRoom {
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        press("new-workspace")
+        waitFor("sheet") { fleet.panel is StartForm }
+        waitFor("the computer holds chats", 20_000) { "claude" in host.projects.listing.chatAgents }
+        ui.onNodeWithTag("new-words").performTextInput(words)
+        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
+        press("new-agent")
+        Thread.sleep(500)
+        click("agent-claude")
+        waitFor("a chat by itself") { (fleet.panel as? StartForm)?.asChat == true }
+        press("new-start")
+        var found: ChatRoom? = null
+        // The folder is new to it: it asks whether to trust it.
+        waitFor("the trust question", 60_000) { host.selected?.let(host::chat)?.asking?.json?.optBoolean("trust") == true }
+        ui.runOnUiThread {
+            val room = host.selected?.let(host::chat)!!
+            host.scope.launch { room.line.answer(room.asking!!.id, "trust") }
+        }
+        waitFor(answered, 60_000) {
+            found = host.selected?.let(host::chat)?.takeIf { room -> room.state?.working == false && room.items.any { it.kind == "text" && answered in it.text } }
+            found != null
+        }
+        return found!!
+    }
+
+    private fun shown(tag: String, there: Boolean = true) =
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() == there }
+
+    /** What the agent looked at stands in the chat: small where the work is folded away, under its step, and large once
+     * it is pressed, with every other of the conversation a swipe away. */
+    @Test fun chatPictures() {
+        home()
+        val room = startChat("look at the page", "Seen.")
+        shown("chat-picture")
+        val loaded = context.getString(R.string.chat_picture_loaded)
+        fun tiles() = ui.onAllNodesWithTag("chat-picture").fetchSemanticsNodes()
+        fun settled() = ui.waitUntil(20_000) {
+            tiles().let { all -> all.isNotEmpty() && all.all { it.config.getOrNull(SemanticsProperties.StateDescription) == loaded } }
+        }
+        settled()
+        Thread.sleep(500)
+        capture("pictures-folded-$theme")
+        val small = tiles().size
+        val more = ui.onAllNodesWithTag("chat-pictures-fold").fetchSemanticsNodes()
+        assertEquals(small < 7, more.isNotEmpty())
+        if (small < 7) {
+            assertEquals(listOf(context.resources.getQuantityString(R.plurals.chat_more_pictures, 7 - small, 7 - small)),
+                more.single().config[SemanticsProperties.ContentDescription])
+            ui.onNodeWithTag("chat-pictures-fold").performClick()
+        } else ui.onNodeWithTag("fold-" + ui.runOnUiThread { room.items.first { it.kind == "turn" }.id }).performClick()
+        // Opened, each stands under its step.
+        shown("chat-pictures-fold", there = false)
+        ui.onNodeWithText("shot.png").assertIsDisplayed()
+        settled()
+        Thread.sleep(500)
+        capture("pictures-steps-$theme")
+        // Pressed, it is large, and the others are a swipe away.
+        ui.onNodeWithContentDescription(context.getString(R.string.chat_picture, "shot.png")).performClick()
+        shown("look-picture")
+        fun place(n: Int) = ui.waitUntil(8_000) {
+            ui.onAllNodesWithTag("look-place").fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") ==
+                context.getString(R.string.chat_picture_place, n, 7)
+        }
+        place(1)
+        ui.onNodeWithTag("look-name").assertTextEquals("shot.png")
+        shown("look-share")
+        Thread.sleep(500)
+        capture("pictures-large-$theme")
+        ui.onNodeWithTag("look").performTouchInput { swipeLeft() }
+        place(2)
+        shown("look-picture")
+        Thread.sleep(900)
+        capture("pictures-next-$theme")
+        // Closer, a swipe moves the picture and not the page.
+        ui.onNodeWithTag("look").performTouchInput { doubleClick(Offset(width * .5f, height * .3f)) }
+        Thread.sleep(900)
+        capture("pictures-closer-$theme")
+        ui.onNodeWithTag("look").performTouchInput { swipeLeft(centerX + 120f, centerX - 120f) }
+        Thread.sleep(600)
+        place(2)
+        capture("pictures-moved-$theme")
+        ui.onNodeWithTag("look").performTouchInput { doubleClick() }
+        Thread.sleep(700)
+        ui.onNodeWithTag("look").performTouchInput { swipeRight() }
+        place(1)
+        // A tap hides the bar, another brings it back.
+        ui.onNodeWithTag("look").performTouchInput { click() }
+        shown("look-place", there = false)
+        ui.onNodeWithTag("look").performTouchInput { click() }
+        shown("look-place")
+        // Drawn down, it goes.
+        Thread.sleep(400)
+        ui.onNodeWithTag("look").performTouchInput { swipeDown(startY = height * .35f, endY = height * .85f) }
+        shown("look", there = false)
+        // The one that had no room is the first of the rest; X closes, too.
+        val here = tiles().size
+        if (here < 7) {
+            ui.onNodeWithTag("chat-pictures-more").performClick()
+            place(here + 1)
+            ui.onNodeWithTag("look-close").performClick()
+            shown("look", there = false)
+        }
+        // Pictures of one's own message stand over its words.
+        val file = java.io.File(context.cacheDir, "mine.png").apply {
+            outputStream().use { out ->
+                android.graphics.Bitmap.createBitmap(900, 600, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2F62F0.toInt()) }
+                    .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            }
+        }
+        val before = room.items.count { it.kind == "user" }
+        ui.runOnUiThread { room.files.add(ChatFile(file.name, "image/png", file.length(), file, null)) }
+        ui.onNodeWithTag("chat-field").performTextInput("Is this blue?")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("said with it", 30_000) { room.items.count { it.kind == "user" } == before + 1 && room.state?.working == false }
+        waitFor("its picture known", 10_000) { ChatPicture.of(room.items.last { it.kind == "user" }).size == 1 }
+        settled()
+        Thread.sleep(700)
+        capture("pictures-said-$theme")
+    }
+
+    /** An answer's link to a file opens the file beside the chat, at its line; one to a file elsewhere says so. */
+    @Test fun chatLinks() {
+        home()
+        val room = startChat("hello there", "You said: hello there")
+        val host = ui.runOnUiThread { fleet.selected!! }
+        val session = ui.runOnUiThread { host.sessions[room.terminal]!! }
+        ui.runOnUiThread { room.readPaths(session) }
+        waitFor("the project's files", 20_000) { room.paths?.isNotEmpty() == true }
+        val path = ui.runOnUiThread { room.paths!!.first { it.endsWith(".txt") || it.endsWith(".md") } }
+        ui.onNodeWithTag("chat-field").performTextInput("Read [the notes]($path:2) and [others](/private/elsewhere/notes.txt)")
+        ui.onNodeWithTag("chat-send").performClick()
+        val answer = "You said: Read the notes and others"
+        ui.waitUntil(20_000) { ui.onAllNodesWithText(answer).fetchSemanticsNodes().isNotEmpty() }
+        waitFor("quiet", 20_000) { room.state?.working == false }
+        Thread.sleep(600)
+        capture("links-$theme")
+        fun press(start: String) = ui.onNodeWithText(answer)
+            .performFirstLinkClick { (it.item as? LinkAnnotation.Clickable)?.tag?.startsWith(start) == true }
+        press("/private")
+        waitFor("not in the project") { host.notice == R.string.chat_file_elsewhere }
+        Thread.sleep(500)
+        capture("links-elsewhere-$theme")
+        press(path)
+        waitFor("its file") { session.document?.path == path }
+        // At its line: what the button of lines says of where the caret is.
+        shown("project-lines")
+        val place = context.getString(R.string.file_position, 2, 1)
+        assertTrue(place in ui.onNodeWithTag("project-lines").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
+        Thread.sleep(700)
+        capture("links-file-$theme")
+    }
+
     @Test fun chatFollowed() {
         home()
         openMain()

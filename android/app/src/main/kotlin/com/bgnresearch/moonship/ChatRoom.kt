@@ -60,6 +60,14 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         private set
     /** Turns, steps and runs opened by a press. */
     val opened = mutableStateMapOf<String, Boolean>()
+    /** The pictures of the conversation, as far as they are on this phone. */
+    val shelf = ChatShelf(host.scope, ChatShelf.root(host.app),
+        { file, picture -> Darkroom.tile(file, picture, host.app.resources.displayMetrics.density) }) { picture, from ->
+        val part = line.ask(JSONObject().put("do", "picture").put("id", picture.item).put("n", picture.n).put("from", from))
+        ChatShelf.Part(android.util.Base64.decode(part.getString("data"), android.util.Base64.DEFAULT), part.optInt("bytes"), part.optString("type"))
+    }
+    /** The one that was pressed, while it is looked at. */
+    var looking by mutableStateOf<ChatPicture?>(null)
     /** When each step was first seen doing something, for its running time. */
     private val seen = HashMap<String, Long>()
     private var bridge: Bridge? = null
@@ -338,6 +346,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     private fun changed(change: ChatChange) {
         items = line.items.toList()
         state = line.state
+        // The ids of another conversation may be those of this one.
+        if (hello != null && line.hello?.chat != hello?.chat) shelf.clear()
         hello = line.hello
         ready = line.ready
         if (change.reset) {
@@ -445,8 +455,8 @@ internal sealed interface ChatRow {
     data class Step(val item: ChatItem, val depth: Int) : ChatRow { override val key get() = "s" + item.id }
     /** Steps in a row beyond the last three of a running turn. */
     data class Run(val id: String, val items: List<ChatItem>) : ChatRow { override val key get() = "r" + id }
-    /** A finished turn, folded or open. */
-    data class Fold(val turn: ChatItem, val open: Boolean) : ChatRow { override val key get() = "f" + turn.id }
+    /** A finished turn, folded with the pictures of its work or open. */
+    data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>) : ChatRow { override val key get() = "f" + turn.id }
     data class Files(val turn: ChatItem) : ChatRow { override val key get() = "c" + turn.id }
     data class Answered(val item: ChatItem) : ChatRow { override val key get() = "a" + item.id }
     data class Note(val item: ChatItem) : ChatRow { override val key get() = "n" + item.id }
@@ -482,7 +492,8 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     val open = opened[item.id] == true
                     // One that did nothing but answer has no line of its own.
                     val plain = item.json.optString("end") == "done" && own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) }
-                    if (!plain || open) rows.add(ChatRow.Fold(item, open))
+                    if (!plain || open) rows.add(ChatRow.Fold(item, open,
+                        if (open) emptyList() else members[item.id].orEmpty().filter { it.kind == "step" }.flatMap(ChatPicture::of)))
                     if (open) addAll(rows, own, agents, opened, running = false)
                     else {
                         // Folded: what the person said and decided, its notes and its last words stay, and a failure of the turn itself.

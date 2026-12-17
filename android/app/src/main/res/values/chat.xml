@@ -119,4 +119,13 @@
     <string name="chat_cut_whole">Only the first 4 MB are shown.</string>
     <string name="chat_trusted">Trusted</string>
     <string name="chat_not_trusted">Not trusted:</string>
+    <string name="chat_picture">Picture, %1$s</string>
+    <string name="chat_picture_loaded">Loaded</string>
+    <string name="chat_picture_place">%1$d of %2$d</string>
+    <string name="chat_picture_broken">This picture can’t be shown.</string>
+    <string name="chat_file_elsewhere">This file is not in the project.</string>
+    <plurals name="chat_more_pictures">
+        <item quantity="one">%d more picture</item>
+        <item quantity="other">%d more pictures</item>
+    </plurals>
 </resources>

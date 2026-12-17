@@ -71,8 +71,17 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val context = LocalContext.current
     var invitation by remember(room) { mutableStateOf<WebInvitation?>(null) }
     val link = { target: String ->
+        val file = ChatLink.of(target)
         if (target.startsWith("http://") || target.startsWith("https://")) invitation = WebInvitation(host, target)
-        else state.fleet.open(ReviewPage(session, focus = target.removePrefix("./")))
+        else if (file != null) {
+            // A file opens beside the chat, at its line.
+            val path = file.inside(session.workspaceFolder, room.hello?.folder?.ifEmpty { null } ?: session.facts.folder)
+            when {
+                path == null -> host.notice = R.string.chat_file_elsewhere
+                session.canFindFiles -> session.openFileTab(path, line = file.line)
+                else -> state.fleet.open(ReviewPage(session, focus = path))
+            }
+        }
     }
     val copy = { text: String -> context.copy(text); host.notice = R.string.copied }
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
@@ -111,6 +120,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
     }
     invitation?.let { WebReview(it) { invitation = null } }
+    room.looking?.let { ChatLook(room, it) { room.looking = null } }
 }
 
 /** A chat lies on the ground of a Terminal in the same theme (light: white), from the header to the foot. */
@@ -218,7 +228,12 @@ private fun ChatRowView(
 @Composable
 private fun Said(room: ChatRoom, item: ChatItem) {
     Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.End) {
-        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        // What went along stands over the words.
+        val pictures = remember(item) { ChatPicture.of(item) }
+        val others = remember(item) { ChatPicture.others(item) }
+        if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(bottom = 8.dp), share = .84f, atEnd = true)
+        for (name in others) ChatFileChip(name, Modifier.padding(bottom = 4.dp).widthIn(max = 300.dp))
+        if (item.text.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             val sending = item.state == "sending"
             SelectionContainer {
                 Text(item.text, Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp))
@@ -266,12 +281,15 @@ private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
     val label = if (ms < 1_000 || row.turn.json.optString("end") == "unknown") t(R.string.chat_worked_plain)
         else t(R.string.chat_worked, duration(ms))
     val opened = if (row.open) t(R.string.chat_opened) else t(R.string.chat_folded)
-    Row(Modifier.padding(top = 14.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
-        .clickable(role = Role.Button) { room.opened[row.turn.id] = !row.open }
-        .semantics { stateDescription = opened }.testTag("fold-${row.turn.id}"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, color = ink.muted, fontSize = 14.sp)
-        Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = ink.quiet, size = 14.dp)
+    Column {
+        Row(Modifier.padding(top = 14.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button) { room.opened[row.turn.id] = !row.open }
+            .semantics { stateDescription = opened }.testTag("fold-${row.turn.id}"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, color = ink.muted, fontSize = 14.sp)
+            Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = ink.quiet, size = 14.dp)
+        }
+        if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 4.dp)) { room.opened[row.turn.id] = true }
     }
 }
 
@@ -358,6 +376,9 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
                 if (del > 0) Text("−$del", color = ink.danger, fontSize = 13.sp)
             } else stepEnd(room, item)?.let { (text, color) -> Text(text, color = color, fontSize = 13.sp, maxLines = 1) }
         }
+        // What it looked at, or was given: seen without opening it.
+        val pictures = remember(item) { ChatPicture.of(item) }
+        if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(start = 28.dp, bottom = 8.dp))
         if (open) StepBody(room, session, state, item)
         if (open && json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(start = 28.dp, bottom = 6.dp),
             color = ink.muted, fontSize = 13.5.sp)
@@ -475,11 +496,15 @@ private fun RunRow(room: ChatRoom, row: ChatRow.Run) {
     }
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val text = parts.joinToString(", ").replaceFirstChar { it.titlecase(locale) }
-    Row(Modifier.padding(top = 4.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
-        .clickable(role = Role.Button) { room.opened["run" + row.id] = true }.testTag("run-${row.id}"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(text, color = ink.muted, fontSize = 14.sp)
-        Glyph(G.ChevronRight, tint = ink.quiet, size = 14.dp)
+    val pictures = remember(row) { row.items.flatMap(ChatPicture::of) }
+    Column {
+        Row(Modifier.padding(top = 4.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button) { room.opened["run" + row.id] = true }.testTag("run-${row.id}"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(text, color = ink.muted, fontSize = 14.sp)
+            Glyph(G.ChevronRight, tint = ink.quiet, size = 14.dp)
+        }
+        if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(top = 4.dp, bottom = 8.dp)) { room.opened["run" + row.id] = true }
     }
 }
 

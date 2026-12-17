@@ -665,7 +665,7 @@ internal class Computer(
         for (id in sessions.keys.toList()) if (id !in ids) {
             sessions.remove(id)?.close()
             facts.remove(id)
-            rooms.remove(id)?.close()
+            rooms.remove(id)?.run { close(); shelf.clear() }
         }
         val known = selectedSession
         for (id in ids) if (id !in sessions) sessions[id] = Session(this, id)

@@ -223,7 +223,9 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
         }
         if (!fleet.locked && !undoVisible) {
             val aboveTools = page is FileBrowser || page is ProjectFilesPage || (page == null && host != null)
-            SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (aboveTools) 68.dp else 8.dp))
+            SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (aboveTools) 68.dp else 8.dp)) {
+                androidx.compose.material3.Snackbar(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            }
         }
     }
 }

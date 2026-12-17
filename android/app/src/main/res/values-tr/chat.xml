@@ -119,4 +119,13 @@
     <string name="chat_cut_whole">Yalnız ilk 4 MB gösteriliyor.</string>
     <string name="chat_trusted">Güvenildi</string>
     <string name="chat_not_trusted">Güvenilmedi:</string>
+    <string name="chat_picture">Resim, %1$s</string>
+    <string name="chat_picture_loaded">Yüklendi</string>
+    <string name="chat_picture_place">%1$d / %2$d</string>
+    <string name="chat_picture_broken">Bu resim gösterilemiyor.</string>
+    <string name="chat_file_elsewhere">Bu dosya projede değil.</string>
+    <plurals name="chat_more_pictures">
+        <item quantity="one">%d resim daha</item>
+        <item quantity="other">%d resim daha</item>
+    </plurals>
 </resources>
