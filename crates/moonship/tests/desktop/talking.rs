@@ -1122,6 +1122,40 @@ fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
     }
 }
 
+/// Codex starts as a chat of its own from the window: in a repository
+/// nobody trusted it asks first, with the card every chat has, and then
+/// its conversation begins at its server with what was written, and what it
+/// asks is answered there.
+#[test]
+fn codex_starts_as_a_chat_of_its_own_from_the_window() {
+    let host = Client::new();
+    install_in(&host, "codex", include_str!("../chat/shared.pl"));
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(folder.join(".git")).unwrap();
+    let out = host.command(&["open", "--", "cat"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).current_dir(&folder).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut app = open(&host);
+    see(&mut app, "\nbutton new-tab ");
+    until(|| app.menu_of("button new-tab").iter().any(|m| m == "As a Chat"));
+    assert_eq!(app.menu_of("button new-tab"), ["Terminal", "Codex", "As a Chat", "In a Terminal"]);
+    app.choose("As a Chat");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    app.menu_of("button new-tab");
+    app.choose("Codex");
+    until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
+    app.ask("focus in");
+    answer(&mut app, "approve cargo bench", "Do you trust this folder?");
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-ask ") && l.contains("Run this command?") && l.ends_with("guarded false")));
+    // A card right after an answer takes no press meant for the one before.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    see(&mut app, "Finished.");
+    let id = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("chat ")?.split(' ').next().map(str::to_owned)).unwrap();
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    assert_eq!(read.matches(r#""text":"approve cargo bench""#).count(), 1, "{read}");
+    assert!(!read.contains(r#""by":"Terminal""#), "{read}");
+}
+
 #[test]
 fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     let host = Client::new();

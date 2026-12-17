@@ -127,9 +127,11 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some() && panes(&mut app) == ["1"]);
+    // Codex can be a chat there, too; it starts as everybody does, in a
+    // Terminal.
     until(|| {
         app.click("button new-tab");
-        app.menu() == ["Terminal", "Codex"]
+        app.menu() == ["Terminal", "Codex", "As a Chat", "In a Terminal"]
     });
     app.choose("Codex");
 

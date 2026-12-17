@@ -52,17 +52,39 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, installed there
-and proven by a real turn (`"chatAgents":["claude","antigravity"]`; `codex` once its own turn has run); a computer without the field has none. Wherever a
+and proven by a real turn (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23); a computer without the field has none. Wherever a
 client names the agent to start (`projects create` and `share` with `--agent`, the program of `+` in a workspace, an
 argv of one word in `Open` or `WorkspaceProgram`, here or over a Bridge), `chat:claude` means Claude Code as a chat. It
 may be followed by the model and effort chosen (`--model M [--effort E]`, since 0.19), which the chat starts with. The
 first words of a new workspace become its first message, written into the journal before the agent starts, and are
 sent once. An agent not in `chatAgents` named this way is refused in plain words, and nothing is made.
 
+A chat of Codex's own (0.23) is held at the server every Codex of the person shares (ADR-0023), the one a follower
+joins: the chat starts it as Codex does (`codex app-server daemon start`, from 0.156) or joins the one that runs, and
+begins its conversation there (`thread/start`, in the chat's folder) with the first message, which is the journal's
+`session` from then on. What was chosen before it (model, effort, mode) is the conversation's from its start; nothing
+else is chosen for Codex: its own settings say how it may work. `moonship chat --agent codex --resume THREAD` goes on
+with a conversation of Codex's found again: what was said is read from the server, said by nobody in particular. One
+Codex no longer has (a thread without a turn is not kept) is a note, "Codex no longer has this conversation. What was
+said stays here; the next message begins a new one.", and the next message does. `can` has "terminal": `form
+terminal` puts Codex's own program in the Terminal, in the conversation's folder (`codex resume THREAD`, before the first
+message `codex` with the model chosen), as one more client of the same server, without stopping a turn or asking;
+what is sent meanwhile goes on to the server, and the Terminal shows it, too. `form chat` ends that program, and the
+chat goes on, a turn and all. Its own sub-agents' questions are answered in the chat. When the server goes, it is
+started again and the conversation joined again, what came meanwhile told once; a turn it cut ends `failed`,
+"Codex’s server stopped in the middle of this turn. What it did so far is kept." What keeps it from beginning is one
+sentence: "Codex is not installed on this computer.", "This Codex is too old to start as a chat. Update Codex, or start
+it as a Terminal.", "Codex’s server did not start. Start Codex as a Terminal." (after 30 seconds at most), or, not
+signed in, "Codex is not signed in on this computer." with `"signin":true`, whose Sign In shows the Terminal; the
+message is not sent, and the next tries again. Nothing of the account is read but whether it is signed in.
+
 Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
 own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, only ever read) for the folder, a folder
 above it below the home folder, or its repository's main folder (a yes for a repository covers its worktrees; the home
-folder's covers only itself); Antigravity's `trustedWorkspaces` for the folder itself; and Moonship's own record,
+folder's covers only itself); Antigravity's `trustedWorkspaces` for the folder itself; Codex's, which asks only inside
+a Git repository (a `.git` in the folder or one above it), `[projects."FOLDER"] trust_level = "trusted"` in
+`$CODEX_HOME/config.toml` (or `~/.codex/config.toml`) for the folder itself or its repository's main folder, read as
+strictly as Codex reads it (a record it cannot read trusts nothing); and Moonship's own record,
 `<state>/trusted`, one folder a line, 0600, whose yes covers the repository with its worktrees, whichever agent works
 there. A `.git` file counts as a worktree's only where the repository names that folder as well. Where none says yes,
 the agent does not start: an ask of allow, with no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository's main folder (or the folder), `why` "Claude Code
@@ -203,7 +225,8 @@ has no `turn`; a message sent into a running turn has it.
             for the row of the list only.
             A conversation that goes on in its Terminal (`follows`) asks there, too. Answered there, a card ends
             `answered` by "Terminal", with the `choice` or `answers` where the agent tells them. Codex's and
-            Antigravity's cards are answered at their own server, which takes the first answer from wherever it comes.
+            Antigravity's cards are answered at their own server, which takes the first answer from wherever it comes;
+            a Codex sub-agent's only in its Terminal, but in a chat of Codex's own (0.23) in the chat while it shows.
             Claude Code's are answered with the keys a person would
             press there, each only while the screen still asks the same: each Status report, a new question on the
             screen, or a plan written anew is a new ask, and what stands there next may not be readable. The `action`

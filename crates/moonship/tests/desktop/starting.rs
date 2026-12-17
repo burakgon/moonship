@@ -779,8 +779,9 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
     pick(&mut app, "agent", "As a Chat");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    // Codex can be a chat too: the form stays.
     pick(&mut app, "agent", "Codex");
-    assert_eq!(chip(&mut app, "agent"), "Codex");
+    assert_eq!(chip(&mut app, "agent"), "Codex as a Chat");
     app.click("chip agent");
     assert!(!app.menu().iter().any(|item| item == "As Set in Claude Code"), "{:?}", app.menu());
     app.choose("Claude Code");

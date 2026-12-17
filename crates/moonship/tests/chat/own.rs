@@ -31,7 +31,7 @@ fn folder(ms: &Moonship) -> std::path::PathBuf {
 /// The program of a chat with Codex in `folder`, begun with `args`.
 fn program(ms: &Moonship, args: &[&str]) -> Vec<String> {
     let exe = ms.dir.join("moonship");
-    [exe.to_str().unwrap(), "chat", "--agent", "codex", "--unproven"].iter().chain(args).map(|word| word.to_string()).collect()
+    [exe.to_str().unwrap(), "chat", "--agent", "codex"].iter().chain(args).map(|word| word.to_string()).collect()
 }
 
 /// A chat with Codex in `folder`, begun with `args`, and a client of it.
@@ -76,10 +76,13 @@ fn server(ms: &Moonship) -> String {
 }
 
 #[test]
-fn codex_is_not_offered_until_a_real_turn_has_run_through_it() {
+fn codex_is_offered_as_a_chat_where_it_is_installed() {
     let ms = agents();
-    let out = ms.run(&["chat", "--agent", "codex"]);
-    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("once a real turn has run"), "{out:?}");
+    let list = ms.ok(&["projects", "list"]);
+    assert!(list.contains(r#""chatAgents":["claude","codex"]"#), "{list}");
+    std::fs::remove_file(ms.dir.join("bin/codex")).unwrap();
+    let list = ms.ok(&["projects", "list"]);
+    assert!(list.contains(r#""chatAgents":["claude"]"#), "{list}");
 }
 
 #[test]

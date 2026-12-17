@@ -197,7 +197,7 @@ fn a_codex_chats_setup_runs_before_codex_is_asked_anything() {
     let command = format!("echo 'setup ran' >> '{}'; echo installed", log.display());
     let exe = ms.dir.join("moonship");
     let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
-    let program = [exe, "chat", "--agent", "codex", "--unproven", "--first", "Count the frames", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the frames"];
+    let program = [exe, "chat", "--agent", "codex", "--first", "Count the frames", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the frames"];
     let id = ms.open(&program);
     let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
     client.until(|l| l.contains("You said: Count the frames"));

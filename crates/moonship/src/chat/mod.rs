@@ -23,7 +23,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 
-const USAGE: &str = "moonship chat --agent claude [--model M] [--effort E] [--mode M] [--resume SESSION] [--first TEXT]
+const USAGE: &str = "moonship chat --agent claude|codex|antigravity [--model M] [--effort E] [--mode M] [--resume SESSION] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
@@ -43,8 +43,7 @@ pub fn named(word: &str) -> Option<&'static str> {
 /// driver: only then is a chat with it offered.
 fn proven(agent: &str) -> bool {
     match agent {
-        "claude" => true,
-        "codex" => drive::codex::PROVEN,
+        "claude" | "codex" => true,
         _ => drive::acp::PROVEN.contains(&agent),
     }
 }
@@ -359,9 +358,6 @@ fn program(start: Start) -> Result<(), String> {
             (talk, driver)
         }
         Start::New(new) if new.agent == "codex" => {
-            if !drive::codex::PROVEN && !new.unproven {
-                return Err("a chat with Codex comes once a real turn has run through it; Codex goes on as a Terminal".into());
-            }
             let chat = journal::new_id()?;
             // A conversation of Codex's found again goes on here.
             let session = new.resume.clone().unwrap_or_default();

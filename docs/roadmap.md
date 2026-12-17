@@ -8,7 +8,6 @@ order can change. Tell us in an
 
 ## Next
 
-- A new Codex that begins as a chat.
 - The chat of an OpenCode or Pi that runs in a terminal.
 - Bring a workspace up to date with the branch it started from.
 - Find an earlier conversation of a folder and go on with it.
