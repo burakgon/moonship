@@ -5616,11 +5616,13 @@ fn a_state_has_its_color_in_the_row_and_the_tab_and_one_only_guessed_has_none() 
         colors.iter().filter(|(_, color)| (y..y + h).any(|row| (x..x + w).any(|col| pixel(col, row) == color))).map(|(name, _)| *name).collect()
     };
     let shown = app.describe();
-    for (name, wanted) in [("blocked", &["blocked"][..]), ("done", &["done"]), ("error", &["error"]), ("guessed", &[]), ("shell", &[])] {
-        // At the row's end, where its icon is.
-        let [x, y, w, h] = shown.find("workspace", &format!("local.{name}")).unwrap();
-        assert_eq!(seen(&mut app, [x + w - 80, y, 80, h]), wanted, "the row of {name}");
+    for (name, id, wanted) in [("blocked", &blocked, &["blocked"][..]), ("done", &done, &["done"]), ("error", &error, &["error"]), ("guessed", &guessed, &[])] {
+        // At the row's end, where its icon is, and not at its project's.
+        let end = |[x, y, w, h]: [usize; 4]| [x + w - 80, y, 80, h];
+        assert_eq!(seen(&mut app, end(shown.find("agent", &format!("local.{id}")).unwrap())), wanted, "the row of {name}");
+        assert!(seen(&mut app, end(shown.find("workspace", &format!("local.{name}")).unwrap())).is_empty(), "the project of {name}");
     }
+    assert!(shown.find("agent", &format!("local.{shell}")).is_none());
     // In front, its tab has the same; seen, what is done is told no more.
     for (name, id, wanted) in [("blocked", &blocked, &["blocked"][..]), ("error", &error, &["error"]), ("shell", &shell, &[])] {
         ms.ok(&["focus", id]);

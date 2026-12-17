@@ -314,7 +314,7 @@ pub fn follow(told: &Shared, waker: &Waker, route: &super::connection::Connectio
                         route.follow(true);
                         // What a Terminal that is gone was, goes with it.
                         told.facts.retain(|&id, _| sidebar.contains(id));
-                        told.sidebar = sidebar;
+                        told.sidebar = sidebar.by_clock(crate::core::seconds());
                         told.snapshot = true;
                     }
                     Some(Reply::Facts(facts)) => {
@@ -1783,11 +1783,11 @@ impl Bar {
     /// What it is, whatever goes on in it.
     pub fn kind(&self, id: u32) -> Icon {
         if self.browsers.page(id).is_some() {
-            Icon::Browser
-        } else if self.agent(id).is_some() || self.conversation(id) {
-            Icon::Agent
-        } else {
-            Icon::Prompt
+            return Icon::Browser;
+        }
+        match self.facts.get(&id).map_or(Icon::Agent, |facts| Icon::agent(facts.agent())) {
+            Icon::Agent if self.agent(id).is_none() && !self.conversation(id) => Icon::Prompt,
+            mark => mark,
         }
     }
 
@@ -2059,6 +2059,7 @@ impl Bar {
         let least = self.px(150.);
         match what {
             Named::Workspace(id) => Some((self.row_name(id)?, Style::Name)),
+            Named::Row(id) => Some((self.agent_name(*id)?, Style::Tab)),
             Named::Tab(id) => {
                 let line = self.shown.iter().find(|shown| shown.id == *id && shown.header.height >= self.px(size::HEADER));
                 if let Some(shown) = line {

@@ -16,7 +16,18 @@ use std::borrow::Cow;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Named {
     Tab(u32),
+    /// A Terminal too, named where its row of the list is.
+    Row(u32),
     Workspace(String),
+}
+
+impl Named {
+    pub fn terminal(&self) -> Option<u32> {
+        match self {
+            Named::Tab(id) | Named::Row(id) => Some(*id),
+            Named::Workspace(_) => None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -105,7 +116,7 @@ impl Field {
 
     pub fn describe(&self, renaming: &Prompt) -> String {
         let what = match &renaming.what {
-            Named::Tab(id) => format!("terminal {id}"),
+            Named::Tab(id) | Named::Row(id) => format!("terminal {id}"),
             Named::Workspace(id) => format!("workspace {id}"),
         };
         let selected = if renaming.name.all_selected() { " selected" } else { "" };

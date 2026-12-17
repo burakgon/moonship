@@ -115,6 +115,17 @@ impl Viewer {
         }
     }
 
+    /// Opens the card for a project, by its folder.
+    pub(super) fn new_workspace_of(&mut self, view: View, project: &str) {
+        let Some(bar) = &self.bar else { return };
+        let of = bar.projects.main(project).or_else(|| bar.projects.workspaces.iter().find(|ws| ws.root == project));
+        match of.map(Source::of) {
+            Some(source) => self.compose(view, source, false),
+            // Not known any more: the card asks for the project itself.
+            None => self.new_selected_workspace(view),
+        }
+    }
+
     fn compose(&mut self, view: View, source: Source, here: bool) {
         let Some(bar) = &self.bar else { return };
         // On a computer that was lost the card says so, and what is written

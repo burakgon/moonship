@@ -67,6 +67,39 @@ fn terminal_in(host: &Client, folder: &str, title: &str) -> String {
     id
 }
 
+/// An agent in a tab of its folder, that says what it does and, at each line
+/// typed to it, the next: a Status, a word for it and a title.
+fn agent_in(host: &Client, folder: &str, says: &[(&str, &str, &str)]) -> String {
+    let path = host.0.join(folder);
+    std::fs::create_dir_all(&path).unwrap();
+    let base64 = |text: &str| {
+        let out = Command::new("/bin/sh").args(["-c", "printf %s \"$1\" | base64", "sh", text]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let lines = says.iter().map(|(state, word, title)| format!(r"printf '\033]0;{title}\007\033]7501;state={state}:app=codex:msg={}\007'", base64(word)));
+    let script = lines.collect::<Vec<_>>().join("; read x; ") + "; read x";
+    let output = host.command(&["open", "--tab", "--", "sh", "-c", &script]).current_dir(path).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// The row of an agent in the list, after its place: its state, whether it
+/// is in front, since when, its name and what it says.
+fn agent_row(app: &mut App, name: &str) -> Option<String> {
+    let scene = app.scene();
+    let line = scene.lines().find_map(|line| line.strip_prefix("agent ")?.strip_prefix(name)?.strip_prefix(' '))?;
+    Some(line.splitn(5, ' ').nth(4).unwrap().to_owned())
+}
+
+#[track_caller]
+fn agent_reads(app: &mut App, name: &str, wanted: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while agent_row(app, name).as_deref() != Some(wanted) {
+        assert!(std::time::Instant::now() < deadline, "{name} is no {wanted:?}: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 // Terminal rows wrap at the active window's width. Check the actual
 // directory instead of looking for part of an absolute path on one row.
 fn assert_terminal_folder(host: &Client, id: &str, folder: &str) {

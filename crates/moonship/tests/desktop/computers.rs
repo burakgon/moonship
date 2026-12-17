@@ -81,11 +81,35 @@ fn a_row_of_another_computer_opens_while_an_agent_works_here_and_its_row_goes_on
     pair.here.ok(&["write", "3", "\r"]);
     until(|| app.row("local.Atlas").is_some_and(|row| row.state == "waiting" && row.says == "Which one?" && row.terminal == "3"));
     // Its row leads to the agent that asks, not to the shell used last.
-    app.click("workspace local.Atlas");
+    app.click("agent local.3");
     see(&mut app, "active-computer local ");
     see(&mut app, "\npane 3 ");
     app.ask("commit this-one");
     until(|| pair.here.ok(&["read", "3"]).contains("this-one"));
+}
+
+#[test]
+fn the_agents_of_another_computer_have_rows_as_the_ones_here_and_lead_to_them() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    let agent = agent_in(&pair.there, "Orbit", &[("working", "Reading", "Fix the list"), ("blocked:kind=question", "Which port?", "Fix the list")]);
+    let name = format!("studio.{agent}");
+    agent_reads(&mut app, &name, "working back now Fix the list | Reading");
+    assert_eq!(app.menu_of(&format!("agent {name}")), ["Open"]);
+    pair.there.ok(&["write", &agent, "\r"]);
+    agent_reads(&mut app, &name, "waiting back now Fix the list | Which port?");
+    app.click("workspace local.Atlas");
+    see(&mut app, "\npane 2 ");
+    app.click(&format!("agent {name}"));
+    see(&mut app, "active-computer studio ");
+    see(&mut app, &format!("\npane {agent} "));
+    agent_reads(&mut app, &name, "waiting front now Fix the list | Which port?");
+    // Folded there, it says nothing of the project of that name here.
+    app.click("fold studio.Orbit");
+    until(|| agent_row(&mut app, &name).is_none());
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("fold studio.Orbit ") && line.ends_with(" folded 1 waiting")), "{scene}");
+    assert!(!scene.contains("\nfold local.Orbit ") && scene.contains("\nworkspace local.Orbit "), "{scene}");
 }
 
 fn offline(app: &mut App) -> bool {

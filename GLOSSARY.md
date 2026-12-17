@@ -43,7 +43,7 @@ Close its Terminals and take it off the list. If Moonship made its folder, the f
 _Avoid_: remove, discard, clean up
 
 **Sidebar**:
-The list on the left. Each computer has a heading, and its workspaces stand under it, those of one Project together. A row shows the workspace’s name and what its agent last said or asks. Helpers at work hang under the row of their opener. Users can fold a computer.
+The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024).
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:

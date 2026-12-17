@@ -107,11 +107,115 @@ fn a_row_tells_a_question_from_a_guess_and_leads_to_who_asks() {
     // A notification or a bell is no question, and none is made of it.
     until(|| app.row("local.Atlas").is_some_and(|row| row.state == "waiting" && row.says == "Ready"));
     until(|| app.row("local.Comet").is_some_and(|row| row.state == "waiting" && row.says == "Wants your attention"));
+    // Each is a row of its own under the project, and the shell is none.
+    let scene = app.scene();
+    assert!(scene.contains(" waiting back now Review navigation | Which branch?\n"), "{scene}");
+    assert!(scene.contains("\nagent local.4 ") && !scene.contains(&format!("\nagent local.{shell} ")), "{scene}");
+    // The project leads back to where the user was, and the row to who asks.
     app.click("workspace local.Orbit");
+    see(&mut app, &format!("\npane {shell} "));
+    app.click("agent local.2");
     see(&mut app, "\npane 2 ");
     app.ask("commit my-answer");
     until(|| host.ok(&["read", "2"]).contains("my-answer"));
     assert!(!host.ok(&["read", &shell]).contains("my-answer"));
+}
+
+/// Every agent of a tab is followed from the list, whichever tab is in front.
+#[test]
+fn two_agents_in_tabs_of_one_folder_each_have_a_row_that_tells_what_they_do() {
+    let host = Client::new();
+    let shell = terminal_in(&host, "Orbit", "Server");
+    let first = agent_in(&host, "Orbit", &[("working", "Reading list.rs", "Fix the list"), ("blocked:kind=permission", "allow edit to list.rs?", "Fix the list"), ("idle", "All done", "Fix the list")]);
+    let second = agent_in(&host, "Orbit", &[("idle", "Ready", "Second look")]);
+    host.ok(&["focus", &shell]);
+    let mut app = window(&host, "1280 800");
+    let (one, two) = (format!("local.{first}"), format!("local.{second}"));
+    agent_reads(&mut app, &one, "working back now Fix the list | Reading list.rs");
+    agent_reads(&mut app, &two, "quiet back now Second look | Ready");
+    // In the order of the tabs, and the shell is not among them.
+    let scene = app.scene();
+    let agents: Vec<_> = scene.lines().filter_map(|line| line.strip_prefix("agent ")?.split(' ').next()).collect();
+    assert_eq!(agents, [&one, &two], "{scene}");
+    host.ok(&["write", &first, "\r"]);
+    agent_reads(&mut app, &one, "waiting back now Fix the list | Allow edit to list.rs?");
+    app.click(&format!("agent {one}"));
+    see(&mut app, &format!("\npane {first} "));
+    agent_reads(&mut app, &one, "waiting front now Fix the list | Allow edit to list.rs?");
+    // It goes by the name a person gives it, from its row or its tab.
+    let items = app.menu_of(&format!("agent {two}"));
+    assert!(items.contains(&"Rename…".to_owned()) && items.contains(&"Close".to_owned()), "{items:?}");
+    app.choose("Rename…");
+    see(&mut app, "rename card ");
+    // Where its row stands, and nothing else comes to the front.
+    let scene = app.scene();
+    let ([_, y, ..], [x, row, width, height]) = (rect_of(&scene, "rename card "), rect_of(&scene, &format!("agent {two} ")));
+    assert!((row..row + height).contains(&y) && rect_of(&scene, "rename card ")[0] < x + width, "{scene}");
+    app.ask("select-all");
+    app.ask("commit Reviewer");
+    send_key(&mut app, 0x24, 0);
+    agent_reads(&mut app, &two, "quiet back now Reviewer | Ready");
+    assert!(app.scene().contains(&format!("\npane {first} ")), "{}", app.scene());
+    host.ok(&["close", &second]);
+    until(|| agent_row(&mut app, &two).is_none());
+    assert!(agent_row(&mut app, &one).is_some(), "{}", app.scene());
+}
+
+/// One that was opened by its name has its row before it says a word, and
+/// keeps it when it came to its end, until its tab is closed.
+#[test]
+fn an_agent_has_a_row_from_its_opening_to_the_closing_of_its_tab() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Server");
+    install_in(&host, "codex", "#!/bin/sh\nread x\nexit 3\n");
+    let opened = host.command(&["open", "--tab", "--", host.0.join("codex").to_str().unwrap()]).current_dir(host.0.join("Orbit")).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    let mut app = window(&host, "1280 800");
+    let name = format!("local.{id}");
+    agent_reads(&mut app, &name, "quiet back - Codex | ");
+    host.ok(&["write", &id, "\r"]);
+    agent_reads(&mut app, &name, "quiet back - Codex | Ended");
+    host.ok(&["close", &id]);
+    until(|| agent_row(&mut app, &name).is_none());
+}
+
+/// What a project's line says of it: whether it is folded, how many agents
+/// are there and the state that asks most.
+fn fold(app: &mut App, name: &str) -> String {
+    let scene = app.scene();
+    let line = scene.lines().find_map(|line| line.strip_prefix("fold ")?.strip_prefix(name)?.strip_prefix(' '));
+    line.unwrap_or_else(|| panic!("no {name}: {scene}")).splitn(5, ' ').nth(4).unwrap().to_owned()
+}
+
+#[test]
+fn a_folded_project_keeps_one_line_that_tells_and_leads_and_the_next_window_folds_it_too() {
+    let host = Client::new();
+    terminal_in(&host, "Atlas", "Notes");
+    let busy = agent_in(&host, "Orbit", &[("working", "Reading", "Fix the list")]);
+    let asks = agent_in(&host, "Orbit", &[("working", "Reading", "Second look"), ("blocked:kind=question", "Which port?", "Second look")]);
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, "1280 800");
+    until(|| agent_row(&mut app, &format!("local.{asks}")).is_some() && fold(&mut app, "local.Orbit") == "open 2 working");
+    app.click("fold local.Orbit");
+    until(|| fold(&mut app, "local.Orbit") == "folded 2 working");
+    assert!(agent_row(&mut app, &format!("local.{busy}")).is_none() && app.row("local.Orbit").is_some(), "{}", app.scene());
+    host.ok(&["write", &asks, "\r"]);
+    until(|| fold(&mut app, "local.Orbit") == "folded 2 waiting");
+    drop(app);
+    let mut app = window(&host, "1280 800");
+    until(|| app.row("local.Orbit").is_some() && fold(&mut app, "local.Orbit") == "folded 2 waiting");
+    // It leads to the one that wants the user, and stays folded.
+    app.click("workspace local.Orbit");
+    see(&mut app, &format!("\npane {asks} "));
+    assert_eq!(fold(&mut app, "local.Orbit"), "folded 2 waiting");
+    assert!(!app.menu_of("workspace local.Orbit").contains(&"Fold Project".to_owned()));
+    app.choose("Show Project");
+    agent_reads(&mut app, &format!("local.{asks}"), "waiting front now Second look | Which port?");
+    app.menu_of("workspace local.Orbit");
+    app.choose("Fold Project");
+    until(|| fold(&mut app, "local.Orbit") == "folded 2 waiting");
+    app.click("fold local.Orbit");
+    until(|| agent_row(&mut app, &format!("local.{busy}")).is_some());
 }
 
 #[test]

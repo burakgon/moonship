@@ -304,6 +304,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
             bar.set_width(width);
         }
     }
+    bar.fold_as_before();
     if !remote && let Err(reason) = desktop::browser::prepare() {
         eprintln!("moonship: browser initialization failed: {reason}");
     }
@@ -1598,7 +1599,7 @@ impl Viewer {
                         Command::NewTerminal => self.open_from_selection(view, projects::Shortcut::Tab),
                         Command::RenameTerminal => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                                self.start_rename(view, id);
+                                self.start_rename(view, Named::Tab(id));
                             }
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
@@ -1900,7 +1901,7 @@ impl Viewer {
                             }
                             view.request_frame();
                         }
-                        MouseKind::Up if mouse.clicks == 2 => self.start_rename(view, id),
+                        MouseKind::Up if mouse.clicks == 2 => self.start_rename(view, Named::Tab(id)),
                         MouseKind::Up => self.look_at(view, id),
                         _ => {}
                     },
@@ -2252,8 +2253,8 @@ impl Viewer {
             self.check_closing();
             // One gone while it was being named needs no name: the
             // field, shown no more, would still take the keys.
-            if let Some(Prompt { what: Named::Tab(id), .. }) = &self.renaming
-                && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id))
+            if let Some(id) = self.renaming.as_ref().and_then(|renaming| renaming.what.terminal())
+                && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id))
             {
                 self.renaming = None;
             }
@@ -3045,14 +3046,16 @@ impl Viewer {
         rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context
     }
 
-    /// Opens the card that names Terminal `id`, with the name the Sidebar
-    /// shows all selected; the switcher goes away.
-    fn start_rename(&mut self, view: View, id: u32) {
-        let Some(bar) = &self.bar else { return };
+    /// Writes a new name over that of Terminal `id`, all of it selected: in
+    /// its row of the list or on its tab, wherever the user asked for it.
+    fn start_rename(&mut self, view: View, what: Named) {
+        let (Some(bar), Some(id)) = (&self.bar, what.terminal()) else { return };
         if !bar.ids().contains(&id) {
             return;
         }
-        self.renaming = Some(Prompt::new(Named::Tab(id), bar.name(id).into_owned()));
+        // Its row may have gone meanwhile.
+        let what = if bar.name_place(&what).is_some() { what } else { Named::Tab(id) };
+        self.renaming = Some(Prompt::new(what, bar.name(id).into_owned()));
         // One behind the dots, or of another workspace, comes to the front.
         if self.name_field().is_none() {
             self.look_at(view, id);
@@ -3071,7 +3074,7 @@ impl Viewer {
     fn keep_name(&mut self, view: View) {
         let Some(renaming) = self.renaming.take() else { return };
         match renaming.given() {
-            Some((Named::Tab(id), name)) => {
+            Some((Named::Tab(id) | Named::Row(id), name)) => {
                 let _ = self.requests.send((Request::Rename { id, name }, None));
             }
             Some((Named::Workspace(id), name)) => self.name_workspace(view, id, name),
@@ -3263,7 +3266,7 @@ impl Viewer {
             let name = renaming.name.shown(&mut self.glyphs, field.text(), (&self.marked.0, self.marked.1));
             let caret = field.cursor(&name);
             let empty = match renaming.what {
-                Named::Tab(id) => bar.untitled(id),
+                Named::Tab(id) | Named::Row(id) => bar.untitled(id),
                 Named::Workspace(_) => "".into(),
             };
             field.marks(&self.theme, name, empty, &mut over);

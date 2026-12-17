@@ -126,6 +126,31 @@ fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     pick_codex_and_come_back(&mut app);
 }
 
+/// Every project of the list has its own way to the card: that of another
+/// than the one in front is chosen there already.
+#[test]
+fn the_plus_on_a_projects_line_opens_the_card_for_that_project() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    terminal_in(&host, "Atlas", "Notes");
+    until(|| app.row("local.Atlas").is_some());
+    for project in ["Atlas", "Orbit"] {
+        // It is there once the pointer is on the line.
+        let (x, y) = app.center_of(&format!("workspace local.{project}"));
+        app.ask(&format!("mouse move 0 {x} {y}"));
+        app.click(&format!("project-new local.{project}"));
+        see(&mut app, "new-workspace card ");
+        until(|| chip(&mut app, "project") == project);
+        app.ask(ESCAPE);
+        assert!(!app.scene().contains("new-workspace card "));
+    }
+    app.click("project-new local.Orbit");
+    until(|| chip(&mut app, "place") == "New branch from main");
+    app.ask("commit Sort the list");
+    app.ask(RETURN);
+    until(|| app.row("local.Sort_the_list").is_some_and(|row| row.front && row.aside == "Orbit"));
+}
+
 fn pick_codex_and_come_back(app: &mut App) {
     new_card(app);
     assert_eq!(words(app), "");

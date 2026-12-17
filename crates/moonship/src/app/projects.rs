@@ -132,7 +132,7 @@ pub(super) fn project_name(name: &str, shared: usize, room: usize) -> Cow<'_, st
         shared
     };
     let tail = &name[cut..];
-    let keep = room.saturating_sub(2 + cells(tail)).min(room / 2);
+    let keep = room.saturating_sub(2 + cells(tail));
     let mut used = 0;
     let head = vt::graphemes(&name[..cut]).take_while(|s| {
         used += vt::cluster_width(s).max(1);

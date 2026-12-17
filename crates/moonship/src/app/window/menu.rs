@@ -31,6 +31,8 @@ pub(super) enum Offer {
     Connect(String, bool),
     Manage(String),
     Rename(u32),
+    /// Where its row of the list is.
+    RenameRow(u32),
     RenameWorkspace(String),
     /// Its folder and branch go with it, or it only leaves the list.
     Delete(String),
@@ -535,9 +537,16 @@ impl Viewer {
             Action::Open { computer, workspace, terminal } => {
                 let here = computer == self.connection.name();
                 let other = || Action::Open { computer: computer.clone(), workspace: workspace.clone(), terminal };
+                let fold = |menu: &mut Menu| {
+                    if let Some((project, folded)) = bar.project_of(&computer, &workspace) {
+                        let (computer, project) = (computer.clone(), project.to_owned());
+                        menu.add(if folded { "Show Project" } else { "Fold Project" }, Offer::List(Action::Fold { computer, project }));
+                    }
+                };
                 // What a row's computer can do is known once it is in front.
                 if !here {
                     menu.add("Open", Offer::List(other()));
+                    fold(&mut menu);
                     return menu;
                 }
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
@@ -561,6 +570,7 @@ impl Viewer {
                 } else if let Some(&first) = open.first() {
                     menu.add("Pin to Top", Offer::Pin(vec![first], true));
                 }
+                fold(&mut menu);
                 if !self.connection.remote() && !ws.folder.is_empty() {
                     menu.add(REVEAL, Offer::Reveal(ws.folder.clone()));
                 }
@@ -569,10 +579,21 @@ impl Viewer {
                     menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
                 }
             }
+            Action::Add { computer, project } => menu.add("New Workspace…", Offer::List(Action::Add { computer, project })),
             Action::Starting(id) => {
                 menu.add("Try Again…", Offer::List(Action::Starting(id)));
                 menu.add("Dismiss", Offer::Dismiss(id));
             }
+            // As its tab has it, but named where it is.
+            Action::Agent { computer, terminal } if computer == self.connection.name() => {
+                menu = self.tab_menu(terminal, false);
+                for offer in &mut menu.offers {
+                    if let Offer::Rename(id) = *offer {
+                        *offer = Offer::RenameRow(id);
+                    }
+                }
+            }
+            Action::Agent { computer, terminal } => menu.add("Open", Offer::List(Action::Agent { computer, terminal })),
             Action::Helper { computer, terminal } => {
                 menu.add("Open", Offer::List(Action::Helper { computer: computer.clone(), terminal }));
                 if computer == self.connection.name() {
@@ -714,7 +735,8 @@ impl Viewer {
             }
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
-            Offer::Rename(id) if there(&id) => self.start_rename(view, id),
+            Offer::Rename(id) if there(&id) => self.start_rename(view, Named::Tab(id)),
+            Offer::RenameRow(id) if there(&id) => self.start_rename(view, Named::Row(id)),
             Offer::RenameWorkspace(id) => self.rename_workspace(view, id),
             Offer::Delete(id) => self.delete_workspace(view, &id),
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),

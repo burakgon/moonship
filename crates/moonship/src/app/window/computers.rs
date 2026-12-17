@@ -71,10 +71,12 @@ struct Job {
 }
 
 /// What to do on a computer once it answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Then {
     Show,
     Start,
+    /// In the project of a folder there.
+    StartIn(String),
     Folder,
 }
 
@@ -859,12 +861,12 @@ impl Viewer {
     /// Does what a press in the list was for.
     pub(super) fn list_action(&mut self, view: View, action: Action) {
         self.fleet.after = None;
-        let stays = matches!(action, Action::Computer(_));
+        let stays = matches!(action, Action::Computer(_) | Action::Fold { .. });
         // Over a narrow window, the list goes once something is chosen.
         if !stays && let Some(bar) = &mut self.bar {
             bar.peek(false);
         }
-        if !matches!(action, Action::Hide | Action::Computer(_) | Action::Notice) {
+        if !stays && !matches!(action, Action::Hide | Action::Notice) {
             self.set_aside();
         }
         match action {
@@ -885,6 +887,7 @@ impl Viewer {
                 }
             },
             Action::Start(name) => self.go_to_computer(view, name, Then::Start),
+            Action::Add { computer, project } => self.go_to_computer(view, computer, Then::StartIn(project)),
             Action::Folder(name) => self.go_to_computer(view, name, Then::Folder),
             Action::Open { computer, workspace, .. } if self.resume_page(view, &computer, &workspace) => {}
             Action::Open { computer, terminal: Some(id), .. } => {
@@ -893,7 +896,13 @@ impl Viewer {
                 }
             }
             Action::Open { computer, workspace, terminal: None } => self.visit_saved(view, &computer, &workspace),
-            Action::Helper { computer, terminal } => {
+            Action::Fold { computer, project } => {
+                if let Some(bar) = &mut self.bar {
+                    bar.fold_project(&computer, &project);
+                    bar.keep_folded();
+                }
+            }
+            Action::Agent { computer, terminal } | Action::Helper { computer, terminal } => {
                 self.show_on(view, &computer, terminal);
             }
             Action::Starting(id) => self.open_start(view, id),
@@ -941,6 +950,7 @@ impl Viewer {
         match then {
             Then::Show => {}
             Then::Start => self.new_selected_workspace(view),
+            Then::StartIn(project) => self.new_workspace_of(view, &project),
             Then::Folder => self.want_folder(view, super::starting::Wanted::Project),
         }
     }

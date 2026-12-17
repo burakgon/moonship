@@ -1,6 +1,7 @@
-//! The one list: a heading for each computer, its workspaces under it, and
-//! under a workspace the Helpers its agents have at work. What a press
-//! does carries names: two computers may use the same numbers.
+//! The one list: a heading for each computer, its projects under it, and
+//! under a project the agents in its own folder and then the workspaces made
+//! for a task, each agent with the Helpers it has at work. What a press does
+//! carries names: two computers may use the same numbers.
 use super::*;
 use crate::app::projects::{self, Workspace};
 use std::fmt::Write as _;
@@ -55,10 +56,41 @@ impl State {
     }
 }
 
-/// A Helper at work, under the workspace of the agent that opened it.
+/// An agent in a tab of a workspace or in a Pane of one, or another program
+/// there while it wants the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Agent {
+    pub terminal: u32,
+    icon: Icon,
+    name: String,
+    /// How much of the name it shares with another one's beside it.
+    shared: usize,
+    line: String,
+    /// For how long it has been as it is; empty where that is not known.
+    age: String,
+    state: State,
+    inferred: bool,
+}
+
+impl Agent {
+    /// Whether there is something for the second line of its row.
+    fn says(&self) -> bool {
+        !self.line.is_empty() || !self.age.is_empty()
+    }
+}
+
+/// How tall a row under a project is: with a second line or without.
+fn tall(says: bool) -> f64 {
+    if says { 42. } else { 30. }
+}
+
+/// A Helper at work, under the agent that opened it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Helper {
     pub terminal: u32,
+    icon: Icon,
+    /// The agent whose row it stands under, if that has one.
+    under: Option<u32>,
     name: String,
     line: String,
     state: State,
@@ -69,6 +101,9 @@ pub struct Helper {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub workspace: String,
+    /// The folder of its project, and what that is called.
+    root: String,
+    project: String,
     /// The Terminal to show for it: none while it is closed.
     pub terminal: Option<u32>,
     letters: String,
@@ -79,9 +114,19 @@ pub struct Entry {
     /// Its branch, or the project it belongs to.
     aside: String,
     folder: String,
+    /// What the one agent says that asks most of the user, for how long, and
+    /// how it goes: as if there were no other.
     line: String,
+    age: String,
     pub state: State,
     inferred: bool,
+    /// The Terminal the user was in last.
+    last: Option<u32>,
+    /// It is the project's own folder, which the project's heading stands
+    /// for, and not made for one task.
+    own: bool,
+    /// In the order of their tabs.
+    agents: Vec<Agent>,
     pub helpers: Vec<Helper>,
     /// How many of its agents wait for the user.
     pub waiting: usize,
@@ -101,6 +146,37 @@ impl Entry {
     pub fn guessed(&self) -> bool {
         self.inferred
     }
+
+    /// Whether its agents have rows of their own. A workspace made for a
+    /// task is called by what its one agent is at: that needs no second row.
+    fn spreads(&self) -> bool {
+        self.agents.len() > usize::from(!self.own)
+    }
+
+    /// Whether a Terminal of it has a row to itself.
+    fn has_row(&self, id: u32) -> bool {
+        self.helpers.iter().any(|helper| helper.terminal == id) || self.spreads() && self.agents.iter().any(|agent| agent.terminal == id)
+    }
+
+    /// The agent whose row is the workspace's own.
+    fn one(&self) -> Option<&Agent> {
+        self.agents.first().filter(|_| !self.spreads())
+    }
+
+    /// Whether the row of a task has a second line: for what its one agent
+    /// says, and for news of any other program.
+    fn says(&self) -> bool {
+        self.one().is_some_and(Agent::says) || self.agents.is_empty() && self.state != State::Quiet
+    }
+}
+
+/// What a project whose rows are folded away tells in its heading.
+struct Sum {
+    agents: usize,
+    state: State,
+    inferred: bool,
+    /// Where a press goes: to the one that wants the user.
+    wants: Option<(usize, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +206,40 @@ impl Group {
         matches!(self.status.as_str(), "local" | "online")
     }
 
+    /// The workspaces of the project whose first one this is.
+    fn block(&self, first: usize) -> &[Entry] {
+        let rest = self.rows.get(first..).unwrap_or_default();
+        let same = rest.iter().take_while(|entry| entry.root == rest[0].root).count();
+        &rest[..same]
+    }
+
+    /// Whether there is anything under the heading of the project whose
+    /// first workspace this is.
+    fn folds(&self, first: usize) -> bool {
+        let block = self.block(first);
+        block.len() > 1 || block.iter().any(|entry| !entry.own || entry.spreads() || !entry.helpers.is_empty())
+    }
+
+    /// All that goes on in a project, told as one.
+    fn sum(&self, first: usize) -> Sum {
+        let mut sum = Sum { agents: 0, state: State::Quiet, inferred: false, wants: None };
+        for (at, entry) in self.block(first).iter().enumerate() {
+            sum.agents += entry.agents.len();
+            let agents = entry.agents.iter().map(|agent| (agent.terminal, agent.state, agent.inferred));
+            let helpers = entry.helpers.iter().map(|helper| (helper.terminal, helper.state, helper.inferred));
+            for (terminal, state, inferred) in agents.chain(helpers) {
+                if state > sum.state {
+                    (sum.state, sum.inferred) = (state, inferred);
+                    sum.wants = (!matches!(state, State::Quiet | State::Working)).then_some((first + at, terminal));
+                }
+            }
+            if entry.agents.is_empty() && entry.state > sum.state {
+                (sum.state, sum.inferred) = (entry.state, entry.inferred);
+            }
+        }
+        sum
+    }
+
     /// What stands beside the name of a computer that is not connected. The
     /// full reason belongs in the tip and in Computers.
     fn state(&self) -> &str {
@@ -152,6 +262,11 @@ pub enum Action {
     /// A new workspace on one computer.
     Start(String),
     Open { computer: String, workspace: String, terminal: Option<u32> },
+    /// Puts away what is under a project's heading, or shows it again.
+    Fold { computer: String, project: String },
+    /// Starts something in a project.
+    Add { computer: String, project: String },
+    Agent { computer: String, terminal: u32 },
     Helper { computer: String, terminal: u32 },
     /// One that is being made, or could not be.
     Starting(u64),
@@ -165,9 +280,56 @@ pub enum Action {
 enum Kind {
     Computer(usize),
     Start(usize),
+    /// The heading of a project, by its first workspace.
+    Project(usize, usize),
+    /// The tile there, which folds what is under it, and the "+" at its end.
+    Fold(usize, usize),
+    Add(usize, usize),
+    /// A workspace made for a task.
     Entry(usize, usize),
+    Agent(usize, usize, usize),
     Helper(usize, usize, usize),
     Folder(usize),
+}
+
+/// Where a row's icon has its middle and where its words begin, in points
+/// from the row's left: under those of "New workspace" and "Search".
+const MIDDLE: f64 = 18.;
+const WORDS: f64 = 36.;
+/// How much further in a row stands that belongs to the one above it: its
+/// icon comes under the other's words.
+const STEP: f64 = 18.;
+
+/// What a project's line shows beside its name: the arrow in place of its
+/// tile and the "+" at its end while the pointer is over it, and folded
+/// what goes on under it.
+struct Beside {
+    arrow: Option<Icon>,
+    sum: Option<Sum>,
+    adds: bool,
+}
+
+/// What a row under a project says.
+struct Said<'a> {
+    icon: Icon,
+    name: &'a str,
+    shared: usize,
+    /// It is at work in a copy of its own, not in the project's folder.
+    apart: bool,
+    line: &'a str,
+    age: &'a str,
+    state: State,
+    inferred: bool,
+}
+
+impl Kind {
+    /// The project it is the heading of, or a part of that heading.
+    fn heading(self) -> Option<(usize, usize)> {
+        match self {
+            Kind::Project(group, row) | Kind::Fold(group, row) | Kind::Add(group, row) => Some((group, row)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -181,6 +343,8 @@ pub struct List {
     /// The computer this window looks at: its rows are its own Bar's.
     active: String,
     folded: HashSet<String>,
+    /// The projects folded, each by its computer's name and its folder.
+    away: HashSet<(String, String)>,
     places: Vec<Place>,
     scroll: f64,
     most: f64,
@@ -196,6 +360,7 @@ impl Default for List {
             groups: vec![Group::local()],
             active: "local".into(),
             folded: HashSet::new(),
+            away: HashSet::new(),
             places: Vec::new(),
             scroll: 0.,
             most: 0.,
@@ -207,9 +372,22 @@ impl Default for List {
 
 impl List {
     fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
-        let (Kind::Entry(group, row) | Kind::Helper(group, row, _)) = kind else { return None };
+        let (Kind::Project(group, row)
+        | Kind::Fold(group, row)
+        | Kind::Add(group, row)
+        | Kind::Entry(group, row)
+        | Kind::Agent(group, row, _)
+        | Kind::Helper(group, row, _)) = kind
+        else {
+            return None;
+        };
         let group = self.groups.get(group)?;
         Some((group, group.rows.get(row)?))
+    }
+
+    /// Whether what is under a project's heading is put away.
+    fn away(&self, computer: &str, project: &str) -> bool {
+        !self.away.is_empty() && self.away.contains(&(computer.to_owned(), project.to_owned()))
     }
 
     fn action(&self, kind: Kind) -> Option<Action> {
@@ -218,12 +396,41 @@ impl List {
             Kind::Computer(group) => Action::Computer(name(group)?),
             Kind::Start(group) => Action::Start(name(group)?),
             Kind::Folder(group) => Action::Folder(name(group)?),
+            Kind::Project(_, at) => {
+                let (group, first) = self.entry(kind)?;
+                let computer = group.name.clone();
+                // Folded, it goes to the one under it that wants the user.
+                let wants = self.away(&group.name, &first.root).then(|| group.sum(at).wants).flatten();
+                if let Some((row, terminal)) = wants {
+                    return Some(Action::Open { computer, workspace: group.rows[row].workspace.clone(), terminal: Some(terminal) });
+                }
+                if !first.own {
+                    return Some(Action::Fold { computer, project: first.root.clone() });
+                }
+                // Each agent has a row to press: this one goes back to where
+                // the user was.
+                let terminal = if first.spreads() { first.last } else { first.terminal };
+                Action::Open { computer, workspace: first.workspace.clone(), terminal }
+            }
+            Kind::Fold(..) => {
+                let (group, first) = self.entry(kind)?;
+                Action::Fold { computer: group.name.clone(), project: first.root.clone() }
+            }
+            Kind::Add(..) => {
+                let (group, first) = self.entry(kind)?;
+                Action::Add { computer: group.name.clone(), project: first.root.clone() }
+            }
             Kind::Entry(..) => {
                 let (group, row) = self.entry(kind)?;
                 if let Some(id) = row.start {
                     return Some(Action::Starting(id));
                 }
-                Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal: row.terminal }
+                let terminal = if row.spreads() { row.last } else { row.terminal };
+                Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal }
+            }
+            Kind::Agent(_, _, at) => {
+                let (group, row) = self.entry(kind)?;
+                Action::Agent { computer: group.name.clone(), terminal: row.agents.get(at)?.terminal }
             }
             Kind::Helper(_, _, at) => {
                 let (group, row) = self.entry(kind)?;
@@ -264,6 +471,57 @@ fn hues<'a>(roots: impl Iterator<Item = &'a Workspace>) -> HashMap<&'a str, usiz
         found.insert(ws.root.as_str(), hue);
     }
     found
+}
+
+/// The rows a workspace has under its project's heading: where each begins,
+/// its height and what it is.
+fn rows_of(entry: &Entry, group: usize, row: usize) -> Vec<(f64, f64, Kind)> {
+    // The agents of a task that has several stand under its name.
+    let step = if entry.own || !entry.spreads() { 0. } else { STEP };
+    let helpers = |under: &dyn Fn(&Helper) -> bool| {
+        let all = entry.helpers.iter().enumerate().filter(|(_, helper)| under(helper));
+        all.map(|(helper, _)| (10. + step + STEP, 26., Kind::Helper(group, row, helper))).collect::<Vec<_>>()
+    };
+    let mut rows = Vec::new();
+    if !entry.own {
+        rows.push((10., tall(entry.says()), Kind::Entry(group, row)));
+    }
+    if !entry.spreads() {
+        rows.extend(helpers(&|_| true));
+        return rows;
+    }
+    for (at, agent) in entry.agents.iter().enumerate() {
+        rows.push((10. + step, tall(agent.says()), Kind::Agent(group, row, at)));
+        rows.extend(helpers(&|helper| helper.under == Some(agent.terminal)));
+    }
+    rows.extend(helpers(&|helper| helper.under.is_none()));
+    rows
+}
+
+/// Whether a workspace is its project's own folder.
+fn own(ws: &Workspace) -> bool {
+    ws.main() || ws.name == ws.project
+}
+
+/// Where the projects are kept that are folded: a line for each, its
+/// computer and its folder there.
+fn away_path() -> Option<std::path::PathBuf> {
+    crate::restore::path().map(|path| path.with_file_name("folded"))
+}
+
+fn folded_from(lines: &str) -> HashSet<(String, String)> {
+    lines.lines().filter_map(|line| line.split_once('\t')).map(|(computer, project)| (computer.to_owned(), project.to_owned())).collect()
+}
+
+fn folded_lines(away: &HashSet<(String, String)>) -> String {
+    let mut lines: Vec<_> = away.iter().map(|(computer, project)| format!("{computer}\t{project}\n")).collect();
+    lines.sort_unstable();
+    lines.concat()
+}
+
+/// How much two names have in common from the start.
+fn alike(a: &str, b: &str) -> usize {
+    a.char_indices().zip(b.chars()).take_while(|((_, one), other)| one == other).last().map_or(0, |((at, c), _)| at + c.len_utf8())
 }
 
 /// One line of what a program or an agent says.
@@ -318,6 +576,35 @@ impl Bar {
         }
     }
 
+    /// For how long the agent in a Terminal has been as it is.
+    fn age(&self, id: u32) -> String {
+        let since = self.sidebar.since.iter().find(|(terminal, _)| *terminal == id);
+        since.map(|&(_, since)| crate::app::shipping::age(crate::core::seconds(), since)).unwrap_or_default()
+    }
+
+    /// Whether a Terminal is followed in the list: the agents, from the
+    /// moment they are opened until their tab is closed, and any other
+    /// program while it wants the user.
+    fn followed(&self, id: u32) -> bool {
+        let Some(facts) = self.facts.get(&id) else { return false };
+        let named = crate::app::new_workspace::agent_title(facts.agent()).is_some() || facts.program == "moonship";
+        named || self.conversation(id) || self.agent(id).is_some_and(|facts| !facts.inferred) || self.state(id) != State::Quiet || self.needs(id)
+    }
+
+    fn agent_row(&self, id: u32) -> Agent {
+        let (name, state, mut line) = (self.name(id).into_owned(), self.state(id), self.says(id));
+        if self.facts.get(&id).is_some_and(|facts| facts.exited.is_some()) {
+            line = "Ended".into();
+        }
+        // One that said nothing is told of by its own name, if the row does
+        // not say that already.
+        if line == name || line.is_empty() {
+            let agent = self.facts.get(&id).and_then(|facts| crate::app::new_workspace::agent_title(facts.agent()));
+            line = agent.filter(|agent| *agent != name).unwrap_or_default().to_owned();
+        }
+        Agent { terminal: id, icon: self.kind(id), name, shared: 0, line, age: self.age(id), state, inferred: self.guessed(id) }
+    }
+
     /// A Helper is listed while it works, asks something or has an answer
     /// nobody read, and while it is the one in front.
     pub(super) fn helper_shows(&self, id: u32) -> bool {
@@ -326,8 +613,8 @@ impl Bar {
         self.focus() == Some(id) || self.state(id) != State::Quiet || self.needs(id) || running && plain
     }
 
-    /// This computer's rows, in the order of its projects, with those that
-    /// hold a pinned Terminal first.
+    /// This computer's workspaces, those of a project together and its own
+    /// folder first. What holds a pinned Terminal comes before the rest.
     pub fn entries(&self) -> Vec<Entry> {
         let listed = &self.projects.workspaces;
         let mut roots = Vec::<(&str, Vec<&Workspace>)>::new();
@@ -340,12 +627,22 @@ impl Bar {
             roots[index].1.push(ws);
         }
         let hues = hues(roots.iter().map(|(_, all)| all[0]));
-        let mut rows: Vec<_> = roots.into_iter().flat_map(|(_, all)| all).collect();
         let pins: Vec<_> = self.sidebar.pinned.iter().map(|&id| self.sidebar.helpers.root(id)).collect();
-        if !pins.is_empty() {
-            rows.sort_by_key(|ws| pins.iter().position(|id| ws.terminals.contains(id)).unwrap_or(usize::MAX));
+        let pinned = |ws: &Workspace| pins.iter().position(|id| ws.terminals.contains(id)).unwrap_or(usize::MAX);
+        for (_, all) in &mut roots {
+            all.sort_by_key(|ws| (!own(ws), pinned(ws)));
         }
-        let mut entries: Vec<_> = rows.iter().map(|ws| self.entry(ws, hues[ws.root.as_str()])).collect();
+        if !pins.is_empty() {
+            roots.sort_by_key(|(_, all)| all.iter().map(|ws| pinned(ws)).min());
+        }
+        let rows: Vec<_> = roots.into_iter().flat_map(|(_, all)| all).collect();
+        let order: HashMap<_, _> = self.ids().into_iter().enumerate().map(|(at, id)| (id, at)).collect();
+        let mut entries = Vec::with_capacity(rows.len());
+        for ws in &rows {
+            // One folder stands for its project: any other is a row under it.
+            let own = own(ws) && entries.last().is_none_or(|before: &Entry| before.root != ws.root);
+            entries.push(self.entry(ws, hues[ws.root.as_str()], own, &order));
+        }
         // One on its way stands where it will be: last of its project.
         for start in &self.starting {
             let entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
@@ -363,6 +660,8 @@ impl Bar {
     fn starting(&self, start: &starts::Row, hue: usize) -> Entry {
         Entry {
             workspace: String::new(),
+            root: start.root.clone(),
+            project: start.project.clone(),
             terminal: None,
             letters: letters(&start.project),
             hue,
@@ -371,8 +670,12 @@ impl Bar {
             aside: start.project.clone(),
             folder: String::new(),
             line: start.failed.clone().unwrap_or_else(|| "Starting…".into()),
+            age: String::new(),
             state: if start.failed.is_some() { State::Failed } else { State::Working },
             inferred: false,
+            last: None,
+            own: false,
+            agents: vec![],
             helpers: vec![],
             waiting: 0,
             start: Some(start.id),
@@ -386,34 +689,44 @@ impl Bar {
         (letters(project), hues(roots).get(root).copied().unwrap_or(0))
     }
 
-    fn entry(&self, ws: &Workspace, hue: usize) -> Entry {
-        let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
+    fn entry(&self, ws: &Workspace, hue: usize, own: bool, order: &HashMap<u32, usize>) -> Entry {
+        let mut open: Vec<_> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
+        open.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
         let last = self.projects.last_used(ws).filter(|id| open.contains(id)).or_else(|| open.first().copied());
         // The one that asks most of the user speaks for the workspace. Of
         // two that ask the same, the last used does.
         let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
+        let leaving = self.leaving.contains(&ws.id);
         // Those a Helper opened are among its opener's already.
-        let helpers = open
+        let tabs: Vec<_> = open.iter().copied().filter(|&id| self.parent(id).is_none_or(|parent| !open.contains(&parent))).collect();
+        let mut agents: Vec<_> = tabs.iter().copied().filter(|&id| !leaving && self.followed(id)).map(|id| self.agent_row(id)).collect();
+        for at in 0..agents.len() {
+            let others = agents.iter().enumerate().filter(|(other, _)| *other != at);
+            agents[at].shared = others.map(|(_, other)| alike(&agents[at].name, &other.name)).max().unwrap_or(0);
+        }
+        let helpers = tabs
             .iter()
-            .filter(|&&id| self.parent(id).is_none_or(|parent| !open.contains(&parent)))
             .flat_map(|&id| self.helpers_of(id))
             .filter(|&id| self.helper_shows(id))
             .map(|id| {
                 let name = self.name(id).into_owned();
                 let line = Some(self.says(id)).filter(|line| *line != name).unwrap_or_default();
-                Helper { terminal: id, name, line, state: self.state(id), inferred: self.guessed(id) }
+                let mut openers = std::iter::successors(self.parent(id), |&opener| self.parent(opener));
+                let under = openers.find(|&opener| agents.iter().any(|agent| agent.terminal == opener));
+                Helper { terminal: id, icon: self.kind(id), under, name, line, state: self.state(id), inferred: self.guessed(id) }
             })
             .collect::<Vec<_>>();
         let asks = |state: State| usize::from(state >= State::Waiting);
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
-        let main = ws.main() || ws.name == ws.project;
-        let leaving = self.leaving.contains(&ws.id);
+        let main = own || ws.main() || ws.name == ws.project;
         // The folder a shell starts in is no project of that name.
         let home = main && self.abbreviate(&ws.folder) == "~";
         Entry {
             workspace: ws.id.clone(),
+            root: ws.root.clone(),
+            project: ws.project.clone(),
             // A press goes back to where the user was, unless one wants them.
             terminal: if matches!(state, State::Quiet | State::Working) { last } else { speaks },
             letters: if home { "~".into() } else { letters(&ws.project) },
@@ -427,8 +740,12 @@ impl Bar {
             } else {
                 speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder))
             },
+            age: speaks.filter(|&id| !leaving && self.followed(id)).map(|id| self.age(id)).unwrap_or_default(),
             state: if leaving { State::Working } else { state },
             inferred: speaks.is_some_and(|id| self.guessed(id)),
+            last,
+            own,
+            agents,
             helpers,
             waiting,
             start: None,
@@ -462,6 +779,45 @@ impl Bar {
         self.list.folded.retain(|name| self.list.groups.iter().any(|group| &group.name == name));
         self.lay_out(self.size, self.scale);
         true
+    }
+
+    /// Folds a project, or shows what is under it again.
+    pub fn fold_project(&mut self, computer: &str, project: &str) {
+        let one = (computer.to_owned(), project.to_owned());
+        if !self.list.away.remove(&one) {
+            // Those that are gone are forgotten.
+            let List { groups, away, .. } = &mut self.list;
+            away.retain(|(computer, project)| {
+                let group = groups.iter().find(|group| &group.name == computer && group.connected() && !group.rows.is_empty());
+                group.is_none_or(|group| group.rows.iter().any(|row| &row.root == project))
+            });
+            away.insert(one);
+        }
+        self.lay_out(self.size, self.scale);
+    }
+
+    /// Folds what the window before this one had folded.
+    pub fn fold_as_before(&mut self) {
+        let kept = away_path().and_then(|path| std::fs::read_to_string(path).ok());
+        self.list.away = folded_from(&kept.unwrap_or_default());
+    }
+
+    /// Keeps what is folded for the next window.
+    pub fn keep_folded(&self) {
+        if let Some(path) = away_path()
+            && let Err(reason) = crate::restore::write(&path, folded_lines(&self.list.away).as_bytes())
+        {
+            eprintln!("moonship: {}: {reason}", path.display());
+        }
+    }
+
+    /// The project a workspace is of, and whether it is folded, where there
+    /// is something to fold.
+    pub fn project_of(&self, computer: &str, workspace: &str) -> Option<(&str, bool)> {
+        let group = self.list.groups.iter().find(|group| group.name == computer)?;
+        let root = &group.rows.iter().find(|row| row.workspace == workspace)?.root;
+        let first = group.rows.iter().position(|row| &row.root == root)?;
+        group.folds(first).then(|| (root.as_str(), self.list.away(computer, root)))
     }
 
     pub fn fold_computer(&mut self, name: &str) {
@@ -555,11 +911,20 @@ impl Bar {
             if self.list.folded.contains(&group.name) {
                 continue;
             }
-            for (row, entry) in group.rows.iter().enumerate() {
-                put(&mut y, 10., 50., Kind::Entry(at, row));
-                for helper in 0..entry.helpers.len() {
-                    put(&mut y, 34., 26., Kind::Helper(at, row, helper));
+            let mut row = 0;
+            while row < group.rows.len() {
+                let block = group.block(row);
+                put(&mut y, 10., 32., Kind::Project(at, row));
+                if !self.list.away(&group.name, &block[0].root) {
+                    for (n, entry) in block.iter().enumerate() {
+                        for (left, height, kind) in rows_of(entry, at, row + n) {
+                            put(&mut y, left, height, kind);
+                        }
+                    }
+                    // What belongs together stands together.
+                    y += px(if block.len() > 1 || block[0].spreads() { 6. } else { 0. });
                 }
+                row += block.len();
             }
             if group.bare && group.connected() {
                 put(&mut y, 10., 34., Kind::Folder(at));
@@ -576,6 +941,26 @@ impl Bar {
             })
             .collect();
         places.extend(starts);
+        // The tile of a project that can be folded, over its heading.
+        let tiles: Vec<_> = places
+            .iter()
+            .filter_map(|place| {
+                let Kind::Project(at, row) = place.kind else { return None };
+                let rect = Rect { width: px(WORDS - 4.), ..place.rect };
+                self.list.groups[at].folds(row).then_some(Place { rect, kind: Kind::Fold(at, row) })
+            })
+            .collect();
+        places.extend(tiles);
+        let adds: Vec<_> = places
+            .iter()
+            .filter_map(|place| {
+                let Kind::Project(at, row) = place.kind else { return None };
+                let square = px(26.);
+                let rect = Rect { x: side - px(27.) - square / 2, y: place.rect.y + (place.rect.height - square) / 2, width: square, height: square };
+                self.list.groups[at].connected().then_some(Place { rect, kind: Kind::Add(at, row) })
+            })
+            .collect();
+        places.extend(adds);
         self.list.most = f64::from((y + px(8.) - bottom).max(0));
         if std::mem::take(&mut self.list.reveal)
             && let Some(row) = places.iter().find(|place| self.in_front(place.kind))
@@ -602,20 +987,24 @@ impl Bar {
         true
     }
 
-    /// Whether a row is of what the Main area shows.
+    /// Whether a row is of what the Main area shows. That of an agent or of
+    /// a Helper stands for itself; its workspace's does for everything else
+    /// there, as a page or a shell, and a folded project's for all of it.
     fn in_front(&self, kind: Kind) -> bool {
         let Some((group, entry)) = self.list.entry(kind) else { return false };
         if group.name != self.list.active {
             return false;
         }
-        // A page of the workspace stands for it too.
         let Some(focus) = self.selection() else { return false };
+        let shown = self.workspace_id(focus);
         match kind {
             Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| helper.terminal == focus),
-            _ => {
-                // A Helper that has a row of its own stands for itself.
-                !entry.helpers.iter().any(|helper| helper.terminal == focus) && self.workspace_id(focus) == Some(entry.workspace.as_str())
+            Kind::Agent(_, _, at) => entry.agents.get(at).is_some_and(|agent| agent.terminal == focus),
+            Kind::Project(_, first) if self.list.away(&group.name, &entry.root) => {
+                group.block(first).iter().any(|entry| shown == Some(entry.workspace.as_str()))
             }
+            Kind::Project(..) if !entry.own => false,
+            _ => !entry.has_row(focus) && shown == Some(entry.workspace.as_str()),
         }
     }
 
@@ -648,12 +1037,22 @@ impl Bar {
                         _ => format!("{} · {}", group.name, group.detail),
                     }
                 }
-                Kind::Entry(..) => {
+                Kind::Project(..) | Kind::Entry(..) => {
                     let (_, entry) = self.list.entry(place.kind)?;
                     if entry.start.is_some() {
                         return Some(Cow::Owned(format!("{} · {}", entry.name, entry.line)));
                     }
-                    [&entry.name, &entry.aside, &entry.folder].into_iter().filter(|text| !text.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
+                    let name = if entry.own || matches!(place.kind, Kind::Entry(..)) { &entry.name } else { &entry.project };
+                    [name, &entry.aside, &entry.folder].into_iter().filter(|text| !text.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
+                }
+                Kind::Fold(..) => {
+                    let (group, entry) = self.list.entry(place.kind)?;
+                    format!("{} {}", if self.list.away(&group.name, &entry.root) { "Show what is in" } else { "Fold" }, entry.project)
+                }
+                Kind::Add(..) => format!("Start something in {}", self.list.entry(place.kind)?.1.project),
+                Kind::Agent(_, _, at) => {
+                    let agent = self.list.entry(place.kind)?.1.agents.get(at)?;
+                    if agent.line.is_empty() { agent.name.clone() } else { format!("{} · {}", agent.name, agent.line) }
                 }
                 Kind::Helper(_, _, at) => {
                     let helper = self.list.entry(place.kind)?.1.helpers.get(at)?;
@@ -740,26 +1139,44 @@ impl Bar {
                 if over {
                     p.fill(r, 9., c.hover);
                 }
-                p.icon(Rect { x: r.x + p.px(10.), width: p.px(30.), ..r }, Icon::Folder, c.secondary);
-                let x = r.x + p.px(51.);
+                p.icon(Rect { x: r.x + p.px(MIDDLE - 8.), width: p.px(16.), ..r }, Icon::Folder, c.secondary);
+                let x = r.x + p.px(WORDS);
                 p.text(Rect { x, width: end - x, ..r }, "Open a project folder…", Style::Title, Align::Start, if over { c.label } else { c.secondary });
             }
+            Kind::Project(_, first) => {
+                let Some((group, entry)) = self.list.entry(place.kind) else { return };
+                let over = hovered.and_then(Kind::heading) == place.kind.heading();
+                self.face(place, over, theme, &mut p);
+                let away = self.list.away(&group.name, &entry.root);
+                // Under the pointer its tile is the way to fold it.
+                let arrow = (over && group.folds(first)).then_some(if away { Icon::Right } else { Icon::Down });
+                let beside = Beside { arrow, sum: away.then(|| group.sum(first)), adds: over && group.connected() };
+                self.heading_marks(entry, &beside, r, theme, &mut p);
+            }
+            // Drawn with its heading.
+            Kind::Fold(..) => {}
+            Kind::Add(..) if hovered.and_then(Kind::heading) == place.kind.heading() => {
+                if over {
+                    p.fill(r, 8., c.hover);
+                }
+                p.sized(r, Icon::Plus, 14., if over { c.label } else { c.secondary });
+            }
+            Kind::Add(..) => {}
             Kind::Entry(..) => {
                 let Some((_, entry)) = self.list.entry(place.kind) else { return };
-                if self.in_front(place.kind) {
-                    if c.focus_shadow[3] > 0 {
-                        let (radius, soft) = (p.px(11.) as u16, p.px(3.) as u16);
-                        p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(1.), width: r.width as u16, height: r.height as u16, radius, soft, color: c.focus_shadow });
-                    }
-                    p.fill(r, 11., c.focus);
-                } else if over {
-                    p.fill(r, 11., c.hover);
-                }
+                self.face(place, over, theme, &mut p);
                 self.entry_marks(entry, r, theme, &mut p);
+            }
+            Kind::Agent(_, _, at) => {
+                let Some(agent) = self.list.entry(place.kind).and_then(|(_, entry)| entry.agents.get(at)) else { return };
+                self.face(place, over, theme, &mut p);
+                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred };
+                self.row_marks(&said, r, theme, &mut p);
             }
             Kind::Helper(_, _, at) => {
                 let Some(helper) = self.list.entry(place.kind).and_then(|(_, entry)| entry.helpers.get(at)) else { return };
-                p.fill(Rect { width: p.px(1.5).max(1), height: r.height + p.px(1.), ..r }, 0., c.edge);
+                let line = p.px(1.5).max(1);
+                p.fill(Rect { x: r.x - line / 2, width: line, height: r.height + p.px(1.), ..r }, 0., c.edge);
                 let face = Rect { x: r.x + p.px(6.), width: r.width - p.px(6.), ..r };
                 if self.in_front(place.kind) {
                     p.fill(face, 8., c.focus);
@@ -771,8 +1188,8 @@ impl Bar {
                     p.sized(Rect { x: end - p.px(15.), width: p.px(14.), ..r }, icon, 14., ink);
                     end -= p.px(21.);
                 }
-                p.sized(Rect { x: r.x + p.px(16.), width: p.px(12.), ..r }, Icon::Agent, 12., c.tertiary);
-                let x = r.x + p.px(36.);
+                p.sized(Rect { x: r.x + p.px(MIDDLE - 6.), width: p.px(12.), ..r }, helper.icon, 12., c.tertiary);
+                let x = r.x + p.px(WORDS - 2.);
                 let room = end - x;
                 // A conversation's name can fill the row: what its agent says
                 // keeps the room it takes, as far as a bit less than half.
@@ -788,37 +1205,127 @@ impl Bar {
         }
     }
 
-    /// A workspace's tile, name and line, and what goes on there.
-    pub(super) fn entry_marks(&self, entry: &Entry, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
+    /// What lies under a row: lit where it is in front, and under the
+    /// pointer.
+    fn face(&self, place: &Place, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) {
+        let (c, r) = (&theme.chrome, place.rect);
+        const RADIUS: f64 = 10.;
+        if self.in_front(place.kind) {
+            if c.focus_shadow[3] > 0 {
+                let (radius, soft) = (p.px(RADIUS) as u16, p.px(3.) as u16);
+                p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(1.), width: r.width as u16, height: r.height as u16, radius, soft, color: c.focus_shadow });
+            }
+            p.fill(r, RADIUS, c.focus);
+        } else if over {
+            p.fill(r, RADIUS, c.hover);
+        }
+    }
+
+    /// A name, short enough for its room, and how far it goes.
+    fn name_marks(&self, name: &str, shared: usize, at: Rect, style: Style, ink: Rgb, p: &mut Paint<'_, '_>) -> i32 {
+        let room = at.width.max(0);
+        let wide = self.wide(style, name);
+        // As many of its letters as fit, by what one of them takes.
+        let cells = || (0.96 * f64::from(room) * name.chars().count() as f64 / f64::from(wide)) as usize;
+        let shown = if wide > room { projects::project_name(name, shared, cells()) } else { Cow::Borrowed(name) };
+        p.text(Rect { width: room.min(wide + 1), ..at }, &shown, style, Align::Start, ink);
+        at.x + room.min(wide)
+    }
+
+    /// A project: its tile, or the arrow that folds it, its name and its
+    /// branch. Folded it tells how many agents are under it and what goes on
+    /// there, up to the "+" that stands at its end under the pointer.
+    fn heading_marks(&self, entry: &Entry, beside: &Beside, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
         let c = &theme.chrome;
+        let side = p.px(20.);
+        let tile = Rect { x: r.x + p.px(MIDDLE) - side / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
         let (ink, under) = theme.hue(entry.hue);
-        let side = p.px(30.);
-        let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - side) / 2, width: side, height: side };
-        let closed = entry.terminal.is_none() && entry.start.is_none();
-        p.fill(tile, 8.5, if closed { c.hover } else { under });
-        p.text(tile, &entry.letters, Style::Tile, Align::Center, if closed { c.secondary } else { ink });
-        let x = tile.x + side + p.px(11.);
-        let mut end = r.x + r.width - p.px(10.);
-        if let Some((icon, ink)) = entry.state.icon(entry.inferred, self.spin, theme) {
-            p.icon(Rect { x: end - p.px(16.), width: p.px(16.), ..r }, icon, ink);
-            end -= p.px(25.);
+        let closed = entry.own && entry.terminal.is_none() && entry.agents.is_empty();
+        let (ink, under) = if closed { (c.secondary, c.hover) } else { (ink, under) };
+        p.fill(tile, 6., under);
+        match beside.arrow {
+            Some(arrow) => p.sized(tile, arrow, 15., ink),
+            None => p.text(tile, &entry.letters, Style::Chip, Align::Center, ink),
         }
-        let room = (end - x).max(0);
-        let upper = Rect { x, y: r.y + p.px(8.), width: room, height: p.px(18.) };
-        let wide = self.wide(Style::Name, &entry.name);
-        let cells = (f64::from(room) / (7.4 * self.scale)) as usize;
-        let name = if wide > room { projects::project_name(&entry.name, entry.shared, cells) } else { Cow::Borrowed(entry.name.as_str()) };
-        p.text(Rect { width: room.min(wide + 1), ..upper }, &name, Style::Name, Align::Start, if closed { c.secondary } else { c.label });
-        let from = x + wide + p.px(6.);
-        if !entry.aside.is_empty() && end - from >= p.px(26.) {
-            p.text(Rect { x: from, width: end - from, ..upper }, &entry.aside, Style::Note, Align::Start, c.tertiary);
+        let x = r.x + p.px(WORDS);
+        let mut end = r.x + r.width - p.px(if beside.adds { 34. } else { 10. });
+        if let Some(sum) = &beside.sum {
+            if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme) {
+                p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..r }, icon, 15., ink);
+                end -= p.px(24.);
+            }
+            if sum.agents > 0 {
+                let count = sum.agents.to_string();
+                let width = p.px(8. * count.len() as f64 + 9.);
+                let height = p.px(16.);
+                let pill = Rect { x: end - width, y: r.y + (r.height - height) / 2, width, height };
+                p.fill(pill, 8., c.hover);
+                p.text(pill, &count, Style::Count, Align::Center, c.secondary);
+                end -= width + p.px(8.);
+            }
         }
-        let ink = match entry.state {
-            State::Waiting if !entry.inferred => theme.status_label("blocked"),
-            State::Failed if !entry.inferred => theme.status_label("error"),
-            _ => c.secondary,
+        let name = if entry.own { &entry.name } else { &entry.project };
+        let from = self.name_marks(name, entry.shared, Rect { x, width: end - x, ..r }, Style::Name, if closed { c.secondary } else { c.label }, p) + p.px(6.);
+        // Its branch, and what runs there where no agent does.
+        let runs = entry.own && entry.agents.is_empty() && entry.line != entry.folder;
+        let beside = [entry.aside.as_str(), if runs { &entry.line } else { "" }];
+        let beside = beside.into_iter().filter(|text| entry.own && !text.is_empty()).collect::<Vec<_>>().join(" · ");
+        if !beside.is_empty() && end - from >= p.px(26.) {
+            p.text(Rect { x: from, width: end - from, ..r }, &beside, Style::Note, Align::Start, c.tertiary);
+        }
+    }
+
+    /// A workspace made for a task, by its name: with what its agent says,
+    /// if it has one.
+    pub(super) fn entry_marks(&self, entry: &Entry, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
+        let (one, says) = (entry.one(), entry.says());
+        let said = Said {
+            icon: one.map_or(Icon::Branch, |agent| agent.icon),
+            name: &entry.name,
+            shared: entry.shared,
+            apart: one.is_some(),
+            line: if says { &entry.line } else { "" },
+            age: if says { &entry.age } else { "" },
+            state: if entry.spreads() { State::Quiet } else { entry.state },
+            inferred: entry.inferred,
         };
-        p.text(Rect { y: r.y + p.px(27.), height: p.px(15.), ..upper }, &entry.line, Style::Note, Align::Start, ink);
+        self.row_marks(&said, r, theme, p);
+    }
+
+    /// A row under a project: at the left who, at the right how it goes. One
+    /// at rest steps back behind those with news.
+    fn row_marks(&self, said: &Said, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
+        let c = &theme.chrome;
+        let rests = said.state == State::Quiet;
+        let x = r.x + p.px(WORDS);
+        let mut end = r.x + r.width - p.px(10.);
+        let told = r.height > p.px(36.);
+        let upper = if told { Rect { y: r.y + p.px(4.), height: p.px(18.), ..r } } else { r };
+        if told {
+            let lower = Rect { x, y: r.y + p.px(22.5), width: end - x, height: p.px(15.) };
+            let since = if said.age.is_empty() { 0 } else { self.wide(Style::Age, said.age) + 1 };
+            p.text(Rect { x: end - since, width: since, ..lower }, said.age, Style::Age, Align::End, c.tertiary);
+            let ink = match said.state {
+                State::Waiting if !said.inferred => theme.status_label("blocked"),
+                State::Failed if !said.inferred => theme.status_label("error"),
+                State::Quiet => c.tertiary,
+                _ => c.secondary,
+            };
+            let width = lower.width - since - if since > 0 { p.px(8.) } else { 0 };
+            p.text(Rect { width, ..lower }, said.line, Style::Note, Align::Start, ink);
+        }
+        p.sized(Rect { x: r.x + p.px(MIDDLE - 8.), width: p.px(16.), ..upper }, said.icon, 15., if rests { c.tertiary } else { c.secondary });
+        if let Some((icon, ink)) = said.state.icon(said.inferred, self.spin, theme) {
+            p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, 15., ink);
+            end -= p.px(24.);
+        }
+        // Of a copy of its own, beside those in the project's folder.
+        let room = if said.apart { p.px(17.) } else { 0 };
+        let ink = if rests { c.secondary } else { c.label };
+        let after = self.name_marks(said.name, said.shared, Rect { x, width: end - x - room, ..upper }, Style::Tab, ink, p);
+        if said.apart {
+            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Branch, 11., c.tertiary);
+        }
     }
 
     /// The agents at work in a workspace, by name.
@@ -836,11 +1343,19 @@ impl Bar {
 
     /// Where the name of a workspace of the computer in front stands.
     pub(super) fn row_name(&self, id: &str) -> Option<Rect> {
-        let place = self.list.places.iter().find(|place| {
-            matches!(place.kind, Kind::Entry(..)) && self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && entry.workspace == id)
-        })?;
-        let x = place.rect.x + self.px(46.);
-        Some(Rect { x, y: place.rect.y + self.px(7.), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(20.) })
+        self.name_in(|kind, entry| matches!(kind, Kind::Entry(..)) && entry.workspace == id)
+    }
+
+    /// And that of an agent's row.
+    pub(super) fn agent_name(&self, id: u32) -> Option<Rect> {
+        self.name_in(|kind, entry| matches!(kind, Kind::Agent(_, _, at) if entry.agents[at].terminal == id))
+    }
+
+    fn name_in(&self, wanted: impl Fn(Kind, &Entry) -> bool) -> Option<Rect> {
+        let place = self.list.places.iter().find(|place| self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && wanted(place.kind, entry)))?;
+        let x = place.rect.x + self.px(WORDS - 5.);
+        let top = if place.rect.height > self.px(40.) { 3. } else { 5. };
+        Some(Rect { x, y: place.rect.y + self.px(top), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(20.) })
     }
 
     fn fixed_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -869,7 +1384,7 @@ impl Bar {
                 }
                 Action::Computers => {
                     p.icon(lead, Icon::Computers, quiet);
-                    p.text(Rect { x: r.x + p.px(34.), ..text }, "Computers", Style::Message, Align::Start, quiet);
+                    p.text(text, "Computers", Style::Message, Align::Start, quiet);
                 }
                 Action::Notice => {
                     let Some((icon, says, _)) = self.notice() else { continue };
@@ -889,7 +1404,9 @@ impl Bar {
         self.list.groups.iter().flat_map(|group| {
             let names = group.rows.iter().flat_map(|row| {
                 let helpers = row.helpers.iter().flat_map(|helper| [(Style::Helper, helper.name.as_str()), (Style::Note, helper.line.as_str())]);
-                std::iter::once((Style::Name, row.name.as_str())).chain(helpers)
+                let agents = row.agents.iter().flat_map(|agent| [(Style::Tab, agent.name.as_str()), (Style::Age, agent.age.as_str())]);
+                let style = if row.own { Style::Name } else { Style::Tab };
+                [(style, row.name.as_str()), (Style::Name, row.project.as_str()), (Style::Age, row.age.as_str())].into_iter().chain(agents).chain(helpers)
             });
             std::iter::once((Style::Section, group.title())).chain(names)
         })
@@ -901,10 +1418,12 @@ impl Bar {
         let (top, bottom) = (self.list_top(), self.list_bottom());
         let seen = self.list.places.iter().filter(|place| place.rect.y < bottom && place.rect.y + place.rect.height > top);
         let mut works = seen.filter_map(|place| {
-            let (_, entry) = self.list.entry(place.kind)?;
+            let (group, entry) = self.list.entry(place.kind)?;
             match place.kind {
                 Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
-                _ => Some(entry.state),
+                Kind::Agent(_, _, at) => entry.agents.get(at).map(|agent| agent.state),
+                Kind::Project(_, first) => self.list.away(&group.name, &entry.root).then(|| group.sum(first).state),
+                _ => (!entry.spreads()).then_some(entry.state),
             }
         });
         self.listed()
@@ -942,15 +1461,39 @@ impl Bar {
                 Kind::Folder(at) => {
                     let _ = writeln!(out, "open-folder {} {rect}", self.list.groups[at].name);
                 }
-                Kind::Entry(..) => {
+                Kind::Project(..) if self.list.entry(place.kind).is_some_and(|(_, entry)| !entry.own) => {
+                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    let _ = writeln!(out, "project {}.{} {rect}", group.name, word(&entry.project));
+                }
+                Kind::Project(..) | Kind::Entry(..) => {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };
                     if let Some(id) = entry.start {
                         let _ = writeln!(out, "starting {}.{id} {rect} {} {} | {}", group.name, entry.state.word(), entry.name, entry.line);
                         continue;
                     }
-                    let front = if self.in_front(place.kind) { "front" } else { "back" };
+                    // In front is the workspace of what the Main area shows,
+                    // whichever row of it is lit.
+                    let helps = |id: u32| entry.helpers.iter().any(|helper| helper.terminal == id);
+                    let shows = self.selection().is_some_and(|id| !helps(id) && self.workspace_id(id) == Some(entry.workspace.as_str()));
+                    let front = if group.name == self.list.active && shows { "front" } else { "back" };
                     let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
                     let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);
+                }
+                Kind::Add(..) => {
+                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    let _ = writeln!(out, "project-new {}.{} {rect}", group.name, word(&entry.project));
+                }
+                Kind::Fold(_, first) => {
+                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    let (sum, how) = (group.sum(first), if self.list.away(&group.name, &entry.root) { "folded" } else { "open" });
+                    let _ = writeln!(out, "fold {}.{} {rect} {how} {} {}", group.name, word(&entry.project), sum.agents, sum.state.word());
+                }
+                Kind::Agent(_, _, at) => {
+                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
+                    let Some(agent) = entry.agents.get(at) else { continue };
+                    let front = if self.in_front(place.kind) { "front" } else { "back" };
+                    let age = if agent.age.is_empty() { "-" } else { &agent.age };
+                    let _ = writeln!(out, "agent {}.{} {rect} {} {front} {age} {} | {}", group.name, agent.terminal, agent.state.word(), agent.name, agent.line);
                 }
                 Kind::Helper(_, _, at) => {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };
@@ -1002,6 +1545,310 @@ mod tests {
     fn agent(bar: &mut Bar, id: u32, status: &str, message: &str) {
         let facts = Facts { id, status: status.into(), message: message.into(), app: "claude".into(), program: "claude".into(), ..Facts::default() };
         bar.facts.insert(id, facts);
+    }
+
+    /// What the list shows from its top down, as `describe` tells it: each
+    /// row by its name, with its left edge, its height and the rest of it.
+    fn shown(bar: &mut Bar) -> Vec<(String, i32, i32, String)> {
+        bar.lay_out((1280, 1200), 1.);
+        bar.groups_changed("local", vec![Group::local()]);
+        let row = |line: &str| -> Option<(String, i32, i32, String)> {
+            let mut words = line.splitn(7, ' ');
+            let kind = words.next().filter(|kind| ["workspace", "project", "agent", "helper"].contains(kind))?;
+            let name = words.next()?.trim_start_matches("local.");
+            let mut number = || words.next()?.parse::<i32>().ok();
+            let (x, _, _, height) = (number()?, number()?, number()?, number()?);
+            Some((format!("{kind} {name}"), x, height, words.next().unwrap_or_default().to_owned()))
+        };
+        bar.describe().lines().filter_map(row).collect()
+    }
+
+    fn names(bar: &mut Bar) -> Vec<String> {
+        shown(bar).into_iter().map(|(name, ..)| name).collect()
+    }
+
+    /// Where a press on a row, a tile or a "+" goes.
+    fn press(bar: &Bar, what: &str) -> Option<Action> {
+        let scene = bar.describe();
+        let line = scene.lines().find(|line| line.starts_with(&format!("{what} ")))?;
+        let at: Vec<f64> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+        bar.list_action_at(at[0] + at[2] / 2., at[1] + at[3] / 2.)
+    }
+
+    fn open(workspace: &str, terminal: Option<u32>) -> Option<Action> {
+        Some(Action::Open { computer: "local".into(), workspace: format!("id-{workspace}"), terminal })
+    }
+
+    #[test]
+    fn every_agent_has_a_row_under_its_project_in_the_order_of_the_tabs_and_a_shell_has_none() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4, 6]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[5])]);
+        agent(&mut bar, 3, "working", "Running cargo test");
+        agent(&mut bar, 1, "idle", "Looks right");
+        agent(&mut bar, 5, "blocked", "Allow edit?");
+        bar.facts.insert(2, Facts { id: 2, program: "zsh".into(), ..Facts::default() });
+        // Opened to run an agent, it is there before that says a word.
+        bar.facts.insert(4, Facts { id: 4, program: "codex".into(), ..Facts::default() });
+        agent(&mut bar, 6, "working", "");
+        bar.facts.get_mut(&6).unwrap().exited = Some(0);
+        let rows = shown(&mut bar);
+        let placed: Vec<_> = rows.iter().map(|(name, x, height, _)| (name.as_str(), *x, *height)).collect();
+        // The project's own folder is its heading. One that says nothing
+        // needs no second line.
+        let under = [("agent 1", 10, 42), ("agent 3", 10, 42), ("agent 4", 10, 30), ("agent 6", 10, 42)];
+        assert_eq!(placed[0], ("workspace orbit", 10, 32));
+        assert_eq!(placed[1..5], under);
+        assert_eq!(placed[5..], [("workspace Flaky_test", 10, 42)]);
+        assert_eq!(rows[1].3, "quiet front - Claude Code | Looks right");
+        assert_eq!(rows[3].3, "quiet back - Codex | ");
+        assert_eq!(rows[4].3, "quiet back - Claude Code | Ended");
+        // A bell is worth a row while it rings, whatever program rang it.
+        bar.facts.insert(2, Facts { id: 2, program: "make".into(), status: "blocked".into(), inferred: true, ..Facts::default() });
+        assert_eq!(names(&mut bar)[1..4], ["agent 1", "agent 2", "agent 3"]);
+        // A chat is an agent before it has any name.
+        bar.facts.insert(2, Facts { id: 2, program: "moonship".into(), conversation: true, ..Facts::default() });
+        assert_eq!(names(&mut bar)[2], "agent 2");
+    }
+
+    #[test]
+    fn a_task_goes_by_its_own_name_and_names_its_agents_only_where_it_has_several() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[1, 2]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[])]);
+        agent(&mut bar, 1, "working", "Reading retry.rs");
+        assert_eq!(names(&mut bar), ["workspace orbit", "workspace Flaky_test", "workspace Plain"]);
+        let mut layout = crate::layout::Layout::default();
+        layout.add(1);
+        layout.add(2);
+        layout.add_helper(3, 1);
+        bar.sidebar.helpers = layout.sidebar().helpers;
+        agent(&mut bar, 3, "working", "Second opinion");
+        let rows = |bar: &mut Bar| shown(bar).into_iter().map(|(name, x, height, _)| (name, x, height)).collect::<Vec<_>>();
+        let row = |name: &str, x, height| (name.to_owned(), x, height);
+        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 10, 42), row("helper 3", 28, 26)]);
+        // With a second agent its name is a line of its own, and each agent
+        // stands under it, a Helper under the one that opened it.
+        agent(&mut bar, 2, "idle", "Found it");
+        let under = [row("workspace Flaky_test", 10, 30), row("agent 1", 28, 42), row("helper 3", 46, 26), row("agent 2", 28, 42), row("workspace Plain", 10, 30)];
+        assert_eq!(rows(&mut bar)[1..], under);
+    }
+
+    #[test]
+    fn a_press_on_a_row_goes_to_its_agent_and_one_on_a_heading_back_to_where_the_user_was() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[4])]);
+        agent(&mut bar, 1, "working", "Running cargo test");
+        agent(&mut bar, 2, "blocked", "Allow edit?");
+        bar.facts.insert(3, Facts { id: 3, program: "zsh".into(), ..Facts::default() });
+        agent(&mut bar, 4, "done", "Pushed");
+        bar.look_at(3);
+        shown(&mut bar);
+        assert_eq!(press(&bar, "agent local.2"), Some(Action::Agent { computer: "local".into(), terminal: 2 }));
+        assert_eq!(press(&bar, "workspace local.orbit"), open("orbit", Some(3)));
+        assert_eq!(press(&bar, "workspace local.Flaky_test"), open("Flaky test", Some(4)));
+        assert_eq!(press(&bar, "project-new local.orbit"), Some(Action::Add { computer: "local".into(), project: "/code/orbit".into() }));
+        // Its row is lit for the agent in front, and the heading for a shell
+        // of the project, which has no row.
+        let lit = |bar: &Bar| bar.list.places.iter().filter(|place| bar.in_front(place.kind)).map(|place| place.kind).collect::<Vec<_>>();
+        bar.look_at(2);
+        shown(&mut bar);
+        assert_eq!(lit(&bar), [Kind::Agent(0, 0, 1)]);
+        bar.look_at(3);
+        shown(&mut bar);
+        assert_eq!(lit(&bar), [Kind::Project(0, 0), Kind::Fold(0, 0), Kind::Add(0, 0)]);
+        bar.look_at(4);
+        shown(&mut bar);
+        assert_eq!(lit(&bar), [Kind::Entry(0, 1)]);
+    }
+
+    #[test]
+    fn a_folded_project_tells_how_many_are_under_it_and_a_press_goes_to_the_one_that_wants_the_user() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[3]), ("notes", "", "notes", "", &[])]);
+        agent(&mut bar, 1, "working", "Running cargo test");
+        agent(&mut bar, 2, "idle", "Looks right");
+        agent(&mut bar, 3, "blocked", "Allow edit?");
+        shown(&mut bar);
+        // There is nothing to fold where nothing is under the heading.
+        assert_eq!(press(&bar, "fold local.notes"), None);
+        assert_eq!(bar.project_of("local", "id-Flaky test"), Some(("/code/orbit", false)));
+        let Some(Action::Fold { computer, project }) = press(&bar, "fold local.orbit") else { panic!() };
+        bar.fold_project(&computer, &project);
+        assert_eq!(names(&mut bar), ["workspace orbit", "workspace notes"]);
+        assert!(bar.describe().lines().any(|line| line.starts_with("fold local.orbit ") && line.ends_with(" folded 3 waiting")));
+        assert_eq!(press(&bar, "workspace local.orbit"), open("Flaky test", Some(3)));
+        // Whatever is in front there lights the heading, and the numbers of
+        // the keys stay as they were.
+        bar.look_at(3);
+        shown(&mut bar);
+        assert!(bar.list.places.iter().any(|place| place.kind == Kind::Project(0, 0) && bar.in_front(place.kind)));
+        assert_eq!(bar.row_action(1), open("Flaky test", Some(3)));
+        // With nobody waiting it is the way back to the project's folder.
+        agent(&mut bar, 3, "idle", "Done");
+        bar.projects.remember(2);
+        shown(&mut bar);
+        assert_eq!(press(&bar, "workspace local.orbit"), open("orbit", Some(2)));
+        // A project that is gone is not kept folded; one on a computer that
+        // is away is.
+        bar.list.away.extend([("local".into(), "/code/gone".into()), ("studio".into(), "/code/ingest".into())]);
+        bar.fold_project("local", "/code/notes");
+        let mut folded: Vec<_> = bar.list.away.iter().map(|(_, project)| project.as_str()).collect();
+        folded.sort_unstable();
+        assert_eq!(folded, ["/code/ingest", "/code/notes", "/code/orbit"]);
+        bar.fold_project("local", "/code/orbit");
+        assert_eq!(names(&mut bar).len(), 5);
+    }
+
+    #[test]
+    fn a_task_whose_project_has_no_folder_in_the_list_stands_under_its_name_all_the_same() {
+        let mut bar = listing(&[("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[1])]);
+        agent(&mut bar, 1, "working", "Reading retry.rs");
+        let rows = shown(&mut bar);
+        assert_eq!(rows.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>(), ["project orbit", "workspace Flaky_test"]);
+        // No folder to go to: a press folds it.
+        assert_eq!(press(&bar, "project local.orbit"), Some(Action::Fold { computer: "local".into(), project: "/code/orbit".into() }));
+    }
+
+    #[test]
+    fn names_that_begin_alike_are_cut_where_they_do_not_differ() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2])]);
+        let name = "Rework how old invoices are brought in from the bank";
+        for (id, end) in [(1, "(Branch)"), (2, "(Branch 2)")] {
+            agent(&mut bar, id, "working", "Reading");
+            bar.facts.get_mut(&id).unwrap().title = format!("{name} {end}");
+        }
+        bar.lay_out((1280, 800), 1.);
+        bar.groups_changed("local", vec![Group::local()]);
+        bar.lay_out((1280, 800), 1.);
+        let marks = bar.marks(&Theme::named("dark").unwrap());
+        let drawn: Vec<_> = marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Label { text, style: Style::Tab, x, .. } if *x < 200 && text.starts_with("Rework") => Some(text.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drawn.len(), 2, "{drawn:?}");
+        assert!(drawn[0].ends_with("(Branch)") && drawn[1].ends_with("(Branch 2)") && drawn.iter().all(|name| name.contains('…')), "{drawn:?}");
+    }
+
+    #[test]
+    fn a_row_tells_for_how_long_it_has_been_as_it_is_and_is_drawn_again_when_that_changes() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2])]);
+        agent(&mut bar, 1, "working", "Running cargo test");
+        agent(&mut bar, 2, "idle", "Looks right");
+        let now = crate::core::seconds();
+        bar.sidebar.since = vec![(1, now - 4 * 60 - 5)];
+        let ages = |bar: &mut Bar| shown(bar).into_iter().filter(|(name, ..)| name.starts_with("agent")).map(|(.., says)| says.split(' ').nth(2).unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(ages(&mut bar), ["4m", "-"]);
+        assert!(!bar.groups_changed("local", vec![Group::local()]));
+        bar.sidebar.since = vec![(1, now - 3 * 3600)];
+        assert!(bar.groups_changed("local", vec![Group::local()]));
+        assert_eq!(ages(&mut bar), ["3h", "-"]);
+    }
+
+    /// The rows a case says are shown, and those that are: how deep, kind,
+    /// name, state, age and line.
+    fn case(lines: &[&str]) -> (Vec<String>, Vec<String>) {
+        let mut bar = listing(&[]);
+        let mut layout = crate::layout::Layout::default();
+        let (mut said, mut helpers, mut since) = (vec![], vec![], vec![]);
+        let now = crate::core::seconds();
+        for line in lines {
+            let (kind, rest) = line.split_once('\t').unwrap();
+            let words: Vec<&str> = rest.split('\t').map(|word| if word == "-" { "" } else { word }).collect();
+            let id = words[0].parse::<u32>().unwrap_or(0);
+            let mut facts = bar.facts.get(&id).cloned().unwrap_or_default();
+            match (kind, &words[..]) {
+                ("workspace", &[id, project, name, branch, terminals]) => {
+                    let own = name == project;
+                    let root = format!("/code/{project}");
+                    let terminals: Vec<u32> = terminals.split(',').filter_map(|id| id.parse().ok()).collect();
+                    terminals.iter().for_each(|&id| {
+                        layout.add(id);
+                    });
+                    bar.projects.workspaces.push(Workspace {
+                        id: id.into(),
+                        folder: if own { root.clone() } else { format!("/ws/{id}") },
+                        root,
+                        project: project.into(),
+                        shared_prefix: 0,
+                        name: name.into(),
+                        branch: branch.into(),
+                        git: !branch.is_empty(),
+                        own: true,
+                        deletable: !own,
+                        terminals,
+                        setup: None,
+                    });
+                }
+                ("terminal", &[_, program, app, status, message, title, name]) => {
+                    facts = Facts { id, program: program.into(), app: app.into(), status: status.into(), message: message.into(), title: title.into(), name: name.into(), ..Facts::default() };
+                }
+                ("chat", _) => facts.conversation = true,
+                ("bell", _) => facts.inferred = true,
+                ("ended", _) => facts.exited = Some(0),
+                ("helper", &[_, opener]) => helpers.push((id, opener.parse::<u32>().unwrap())),
+                ("unseen", _) => bar.sidebar.unseen.push(id),
+                ("since", &[_, ago]) => since.push((id, now - ago.parse::<u64>().unwrap())),
+                ("folded", &[project]) => bar.fold_project("local", &format!("/code/{project}")),
+                ("front", _) => layout.focus(id).unwrap(),
+                ("row", _) => said.push(rest.to_owned()),
+                _ => panic!("{line}"),
+            }
+            if bar.facts.contains_key(&id) || kind == "terminal" {
+                bar.facts.insert(id, facts);
+            }
+        }
+        helpers.iter().for_each(|&(helper, opener)| layout.add_helper(helper, opener));
+        let told = layout.sidebar();
+        (bar.sidebar.rows, bar.sidebar.helpers, bar.sidebar.focus, bar.sidebar.since) = (told.rows, told.helpers, told.focus, since);
+        bar.projects.index();
+        shown(&mut bar);
+        let row = |place: &Place| {
+            let (group, entry) = bar.list.entry(place.kind)?;
+            let (kind, name, state, age, line) = match place.kind {
+                Kind::Project(_, first) => {
+                    let (sum, away) = (group.sum(first), bar.list.away(&group.name, &entry.root));
+                    let branch = if entry.own { entry.aside.clone() } else { String::new() };
+                    let (state, count) = if away { (sum.state.word(), sum.agents.to_string()) } else { ("", String::new()) };
+                    ("project", &entry.project, state, count, branch)
+                }
+                Kind::Entry(..) if entry.says() => ("task", &entry.name, entry.state.word(), entry.age.clone(), entry.line.clone()),
+                Kind::Entry(..) => ("task", &entry.name, if entry.spreads() { "" } else { entry.state.word() }, String::new(), String::new()),
+                Kind::Agent(_, _, at) => {
+                    let agent = &entry.agents[at];
+                    ("agent", &agent.name, agent.state.word(), agent.age.clone(), agent.line.clone())
+                }
+                Kind::Helper(_, _, at) => {
+                    let helper = &entry.helpers[at];
+                    ("helper", &helper.name, helper.state.word(), String::new(), helper.line.clone())
+                }
+                _ => return None,
+            };
+            let deep = f64::from(place.rect.x - 10) / STEP;
+            let words = [deep.to_string(), kind.into(), name.clone(), state.into(), age, line];
+            Some(words.map(|word| if word.is_empty() { "-".to_owned() } else { word }).join("\t"))
+        };
+        (said, bar.list.places.iter().filter_map(row).collect())
+    }
+
+    /// The phones' tests read the same file.
+    #[test]
+    fn the_list_shows_what_the_cases_say() {
+        let file = include_str!("../../../../../docs/cases/list.txt");
+        let lines: Vec<&str> = file.lines().filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
+        let cases: Vec<_> = lines.split(|line| line.starts_with("case\t")).skip(1).collect();
+        let names = lines.iter().filter_map(|line| line.strip_prefix("case\t"));
+        assert!(cases.len() > 5);
+        for (name, case_lines) in names.zip(cases) {
+            let (said, shown) = case(case_lines);
+            assert_eq!(shown, said, "{name}");
+        }
+    }
+
+    #[test]
+    fn what_is_folded_reads_back() {
+        let folded = HashSet::from([("local".to_owned(), "/code/orbit".to_owned()), ("dev box".to_owned(), "/srv/a b".to_owned())]);
+        let lines = folded_lines(&folded);
+        assert_eq!(lines, "dev box\t/srv/a b\nlocal\t/code/orbit\n");
+        assert_eq!(folded_from(&lines), folded);
+        assert_eq!(folded_from("no tab\n\n"), HashSet::new());
     }
 
     #[test]

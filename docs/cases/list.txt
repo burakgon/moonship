@@ -1,0 +1,128 @@
+# What the list shows, as cases (ADR-0024). The tests of the window
+# (crates/moonship/src/app/sidebar/list.rs), of the iPhone (mobile) and of
+# Android read this one file. Fields are divided by a tab, and - is none.
+#
+# case       what it is about
+# workspace  id, project, name, branch, its Terminals with commas between.
+#            It is the project's own folder where its name is the project's.
+# terminal   id, program, what the agent calls itself, Status, message,
+#            title, the name a person gave it
+# chat       id: its program is Moonship's and it holds a conversation
+# bell       id: its Status is only guessed
+# ended      id
+# helper     id, the Terminal that opened it
+# unseen     id: what it came to was not looked at yet
+# front      id of the Terminal in front
+# since      id, seconds it has been as it is
+# folded     project
+#
+# and then what is shown, from the top down:
+# row        how deep, kind, name, state, age, line
+#
+# The line of a project is its branch. Folded, its state is the one that
+# asks most of all under it, and its age says how many agents are there.
+
+case	every agent has a row under its project, in the order of the tabs, and a shell has none
+workspace	w1	orbit	orbit	main	1,2,3,4
+terminal	1	claude	claude-code	working	Running cargo test	Fix the list	-
+terminal	2	zsh	-	-	-	-	-
+terminal	3	zsh	codex	blocked	allow edit to render.rs?	Review of render.rs	-
+terminal	4	agy	antigravity	idle	The surface is made anew	Why frames drop	-
+since	1	0
+since	3	245
+since	4	7500
+front	1
+row	0	project	orbit	-	-	main
+row	0	agent	Fix the list	working	now	Running cargo test
+row	0	agent	Review of render.rs	waiting	4m	Allow edit to render.rs?
+row	0	agent	Why frames drop	quiet	2h	The surface is made anew
+
+case	one that was opened and says nothing yet has a row, and one that is over says so
+workspace	w1	orbit	orbit	main	1,2,3
+terminal	1	codex	-	-	-	-	-
+terminal	2	claude	claude-code	working	Reading	Old work	-
+ended	2
+terminal	3	moonship	-	-	-	-	-
+chat	3
+front	1
+row	0	project	orbit	-	-	main
+row	0	agent	Codex	quiet	-	-
+row	0	agent	Old work	quiet	-	Ended
+row	0	agent	Chat	quiet	-	-
+
+case	any program that wants the user has a row while it does
+workspace	w1	orbit	orbit	main	1,2
+terminal	1	make	-	blocked	-	make all	-
+bell	1
+terminal	2	zsh	-	-	-	-	-
+front	2
+row	0	project	orbit	-	-	main
+row	0	agent	make all	waiting	-	Wants your attention
+
+case	a task with one agent is one row by the name of the task
+workspace	w1	orbit	orbit	main	-
+workspace	w2	orbit	Flaky test	ms/flaky-test	1
+workspace	w3	orbit	Plain	ms/plain	2
+workspace	w4	orbit	Put away	ms/put-away	-
+terminal	1	claude	claude-code	done	All 14 tests pass	Retry test sleeps	-
+unseen	1
+since	1	59
+terminal	2	zsh	-	-	-	-	-
+front	2
+row	0	project	orbit	-	-	main
+row	0	task	Flaky test	done	now	All 14 tests pass
+row	0	task	Plain	quiet	-	-
+row	0	task	Put away	quiet	-	-
+
+case	a task with two agents has a line of its own and a row for each, a helper under the one that opened it
+workspace	w1	orbit	orbit	main	-
+workspace	w2	orbit	Flaky test	ms/flaky-test	1,2
+terminal	1	claude	claude-code	working	Reading retry.rs	Retry test sleeps	-
+terminal	2	codex	codex	idle	Found it	Second look	-
+terminal	3	codex	codex	working	Reading socket.rs	Second opinion	-
+helper	3	1
+front	1
+row	0	project	orbit	-	-	main
+row	0	task	Flaky test	-	-	-
+row	1	agent	Retry test sleeps	working	-	Reading retry.rs
+row	2	helper	Second opinion	working	-	Reading socket.rs
+row	1	agent	Second look	quiet	-	Found it
+
+case	a helper is there while it works, asks or is in front
+workspace	w1	orbit	orbit	main	1
+terminal	1	claude	claude-code	working	Asking codex	Fix the list	-
+terminal	2	codex	codex	idle	Looks right	Second opinion	-
+terminal	3	codex	codex	blocked	Which port?	Try it out	-
+helper	2	1
+helper	3	1
+front	1
+row	0	project	orbit	-	-	main
+row	0	agent	Fix the list	working	-	Asking codex
+row	1	helper	Try it out	waiting	-	Which port?
+
+case	a folded project says how many agents are under it and what asks most
+workspace	w1	orbit	orbit	main	1,2
+workspace	w2	orbit	Flaky test	ms/flaky-test	3
+workspace	w3	notes	notes	-	4
+terminal	1	claude	claude-code	working	Running cargo test	Fix the list	-
+terminal	2	codex	codex	idle	Looks right	Review	-
+terminal	3	claude	claude-code	blocked	Allow edit?	Retry test sleeps	-
+terminal	4	zsh	-	-	-	-	-
+folded	orbit
+front	4
+row	0	project	orbit	waiting	3	main
+row	0	project	notes	-	-	-
+
+case	the project's own folder stands first, whenever it was added
+workspace	w2	orbit	Flaky test	ms/flaky-test	1
+workspace	w1	orbit	orbit	main	2
+workspace	w3	atlas	Other	ms/other	3
+terminal	1	claude	claude-code	working	Reading retry.rs	Retry test sleeps	-
+terminal	2	claude	claude-code	idle	Ready	Fix the list	-
+terminal	3	pi	-	-	-	-	-
+front	1
+row	0	project	orbit	-	-	main
+row	0	agent	Fix the list	quiet	-	Ready
+row	0	task	Flaky test	working	-	Reading retry.rs
+row	0	project	atlas	-	-	-
+row	0	task	Other	quiet	-	-
