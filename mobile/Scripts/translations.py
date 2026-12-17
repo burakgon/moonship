@@ -23,7 +23,12 @@ def keys(directory, sources=None, required=True):
 
 
 def fields(text):
-    return re.findall(r"%[-+ #0-9.]*[hlLztj]*[diuoxXfFeEgGaAcCsSp@%]|\$\{[^}]*\}", text)
+    """What is filled in, in the order it is given: a translation may take it in another, as %2$@."""
+    found = re.findall(r"%(?:(\d+)\$)?([-+ #0-9.]*[hlLztj]*[diuoxXfFeEgGaAcCsSp@%])|(\$\{[^}]*\})", text)
+    placed = sorted((int(place), "%" + kind) for place, kind, _ in found if place)
+    plain = ["%" + kind if kind else name for place, kind, name in found if not place]
+    signs = [field for field in plain if field == "%%"]
+    return [kind for _, kind in placed] + [field for field in plain if field != "%%"] + signs
 
 
 def check(bundle, tables):
