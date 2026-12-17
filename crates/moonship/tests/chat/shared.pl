@@ -52,13 +52,15 @@ sub status {
 # Its title names the conversation it shows, once something was said.
 sub titled {
     my ($sign) = @_;
-    my $name = $thread ? $thread->{called} : undef;
+    my $name = $thread ? $thread->{called} : $joins && grep({ $_ eq 'resume' } @ARGV) ? last_name($ARGV[-1]) : undef;
     if (defined $name) { $name = join ' ', split ' ', $name; $name = substr($name, 0, 45) . '...' if length $name > 48 }
     print "\e]0;$sign" . (defined $name ? "$name | $project" : $project) . "\a";
 }
 # What Codex keeps on the disk: a record of each conversation, by the day, whose first line tells the
 # folder, and a line for each name. A server of its own holds the lock of what it has open.
 sub name { my ($t, $name) = @_; $t->{name} = $name; open my $names, '>>', "$home/session_index.jsonl" or die "no names: $!"; print $names $json->encode({ id => $t->{id}, thread_name => $name, updated_at => 'now' }), "\n"; close $names }
+sub last_name { my ($id) = @_; open my $names, '<', "$home/session_index.jsonl" or return undef; my ($last) = grep { $_->{id} eq $id } reverse map { $json->decode($_) } <$names>; return $last ? $last->{thread_name} : undef }
+sub renamed { my ($t, $name) = @_; name($t, $t->{called} = $name); note($t, 'thread/name/updated', threadName => $name) }
 sub recorded {
     my ($id) = @_;
     my (undef, undef, undef, $day, $month, $year) = localtime;
@@ -274,7 +276,7 @@ sub hear {
     $t = undef if $t && $method eq 'thread/resume' && !@{ $t->{turns} } && !$client->{joined}{ $t->{id} };
     $t or return defined $id ? $not->(-32600, $method eq 'thread/resume' ? "no rollout found for thread id $params->{threadId}" : 'thread not found') : undef;
     if ($method eq 'thread/read') { return $ok->({ thread => thread_of($t) }) }
-    if ($method eq 'thread/name/set') { name($t, $params->{name}); return $ok->({}) }
+    if ($method eq 'thread/name/set') { renamed($t, $params->{name}); return $ok->({}) }
     if ($method eq 'thread/resume') {
         $client->{joined}{ $t->{id} } = 1;
         $ok->({ thread => thread_of($t), model => $t->{model}, reasoningEffort => $t->{effort}, collaborationMode => settings($t)->{collaborationMode} });
@@ -375,6 +377,8 @@ sub line {
         exit 0 if $line eq '/quit';
         # Taken back at the server it joined: told there in a moment.
         if ($line eq '/rewind' && open my $file, '>', "$home/stand-in-rewind") { print $file $ARGV[-1]; close $file; return shown('rewinding') }
+        # Called something else there: the server tells its other clients in a moment.
+        if ($line =~ m{^/rename (.+)} && open my $file, '>', "$home/stand-in-name") { my $name = $1; name({ id => $ARGV[-1] }, $name); print $file "$ARGV[-1]\n$name"; close $file; status('idle'); return shown('renamed') }
         # In the conversation it began there, or goes on with, said there.
         my $id = grep({ $_ eq 'resume' } @ARGV) ? $ARGV[-1] : '';
         if (open my $file, '>', "$home/stand-in-say.new") { print $file "$id\n$line"; close $file; rename "$home/stand-in-say.new", "$home/stand-in-say" }
@@ -393,7 +397,7 @@ sub line {
         status('idle');
         return shown('forked');
     }
-    if ($line =~ m{^/rename (.+)}) { name($thread, $thread->{called} = $1); note($thread, 'thread/name/updated', threadName => $1); status('idle'); return shown('renamed') }
+    if ($line =~ m{^/rename (.+)}) { renamed($thread, $1); status('idle'); return shown('renamed') }
     if ($line eq '/quit') { exit 0 }
     if ($line eq '/away') { return away() }
     if ($line eq '/back') { opens(); return shown('the server is back') }
@@ -495,6 +499,12 @@ while (1) {
         close $file;
         unlink "$home/stand-in-rewind";
         rewind($threads{$id}, 'thread/reverted') if $threads{$id};
+    }
+    if ($daemon && open my $file, '<', "$home/stand-in-name") {
+        chomp(my ($id, $name) = <$file>);
+        close $file;
+        unlink "$home/stand-in-name";
+        if (my $t = $threads{$id}) { $t->{name} = $t->{called} = $name; note($t, 'thread/name/updated', threadName => $name) }
     }
     if ($daemon && open my $file, '<', "$home/stand-in-begin") {
         chomp(my $cwd = <$file> // '');

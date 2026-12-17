@@ -519,8 +519,12 @@ fn work_in_the_project_folder_without_a_word_is_a_tab_of_its_row() {
     new_card(&mut app);
     pick(&mut app, "place", "Work in the Project Folder");
     app.ask(RETURN);
-    until(|| host.0.join("told").exists());
-    assert_eq!(std::path::Path::new(std::fs::read_to_string(host.0.join("told")).unwrap().trim()), host.0.join("Orbit").canonicalize().unwrap());
+    let mut told = String::new();
+    until(|| {
+        told = std::fs::read_to_string(host.0.join("told")).unwrap_or_default();
+        told.ends_with('\n')
+    });
+    assert_eq!(std::path::Path::new(told.trim()), host.0.join("Orbit").canonicalize().unwrap());
     until(|| app.row("local.Orbit").is_some_and(|row| row.front));
     assert_eq!(rows(&mut app), before, "{}", app.scene());
     // With words it is something of its own, in the same folder.

@@ -1220,7 +1220,13 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
                 Some(t) if t.exit_status.is_some() => Reply::Foreground { name: String::new(), busy: false },
                 Some(t) => {
-                    let (name, busy) = foreground(t.pid);
+                    let (mut name, busy) = foreground(t.pid);
+                    // A chat's own program is Moonship's: what works is its
+                    // agent.
+                    if name == "moonship" && self.layout.chats().iter().any(|&(chat, _)| chat == id) {
+                        let agent = agent(id, t, &self.layout).map(|agent| crate::conversations::title(&agent.app));
+                        agent.filter(|title| !title.is_empty()).unwrap_or("An agent").clone_into(&mut name);
+                    }
                     Reply::Foreground { name, busy }
                 }
             },
@@ -2556,6 +2562,9 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
         title.clear();
     }
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
+    if [&*app, &*program].contains(&codex::APP) {
+        title = codex::name(&title, &folder).to_owned();
+    }
     // This flag directs clients to Inbox controls requiring an opener.
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);
     wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id) }

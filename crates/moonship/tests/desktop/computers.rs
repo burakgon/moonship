@@ -353,7 +353,7 @@ fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
         host.ok(&["focus", "1"]);
     }
     let hide = |app: &mut App, name: &str| {
-        app.ask("resize 1280 800");
+        app.ask("resize 1800 900");
         until(|| app.scene().contains("\npane 1 ") && app.scene().contains("\ntab 6 "));
         app.right_click("tab 6");
         app.choose("Rename…");
@@ -364,7 +364,7 @@ fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
         until(|| !app.scene().contains("\nrename card ") && !app.scene().contains("\ntab 6 "));
     };
     let called = |app: &mut App, name: &str| {
-        app.ask("resize 1280 800");
+        app.ask("resize 1800 900");
         until(|| app.scene().lines().any(|line| line.starts_with("tab 6 ") && line.ends_with(&format!(" {name}"))));
     };
     hide(&mut app, "Logs");

@@ -18,6 +18,7 @@ pub struct Show {
     printed: HashMap<String, u64>,
     status: String,
     app: String,
+    title: String,
     /// The agent's own program has the Terminal: nothing is written to it.
     paused: bool,
 }
@@ -29,16 +30,28 @@ impl Show {
 
     pub fn header(&mut self, name: &str, folder: &str, chat: &str) {
         let mut out = io::stdout().lock();
-        let _ = write!(out, "\x1b]2;{}\x1b\\\x1b[?2004h", clean(name));
+        let _ = write!(out, "\x1b[?2004h");
         let _ = writeln!(out, "\x1b[2m{} · {} · chat {}\x1b[0m", clean(name), clean(folder), &chat[..8.min(chat.len())]);
         let _ = writeln!(out, "\x1b[2mWindows and phones show this conversation; type a message below.\x1b[0m");
         drop(out);
         self.prompt();
     }
 
+    /// What the tab is called: by its conversation, once that has a name.
+    pub fn title(&mut self, title: &str) {
+        if !self.paused && self.title != title {
+            title.clone_into(&mut self.title);
+            let mut out = io::stdout().lock();
+            let _ = write!(out, "\x1b]2;{}\x1b\\", clean(title));
+            let _ = out.flush();
+        }
+    }
+
     pub fn pause(&mut self, paused: bool) {
         self.paused = paused;
         if !paused {
+            // The program that had the Terminal told its own.
+            self.title.clear();
             self.status.clear();
             self.prompt();
         }

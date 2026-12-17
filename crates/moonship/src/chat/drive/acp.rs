@@ -7,9 +7,8 @@
 //! `session/prompt` ends the turn. Option ids of permission requests go
 //! back unchanged, and every request can be declined, also on a stop.
 //!
-//! Antigravity has run real turns through this file: `PROVEN` names what may
-//! be offered. OpenCode's place here was taken out until someone can prove
-//! it; see the commit that removed it.
+//! OpenCode's place here was taken out until real turns have run through it;
+//! see the commit that removed it.
 
 use super::process::Process;
 use super::{Driver, Event, Message};
@@ -17,9 +16,6 @@ use crate::chat::js::J;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// The ACP agents a chat may be offered with: a real turn with an approval
-/// ran through each. Add one once it has.
-pub const PROVEN: &[&str] = &["antigravity"];
 const BOOT: Duration = Duration::from_secs(90);
 
 #[derive(Debug)]

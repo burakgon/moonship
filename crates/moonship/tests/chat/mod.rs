@@ -12,6 +12,7 @@ mod earlier;
 mod follow;
 mod forms;
 mod joined;
+mod names;
 mod own;
 mod pictures;
 mod review;

@@ -253,7 +253,7 @@ impl Viewer {
         let answer = self.begin_opening(view, label.into(), selects);
         if self
             .requests
-            .send((request, Some(Asker::Opened(answer, name))))
+            .send((request, Some(Asker::Opened(answer))))
             .is_err()
         {
             self.opening_failed(view, "Could not open terminal.");

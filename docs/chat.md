@@ -51,13 +51,18 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   something: answer it first.", so a client asks its person, presses Esc there once, waits until the agent stopped and
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
 
-Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, installed there
-and proven by a real turn (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23); a computer without the field has none. Wherever a
+Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, those installed
+there (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23); a computer without the field has none. Wherever a
 client names the agent to start (`projects create` and `share` with `--agent`, the program of `+` in a workspace, an
 argv of one word in `Open` or `WorkspaceProgram`, here or over a Bridge), `chat:claude` means Claude Code as a chat. It
 may be followed by the model and effort chosen (`--model M [--effort E]`, since 0.19), which the chat starts with. The
 first words of a new workspace become its first message, written into the journal before the agent starts, and are
 sent once. An agent not in `chatAgents` named this way is refused in plain words, and nothing is made.
+
+What a chat is called (0.23) is the journal's `title`, and the title its program sets for its Terminal, so every client
+calls its tab by it: the agent's name until something is said, then the first line of the first message, then what the
+agent or its person calls the conversation (Claude Code's `custom-title` or `ai-title`, read from its transcript as a
+turn ends; Codex's `thread/name/updated`; Antigravity tells none). A name a person gave the tab still goes before it.
 
 A chat of Codex's own (0.23) is held at the server every Codex of the person shares (ADR-0023), the one a follower
 joins: the chat starts it as Codex does (`codex app-server daemon start`, from 0.156) or joins the one that runs, and

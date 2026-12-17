@@ -27,8 +27,12 @@ pub(super) struct Strip {
 
 /// The least and the most a tab is made, and the room it needs beside its
 /// name: the icon before it, and the cross after it, whether that shows or
-/// not. A tab never moves as the one in front changes.
+/// not. A tab never moves as the one in front changes. Past the first few a
+/// tab is shown only where it can say what its conversation is about: the
+/// rest are one press away.
 const LEAST: f64 = 84.0;
+const READS: f64 = 120.0;
+const FEW: usize = 3;
 const MOST: f64 = 220.0;
 const AROUND: f64 = 62.0;
 const GAP: f64 = 4.0;
@@ -168,10 +172,13 @@ impl Bar {
             _ => 0,
         };
         let ideal: Vec<_> = tabs.iter().map(|tab| (self.wide(Style::Tab, &self.tab_title(tab)) + who(tab) + px(AROUND)).clamp(px(LEAST), px(MOST)) + px(GAP)).collect();
-        let least = px(LEAST + GAP);
-        let all = ideal.iter().sum::<i32>() <= room || tabs.len() as i32 * least <= room;
-        let space = if all && done.is_empty() { room } else { room - side - px(GAP) };
-        let count = if all && tabs.len() as i32 * least <= space.max(ideal.iter().sum()) { tabs.len() } else { (space / least).max(1) as usize };
+        let fits = |space: i32| {
+            let at = |least: f64| (space / px(least + GAP)).max(1) as usize;
+            at(READS).max(at(LEAST).min(FEW))
+        };
+        let all = |space: i32| ideal.iter().sum::<i32>() <= space || tabs.len() <= fits(space);
+        let space = if all(room) && done.is_empty() { room } else { room - side - px(GAP) };
+        let count = if all(space) { tabs.len() } else { fits(space) };
         let front = tabs.iter().rposition(|tab| self.tab_in_front(tab)).unwrap_or(0);
         let skip = (front + 1).saturating_sub(count);
         let widths = fit(&ideal[skip.min(ideal.len())..(skip + count).min(ideal.len())], space);
@@ -407,10 +414,10 @@ impl Bar {
                 Tab::File(_) => true,
             };
             let shows = closes && (front || over);
-            // The name ends where the cross starts, whether that shows or not.
-            let face = Rect { width: cross.x - r.x + self.px(8.), ..r };
+            // The name ends where the cross starts, if that shows.
+            let face = if shows { Rect { width: cross.x - r.x + self.px(8.), ..r } } else { r };
             match &item.tab {
-                Tab::Panes(ids) => self.tab_face(ids, if closes { face } else { r }, ink, theme, marks),
+                Tab::Panes(ids) => self.tab_face(ids, face, ink, theme, marks),
                 Tab::File(key) => self.document_face(*key, face, ink, theme, marks),
             }
             if shows {

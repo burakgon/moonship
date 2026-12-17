@@ -592,6 +592,8 @@ impl Host {
             }
         }
         self.tell_session();
+        let name = self.talk.head.str("name").unwrap_or_default().to_owned();
+        self.show.title(self.talk.title().unwrap_or(&name));
         let working = self.talk.working();
         // A card that waits keeps the agent: it is asked of a person.
         if working || self.driver.busy() || !self.talk.asks().is_empty() {

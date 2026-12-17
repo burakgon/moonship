@@ -394,6 +394,19 @@ impl Talk {
         self.entries.len()
     }
 
+    /// What the conversation is called: as its agent names it, or a person
+    /// did there, else by the first thing a person said in it, which is
+    /// kept. Nothing before that.
+    pub fn title(&mut self) -> Option<&str> {
+        if self.head.str("title").is_none() {
+            let said = self.entries.iter().filter(|e| e.kind == "user").find_map(|e| crate::conversations::titled(self.item(&e.id)?.str("text")?));
+            if let Some(said) = said {
+                self.chosen("title", &J::Str(said));
+            }
+        }
+        self.head.str("title")
+    }
+
     /// The item `id` as it is now, from memory or the journal.
     pub fn item(&self, id: &str) -> Option<J> {
         let entry = &self.entries[*self.ids.get(id)?];

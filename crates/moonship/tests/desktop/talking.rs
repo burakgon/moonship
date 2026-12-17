@@ -1172,6 +1172,12 @@ fn codex_starts_as_a_chat_of_its_own_from_the_window() {
     see(&mut app, "You said: meanwhile");
     let read = host.ok(&["chat", "read", &id, "--json"]);
     assert!(read.lines().filter(|l| l.contains(r#""kind":"turn""#) && l.contains(r#""end":"done""#)).count() == 2 && !read.contains(r#""end":"stopped""#), "{read}");
+    // Its tab is called by what was said first, and closing it asks by the
+    // agent's name.
+    assert!(app.scene().lines().any(|l| l.starts_with(&format!("tab {id} ")) && l.ends_with(" front approve cargo bench")), "{}", app.scene());
+    app.click(&format!("button {id}.close"));
+    see(&mut app, "\nclose card ");
+    assert!(app.scene().contains(" Close “approve cargo bench”?") && app.scene().contains("\nclose-says Busy Codex is still running."), "{}", app.scene());
 }
 
 #[test]

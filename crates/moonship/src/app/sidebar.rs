@@ -1831,7 +1831,7 @@ impl Bar {
     /// including before the project list arrives. Moving focus or
     /// zooming must not change the numbering.
     fn number_matching_panes(&mut self) {
-        self.numbered.clear();
+        let mut numbered = HashSet::new();
         let mut members = Vec::new();
         let mut seen = HashMap::new();
         let mut tabs = HashMap::new();
@@ -1843,20 +1843,23 @@ impl Bar {
                 if f.conversation || !f.name.is_empty() {
                     continue;
                 }
-                let title = if f.title.is_empty() { &f.program } else { &f.title };
-                if title.is_empty() {
+                let title = self.untitled(id);
+                // Agents told nothing yet are all alike: a number would only
+                // take the room of their name.
+                if crate::app::new_workspace::agent_title(f.agent()).is_some_and(|agent| agent == title) {
                     continue;
                 }
-                if let Some(other) = seen.insert(title, id) {
-                    self.numbered.extend([id, other]);
+                if let Some(other) = seen.insert(title.clone(), id) {
+                    numbered.extend([id, other]);
                 }
                 if let Some(ws) = self.projects.workspace_index(id)
                     && let Some(other) = tabs.insert((ws, title), id)
                 {
-                    self.numbered.extend([id, other]);
+                    numbered.extend([id, other]);
                 }
             }
         }
+        self.numbered = numbered;
     }
 
     /// Put the distinguishing number first so narrow headers can show it.
@@ -1881,15 +1884,17 @@ impl Bar {
         }
     }
 
-    /// What a Terminal is called once its name is taken back: the title its
-    /// program set, else the agent that tells of itself there, which a person
-    /// may have typed in a shell, else the program's name.
+    /// What a Terminal is called while nobody named it: the title its program
+    /// set, which is an agent's for its conversation, else the agent there,
+    /// also one a person typed in a shell, else the program's name.
     pub fn untitled(&self, id: u32) -> Cow<'_, str> {
         match self.facts.get(&id) {
             Some(facts) if facts.conversation && let Some(title) = self.chat_titles.get(&id) => Cow::Borrowed(title),
             Some(facts) if facts.conversation && let Some((title, _)) = crate::consult::Mode::split(&facts.title) => Cow::Borrowed(title),
             Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
-            Some(facts) if let Some(agent) = crate::app::new_workspace::agent_title(facts.app()) => Cow::Borrowed(agent),
+            Some(facts) if let Some(agent) = crate::app::new_workspace::agent_title(facts.agent()) => Cow::Borrowed(agent),
+            // A chat that has told nothing of itself yet.
+            Some(facts) if facts.program == "moonship" => Cow::Borrowed("Chat"),
             Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),
             _ => Cow::Owned(format!("Terminal {id}")),
         }
@@ -2775,6 +2780,28 @@ mod tests {
         assert_eq!(bar.pane_title(3), "#3 zsh");
         assert_eq!(bar.pane_title(4), "zsh");
         assert_eq!(bar.pane_title(12), "Build");
+    }
+
+    #[test]
+    fn agents_are_told_apart_by_what_was_said_to_them_and_by_number_only_where_that_is_alike() {
+        let told = Shared::default();
+        let mut bar = Bar::new(told.clone());
+        let mut show = |facts: [(&str, &str, &str); 4]| {
+            let mut t = lock(&told);
+            t.sidebar.rows = (1..=4).map(Node::Terminal).collect();
+            t.facts = (1..).zip(facts).map(|(id, (title, program, app))| (id, Facts { id, title: title.into(), program: program.into(), app: app.into(), folder: "/Orbit".into(), ..Facts::default() })).collect();
+            t.changed = true;
+            drop(t);
+            bar.take();
+            assert!(bar.projects.preview((1..=4).map(|id| (id, id, "/Orbit".to_owned()))));
+            bar.number_matching_panes();
+            (1..=4).map(|id| bar.pane_title(id).into_owned()).collect::<Vec<_>>()
+        };
+        // Told nothing yet: opened as it, typed in a shell, and as chats, of
+        // which one has not even told which agent it is.
+        assert_eq!(show([("", "codex", ""), ("", "zsh", "codex"), ("Codex", "moonship", "codex"), ("", "moonship", "")]), ["Codex", "Codex", "Codex", "Chat"]);
+        assert_eq!(show([("Claude Code", "claude", "claude-code"), ("Claude Code", "zsh", "claude-code"), ("", "zsh", ""), ("", "zsh", "")]), ["Claude Code", "Claude Code", "#3 zsh", "#4 zsh"]);
+        assert_eq!(show([("Go on", "codex", "codex"), ("Go on", "moonship", "claude"), ("Fix it", "zsh", "codex"), ("", "agy", "")]), ["#1 Go on", "#2 Go on", "Fix it", "Antigravity"]);
     }
 
     #[test]

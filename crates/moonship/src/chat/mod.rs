@@ -30,7 +30,8 @@ const USAGE: &str = "moonship chat --agent claude|codex|antigravity [--model M] 
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL";
 
-/// The agents a chat can be held with, by the names clients use.
+/// The agents a chat can be held with, by the names clients use. One comes
+/// here once real turns, with an approval, have run through its driver.
 const AGENTS: [&str; 3] = ["claude", "antigravity", "codex"];
 
 /// `chat:claude` and the like, wherever a client names the agent to start:
@@ -40,23 +41,14 @@ pub fn named(word: &str) -> Option<&'static str> {
     AGENTS.into_iter().find(|agent| *agent == name)
 }
 
-/// Whether a real turn with an approval has run through this agent's
-/// driver: only then is a chat with it offered.
-fn proven(agent: &str) -> bool {
-    match agent {
-        "claude" | "codex" => true,
-        _ => drive::acp::PROVEN.contains(&agent),
-    }
-}
-
 fn installed(agent: &str) -> bool {
     crate::directory::program(if agent == "antigravity" { crate::directory::ANTIGRAVITY } else { agent }).is_some()
 }
 
-/// The agents this computer can talk with in a chat: installed here and
-/// proven (`chatAgents` of `projects list`).
+/// The agents this computer can talk with in a chat: those installed here
+/// (`chatAgents` of `projects list`).
 pub fn agents() -> Vec<&'static str> {
-    AGENTS.into_iter().filter(|agent| proven(agent) && installed(agent)).collect()
+    AGENTS.into_iter().filter(|agent| installed(agent)).collect()
 }
 
 /// Why a chat with `agent` is not started here, in plain words.
@@ -66,11 +58,7 @@ pub fn refused(agent: &str) -> String {
         "codex" => "Codex",
         agent => drive::acp::Acp::name(agent),
     };
-    if !installed(agent) {
-        format!("{name} is not installed on this computer, so it cannot start as a chat.")
-    } else {
-        format!("{name} cannot start as a chat on this computer yet. Start it as a Terminal.")
-    }
+    format!("{name} is not installed on this computer, so it cannot start as a chat.")
 }
 
 /// What a chat is told at its start of the model and effort chosen, as
@@ -216,10 +204,6 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
             let mut new = New { agent, ..New::default() };
             let mut rest = rest.iter();
             while let Some(&flag) = rest.next() {
-                if flag == "--unproven" {
-                    new.unproven = true;
-                    continue;
-                }
                 let value = rest.next().map(|v| v.to_string()).ok_or_else(|| format!("{flag} takes a value"))?;
                 match flag {
                     "--model" => new.model = Some(value),
@@ -276,8 +260,6 @@ struct New<'a> {
     /// the agent starts here only once it is gone.
     after: Option<i32>,
     message: Option<String>,
-    /// An agent not yet proven with a real turn, started for tests.
-    unproven: bool,
     /// What runs before the agent's first process.
     setup: Option<Box<drive::setup::Plan>>,
 }
@@ -406,9 +388,6 @@ fn program(start: Start) -> Result<(), String> {
             (talk, Box::new(joined))
         }
         Start::New(new) if new.agent == "antigravity" => {
-            if !drive::acp::PROVEN.contains(&new.agent) && !new.unproven {
-                return Err(format!("a chat with {} comes once a real turn has run through it; it goes on as a Terminal", drive::acp::Acp::name(new.agent)));
-            }
             let chat = journal::new_id()?;
             let session = new.resume.clone().unwrap_or_default();
             let head = J::obj()

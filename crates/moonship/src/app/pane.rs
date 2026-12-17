@@ -278,7 +278,7 @@ pub enum Asker {
     /// A Pane, told what the Core answered.
     Pane(Shared),
     /// The window binds early input to the id returned by this exact request.
-    Opened(mpsc::Sender<Result<u32, String>>, Option<&'static str>),
+    Opened(mpsc::Sender<Result<u32, String>>),
     /// The window, which would close Terminal `id` once it hears what runs
     /// in it.
     Closing(u32, Foregrounds),

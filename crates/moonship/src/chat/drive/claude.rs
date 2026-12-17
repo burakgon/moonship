@@ -161,11 +161,13 @@ pub struct Claude {
     tasks: HashMap<String, Task>,
     /// The last words said inside each step of a sub-agent.
     said_inside: HashMap<String, String>,
+    /// What the conversation was last found to be named.
+    called: String,
 }
 
 impl Claude {
     pub fn new(chat: &str, folder: &str, session: &str, model: Option<String>, effort: Option<String>, mode: Option<String>) -> Claude {
-        Claude {
+        let mut claude = Claude {
             gate: super::Gate::new(crate::chat::trust::Agent::Claude, "Claude Code", folder, config_file()),
             chat: chat.to_owned(),
             folder: folder.to_owned(),
@@ -216,7 +218,11 @@ impl Claude {
             early: HashMap::new(),
             tasks: HashMap::new(),
             said_inside: HashMap::new(),
-        }
+            called: String::new(),
+        };
+        // One taken up again has its name already.
+        claude.called();
+        claude
     }
 
     /// Claude has a transcript of this conversation already: the journal
@@ -1148,6 +1154,16 @@ impl Claude {
         self.streamed.clear();
         self.events.push(Event::State(J::obj().with("doing", J::Null).with("phase", J::Null)));
         self.events.push(Event::Ended(how));
+        self.called();
+    }
+
+    /// What Claude Code or a person named the conversation, from its record.
+    fn called(&mut self) {
+        let named = transcript(&self.session).and_then(|path| crate::conversations::claude::named(&path));
+        if let Some(named) = named.filter(|named| *named != self.called) {
+            named.clone_into(&mut self.called);
+            self.events.push(Event::Head(J::obj().with("title", named)));
+        }
     }
 
     /// The process is gone: what it was doing is said, and nothing it was
@@ -1528,6 +1544,7 @@ impl Driver for Claude {
         }
         (self.model, self.effort, self.mode) = (model.or(self.model.take()), effort.or(self.effort.take()), mode.or(self.mode.take()));
         self.name_model();
+        self.called();
         let (session, after, folder) = (self.session.clone(), after.map(uuid_of), self.folder.clone());
         Box::new(move || said_since(&session, after.as_deref(), &folder))
     }

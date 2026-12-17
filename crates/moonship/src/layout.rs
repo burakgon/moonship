@@ -1181,7 +1181,12 @@ impl Layout {
                 if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) || name.chars().count() > NAME_MAX {
                     return None;
                 }
-                layout.names.insert(id, name);
+                // A window before 0.23 named the agents it opened as a person
+                // does a Terminal. Their conversations name them now.
+                let opened = layout.programs.get(&id).map_or("", String::as_str);
+                if !crate::agents::OFFERED.iter().any(|agent| name == agent.title() && [agent.name(), "moonship"].contains(&opened)) {
+                    layout.names.insert(id, name);
+                }
             }
         }
         if version >= 9 {
@@ -1752,6 +1757,21 @@ mod tests {
         assert!(!layout.consultations.in_inbox(2) && layout.consultations.in_inbox(3));
         assert_eq!(layout.restorable().terminals(), [1, 3]);
         assert_eq!(layout.terminals(), [1, 2, 3]);
+    }
+
+    /// Up to 0.22 a window named the agents it opened, as a person does: the
+    /// tab said "Codex" whatever was said there. A person's names stay.
+    #[test]
+    fn the_names_windows_gave_agents_are_dropped_and_a_persons_kept() {
+        let mut layout = Layout::default();
+        let opened = [("claude", "Claude Code"), ("codex", "Codex"), ("moonship", "Antigravity"), ("codex", "The login page"), ("zsh", "Codex"), ("claude", "Codex")];
+        for (id, (program, name)) in (1..).zip(opened) {
+            layout.add(id);
+            layout.programs.insert(id, program.to_owned());
+            layout.rename(id, name).unwrap();
+        }
+        let layout = Layout::decode(&layout.encode()).unwrap();
+        assert_eq!((1..=6).map(|id| layout.name(id)).collect::<Vec<_>>(), ["", "", "", "The login page", "Codex", "Codex"]);
     }
 
     #[test]

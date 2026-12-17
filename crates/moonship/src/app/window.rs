@@ -757,14 +757,9 @@ fn write(
                 pane::answered(&live, &reply);
                 wake();
             }
-            Some(Asker::Opened(answer, title)) => {
+            Some(Asker::Opened(answer)) => {
                 let result = match Reply::decode(&reply) {
-                    Some(Reply::Opened { id }) => {
-                        if let Some(title) = title {
-                            waiting.push_front((Request::Rename { id, name: title.into() }, None));
-                        }
-                        Ok(id)
-                    }
+                    Some(Reply::Opened { id }) => Ok(id),
                     Some(Reply::Failed { reason }) => Err(reason),
                     _ => Err("Could not confirm the new terminal.".into()),
                 };

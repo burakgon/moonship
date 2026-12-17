@@ -127,6 +127,18 @@ fn named(said: &str) -> Option<(&str, &str)> {
     said.rsplit_once(" | ")
 }
 
+/// What the Codex in `folder` that set `title` is called: by its conversation
+/// alone, as the project is the workspace's and its Status says what it does.
+/// Nothing while that has no name.
+pub fn name<'a>(title: &'a str, folder: &str) -> &'a str {
+    let said = said(title);
+    match named(said) {
+        Some((name, project)) if within(project, folder) => name,
+        None if within(said, folder) => "",
+        _ => said,
+    }
+}
+
 /// Whether a title that has `said` in it means `whole`: a long one is cut,
 /// and blanks are made one.
 fn means(said: &str, whole: &str) -> bool {
@@ -280,6 +292,9 @@ mod tests {
             assert_eq!(named(said(title)), None, "{title}");
         }
         assert_eq!(named(said("⠋ pipes | and ⠋ dots | in it | orbit")), Some(("pipes | and ⠋ dots | in it", "orbit")));
+        for (title, called) in [("⠇ hello there | orbit", "hello there"), ("[ ! ] Action Required | hello there | orbit", "hello there"), ("⠋ orbit", ""), ("hello | there | orbit", "hello | there"), ("hello there | elsewhere", "hello there | elsewhere"), ("", "")] {
+            assert_eq!(name(title, "/Users/ada/orbit/deep/er"), called, "{title}");
+        }
         assert!(means("çok güzel two spaces", "çok güzel  two\nspaces ") && !means("hello", "hello there") && !means("", "hello"));
         // A long one is cut, but not to next to nothing.
         let long = "a name that goes on for rather long so that one can see where a title is cut";

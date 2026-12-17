@@ -4,7 +4,7 @@
 //! lives, what it read of each file, so that a list asked for again reads
 //! only what changed. A further agent is one more entry of `AGENTS`.
 mod antigravity;
-mod claude;
+pub(crate) mod claude;
 mod codex;
 
 use crate::json::quoted;

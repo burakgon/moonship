@@ -448,7 +448,7 @@ fn a_chat_named_as_the_agent_starts_with_its_first_words_once_and_one_not_offere
     let source = there.ok(&["projects", "add", repo.to_str().unwrap()]);
     let id = field(&source, "id");
     here.bridge_to(&there);
-    // Installed and proven: Antigravity is not installed there.
+    // Those installed: Antigravity is not there.
     let list = here.ok(&["--on", "studio", "projects", "list"]);
     assert!(list.contains(r#""chatAgents":["claude","codex"]"#), "{list}");
     let said = |terminal: u64, words: &str| {

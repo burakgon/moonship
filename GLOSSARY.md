@@ -75,7 +75,7 @@ A mark that keeps a workspace at the top of its computer’s list.
 _Avoid_: favorite, star
 
 **Name**:
-What the user calls a Terminal, shown in place of the title its program sets wherever Moonship calls it. Taking the name away gives the title back.
+What the user calls a Terminal, shown in place of the title its program sets wherever Moonship calls it. Taking the name away gives the title back. An agent's title is what its conversation is called; Moonship itself names no Terminal.
 _Avoid_: label, alias, title (for the user's word)
 
 **Find bar**:

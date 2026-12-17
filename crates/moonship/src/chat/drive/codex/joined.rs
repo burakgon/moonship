@@ -345,6 +345,7 @@ impl Joined {
             Err(why) => return Err(why),
         };
         let thread = joined.get("thread").cloned().unwrap_or_default();
+        self.called(thread.str("name"));
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.active = thread.get("status").and_then(|s| s.str("type")) == Some("active");
         self.chosen(&joined, joined.str("reasoningEffort"));
@@ -819,6 +820,7 @@ impl Joined {
             }
             "turn/completed" => self.completed(params.get("turn").cloned().unwrap_or_default()),
             "thread/tokenUsage/updated" => self.context = items::context(params).or(self.context.take()),
+            "thread/name/updated" => self.called(params.str("threadName")),
             "thread/settings/updated" => {
                 let chosen = params.get("threadSettings").cloned().unwrap_or_default();
                 self.chosen(&chosen, chosen.str("effort"));
@@ -846,6 +848,15 @@ impl Joined {
         if let Some(ask) = asked.and_then(|id| self.asks.remove(&id)) {
             // Not by this chat: that would have taken it out.
             self.set(ask.item.with("state", "answered").with("answer", J::obj().with("by", "Terminal")));
+        }
+    }
+
+    /// The name Codex or a person gave a chat's own conversation.
+    fn called(&mut self, name: Option<&str>) {
+        if self.own_ref().is_some()
+            && let Some(name) = name.and_then(crate::conversations::titled)
+        {
+            self.events.push(Event::Head(J::obj().with("title", name)));
         }
     }
 

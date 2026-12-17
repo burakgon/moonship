@@ -74,6 +74,21 @@ fn kept(path: &Path, len: u64, name: &str) -> Option<(String, String)> {
         head.folder = super::strings(&rest, "cwd").find(|cwd| turns_into(cwd, name));
     }
     let folder = head.folder?;
+    let [custom, ai, agent, prompt] = titles(path, len);
+    let said = head.said.or_else(|| prompt.clone().filter(|prompt| !prompt.trim().is_empty()))?;
+    let title = [custom, ai, agent, prompt, Some(said)].into_iter().flatten().find_map(|text| super::titled(&text))?;
+    Some((folder, title))
+}
+
+/// What the conversation kept at `path` was named: by a person, else by
+/// Claude Code, which does so as its first message is answered.
+pub(crate) fn named(path: &Path) -> Option<String> {
+    let [custom, ai, agent, _] = titles(path, std::fs::metadata(path).ok()?.len());
+    [custom, ai, agent].into_iter().flatten().find_map(|text| super::titled(&text))
+}
+
+/// What its end tells of `TITLES`, the last of each.
+fn titles(path: &Path, len: u64) -> [Option<String>; 4] {
     let mut told: [Option<String>; 4] = Default::default();
     for line in super::last_lines(path, len, TAIL) {
         for (at, (prefix, key)) in TITLES.iter().enumerate() {
@@ -82,10 +97,7 @@ fn kept(path: &Path, len: u64, name: &str) -> Option<(String, String)> {
             }
         }
     }
-    let [custom, ai, agent, prompt] = told;
-    let said = head.said.or_else(|| prompt.clone().filter(|prompt| !prompt.trim().is_empty()))?;
-    let title = [custom, ai, agent, prompt, Some(said)].into_iter().flatten().find_map(|text| super::titled(&text))?;
-    Some((folder, title))
+    told
 }
 
 /// The lines near its end that name it, in the order they count: the name

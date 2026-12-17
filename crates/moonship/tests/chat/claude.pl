@@ -565,7 +565,10 @@ sub turn {
     # Gone before its first line of the turn was kept.
     exit 5 if $word eq 'gone';
     mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
-    open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $uuid, message => { role => 'user', content => [{ type => 'text', text => $text }] } }), "\n"; close $t;
+    open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $uuid, message => { role => 'user', content => [{ type => 'text', text => $text }] } }), "\n";
+    # As Claude Code names a conversation while it answers its first message.
+    print $t qq({"type":"ai-title","aiTitle":"$1","sessionId":"$session"}\n) if $text =~ /^titled (.+)/;
+    close $t;
     logged('turn', $text);
     if ($word eq 'unsure') { logged('took', $uuid); exit 4 }
     if ($word eq 'play') {
