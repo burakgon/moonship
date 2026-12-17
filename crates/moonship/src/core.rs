@@ -1161,9 +1161,8 @@ impl Core {
                     self.changed.insert(id);
                     if self.layout.opener(id).is_none()
                         && let Some(ws) = self.layout.workspaces.get(&id).cloned()
-                        && self.projects.rename_auto_session(&ws, &name)
                     {
-                        self.projects.changed();
+                        self.projects.rename_auto_session(&ws, &name);
                     }
                 }
                 reply

@@ -54,7 +54,7 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
             }
         } else Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            val title = row?.displayName ?: host.profile.name
+            val title = row?.displayName(host.projects.listing.sessions) ?: host.profile.name
             Text(visibleText(title), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold, lineHeight = 20.sp, modifier = Modifier.semantics { heading() })
             val under = row?.branch?.takeIf { it.isNotEmpty() && it != title }

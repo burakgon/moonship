@@ -232,3 +232,41 @@ fn sessions_survive_handoff_and_wrap_in_workspace_catalog_over_bridge() {
     assert!(nested.contains(&ws1) && nested.contains(&ws2), "{nested}");
     assert_eq!(nested.matches(r#""session":true"#).count(), 2, "{nested}");
 }
+
+#[test]
+fn empty_and_missing_cwd_fall_back_and_base_home_mirrors_rename_and_restores() {
+    let host = Host::new();
+    let home = host.0.canonicalize().unwrap();
+    let sub = host.0.join("Sub");
+    std::fs::create_dir(&sub).unwrap();
+
+    // Unnamed base `~` row mirrors primary terminal rename.
+    let added = host.ok(&["projects", "add", "~"]);
+    let base_id = field(&added, "id").to_owned();
+    let opened = host.ok(&["projects", "open", &base_id, "--cwd", ""]);
+    let t1 = integer(&opened, "terminal");
+    host.ok(&["write", &t1.to_string(), "pwd\r"]);
+    until(|| host.ok(&["read", &t1.to_string()]).contains(home.to_str().unwrap()));
+    host.ok(&["rename", &t1.to_string(), "Main shell"]);
+    assert!(host.ok(&["projects", "list"]).contains(r#""name":"Main shell""#));
+
+    // Empty `--cwd ""` on `session` and missing `--cwd` on `share` fall back cleanly.
+    let s2 = host.ok(&["projects", "session", "--cwd", ""]);
+    let t2 = integer(&s2, "terminal");
+    host.ok(&["write", &t2.to_string(), "pwd\r"]);
+    until(|| host.ok(&["read", &t2.to_string()]).contains(home.to_str().unwrap()));
+    let shared = host.ok(&["projects", "share", &base_id, "Shared", "--cwd", "/nonexistent/moonship-dir"]);
+    let t3 = integer(&shared, "terminal");
+    host.ok(&["write", &t3.to_string(), "pwd\r"]);
+    until(|| host.ok(&["read", &t3.to_string()]).contains(home.to_str().unwrap()));
+
+    // Reboot Restore preserves Session name and live cwd.
+    host.ok(&["write", &t1.to_string(), &format!("cd '{}' && pwd\r", sub.display())]);
+    until(|| host.ok(&["read", &t1.to_string()]).contains(sub.to_str().unwrap()));
+    host.ok(&["shutdown"]);
+    host.ok(&["restore"]);
+    let restored = host.ok(&["projects", "list"]);
+    assert!(restored.contains(&base_id) && restored.contains(r#""name":"Main shell""#), "{restored}");
+    host.ok(&["write", "1", "pwd\r"]);
+    until(|| host.ok(&["read", "1"]).contains(sub.to_str().unwrap()));
+}

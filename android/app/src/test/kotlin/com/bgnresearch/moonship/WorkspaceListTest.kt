@@ -108,6 +108,12 @@ class WorkspaceListTest {
         // Base unnamed home row falls back to "Home"; surviving additional row stays non-main.
         val unnamedEntry = entries(listOf(unnamed), listOf(unnamed), emptySet(), hostSessions = true).single()
         assertEquals("Home", unnamedEntry.name)
+        assertEquals("Home", unnamed.displayName(true))
+        val disambiguatedHome = WorkspaceInfo("s3", "Users/sam", home, "sam", home, "", listOf(6), git = false, session = true)
+        assertEquals("Home", entries(listOf(disambiguatedHome), listOf(disambiguatedHome), emptySet(), hostSessions = true).single().name)
+        assertEquals("Home", disambiguatedHome.displayName(true))
+        assertFalse(isHomeFolder("/Users/Shared"))
+        assertFalse(isHomeFolder("/home/Shared"))
         val surviving = entries(listOf(s2), listOf(s2), emptySet(), hostSessions = true).single()
         assertFalse(surviving.main)
         assertEquals("Deploy", surviving.name)
@@ -134,5 +140,7 @@ class WorkspaceListTest {
         assertEquals("p3", pickWorkspaceTarget(all, session, "/tmp", true) { if (it.id == "p3") 99L else 10L }?.id)
         assertEquals("p1", pickWorkspaceTarget(all, session, "/tmp", true)?.id)
         assertEquals("s1", pickWorkspaceTarget(listOf(session), session, "/tmp", true)?.id)
+        val rootWs = row("r0", "/", "/", "/")
+        assertEquals("r0", pickWorkspaceTarget(listOf(session, rootWs), session, "/tmp", true)?.id)
     }
 }

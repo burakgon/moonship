@@ -37,6 +37,54 @@ pub(in super::super) enum Shortcut {
     Split(u32),
 }
 
+pub(in super::super) struct LegacySession {
+    pub home_id: Option<String>,
+    pub reuse_empty: bool,
+    pub can_rename: bool,
+    pub known: std::collections::HashSet<String>,
+    pub used: std::collections::HashSet<String>,
+}
+
+fn run_legacy_session(route: &Connection, plan: LegacySession) -> Result<u32, String> {
+    let mut used = plan.used;
+    let (id, reuse_empty, created) = match plan.home_id {
+        Some(id) => (id, plan.reuse_empty, false),
+        None => {
+            let (ws, listed) = projects::add_home(route, &plan.known)?;
+            used = listed.iter().filter(|r| r.folder == ws.folder).map(|r| r.name.to_lowercase()).collect();
+            let was_new = !plan.known.contains(&ws.id);
+            (ws.id, ws.terminals.is_empty() && !ws.git, was_new)
+        }
+    };
+    let body = if reuse_empty {
+        if created && plan.can_rename && !used.contains("session 1") {
+            let _ = projects::request(route, &["rename", &id, "Session 1"]);
+        }
+        projects::request(route, &["open", &id])?
+    } else {
+        let mut last = crate::projects::NAME_USED.to_owned();
+        let mut reply = None;
+        for name in (1..=4096)
+            .map(|n| format!("Session {n}"))
+            .filter(|name| !used.contains(&name.to_lowercase()))
+            .take(20)
+        {
+            match projects::request(route, &["share", &id, &name]) {
+                Ok(body) => {
+                    reply = Some(body);
+                    break;
+                }
+                Err(reason) if reason == crate::projects::NAME_USED => last = reason,
+                Err(reason) => return Err(reason),
+            }
+        }
+        reply.ok_or(last)?
+    };
+    projects::read(&body)
+        .and_then(|v| projects::number(&body, v.get("terminal")?))
+        .ok_or_else(|| "Check this computer before opening a new session.".to_owned())
+}
+
 enum Launch {
     Restoring(Shortcut),
     Sent {
@@ -367,48 +415,14 @@ impl Viewer {
 
     /// Fallback for 0.16–0.22 remote computers that support `sharedWorkspaces`
     /// but predate `projects session` and `--cwd`.
-    pub(in super::super) fn open_legacy_session(
-        &mut self,
-        view: View,
-        home_id: Option<String>,
-        known: std::collections::HashSet<String>,
-        used: std::collections::HashSet<String>,
-    ) {
+    pub(in super::super) fn open_legacy_session(&mut self, view: View, plan: LegacySession) {
         let route = self.connection.clone();
         let tx = self.begin_opening(view, "session".into(), false);
         let waker = view.waker();
         if std::thread::Builder::new()
             .name("open-legacy-session".into())
             .spawn(move || {
-                let r = match home_id {
-                    None => projects::add_home(&route, &known)
-                        .and_then(|ws| {
-                            if ws.terminals.is_empty() {
-                                projects::request(&route, &["open", &ws.id])
-                            } else {
-                                let name = (1..=4096)
-                                    .map(|n| format!("Session {n}"))
-                                    .find(|name| !used.contains(&name.to_lowercase()))
-                                    .ok_or_else(|| crate::projects::NAME_USED.to_owned())?;
-                                projects::request(&route, &["share", &ws.id, &name])
-                            }
-                        })
-                        .and_then(|body| {
-                            projects::read(&body)
-                                .and_then(|v| projects::number(&body, v.get("terminal")?))
-                                .ok_or_else(|| "Check this computer before opening a new session.".to_owned())
-                        }),
-                    Some(id) => (1..=4096)
-                        .map(|n| format!("Session {n}"))
-                        .find(|name| !used.contains(&name.to_lowercase()))
-                        .ok_or_else(|| crate::projects::NAME_USED.to_owned())
-                        .and_then(|name| projects::request(&route, &["share", &id, &name]))
-                        .and_then(|body| {
-                            projects::read(&body)
-                                .and_then(|v| projects::number(&body, v.get("terminal")?))
-                                .ok_or_else(|| "Check this computer before opening a new session.".to_owned())
-                        }),
-                };
+                let r = run_legacy_session(&route, plan);
                 if tx.send(r).is_ok() {
                     waker.wake();
                 }

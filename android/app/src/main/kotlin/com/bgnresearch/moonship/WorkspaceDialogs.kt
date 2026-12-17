@@ -59,7 +59,7 @@ internal fun Exception.explanation() = (this as? LinkException)?.detail?.takeIf 
 @Composable
 internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
     val row = page.row
-    val name = visibleText(row.displayName)
+    val name = visibleText(row.displayName(page.host.projects.listing.sessions))
     val sessions = row.terminals.mapNotNull(page.host.sessions::get)
     val working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.stripTitle) }
     val unsaved = sessions.sumOf { session -> session.documents.count { it.dirty } }

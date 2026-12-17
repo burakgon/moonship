@@ -292,12 +292,14 @@ final class Projects {
     func start(
         beside terminal: TerminalID? = nil, cwd: String? = nil, isSession: (ProjectWorkspace) -> Bool = { $0.isSession }
     ) -> ProjectWorkspace? {
-        let root = row(for: terminal)?.workspace.map { Data($0.root.utf8) }
+        let active = row(for: terminal)?.workspace
+        let root = active.map { Data($0.root.utf8) }
         let here = groups.first { $0.id == root }?.primary
-        if let here, !isSession(here), canStart(in: here) { return here }
+        if let active, !isSession(active), let here, canStart(in: here) { return here }
         if let dir = cwd, dir.hasPrefix("/") {
             let match = (catalog?.workspaces ?? []).filter { item in
-                !isSession(item) && !item.folder.isEmpty && (dir == item.folder || dir.hasPrefix(item.folder + "/"))
+                !isSession(item) && !item.folder.isEmpty
+                    && (dir == item.folder || (item.folder == "/" ? dir.hasPrefix("/") : dir.hasPrefix(item.folder + "/")))
             }.max { a, b in
                 (a.folder.utf8.count, a.folder == a.root && !a.isAdditional ? 1 : 0)
                     < (b.folder.utf8.count, b.folder == b.root && !b.isAdditional ? 1 : 0)
@@ -427,25 +429,47 @@ extension Fleet {
         }
         let known = Set(catalog.workspaces.map(\.id))
         let existing =
-            catalog.workspaces.first { host.isSession($0) && !$0.isAdditional }
-            ?? catalog.workspaces.first { host.isSession($0) }
-        let used = Set(catalog.workspaces.filter { host.isSession($0) }.map { $0.name.lowercased() })
+            catalog.workspaces.first { host.abbreviate($0.folder) == "~" && !$0.isAdditional }
+            ?? catalog.workspaces.first { host.abbreviate($0.folder) == "~" }
+        let canRename = catalog.workspaceTasks
+        let initial = catalog.workspaces
         openWorkspace(on: host) { bridge in
             let home: ProjectWorkspace
+            let listed: [ProjectWorkspace]
+            let created: Bool
             if let existing {
                 home = existing
+                listed = initial
+                created = false
             } else {
                 let updated = try await bridge.addProject("~")
+                listed = updated.workspaces
                 guard
-                    let found = updated.workspaces.first(where: { !known.contains($0.id) })
-                        ?? updated.workspaces.first(where: { host.isSession($0) })
+                    let found = listed.first(where: { !known.contains($0.id) })
+                        ?? listed.first(where: { host.abbreviate($0.folder) == "~" && !$0.isAdditional })
+                        ?? listed.first(where: { host.abbreviate($0.folder) == "~" })
                 else { throw WorkspaceIssue.check }
                 home = found
+                created = !known.contains(found.id)
             }
-            if home.terminals.isEmpty { return try await bridge.openProject(home.id) }
-            let title = WorkspaceTitle.names("", defaultBase: "Session", used: used).first ?? "Session 1"
-            return try await bridge.start(from: home, name: title, base: nil, latest: false, agent: nil, task: nil)
-                .terminal
+            let used = Set(listed.filter { $0.folder == home.folder }.map { $0.name.lowercased() })
+            if home.terminals.isEmpty && !home.isGit {
+                if created && canRename && !used.contains("session 1") {
+                    _ = try? await bridge.renameProject(home.id, name: "Session 1")
+                }
+                return try await bridge.openProject(home.id)
+            }
+            var last: Error = WorkspaceIssue.conflict
+            for title in WorkspaceTitle.names("", defaultBase: "Session", used: used) {
+                do {
+                    return try await bridge.start(
+                        from: home, name: title, base: nil, latest: false, agent: nil, task: nil
+                    ).terminal
+                } catch WorkspaceIssue.conflict {
+                    last = WorkspaceIssue.conflict
+                }
+            }
+            throw last
         }
     }
 

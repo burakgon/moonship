@@ -110,10 +110,10 @@ struct Pair {
 const EARLIER: &str = r#"
 use strict; my ($way, $version) = @ARGV; binmode STDIN; binmode STDOUT; $| = 1;
 sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
-my @asks = qw(ship push commit pr rename delete session); my @tells = qw(workspaceTasks taskAgents deletable sessions session);
+my @asks = qw(ship push commit pr rename delete session); my @tells = qw(workspaceTasks taskAgents deletable sessions session additional);
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
-if ($version eq "0.18") { @asks = qw(upload files session); @tells = qw(uploads sessions session) }
-if ($version eq "0.22") { @asks = qw(session); @tells = qw(sessions session) }
+if ($version eq "0.18") { @asks = qw(upload files session); @tells = qw(uploads sessions session additional) }
+if ($version eq "0.22") { @asks = qw(session); @tells = qw(sessions session additional) }
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);

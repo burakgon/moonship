@@ -632,6 +632,7 @@
 "Windows" = "Pencereler";
 "Working" = "Çalışıyor";
 "Working tree" = "Çalışma ağacı";
+"Session" = "Oturum";
 "Workspace" = "Çalışma alanı";
 "Wrap lines" = "Satırları kaydır";
 "Write a command or paste text" = "Komut yazın veya metin yapıştırın";
@@ -930,6 +931,7 @@
 "Remove “%@” from the list?" = "“%@” listeden kaldırılsın mı?";
 "Rename tab" = "Sekmenin adını değiştir";
 "Rename tab…" = "Sekmenin adını değiştir…";
+"Rename session" = "Oturumun adını değiştir";
 "Rename workspace" = "Çalışma alanının adını değiştir";
 "Return stays yours." = "Return tuşu sizde kalır.";
 "Scan a code" = "Kod tara";

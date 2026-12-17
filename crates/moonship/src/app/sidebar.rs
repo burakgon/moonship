@@ -1701,7 +1701,8 @@ impl Bar {
     /// custom names on `main` / `Home` rows).
     pub fn display_name<'a>(&self, ws: &'a super::projects::Workspace) -> &'a str {
         if self.is_session_ws(ws) {
-            if ws.name.is_empty() || (ws.own && ws.name == ws.project) { "Home" } else { &ws.name }
+            let leaf = std::path::Path::new(&ws.folder).file_name().and_then(|s| s.to_str()).unwrap_or(&ws.project);
+            if ws.name.is_empty() || (ws.own && (ws.name == ws.project || ws.name == leaf)) { "Home" } else { &ws.name }
         } else if ws.main() {
             if Self::custom_main_name(ws) { &ws.name } else { &ws.project }
         } else {

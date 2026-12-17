@@ -196,6 +196,45 @@ private let sharedFolder = #"""
     #expect(!(try await catalog(legacy).sessions))
 }
 
+@Test @MainActor func openAndStartSessionForwardOnlyValidCwd() async throws {
+    var sent = [Data]()
+    let bridge = Bridge(send: { sent.append($0) }, stop: {})
+    try bridge.receive(hello)
+    let listing = Task.immediate { try await bridge.projects() }
+    try bridge.receive(Packet.make(2, 1, frame(Data([18]) + frame(Data(sharedFolder.utf8)))))
+    let item = try #require(try await listing.value.workspaces.first)
+    var stream: UInt32 = 1
+    func reply() throws {
+        stream += 1
+        try bridge.receive(Packet.make(2, stream, frame(Data([18]) + frame(Data(#"{"version":1,"terminal":5}"#.utf8)))))
+    }
+    func encoded(_ args: [String]) -> Data {
+        var call = Writer()
+        call.tag(56, UInt32(args.count))
+        for arg in args { call.string(arg) }
+        return frame(call.data)
+    }
+    let cases: [(String?, [String])] = [
+        ("/tmp", ["session", "--cwd", "/tmp"]),
+        ("relative", ["session"]),
+        ("/bad\npath", ["session"]),
+        (nil, ["session"]),
+    ]
+    for (cwd, expected) in cases {
+        let task = Task.immediate { try await bridge.startSession(cwd: cwd) }
+        let asked = sent.last
+        try reply()
+        #expect(try await task.value == 5)
+        #expect(asked == Packet.make(1, stream) + Packet.make(2, stream, encoded(expected)))
+    }
+    let openTask = Task.immediate { try await bridge.openProject(item.id, cwd: "/Users/dev/sub") }
+    let openAsked = sent.last
+    try reply()
+    #expect(try await openTask.value == 5)
+    #expect(
+        openAsked == Packet.make(1, stream) + Packet.make(2, stream, encoded(["open", "a", "--cwd", "/Users/dev/sub"])))
+}
+
 @Test @MainActor func aNewWorkspaceTellsItsNameOnlyToAComputerThatKeepsIt() async throws {
     let workspace = try #require(try await catalog(sharedFolder).workspaces.first)
     let base = Data(repeating: 2, count: 32)

@@ -469,6 +469,7 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
         let pages = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(ws.id.as_str()));
         let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &ws.folder];
         let (letters, hue) = bar.tile(&ws.root, &ws.project);
+        let letters = if bar.is_session_ws(ws) { "~".to_owned() } else { letters };
         found.push(Entry {
             goal: Goal::Row(Action::Open { computer: computer.to_owned(), workspace: ws.id.clone(), terminal: row.terminal }),
             face: Face::Tile(letters, hue),

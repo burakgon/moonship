@@ -25,6 +25,7 @@
     <string name="online">Connected</string>
     <string name="new_space_menu">New workspace…</string>
     <string name="rename_title">Rename workspace</string>
+    <string name="rename_session_title">Rename session</string>
     <string name="space_ended">Ended</string>
     <plurals name="back_waiting">
         <item quantity="one">Back, %1$d waiting</item>

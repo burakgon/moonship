@@ -167,7 +167,8 @@ extension Bridge {
     }
 
     private static func cwdArgs(_ cwd: String?) -> [String] {
-        guard let cwd, !cwd.isEmpty, cwd.utf8.count <= 4096, !cwd.utf8.contains(0),
+        guard let cwd, !cwd.isEmpty, cwd.utf8.count <= 4096,
+            !cwd.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
             cwd.hasPrefix("/") || cwd == "~" || cwd.hasPrefix("~/")
         else { return [] }
         return ["--cwd", cwd]

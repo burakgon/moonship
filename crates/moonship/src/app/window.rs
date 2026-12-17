@@ -2772,7 +2772,7 @@ impl Viewer {
         }
     }
 
-    /// Another shell in the workspace in front, in its own folder.
+    /// Live working directory of the focused Terminal, when valid on this host.
     fn focused_cwd(&self) -> Option<String> {
         let pane = self.panes.get(self.focused)?;
         let dir = self.bar.as_ref()?.works_in(pane.id)?;
@@ -2787,20 +2787,28 @@ impl Viewer {
             let cwd = self.focused_cwd();
             self.open_session_tab(view, cwd);
         } else if bar.projects.ready && bar.projects.named_workspaces {
-            let home_id = bar.projects.workspaces.iter().find(|ws| bar.is_session_ws(ws) && ws.own)
-                .or_else(|| bar.projects.workspaces.iter().find(|ws| bar.is_session_ws(ws)))
-                .map(|ws| ws.id.clone());
-            let known = bar.projects.workspaces.iter().map(|ws| ws.id.clone()).collect();
+            let home = bar.projects.workspaces.iter()
+                .find(|ws| ws.own && (bar.is_session_ws(ws) || crate::app::projects::is_home_path(&ws.folder)))
+                .or_else(|| bar.projects.workspaces.iter().find(|ws| bar.is_session_ws(ws) || crate::app::projects::is_home_path(&ws.folder)));
+            let home_folder = home.map(|ws| ws.folder.as_str());
             let used = bar.projects.workspaces.iter()
-                .filter(|ws| bar.is_session_ws(ws))
+                .filter(|ws| home_folder == Some(ws.folder.as_str()) || (home_folder.is_none() && bar.is_session_ws(ws)))
                 .map(|ws| ws.name.to_lowercase())
                 .collect();
-            self.open_legacy_session(view, home_id, known, used);
+            let plan = projects::LegacySession {
+                home_id: home.map(|ws| ws.id.clone()),
+                reuse_empty: home.is_some_and(|ws| ws.terminals.is_empty() && !ws.git),
+                can_rename: bar.projects.tasks,
+                known: bar.projects.workspaces.iter().map(|ws| ws.id.clone()).collect(),
+                used,
+            };
+            self.open_legacy_session(view, plan);
         } else {
             self.new_terminal(view);
         }
     }
 
+    /// Another shell in the workspace in front, inheriting the focused Terminal's live folder.
     fn new_tab(&mut self, view: View) {
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready)
             && let Some(workspace) = bar.selection().and_then(|id| bar.workspace_id(id)).map(str::to_owned)
@@ -3102,9 +3110,23 @@ impl Viewer {
     }
 
     fn rename_workspace(&mut self, view: View, id: String) {
-        let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
-        self.renaming = Some(Prompt::new(Named::Workspace(id), bar.display_name(ws).to_owned()));
+        let Some(bar) = &mut self.bar else { return };
+        let Some(label) = bar.projects.workspaces.iter().find(|ws| ws.id == id).map(|ws| bar.display_name(ws).to_owned()) else { return };
+        let mut unhid = false;
+        if bar.narrow() {
+            if !bar.peeking() {
+                bar.peek(true);
+            }
+        } else if bar.hidden() {
+            bar.hide(false);
+            let _ = view.retitle(Command::ToggleSidebar as isize, HIDE_SIDEBAR);
+            unhid = true;
+        }
+        bar.expand_active();
+        if unhid {
+            self.place();
+        }
+        self.renaming = Some(Prompt::new(Named::Workspace(id), label));
         view.request_frame();
     }
 

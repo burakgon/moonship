@@ -25,6 +25,7 @@
     <string name="online">Bağlı</string>
     <string name="new_space_menu">Yeni çalışma alanı…</string>
     <string name="rename_title">Çalışma alanını yeniden adlandır</string>
+    <string name="rename_session_title">Oturumu yeniden adlandır</string>
     <string name="space_ended">Bitti</string>
     <plurals name="back_waiting">
         <item quantity="one">Geri, %1$d bekliyor</item>

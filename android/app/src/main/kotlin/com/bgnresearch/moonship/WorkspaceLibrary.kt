@@ -204,16 +204,19 @@ internal class WorkspaceLibrary(private val host: Computer) {
         submit(fleet, { forget(workspace.id) }) { inspectors.remove(workspace.folder) }
     }
 
+    private suspend fun awaitSession(id: Int): Int {
+        // Layout and the opening receipt can arrive in either order.
+        withTimeoutOrNull(5_000) {
+            snapshotFlow { host.sessions[id] }.first { it != null }
+        } ?: throw LinkException(Failure.Timeout)
+        return id
+    }
+
     fun open(fleet: Fleet, workspace: WorkspaceInfo, cwd: String? = null) {
         if (workspace.id.isEmpty() || workspace !in listing.workspaces) return
         val targetCwd = cwd?.takeIf { listing.sessions && it.isNotEmpty() }
         submit(fleet, {
-            val id = open(workspace.id, targetCwd)
-            // Layout and the opening receipt can arrive in either order.
-            withTimeoutOrNull(5_000) {
-                snapshotFlow { host.sessions[id] }.first { it != null }
-            } ?: throw LinkException(Failure.Timeout)
-            id
+            awaitSession(open(workspace.id, targetCwd))
         }, opensTerminal = true) { id ->
             fleet.show(host, id)
         }
@@ -230,31 +233,52 @@ internal class WorkspaceLibrary(private val host: Computer) {
         val current = listing
         when {
             current.sessions -> submit(fleet, {
-                val id = session(cwd?.takeIf { it.isNotEmpty() })
-                withTimeoutOrNull(5_000) {
-                    snapshotFlow { host.sessions[id] }.first { it != null }
-                } ?: throw LinkException(Failure.Timeout)
-                id
+                awaitSession(session(cwd?.takeIf { it.isNotEmpty() }))
             }, opensTerminal = true) { id ->
                 fleet.show(host, id)
             }
             current.sharedWorkspaces -> {
                 val known = current.workspaces.mapTo(mutableSetOf()) { it.id }
-                val existingHome = current.workspaces.firstOrNull { it.isSession(false) && !it.additional }
-                    ?: current.workspaces.firstOrNull { it.isSession(false) }
+                val existingHome = current.workspaces.firstOrNull { isHomeFolder(it.folder) && !it.additional }
+                    ?: current.workspaces.firstOrNull { isHomeFolder(it.folder) }
                 submit(fleet, {
-                    val home = existingHome ?: add("~").workspaces.let { list ->
-                        list.firstOrNull { it.id !in known } ?: list.firstOrNull { it.isSession(false) }
-                    } ?: throw LinkException(Failure.Remote, "Could not add this folder.")
-                    val id = if (home.terminals.isEmpty()) open(home.id) else {
-                        val used = current.workspaces.filter { it.isSession(false) }.mapTo(mutableSetOf()) { it.name.lowercase() }
-                        val title = (1..4096).map { "Session $it" }.first { it.lowercase() !in used }
-                        start(home.id, title, null, false, null, null).terminal
+                    val (home, catalog, created) = if (existingHome != null) {
+                        Triple(existingHome, current.workspaces, false)
+                    } else {
+                        val added = add("~").workspaces
+                        val found = added.firstOrNull { it.id !in known }
+                            ?: added.firstOrNull { isHomeFolder(it.folder) && !it.additional }
+                            ?: added.firstOrNull { isHomeFolder(it.folder) }
+                            ?: throw LinkException(Failure.Remote, "Could not add this folder.")
+                        Triple(found, added, found.id !in known)
                     }
-                    withTimeoutOrNull(5_000) {
-                        snapshotFlow { host.sessions[id] }.first { it != null }
-                    } ?: throw LinkException(Failure.Timeout)
-                    id
+                    val used = catalog.filter { it.folder == home.folder }.mapTo(mutableSetOf()) { it.name.lowercase() }
+                    val id = if (home.terminals.isEmpty() && !home.git) {
+                        if (created && current.workspaceTasks && "session 1" !in used) {
+                            try {
+                                rename(home.id, "Session 1")
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                            }
+                        }
+                        open(home.id)
+                    } else {
+                        var opened: Int? = null
+                        var lastError: LinkException? = null
+                        for (title in (1..4096).asSequence().map { "Session $it" }.filter { it.lowercase() !in used }.take(20)) {
+                            try {
+                                opened = start(home.id, title, null, false, null, null).terminal
+                                break
+                            } catch (error: LinkException) {
+                                if (error.failure == Failure.Remote && error.detail == "That name is already in use here. Choose another workspace name.") {
+                                    lastError = error
+                                } else throw error
+                            }
+                        }
+                        opened ?: throw (lastError ?: LinkException(Failure.Remote, "That name is already in use here. Choose another workspace name."))
+                    }
+                    awaitSession(id)
                 }, opensTerminal = true) { id ->
                     fleet.show(host, id)
                 }

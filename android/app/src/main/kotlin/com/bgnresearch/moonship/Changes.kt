@@ -63,7 +63,7 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
                 }
             }
         }
-        if (!panel) Top(t(R.string.changes), page.desk.workspace?.displayName ?: page.host.profile.name,
+        if (!panel) Top(t(R.string.changes), page.desk.workspace?.displayName(page.host.projects.listing.sessions) ?: page.host.profile.name,
             { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } }) {
             NotesTool(page)
             // With no next step, what else can be done waits behind "…".

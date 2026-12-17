@@ -36,7 +36,7 @@ and keeps focus in the terminal.
 
 ## Start a workspace
 
-Press **⇧⌘N** on Mac or **Ctrl+Shift+Alt+N** on Linux, or choose **File → New
+Press **⇧⌘N** on Mac or **Ctrl+Alt+Shift+N** on Linux, or choose **File → New
 Workspace…**, the menu on a computer heading, or Search (on iOS and Android,
 long-press **+**).
 

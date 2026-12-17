@@ -346,10 +346,16 @@ struct ComputerState: View {
                     case .online:
                         if let catalog = host.projects.catalog, !fleet.expanded || fleet.visibility == .detailOnly {
                             // The list and its button are out of sight here.
-                            Button("New workspace", systemImage: "plus") {
-                                fleet.panel = .newWorkspace(host.id, host.projects.start())
+                            Button("New session", systemImage: "plus") {
+                                fleet.startSession(on: host)
                             }
                             .prominentAction()
+                            .accessibilityIdentifier("first-session")
+                            Button("New workspace", systemImage: "plus.square") {
+                                fleet.panel = .newWorkspace(
+                                    host.id, host.projects.start(isSession: { host.isSession($0) }))
+                            }
+                            .buttonStyle(.glass)
                             .accessibilityIdentifier("first-workspace")
                             Button("New terminal", systemImage: "terminal") { host.openDefault() }
                                 .buttonStyle(.glass)

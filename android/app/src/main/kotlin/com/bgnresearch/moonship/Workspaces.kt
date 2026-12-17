@@ -100,26 +100,42 @@ internal fun Fleet.nextWaiting() {
     waiting().firstOrNull()?.let { show(it.host, it.id) }
 }
 
+internal fun isHomeFolder(path: String): Boolean =
+    path == "/root" ||
+        path.removePrefix("/Users/").let { it != path && it.isNotEmpty() && it != "Shared" && '/' !in it } ||
+        path.removePrefix("/home/").let { it != path && it.isNotEmpty() && it != "Shared" && '/' !in it }
+
 /** Whether [this] is a home-anchored Session, trusting the host flag when advertised. */
 internal fun WorkspaceInfo.isSession(hostSessions: Boolean): Boolean =
-    session || (!hostSessions && abbreviate(folder) == "~" && (!git || additional))
+    session || (!hostSessions && isHomeFolder(folder) && (!git || additional))
 
 private fun WorkspaceInfo.hasCustomMainName(): Boolean {
     val leaf = folder.substringAfterLast('/').ifEmpty { project }
     return name.isNotEmpty() && name != project && name != leaf && name != branch
 }
 
-/** A workspace's title outside the list: its custom name or project for the
- * project's own folder, else its own name. */
-internal val WorkspaceInfo.displayName get() =
-    if (folder == root && !additional && !shared && !hasCustomMainName()) project else name
+/** A workspace's title outside the list: `"Home"` for an unnamed base Session,
+ * its custom name or project for the project's own folder, else its own name. */
+internal fun WorkspaceInfo.displayName(hostSessions: Boolean = false): String {
+    val leaf = folder.substringAfterLast('/').ifEmpty { project }
+    return when {
+        isSession(hostSessions) -> if (name.isEmpty() || (!additional && (name == project || name == leaf))) "Home" else name
+        folder == root && !additional && !shared && !hasCustomMainName() -> project
+        else -> name
+    }
+}
+
+internal val WorkspaceInfo.displayName get() = displayName(false)
 
 /** One row of the list, as the desktop draws it (`app/sidebar/list.rs`). */
 internal class Entry(val workspace: WorkspaceInfo, val hue: Int, val main: Boolean, val isSession: Boolean = false) {
     private val customMain get() = main && workspace.hasCustomMainName()
     val tile get() = if (isSession) "~" else letters(workspace.project)
     val name get() = when {
-        isSession -> if (workspace.name.isEmpty() || (main && workspace.name == workspace.project)) "Home" else workspace.name
+        isSession -> {
+            val leaf = workspace.folder.substringAfterLast('/').ifEmpty { workspace.project }
+            if (workspace.name.isEmpty() || (main && (workspace.name == workspace.project || workspace.name == leaf))) "Home" else workspace.name
+        }
         main && !customMain -> workspace.project
         else -> workspace.name
     }
@@ -520,7 +536,7 @@ private fun WorkspaceRow(fleet: Fleet, host: Computer, entry: Entry, size: ListS
     }
     if (rename) {
         var name by remember { mutableStateOf(entry.name) }
-        AlertDialog(onDismissRequest = { rename = false }, title = { Text(t(R.string.rename_title)) },
+        AlertDialog(onDismissRequest = { rename = false }, title = { Text(t(if (entry.isSession) R.string.rename_session_title else R.string.rename_title)) },
             text = { Field(name, t(R.string.space_name), Modifier.testTag("rename-field"), focus = true) { name = it } },
             confirmButton = { TextButton({
                 host.projects.rename(fleet, row, name.trim())

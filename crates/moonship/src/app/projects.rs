@@ -285,24 +285,25 @@ pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
     owner.max_by_key(|ws| ws.folder.len()).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
 }
 
-/// Adds `~` on a host and locates the resulting home workspace without
-/// requiring the caller to know the host's expanded home directory path.
-pub fn add_home(computer: &Connection, known: &HashSet<String>) -> Result<Workspace, String> {
+/// Adds `~` on a host and returns the resulting home workspace alongside the
+/// updated listing without requiring the caller to know the expanded path.
+pub fn add_home(computer: &Connection, known: &HashSet<String>) -> Result<(Workspace, Vec<Workspace>), String> {
     let body = request(computer, &["add", "~"])?;
     let listed = decode(&body).map(|listing| listing.workspaces).unwrap_or_default();
-    if let Some(created) = listed.iter().find(|ws| !known.contains(&ws.id)) {
-        return Ok(created.clone());
-    }
-    listed
-        .into_iter()
-        .find(|ws| ws.own && (ws.session || is_home_path(&ws.folder)))
-        .ok_or_else(|| "Could not add this folder. Try again.".to_owned())
+    let found = listed
+        .iter()
+        .find(|ws| !known.contains(&ws.id))
+        .or_else(|| listed.iter().find(|ws| ws.own && (ws.session || is_home_path(&ws.folder))))
+        .or_else(|| listed.iter().find(|ws| ws.session || is_home_path(&ws.folder)))
+        .cloned()
+        .ok_or_else(|| "Could not add this folder. Try again.".to_owned())?;
+    Ok((found, listed))
 }
 
-fn is_home_path(path: &str) -> bool {
+pub fn is_home_path(path: &str) -> bool {
     path == "/root"
-        || path.strip_prefix("/Users/").is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
-        || path.strip_prefix("/home/").is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+        || path.strip_prefix("/Users/").is_some_and(|rest| !rest.is_empty() && rest != "Shared" && !rest.contains('/'))
+        || path.strip_prefix("/home/").is_some_and(|rest| !rest.is_empty() && rest != "Shared" && !rest.contains('/'))
 }
 
 /// What a computer answers, in its own words. That an earlier Moonship does

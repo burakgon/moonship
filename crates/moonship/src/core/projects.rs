@@ -64,11 +64,11 @@ impl Core {
             ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program, None)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
-            ["open", id, "--cwd", cwd] if !cwd.is_empty() => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program, Some(cwd))).map(|terminal| Reply::Text {
+            ["open", id, "--cwd", cwd] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program, Some(cwd))).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
             ["session"] => self.open_session(None),
-            ["session", "--cwd", cwd] if !cwd.is_empty() => self.open_session(Some(cwd)),
+            ["session", "--cwd", cwd] => self.open_session(Some(cwd)),
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 self.share_folder(source, title, None, agent, executable, task, &choice)
@@ -218,11 +218,18 @@ impl Core {
 /// Resolves an optional caller-supplied working directory on this host,
 /// expanding a leading `~` and falling back when empty, malformed or missing.
 fn resolve_cwd(cwd: Option<&str>, fallback: &str) -> String {
-    let Some(raw) = cwd.filter(|s| !s.is_empty() && !s.chars().any(char::is_control)) else {
+    let Some(raw) = cwd.filter(|s| {
+        !s.is_empty()
+            && s.len() <= 4096
+            && !s.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    }) else {
         return fallback.to_owned();
     };
     let expanded = if raw == "~" || raw.starts_with("~/") {
-        let Some(home) = std::env::var("HOME").ok().filter(|h| h.starts_with('/')) else {
+        let Some(home) = crate::review::workspaces::home()
+            .and_then(|p| p.to_str().map(str::to_owned))
+            .or_else(|| std::env::var("HOME").ok().filter(|h| h.starts_with('/')))
+        else {
             return fallback.to_owned();
         };
         format!("{home}{}", &raw[1..])

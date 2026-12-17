@@ -55,6 +55,7 @@ internal data class Order(
     val host: Computer, val source: WorkspaceInfo, val words: String, val agent: String, val place: Place, val task: Boolean,
     /** The agent as a chat drawn by the app, in place of its own program in a Terminal. */
     val chat: Boolean = false,
+    val isSession: Boolean = false,
 )
 
 /** The default branch goes by its own name, wherever its newest commit is. */
@@ -168,7 +169,8 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
     }
 
     fun order() = Order(host, source, words.text.toString().trim(), agent,
-        if (branching) place else Place.Folder, takesTask && words.text.isNotBlank(), asChat)
+        if (branching) place else Place.Folder, takesTask && words.text.isNotBlank(), asChat,
+        source.isSession(listing.sessions))
 
     val ready get() = host.interactive && host.projects.available && words.text.toString().toByteArray().size <= TASK_LIMIT
 }
@@ -190,8 +192,12 @@ internal fun Fleet.newSession(computer: Computer? = null) {
         return
     }
     val liveCwd = if (host === selected) host.selectedSession?.facts?.folder?.takeIf { it.isNotEmpty() } else null
-    if (host.profile.isBridge && host.projects.available) {
-        host.projects.newSession(this, liveCwd)
+    if (host.profile.isBridge) {
+        if (host.projects.available || host.projects.changing) {
+            host.projects.newSession(this, liveCwd)
+        } else {
+            host.newTerminal(liveCwd.orEmpty())
+        }
     } else {
         host.openShell()
     }
@@ -226,7 +232,7 @@ internal fun pickWorkspaceTarget(
     val projects = workspaces.filter { !it.isSession(hostSessions) }
     val byCwd = liveCwd?.takeIf { it.startsWith('/') }?.let { dir ->
         projects
-            .filter { it.folder.isNotEmpty() && (dir == it.folder || dir.startsWith(it.folder + "/")) }
+            .filter { it.folder.isNotEmpty() && (dir == it.folder || if (it.folder == "/") dir.startsWith("/") else dir.startsWith(it.folder + "/")) }
             .maxWithOrNull(compareBy<WorkspaceInfo> { it.folder.length }.thenBy { it.folder == it.root && !it.additional })
     }
     val recent = projects.filter { lastUsed(it) > 0L }.maxByOrNull(lastUsed)
@@ -253,7 +259,11 @@ internal class Starting(val id: Long, val order: Order, private val before: Set<
     }
     var state by mutableStateOf<State>(State.Underway)
     val host get() = order.host
-    val name get() = if (order.words.isBlank()) host.app.getString(R.string.start_default_name) else firstLine(order.words)
+    val name get() = when {
+        order.words.isBlank() && order.isSession -> "Session"
+        order.words.isBlank() -> host.app.getString(R.string.start_default_name)
+        else -> firstLine(order.words)
+    }
 
     /** Whether the list shows it by itself now. */
     fun listed(listing: ProjectListing): Boolean = when (val now = state) {

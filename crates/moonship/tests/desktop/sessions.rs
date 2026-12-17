@@ -191,11 +191,7 @@ fn earlier_remote_computer_falls_back_cleanly_for_new_session() {
         app.ask("resize 1280 800");
         until(|| app.row("studio.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
         app.ask("new-session");
-        let start = std::time::Instant::now();
-        while start.elapsed() < std::time::Duration::from_secs(10) && !app.scene().contains("\npane 2 ") {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        assert!(app.scene().contains("\npane 2 "), "{version} failed to open pane 2:\n{}", app.scene());
+        until(|| app.scene().contains("\npane 2 "));
         assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), 2, "{version}");
     }
 }

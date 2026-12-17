@@ -90,7 +90,8 @@ as 145% and 175% work without changing the terminal font setting.
 
 | Action | Shortcut |
 | --- | --- |
-| New workspace | Ctrl+Shift+N |
+| New session | Ctrl+Shift+N |
+| New workspace… | Ctrl+Alt+Shift+N |
 | New tab, close tab | Ctrl+Shift+T, Ctrl+Shift+W |
 | Search, search commands | Ctrl+Shift+O, Ctrl+Shift+P |
 | Next waiting agent | Ctrl+Shift+J |

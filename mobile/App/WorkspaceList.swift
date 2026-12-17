@@ -398,7 +398,8 @@ struct WorkspaceList: View {
         .tint(.primary)
         .onChange(of: fleet.searchRequested) { searching = true }
         .alert(
-            "Rename workspace", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
+            renaming.map { $0.0.isSession($0.1) } == true ? "Rename session" : "Rename workspace",
+            isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
         ) {
             TextField("Name", text: $title)
             Button("Rename") {
@@ -499,7 +500,9 @@ struct WorkspaceList: View {
             if host.online, host.profile.mode == .moonship {
                 Button("New session", systemImage: "plus") { fleet.startSession(on: host) }
                 Button("New workspace…", systemImage: "plus.square") {
-                    fleet.panel = .newWorkspace(host.id, host.projects.start(isSession: { host.isSession($0) }))
+                    let cwd = host === fleet.current ? host.selectedTerminal?.facts.folder : nil
+                    fleet.panel = .newWorkspace(
+                        host.id, host.projects.start(beside: host.selected, cwd: cwd, isSession: { host.isSession($0) }))
                 }
                 Button("Open folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
             }
