@@ -191,7 +191,10 @@ The user uses them too.
                                      screen; fails if it is not there
     moonship join <id> <target> left|right|up|down
                                      make it a Pane beside another Terminal
-    moonship rename <id> <name>      name it in the Sidebar
+    moonship rename <id> <name>      name a Terminal (also renames its Session
+                                     while it still has an automatic name)
+    moonship projects rename <id> <name>
+                                     rename a Session or Workspace row
     moonship close <id>              close it, ending its program
 
 `moonship help` tells of every command.
@@ -944,11 +947,12 @@ mod tests {
         assert!(!description.contains([':', '"', '\'', '<', '>', '#']) && description.len() <= 1024, "{description}");
         assert!(body.lines().any(|line| line == MARK));
         // The guide and the skill speak Moonship's words, never those of
-        // another terminal for the same things.
+        // another terminal for the same things (Session and Workspace are
+        // defined in GLOSSARY.md; "block" is not).
         for text in [GUIDE, SKILL] {
             let text = text.to_lowercase();
             let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
-            for word in ["session", "sessions", "block", "blocks", "workspace", "workspaces"] {
+            for word in ["block", "blocks"] {
                 assert!(!words.contains(&word), "{word}");
             }
         }

@@ -17,10 +17,28 @@ moonship --on studio projects add '~/work/orbit'
 
 Quote `~` for another computer, so that it is expanded there.
 
+## Start a session
+
+Press **⌘N** on Mac or **Ctrl+Shift+N** on Linux, or choose **New Session** in
+the list, the Dock menu, or the **+** beside a computer (on iOS and Android,
+tap **+**). Moonship opens a shell right away named `Session 1`, `Session 2`, …
+and keeps focus in the terminal.
+
+- A session is anchored to the computer’s home folder (`~`) and starts its
+  first shell in the focused terminal’s current folder, else your configured
+  start folder, else `~`.
+- Sessions sit after pinned rows and before project workspaces, marked with a
+  `~` tile. They hold multiple tabs and splits just like any workspace.
+- When a session’s last terminal closes, Moonship takes it off the list
+  automatically without touching `~` on disk (if `~` itself is a Git
+  repository, only additional sessions are removed). Project workspaces stay
+  saved when empty.
+
 ## Start a workspace
 
-Press **⌘N** on Mac or **Ctrl+Shift+N** on Linux, or choose **New workspace**
-in the list. The **+** beside a computer does the same there.
+Press **⇧⌘N** on Mac or **Ctrl+Shift+Alt+N** on Linux, or choose **File → New
+Workspace…**, the menu on a computer heading, or Search (on iOS and Android,
+long-press **+**).
 
 - **The task.** Write what the agent should do and press Return. It is the
   agent’s first message, and the workspace takes its name from the first line.
@@ -37,8 +55,10 @@ in the list. The **+** beside a computer does the same there.
   project’s files as they are on the branch the workspace starts from, or
   in the folder when you work there. Return or Tab writes the one chosen,
   Esc closes the menu.
-- **The project.** It is the one you are working in. Choose another one, also
-  on another computer, or open a folder.
+- **The project.** It is the one you are working in. From a session, Moonship
+  picks the deepest saved project containing your focused terminal’s current
+  folder, else the most recently used project, else any saved project. Choose
+  another one, also on another computer, or open a folder.
 - **The agent.** It is the one you used last for this project’s computer.
   Choose **Terminal only** for a shell. Then the field is the name. Where
   the agent can also be a chat, its menu has **As a Chat** and **In a
@@ -133,10 +153,16 @@ way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md)
 ## Work in it
 
 - A row leads to the tab you used last, or to an agent there that waits for
-  you. A workspace whose terminals are all closed stays in the list. Choose it to open a shell there again.
-- The **+** beside the tabs opens a terminal, an agent or the browser in the
-  same workspace, in its folder, wherever a shell has gone since.
-- Double-click a name to change it, or choose **Rename…** in its menu. The
+  you. A project workspace whose terminals are all closed stays in the list;
+  choose it to open a shell there again. A session leaves the list when its
+  last terminal closes.
+- **New Tab** (**⌘T**) and **Split** (**⌘D** / **⇧⌘D**) inherit the focused
+  terminal’s current folder (falling back to the workspace’s folder if it no
+  longer exists) while staying in the same workspace. Opening a closed row or
+  choosing **New Tab** from a non-focused row’s menu uses the workspace’s own
+  folder.
+- Double-click a row’s name to change it (including `Home` and a project’s main
+  row), or choose **Rename…** in its menu or **File → Rename Session…**. The
   folder and the branch keep theirs.
 - **Pin to Top** keeps a workspace at the top of its computer.
 - **Files** at the right has the files of the workspace. Choose one to read or
@@ -148,8 +174,9 @@ way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md)
 ## Review, commit and ship
 
 **Changes** at the right shows the branch, the files and the commits it has of
-its own. One button names the next step. The panel comes by itself where a
-terminal keeps 80 columns beside it. **⌥⌘G** opens and closes it.
+its own. One button names the next step. On Git workspaces, the panel comes by
+itself where a terminal keeps 80 columns beside it; on non-Git sessions and
+workspaces, it stays closed until opened. **⌥⌘G** opens and closes it.
 
 1. Choose a file to read its changes, or a commit to read what it did. What
    you read follows the agent while it writes. **←** and **→** go through the
@@ -190,11 +217,12 @@ same computer for the whole job.
 
 ```sh
 moonship projects list
+moonship projects session [--cwd DIR]
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
 moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --effort high --task - < task.txt
-moonship projects share WORKSPACE "Read the docs" --agent claude
-moonship projects open WORKSPACE
+moonship projects share WORKSPACE "Read the docs" [--cwd DIR] --agent claude
+moonship projects open WORKSPACE [--cwd DIR]
 moonship projects rename WORKSPACE "New name"
 moonship projects delete WORKSPACE
 moonship projects setup FOLDER

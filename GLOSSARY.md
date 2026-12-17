@@ -8,7 +8,7 @@ A home for terminals and the coding agents that run in them. Every terminal belo
 
 **Terminal**:
 A running program, such as a shell or an agent, together with its screen and scrollback.
-_Avoid_: session, block, space, workspace, process
+_Avoid_: session (for a single Terminal), block, space, workspace, process
 
 **Bridge**
 A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Disconnecting keeps the Terminals on that computer running.
@@ -20,7 +20,10 @@ The card that lists the other computers saved here and those connected to this o
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
 
 **Workspace**
-A task’s saved place on one computer: its name, the folder it starts in and its Terminals. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
+A task’s saved place on one computer: its name, the folder it starts in and its Terminals. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved project workspace that can be reopened; a **Session** leaves the list automatically.
+
+**Session**
+A lightweight, renameable shared-folder Workspace anchored to a computer’s home folder (`~`). It opens a shell immediately (numbered `Session 1`, `Session 2`, …), can hold multiple Tabs and Splits, shows a `~` badge with no project suffix in the Sidebar, and is removed from the list when its last Terminal closes without touching `~` on disk (ADR-0024).
 
 **Task**
 What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it.
@@ -43,7 +46,7 @@ Close its Terminals and take it off the list. If Moonship made its folder, the f
 _Avoid_: remove, discard, clean up
 
 **Sidebar**:
-The list on the left. Each computer has a heading, and its workspaces stand under it, those of one Project together. A row shows the workspace’s name and what its agent last said or asks. Helpers at work hang under the row of their opener. Users can fold a computer.
+The list on the left. Each computer has a heading, and its rows stand under it: pinned rows first, then Sessions, then project workspaces grouped by Project. A row shows the name and what its agent last said or asks. Helpers at work hang under the row of their opener. Users can fold a computer.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
