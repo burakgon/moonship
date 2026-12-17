@@ -693,7 +693,7 @@ impl<'a> Builder<'a> {
                     // are chips.
                     let readable = |f: &crate::chat::js::J| {
                         let kind = f.str("type").unwrap_or_default();
-                        self.cache.thumbs && f.str("path").is_some_and(|p| p.starts_with('/')) && (kind == "image/png" || cfg!(target_os = "macos") && kind.starts_with("image/"))
+                        self.cache.thumbs && f.str("path").is_some_and(|p| p.starts_with('/')) && kind.starts_with("image/") && kind != "image/svg+xml"
                     };
                     // Those that say how large they are are asked of the chat
                     // itself, wherever it is.

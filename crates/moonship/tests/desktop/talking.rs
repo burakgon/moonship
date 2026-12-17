@@ -1565,10 +1565,12 @@ fn a_photo_is_read_as_a_drawing_is() {
     std::fs::write(&broken, &bytes[..40]).unwrap();
     let file = |path: &std::path::Path| format!("{{\"name\":\"photo.jpg\",\"type\":\"image/jpeg\",\"bytes\":1,\"path\":{}}}", quoted(&path.display().to_string()));
     let said = |id: &str, path| format!("{{\"id\":\"{id}\",\"kind\":\"user\",\"text\":\"What is this?\",\"files\":[{}],\"state\":\"sent\"}}", file(path));
-    let script = format!("{}\n{{\"after\":0,\"set\":[{},{}]}}\n", DONE.lines().next().unwrap(), said("i1", &broken), said("i2", &photo));
+    // One that an agent looked at comes of the chat, the other two are here.
+    let seen = format!(r#"{{"id":"i3","kind":"step","state":"done","verb":"read","title":"Read","what":"photo.jpg","pictures":[{{"type":"image/jpeg","bytes":{},"w":96,"h":64}}],"from":["{}"]}}"#, bytes.len(), encoded(bytes));
+    let script = format!("{}\n{{\"after\":0,\"set\":[{},{},{seen}]}}\n", DONE.lines().next().unwrap(), said("i1", &broken), said("i2", &photo));
     play(&host, &script);
     let mut app = open(&host);
-    see(&mut app, "\ntalk-pictures 1 0 0 0 0 asked 2 made 1 failed 1");
+    see(&mut app, "\ntalk-pictures 1 0 0 0 0 asked 3 made 2 failed 1");
 }
 
 fn encoded(bytes: &[u8]) -> String {
