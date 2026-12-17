@@ -166,8 +166,9 @@ has no `turn`; a message sent into a running turn has it.
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only.
             A card of a conversation that goes on in its Terminal (`follows`) is answered with the keys a person would
-            press there, each only while the screen still asks the same. Each Status report, or a new question on the
-            screen, is a new ask. Answered in the Terminal, it ends `answered` by "Terminal". The `action`
+            press there, each only while the screen still asks the same. Each Status report, a new question on the
+            screen, or a plan written anew is a new ask. Answered in the Terminal, it ends `answered` by "Terminal",
+            also when what stands there next can't be read. The `action`
             {"id":"terminal","name":"Show Terminal"} shows that Terminal; a card without choices is answered only
             there, its title what is asked and `why` the answers ("Tea · Coffee").
             - An approval has the answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those
@@ -177,8 +178,9 @@ has no `turn`; a message sent into a running turn has it.
               are the screen's, and no sign says that they belong to it. Words with an answer are a message of their
               own, sent once the prompt is back.
             - Claude Code's own questions (0.19.1) are a `choose` card each, one after another as its dialog shows
-              them: `number` of `count` ("2 of 3"), one question `q1`, the ids of its choices their numbers, `own`
-              always. No answer passes it over; with no other to go on to, `"skip":"stop"` says that this stops the
+              them: `number` of `count` ("2 of 3"), one question `q1`, `own` always. The ids of its choices
+              ("choice-2") are no words one would write: a "2" is an answer of one's own. No answer passes it over, so
+              a client sends none unless its person does; with no other to go on to, `"skip":"stop"` says that this stops the
               agent. An answer that can't go ("There is an unsent answer in the Terminal.") is the request's error, and
               the card, still open, has the `action` from then on. Once all were answered from a chat they go by
               themselves; else an `allow` card shows them first: "Send these answers?", each a line of `why`.
@@ -210,6 +212,8 @@ request changed is told before its answer.
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
+         `words` go with the answer where the agent takes them there, as with Claude Code's "no"; else they are the
+         person's next message, sent as any other. Nothing said is dropped.
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
     {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can
     {"key","do":"edit","id":"i44","text"} {"do":"drop","id":"i44"} {"do":"go"}        the queue; go: send the held ones

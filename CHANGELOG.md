@@ -12,13 +12,16 @@
 ### On the iPhone, iPad and Android
 
 - All of this is there, too, in the same cards.
-- On the iPhone and iPad, the open tab stays whole in the row of tabs when it gets a longer name.
+- On the iPhone and iPad, your own answer grows over several lines, and the open tab stays whole in the row of tabs when it gets a longer name.
 - On Android, a question’s title and buttons stay in sight above the keyboard, “Something else…” opens the keyboard at once, and a message you send while the agent works stays where you said it.
 
 ### Put right
 
+- Pressing Return or Answer on “Something else…” with nothing written no longer stops the agent. Only Skip, Stop and Esc pass a question over, and what you wrote for it stays in the composer when that stops the agent.
+- Your own answer has a field of its own in its row: it wraps, the mouse works in it, and the message you had begun in the composer is there afterwards.
+- Allowing something leaves what you had begun to write in the composer. Along with a no it goes to the agent, now to Antigravity, too.
+- A second press meant for one question doesn’t answer the next, and what you type on as a card appears stays in the composer.
 - Questions you answered in the terminal no longer show as skipped in the chat.
-- A click that lands just as a card appears under the pointer doesn’t answer it.
 
 ## 0.19.0 · 2026-12-17
 
