@@ -20,6 +20,7 @@ mod explorer;
 mod projects;
 mod shipping;
 mod starting;
+mod dropping;
 mod finding;
 mod upkeep;
 mod link;
@@ -499,6 +500,7 @@ fn open(
         changes: None,
         shipping: Default::default(),
         starting: Default::default(),
+        dropping: Default::default(),
         stopping: None,
         chats: Default::default(),
         talks: Default::default(),
@@ -1103,6 +1105,7 @@ struct Viewer {
     changes: Option<Changes>,
     shipping: super::shipping::Shipping,
     starting: starting::Starting,
+    dropping: dropping::Dropping,
     /// An agent told to stop so that its conversation goes on as a chat.
     stopping: Option<forms::Stopping>,
     chats: super::chat::Chats,
@@ -1495,6 +1498,7 @@ impl Viewer {
                     self.place();
                 }
                 self.tend_starts(view);
+                self.tend_drops(view);
                 self.tend_requests(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
@@ -1534,6 +1538,8 @@ impl Viewer {
                 {
                     self.talks.attach(&self.connection, bar, &[path]);
                     view.request_frame();
+                } else if self.renaming.is_none() {
+                    self.paste_picture_into(view, path);
                 }
             }
             Event::FullScreen(full) => {
@@ -2033,14 +2039,7 @@ impl Viewer {
                     Some(Pressed::Pane(i)) => i,
                     _ => self.focused,
                 };
-                let text: Vec<String> = items
-                    .into_iter()
-                    .map(|item| match item {
-                        Dropped::File(path) => shell_escaped(&path),
-                        Dropped::Text(text) => text,
-                    })
-                    .collect();
-                self.terminal_paste(view, target, text.join(" "));
+                self.drop_into(view, target, items);
             }
             Event::Paste(text) => {
                 self.terminal_paste(view, self.focused, text);
@@ -2945,6 +2944,7 @@ impl Viewer {
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
         self.describe_link(&mut rows);
+        self.describe_drops(&mut rows);
         if let Some(bar) = &self.bar {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
@@ -3172,6 +3172,7 @@ impl Viewer {
         }
         let mut over = Vec::new();
         self.fade_lost(&mut over);
+        self.draw_drops(&mut over);
         if let Some(bar) = &self.bar {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,

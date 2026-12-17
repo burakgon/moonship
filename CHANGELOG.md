@@ -18,6 +18,7 @@
 - Drop pictures and files anywhere on the card, or paste a picture with ⌘V. They sit over your words as in a chat. A chat gets them with your first message. An agent in a terminal gets their paths after your words.
 - Type @ on the card for a file of the project, as it is on the branch you start from.
 - On another computer the pictures and files go over first, and the agent gets their paths there.
+- Drop files on a terminal of another computer, or paste a picture there: they go over first, and their paths there are written.
 - ⌘V pastes a picture into a chat’s message too.
 - `moonship projects create` and `share` take `--model` and `--effort`.
 
