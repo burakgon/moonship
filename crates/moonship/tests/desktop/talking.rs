@@ -679,7 +679,7 @@ fn questions_asked_in_a_terminal_are_answered_one_after_another() {
     press(&mut app, 0x24, 0, ["\r"; 3]);
     see(&mut app, "\ntalk-refused ");
     see(&mut app, "\ntalk-card choice-terminal ");
-    assert!(app.scene().contains("There is unsent text in the Terminal's own prompt.") && app.scene().contains("chosen 1 "), "{}", app.scene());
+    assert!(app.scene().contains("There is an unsent answer in the Terminal.") && app.scene().contains("chosen 1 "), "{}", app.scene());
     // Answered there, the next comes: what was said of the last is gone.
     type_there(&["\x1b[B", "\r"]);
     see(&mut app, " 0 0 0 0 3 of 3");

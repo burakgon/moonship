@@ -547,7 +547,7 @@ fn a_lone_question_passed_over_stops_claude_and_words_typed_there_are_the_person
     ms.ok(&["write", &id, "Wat"]);
     shows(&ms, &id, "  ❯ 3. Wat");
     let refused = chosen(&mut client, &ask, r#"["1"]"#);
-    assert!(refused.contains("There is unsent text in the Terminal's own prompt."), "{refused}");
+    assert!(refused.contains("There is an unsent answer in the Terminal."), "{refused}");
     assert!(!log(&ms).contains("answers"), "{}", log(&ms));
     // From then on its card has the way there.
     let way = r#""action":{"id":"terminal","name":"Show Terminal"}"#;

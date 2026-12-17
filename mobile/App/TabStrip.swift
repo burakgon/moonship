@@ -94,6 +94,16 @@ struct TabStrip: View {
         }
     }
 
+    private struct Front: Equatable {
+        let id: TerminalID
+        let name: String
+    }
+    private var front: Front? {
+        guard let tab = tabs.first(where: { $0.target == host.selected }), let terminal = host.terminals[tab.target]
+        else { return nil }
+        return Front(id: tab.id, name: title(terminal))
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             ScrollViewReader { reader in
@@ -108,9 +118,11 @@ struct TabStrip: View {
                 .scrollEdgeEffectHidden(true, for: .all)
                 .accessibilityIdentifier("workspace-tabs")
                 // The tab in front, also when it joins the strip after it is chosen.
-                .onChange(of: tabs.first { $0.target == host.selected }?.id, initial: true) { _, id in
+                .onChange(of: front, initial: true) { was, now in
                     // In the middle: its width changes with what goes on there.
-                    if let id { reader.scrollTo(id, anchor: .center) }
+                    // The last one cannot stand there, so one that got another
+                    // name is brought back whole.
+                    if let now { reader.scrollTo(now.id, anchor: was?.id == now.id && was != now ? nil : .center) }
                 }
             }
             // Always in sight, however many tabs there are.

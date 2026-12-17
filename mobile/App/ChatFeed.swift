@@ -17,6 +17,8 @@ final class ChatFeed {
     var opened = Set<String>()
     /// Answers this device gave that came second: "MacBook answered it already."
     var said: [String: String] = [:]
+    /// Why an answer did not go, by the card that still waits for one.
+    var refused: [String: String] = [:]
     /// What is being written in the composer.
     var draft = ""
     /// Messages written here that the chat hasn't taken yet.
@@ -82,6 +84,12 @@ final class ChatFeed {
             try? await session.older()
             sync()
         }
+    }
+
+    /// An answer did not count: a card that still stands says why, one
+    /// answered meanwhile says by whom.
+    func refuse(_ id: String, _ words: String) {
+        if session.items.first(where: { $0.id == id })?.state == "open" { refused[id] = words } else { said[id] = words }
     }
 
     private func sync() {
@@ -175,7 +183,7 @@ final class ChatFeed {
             guard let turn = item.turn else { continue }
             if item.kind == "text" { lastWords[turn] = item.id }
             if item.kind == "step" && item.state == "doing" { running[turn, default: []].append(item) }
-            if item.kind != "text" && item.kind != "user" && !quick(item) { worked.insert(turn) }
+            if item.kind != "text" && item.kind != "user" && !quick(item) && !ChatAsk.decided(item) { worked.insert(turn) }
         }
         /// A step and, under it, a sub-agent's work in it: all of it once
         /// opened, the last step while it goes on.
@@ -220,7 +228,8 @@ final class ChatFeed {
                 }
                 if item["end"]?.string != nil, lastWords[item.id] == nil, !opened.contains(item.id) { foot(item) }
             case _ where folded:
-                // Folded: only the turn's last words, its failure and its files.
+                // Folded: only what the person decided, the turn's last words, its failure and its files.
+                if ChatAsk.decided(item) { rows.append(.ask(item)) }
                 if item.kind == "text", lastWords[turn?.id ?? ""] == item.id { rows.append(.text(item)) }
                 if item.kind == "note", turn?["end"]?.string == "failed" { rows.append(.note(item)) }
             case "text": rows.append(.text(item))

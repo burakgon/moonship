@@ -3715,6 +3715,116 @@ final class Flows: XCTestCase {
         XCTAssertTrue(first.exists, app.debugDescription)
     }
 
+    /// Claude Code's own questions, asked in a Terminal one after another,
+    /// and what to change in its plan: answered from the chat, which says
+    /// why an answer did not go and leads to the Terminal then
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
+    func testQuestionsAndAPlanAskedInATerminalAreAnsweredFromTheChat() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture()
+        button("workspace-new-tab").tap()
+        app.buttons["Terminal"].firstMatch.tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        func shows(_ words: String) -> Bool {
+            XCTWaiter().wait(
+                for: [
+                    XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", words), object: grid)
+                ], timeout: 20) == .completed
+        }
+        button("keyboard").tap()
+        app.typeText("\"$HOME/.local/bin/claude\"\n")
+        XCTAssertTrue(shows("Stand-in Claude Code in a terminal"), app.debugDescription)
+        app.typeText("begun in a terminal\n")
+        XCTAssertTrue(shows("answered"), grid.debugDescription)
+        app.typeText("box\n")
+        XCTAssertTrue(shows("for shortcuts"), grid.debugDescription)
+        app.typeText("ask three\n")
+        let drawn = shows("Which database")
+        capture("Asked in its Terminal", fold: false)
+        XCTAssertTrue(drawn, grid.debugDescription)
+        // Half an answer is typed there, and left.
+        app.typeText("3")
+        app.typeText("half")
+        XCTAssertTrue(shows("3. half"), grid.debugDescription)
+        func asked(_ title: String, _ place: String?) {
+            XCTAssertTrue(
+                app.staticTexts["Claude Code asks: \(title)"].waitForExistence(timeout: 10), app.debugDescription)
+            let shown = app.staticTexts["ask-place"].firstMatch
+            if let place { XCTAssertEqual(shown.label, place) } else { XCTAssertFalse(shown.exists) }
+        }
+        button("change-form").tap()
+        asked("Which database should the project use?", "1 of 3")
+        let answer = app.buttons["ask-answer"].firstMatch
+        XCTAssertFalse(answer.isEnabled)
+        XCTAssertFalse(app.buttons["ask-terminal"].exists)
+        button("ask-choice-2").tap()
+        capture("A question asked in a Terminal", fold: false)
+        answer.tap()
+        // It did not go: why, what was chosen still is, and the way there.
+        XCTAssertTrue(said("There is an unsent answer in the Terminal.").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(button("ask-choice-2").isSelected, app.debugDescription)
+        capture("An answer that did not go", fold: false)
+        button("ask-terminal").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
+        if !app.keyboards.firstMatch.exists { button("keyboard").tap() }
+        app.typeText("\n")
+        XCTAssertTrue(shows("Which checks"), grid.debugDescription)
+        button("change-form").tap()
+        // The next one is answered here, with words of one's own.
+        asked("Which checks should run before a commit?", "2 of 3")
+        XCTAssertFalse(said("There is an unsent answer").exists, app.debugDescription)
+        button("ask-choice-1").tap()
+        button("ask-choice-3").tap()
+        let own = app.textFields.firstMatch
+        own.tap()
+        own.typeText("and lint")
+        capture("Several choices and words", fold: false)
+        answer.tap()
+        asked("Where does it go out?", "3 of 3")
+        button("ask-choice-1").tap()
+        answer.tap()
+        // One was answered there: all are shown before they go.
+        XCTAssertTrue(
+            app.staticTexts["Claude Code asks: Send these answers?"].waitForExistence(timeout: 10), app.debugDescription)
+        capture("Before the answers go", fold: false)
+        app.buttons["Submit Answers"].firstMatch.tap()
+        XCTAssertTrue(said("Told: Which database").waitForExistence(timeout: 10), app.debugDescription)
+        for words in [
+            "Which database should the project use?  half", "Which checks should run before a commit?  Unit tests, Format",
+            "Where does it go out?  GitHub",
+        ] {
+            XCTAssertTrue(said(words).waitForExistence(timeout: 5), "\(words): \(app.debugDescription)")
+        }
+        capture("What was decided stays", fold: false)
+        // A plan stands in the conversation; what to change in it goes with the no.
+        let message = element("chat-field")
+        write("plan burns", in: message)
+        XCTAssertTrue(
+            app.staticTexts["Claude Code asks: Start on this plan?"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("Landing burns start too late").exists, app.debugDescription)
+        capture("A plan to start on", fold: false)
+        message.tap()
+        message.typeText("Leave out 2.")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep Planning'")).firstMatch.tap()
+        XCTAssertTrue(said("Told: to change: Leave out 2.").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["You said, Leave out 2."].exists, app.debugDescription)
+        capture("What to change in the plan", fold: false)
+        // A lone question has no other to go on to.
+        write("ask lone", in: message)
+        asked("Tea or coffee?", nil)
+        XCTAssertEqual(button("ask-skip").label, "Stop")
+        button("ask-skip").tap()
+        XCTAssertTrue(said("Stopped").waitForExistence(timeout: 10), app.debugDescription)
+        button("workspace-menu").tap()
+        button("Close tab").tap()
+        button("confirm-close").tap()
+        XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
+    }
+
     /// An agent at work in a Terminal is never stopped to go on as a chat
     /// without a yes; with it, Esc stops it, and the conversation goes on
     /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).

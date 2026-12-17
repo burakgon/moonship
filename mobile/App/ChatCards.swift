@@ -139,20 +139,56 @@ enum ChatAsk {
                     .split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
             if !first.isEmpty && named?["standing"]?.bool != true { words += " " + first }
         } else {
-            var names = [String]()
-            for question in item["questions"]?.array ?? [] {
-                for value in answer?["answers"]?[question["id"]?.string ?? ""]?.strings ?? [] {
-                    let choice = (question["choices"]?.array ?? []).first { $0["id"]?.string == value }
-                    names.append(choice?["name"]?.string ?? "\u{201C}\(value)\u{201D}")
-                }
-            }
-            words = names.isEmpty ? String(localized: "Skipped") : names.joined(separator: ", ")
+            let each = given(item, said: said, me: me, device: device).map { $0.question + " " + $0.answer }
+            words = each.joined(separator: "; ")
         }
         if item.state == "gone" { return ChatVisible.text(words) }
-        let by = answer?["by"]?.string
+        return ChatVisible.text(words) + (who(item, said: said, me: me, device: device).map { " · " + $0 } ?? "")
+    }
+
+    private static func who(_ item: ChatItem, said: String?, me: String, device: String) -> String? {
         let you = device == "iPad" ? String(localized: "you, on the iPad") : String(localized: "you, on the iPhone")
-        let who = said ?? by.map { $0 == me ? you : $0 }
-        return ChatVisible.text(words) + (who.map { " · " + $0 } ?? "")
+        return said ?? item["answer"]?["by"]?.string.map { $0 == me ? you : $0 }
+    }
+
+    /// A question that was answered, its answer, and, at the last of a card,
+    /// by whom.
+    struct Given: Equatable {
+        let question: String
+        let answer: String
+        var who: String?
+    }
+
+    static func given(_ item: ChatItem, said: String?, me: String, device: String) -> [Given] {
+        let answers = item["answer"]?["answers"]
+        var all = (item["questions"]?.array ?? []).map { question in
+            let names = (answers?[question["id"]?.string ?? ""]?.strings ?? []).map { value in
+                (question["choices"]?.array ?? []).first { $0["id"]?.string == value }?["name"]?.string ?? value
+            }
+            // Answered in the Terminal: what, is told once all it asks is answered.
+            let none = answers == nil ? String(localized: "Answered") : String(localized: "Skipped")
+            return Given(
+                question: ChatVisible.text(question["title"]?.string ?? ""),
+                answer: names.isEmpty ? none : ChatVisible.text(names.joined(separator: ", ")))
+        }
+        if !all.isEmpty { all[all.count - 1].who = who(item, said: said, me: me, device: device) }
+        return all
+    }
+
+    /// Questions the person answered: what they decided stays in sight.
+    static func decided(_ item: ChatItem) -> Bool {
+        item.kind == "ask" && item["of"]?.string == "choose" && item.state == "answered"
+            && item["answer"]?["answers"] != nil
+    }
+
+    /// Which of several questions a card shows: of its own, or of those
+    /// asked one card at a time.
+    static func place(_ item: ChatItem, index: Int) -> (Int, Int)? {
+        let questions = item["questions"]?.array?.count ?? 0
+        if questions == 1, let number = item["number"]?.int, let count = item["count"]?.int {
+            return count > 1 ? (number, count) : nil
+        }
+        return questions > 1 ? (index + 1, questions) : nil
     }
 }
 
@@ -222,6 +258,7 @@ struct ChatApprovalCard: View {
     private func send(_ choice: String, words: Bool) {
         guard ready, !sending else { return }
         sending = true
+        feed.refused[item.id] = nil
         var line: [String: Any] = ["do": "answer", "ask": item.id, "choice": choice]
         let draft = feed.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if words, !draft.isEmpty { line["words"] = draft }
@@ -231,7 +268,7 @@ struct ChatApprovalCard: View {
                 try await feed.session.request(line)
                 if words { feed.draft = "" }
             } catch ChatFailure.refused(let words) {
-                feed.said[item.id] = words
+                feed.refuse(item.id, words)
             } catch {}
         }
     }
@@ -464,7 +501,7 @@ struct ChatApprovalCard: View {
             }
             // As tall as what is asked, at most its share; where the screen is
             // shorter still, it gives way rather than push the composer off.
-            .frame(maxHeight: min(askedHeight, max(44, content)))
+            .frame(maxHeight: min(askedHeight, content > 0 ? content : 44))
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
             } action: {
@@ -481,7 +518,7 @@ struct ChatApprovalCard: View {
                 }
                 .buttonStyle(.plain).accessibilityIdentifier("ask-more")
             }
-            if let said = feed.said[item.id] {
+            if let said = feed.refused[item.id] {
                 Text(verbatim: ChatWords.local(said)).chatFont(size: 14).foregroundStyle(Ink.waitingText)
                     .accessibilityIdentifier(
                         "ask-said")
@@ -593,6 +630,7 @@ struct ChatQuestionCard: View {
             return
         }
         sending = true
+        feed.refused[item.id] = nil
         var answers = [String: [String]]()
         for question in questions {
             guard let id = question["id"]?.string else { continue }
@@ -607,7 +645,7 @@ struct ChatQuestionCard: View {
             do {
                 try await feed.session.request(["do": "answer", "ask": item.id, "answers": answers])
             } catch ChatFailure.refused(let words) {
-                feed.said[item.id] = words
+                feed.refuse(item.id, words)
             } catch {}
         }
     }
@@ -625,9 +663,9 @@ struct ChatQuestionCard: View {
                     .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(Text("\(feed.agentName) asks: \(title)"))
                 Spacer(minLength: 4)
-                if questions.count > 1 {
-                    Text("\(index + 1) of \(questions.count)").chatFont(size: 13.5, digits: true)
-                        .foregroundStyle(Ink.secondary)
+                if let (number, count) = ChatAsk.place(item, index: index) {
+                    Text("\(number) of \(count)").chatFont(size: 13.5, digits: true)
+                        .foregroundStyle(Ink.secondary).accessibilityIdentifier("ask-place")
                 }
             }
             ScrollView {
@@ -672,7 +710,13 @@ struct ChatQuestionCard: View {
                     }
                     if question["own"]?.bool == true {
                         HStack(spacing: 12) {
-                            Image(systemName: "circle").chatFont(size: 20).foregroundStyle(Ink.tertiary)
+                            let on = !(own[id] ?? "").isEmpty
+                            Image(
+                                systemName: many
+                                    ? (on ? "checkmark.square.fill" : "square")
+                                    : (on ? "largecircle.fill.circle" : "circle")
+                            )
+                            .chatFont(size: 20).foregroundStyle(on ? Color.primary : Ink.tertiary)
                             TextField("Something else…", text: Binding(get: { own[id] ?? "" }, set: { own[id] = $0 }))
                                 .chatFont(size: 16).focused($writing)
                                 .onChange(of: own[id] ?? "") {
@@ -691,17 +735,19 @@ struct ChatQuestionCard: View {
             } action: {
                 shown = $0
             }
-            if let said = feed.said[item.id] {
+            if let said = feed.refused[item.id] {
                 Text(verbatim: ChatWords.local(said)).chatFont(size: 14).foregroundStyle(Ink.waitingText)
             }
             HStack(spacing: 10) {
                 Button {
                     finish(skip: true)
                 } label: {
-                    Text("Skip").frame(maxWidth: .infinity, minHeight: 48)
+                    // With nothing to go on to, passing it over stops the agent.
+                    Text(item["skip"]?.string == "stop" ? "Stop" : "Skip").frame(maxWidth: .infinity, minHeight: 48)
                 }
                 .buttonStyle(.plain).chatFont(size: 16, weight: .medium)
                 .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
+                .accessibilityIdentifier("ask-skip")
                 Button {
                     finish(skip: false)
                 } label: {
@@ -714,6 +760,17 @@ struct ChatQuestionCard: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(none)
                 .accessibilityIdentifier("ask-answer")
+            }
+            // Once an answer did not go: the way to where it can.
+            if item["action"]?["id"]?.string == "terminal" {
+                Button {
+                    feed.showTerminal()
+                } label: {
+                    Text("Show Terminal").frame(maxWidth: .infinity, minHeight: 48).contentShape(.rect)
+                }
+                .buttonStyle(.plain).chatFont(size: 16, weight: .medium)
+                .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 14))
+                .accessibilityIdentifier("ask-terminal")
             }
         }
         .disabled(!ready || sending)

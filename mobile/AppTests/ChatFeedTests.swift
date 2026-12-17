@@ -144,6 +144,36 @@ import Testing
         #expect(ids(ChatFeed.rows(done, state: nil, opened: ["t"])).contains("quick"))
     }
 
+    @Test func whatThePersonDecidedStaysInAFoldedTurn() {
+        func items(_ answer: [String: Any]) -> [ChatItem] {
+            [
+                item(["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 9000, "end": "done"]),
+                item([
+                    "id": "ask", "kind": "ask", "at": 2, "turn": "t", "of": "choose", "state": "answered",
+                    "questions": [["id": "q1", "title": "Tea?"]], "answer": answer,
+                ]),
+                item(["id": "run", "kind": "ask", "at": 3, "turn": "t", "of": "allow", "code": "x", "state": "answered"]),
+                item(["id": "words", "kind": "text", "at": 4, "turn": "t", "text": "Tea it is."]),
+            ]
+        }
+        let told = items(["by": "x", "answers": ["q1": ["Yes"]]])
+        #expect(ids(ChatFeed.rows(told, state: nil, opened: [])) == ["turn-t", "ask", "words"])
+        // Nothing else was done: there is nothing to unfold.
+        let alone = told.filter { $0.id != "run" }
+        #expect(ids(ChatFeed.rows(alone, state: nil, opened: [])) == ["ask", "words"])
+        #expect(ids(ChatFeed.rows(items(["by": "Terminal"]), state: nil, opened: [])) == ["turn-t", "words"])
+    }
+
+    @Test func aQuestionSaysWhichOfHowManyItIs() {
+        let two = ["questions": [["id": "a"], ["id": "b"]], "id": "q", "kind": "ask"] as [String: Any]
+        let one = ["questions": [["id": "q1"]], "id": "q", "kind": "ask"] as [String: Any]
+        #expect(ChatAsk.place(item(two), index: 1).map { "\($0.0) of \($0.1)" } == "2 of 2")
+        #expect(ChatAsk.place(item(one), index: 0) == nil)
+        // Asked one card at a time, as a Terminal asks them.
+        let third = one.merging(["number": 3, "count": 3]) { $1 }
+        #expect(ChatAsk.place(item(third), index: 0).map { "\($0.0) of \($0.1)" } == "3 of 3")
+    }
+
     @Test func timesReadAsADuration() {
         #expect(ChatTime.duration(72000) == "1 m 12 s")
         // No time under a second.
@@ -366,7 +396,23 @@ import Testing
         ])
         #expect(
             ChatAsk.line(question, said: nil, me: "x", device: "iPad")
-                == "Keep its last frame, “own words” · " + String(localized: "you, on the iPad"))
+                == "? Keep its last frame, own words · " + String(localized: "you, on the iPad"))
+        #expect(
+            ChatAsk.given(question, said: nil, me: "y", device: "iPhone")
+                == [ChatAsk.Given(question: "?", answer: "Keep its last frame, own words", who: "x")])
+        // Passed over, or answered in the Terminal, where what comes later.
+        let passed = item([
+            "id": "q", "kind": "ask", "of": "choose", "state": "answered", "questions": [["id": "q1", "title": "Tea?"]],
+            "answer": ["by": "Terminal", "answers": ["q1": [String]()]],
+        ])
+        #expect(ChatAsk.given(passed, said: nil, me: "x", device: "iPhone")[0].answer == String(localized: "Skipped"))
+        #expect(ChatAsk.decided(passed))
+        let there = item([
+            "id": "q", "kind": "ask", "of": "choose", "state": "answered", "questions": [["id": "q1", "title": "Tea?"]],
+            "answer": ["by": "Terminal"],
+        ])
+        #expect(ChatAsk.given(there, said: nil, me: "x", device: "iPhone")[0].answer == String(localized: "Answered"))
+        #expect(!ChatAsk.decided(there))
         let gone = item(["id": "g", "kind": "ask", "of": "allow", "title": "Run this command?", "state": "gone"])
         #expect(
             ChatAsk.line(gone, said: nil, me: "x", device: "iPhone") == "Run this command? "

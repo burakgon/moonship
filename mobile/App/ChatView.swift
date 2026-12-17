@@ -61,7 +61,7 @@ struct ChatView: View {
             // place. The feed keeps 120 points while the card has what it needs.
             let ask = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
                 .first
-            if let ask, ask["of"]?.string == "choose", ask["action"]?["id"]?.string != "terminal" {
+            if let ask, ask["of"]?.string == "choose" {
                 ChatQuestionCard(item: ask, feed: feed, room: feedHeight + cardHeight - 120, typing: typing)
                     .frame(maxWidth: 720).id(ask.id).modifier(Measured(height: $cardHeight))
                     .layoutPriority(1)
@@ -589,7 +589,9 @@ struct ChatAskLine: View {
     let toggle: () -> Void
 
     var body: some View {
-        if item.state == "answered" || item.state == "gone" {
+        if item.state == "answered", item["of"]?.string == "choose" {
+            questions
+        } else if item.state == "answered" || item.state == "gone" {
             VStack(alignment: .leading, spacing: 8) {
                 line
                 // An edit's answer opens to its change, as the step shows it.
@@ -598,6 +600,30 @@ struct ChatAskLine: View {
                 }
             }
         }
+    }
+
+    private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    /// Each question with its answer behind it, whole.
+    private var questions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(ChatAsk.given(item, said: said, me: me, device: device).enumerated()), id: \.offset) { _, given in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "checkmark.circle").chatFont(size: 13).foregroundStyle(Ink.done).frame(width: 18)
+                    Text(words(given)).chatFont(size: 14.5).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .foregroundStyle(Ink.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ask-line-" + item.id)
+    }
+
+    private func words(_ given: ChatAsk.Given) -> AttributedString {
+        var answer = AttributedString(given.answer)
+        answer.foregroundColor = .primary
+        return AttributedString(given.question + "  ") + answer + AttributedString(given.who.map { "\u{a0}· " + $0 } ?? "")
     }
 
     private var line: some View {
@@ -610,8 +636,7 @@ struct ChatAskLine: View {
                     .frame(width: 18)
                 Text(
                     verbatim: ChatAsk.line(
-                        item, said: said, me: me,
-                        device: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+                        item, said: said, me: me, device: device)
                 )
                 .chatFont(size: 14.5).lineLimit(whole ? nil : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -16,7 +16,7 @@ const PASTED: Duration = Duration::from_millis(150);
 /// The longest plan a chat shows, in bytes.
 const PLAN: u64 = 256 << 10;
 const ELSE: &str = "The Terminal asks something else now.";
-const UNSENT: &str = "There is unsent text in the Terminal's own prompt.";
+const UNSENT: &str = "There is an unsent answer in the Terminal.";
 
 /// What the screen shows while a dialog is answered.
 enum Seen {

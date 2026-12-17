@@ -88,6 +88,28 @@ if [[ "${MS_TEST_CHAT_AGENT:-}" == 1 ]]; then
     # chat started here talks with it, and no real agent runs.
     mkdir -p "$dir/.local/bin"
     install -m 700 crates/moonship/tests/chat/claude.pl "$dir/.local/bin/claude"
+    # What it asks: `ask three`, `ask lone` and `plan burns`, typed to it.
+    mkdir -p "$dir/records"
+    cat >"$dir/records/three.jsonl" <<'ASKS'
+[{"question":"Which database should the project use?","header":"Database","multiSelect":false,"options":[{"label":"SQLite (Recommended)","description":"One file, nothing to run."},{"label":"PostgreSQL","description":"A server of its own that takes many writers at once."}]},{"question":"Which checks should run before a commit?","header":"Checks","multiSelect":true,"options":[{"label":"Unit tests","description":"About 4 seconds."},{"label":"Clippy","description":"About 9 seconds."},{"label":"Format","description":"Under a second."}]},{"question":"Where does it go out?","header":"Release","multiSelect":false,"options":[{"label":"GitHub","description":"As a release with notes."},{"label":"Nowhere yet","description":"It stays here."}]}]
+ASKS
+    cat >"$dir/records/lone.jsonl" <<'ASKS'
+[{"question":"Tea or coffee?","header":"Drink","multiSelect":false,"options":[{"label":"Tea","description":"Hot."},{"label":"Coffee","description":"Hot, too."}]}]
+ASKS
+    cat >"$dir/records/burns.md" <<'PLAN'
+# Plan: steadier burns
+
+Landing burns start too late when the computer is busy. Two small changes fix that.
+
+1. Measure the delay of each burn in `src/burn.rs`.
+2. Start a burn **40 ms** earlier, at most once for each landing.
+3. Add a test that lands twice with a slow clock.
+
+| File | What changes |
+| --- | --- |
+| `src/burn.rs` | When a burn starts |
+| `tests/land.rs` | Two landings |
+PLAN
     fixture_path="$dir/.local/bin:"
     export PATH="$fixture_path$PATH"
     [[ "$(command -v claude)" == "$dir/.local/bin/claude" ]] || exit 2

@@ -150,6 +150,11 @@
 "Calling %@" = "Çağırıyor: %@";
 "Using %@" = "Kullanıyor: %@";
 "Show Terminal" = "Terminali Göster";
+"Send these answers?" = "Bu yanıtlar gönderilsin mi?";
+"Submit Answers" = "Yanıtları Gönder";
+"Cancel" = "Vazgeç";
+"Yes, and use auto mode" = "Evet, otomatik modda başla";
+"Yes, manually approve edits" = "Evet, düzenlemeleri ben onaylayayım";
 "A new conversation began in the Terminal." = "Terminalde yeni bir konuşma başladı.";
 "Claude Code asks something in the Terminal." = "Claude Code Terminalde bir şey soruyor.";
 "Claude Code asks you something." = "Claude Code size bir şey soruyor.";
@@ -161,9 +166,11 @@
 "Claude Code in a Terminal is stopped with Esc only." = "Terminaldeki Claude Code yalnızca Esc ile durdurulur.";
 "It goes on in its Terminal already." = "Zaten Terminalinde sürüyor.";
 "There is unsent text in the Terminal's own prompt." = "Terminalin kendi satırında gönderilmemiş yazı var.";
+"There is an unsent answer in the Terminal." = "Terminalde gönderilmemiş bir yanıt var.";
 "The Terminal shows something else now." = "Terminal şimdi başka bir şey gösteriyor.";
 "The Terminal asks something else now." = "Terminal şimdi başka bir şey soruyor.";
 "The Terminal did not take the message." = "Terminal mesajı almadı.";
+"The Terminal did not take the answer." = "Terminal yanıtı almadı.";
 "The Terminal could not be written to." = "Terminale yazılamadı.";
 "This Moonship cannot show a Terminal's conversation." = "Bu Moonship bir Terminalin konuşmasını gösteremiyor.";
 "The conversation was compacted." = "Konuşma özetlendi.";

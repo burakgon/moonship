@@ -59,8 +59,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # Key by key, as a real one: Esc stops what it does.
     system('stty', '-icanon') if -t STDIN;
     my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef, 0);
-    my ($rows, $cols) = ((-t STDIN ? `stty size` : '') =~ /^(\d+) (\d+)/);
-    ($rows, $cols) = (24, 80) unless $rows;
+    my ($rows, $cols) = (24, 80);
+    my $sized = sub { ($rows, $cols) = ($1, $2) if -t STDIN && `stty size` =~ /^(\d+) (\d+)/ && $1 };
+    $sized->();
     my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
     # A row longer than the screen goes on in the next, indented.
     my $fold = sub {
@@ -104,9 +105,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
         return $plans->() if defined $ask->{plan};
         my ($q, $n) = ($ask->{questions}[$ask->{at}], scalar @{ $ask->{questions} });
         my $grey = "\e[2m\e[37m";
-        my $tabs = join ' ', map { my $named = " $_->[0]" . ($_->[1] ? ' ✔ ' : ' '); $_->[2] ? "\e[1m\e[7m$named\e[0m" : $named }
-            (map { [$ask->{questions}[$_]{header}, $ask->{said}[$_] ne '', $_ == $ask->{at}] } 0 .. $n - 1), ['Submit', 0, $ask->{at} == $n];
-        my @rows = ("\e[0m" . ('─' x $cols), $n == 1 ? "  \e[1mAsk\e[0m$grey · \e[0m$q->{header}" : "  \e[1mAsk\e[0m $tabs", '');
+        # The tabs go on in another row where they do not fit.
+        my ($wide, @tabs) = (5, "  \e[1mAsk\e[0m");
+        for (map({ [$ask->{questions}[$_]{header}, $ask->{said}[$_] ne '', $_ == $ask->{at}] } 0 .. $n - 1), ['Submit', 0, $ask->{at} == $n]) {
+            my $named = " $_->[0]" . ($_->[1] ? ' ✔ ' : ' ');
+            if ($wide + 1 + length $named > $cols - 2) { push @tabs, '  '; $wide = 2 } else { $tabs[-1] .= ' '; $wide++ }
+            $wide += length $named;
+            $tabs[-1] .= $_->[2] ? "\e[1m\e[7m$named\e[0m" : $named;
+        }
+        my @rows = ("\e[0m" . ('─' x $cols), $n == 1 ? "  \e[1mAsk\e[0m$grey · \e[0m$q->{header}" : @tabs, '');
         my $row = sub { my ($at, $words) = @_; my $on = $ask->{cursor} == $at; ($on ? "  \e[94m❯\e[0m" : '   ') . " $grey" . ($at + 1) . ".\e[0m " . ($on ? "\e[94m" : '') . "$words\e[0m" };
         if ($ask->{at} == $n) {
             push @rows, map { "  \e[1m$ask->{questions}[$_]{header}:\e[0m  " . ($ask->{said}[$_] eq '' ? "${grey}Not answered\e[0m" : $ask->{said}[$_]) } 0 .. $n - 1;
@@ -226,7 +233,17 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $draw->();
     };
     $SIG{TERM} = sub { print "\e[r"; exit 0 };
-    while (sysread(STDIN, my $key, 1)) {
+    # Its Terminal got another size: it draws all anew.
+    local $SIG{WINCH} = sub {
+        local ($!, $?);
+        $sized->();
+        return unless $box;
+        $high = 0;
+        print "\e[r\e[2J\e[1;" . ($rows - 12) . "r";
+        $draw->();
+    };
+    my $read = sub { my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n };
+    while ($read->(my $key)) {
         if ($key eq "\e") {
             # A paste comes whole between its marks; Esc alone stops.
             my $more = '';
