@@ -612,7 +612,12 @@ impl NewWorkspace {
     /// asked again once it is back.
     pub fn wake(&mut self, view: View) -> bool {
         let told = self.poll_setup() | self.pictures.get_mut().poll() | self.poll_named();
-        told | self.wake_branches(view)
+        let branches = self.wake_branches(view);
+        // The branch "@" names files of may be known only now.
+        if branches && self.menu.is_some() {
+            self.follow();
+        }
+        told | branches
     }
 
     /// What "@" names files of: the project, and the branch it starts

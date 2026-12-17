@@ -1182,3 +1182,22 @@ fn twenty_files_with_long_names_leave_start_in_a_narrow_window() {
     assert!(y >= 0 && y + height <= 1280 && x + width <= 960 && start[1] + start[3] <= y + height && words[3] >= 52, "{scene}");
     maybe_save_frame(&mut app, &host.0, "new-workspace-twenty-files");
 }
+
+#[test]
+fn an_at_written_before_the_branches_are_read_names_files_once_they_are() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let orbit = host.0.join("Orbit");
+    std::fs::create_dir_all(orbit.join("src")).unwrap();
+    std::fs::write(orbit.join("src/login.rs"), "fn login() {}\n").unwrap();
+    git(&host, &["add", "src/login.rs"]);
+    git(&host, &["commit", "-qm", "Login"]);
+    let gate = Gate::close(&host);
+    new_card(&mut app);
+    assert_eq!(chip(&mut app, "place"), "New branch");
+    app.ask("commit Look at @logi");
+    see(&mut app, "\nnew-menu-none ");
+    assert!(app.scene().contains("Reading the project’s files…"), "{}", app.scene());
+    gate.open();
+    until(|| named(&mut app) == ["login.rs"]);
+}
