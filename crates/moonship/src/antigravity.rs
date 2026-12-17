@@ -21,6 +21,38 @@ pub const COMMANDS: [&str; 37] = [
     "model", "new", "permissions", "plugin", "projects", "quit", "record", "remote-control", "resume", "rewind", "skills", "statusline", "tasks", "thinking", "title", "usage", "voice",
 ];
 
+/// What the conversation one shows is called: by the first message in it, as
+/// it sets no title for its Terminal.
+#[derive(Default)]
+pub struct Called {
+    session: String,
+    title: String,
+    /// How long its history was when it told of no message there yet.
+    read: u64,
+}
+
+impl Called {
+    /// The name of `session`, which it shows now; empty before its first
+    /// message.
+    pub fn by(&mut self, session: Option<&str>) -> &str {
+        let session = session.unwrap_or_default();
+        if self.session != session {
+            *self = Called { session: session.to_owned(), ..Called::default() };
+        }
+        if self.title.is_empty() && !session.is_empty() {
+            let (title, read) = crate::conversations::antigravity::named(session, self.read);
+            (self.title, self.read) = (title.unwrap_or_default(), read);
+        }
+        &self.title
+    }
+}
+
+/// Whether a title says no more than that its program runs: none of its own,
+/// as a shell may tell what was typed.
+pub fn untitled(title: &str) -> bool {
+    title.split_whitespace().next().is_none_or(|word| Path::new(word).file_name().is_some_and(|name| name == "agy"))
+}
+
 /// The conversation that resumes with `argv`, if it is one of Antigravity's.
 pub fn resumes(argv: &[String]) -> Option<String> {
     match <[String; 3]>::try_from(resume::trusted(argv)?) {

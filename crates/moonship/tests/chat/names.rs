@@ -114,3 +114,25 @@ fn a_codex_is_called_by_its_conversation_alone_as_a_chat_and_in_a_terminal() {
     let line = facts_line(&ms, &id);
     assert!(line.starts_with(&format!("terminal {id}\thello over there\t")) && line.contains("\tblocked\t"), "{line}");
 }
+
+#[test]
+fn an_antigravity_in_a_terminal_is_called_by_the_first_message_of_what_it_shows() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/agy"), include_str!("agy.pl").as_bytes());
+    // The shell says what was typed, and Antigravity nothing.
+    let id = ms.open(&["sh", "-c", r"printf '\033]0;agy\007'; exec agy"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Antigravity in a terminal")));
+    called(&ms, &id, "-");
+    say(&ms, &id, "hello over there", "• You said: hello over there", 1);
+    called(&ms, &id, "hello over there");
+    say(&ms, &id, "and once more", "• You said: and once more", 1);
+    called(&ms, &id, "hello over there");
+    // The next Core finds it again.
+    ms.ok(&["handoff"]);
+    called(&ms, &id, "hello over there");
+    // A new conversation has no name before its first message.
+    say(&ms, &id, "/clear", "a new conversation", 1);
+    called(&ms, &id, "-");
+    say(&ms, &id, "something else", "• You said: something else", 1);
+    called(&ms, &id, "something else");
+}

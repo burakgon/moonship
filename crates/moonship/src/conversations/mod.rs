@@ -3,7 +3,7 @@
 //! nothing of them kept by Moonship but, for as long as the reading process
 //! lives, what it read of each file, so that a list asked for again reads
 //! only what changed. A further agent is one more entry of `AGENTS`.
-mod antigravity;
+pub(crate) mod antigravity;
 pub(crate) mod claude;
 mod codex;
 

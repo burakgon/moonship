@@ -294,6 +294,9 @@ pub struct Layout {
     /// What the Terminals show whose Codex does not tell. Kept nowhere, too:
     /// after a reboot it would be resumed without the options it had.
     untold: BTreeMap<u32, Untold>,
+    /// What the conversation is called that the Antigravity in each Terminal
+    /// shows, as it sets no title; found again by each Core.
+    called: BTreeMap<u32, String>,
     /// The name the user gave each Terminal, which the Sidebar shows in
     /// place of its title: it names the Terminal, not what runs in it, so
     /// it comes back after a reboot, as Rex brings back its panes' labels.
@@ -519,6 +522,7 @@ impl Layout {
         self.resumes.remove(&id);
         self.away.remove(&id);
         self.untold.remove(&id);
+        self.called.remove(&id);
         self.names.remove(&id);
         self.questions.clear(id);
     }
@@ -733,6 +737,22 @@ impl Layout {
             Some(shows) => drop(self.untold.insert(id, shows)),
             None => drop(self.untold.remove(&id)),
         }
+    }
+
+    /// Keeps what the conversation is called that the Antigravity in Terminal
+    /// `id` shows, empty for none; whether that is news.
+    pub fn call(&mut self, id: u32, title: &str) -> bool {
+        let news = self.called(id) != title;
+        if news {
+            self.called.insert(id, title.to_owned());
+        }
+        news
+    }
+
+    /// What the conversation is called that the Antigravity in Terminal `id`
+    /// shows; empty if it has no name.
+    pub fn called(&self, id: u32) -> &str {
+        self.called.get(&id).map_or("", String::as_str)
     }
 
     /// The process that told of Terminal `id`'s Claude Code conversation,

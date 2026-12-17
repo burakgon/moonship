@@ -63,6 +63,8 @@ What a chat is called (0.23) is the journal's `title`, and the title its program
 calls its tab by it: the agent's name until something is said, then the first line of the first message, then what the
 agent or its person calls the conversation (Claude Code's `custom-title` or `ai-title`, read from its transcript as a
 turn ends; Codex's `thread/name/updated`; Antigravity tells none). A name a person gave the tab still goes before it.
+An agent's own program in a Terminal is called likewise: Claude Code and Codex set the title, Codex with signs and its
+project, which are left out; for Antigravity, which sets none, it is the first message written down in its history.
 
 A chat of Codex's own (0.23) is held at the server every Codex of the person shares (ADR-0023), the one a follower
 joins: the chat starts it as Codex does (`codex app-server daemon start`, from 0.156) or joins the one that runs, and

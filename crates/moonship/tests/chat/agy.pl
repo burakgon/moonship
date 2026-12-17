@@ -259,12 +259,17 @@ sub opens {
     print $file $json->encode({ pid => $$, httpsPort => 0, httpPort => $port, lsVersion => '1.5.32', csrfToken => $pass, subclientType => 'cli' });
     close $file;
 }
+# It writes down what is typed, the first message of a conversation again once that has begun.
+sub history { open my $file, '>>', "$data/history.jsonl" or die "no history: $!"; print $file $json->encode({ display => $_[0], timestamp => int(Time::HiRes::time() * 1000), workspace => $here, $shown ? (conversationId => $shown->{id}) : () }), "\n"; close $file }
 sub away { close $_->{sock} for @clients; @clients = (); if ($listener) { unlink "$data/daemon/cli_" . $listener->sockport . '.json'; close $listener; $listener = undef } printed('the server is away') }
 END { unlink "$data/daemon/cli_" . $listener->sockport . '.json' if $listener }
 
 # Its Terminal's side.
 sub line {
     my ($line) = @_;
+    my $first = !$shown;
+    history($line);
+    after(0.1, sub { history($line) }) if $first;
     # As the real one, which is idle as soon as something is typed.
     if ($line eq '/exit') { status('idle'); exit 0 }
     if ($line eq '/clear') { shows(uuid()); status('idle'); return printed('a new conversation') }

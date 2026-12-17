@@ -287,6 +287,9 @@ struct Core {
     looks: BTreeMap<u32, usize>,
     /// How far each Terminal's Codex that does not tell was looked into.
     codexes: BTreeMap<u32, codex::Shown>,
+    /// What the conversation is called that each Terminal's Antigravity
+    /// shows.
+    antigravities: BTreeMap<u32, antigravity::Called>,
     /// Finds still stepping through a Terminal's history, one slice a turn.
     finds: Vec<PendingFind>,
     /// The conversation each Terminal was opened to resume, and when, until
@@ -658,6 +661,9 @@ impl Core {
         };
         let talks = self.layout.talks();
         let (shows, server) = antigravity::shows(pid).unzip();
+        if self.layout.call(id, self.antigravities.entry(id).or_default().by(shows.as_deref())) {
+            self.changed.insert(id);
+        }
         match shows {
             // It leaves: no chat any more, but what it showed is kept for its
             // grace, should the computer go down.
@@ -848,6 +854,7 @@ impl Core {
             settling: false,
             looks: BTreeMap::new(),
             codexes: BTreeMap::new(),
+            antigravities: BTreeMap::new(),
             finds: Vec::new(),
             resuming: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
@@ -2087,6 +2094,7 @@ impl Core {
         if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
         self.layout.remove(id);
         self.codexes.remove(&id);
+        self.antigravities.remove(&id);
         // Followers forget it.
         self.changed.insert(id);
         self.send_keeper(&ToKeeper::Close { id });
@@ -2564,6 +2572,9 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let (folder, name) = (layout.folder(id).unwrap_or_default().to_owned(), layout.name(id).to_owned());
     if [&*app, &*program].contains(&codex::APP) {
         title = codex::name(&title, &folder).to_owned();
+    }
+    if app == antigravity::APP && antigravity::untitled(&title) {
+        layout.called(id).clone_into(&mut title);
     }
     // This flag directs clients to Inbox controls requiring an opener.
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);

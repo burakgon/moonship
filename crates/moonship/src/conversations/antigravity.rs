@@ -10,6 +10,30 @@ use std::path::{Path, PathBuf};
 /// How much of the file is read, from its end: it has hundreds of lines.
 const HISTORY: u64 = 8 << 20;
 
+/// The conversation a line is of, and the message in it: none in one of no
+/// conversation, nor in a command of its program's.
+fn message(told: &J) -> Option<(&str, &str)> {
+    let id = told.str("conversationId").filter(|id| crate::resume::uuid(id))?;
+    let words = told.str("display")?;
+    let command = words.trim().strip_prefix('/').and_then(|words| words.split_whitespace().next());
+    command.is_none_or(|command| !crate::antigravity::COMMANDS.contains(&command)).then_some((id, words))
+}
+
+/// What the conversation `id` is called, by the first message in it, and how
+/// long the file is now: nothing new is in one still as long as when `read`.
+pub(crate) fn named(id: &str, read: u64) -> (Option<String>, u64) {
+    let Some(path) = home().map(|home| home.join("history.jsonl")) else { return (None, 0) };
+    let len = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+    if len == read {
+        return (None, len);
+    }
+    let title = |line: &String| {
+        let told = J::parse_agent(line)?;
+        message(&told).filter(|(of, _)| *of == id).and_then(|(_, words)| super::titled(words))
+    };
+    (super::last_lines(&path, len, HISTORY).iter().filter(|line| line.contains(id)).find_map(title), len)
+}
+
 /// Its own folder.
 pub(super) fn home() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())?;
@@ -22,13 +46,8 @@ pub(super) fn read(home: &Path, _: &mut Memo, only: Option<&str>) -> Vec<Convers
     let mut found: HashMap<String, Conversation> = HashMap::new();
     for line in super::last_lines(&path, len, HISTORY) {
         let Some(told) = J::parse_agent(&line) else { continue };
-        // A line of no conversation is none of these.
-        let Some(id) = told.str("conversationId").filter(|id| crate::resume::uuid(id) && only.is_none_or(|only| only == *id)) else { continue };
-        let (Some(words), Some(at), Some(folder)) = (told.str("display"), told.num("timestamp"), told.str("workspace")) else { continue };
-        let command = words.trim().strip_prefix('/').and_then(|words| words.split_whitespace().next());
-        if command.is_some_and(|command| crate::antigravity::COMMANDS.contains(&command)) {
-            continue;
-        }
+        let Some((id, words)) = message(&told).filter(|(id, _)| only.is_none_or(|only| only == *id)) else { continue };
+        let (Some(at), Some(folder)) = (told.num("timestamp"), told.str("workspace")) else { continue };
         let at = at.max(0.0) as u64;
         match found.get_mut(id) {
             Some(was) => {
