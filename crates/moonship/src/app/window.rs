@@ -3527,13 +3527,19 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["click", x, y, rest @ ..] => reply(click(view, x, y, rest)),
-            // What is described by this name, where it is now: a list may
-            // move between two lines of the control channel.
+            // What is described by this name, pressed where it is now and at
+            // once: a list may move before an event of the system comes.
             ["click-on", what @ ..] => {
                 let (what, scene) = (what.join(" "), self.describe());
                 let place = scene.lines().find_map(|line| line.strip_prefix(&what)?.strip_prefix(' ')).map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
                 reply(match place.as_deref() {
-                    Some(&[x, y, width, height, ..]) => click(view, &(x + width / 2).to_string(), &(y + height / 2).to_string(), &[]),
+                    Some(&[x, y, width, height, ..]) => {
+                        for kind in [MouseKind::Down, MouseKind::Up] {
+                            let (x, y) = (f64::from(x + width / 2), f64::from(y + height / 2));
+                            self.event(view, Event::Mouse(native::Mouse { kind, button: 0, x, y, modifiers: 0, clicks: 1 }));
+                        }
+                        Ok(())
+                    }
                     _ => Err(format!("missing {what}: {}", scene.replace('\n', "\\n"))),
                 });
             }
