@@ -105,7 +105,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
             val label = folder.substringAfterLast('/').ifBlank { folder.ifBlank { host.profile.name } }
             WorkspaceInfo("", label, folder, label, folder, "", ids)
         }, saved?.agents.orEmpty(), saved?.sharedWorkspaces == true,
-            saved?.workspaceTasks == true, saved?.taskAgents.orEmpty())
+            saved?.workspaceTasks == true, saved?.taskAgents.orEmpty(), saved?.chatAgents.orEmpty(), saved?.conversations == true)
     }
     val active get() = host.selected?.let(listing::workspace)
     val tabs get() = if (host.profile.isBridge) active?.terminals ?: listOfNotNull(host.selected) else host.sidebar.ordered

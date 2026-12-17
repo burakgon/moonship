@@ -1,0 +1,22 @@
+<resources>
+    <string name="resume_menu">Konuşmayı sürdür…</string>
+    <string name="resume_title">Konuşmayı sürdür</string>
+    <string name="resume_search">Konuşmalarda ara</string>
+    <string name="resume_other">Diğer projeler</string>
+    <string name="resume_found">Konuşmalar</string>
+    <string name="resume_open">Açık</string>
+    <string name="resume_open_said">Bir sekmede açık</string>
+    <string name="resume_running">Çalışıyor</string>
+    <string name="resume_running_said">Moonship dışında çalışıyor</string>
+    <string name="resume_chat">Sohbet olarak sürdür</string>
+    <string name="resume_terminal">Terminalde sürdür</string>
+    <string name="resume_none">Burada henüz sürdürülecek bir konuşma yok</string>
+    <string name="resume_unread">Konuşmalar okunamadı.</string>
+    <string name="resume_check">Sürdürme onaylanmadı. Yeniden denemeden önce sekmelere bakın.</string>
+    <string name="ago_now">şimdi</string>
+    <string name="ago_minutes">%1$d dk</string>
+    <string name="ago_hours">%1$d sa</string>
+    <string name="ago_days">%1$d gün</string>
+    <string name="ago_weeks">%1$d hf</string>
+    <string name="ago_years">%1$d yıl</string>
+</resources>

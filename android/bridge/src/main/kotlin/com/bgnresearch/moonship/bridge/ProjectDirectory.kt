@@ -25,6 +25,8 @@ class ProjectListing(
     val taskAgents: List<String> = emptyList(),
     /** The agents this computer can talk with in a chat (0.18 on); none where the field is missing. */
     val chatAgents: List<String> = emptyList(),
+    /** It tells of the conversations its agents keep, and resumes them (0.23 on). */
+    val conversations: Boolean = false,
 ) {
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -117,6 +119,17 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         Kept(text("stash"), text("branch"))
     }
 
+    /** The conversations the computer's agents keep, newest first. Only read. */
+    suspend fun conversations(): List<Conversation> = call("conversations") { conversations() }
+
+    /** Goes on with [conversation] in its own folder, as a chat or in a Terminal, or answers the Terminal that has it.
+     * One write, never repeated: after a lost answer the list tells whether it went on. */
+    suspend fun resume(conversation: Conversation, chat: Boolean): Resumed {
+        verify(!chat || conversation.chat)
+        val args = listOfNotNull("resume", conversation.agent, conversation.id, "chat".takeIf { chat })
+        return call(*args.toTypedArray()) { Resumed(terminal(), enabled("open")) }
+    }
+
     internal suspend fun <T> call(vararg args: String, parse: JSONObject.() -> T): T {
         val request = validated { Request.projects(args) }
         val reply = send(request) as? Reply.Text ?: throw LinkException(Failure.Invalid)
@@ -162,7 +175,8 @@ private fun JSONObject.listing(): ProjectListing {
     }
     val tasks = enabled("workspaceTasks")
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
-        if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList())
+        if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
+        enabled("conversations"))
 }
 
 private fun JSONObject.programs(field: String): List<String> {

@@ -1,0 +1,233 @@
+package com.bgnresearch.moonship
+
+import android.os.SystemClock
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import com.bgnresearch.moonship.bridge.Conversation
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Where a computer's conversations belong: the folders of the project in front, and the projects of its workspaces. */
+internal class Belongs(private val here: List<String>, private val projects: List<Pair<String, String>>) {
+    /** Of the project in front: in its root, one of its workspaces' folders, or below one of them. */
+    fun here(folder: String) = here.any(folder::within)
+
+    /** The project of the workspace nearest above it; else the folder's own last name. */
+    fun project(folder: String) = projects.filter { folder.within(it.first) }.maxByOrNull { it.first.length }?.second
+        ?: folder.trimEnd('/').substringAfterLast('/').ifEmpty { folder }
+
+    companion object {
+        fun of(listing: ProjectListing, front: WorkspaceInfo?): Belongs {
+            val rows = listing.workspaces
+            val here = front?.let { rows.filter { row -> row.root == it.root }.map { row -> row.folder } + it.root }.orEmpty()
+            return Belongs(here, rows.flatMap { listOf(it.folder to it.project, it.root to it.project) })
+        }
+    }
+}
+
+private fun String.within(folder: String) = this == folder || startsWith(folder.trimEnd('/') + "/")
+
+/** What the sheet shows: those of the project in front, then the others, each newest first as the computer told them. */
+internal class Shelf(val here: List<Conversation>, val other: List<Conversation>) {
+    /** "Other projects" stands only between the two. */
+    val divided get() = here.isNotEmpty() && other.isNotEmpty()
+}
+
+/** Those that have every word typed in their title, agent, project or folder, found as the app finds words. */
+internal fun shelf(rows: List<Conversation>, belongs: Belongs, typed: String): Shelf {
+    val search = ClientSearch(typed)
+    val found = rows.filter { search.score(it.title, "${it.program.label} ${belongs.project(it.folder)} ${it.folder}") != null }
+    val (here, other) = found.partition { belongs.here(it.folder) }
+    return Shelf(here, other)
+}
+
+/** At the foot of the list: a few that match what is typed there, newest first. */
+internal fun inSearch(rows: List<Conversation>, listing: ProjectListing, typed: String): List<Conversation> =
+    if (typed.isBlank()) emptyList() else shelf(rows, Belongs.of(listing, null), typed).other.take(4)
+
+/** How long ago a conversation was used, in a row's shortest words. */
+internal enum class Ago(val words: Int) {
+    Now(R.string.ago_now), Minutes(R.string.ago_minutes), Hours(R.string.ago_hours), Days(R.string.ago_days),
+    Weeks(R.string.ago_weeks), Years(R.string.ago_years),
+}
+
+/** The computer's clock against the phone's: one ahead of it says now. */
+internal fun ago(now: Long, used: Long): Pair<Ago, Long> {
+    val minutes = (now - used).coerceAtLeast(0) / 60_000
+    return when {
+        minutes < 1 -> Ago.Now to 0L
+        minutes < 60 -> Ago.Minutes to minutes
+        minutes < 1_440 -> Ago.Hours to minutes / 60
+        minutes < 10_080 -> Ago.Days to minutes / 1_440
+        minutes < 525_600 -> Ago.Weeks to minutes / 10_080
+        else -> Ago.Years to minutes / 525_600
+    }
+}
+
+/** What a press on a conversation does. */
+internal sealed interface Press {
+    /** Open in a tab here: that tab comes to the front, nothing starts. */
+    data class Show(val terminal: Int) : Press
+    /** It runs outside Moonship: said so, nothing starts. */
+    data object Elsewhere : Press
+    /** It goes on, as a chat or in a Terminal. */
+    data class Resume(val chat: Boolean) : Press
+}
+
+/** As a chat where the computer says it can, unless a Terminal is asked for. [shown] tells a Terminal the phone has. */
+internal fun Conversation.press(shown: (Int) -> Boolean, chat: Boolean? = null): Press {
+    val open = terminal
+    return when {
+        open != null && shown(open) -> Press.Show(open)
+        elsewhere -> Press.Elsewhere
+        else -> Press.Resume(this.chat && chat != false)
+    }
+}
+
+/** What a long press offers, as far as it can: going on as a chat (true), in a Terminal (false). One open or running
+ * offers nothing. */
+internal val Conversation.offers: List<Boolean>
+    get() = if (terminal != null || elsewhere) emptyList() else listOfNotNull(true.takeIf { chat }, false)
+
+/** What is said in the engine's words when a running one is pressed (`conversations::RUNNING`). */
+internal const val RUNNING = "This conversation is running outside Moonship. Resume it once it has ended there."
+
+/** Why it did not go on, or was not read: the computer's own sentence (said in the phone's language), or the app's. */
+internal sealed interface ResumeNote {
+    data class Said(val words: String) : ResumeNote
+    data class Own(val words: Int) : ResumeNote
+}
+
+private fun Exception.told() = (this as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail
+    ?.takeIf(String::isNotBlank)?.let { ResumeNote.Said(visibleText(it.take(512))) }
+
+/** The computer's refusal; where no answer came, to look before trying again: a resume is never sent twice. */
+internal fun Exception.refusal(): ResumeNote = told() ?: ResumeNote.Own(R.string.resume_check)
+
+internal fun Exception.unread(): ResumeNote = told() ?: ResumeNote.Own(R.string.resume_unread)
+
+/** One computer's conversations, as it last told them on this connection, and the one going on now. */
+internal class ConversationBook(private val host: Computer) {
+    private var told by mutableStateOf<List<Conversation>?>(null)
+    private var link by mutableLongStateOf(-1L)
+    private var readAt = 0L
+    private var serial = 0
+    private var asking by mutableStateOf(false)
+    /** The connection on which asking last failed: not asked again on it but by the person. */
+    private var failedOn by mutableLongStateOf(-1L)
+    var reading by mutableStateOf(false)
+        private set
+    var unread by mutableStateOf<ResumeNote?>(null)
+        private set
+    var opening by mutableStateOf<Conversation?>(null)
+        private set
+
+    /** Where the computer does not tell of them, nothing of this is shown. */
+    val able get() = host.profile.isBridge && host.interactive && host.projects.listing.conversations
+    val rows get() = told.takeIf { link == host.connectionId }
+
+    /** Nothing told on this connection and nothing asked, as when the computer is back: an open sheet asks. */
+    val untold get() = able && rows == null && !asking && failedOn != host.connectionId
+
+    /** Asks the computer again: [quiet]ly for the list, with no waiting sign and no note there. */
+    fun read(quiet: Boolean = false) {
+        if (!able || quiet && asking) return
+        val ticket = ++serial
+        val connection = host.connectionId
+        asking = true
+        if (!quiet) {
+            reading = true
+            unread = null
+        }
+        host.scope.launch {
+            try {
+                val rows = ProjectDirectory(host::request).conversations()
+                if (ticket != serial || connection != host.connectionId) return@launch
+                told = rows
+                link = connection
+                readAt = SystemClock.elapsedRealtime()
+                unread = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (ticket == serial) {
+                    failedOn = connection
+                    if (!quiet) unread = error.unread()
+                }
+            } finally {
+                if (ticket == serial) {
+                    asking = false
+                    reading = false
+                }
+            }
+        }
+    }
+
+    /** The list's search reads them once, and again when it is used anew after a minute. */
+    fun freshen() {
+        if (rows == null || SystemClock.elapsedRealtime() - readAt >= 60_000) read(quiet = true)
+    }
+
+    /** What a press does, wherever the row is: [refused] tells why it did not go on, and the list is read again. */
+    fun press(fleet: Fleet, row: Conversation, chat: Boolean? = null, refused: (ResumeNote) -> Unit) {
+        if (opening != null || !able) return
+        when (val step = row.press({ host.sessions[it]?.closing == false }, chat)) {
+            is Press.Show -> fleet.show(host, step.terminal)
+            Press.Elsewhere -> {
+                refused(ResumeNote.Said(RUNNING))
+                read(quiet = true)
+            }
+            is Press.Resume -> resume(fleet, row, step.chat, refused)
+        }
+    }
+
+    /** Asked once. Its tab comes to the front only where the person still is, as after New workspace. */
+    private fun resume(fleet: Fleet, row: Conversation, chat: Boolean, refused: (ResumeNote) -> Unit) {
+        val attempt = host.beginOpening() ?: return
+        val panel = fleet.panel
+        val moves = fleet.moves
+        opening = row
+        host.scope.launch {
+            try {
+                val resumed = ProjectDirectory(host::request).resume(row, chat)
+                told = told?.map { if (it.agent == row.agent && it.id == row.id) it.copy(terminal = resumed.terminal) else it }
+                host.projects.refresh()
+                withTimeoutOrNull(8_000) { snapshotFlow { host.sessions[resumed.terminal] }.first { it != null } }
+                if (attempt.current && fleet.panel === panel && fleet.moves == moves && host.sessions[resumed.terminal] != null)
+                    fleet.show(host, resumed.terminal)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                refused(error.refusal())
+                read(quiet = true)
+            } finally {
+                opening = null
+                attempt.finish()
+            }
+        }
+    }
+}
+
+/** The sheet "Resume a conversation" of one computer, over the screen it was opened from. */
+internal class ResumeSheet(val host: Computer, val front: WorkspaceInfo?) : Panel, Overlay {
+    val query = TextFieldState()
+    var note by mutableStateOf<ResumeNote?>(null)
+}
+
+/** Opens the sheet, reading the conversations anew. The project in front is that of the workspace on screen. */
+internal fun Fleet.resume(host: Computer) {
+    if (!host.conversations.able) return
+    open(ResumeSheet(host, if (selected === host) host.projects.active else null))
+    host.conversations.read()
+}

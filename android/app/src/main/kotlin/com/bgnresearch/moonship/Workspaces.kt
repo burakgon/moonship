@@ -236,12 +236,22 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
 @Composable
 private fun WorkspaceList(fleet: Fleet, size: ListSize, modifier: Modifier) {
     val query = fleet.search.trim()
+    // The conversations a search finds are read once, and again when it is used anew after a minute or a computer is back.
+    val askable = fleet.saved.filter { it.conversations.able }.map { it.connectionId }
+    LaunchedEffect(query.isNotEmpty(), askable) {
+        if (query.isNotEmpty()) for (host in fleet.saved) if (host.conversations.able) host.conversations.freshen()
+    }
+    // Why a conversation found here did not go on, for as long as the same words are there.
+    val refusals = remember { mutableStateMapOf<String, ResumeNote>() }
+    LaunchedEffect(query) { refusals.clear() }
+    val now = System.currentTimeMillis()
     LazyColumn(modifier.fillMaxWidth().testTag("workspace-list"), contentPadding = PaddingValues(bottom = 12.dp)) {
         var any = false
         for (host in fleet.saved) {
             val all = query.isEmpty() || host.profile.name.contains(query, true)
             val rows = if (host.profile.isBridge) host.entries(host.projects.search(if (all) "" else query)) else emptyList()
-            if (rows.isEmpty() && !all) continue
+            val talks = if (host.conversations.able) inSearch(host.conversations.rows.orEmpty(), host.projects.listing, query) else emptyList()
+            if (rows.isEmpty() && !all && talks.isEmpty()) continue
             any = true
             item("header/" + host.id) { ComputerHeading(fleet, host, size) }
             if (!host.profile.isBridge) item(host.id) {
@@ -254,9 +264,15 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, modifier: Modifier) {
                         scope.launch { host.projects.refresh(explicit = true) }
                     }
                 }
-                if (rows.isEmpty() && host.projects.available) item("empty/" + host.id) {
-                    TextButton({ fleet.open(AddProject(host)) }, Modifier.padding(horizontal = 10.dp).testTag("open-folder")) {
-                        Text(t(R.string.space_empty))
+                if (rows.isEmpty() && talks.isEmpty() && host.projects.available) item("empty/" + host.id) {
+                    Column {
+                        TextButton({ fleet.open(AddProject(host)) }, Modifier.padding(horizontal = 10.dp).testTag("open-folder")) {
+                            Text(t(R.string.space_empty))
+                        }
+                        // Whoever closed everything yesterday starts here.
+                        if (host.conversations.able) TextButton({ fleet.resume(host) }, Modifier.padding(horizontal = 10.dp).testTag("resume-empty")) {
+                            Text(t(R.string.resume_menu))
+                        }
                     }
                 }
                 val pending = fleet.starts.filter { it.host === host && !it.listed(host.projects.listing) }
@@ -270,6 +286,20 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, modifier: Modifier) {
                 }
                 for (start in pending.filter { started -> rows.none { it.workspace.root == started.order.source.root } }) {
                     item("start/" + start.id) { StartRow(fleet, start, host.hueOf(start.order.source.root), size) }
+                }
+                if (talks.isNotEmpty()) {
+                    item("talks/" + host.id) { Section(t(R.string.resume_found), Modifier.padding(start = 14.dp, top = 6.dp)) }
+                    refusals[host.id]?.let { note ->
+                        item("talks-note/" + host.id) { Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { ErrorNote(note.words()) } }
+                    }
+                    val belongs = Belongs.of(host.projects.listing, null)
+                    for (talk in talks) item("talk/" + host.id + "/" + talk.agent + "/" + talk.id) {
+                        Box(Modifier.padding(horizontal = 8.dp)) {
+                            ConversationRow(fleet, host, talk, talk.program.label + " · " + visibleText(belongs.project(talk.folder)), now) {
+                                refusals[host.id] = it
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -356,6 +386,7 @@ private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
             if (host.profile.isBridge && host.projects.available) {
                 MenuChoice(R.string.new_space_menu) { menu = false; fleet.newWorkspace(host) }
                 MenuChoice(R.string.open_folder_here) { menu = false; fleet.open(AddProject(host)) }
+                if (host.conversations.able) MenuChoice(R.string.resume_menu, "computer-resume") { menu = false; fleet.resume(host) }
             }
             MenuChoice(if (host.online || host.connecting) R.string.disconnect else R.string.connect) {
                 menu = false

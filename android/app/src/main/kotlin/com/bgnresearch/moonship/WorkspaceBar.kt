@@ -293,6 +293,7 @@ private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit
                     modifier = Modifier.testTag("launch-$command"), onClick = { dismiss(); state.launch(program) })
             }
         }
+        if (host.conversations.able) Choice(G.RotateCcwClock, R.string.resume_menu, "launch-resume") { dismiss(); state.fleet.resume(host) }
         Choice(G.Globe, R.string.browser, "launch-browser") { dismiss(); state.fleet.open(BrowserPage(host)) }
     }
 }

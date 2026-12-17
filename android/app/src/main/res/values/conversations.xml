@@ -1,0 +1,22 @@
+<resources>
+    <string name="resume_menu">Resume a conversation…</string>
+    <string name="resume_title">Resume a conversation</string>
+    <string name="resume_search">Search conversations</string>
+    <string name="resume_other">Other projects</string>
+    <string name="resume_found">Conversations</string>
+    <string name="resume_open">Open</string>
+    <string name="resume_open_said">Open in a tab</string>
+    <string name="resume_running">Running</string>
+    <string name="resume_running_said">Running outside Moonship</string>
+    <string name="resume_chat">Resume as a chat</string>
+    <string name="resume_terminal">Resume in a terminal</string>
+    <string name="resume_none">No conversations to resume here yet</string>
+    <string name="resume_unread">Could not read the conversations.</string>
+    <string name="resume_check">Resuming wasn’t confirmed. Look at the tabs before trying again.</string>
+    <string name="ago_now">now</string>
+    <string name="ago_minutes">%1$dm</string>
+    <string name="ago_hours">%1$dh</string>
+    <string name="ago_days">%1$dd</string>
+    <string name="ago_weeks">%1$dw</string>
+    <string name="ago_years">%1$dy</string>
+</resources>

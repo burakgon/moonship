@@ -1291,4 +1291,208 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(800)
         capture("computer-$theme")
     }
+
+    /** A host with the conversations of the three agents made up (`talks=yes`, sample.py): it tells of them. */
+    private fun resumable(): Computer {
+        assumeTrue(options.getString("talks") == "yes")
+        home()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        waitFor("the computer tells of conversations", 20_000) { host.conversations.able }
+        return host
+    }
+
+    /** The sheet from "+" at the end of the tabs, once it has what the computer told. */
+    private fun sheetFromPlus(host: Computer, picture: String? = null): List<com.bgnresearch.moonship.bridge.Conversation> {
+        press("workspace-new-tab")
+        Thread.sleep(600)
+        if (picture != null) capture(picture)
+        click("launch-resume")
+        waitFor("the sheet") { fleet.panel is ResumeSheet }
+        waitFor("what the computer told", 40_000) { host.conversations.rows != null && !host.conversations.reading }
+        Thread.sleep(900)
+        return ui.runOnUiThread { host.conversations.rows!! }
+    }
+
+    private fun row(id: String) {
+        ui.onNodeWithTag("resume-rows").performScrollToNode(hasTestTag("resume-row-$id"))
+        ui.waitForIdle()
+    }
+
+    private fun keyboardAway() {
+        ui.runOnUiThread {
+            val window = ui.activity.window.decorView
+            ui.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(window.windowToken, 0)
+            window.clearFocus()
+        }
+        Thread.sleep(800)
+    }
+
+    private val shownRows = androidx.compose.ui.test.SemanticsMatcher("a conversation's row") {
+        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("resume-row-") == true
+    }
+
+    /** Resume a conversation, for real: the rows in their order, one found by typing and resumed as a chat; pressed again
+     * it says Open and leads to the same tab, starting nothing; another in a Terminal from its long press; one that runs
+     * outside Moonship refused. */
+    @Test fun resume() {
+        val host = resumable()
+        openMain()
+        val told = sheetFromPlus(host, "resume-plus-$theme")
+        // All 400 came through, whole.
+        assertEquals(told.joinToString("\n") { "${it.agent} ${it.title.take(24)} ${it.folder} ${it.used} ${it.chat} ${it.running}" }, 400, told.size)
+        val archived = told.filter { it.title.startsWith("Archived ") }
+        assertEquals(393, archived.size)
+        for (talk in archived) assertEquals(("Archived %03d: ".format(talk.title.substring(9, 12).toInt()) + ARCHIVED).take(120).trimEnd(), talk.title)
+        fun id(title: String) = told.first { it.title == title }.id
+        val (flaky, socket, picker, startup) = listOf("Flaky bridge test on Linux", "Rename the socket", "Seçiciyi yeniden çiz 🎨", "Profile the startup").map(::id)
+        // Those of the project in front first, then the others under their heading, each newest first.
+        val sheet = ui.runOnUiThread { fleet.panel as ResumeSheet }
+        val shelf = ui.runOnUiThread { shelf(told, Belongs.of(host.projects.listing, sheet.front), "") }
+        assertEquals(listOf(flaky, socket, picker), shelf.here.map { it.id })
+        assertEquals(listOf("Profile the startup", "Rate limits for the routes", "Smaller previews", "Outline the talk"), shelf.other.take(4).map { it.title })
+        val tops = listOf(flaky, socket, picker).map { ui.onNodeWithTag("resume-row-$it").fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(tops.sorted(), tops)
+        ui.onNodeWithText(context.getString(R.string.resume_other)).assertIsDisplayed()
+        capture("resume-sheet-$theme")
+        // Found by typing, in any case: every word has to be there.
+        ui.onNodeWithTag("resume-query").performTextInput("FLAKY linux")
+        ui.waitUntil(10_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().size == 1 }
+        Thread.sleep(500)
+        capture("resume-found-$theme")
+        // A press: as a chat, as the computer says it can; the sheet closes on its tab.
+        click("resume-row-$flaky")
+        var chat = 0
+        waitFor("the conversation as a chat", 60_000) {
+            val room = host.selected?.let(host::chat)
+            chat = room?.terminal ?: 0
+            fleet.panel == null && room?.items?.any { it.kind == "user" && it.text == "Fix the flaky bridge test" } == true
+        }
+        Thread.sleep(1_500)
+        capture("resume-chat-$theme")
+        // Again: the computer says it is open in that tab.
+        val tabs = ui.runOnUiThread { host.sessions.keys.toSet() }
+        var again = sheetFromPlus(host)
+        repeat(15) {
+            if (again.first { it.id == flaky }.terminal == chat) return@repeat
+            ui.runOnUiThread { host.conversations.read() }
+            Thread.sleep(2_000)
+            again = ui.runOnUiThread { host.conversations.rows!! }
+        }
+        assertEquals(chat, again.first { it.id == flaky }.terminal)
+        ui.waitUntil(10_000) {
+            ui.onAllNodes(hasTestTag("resume-row-$flaky") and androidx.compose.ui.test.hasText(context.getString(R.string.resume_open))).fetchSemanticsNodes().isNotEmpty()
+        }
+        capture("resume-open-$theme")
+        click("resume-row-$flaky")
+        waitFor("the same tab in front") { fleet.panel == null && host.selected == chat }
+        assertEquals("nothing started twice", tabs, ui.runOnUiThread { host.sessions.keys.toSet() })
+        // A long press: in a Terminal, where it could also go on as a chat.
+        sheetFromPlus(host)
+        row(socket)
+        ui.onNodeWithTag("resume-row-$socket").performTouchInput { longClick() }
+        ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("resume-in-terminal")).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(1_200)
+        capture("resume-long-$theme")
+        click("resume-in-terminal")
+        waitFor("Codex in a Terminal", 40_000) {
+            fleet.panel == null && host.selectedSession?.screen?.text?.contains("resumed codex $socket") == true
+        }
+        Thread.sleep(800)
+        capture("resume-terminal-$theme")
+        // One that runs outside Moonship: said so, nothing started.
+        val before = ui.runOnUiThread { host.sessions.keys.toSet() }
+        sheetFromPlus(host)
+        row(startup)
+        click("resume-row-$startup")
+        waitFor("the refusal") { (fleet.panel as? ResumeSheet)?.note == ResumeNote.Said(RUNNING) }
+        Thread.sleep(800)
+        capture("resume-running-$theme")
+        assertEquals(before, ui.runOnUiThread { host.sessions.keys.toSet() })
+        assertTrue(ui.runOnUiThread { fleet.panel is ResumeSheet })
+        assertEquals(null, ui.runOnUiThread { host.notice })
+    }
+
+    /** A computer without workspaces (`talks=yes`, no `sample`): "Resume a conversation…" under "Open folder…". Its sheet
+     * says when the computer is gone, and reads again by itself once it is back. */
+    @Test fun resumeEmpty() {
+        assumeTrue(options.getString("talks") == "yes")
+        fixture()
+        ui.runOnUiThread { fleet.settings.selectTheme(theme) }
+        loginDirect()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        waitFor("the computer tells of conversations", 30_000) { host.conversations.able }
+        ui.waitUntil(15_000) {
+            listOf("open-folder", "resume-empty").all { ui.onAllNodes(hasTestTag(it)).fetchSemanticsNodes().isNotEmpty() }
+        }
+        Thread.sleep(800)
+        capture("resume-empty-$theme")
+        click("resume-empty")
+        waitFor("the sheet") { fleet.panel is ResumeSheet }
+        waitFor("what the computer told", 40_000) { host.conversations.rows != null && !host.conversations.reading }
+        ui.waitUntil(10_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().isNotEmpty() }
+        val before = ui.runOnUiThread { host.connectionId }
+        ui.runOnUiThread { host.disconnect() }
+        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("resume-offline")).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(800)
+        capture("resume-offline-$theme")
+        ui.runOnUiThread { host.start() }
+        waitFor("connected again", 30_000) { host.interactive && host.connectionId != before }
+        waitFor("read again on the new connection", 40_000) { host.conversations.rows != null }
+        ui.waitUntil(10_000) {
+            ui.onAllNodes(shownRows).fetchSemanticsNodes().isNotEmpty() && ui.onAllNodes(hasTestTag("resume-offline")).fetchSemanticsNodes().isEmpty()
+        }
+        assertTrue(ui.runOnUiThread { fleet.panel is ResumeSheet })
+        Thread.sleep(800)
+        capture("resume-back-$theme")
+        // The list's search, typed while the computer is away, finds them once it is back.
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("the sheet away") { fleet.panel == null }
+        val again = ui.runOnUiThread { host.connectionId }
+        ui.runOnUiThread { host.disconnect() }
+        waitFor("offline") { !host.interactive }
+        ui.onNodeWithTag("workspace-search").performTextInput("flaky")
+        ui.runOnUiThread { host.start() }
+        waitFor("connected once more", 30_000) { host.interactive && host.connectionId != again }
+        ui.waitUntil(40_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().size == 1 }
+        keyboardAway()
+        capture("resume-search-back-$theme")
+    }
+
+    /** How it looks: the list's search, a computer's menu and its sheet with no project in front, "+" and the sheet. */
+    @Test fun resumeLooks() {
+        val host = resumable()
+        ui.onNodeWithTag("workspace-search").performTextInput("atlas")
+        // The three of the project atlas, after its workspace, under their heading.
+        var found = emptyList<com.bgnresearch.moonship.bridge.Conversation>()
+        waitFor("conversations found", 30_000) {
+            found = inSearch(host.conversations.rows.orEmpty(), host.projects.listing, "atlas")
+            found.size == 3
+        }
+        // Without the keyboard, which leaves a phone on its side no room for the list.
+        keyboardAway()
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("resume-row-${found.last().id}"))
+        ui.waitForIdle()
+        Thread.sleep(800)
+        capture("resume-search-$theme")
+        ui.onNodeWithTag("workspace-search").performTextReplacement("")
+        keyboardAway()
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("computer-${host.id}"))
+        click("computer-${host.id}")
+        Thread.sleep(600)
+        capture("resume-computer-$theme")
+        click("computer-resume")
+        waitFor("the sheet") { fleet.panel is ResumeSheet }
+        waitFor("what the computer told", 40_000) { host.conversations.rows != null && !host.conversations.reading }
+        Thread.sleep(900)
+        capture("resume-sheet-list-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("the sheet away") { fleet.panel == null }
+        Thread.sleep(600)
+        openMain()
+        sheetFromPlus(host, "resume-plus-$theme")
+        capture("resume-sheet-$theme")
+    }
 }
+
+/** The titles of the made-up archive (sample.py's ARCHIVED). */
+private const val ARCHIVED = "measure why the bridge drops the second frame after the phone wakes up from a long sleep, and keep the socket open — ılık İstanbul akşamı"

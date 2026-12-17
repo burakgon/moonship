@@ -31,7 +31,7 @@ book-open bookmark external-link mouse-pointer-click app-window panel-top mouse 
 link-horizontal list-checks list-ordered text-search regex case-sensitive text-wrap
 arrow-up-right arrow-down-left square-plus square-pen log-in log-out
 power scan-line focus fullscreen crosshair target touchpad hand pointer zoom-in zoom-out
-circle-dot circle circle-pause shield shield-off octagon-exclamation-point laptop-minimal-check
+circle-dot circle circle-pause shield shield-off octagon-exclamation-point laptop-minimal-check rotate-ccw-clock
 """.split()
 
 
