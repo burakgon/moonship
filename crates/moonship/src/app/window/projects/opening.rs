@@ -453,6 +453,12 @@ impl Viewer {
             view.request_frame();
             return;
         }
+        // One that is still being made says itself what a lost connection
+        // did to it: the card comes back with its words and files.
+        if job.start.is_some_and(|id| self.starting.making(id)) && !job.route.retired() && Instant::now() < job.deadline {
+            self.project_actions.opening = Some(job);
+            return;
+        }
         if job.route.retired() || job.route.stale() || job.interruptions != job.route.interruptions() {
             self.opening_failed(view, "Disconnected · input discarded");
             return;

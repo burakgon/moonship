@@ -892,6 +892,21 @@ fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_befor
     assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&picture).unwrap());
 }
 
+/// Waits until the scene is as `wanted` says, and tells what it was
+/// instead.
+#[track_caller]
+fn until_scene(app: &mut App, wanted: impl Fn(&str) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let scene = app.scene();
+        if wanted(&scene) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{scene}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// What the menu of "@" on the card offers, by name.
 fn named(app: &mut App) -> Vec<String> {
     let scene = app.scene();
@@ -932,7 +947,8 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     }
     assert_eq!(chip(&mut app, "place"), "New branch from fix/scroll");
     app.ask("commit o");
-    until(|| named(&mut app) == ["scroll.rs"]);
+    until_scene(&mut app, |scene| scene.lines().filter_map(|l| l.strip_prefix("new-menu ")).any(|l| l.ends_with(" scroll.rs | src")));
+    assert_eq!(named(&mut app), ["scroll.rs"]);
     app.ask(RETURN);
     assert_eq!(words(&mut app), "Look at @src/scroll.rs ");
     assert!(app.scene().contains("new-workspace card "), "Return took the name, and did not start");
@@ -1109,7 +1125,7 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
     app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, big.display()));
     app.ask(RETURN);
     // Back as it was, and says so.
-    until(|| app.scene().contains("new-workspace card ") && app.scene().contains("big.bin did not reach studio"));
+    until_scene(&mut app, |scene| scene.contains("new-workspace card ") && scene.contains("big.bin did not reach studio"));
     assert!(marker.exists());
     assert_eq!((words(&mut app), card_files(&mut app)), ("Read the dump".to_owned(), vec!["big.bin".to_owned()]));
     assert!(app.row("studio.Read_the_dump").is_none());

@@ -28,6 +28,21 @@ fn shown(there: &Client) -> String {
     there.ok(&["read", "1"]).replace('\n', "")
 }
 
+/// Waits until Terminal 1 over there shows `words`, and tells what it
+/// showed instead.
+#[track_caller]
+fn until_shown(there: &Client, words: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let screen = shown(there);
+        if screen.contains(words) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{words:?} is not in {screen:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// The files another computer took.
 fn taken(there: &Client) -> Vec<std::path::PathBuf> {
     let Ok(folders) = std::fs::read_dir(there.0.join("state/files")) else { return vec![] };
@@ -62,13 +77,13 @@ fn files_dropped_on_a_terminal_of_another_computer_go_over_and_their_paths_there
     let (there_picture, there_notes) = (there.iter().find(|p| p.ends_with("login (1).png")).unwrap(), there.iter().find(|p| p.ends_with("notes.txt")).unwrap());
     assert_eq!(std::fs::read(there_picture).unwrap(), std::fs::read(&picture).unwrap());
     let written = format!("{} and {}", quoted(there_picture), quoted(there_notes));
-    until(|| shown(&pair.there).contains(&written));
+    until_shown(&pair.there, &written);
     assert!(!shown(&pair.there).contains(&quoted(&picture)), "{}", shown(&pair.there));
     // A picture pasted there goes over so too.
     app.ask(&format!("paste-picture {}", picture.display()));
     until(|| taken(&pair.there).iter().any(|p| p.ends_with("Pasted Picture 1.png")));
     let pasted = taken(&pair.there).into_iter().find(|p| p.ends_with("Pasted Picture 1.png")).unwrap();
-    until(|| shown(&pair.there).contains(&quoted(&pasted)));
+    until_shown(&pair.there, &quoted(&pasted));
 }
 
 #[test]
