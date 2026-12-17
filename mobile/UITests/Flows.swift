@@ -4732,15 +4732,37 @@ final class Flows: XCTestCase {
         let listed = app.buttons["listed-conversation-Rate limits for the routes"].firstMatch
         XCTAssertTrue(listed.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Conversations"].exists, app.debugDescription)
+        XCTAssertTrue(listed.label.hasSuffix("Claude Code · Orbit"), listed.label)
         capture("List search", fold: false)
         listed.tap()
         XCTAssertTrue(terminalShows("Stand-in Claude Code in a terminal"), app.debugDescription)
     }
 
-    /// For the pictures: the sheet from the +, found by typing, and the
-    /// list's search (MS_TEST_CONVERSATIONS=1).
+    /// For the pictures: the list's search, which reads the conversations by
+    /// itself before any sheet did; the sheet from the +, found by typing and
+    /// finding nothing (MS_TEST_CONVERSATIONS=1).
     func testResumeAConversationLooksAsTheAppDoes() throws {
-        try startConversations()
+        try startConversations(list: true)
+        let search = element("workspace-search")
+        search.tap()
+        search.typeText("socket")
+        let listed = app.buttons["listed-conversation-Rename the socket"].firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Conversations"].exists, app.debugDescription)
+        XCTAssertTrue(listed.label.hasSuffix("Codex · Projects"), listed.label)
+        capture("List search", fold: false)
+        // A press there does what it does in the sheet: Codex is not here.
+        listed.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(
+            alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Codex is not installed")).count > 0,
+            alert.debugDescription)
+        capture("Refused from the list", fold: false)
+        alert.buttons["OK"].tap()
+        button("Clear").tap()
+
+        openShellWorkspace()
         openResumeSheet(picture: "New tab")
         capture("Resume a conversation", fold: false)
         let field = element("resume-search")
@@ -4748,15 +4770,25 @@ final class Flows: XCTestCase {
         field.typeText("bridge")
         XCTAssertTrue(conversation("Skip idle frames").waitForNonExistence(timeout: 5), app.debugDescription)
         capture("Found", fold: false)
+        field.typeText(" nowhere")
+        XCTAssertTrue(conversation("Flaky bridge test on Linux").waitForNonExistence(timeout: 5), app.debugDescription)
+        capture("Nothing found", fold: false)
         button("Close").tap()
-        showList()
-        let search = element("workspace-search")
-        search.tap()
-        search.typeText("socket")
+    }
+
+    /// A computer that can resume and has nothing to resume says so
+    /// (MS_TEST_PROJECTS=1 without MS_TEST_CONVERSATIONS).
+    func testResumeAConversationSaysWhenThereIsNone() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MS_TEST_CONVERSATIONS"] == "1", "Without conversations.")
+        try startProjectFixture()
+        button("workspace-new-tab").tap()
+        let item = app.buttons["Resume a conversation…"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
+        item.tap()
         XCTAssertTrue(
-            app.buttons["listed-conversation-Rename the socket"].firstMatch.waitForExistence(timeout: 10),
+            app.staticTexts["No conversations to resume here yet"].firstMatch.waitForExistence(timeout: 10),
             app.debugDescription)
-        capture("List search", fold: false)
+        capture("Nothing to resume", fold: false)
     }
 
     /// In Turkish, from the computer's menu in the list.
