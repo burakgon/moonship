@@ -494,7 +494,15 @@ fn a_chat_shows_its_terminal_from_the_tabs_menu() {
 /// Claude Code typed in a shell, as most people start it: only its own word
 /// names it. The Terminal's id, and what types there and waits for an answer.
 fn typed_claude(host: &Client) -> (String, impl Fn(&str, &str)) {
-    install_in(host, "claude", include_str!("../chat/claude.pl"));
+    let (id, say) = typed(host, "claude", include_str!("../chat/claude.pl"));
+    say("claude", "Stand-in Claude Code in a terminal");
+    say("begun in a terminal", "answered");
+    (id, say)
+}
+
+/// A shell in a Terminal, where the agent `name` is the stand-in `script`.
+fn typed(host: &Client, name: &str, script: &str) -> (String, impl Fn(&str, &str)) {
+    install_in(host, name, script);
     let path = format!("{}:/usr/bin:/bin", host.0.display());
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
@@ -505,8 +513,6 @@ fn typed_claude(host: &Client) -> (String, impl Fn(&str, &str)) {
         host.ok(&["write", &terminal, &format!("{words}\r")]);
         until(|| host.ok(&["read", &terminal]).contains(shown));
     };
-    say("claude", "Stand-in Claude Code in a terminal");
-    say("begun in a terminal", "answered");
     (id, say)
 }
 
@@ -627,6 +633,57 @@ fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
     say("and more of it", "answered");
     see(&mut app, "Terminal answer to: and more of it");
     assert_eq!(app.scene().matches("Terminal answer to: begun in a terminal").count(), 1, "{}", app.scene());
+}
+
+/// Codex typed in a shell: its conversation is a chat from its first message
+/// on, with its own model and modes, and what it asks is answered there.
+#[test]
+fn a_codex_in_a_terminal_shows_as_a_chat_with_its_own_choices_and_cards() {
+    let host = Client::new();
+    let (id, say) = typed(&host, "codex", include_str!("../chat/shared.pl"));
+    say("codex", "Stand-in Codex in a terminal");
+    let mut app = open(&host);
+    app.ask("focus in");
+    assert!(!app.scene().contains("\nbutton show-"), "nothing was said yet: {}", app.scene());
+    say("begun in a terminal", "You said: begun in a terminal");
+    see(&mut app, "\nbutton show-chat ");
+    until(|| {
+        app.click("button show-chat");
+        app.scene().contains("\ntalk-text ")
+    });
+    see(&mut app, "You said: begun in a terminal");
+    see(&mut app, "\ntalk-dock model ");
+    app.click("talk-dock model");
+    assert_eq!(app.menu(), ["GPT-6.3-Astra — Our most capable", "GPT-6-Mini", "Low", "Medium", "High"]);
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    app.click("talk-dock mode");
+    assert_eq!(app.menu(), ["Default", "Plan"]);
+    app.choose("Plan");
+    // A card takes no key at first: what is pressed was meant for before it.
+    let answer = |app: &mut App, words: &str, title: &str| {
+        app.ask(&format!("commit {words}"));
+        press(app, 0x24, 0, ["\r"; 3]);
+        until(|| app.scene().lines().any(|l| l.starts_with("talk-ask ") && l.contains(title) && l.ends_with("guarded false")));
+        press(app, 0x24, COMMAND, ["\r"; 3]);
+    };
+    answer(&mut app, "plan it", "Implement this plan?");
+    see(&mut app, "You said: Implement the plan.");
+    answer(&mut app, "approve cargo bench", "Run this command?");
+    until(|| host.ok(&["read", &id]).contains("answered"));
+    see(&mut app, "Finished.");
+    // Another conversation has its own chat, from its first message on.
+    say("/new", "a new conversation");
+    until(|| !app.scene().contains("\ntalk-") && !app.scene().contains("\nbutton show-"));
+    // One that goes on where nobody else can join it says so, and how to
+    // come to it: in the Terminal.
+    say("/elsewhere", "not here");
+    say("another one", "You said: another one");
+    see(&mut app, "\nbutton show-chat ");
+    until(|| {
+        app.click("button show-chat");
+        app.scene().contains("\ntalk-state ")
+    });
+    see(&mut app, "lost This Codex runs by itself, so its conversation is in the Terminal only.");
 }
 
 #[test]

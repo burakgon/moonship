@@ -516,7 +516,13 @@ pub fn input(text: &str, files: &[J], data: bool) -> J {
 /// and how much that thinks.
 pub fn options(models: &[J], model: &str, effort: &str) -> Vec<J> {
     let option = |id: &str, name: &str, value: &str, shown: &str, choices: Vec<J>| J::obj().with("id", id).with("name", name).with("value", value).with("shown", shown).with("choices", J::Arr(choices));
-    let named = |m: &J| J::obj().with("id", m.str("id").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default()).with("about", m.str("description").unwrap_or_default());
+    let named = |m: &J| {
+        let mut choice = J::obj().with("id", m.str("id").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default());
+        if let Some(about) = m.str("description").filter(|about| !about.is_empty()) {
+            choice.set("about", about);
+        }
+        choice
+    };
     let found = models.iter().find(|m| m.str("id") == Some(model) || m.str("model") == Some(model));
     let shown = found.and_then(|m| m.str("displayName")).unwrap_or(model);
     let mut all = vec![option("model", "Model", model, shown, models.iter().filter(|m| !m.flag("hidden")).map(named).collect())];

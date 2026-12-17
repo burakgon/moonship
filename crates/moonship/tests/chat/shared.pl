@@ -21,7 +21,7 @@ if (grep { $_ eq 'app-server' } @ARGV) { exit 1 }
 my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
 my $alone = grep { $_ eq '--no-daemon' } @ARGV;
 my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0, 0);
-my ($typed, $old, $planned) = ('', 0, 0);
+my ($typed, $old, $planned, $here) = ('', 0, 0, 1);
 
 sub ms { int(Time::HiRes::time() * 1000) }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
@@ -57,7 +57,7 @@ sub note {
     my ($t, $method, %params) = @_;
     give($_, { method => $method, params => { threadId => $t->{id}, %params } }) for grep { $_->{up} && hears($_, $t) } @clients;
 }
-sub begun { my ($name, %more) = @_; my $id = uuid(); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => 1, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', %more } }
+sub begun { my ($name, %more) = @_; my $id = uuid(); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', %more } }
 sub shown_turn { my ($turn) = @_; return { map { $_ => $turn->{$_} } qw(id status error startedAt completedAt durationMs) } }
 sub activity { my ($t) = @_; return { type => $t->{turn} ? 'active' : 'idle', $t->{turn} ? (activeFlags => []) : () } }
 
@@ -263,7 +263,7 @@ sub line {
     if ($line =~ m{^/open (\d+)}) { report('clear=1'); ($thread) = (grep { !$_->{parent} } sort { $a->{n} <=> $b->{n} } values %threads)[$1]; tells($thread); status('idle'); return shown('opened') }
     if ($line eq '/away') { return away() }
     if ($line eq '/back') { opens(); return shown('the server is back') }
-    if ($line eq '/elsewhere') { $thread->{loaded} = 0; return shown('not here') }
+    if ($line eq '/elsewhere') { $here = 0; $thread->{loaded} = 0 if $thread; return shown('not here') }
     if ($line eq '/old') { $old = 1; return shown('older') }
     if ($line =~ m{^/blocked (\w+)}) { status($1 eq 'on' ? 'blocked:kind=permission' : 'done'); return shown("blocked $1") }
     if ($line =~ m{^/mode (\w+) (\w+)}) { chosen($thread, { collaborationMode => { mode => $1, settings => { reasoning_effort => $2 } } }); return shown("mode $1") }
