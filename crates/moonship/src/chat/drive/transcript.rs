@@ -44,8 +44,8 @@ pub struct Transcript {
     /// Messages a client sent, typed into the Terminal for it: their words
     /// and items, and whether Claude has them.
     ours: Vec<(String, String, bool)>,
-    /// The tool Claude asked for last and has no result of yet.
-    asked: Option<(String, String, J)>,
+    /// The tools Claude asked for and has no result of yet.
+    asked: Vec<(String, String, J)>,
     /// The model that answered last, and the context it was given.
     pub model: Option<String>,
     pub used: Option<f64>,
@@ -96,6 +96,13 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 impl Transcript {
     pub fn new(folder: &str) -> Transcript {
         Transcript { folder: folder.to_owned(), ..Transcript::default() }
+    }
+
+    /// The reader of the conversation that follows this one in the same
+    /// Terminal (/clear): the model, and the messages typed there that it
+    /// may write down yet, go on.
+    pub fn anew(&mut self, folder: &str) -> Transcript {
+        Transcript { folder: folder.to_owned(), model: self.model.take(), ours: std::mem::take(&mut self.ours), ..Transcript::default() }
     }
 
     /// Whether a line may tell anything: most of a transcript's bytes are
@@ -169,8 +176,10 @@ impl Transcript {
 
     /// The tool Claude asked to use last, with no result yet: its step's
     /// id, its name and what it is given.
+    /// The one tool asked for with no result yet: none when there are
+    /// several, as what is asked about then is not known from here.
     pub fn asked(&self) -> Option<&(String, String, J)> {
-        self.asked.as_ref()
+        self.asked.first().filter(|_| self.asked.len() == 1)
     }
 
     /// Ends the turn that runs, as `how`: nothing more of it will come.
@@ -200,7 +209,7 @@ impl Transcript {
         let ms = ms.unwrap_or(when - turn.began).max(0.0);
         self.set(J::obj().with("id", turn.id.as_str()).with("kind", "turn").with("began", turn.began).with("end", how).with("ms", ms));
         self.steps.retain(|_, open| open.behind);
-        self.asked = None;
+        self.asked.clear();
         self.ended = Some((String::new(), turn.id));
     }
 
@@ -302,7 +311,7 @@ impl Transcript {
         let id = block.str("id").unwrap_or_default().to_owned();
         let name = block.str("name").unwrap_or_default().to_owned();
         let input = block.get("input").cloned().unwrap_or_default();
-        self.asked = Some((id.clone(), name.clone(), input.clone()));
+        self.asked.push((id.clone(), name.clone(), input.clone()));
         match name.as_str() {
             // Asked of the person: a card, not a step.
             "AskUserQuestion" | "ExitPlanMode" => return,
@@ -332,9 +341,7 @@ impl Transcript {
 
     fn result(&mut self, block: &J, record: &J, when: f64) {
         let id = block.str("tool_use_id").unwrap_or_default().to_owned();
-        if self.asked.as_ref().is_some_and(|(asked, _, _)| *asked == id) {
-            self.asked = None;
-        }
+        self.asked.retain(|(asked, _, _)| *asked != id);
         let Some(open) = self.steps.remove(&id) else { return };
         let told = record.get("toolUseResult").cloned().unwrap_or_default();
         let result = if matches!(told, J::Obj(_)) { told.clone() } else { J::obj() };

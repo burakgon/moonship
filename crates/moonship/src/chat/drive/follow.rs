@@ -208,9 +208,7 @@ impl Follow {
                 let id = format!("note-{}", &told.session[..8.min(told.session.len())]);
                 self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", "A new conversation began in the Terminal.")));
             }
-            let model = self.reader.model.take();
-            self.reader = Transcript::new(&told.folder);
-            self.reader.model = model;
+            self.reader = self.reader.anew(&told.folder);
             self.path = None;
             self.file = None;
             self.read = 0;
@@ -252,7 +250,11 @@ impl Follow {
         // Claude Code writes the tool it asks for down once it is answered:
         // the screen and the Status tell what it is until then.
         let approval = self.told.kind == "permission" || (self.told.kind.is_empty() && !self.reader.asked().is_some_and(|(_, name, _)| matches!(name.as_str(), "AskUserQuestion" | "ExitPlanMode")));
-        match self.reader.asked().cloned() {
+        // The tool written down is the one asked about only if the screen
+        // shows it; else the card is what the screen shows.
+        let screen = self.screen().ok();
+        let tool = self.reader.asked().filter(|(_, name, input)| matches!(name.as_str(), "AskUserQuestion" | "ExitPlanMode") || screen.as_ref().is_some_and(|s| shows_tool(s, name, input)));
+        match tool.cloned() {
             Some((step, name, input)) if name == "AskUserQuestion" => {
                 let question = input.arr("questions").first().cloned().unwrap_or_default();
                 let choices: Vec<&str> = question.arr("options").iter().filter_map(|o| o.str("label")).collect();
@@ -739,6 +741,23 @@ impl Driver for Follow {
 
 /// Whether the prompt shows what was pasted: its beginning, or Claude
 /// Code's short form of a long paste.
+/// Whether the screen shows the tool Claude wrote down: a line of its
+/// command, or the name of the file it writes.
+fn shows_tool(screen: &vt::Screen, name: &str, input: &J) -> bool {
+    let rows: Vec<String> = (0..screen.size().1 as usize)
+        .map(|at| screen.line(at).iter().map(|cell| Some(screen.text(cell)).filter(|t| !t.is_empty()).unwrap_or(" ")).collect())
+        .collect();
+    let on = |words: &str| !words.is_empty() && rows.iter().any(|row| row.contains(words));
+    match name {
+        "Bash" => input.str("command").unwrap_or_default().lines().map(|l| l.trim().chars().take(24).collect::<String>()).any(|l| on(&l)),
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
+            let path = input.str("file_path").or_else(|| input.str("notebook_path")).unwrap_or_default();
+            on(path.rsplit('/').next().unwrap_or_default())
+        }
+        _ => false,
+    }
+}
+
 fn shows(draft: &str, words: &str) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     // The prompt's first row holds the first line, or its start.

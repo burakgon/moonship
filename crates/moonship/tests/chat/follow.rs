@@ -125,6 +125,10 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     records(&ms, "ask", &[user("u-write", "Write it", "02:00"), tool("a-write", "toolu_write", "Write", &input, "02:01")]);
     say(&ms, &id, "status working", "told", 2);
     say(&ms, &id, "append ask", "appended", 2);
+    // Its dialog names the file, as Claude Code's does.
+    ms.ok(&["write", &id, "notes.txt"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("notes.txt")));
+    ms.ok(&["write", &id, "\x15"]);
     say(&ms, &id, "status blocked kind=permission", "told", 3);
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(card.contains(r#""of":"allow","title":"Write this file?""#) && card.contains(r#""diff":"--- /dev/null\n+++ b/notes.txt"#), "{card}");
@@ -365,12 +369,15 @@ fn a_message_taken_lets_the_next_go_at_once_one_left_in_the_prompt_is_unsure_and
     shows(&ms, &id, "❯ Try \"refactor <filepath>\"");
     // A command is sent once the prompt lets it go, and what follows goes
     // at once: into the new conversation, after a note.
+    say(&ms, &id, "slow", "slow", 1);
     let at = Instant::now();
     client.ask(r#"{"do":"send","text":"/clear"}"#);
     client.ask(r#"{"do":"send","text":"said after clearing"}"#);
     let lines = client.until(|l| l.contains("Terminal answer to: said after clearing")).join("\n");
     assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
-    assert!(lines.contains("A new conversation began in the Terminal.") && lines.contains(r#""text":"/clear","files":[],"key""#), "{lines}");
+    // Once: what was typed for the chat is not told again as the Terminal's.
+    assert!(!lines.contains(r#""text":"said after clearing","files":[],"state":"sent","by":"Terminal""#), "{lines}");
+    assert!(lines.contains("A new conversation began in the Terminal.") && !lines.contains("unsure") && !log(&ms).contains("stash"), "{lines}");
     // A picker opened there: the chat says so and leads there; a message
     // meanwhile does not go.
     client.ask(r#"{"do":"send","text":"/model"}"#);
@@ -391,7 +398,12 @@ fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next(
     boxed(&ms, &id);
     let (mut client, _) = Client::reach(&ms, &id);
     let mut all = Vec::new();
+    // Two commands written down at once: which one is asked about is the
+    // screen's to tell.
+    let command = |n: &str| format!(r#"{{"command":"printf {n}"}}"#);
+    records(&ms, "two", &[user("u-two", "Run both", "04:00"), tool("a-1", "toolu_a", "Bash", &command("first"), "04:01"), tool("a-2", "toolu_b", "Bash", &command("second"), "04:01")]);
     say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "append two", "appended", 1);
     say(&ms, &id, "status blocked kind=permission", "told", 2);
     ms.ok(&["write", &id, "menu first\r"]);
     all.extend(client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)));

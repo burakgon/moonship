@@ -57,7 +57,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $n = 0;
     # Key by key, as a real one: Esc stops what it does.
     system('stty', '-icanon') if -t STDIN;
-    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf) = ('', 0, '', undef, 0, '', 0, 0, 0, 0);
+    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0);
     my ($rows, $cols) = ((-t STDIN ? `stty size` : '') =~ /^(\d+) (\d+)/);
     ($rows, $cols) = (24, 80) unless $rows;
     my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
@@ -117,12 +117,16 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($deaf) { $deaf = 0; next }
         my $line = defined $pasted ? $typed =~ s/\[Pasted text #\d+ \+\d+ lines\]/$pasted/r : $typed;
         ($typed, $pasted) = ('', undef);
+        $draw->();
         utf8::decode($line);
         next if $line eq '';
         if ($line eq '/exit') { print "\e[r"; exit 0 }
         if ($line eq 'box') { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->(); $say->('boxed'); next }
         # A new conversation, as /clear begins one: told the Terminal.
-        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; $report->(); $say->('cleared'); next }
+        # Told `slow`, the next /clear tells the Terminal only after the
+        # message that follows it, as a slow hook of Claude Code's does.
+        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
+        if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
         if ($line =~ /^menu(?: (\w+))?$/) { $menu = $1 // 'file'; $draw->(); next }
         if ($line eq '/model') { $picker = 1; $draw->(); next }
         if ($line eq 'swallow') { $swallow = 1; $say->('swallowing'); next }
@@ -149,6 +153,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => $line } }), "\n";
         print $t $json->encode({ type => 'assistant', uuid => "ta-$$-$n", timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }), "\n";
         close $t;
+        if ($late) { $late = 0; $report->() }
         $say->('answered'); $draw->();
     }
     print "\e[r";
