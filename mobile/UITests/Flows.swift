@@ -3931,9 +3931,14 @@ final class Flows: XCTestCase {
             press(allow)
             XCTAssertTrue(said("Finished.").waitForExistence(timeout: 20), app.debugDescription)
             capture("\(name) went on", fold: false)
+            if program == "agy" {
+                write("list 12", in: element("chat-field"))
+                XCTAssertTrue(said("Step 12").waitForExistence(timeout: 20), app.debugDescription)
+                capture("A list of twelve", fold: false)
+            }
             button("change-form").tap()
             XCTAssertTrue(grid.waitForExistence(timeout: 10), app.debugDescription)
-            XCTAssertTrue(shows("Finished."), grid.debugDescription)
+            XCTAssertTrue(shows(program == "agy" ? "12. Step 12" : "Finished."), grid.debugDescription)
             button("workspace-menu").tap()
             button("Close tab").tap()
             button("confirm-close").tap()

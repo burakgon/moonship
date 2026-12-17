@@ -156,8 +156,10 @@ fn nothing_has_to_be_waited_for_and_several_are_on_their_way_at_once() {
     maybe_save_frame(&mut app, &host.0, "two-on-their-way");
     gate.open();
     // The window goes to the one the user waits for, and only there.
-    until(|| app.row("local.Second_thing").is_some_and(|row| row.front));
-    until(|| app.row("local.First_thing").is_some_and(|row| !row.front && row.terminal != "0"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !(app.row("local.Second_thing").is_some_and(|row| row.front) && app.row("local.First_thing").is_some_and(|row| !row.front && row.terminal != "0")) {
+        assert!(std::time::Instant::now() < deadline, "{}\n{}\n{}", app.scene(), git(&host, &["worktree", "list"]), host.ok(&["layout"]));
+    }
     assert!(!app.scene().contains("\nstarting "));
     assert_eq!(git(&host, &["worktree", "list"]).lines().count(), 3);
 }

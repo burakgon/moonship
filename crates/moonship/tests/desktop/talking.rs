@@ -579,20 +579,12 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
     say("start Burns early burns", "started");
     let mut app = open(&host);
     app.ask("focus in");
-    let chat = |app: &mut App, words: &str| {
-        see(app, "\nbutton show-chat ");
-        until(|| {
-            app.click("button show-chat");
-            app.scene().contains("\ntalk-text ")
-        });
-        see(app, words);
-    };
-    chat(&mut app, "Terminal answer to: begun in a terminal");
+    show_chat(&mut app, "Terminal answer to: begun in a terminal");
     // Its list has nothing to talk with: the Terminal, where one is chosen.
     host.ok(&["write", &id, "park Landing\r"]);
     until(|| !app.scene().contains("\ntalk-") && !app.scene().contains("\nbutton show-"));
     host.ok(&["write", &id, "1"]);
-    chat(&mut app, "Background answer to: early burns");
+    show_chat(&mut app, "Background answer to: early burns");
     assert!(!app.scene().contains("begun in a terminal"), "{}", app.scene());
     // What is written goes to the one shown.
     app.ask("commit and land");
@@ -607,7 +599,7 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
     until(|| host.ok(&["layout"]).contains("talks "));
     app.hold(false);
     // Or it hears of the list first, and shows the Terminal till asked.
-    chat(&mut app, "Terminal answer to: begun in a terminal");
+    show_chat(&mut app, "Terminal answer to: begun in a terminal");
     assert!(!app.scene().contains("early burns") && !app.scene().contains("and land"), "{}", app.scene());
     app.ask("commit and back");
     press(&mut app, 0x24, 0, ["\r"; 3]);
@@ -620,12 +612,7 @@ fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
     let (_, say) = typed_claude(&pair.there);
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
-    see(&mut app, "\nbutton show-chat ");
-    until(|| {
-        app.click("button show-chat");
-        app.scene().contains("\ntalk-text ")
-    });
-    see(&mut app, "Terminal answer to: begun in a terminal");
+    show_chat(&mut app, "Terminal answer to: begun in a terminal");
     // Lost and back, it is the same conversation, still shown as a chat.
     pause_bridge(&pair).disconnect();
     see(&mut app, "lost The connection to the chat was lost.");
@@ -633,6 +620,15 @@ fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
     say("and more of it", "answered");
     see(&mut app, "Terminal answer to: and more of it");
     assert_eq!(app.scene().matches("Terminal answer to: begun in a terminal").count(), 1, "{}", app.scene());
+}
+
+/// Presses the button that shows the Terminal in front as a chat, until the
+/// window has `what`: it is there only while the Terminal has a conversation.
+fn show_chat(app: &mut App, what: &str) {
+    until(|| {
+        app.answer("click-on button show-chat");
+        app.scene().contains(what)
+    });
 }
 
 /// Says `words` in the chat in front, and gives what that asks its main
@@ -669,12 +665,7 @@ fn an_antigravity_in_a_terminal_shows_as_a_chat_whose_links_open_files() {
     };
     called(&mut app, "Antigravity");
     say("begun in a terminal", "You said: begun in a terminal");
-    see(&mut app, "\nbutton show-chat ");
-    until(|| {
-        app.click("button show-chat");
-        app.scene().contains("\ntalk-text ")
-    });
-    see(&mut app, "You said: begun in a terminal");
+    show_chat(&mut app, "You said: begun in a terminal");
     see(&mut app, "Gemini 4 Neon (Low)");
     answer(&mut app, "approve cargo bench", "Run this command?");
     until(|| host.ok(&["read", &id]).contains("Answered from another device."));
@@ -742,12 +733,7 @@ fn a_codex_in_a_terminal_shows_as_a_chat_with_its_own_choices_and_cards() {
     app.ask("focus in");
     assert!(!app.scene().contains("\nbutton show-"), "nothing was said yet: {}", app.scene());
     say("begun in a terminal", "You said: begun in a terminal");
-    see(&mut app, "\nbutton show-chat ");
-    until(|| {
-        app.click("button show-chat");
-        app.scene().contains("\ntalk-text ")
-    });
-    see(&mut app, "You said: begun in a terminal");
+    show_chat(&mut app, "You said: begun in a terminal");
     see(&mut app, "\ntalk-dock model ");
     app.click("talk-dock model");
     assert_eq!(app.menu(), ["GPT-6.3-Astra — Our most capable", "GPT-6-Mini", "Low", "Medium", "High"]);
@@ -767,11 +753,7 @@ fn a_codex_in_a_terminal_shows_as_a_chat_with_its_own_choices_and_cards() {
     // come to it: in the Terminal.
     say("/elsewhere", "not here");
     say("another one", "You said: another one");
-    see(&mut app, "\nbutton show-chat ");
-    until(|| {
-        app.click("button show-chat");
-        app.scene().contains("\ntalk-state ")
-    });
+    show_chat(&mut app, "\ntalk-state ");
     see(&mut app, "lost This Codex runs by itself, so its conversation is in the Terminal only.");
 }
 
