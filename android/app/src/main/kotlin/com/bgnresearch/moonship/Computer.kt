@@ -96,6 +96,7 @@ internal class Computer(
     val projects = WorkspaceLibrary(this)
     val ships = ShipBook(this)
     val agents = AgentBook(this)
+    val conversations = ConversationBook(this)
     val browser = WebBrowser(this)
     val standby = Standby(this)
     val facts = mutableStateMapOf<Int, Facts>()

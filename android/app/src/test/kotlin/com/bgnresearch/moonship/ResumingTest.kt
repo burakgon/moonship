@@ -1,0 +1,129 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.Conversation
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import org.junit.Assert.*
+import org.junit.Test
+
+/** "Resume a conversation" as the window has it (`app/finder.rs`, `app/window/resuming.rs`), on the phone. */
+class ResumingTest {
+    private val now = 1_797_000_000_000L
+    private val minute = 60_000L
+
+    private fun talk(title: String, agent: String, folder: String, ago: Long, chat: Boolean = agent != "antigravity",
+        running: Boolean = false, terminal: Int? = null) = Conversation(agent, title, title, folder, now - ago, chat, running, terminal)
+
+    private val orbit = WorkspaceInfo("o", "orbit", "/w/orbit", "orbit", "/w/orbit", "main", listOf(1))
+    private val flaky = WorkspaceInfo("f", "orbit", "/w/orbit", "Flaky test", "/w/.worktrees/flaky", "ms/flaky", listOf(2))
+    private val atlas = WorkspaceInfo("a", "Atlas", "/w/atlas", "atlas", "/w/atlas", "main", listOf(3))
+    private val listing = ProjectListing(listOf(orbit, flaky, atlas), conversations = true)
+
+    private val told = listOf(
+        talk("Flaky bridge test on Linux", "claude", "/w/orbit", 3 * minute),
+        talk("Skip idle frames", "claude", "/w/.worktrees/flaky", 20 * minute, terminal = 2),
+        talk("Profile the startup", "claude", "/w/atlas/crates/core", 40 * minute, running = true),
+        talk("Rename the socket", "codex", "/w/orbit/crates/bridge", 3 * 60 * minute),
+        talk("Smaller previews", "antigravity", "/w/atlas", 7 * 24 * 60 * minute),
+        talk("Outline the talk", "codex", "/home/someone/notes", 5 * 7 * 24 * 60 * minute),
+        // A folder that only begins like the project's is not in it.
+        talk("Orbital mechanics", "claude", "/w/orbit-old", 6 * 7 * 24 * 60 * minute),
+    )
+
+    private fun titles(rows: List<Conversation>) = rows.map { it.title }
+
+    @Test fun thoseOfTheProjectInFrontComeFirstAndTheRestAfterEachNewestFirst() {
+        val shelf = shelf(told, Belongs.of(listing, flaky), "")
+        assertEquals(listOf("Flaky bridge test on Linux", "Skip idle frames", "Rename the socket"), titles(shelf.here))
+        assertEquals(listOf("Profile the startup", "Smaller previews", "Outline the talk", "Orbital mechanics"), titles(shelf.other))
+        assertTrue("a heading between the two", shelf.divided)
+        // Without a project in front, one list and no heading.
+        val all = shelf(told, Belongs.of(listing, null), "")
+        assertEquals(titles(told), titles(all.here + all.other))
+        assertFalse(all.divided)
+        // All of one kind: no heading either.
+        assertFalse(shelf(told.take(2), Belongs.of(listing, orbit), "").divided)
+        assertFalse(shelf(told.drop(2).take(1), Belongs.of(listing, orbit), "").divided)
+    }
+
+    @Test fun anotherProjectIsNamedByTheWorkspaceItIsInElseByItsFolder() {
+        val belongs = Belongs.of(listing, orbit)
+        assertEquals("Atlas", belongs.project("/w/atlas"))
+        assertEquals("Atlas", belongs.project("/w/atlas/crates/core"))
+        assertEquals("orbit", belongs.project("/w/.worktrees/flaky"))
+        assertEquals("notes", belongs.project("/home/someone/notes"))
+        assertEquals("orbit-old", belongs.project("/w/orbit-old/"))
+        assertTrue(belongs.here("/w/orbit/crates/bridge") && belongs.here("/w/.worktrees/flaky"))
+        assertFalse(belongs.here("/w/orbit-old"))
+    }
+
+    @Test fun everyWordTypedIsFoundInTitleAgentProjectOrFolderAsTheAppFindsWords() {
+        fun found(typed: String, front: WorkspaceInfo? = orbit) = shelf(told, Belongs.of(listing, front), typed).let { titles(it.here + it.other) }
+        assertEquals(listOf("Rename the socket", "Outline the talk"), found("codex"))
+        assertEquals(listOf("Rename the socket"), found("SOCKET codex"))
+        assertEquals(listOf("Profile the startup", "Smaller previews"), found("atlas"))
+        assertEquals(listOf("Smaller previews"), found("antigravity atlas"))
+        assertEquals(listOf("Outline the talk"), found("notes talk"))
+        assertEquals(listOf("Skip idle frames"), found("worktrees idle"))
+        assertEquals(emptyList<String>(), found("socket notes"))
+        // Turkish ı and i, upper and lower case, alike.
+        val turkish = listOf(talk("Seçiciyi yeniden çiz 🎨", "claude", "/w/orbit", minute), talk("Işık ayarı", "codex", "/w/İzmir", minute))
+        fun turkishFound(typed: String) = shelf(turkish, Belongs.of(listing, null), typed).other.map { it.title }
+        assertEquals(listOf("Seçiciyi yeniden çiz 🎨"), turkishFound("SECICIYI CIZ"))
+        assertEquals(listOf("Işık ayarı"), turkishFound("isik izmir"))
+        assertEquals(listOf("Işık ayarı"), turkishFound("IŞIK"))
+        assertEquals(listOf("Seçiciyi yeniden çiz 🎨"), turkishFound("claude code"))
+    }
+
+    @Test fun howLongAgoIsSaidInTheShortestWordsAndAComputerAheadOfThePhoneSaysNow() {
+        assertEquals(Ago.Now to 0L, ago(now, now - 59_000))
+        assertEquals(Ago.Now to 0L, ago(now, now + 5 * minute))
+        assertEquals(Ago.Minutes to 12L, ago(now, now - 12 * minute - 30_000))
+        assertEquals(Ago.Hours to 3L, ago(now, now - 3 * 60 * minute - 59 * minute))
+        assertEquals(Ago.Days to 2L, ago(now, now - 2 * 24 * 60 * minute))
+        assertEquals(Ago.Weeks to 5L, ago(now, now - 5 * 7 * 24 * 60 * minute))
+        assertEquals(Ago.Years to 1L, ago(now, now - 366 * 24 * 60 * minute))
+    }
+
+    @Test fun aPressGoesToTheTabThatHasItRefusesOneThatRunsElsewhereAndElseResumesItAsTheComputerCan() {
+        val shown = setOf(2)
+        fun press(row: Conversation, chat: Boolean? = null) = row.press(shown::contains, chat)
+        assertEquals(Press.Show(2), press(told[1]))
+        // Open in a Terminal the phone does not know yet: the computer answers that Terminal.
+        assertEquals(Press.Resume(true), press(told[1].copy(terminal = 9)))
+        assertEquals(Press.Elsewhere, press(told[2]))
+        assertEquals(Press.Elsewhere, press(told[2], chat = false))
+        // As a chat where the computer says it can; in a Terminal where asked, or where it cannot.
+        assertEquals(Press.Resume(true), press(told[0]))
+        assertEquals(Press.Resume(false), press(told[0], chat = false))
+        assertEquals(Press.Resume(false), press(told[4]))
+        assertEquals(Press.Resume(false), press(told[4], chat = true))
+    }
+
+    @Test fun whatALongPressOffersIsWhatTheConversationCanDo() {
+        assertEquals(listOf(true, false), told[0].offers)
+        assertEquals(listOf(false), told[4].offers)
+        assertEquals(emptyList<Boolean>(), told[1].offers)
+        assertEquals(emptyList<Boolean>(), told[2].offers)
+    }
+
+    @Test fun aRefusalIsTheComputersSentenceAndALostAnswerAsksToLookFirst() {
+        assertEquals(ResumeNote.Said("Its folder is gone: /w/gone"), LinkException(Failure.Remote, "Its folder is gone: /w/gone").refusal())
+        assertEquals(ResumeNote.Said("� hidden"), LinkException(Failure.Remote, "\u202e hidden").refusal())
+        for (lost in listOf(LinkException(Failure.Timeout), LinkException(Failure.Offline), LinkException(Failure.Remote, ""), IllegalStateException()))
+            assertEquals(ResumeNote.Own(R.string.resume_check), lost.refusal())
+        assertEquals(ResumeNote.Said(RUNNING), ResumeNote.Said("This conversation is running outside Moonship. Resume it once it has ended there."))
+        // What could not be read says so, with the computer's words where it gave them.
+        assertEquals(ResumeNote.Own(R.string.resume_unread), LinkException(Failure.Timeout).unread())
+        assertEquals(ResumeNote.Said("Update Moonship on this computer."), LinkException(Failure.Remote, "Update Moonship on this computer.").unread())
+    }
+
+    @Test fun theListsSearchShowsAFewThatMatchNewestFirst() {
+        assertEquals(listOf("Flaky bridge test on Linux", "Skip idle frames", "Profile the startup", "Orbital mechanics"),
+            titles(inSearch(told, listing, "claude")))
+        assertEquals(emptyList<String>(), titles(inSearch(told, listing, "")))
+        assertEquals(listOf("Rename the socket"), titles(inSearch(told, listing, "socket")))
+    }
+}
