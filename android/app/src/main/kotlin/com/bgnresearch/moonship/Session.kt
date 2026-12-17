@@ -120,6 +120,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         private set
     var chosen by mutableStateOf(false)
         private set
+    val talk = TalkForm()
     var recovering by mutableStateOf(false)
         private set
     var error by mutableStateOf<Failure?>(null)

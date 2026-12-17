@@ -90,7 +90,8 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     state.asChat?.let { intent ->
         val facts = intent.target.session.facts
         val name = AgentProgram.told(facts.app, facts.program)?.label ?: t(R.string.chat_agent)
-        FormQuestion("chat", t(R.string.chat_form_stops, name), intent.problem, intent.stopping, { state.asChat = null }) { state.continueAsChat(intent) }
+        FormQuestion("chat", t(R.string.chat_form_stops, name), intent.problem, intent.stopping, { state.asChat = null },
+            goesOn = host.chat(intent.target.id) == null) { state.continueAsChat(intent) }
     }
     state.clear?.let { target ->
         Confirm(t(R.string.terminal_clear), t(R.string.terminal_clear_warn, target.session.facts.label), t(R.string.clear),

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.core.content.edit
 import com.bgnresearch.moonship.bridge.Bridge
 import com.bgnresearch.moonship.bridge.BytePipe
 import com.bgnresearch.moonship.bridge.Capability
@@ -156,10 +157,42 @@ internal class Computer(
     private val rooms = HashMap<Int, ChatRoom>()
 
     /** The chat Terminal [id] holds, if the Sidebar names one. */
-    fun chat(id: Int): ChatRoom? {
-        val chat = sidebar.chats[id] ?: return null
-        rooms[id]?.let { room -> if (room.chat == chat) return room else room.close() }
-        return ChatRoom(this, id, chat).also { rooms[id] = it }
+    fun chat(id: Int): ChatRoom? = sidebar.chats[id]?.let { room(id, it, follows = false) }
+
+    /** The conversation that goes on in Terminal [id], as a chat. */
+    fun talk(id: Int): ChatRoom? = if (id in sidebar.chats) null else sidebar.talks[id]?.let { room(id, it, follows = true) }
+
+    private fun room(id: Int, chat: String, follows: Boolean): ChatRoom {
+        val before = rooms[id]
+        if (before != null && before.chat == chat && before.follows == follows) return before
+        val room = ChatRoom(this, id, chat, follows)
+        // A conversation begun anew in its Terminal, as "/clear" does: what is being written stays.
+        if (before != null && before.follows && follows && before.connected && room.draft.isEmpty()) room.write(before.draft)
+        before?.close()
+        rooms[id] = room
+        return room
+    }
+
+    /** Whether a conversation that goes on in its Terminal opens as a chat here: as it was last chosen, a chat until then. */
+    private var talksAsChats: Boolean
+        get() = app.settings.file.getBoolean("talks-chats.$id", true)
+        set(value) = app.settings.file.edit { putBoolean("talks-chats.$id", value) }
+
+    private fun enterTalk(session: Session) = session.talk.enter(session.id in sidebar.talks, talksAsChats)
+
+    /** The person shows the conversation that goes on in [session] as a chat, or its Terminal. Nothing of it is stopped,
+     * and nothing goes to the computer. */
+    fun showTalk(session: Session, asChat: Boolean) {
+        if (session.talk.chat == asChat) return
+        session.talk.choose(asChat)
+        talksAsChats = asChat
+        if (asChat) session.keyboard = false else rooms[session.id]?.takeIf { it.follows }?.close()
+    }
+
+    /** The conversation in the Terminal in view ended: it shows as itself. */
+    fun endTalk(session: Session) {
+        session.talk.end()
+        rooms[session.id]?.takeIf { it.follows }?.close()
     }
 
     val online get() = phase == Phase.Online
@@ -632,13 +665,16 @@ internal class Computer(
         for (id in sessions.keys.toList()) if (id !in ids) {
             sessions.remove(id)?.close()
             facts.remove(id)
+            rooms.remove(id)?.close()
         }
+        val known = selectedSession
         for (id in ids) if (id !in sessions) sessions[id] = Session(this, id)
         if (selected !in ids) {
             if (selected != null) opening = null
             selected = sidebar.focus?.takeIf { it in ids } ?: layout.ordered.firstOrNull()
             if (online) saveSelection()
         }
+        selectedSession?.let { if (it !== known) enterTalk(it) }
         if (pendingClose?.valid == false) cancelClose()
         if (ids.isEmpty()) lostAt = null
         reconcile()
@@ -696,7 +732,8 @@ internal class Computer(
             }
             selected = id
             saveSelection()
-        }
+            enterTalk(next)
+        } else if (!next.talk.decided) enterTalk(next)
         shouldFit = true
         reconcile()
         if (visible && interactive && profile.isBridge) perform(Request.focus(id))

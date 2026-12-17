@@ -138,6 +138,21 @@ class ProtocolTest {
         // 0.18 names the Terminals that hold a chat after both revisions.
         val chats = Writer().apply { long(7); long(0); int(1); int(4); string("0123456789abcdef0123456789abcdef") }.data()
         assertEquals(mapOf(4 to "0123456789abcdef0123456789abcdef"), (Reply.decode(frame + chats) as Reply.Layout).sidebar.chats)
+        // 0.19 names the conversations that go on in their Terminals after the chats, also where there is no chat.
+        val session = "5f2c9d1e-0b7a-4c5e-9a51-9d1f4be0a7c3"
+        val talks = Writer().apply { int(1); int(5); string(session) }.data()
+        (Reply.decode(frame + chats + talks) as Reply.Layout).sidebar.let {
+            assertEquals(setOf(4), it.chats.keys)
+            assertEquals(mapOf(5 to session), it.talks)
+        }
+        val alone = Writer().apply { long(7); long(0); int(0); int(2); int(5); string(session); int(1); string("x") }.data()
+        assertEquals(mapOf(5 to session, 1 to "x"), (Reply.decode(frame + alone) as Reply.Layout).sidebar.talks)
+        assertEquals(emptyMap<Int, String>(), (Reply.decode(frame + chats) as Reply.Layout).sidebar.talks)
+        // A Terminal outside the list, one that holds a chat, the same one twice, and one without a session are refused.
+        for (wrong in listOf(listOf(9 to "a"), listOf(4 to "a"), listOf(5 to "a", 5 to "b"), listOf(5 to ""))) {
+            val bytes = Writer().apply { int(wrong.size); for ((id, said) in wrong) { int(id); string(said) } }.data()
+            assertThrows(LinkException::class.java) { Reply.decode(frame + chats + bytes) }
+        }
         val stranger = Writer().apply { long(7); long(0); int(1); int(9); string("0123456789abcdef0123456789abcdef") }.data()
         assertThrows(LinkException::class.java) { Reply.decode(frame + stranger) }
         assertEquals(2, layout.rows.size)

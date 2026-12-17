@@ -35,7 +35,7 @@ internal class ChatKeep(context: Context, computer: String, chat: String) {
     private val file = context.getSharedPreferences("chats", Context.MODE_PRIVATE)
     private val id = "$computer.$chat"
     /** Files of messages under way, in the app's own folder. */
-    val folder = File(context.filesDir, "chat-outbox/$chat")
+    val folder = File(context.filesDir, "chat-outbox/" + chat.map { if (it.isLetterOrDigit() || it == '-') it else '_' }.joinToString(""))
 
     var draft: String
         get() = file.getString("draft.$id", "").orEmpty()

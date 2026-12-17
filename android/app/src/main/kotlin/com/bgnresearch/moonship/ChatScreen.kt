@@ -134,7 +134,20 @@ private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, mo
         // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
         if (card != null && !question && room.codeBoxCut) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
     }
-    if (!question) ChatComposer(state, session, room)
+    if (question) return
+    if (room.writes) ChatComposer(state, session, room) else if (room.state?.working == true) StopAlone(room)
+}
+
+/** The foot of a conversation that takes no words here: what can be done is to stop it. */
+@Composable
+private fun StopAlone(room: ChatRoom) {
+    val label = t(R.string.chat_stop)
+    Box(Modifier.fillMaxWidth().padding(end = 18.dp, bottom = 16.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text).clickable(role = Role.Button) { room.stop() }
+            .semantics { contentDescription = label }.testTag("chat-stop"), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
+        }
+    }
 }
 
 @Composable
@@ -197,12 +210,14 @@ private fun Said(room: ChatRoom, item: ChatItem) {
             SelectionContainer {
                 Text(item.text, Modifier.widthIn(max = maxWidth * .84f).clip(RoundedCornerShape(20.dp))
                     .background(if (ink.dark) ink.text.copy(alpha = .09f) else Color(0xFFEBEBEC)).padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}"),
-                    color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp)
+                    // Set as the answers are: Material spaces letters wider by itself.
+                    color = ink.text.copy(alpha = if (sending) .6f else 1f), fontSize = ChatSizes.text, lineHeight = 22.sp, letterSpacing = 0.sp)
             }
         }
         // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
         val by = item.json.optString("by")
-        if (by.isNotEmpty() && by != room.by) Text(if (by == "Terminal") t(R.string.chat_in_terminal) else by,
+        // In a conversation that goes on in its Terminal nearly all is said there: only who else did is told.
+        if (by.isNotEmpty() && by != room.by && !(room.follows && by == "Terminal")) Text(if (by == "Terminal") t(R.string.chat_in_terminal) else by,
             Modifier.padding(top = 5.dp, end = 4.dp), color = ink.quiet, fontSize = 13.sp)
         when (item.state) {
             "unsure" -> Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -560,13 +575,20 @@ private fun NoteRow(room: ChatRoom, item: ChatItem) {
         Column(Modifier.weight(1f)) {
             Text(said(item.text), color = ink.text, fontSize = 15.sp, lineHeight = 22.sp)
             item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(said(it), color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp) }
-            // Its action while it still applies: "Go On at 18:00" only while the limit holds.
-            val action = item.json.optJSONObject("action")
-            val applies = action?.optString("id") != "continue-at-reset" || (room.state?.limitUntil ?: 0) > System.currentTimeMillis()
-            if (action != null && applies) Box(Modifier.padding(top = 8.dp).height(36.dp).clip(RoundedCornerShape(12.dp))
-                .background(ink.text.copy(alpha = .08f)).clickable(role = Role.Button) { room.act(item, action.optString("id")) }
-                .padding(horizontal = 13.dp).testTag("act-${item.id}"), contentAlignment = Alignment.Center) {
-                Text(said(action.optString("name")), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+            // What can be done about it, up to three things, while they still apply: "Go On at 18:00" only while the limit holds.
+            val actions = (item.json.optJSONArray("actions")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+                ?: listOfNotNull(item.json.optJSONObject("action"))).take(3)
+                .filter { it.optString("id") != "continue-at-reset" || (room.state?.limitUntil ?: 0) > System.currentTimeMillis() }
+            if (actions.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                actions.forEachIndexed { index, action ->
+                    Box(Modifier.height(36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .08f))
+                        .clickable(role = Role.Button) { room.act(item, action.optString("id")) }
+                        .padding(horizontal = 13.dp).testTag(if (index == 0) "act-${item.id}" else "act-${item.id}-${action.optString("id")}"),
+                        contentAlignment = Alignment.Center) {
+                        Text(said(action.optString("name")), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
             room.actProblem[item.id]?.let { Text(said(it), Modifier.padding(top = 6.dp), color = ink.muted, fontSize = 14.sp) }
         }
