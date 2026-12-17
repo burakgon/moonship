@@ -1554,6 +1554,23 @@ fn a_picture_sent_is_shown_as_itself_and_one_to_send_too() {
     see(&mut app, " asked 2 made 2 failed 0");
 }
 
+#[test]
+fn a_photo_is_read_as_a_drawing_is() {
+    let host = Client::new();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (photo, broken) = (folder.join("photo.jpg"), folder.join("broken.jpg"));
+    let bytes = include_bytes!("photo.jpg");
+    std::fs::write(&photo, bytes).unwrap();
+    std::fs::write(&broken, &bytes[..40]).unwrap();
+    let file = |path: &std::path::Path| format!("{{\"name\":\"photo.jpg\",\"type\":\"image/jpeg\",\"bytes\":1,\"path\":{}}}", quoted(&path.display().to_string()));
+    let said = |id: &str, path| format!("{{\"id\":\"{id}\",\"kind\":\"user\",\"text\":\"What is this?\",\"files\":[{}],\"state\":\"sent\"}}", file(path));
+    let script = format!("{}\n{{\"after\":0,\"set\":[{},{}]}}\n", DONE.lines().next().unwrap(), said("i1", &broken), said("i2", &photo));
+    play(&host, &script);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-pictures 1 0 0 0 0 asked 2 made 1 failed 1");
+}
+
 fn encoded(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let digit = |chunk: &[u8], n: usize| {
