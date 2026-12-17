@@ -47,10 +47,12 @@ impl Gate {
             first.is_some()
         });
         work();
-        // Those that come now find an empty file.
-        let old = self.0.with_extension("old");
-        std::fs::rename(&self.0, &old).unwrap();
-        std::fs::write(&self.0, "").unwrap();
+        // Those that come now find an empty file. It is never missing: a
+        // Git that has just seen one there and cannot open it gives up.
+        let (old, new) = (self.0.with_extension("old"), self.0.with_extension("new"));
+        std::fs::write(&new, "").unwrap();
+        std::fs::hard_link(&self.0, &old).unwrap();
+        std::fs::rename(&new, &self.0).unwrap();
         drop(first);
         // Of several that wait, the first close may let only one go on.
         until(|| writer(&old).is_none());
