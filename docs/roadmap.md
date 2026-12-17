@@ -9,9 +9,8 @@ order can change. Tell us in an
 ## Next
 
 - Codex as a chat. It is built and waits for its first real conversations.
-- Choose the model and how hard it thinks when you start an agent.
 - Bring a workspace up to date with the branch it started from.
-- Paste a picture into the task field.
+- Find an earlier conversation of a folder and go on with it.
 - Undo in the fields of one line.
 
 ## Later

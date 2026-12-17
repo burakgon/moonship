@@ -60,6 +60,7 @@ A Claude Code that you started yourself, by typing `claude` in a shell, shows as
 </picture>
 
 - **You see all of what you allow.** The whole command, the whole change. Nothing is cut short or folded away from a card.
+- **Its questions are cards.** Press a choice or write your own answer. A plan stands whole in the conversation: start on it, or say what to change.
 - **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Drop pictures and files on the field, type **@** for a file and **/** for a command.
 - **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 

@@ -42,6 +42,8 @@ The first chat in a folder asks whether you trust it, as Claude Code’s own pro
 
 A card asks before an edit or a command, as your agent’s mode wants it. It shows everything that would happen, and **Allow** counts only once you have seen its end. Return alone never allows anything: use **⌘Return**. You can also write what it should do instead. An answer counts once, whether you give it here or on your phone. Another agent can read a chat, write to it and stop it, but it can’t allow anything.
 
+When the agent asks you something, its question stands where you write. Press a choice or its digit, or write your own answer in the last row: Return sends it, Shift+Return makes a new line, and Esc leaves the row. Several questions come one after another, “2 of 3”. **Skip** passes one over. A single question has **Stop** there instead, because Claude Code stops when its question isn’t answered; what you wrote is in the field then. A plan stands in the conversation, whole, with a card under it: start on it, or write what to change and press **Keep Planning**.
+
 The conversation belongs to its tab, not to the window. It goes on while Moonship is closed, through an update, and over a lost connection, and it is there again after a restart. Moonship keeps it on that computer, for your account alone, until 30 days after its tab is closed.
 
 For programs: [what is said with a chat](chat.md).
