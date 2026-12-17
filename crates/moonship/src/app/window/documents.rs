@@ -155,6 +155,7 @@ impl Viewer {
                 && let Some(home) = Home::of(bar, review.home.terminal, self.shipping.older())
             {
                 review.home = home;
+                self.notebooks.settle(review);
             }
         }
     }

@@ -163,6 +163,28 @@ impl Review {
         self.edition += 1;
     }
 
+    /// Leaves what is written as it is: there again for the same lines.
+    fn leave(&mut self) {
+        let Some(editor) = self.editor.take() else { return };
+        let body = editor.body.field.value;
+        if editor.index.is_none() && !body.trim().is_empty() {
+            self.drafts.push(Note { body, ..editor.note });
+        }
+    }
+
+    /// What was written while these could not be found comes after them.
+    fn join(&mut self, later: Review) {
+        let before = self.notes.len();
+        self.notes.extend(later.notes);
+        self.drafts.extend(later.drafts);
+        self.removed.extend(later.removed.into_iter().map(|(at, note)| (before + at, note)));
+        if let Some(editor) = later.editor {
+            self.leave();
+            self.editor = Some(Editor { index: editor.index.map(|at| before + at), ..editor });
+        }
+        self.edition += later.edition + 1;
+    }
+
     /// Another version of a file is in view: what is about it goes along.
     pub fn settle(&mut self, place: &Place, diff: &Diff) {
         let editor = self.editor.as_mut().map(|editor| &mut editor.note);
@@ -236,6 +258,19 @@ impl Notebooks {
         } else if let Some(review) = Review::decode(&changes.kept) {
             changes.review = review;
         }
+    }
+
+    /// A review that was opened while its row only stood for its Terminals,
+    /// as just after a window opens, has a name to keep by now: the notes of
+    /// before are there, and those written since stay.
+    pub fn settle(&mut self, changes: &mut Changes) {
+        let since = std::mem::take(&mut changes.review);
+        self.restore(changes);
+        changes.review.join(since);
+        if let (Some(place), Some(diff)) = (changes.place(), &changes.diff) {
+            changes.review.settle(&place, diff);
+        }
+        changes.keep_notes();
     }
 
     pub fn store(&mut self, changes: Changes) {
@@ -390,10 +425,6 @@ impl Changes {
 
     /// Leaves the note as it was. What was typed stays for these lines.
     pub(super) fn leave_note(&mut self) {
-        let Some(editor) = self.review.editor.take() else { return };
-        let body = editor.body.field.value;
-        if editor.index.is_none() && !body.trim().is_empty() {
-            self.review.drafts.push(Note { body, ..editor.note });
-        }
+        self.review.leave();
     }
 }

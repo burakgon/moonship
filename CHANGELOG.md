@@ -26,6 +26,7 @@
 - A second press meant for one question doesn’t answer the next, and what you type on as a card appears stays in the composer.
 - Questions you answered in the terminal no longer show as skipped in the chat.
 - After an update, the chat of a Claude Code that went on meanwhile has what is new at once.
+- Notes you wrote on changes and had not sent are there again, also when you open the changes the moment the window opens.
 
 ## 0.19.0 · 2026-12-17
 

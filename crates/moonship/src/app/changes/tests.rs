@@ -219,6 +219,36 @@ fn closed_reviews_keep_their_notes_for_their_workspace() {
 }
 
 #[test]
+fn notes_are_there_once_the_row_of_a_review_has_its_name_and_those_written_since_stay() {
+    let mut kept = sample();
+    note(&mut kept, 2, "Kept");
+    let connection = kept.connection.clone();
+    let mut books = Notebooks::default();
+    books.store(kept);
+    // Opened as a window has just opened: its row only stands for its
+    // Terminals until the computer tells of its workspaces.
+    let mut ui = sample();
+    (ui.connection, ui.home.workspace) = (connection, "local-1".into());
+    books.restore(&mut ui);
+    assert!(ui.review.notes.is_empty());
+    note(&mut ui, 1, "Since");
+    for _ in 0..3 {
+        ui.review.remove(0);
+        ui.review.bring_back();
+    }
+    ui.write(Some(0));
+    ui.writing_mut().unwrap().body.insert(" then");
+    let edition = ui.review.edition;
+    ui.home.workspace = "orbit".into();
+    books.settle(&mut ui);
+    let words = |ui: &Changes| ui.review.notes.iter().map(|note| note.body.clone()).collect::<Vec<_>>();
+    assert_eq!(words(&ui), ["Kept", "Since"]);
+    assert!(ui.review.edition > edition);
+    ui.save_note();
+    assert_eq!(words(&ui), ["Kept", "Since then"]);
+}
+
+#[test]
 fn every_control_is_in_sight_and_takes_the_press_on_its_middle() {
     let mut ui = sample();
     note(&mut ui, 2, "Look here, please. It says more than fits in one row of a small window.");
