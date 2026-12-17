@@ -164,12 +164,13 @@ pub struct Talk {
     /// Where the field's caret was drawn, for the input method.
     pub caret: Option<Rect>,
     /// The files of the workspace, for "@", as the window last knew them,
-    /// their list being read, the place of the "@" it is read for, and when
-    /// it is to be read: no time once it was.
+    /// their list being read, the place of the "@" it is read for, when it
+    /// is to be read (no time once it was), and how often that failed.
     pub files: Option<std::sync::Arc<crate::review::files::Catalog>>,
     pub(super) files_coming: Option<std::sync::mpsc::Receiver<Option<crate::review::files::Catalog>>>,
     pub(super) files_at: Option<usize>,
     pub(super) files_due: Option<Instant>,
+    pub(super) files_failed: u32,
     /// Whether it has the keys: the Pane in front.
     pub focused: bool,
     /// What its find bar looks for, and how many matches were drawn last.
@@ -264,6 +265,7 @@ impl Talk {
             files_coming: None,
             files_at: None,
             files_due: None,
+            files_failed: 0,
         }
     }
 

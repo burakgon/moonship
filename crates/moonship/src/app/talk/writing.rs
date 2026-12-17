@@ -455,7 +455,7 @@ impl Talk {
     /// Reads the files of the chat's folder for "@", as the Files panel
     /// does: anew for each "@", since the agent makes files meanwhile. What
     /// is known is offered until then, and a reading that failed is made
-    /// again.
+    /// again, less and less often while the same "@" stays.
     pub fn read_files(&mut self, view: View) {
         if let Some(coming) = &self.files_coming {
             match coming.try_recv() {
@@ -466,7 +466,8 @@ impl Talk {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Ok(None) | Err(_) => {
-                    let wait = Duration::from_secs(1);
+                    let wait = Duration::from_secs(1 << self.files_failed.min(5));
+                    self.files_failed += 1;
                     (self.files_coming, self.files_due) = (None, Some(Instant::now() + wait));
                     view.waker().wake_after(wait + Duration::from_millis(2));
                 }
@@ -478,7 +479,7 @@ impl Talk {
             return;
         };
         if self.files_at.replace(at) != Some(at) {
-            self.files_due = Some(Instant::now());
+            (self.files_due, self.files_failed) = (Some(Instant::now()), 0);
         }
         let folder = self.conv.hello.str("folder").unwrap_or_default().to_owned();
         if self.files_due.is_none_or(|at| Instant::now() < at) || folder.is_empty() {
