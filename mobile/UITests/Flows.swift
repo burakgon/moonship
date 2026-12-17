@@ -3779,10 +3779,14 @@ final class Flows: XCTestCase {
         XCTAssertFalse(said("There is an unsent answer").exists, app.debugDescription)
         button("ask-choice-1").tap()
         button("ask-choice-3").tap()
-        let own = app.textFields.firstMatch
+        let own = app.textFields["ask-own"].firstMatch
         own.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         own.typeText("and lint")
+        // A test's own typing sends the keyboard away for a moment.
+        Thread.sleep(forTimeInterval: 2)
         capture("Several choices and words", fold: false)
+        XCTAssertTrue(answer.isHittable, app.debugDescription)
         answer.tap()
         asked("Where does it go out?", "3 of 3")
         button("ask-choice-1").tap()
@@ -3794,7 +3798,7 @@ final class Flows: XCTestCase {
         app.buttons["Submit Answers"].firstMatch.tap()
         XCTAssertTrue(said("Told: Which database").waitForExistence(timeout: 10), app.debugDescription)
         for words in [
-            "Which database should the project use?  half", "Which checks should run before a commit?  Unit tests, Format",
+            "Which database should the project use?  half", "Which checks should run before a commit?  Unit tests, Format, and lint",
             "Where does it go out?  GitHub",
         ] {
             XCTAssertTrue(said(words).waitForExistence(timeout: 5), "\(words): \(app.debugDescription)")

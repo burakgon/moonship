@@ -729,7 +729,7 @@ struct ChatQuestionCard: View {
                             )
                             .chatFont(size: 20).foregroundStyle(on ? Color.primary : Ink.tertiary)
                             TextField("Something else…", text: Binding(get: { own[id] ?? "" }, set: { own[id] = $0 }))
-                                .chatFont(size: 16).focused($writing)
+                                .chatFont(size: 16).focused($writing).accessibilityIdentifier("ask-own")
                                 .onChange(of: own[id] ?? "") {
                                     if !many && !(own[id] ?? "").isEmpty { chosen[id] = [] }
                                 }
