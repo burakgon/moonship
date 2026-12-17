@@ -30,8 +30,10 @@ pub struct Menu {
 impl Menu {
     /// The same ask, however the Terminal's width wraps it.
     pub fn same(&self, other: &Menu) -> bool {
-        let squash = |body: &Option<String>| body.as_deref().map(|b| b.split_whitespace().collect::<Vec<_>>().join(" "));
-        self.question == other.question && self.answers == other.answers && squash(&self.body) == squash(&other.body)
+        // A word longer than a row is broken, too.
+        let squash = |words: &Option<String>| words.as_deref().map(|w| w.split_whitespace().collect::<String>());
+        let answers = |menu: &Menu| menu.answers.iter().map(|(n, words)| (*n, squash(words))).collect::<Vec<_>>();
+        self.question == other.question && answers(self) == answers(other) && squash(&self.body) == squash(&other.body)
     }
 }
 
@@ -101,22 +103,24 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
     let mut answers: Vec<(u32, Option<String>)> = Vec::new();
     let mut at = first;
     while at < rows {
-        let (text, _) = row(screen, at, 0);
+        let (text, bright) = row(screen, at, 0);
         let Some((number, column)) = answer(&text) else { break };
         let mut words = text.chars().skip(column).collect::<String>().trim().to_owned();
         at += 1;
         // Its words go on in the rows below that begin further in, until
-        // one drawn dim tells about it.
-        let mut about = false;
+        // one drawn dim tells about it, where they did not end dim already.
+        let ends_dim = |text: &str, bright: &str| bright.chars().count() < text.chars().count();
+        let (mut about, mut dim) = (false, ends_dim(&text, &bright));
         while at < rows {
             let (more, bright) = row(screen, at, 0);
             let indent = more.chars().take_while(|c| *c == ' ').count();
             if answer(&more).is_some() || more.trim().is_empty() || indent < column {
                 break;
             }
-            about |= bright.trim().is_empty();
+            about |= bright.trim().is_empty() && !dim;
             if !about {
                 words = format!("{words} {}", more.trim());
+                dim = ends_dim(&more, &bright);
             }
             at += 1;
         }
@@ -274,6 +278,14 @@ mod tests {
         let mut unsandboxed = dialog.to_vec();
         unsandboxed[1] = " Bash command (unsandboxed)";
         assert_eq!(super::menu(&screen(&unsandboxed)).unwrap().command, None);
+        // An answer whose words end dim goes on dim.
+        let mut auto = dialog.to_vec();
+        auto.splice(11..11, ["   \x1b[2m2. \x1b[0mYes, and switch to auto mode\x1b[2m · auto mode handles these prompts", "      \x1b[2mfor you"]);
+        let wide = super::menu(&screen(&auto)).unwrap();
+        assert_eq!(wide.answers[1], (2, Some("Yes, and switch to auto mode · auto mode handles these prompts for you".into())));
+        auto[11] = "   \x1b[2m2. \x1b[0mYes, and switch to auto mode\x1b[2m · auto mo";
+        auto[12] = "      \x1b[2mde handles these prompts for you";
+        assert!(super::menu(&screen(&auto)).unwrap().same(&wide), "a word broken is the same one");
         // Folded, or scrolled inside its box: not whole.
         let mut more = dialog.to_vec();
         more.insert(12, " ↑ 4 more lines ");
