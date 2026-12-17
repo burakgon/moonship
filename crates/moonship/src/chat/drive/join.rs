@@ -121,6 +121,11 @@ impl<T: Clone> Outbox<T> {
         Some(Event::Sent(out.id()))
     }
 
+    /// The id the chat knows one by.
+    pub fn id(&self, uuid: &str) -> Option<String> {
+        self.0.get(uuid).map(Out::id)
+    }
+
     /// A message is in the conversation: whether it is one of these, and
     /// what there is to tell of it.
     pub fn found(&mut self, uuid: &str) -> Option<Option<Event>> {

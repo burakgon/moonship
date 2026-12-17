@@ -25,14 +25,18 @@ const PAGE: usize = 100;
 const KIN: usize = 64;
 
 const GONE: &str = "Codex’s server does not answer.";
-/// A turn its server ended by going: Codex calls it interrupted.
-const CUT: &str = "Codex’s server stopped in the middle of this turn. What it did so far is kept.";
+/// A turn its server ended by going: Codex calls it interrupted, with no
+/// end (0.178).
+const CUT: &str = "Codex’s server stopped in the middle of this turn.";
 const ASKS: &str = "Codex asks something in the Terminal.";
 /// One that was started to run without the server, where another runs.
 const ALONE: &str = "This Codex runs by itself, so its conversation is in the Terminal only.";
 const OLD: &str = "This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.";
 /// How often a server that went is looked for once it was away long.
 const SLOWER: Duration = Duration::from_secs(5);
+/// How soon Codex's own program, put in a chat's Terminal before it has a
+/// conversation, begins one there.
+const THERE: Duration = Duration::from_secs(10);
 /// What Codex's own program sends for a yes to its plan.
 const IMPLEMENT: &str = "Implement the plan.";
 /// Commands of that program, which the server knows nothing of.
@@ -49,6 +53,8 @@ enum For {
     /// Something they chose: told if it was not taken.
     Choice,
     Models,
+    /// The newest turn Codex keeps after some were taken back.
+    Kept,
     /// Whether another conversation that asks is a sub-agent's of this one.
     Whose(Beside),
     Rest,
@@ -126,6 +132,10 @@ pub struct Joined {
     /// What the cards of this connection are told by: the server's numbers
     /// for what it asks begin again when it does.
     tag: String,
+    /// Before a chat's own has a conversation: the one its Terminal's
+    /// program began, looked for until the instant, and whether something
+    /// was said in it, which makes it the chat's.
+    there: Option<(Option<String>, Instant, bool)>,
     folder: String,
     socket: Option<Socket>,
     /// Since when the server is away, and when it is looked for next.
@@ -142,6 +152,9 @@ pub struct Joined {
     here: Option<String>,
     /// Turns that ended.
     over_turns: HashSet<String>,
+    /// The person's message each turn began with, by the turn: it goes
+    /// with the turn when that is taken back.
+    opened: HashMap<String, String>,
     active: bool,
     compacting: bool,
     /// It said why it goes slower: shown until the next thing it does.
@@ -183,7 +196,12 @@ impl Joined {
     /// them again is not new. Nothing happens before `start`.
     pub fn own(chat: &str, folder: &str, session: &str, chosen: Chosen, known: &[J]) -> Joined {
         let mut joined = Joined::with(Holder::Chat(Box::new(Own::new(chat, folder, chosen))), session, folder);
+        let mut before: Option<&J> = None;
         for item in known {
+            if let (Some("turn"), Some(turn), Some(user)) = (item.str("kind"), item.str("id").and_then(|id| id.strip_prefix("t-")), before.filter(|b| b.str("kind") == Some("user") && b.get("turn").is_none()).and_then(|b| b.str("id"))) {
+                joined.opened.insert(turn.to_owned(), user.to_owned());
+            }
+            before = Some(item);
             match (item.str("kind"), item.str("id")) {
                 (Some("user"), _) => {
                     let Some(key) = item.str("key") else { continue };
@@ -218,6 +236,7 @@ impl Joined {
             holder,
             session: session.to_owned(),
             tag: String::new(),
+            there: None,
             folder: folder.to_owned(),
             socket: None,
             away: None,
@@ -229,6 +248,7 @@ impl Joined {
             turn: None,
             here: None,
             over_turns: HashSet::new(),
+            opened: HashMap::new(),
             active: false,
             compacting: false,
             trouble: false,
@@ -568,8 +588,9 @@ impl Joined {
                 let mut how = None;
                 if !runs {
                     let (end, why) = match items::ended(&turn) {
-                        // Nobody stopped the one that ran when the server went.
-                        ("stopped", _) if self.here.as_deref() == Some(id) => ("failed", Some(CUT.to_owned())),
+                        // Nobody stopped one that ran when the server went:
+                        // Codex keeps no end for it.
+                        ("stopped", _) if turn.num("completedAt").is_none() => ("failed", Some(CUT.to_owned())),
                         ended => ended,
                     };
                     let end = if turn.str("status").is_none_or(|s| s == "inProgress") { "unknown" } else { end };
@@ -625,6 +646,9 @@ impl Joined {
         let opens = self.turn.as_ref().is_some_and(|now| now.id == turn && !now.told);
         if let Some(told) = item.str("clientId").and_then(|uuid| self.out.found(uuid)) {
             self.events.extend(told);
+            if let Some(id) = item.str("clientId").and_then(|uuid| self.out.id(uuid)).filter(|_| opens) {
+                self.opened.insert(turn.to_owned(), id);
+            }
         } else {
             let mut user = items::user(item);
             if user.str("text").is_none_or(str::is_empty) && user.arr("files").is_empty() {
@@ -636,6 +660,8 @@ impl Joined {
             }
             if !opens {
                 user.set("turn", named(turn));
+            } else if let Some(id) = user.str("id") {
+                self.opened.insert(turn.to_owned(), id.to_owned());
             }
             self.set(user);
         }
@@ -722,6 +748,7 @@ impl Joined {
                 // It tells of every conversation begun while this is here.
                 let thread = params.str("threadId").unwrap_or_default().to_owned();
                 if thread != self.session || thread.is_empty() {
+                    self.began_there(method, &params);
                     return self.beside(thread, id, method, params);
                 }
                 match id {
@@ -754,7 +781,11 @@ impl Joined {
                 self.put_away_plan();
             }
             // A message was taken back in the Terminal, and all that came
-            // after it: the next one here reads what is left.
+            // after it: the next one here reads what is left. A chat's own
+            // asks what is left, and goes on.
+            "thread/reverted" if self.own_ref().is_some() => {
+                self.call("thread/turns/list", self.thread().with("limit", 1.0).with("itemsView", "notLoaded").with("sortDirection", "desc"), For::Kept);
+            }
             "thread/reverted" => self.over = true,
             "item/started" => self.began(params.get("item").cloned().unwrap_or_default(), turn),
             "item/completed" => self.done(&params.get("item").cloned().unwrap_or_default(), turn),
@@ -785,6 +816,8 @@ impl Joined {
                 self.trouble = true;
                 self.events.push(Event::State(J::obj().with("doing", words)));
             }
+            // A chat's own opens it again.
+            "thread/closed" if self.own_ref().is_some() => self.lost(Instant::now()),
             "thread/closed" => self.over = true,
             _ => {}
         }
@@ -969,6 +1002,7 @@ impl Joined {
         match (self.pending.remove(&id), error) {
             (Some(For::Whose(beside)), None) => self.whose(beside, message.get("result").unwrap_or(&J::Null)),
             (Some(For::Models), None) => self.models = message.get("result").map(|r| r.arr("data").to_vec()).unwrap_or_default(),
+            (Some(For::Kept), None) => self.reverted(message.get("result").unwrap_or(&J::Null)),
             (Some(For::Message(uuid)), None) => self.events.extend(self.out.taken(&uuid)),
             (Some(For::Message(uuid)), Some(why)) => self.events.extend(self.out.failed(&uuid, &format!("Codex did not take it: {why}"))),
             (Some(For::Choice), Some(why)) => {
@@ -977,6 +1011,44 @@ impl Joined {
                 self.note(&id, "bad", &format!("Codex did not take it: {why}"));
             }
             _ => {}
+        }
+    }
+
+    /// Before a chat's own has a conversation, what its Terminal's program
+    /// begins: the one begun in the chat's folder as that program started,
+    /// once something is said in it.
+    fn began_there(&mut self, method: &str, params: &J) {
+        let folder = std::fs::canonicalize(&self.folder).ok().filter(|_| self.session.is_empty());
+        let Some((thread, until, said)) = self.there.as_mut().filter(|_| folder.is_some()) else { return };
+        match (method, thread.as_deref()) {
+            ("thread/started", None) if Instant::now() < *until => {
+                let begun = params.get("thread").cloned().unwrap_or_default();
+                let cwd = begun.str("cwd").and_then(|cwd| std::fs::canonicalize(cwd).ok());
+                if !begun.flag("ephemeral") && begun.str("parentThreadId").is_none() && cwd == folder {
+                    *thread = begun.str("id").map(str::to_owned);
+                }
+            }
+            // All that a client not in it hears of a turn begun there.
+            ("thread/status/changed", Some(id)) if params.str("threadId") == Some(id) && params.get("status").and_then(|s| s.str("type")) == Some("active") => *said = true,
+            _ => {}
+        }
+    }
+
+    /// Turns newer than the newest Codex keeps were taken back, with the
+    /// message each began with and all that came in them. A turn's id
+    /// begins with when it began.
+    fn reverted(&mut self, kept: &J) {
+        let newest = kept.arr("data").first().and_then(|turn| turn.str("id")).unwrap_or_default().to_owned();
+        let gone: Vec<String> = self.over_turns.iter().chain(self.turn.iter().map(|turn| &turn.id)).filter(|id| id.as_str() > newest.as_str()).cloned().collect();
+        let mut ids = Vec::new();
+        for turn in &gone {
+            self.over_turns.remove(turn);
+            ids.push(named(turn));
+            ids.extend(self.opened.remove(turn));
+        }
+        self.turn.take_if(|turn| gone.contains(&turn.id));
+        if !ids.is_empty() {
+            self.events.push(Event::Gone(ids));
         }
     }
 
@@ -1002,6 +1074,10 @@ impl Joined {
     /// server is looked for, or why it cannot be is told.
     fn beginning(&mut self, now: Instant) -> bool {
         let Some(signin) = self.own_ref().map(|own| own.signin) else { return true };
+        // The one begun in its Terminal is joined first.
+        if matches!(self.there, Some((Some(_), _, true))) {
+            return false;
+        }
         if self.socket.is_none() {
             // Looked for anew: Codex may have been installed or updated
             // since.
@@ -1130,6 +1206,9 @@ impl Driver for Joined {
         let own = self.own_mut().ok_or("It goes on in its Terminal already.")?;
         let command = own.terminal(&folder, &session)?;
         own.beside = true;
+        if session.is_empty() {
+            self.there = Some((None, Instant::now() + THERE, false));
+        }
         Ok(command)
     }
 
@@ -1140,6 +1219,7 @@ impl Driver for Joined {
             own.beside = false;
             own.signin
         });
+        self.there.take_if(|(_, _, said)| !*said);
         if signin && self.socket.is_some() {
             let _ = self.signed_in(Instant::now() + JOIN);
         }
@@ -1228,6 +1308,16 @@ impl Driver for Joined {
                 }
             }
         } else {
+            // What was said in its Terminal began its conversation: joined
+            // as one found again.
+            if self.session.is_empty()
+                && matches!(self.there, Some((Some(_), _, true)))
+                && let Some((Some(thread), ..)) = self.there.take()
+            {
+                self.session = thread.clone();
+                self.events.push(Event::Session(thread));
+                self.lost(now);
+            }
             // A chat's own never ends with the server: it is looked for
             // again, slower once it was away long, which is said.
             if let Some((since, next)) = self.away {

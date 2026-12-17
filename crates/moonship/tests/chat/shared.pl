@@ -36,6 +36,8 @@ my ($project) = $ENV{PWD} =~ m{([^/]+)/*$};
 $project //= '/';
 my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0, 0);
 my ($typed, $old, $planned, $here, $next, %locks) = ('', 0, 0, 1);
+# The conversation a program in a Terminal that joined the server began there.
+my $there;
 
 sub ms { int(Time::HiRes::time() * 1000) }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
@@ -359,16 +361,17 @@ sub serve {
 # Its Terminal's side.
 sub line {
     my ($line) = @_;
-    if ($joins) { exit 0 if $line eq '/quit'; return shown("typed: $line") }
+    if ($joins) {
+        exit 0 if $line eq '/quit';
+        # Taken back at the server it joined: told there in a moment.
+        if ($line eq '/rewind' && open my $file, '>', "$home/stand-in-rewind") { print $file $ARGV[-1]; close $file; return shown('rewinding') }
+        # In the conversation it began there, said there.
+        if (!grep({ $_ eq 'resume' } @ARGV) && open my $file, '>', "$home/stand-in-say") { print $file $line; close $file }
+        return shown("typed: $line");
+    }
     if ($line =~ m{^/new}) { report('clear=1'); $thread = undef; $next = uuid(); status('idle'); return shown('a new conversation') }
     if ($line =~ m{^/open (\d+)}) { report('clear=1'); ($thread) = (grep { !$_->{parent} } sort { $a->{n} <=> $b->{n} } values %threads)[$1]; titled_anew(); tells($thread); status('idle'); return shown('opened') }
-    if ($line eq '/rewind') {
-        my $turn = pop @{ $thread->{turns} };
-        @{ $thread->{items} } = grep { $_->{turnId} ne $turn->{id} } @{ $thread->{items} };
-        note($thread, 'thread/closed');
-        note($thread, 'thread/reverted');
-        return shown('reverted');
-    }
+    if ($line eq '/rewind') { rewind($thread, 'thread/closed', 'thread/reverted'); return shown('reverted') }
     if ($line eq '/fork') {
         my $from = $thread;
         $next = uuid();
@@ -404,6 +407,13 @@ sub line {
     }
     begins($thread, [{ type => 'text', text => $line }], uuid());
 }
+# The last turn taken back, and all that came in it.
+sub rewind {
+    my ($t, @told) = @_;
+    my $turn = pop @{ $t->{turns} };
+    @{ $t->{items} } = grep { $_->{turnId} ne $turn->{id} } @{ $t->{items} };
+    note($t, $_) for @told;
+}
 sub key {
     my ($key) = @_;
     if ($planned == 2 && $key eq "\e") { $planned = 0; logged('esc', 'plan'); print "\e[2J\e[H"; return shown('the plan stays') }
@@ -424,6 +434,8 @@ else {
 $next = uuid();
 shown('Stand-in Codex in a terminal');
 shown("resumed $ARGV[-1]") if $joins && grep { $_ eq 'resume' } @ARGV;
+# Codex's own program begins a conversation of its own as it starts, at the server it joined.
+if ($joins && !grep({ $_ eq 'resume' } @ARGV) && open my $file, '>', "$home/stand-in-begin") { print $file getcwd(); close $file }
 status('idle');
 while (1) {
     my $wait = @later ? $later[0][0] - Time::HiRes::time() : 60;
@@ -466,4 +478,25 @@ while (1) {
     }
     while (@later && $later[0][0] <= Time::HiRes::time()) { (shift @later)->[1]->() }
     keep() if $daemon;
+    # As Codex 0.178 tells the other clients of one taken back in a Terminal.
+    if ($daemon && open my $file, '<', "$home/stand-in-rewind") {
+        chomp(my $id = <$file> // '');
+        close $file;
+        unlink "$home/stand-in-rewind";
+        rewind($threads{$id}, 'thread/reverted') if $threads{$id};
+    }
+    if ($daemon && open my $file, '<', "$home/stand-in-begin") {
+        chomp(my $cwd = <$file> // '');
+        close $file;
+        unlink "$home/stand-in-begin";
+        $next = uuid();
+        $there = begun(undef, cwd => $cwd);
+        note($there, 'thread/started', thread => thread_of($there));
+    }
+    if ($daemon && $there && open my $file, '<', "$home/stand-in-say") {
+        chomp(my $line = <$file> // '');
+        close $file;
+        unlink "$home/stand-in-say";
+        begins($there, [{ type => 'text', text => $line }], undef);
+    }
 }

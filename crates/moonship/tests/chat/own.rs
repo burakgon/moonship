@@ -259,7 +259,7 @@ fn a_server_that_went_is_started_again_and_the_conversation_goes_on_where_it_was
     if !ended.contains("Codex’s server stopped") {
         ended = client.until(|l| l.contains("Codex’s server stopped")).join("\n");
     }
-    assert!(ended.contains("Codex’s server stopped in the middle of this turn. What it did so far is kept."), "{ended}");
+    assert!(ended.contains("Codex’s server stopped in the middle of this turn."), "{ended}");
     let deadline = Instant::now() + Duration::from_secs(10);
     while server(&ms) == first {
         assert!(Instant::now() < deadline, "started again: {}", log(&ms));
@@ -268,6 +268,33 @@ fn a_server_that_went_is_started_again_and_the_conversation_goes_on_where_it_was
     send(&mut client, "after that");
     assert!(turn(&mut client, "done").contains("You said: after that"));
     assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
+}
+
+/// Gone with the server, as after a restart of the computer: opened again,
+/// the turn it ran was cut, which Codex's record shows by no end.
+#[test]
+fn a_chat_and_its_server_gone_together_say_what_cut_the_turn() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, first) = chat(&ms, &["--first", "slow words"]);
+    let kept = field(&first[0], "chat").unwrap();
+    client.until(|l| l.contains("word3"));
+    let pid = process(&program(&ms, &["--first", "slow words"]).join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid, &server(&ms)]).status().unwrap();
+    drop(client);
+    let exe = ms.dir.join("moonship");
+    let again = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &kept]);
+    let (mut client, lines) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":100}"#);
+    let mut all = lines.join("\n");
+    if !all.contains("Codex’s server stopped") {
+        all += &client.until(|l| l.contains("Codex’s server stopped")).join("\n");
+    }
+    assert!(all.contains(r#""end":"failed""#) && all.contains("Codex’s server stopped in the middle of this turn."), "{all}");
+    // One a person stopped stays stopped.
+    send(&mut client, "slow again");
+    client.until(|l| l.contains("word3"));
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
+    turn(&mut client, "stopped");
 }
 
 #[test]
@@ -302,6 +329,62 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     client.until(|l| l.contains("word40"));
     assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
     turn(&mut client, "stopped");
+    assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
+}
+
+/// Said in its Terminal before the chat's first message, it begins the
+/// chat's conversation as well: the chat goes on in it.
+#[test]
+fn a_conversation_its_terminal_begins_before_the_first_message_is_the_chats() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, first) = chat(&ms, &[]);
+    // Once the server is there, which its program joins.
+    state(&mut client, &first, r#""shown":"GPT-6.3-Astra""#);
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
+    ms.ok(&["write", &id, "typed there\r"]);
+    let said = client.until(|l| l.contains("You said: typed there")).join("\n");
+    assert!(said.contains(r#""text":"typed there""#) && said.contains(r#""by":"Terminal""#), "{said}");
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    send(&mut client, "from the chat");
+    assert!(turn(&mut client, "done").contains("You said: from the chat"));
+    assert!(!log(&ms).contains("thread/start "), "{}", log(&ms));
+    assert_eq!(shown(&ms, &id).matches(r#""text":"typed there""#).count(), 1);
+}
+
+/// Taken back in its Terminal, a message is gone from the chat with all that
+/// came of it, also after the chat was closed and opened again, and the
+/// chat goes on in the same conversation.
+#[test]
+fn what_its_terminal_takes_back_is_gone_from_a_chat_of_its_own_which_goes_on() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, first) = chat(&ms, &["--first", "one"]);
+    let kept = field(&first[0], "chat").unwrap();
+    turn(&mut client, "done");
+    let two = send(&mut client, "two");
+    turn(&mut client, "done");
+    let thread = thread(&ms);
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {thread}"))));
+    ms.ok(&["write", &id, "/rewind\r"]);
+    let gone = client.until(|l| l.contains(r#""gone":"#)).pop().unwrap();
+    assert!(gone.contains(&format!(r#""{two}""#)) && gone.contains(r#""t-"#), "{gone}");
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    send(&mut client, "three");
+    assert!(turn(&mut client, "done").contains("You said: three"));
+    let all = shown(&ms, &id);
+    assert!(all.contains(r#""text":"one""#) && !all.contains(r#""text":"two""#) && !all.contains("You said: two"), "{all}");
+    // Opened again, it is still gone.
+    let pid = process(&program(&ms, &["--first", "one"]).join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    drop(client);
+    let exe = ms.dir.join("moonship");
+    let again = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &kept]);
+    let (_, lines) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":100}"#);
+    let all = lines.join("\n");
+    assert!(all.contains("You said: three") && !all.contains(r#""text":"two""#), "{all}");
     assert_eq!(log(&ms).matches("thread/start").count(), 1, "{}", log(&ms));
 }
 

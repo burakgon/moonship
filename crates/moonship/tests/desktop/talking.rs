@@ -1154,6 +1154,24 @@ fn codex_starts_as_a_chat_of_its_own_from_the_window() {
     let read = host.ok(&["chat", "read", &id, "--json"]);
     assert_eq!(read.matches(r#""text":"approve cargo bench""#).count(), 1, "{read}");
     assert!(!read.contains(r#""by":"Terminal""#), "{read}");
+    // Its Terminal, and back, while it works: nobody is asked, nothing stops.
+    app.ask("commit slow words");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "word3");
+    until(|| app.menu_of(&format!("tab {id}")).iter().any(|item| item == "Show Terminal"));
+    app.choose("Show Terminal");
+    until(|| host.ok(&["read", &id]).contains("resumed "));
+    assert!(!app.scene().contains("form question "), "{}", app.scene());
+    until(|| app.menu_of(&format!("tab {id}")).iter().any(|item| item == "Show as Chat"));
+    app.choose("Show as Chat");
+    see(&mut app, "\ntalk-composer ");
+    assert!(!app.scene().contains("form question "), "{}", app.scene());
+    // Still at work: what is said now is read in the same turn.
+    app.ask("commit meanwhile");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "You said: meanwhile");
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    assert!(read.lines().filter(|l| l.contains(r#""kind":"turn""#) && l.contains(r#""end":"done""#)).count() == 2 && !read.contains(r#""end":"stopped""#), "{read}");
 }
 
 #[test]

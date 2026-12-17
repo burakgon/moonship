@@ -68,11 +68,13 @@ with a conversation of Codex's found again: what was said is read from the serve
 Codex no longer has (a thread without a turn is not kept) is a note, "Codex no longer has this conversation. What was
 said stays here; the next message begins a new one.", and the next message does. `can` has "terminal": `form
 terminal` puts Codex's own program in the Terminal, in the conversation's folder (`codex resume THREAD`, before the first
-message `codex` with the model chosen), as one more client of the same server, without stopping a turn or asking;
+message `codex` with the model chosen, whose conversation, begun in the chat's folder as it starts, is the chat's once
+something is said in it), as one more client of the same server, without stopping a turn or asking;
 what is sent meanwhile goes on to the server, and the Terminal shows it, too. `form chat` ends that program, and the
 chat goes on, a turn and all. Its own sub-agents' questions are answered in the chat. When the server goes, it is
-started again and the conversation joined again, what came meanwhile told once; a turn it cut ends `failed`,
-"Codex’s server stopped in the middle of this turn. What it did so far is kept." What keeps it from beginning is one
+started again and the conversation joined again, what came meanwhile told once; a turn it cut, which Codex keeps
+with no end, ends `failed`, also when the chat went with it, "Codex’s server stopped in the middle of this turn."
+What a person takes back in the Terminal is `gone` with all that came of it (turns newer than the newest Codex keeps). What keeps it from beginning is one
 sentence: "Codex is not installed on this computer.", "This Codex is too old to start as a chat. Update Codex, or start
 it as a Terminal.", "Codex’s server did not start. Start Codex as a Terminal." (after 30 seconds at most), or, not
 signed in, "Codex is not signed in on this computer." with `"signin":true`, whose Sign In shows the Terminal; the
@@ -90,7 +92,8 @@ there. A `.git` file counts as a worktree's only where the repository names that
 the agent does not start: an ask of allow, with no turn, `"trust":true`, `"title":"Do you trust this folder?"`, `what` the repository's main folder (or the folder), `why` "Claude Code
 can read, change and run files here, and settings kept in the folder can run commands without asking.", choices
 `trust` "Trust and Go On" (main) and `deny` "Don’t Trust" (no). The phase is asking and the first words wait in the
-queue. The yes is kept in Moonship's record (never the agent's) and the words go; the no is a note "Claude Code was
+queue. The yes is kept in Moonship's record (never the agent's: Codex itself writes its record for the folder when the
+chat begins a conversation there, as it does for its own program) and the words go; the no is a note "Claude Code was
 not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
 once more. People answer it, as any approval.
 
