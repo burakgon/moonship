@@ -607,6 +607,36 @@ fn what_can_only_be_answered_in_the_terminal_leads_there() {
     until(|| !app.scene().contains("\ntalk-"));
 }
 
+/// An approval its Terminal's screen shows whole has its answers in the chat:
+/// ⌘Return presses the number of the main one there.
+#[test]
+fn an_approval_the_terminal_shows_is_answered_from_the_chat() {
+    let host = Client::new();
+    let (id, say) = typed_claude(&host);
+    let mut app = open(&host);
+    app.ask("focus in");
+    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show as Chat"));
+    app.choose("Show as Chat");
+    see(&mut app, "\ntalk-text ");
+    // Drawn as Claude Code draws, at the size the window gave it.
+    say("box", "boxed");
+    let file = host.0.join("Orbit/b.txt");
+    let record = format!(
+        r#"{{"parentUuid":null,"isSidechain":false,"type":"assistant","message":{{"id":"m-a1","role":"assistant","content":[{{"type":"tool_use","id":"toolu_1","name":"Write","input":{{"file_path":"{}","content":"y\n"}}}}],"stop_reason":"tool_use"}},"uuid":"a1","timestamp":"2026-12-16T15:03:01.000Z"}}"#,
+        file.display()
+    );
+    std::fs::create_dir_all(host.0.join("records")).unwrap();
+    std::fs::write(host.0.join("records/ask.jsonl"), format!("{record}\n")).unwrap();
+    say("status working", "told");
+    say("append ask", "appended");
+    host.ok(&["write", &id, "status blocked kind=permission\r"]);
+    host.ok(&["write", &id, "menu\r"]);
+    see(&mut app, "\ntalk-card choice-1 ");
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| std::fs::read_to_string(host.0.join("claude.log")).is_ok_and(|log| log.lines().any(|l| l == "chose 1")));
+    until(|| answer_of(&host, &id, "ask-toolu_1").is_some_and(|a| a.contains(r#""choice":"1""#)));
+}
+
 /// A chat that has its Terminal starts the agent anew in its other form: at
 /// work it is asked about first. A No leaves it alone, a Yes stops it as one
 /// Esc does.

@@ -123,7 +123,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # What was put aside comes back once a message went.
         ($typed, $stash) = ($stash, '') if $stash ne '';
         if ($swallow) { $swallow = 0; $draw->(); next }
-        if ($working) {
+        # Drawn as Claude Code draws, it keeps what comes while it works.
+        if ($working && $box) {
             $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => '2026-12-16T15:00:05.000Z', sessionId => $session, content => $line }) . "\n");
             $say->('queued'); $draw->(); next
         }
