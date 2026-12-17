@@ -25,7 +25,8 @@ const NAME: usize = 200;
 pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conversation> {
     let mut files = Vec::new();
     let folders = std::fs::read_dir(home.join("projects")).into_iter().flatten().flatten();
-    for folder in folders.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())) {
+    // A folder that is a link counts, as it does for Claude Code.
+    for folder in folders.filter(|entry| entry.path().is_dir()) {
         let name = folder.file_name().to_string_lossy().into_owned();
         // A sub-agent's conversation is in a folder of its own, deeper.
         for entry in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {

@@ -133,6 +133,17 @@ fn what_no_person_said_and_what_a_program_ran_are_not_offered() {
 }
 
 #[test]
+fn a_folder_of_conversations_that_is_a_link_is_read_as_claude_code_reads_it() {
+    let home = Home::new("linked");
+    let orbit = home.folder("Orbit");
+    let path = home.claude(&orbit, ONE, &[person(&orbit, "Kept elsewhere")]);
+    let (kept, at) = (home.0.join("kept"), path.parent().unwrap().to_owned());
+    std::fs::rename(&at, &kept).unwrap();
+    std::os::unix::fs::symlink(&kept, &at).unwrap();
+    assert_eq!(titles(&read("claude", &home.0.join("claude"))), [(ONE, "Kept elsewhere")]);
+}
+
+#[test]
 fn a_very_large_conversation_is_read_at_its_two_ends_only() {
     let home = Home::new("large");
     let orbit = home.folder("Orbit");
