@@ -27,10 +27,10 @@ pub const PART: usize = 600 << 10;
 const COMING: &str = ".part";
 
 /// A file's name as it is kept: separators and control characters made
-/// "_", at most 200 characters. None that is empty or hidden.
+/// "_", at most 200 characters. None that is empty or names a folder.
 pub fn clean_name(name: &str) -> Option<String> {
     let name: String = name.chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).take(200).collect();
-    (!name.is_empty() && !name.starts_with('.')).then_some(name)
+    (!matches!(name.as_str(), "" | "." | "..")).then_some(name)
 }
 
 /// Where they are kept: beside the restore file, as chats are.
@@ -137,8 +137,8 @@ mod tests {
     #[test]
     fn names_lose_separators_and_control_characters() {
         assert_eq!(clean_name("a/b\nc.png").as_deref(), Some("a_b_c.png"));
-        assert_eq!(clean_name(".env"), None);
-        assert_eq!(clean_name(""), None);
+        assert_eq!(clean_name(".env").as_deref(), Some(".env"));
+        assert_eq!([clean_name(""), clean_name("."), clean_name("..")], [None, None, None]);
         assert_eq!(clean_name(&"x".repeat(300)).map(|n| n.len()), Some(200));
     }
 

@@ -87,6 +87,31 @@ fn files_dropped_on_a_terminal_of_another_computer_go_over_and_their_paths_there
 }
 
 #[test]
+fn files_that_came_while_another_terminal_was_in_view_are_named_in_their_own_once_it_is_back() {
+    let pair = Pair::through(&format!("/usr/bin/perl -e '{}' | ", SLOW.replace('\'', r"'\''")), "");
+    terminal_in(&pair.there, "Atlas", "There");
+    // The same number, on this computer.
+    assert_eq!(terminal_in(&pair.here, "Orbit", "Here"), "1");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\npane 1 ");
+    let notes = pair.here.0.join("notes.txt");
+    std::fs::write(&notes, "the steps\n").unwrap();
+    let [x, y, w, h] = pane(&mut app);
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, notes.display()));
+    see(&mut app, "\npane-sending 1 Sending a file to studio… ");
+    app.click("workspace local.Orbit");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front));
+    assert!(!app.scene().contains("\npane-sending "), "{}", app.scene());
+    until(|| taken(&pair.there).iter().any(|p| p.ends_with("notes.txt")));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(!shown(&pair.here).contains("notes.txt") && !shown(&pair.there).contains("notes.txt"));
+    app.click("workspace studio.Atlas");
+    until_shown(&pair.there, &quoted(&taken(&pair.there)[0]));
+    assert!(!shown(&pair.here).contains("notes.txt"));
+}
+
+#[test]
 fn on_a_computer_before_0_19_a_drop_writes_the_paths_of_this_one_as_before() {
     let pair = Pair::earlier("0.18");
     terminal_in(&pair.there, "Atlas", "There");

@@ -1265,12 +1265,8 @@ impl Talk {
     }
 
     fn file(&mut self, request: &J) -> Result<J, String> {
-        let name = request.str("name").unwrap_or_default();
-        let name: String = name.chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).take(200).collect();
         let bytes = request.num("bytes").unwrap_or(-1.0);
-        if name.is_empty() || name.starts_with('.') || !(0.0..=FILE_MAX as f64).contains(&bytes) {
-            return Err("A file needs a name and is at most 50 MB.".into());
-        }
+        let name = crate::uploads::clean_name(request.str("name").unwrap_or_default()).filter(|_| (0.0..=FILE_MAX as f64).contains(&bytes)).ok_or("A file needs a name and is at most 50 MB.")?;
         if self.uploads.iter().filter(|u| u.got < u.bytes).count() >= UPLOADS {
             return Err("Too many files are under way.".into());
         }

@@ -10,10 +10,14 @@ use std::sync::atomic::AtomicU64;
 /// Files going over for a Terminal: how far, and then what to write in it
 /// or why nothing.
 pub(super) struct Sending {
+    /// Its computer: the same number names another Terminal elsewhere.
+    connection: Connection,
     terminal: u32,
     count: usize,
     went: Arc<[AtomicU64; 2]>,
     answer: mpsc::Receiver<Result<String, String>>,
+    /// What to write, when it came while its Terminal was not in view.
+    there: Option<String>,
 }
 
 #[derive(Default)]
@@ -59,7 +63,7 @@ impl Viewer {
             }
         });
         if sent.is_ok() {
-            self.dropping.sending.push(Sending { terminal, count, went, answer: rx });
+            self.dropping.sending.push(Sending { connection: self.connection.clone(), terminal, count, went, answer: rx, there: None });
         }
         view.request_frame();
     }
@@ -73,19 +77,33 @@ impl Viewer {
         }
     }
 
-    /// Writes what came over in its Terminal, if that is still open, or
-    /// says why nothing came.
+    /// Writes what came over in its Terminal, once that is in view, or says
+    /// why nothing came.
     pub(super) fn tend_drops(&mut self, view: View) {
+        if self.dropping.sending.is_empty() {
+            return;
+        }
         let mut done = vec![];
-        self.dropping.sending.retain(|sending| match sending.answer.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => true,
-            Ok(answer) => {
-                done.push((sending.terminal, answer));
-                false
-            }
-            Err(mpsc::TryRecvError::Disconnected) => {
-                done.push((sending.terminal, Err("The files did not go.".into())));
-                false
+        let (connection, panes) = (&self.connection, &self.panes);
+        self.dropping.sending.retain_mut(|sending| {
+            let answer = match sending.there.take() {
+                Some(text) => Ok(text),
+                None => match sending.answer.try_recv() {
+                    Err(mpsc::TryRecvError::Empty) => return true,
+                    Err(mpsc::TryRecvError::Disconnected) => Err("The files did not go.".into()),
+                    Ok(answer) => answer,
+                },
+            };
+            let in_view = connection.same(&sending.connection) && panes.iter().any(|pane| pane.id == sending.terminal && lock(&pane.live).accepting().is_some());
+            match answer {
+                Ok(text) if !in_view => {
+                    sending.there = Some(text);
+                    !sending.connection.retired()
+                }
+                answer => {
+                    done.push((sending.terminal, answer));
+                    false
+                }
             }
         });
         for (terminal, answer) in done {
@@ -105,6 +123,11 @@ impl Viewer {
         }
     }
 
+    /// Those on their way to the computer in view.
+    fn going(&self) -> impl Iterator<Item = &Sending> {
+        self.dropping.sending.iter().filter(|sending| sending.there.is_none() && self.connection.same(&sending.connection))
+    }
+
     /// What one quiet line in a Pane says while its files go over.
     fn sending_words(&self, sending: &Sending) -> String {
         let (sent, all) = (sending.went[0].load(Ordering::Relaxed), sending.went[1].load(Ordering::Relaxed));
@@ -116,7 +139,7 @@ impl Viewer {
     pub(super) fn draw_drops(&self, marks: &mut Vec<Mark<'_>>) {
         let scale = self.glyphs.scale;
         let px = |v: f64| (v * scale).round() as i32;
-        for sending in &self.dropping.sending {
+        for sending in self.going() {
             let Some(pane) = self.panes.iter().find(|pane| pane.id == sending.terminal) else { continue };
             let words = self.sending_words(sending);
             let width = px(Style::Message.wide(&words) + 28.).min(pane.room.0 as i32);
@@ -129,7 +152,7 @@ impl Viewer {
 
     /// The lines, as the scene tells them.
     pub(super) fn describe_drops(&self, out: &mut String) {
-        for sending in &self.dropping.sending {
+        for sending in self.going() {
             let _ = writeln!(out, "pane-sending {} {}", sending.terminal, self.sending_words(sending));
         }
     }
