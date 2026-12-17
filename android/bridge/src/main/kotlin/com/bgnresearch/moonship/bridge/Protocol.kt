@@ -162,6 +162,11 @@ data class Sidebar(
     /** The clock [since] is told by: the computer's own as it wrote this, another one's after [byClock]. */
     val clock: Long = 0,
 ) {
+    /** The same, with [since] told by the clock that says [now], as this phone's does, and not by the computer's: another
+     * computer's clock may be hours off. */
+    fun byClock(now: Long) = if (clock == 0L) this
+        else copy(since = since.mapValues { (_, second) -> now - (clock - second).coerceAtLeast(0) }, clock = now)
+
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
         val stack = ArrayDeque(rows.flatMap { it.ids }.asReversed())

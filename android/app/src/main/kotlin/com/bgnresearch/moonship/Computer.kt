@@ -661,7 +661,8 @@ internal class Computer(
     private fun accept(layout: Sidebar) {
         val first = phase == Phase.Verifying && liveSince == null
         if (first) established()
-        sidebar = layout
+        // Its ages are counted by this phone's clock from here on: the computer's may be hours off.
+        sidebar = layout.byClock(System.currentTimeMillis() / 1000)
         val ids = layout.ordered.toSet()
         for (id in sessions.keys.toList()) if (id !in ids) {
             sessions.remove(id)?.close()

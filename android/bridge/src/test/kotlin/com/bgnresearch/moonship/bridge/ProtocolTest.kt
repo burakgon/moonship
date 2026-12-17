@@ -164,6 +164,35 @@ class ProtocolTest {
         assertEquals(setOf(3), layout.pins)
     }
 
+    @Test fun sinceWhenEachAgentIsAsItIsComesLastWithTheClockItIsToldBy() {
+        // Terminals 1 and 2 in their rows, no pins, none unseen, no Helpers, none in front; both revisions, no chat, no talk.
+        val frame = Writer().apply { tag(13, 2, 0, 1, 0, 2, 0, 0, 0, 0); long(7); long(0); int(0); int(0) }.data()
+        fun told(vararg pairs: Pair<Int, Long>) = Writer().apply { int(pairs.size); for ((id, second) in pairs) { int(id); long(second) } }.data()
+        val clock = Writer().apply { long(5060) }.data()
+        fun read(bytes: ByteArray) = (Reply.decode(bytes) as Reply.Layout).sidebar
+        // A computer before 0.24 tells none of it: no age then.
+        read(frame).let { assertEquals(emptyMap<Int, Long>() to 0L, it.since to it.clock) }
+        // A Terminal that is not in the list is left out, and the message is read all the same.
+        read(frame + told(1 to 5000, 9 to 4000, 2 to 4400) + clock).let {
+            assertEquals(mapOf(1 to 5000L, 2 to 4400L) to 5060L, it.since to it.clock)
+            assertEquals(listOf(1, 2), it.ordered)
+        }
+        read(frame + told() + clock).let { assertEquals(emptyMap<Int, Long>() to 5060L, it.since to it.clock) }
+        // What comes after the clock one day is left unread.
+        assertEquals(read(frame + told(1 to 5000) + clock), read(frame + told(1 to 5000) + clock + Writer().apply { int(3); long(1) }.data()))
+        // Cut in the middle: a count the bytes cannot hold, a pair without its second, no clock, half a clock.
+        val whole = frame + told(1 to 5000, 2 to 4400) + clock
+        for (cut in listOf(frame + Writer().apply { int(3); int(1); long(5000) }.data(), whole.copyOf(whole.size - 8 - 4),
+            whole.copyOf(whole.size - 8), whole.copyOf(whole.size - 4), frame + byteArrayOf(1, 0))) {
+            assertThrows(LinkException::class.java) { Reply.decode(cut) }
+        }
+        // Told by a clock an hour behind this phone's: a minute ago is a minute ago here.
+        read(whole).byClock(8660).let { assertEquals(mapOf(1 to 8600L, 2 to 8000L) to 8660L, it.since to it.clock) }
+        // Ahead of it: a second not yet come is now.
+        assertEquals(mapOf(1 to 100L, 2 to 100L), read(whole).copy(clock = 4000).byClock(100).since)
+        assertEquals(read(frame), read(frame).byClock(100))
+    }
+
     @Test fun rejectInvalidGridsRangesAndDuplicateDestinations() {
         for (body in listOf(
             Writer().apply { tag(8, 0); long(1) },
