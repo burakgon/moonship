@@ -31,11 +31,11 @@ class EngineWordsTest {
     }
 
     @Test fun aStepIsTitledByItsVerbAndStateWhereItsTitleIsNotInTheTable() {
-        assertEquals("Düzenlendi", words.step("Edited", "edit", "done"))
-        assertEquals("Çalıştırılıyor", words.step("Running", "run", "doing"))
+        assertEquals("Düzenledi", words.step("Edited", "edit", "done"))
+        assertEquals("Çalıştırıyor", words.step("Running", "run", "doing"))
         // An agent's own title the table does not know: its verb and state say it.
-        assertEquals("Düzenleniyor", words.step("Patching", "edit", "doing"))
-        assertEquals("Okundu", words.step("", "read", "done"))
+        assertEquals("Düzenliyor", words.step("Patching", "edit", "doing"))
+        assertEquals("Okudu", words.step("", "read", "done"))
         // An unknown verb keeps its title.
         assertEquals("Thinking hard", words.step("Thinking hard", "ponder", "done"))
         // The trust question's words, as the coordinator gave them.
@@ -47,8 +47,8 @@ class EngineWordsTest {
         assertEquals("Bu komut çalıştırılsın mı?", words.say("Run this command?"))
         assertEquals("Terminali Göster", words.say("Show Terminal"))
         // A place filled in: a command that is being run.
-        assertEquals("Çalıştırılıyor: cargo bench idle_frames", words.say("Running cargo bench idle_frames"))
-        assertEquals("Web'de aranıyor: ghostty font", words.say("Searching the web ghostty font"))
+        assertEquals("Çalıştırıyor: cargo bench idle_frames", words.say("Running cargo bench idle_frames"))
+        assertEquals("Web’de arıyor: ghostty font", words.say("Searching the web ghostty font"))
     }
 
     @Test fun whatIsNotInTheTableStaysAsItCame() {
