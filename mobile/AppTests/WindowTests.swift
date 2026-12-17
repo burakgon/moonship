@@ -6,8 +6,18 @@ import XCTest
 
 @MainActor
 final class WindowTests: XCTestCase {
+    /// The app's window scene: on a simulator that has just started, the
+    /// tests may begin before it is there.
+    private func windowScene() async throws -> UIWindowScene {
+        for _ in 0..<200 {
+            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first { return scene }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return try XCTUnwrap(nil, "No window scene after ten seconds.")
+    }
+
     func testLongPasteCanBeReadToTheEndWithoutTypingIntoTheShell() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try await windowScene()
         let fleet = Fleet()
         let host = Computer(
             Profile(name: "Studio", endpoint: .init(host: "test.invalid", user: "tester"), mode: .shell))
@@ -73,7 +83,7 @@ final class WindowTests: XCTestCase {
     }
 
     func testKeyboardHandoffWhenTwoCanvasesOverlap() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try await windowScene()
         let window = UIWindow(windowScene: scene)
         let previous = scene.keyWindow
         let root = UIViewController()
@@ -245,7 +255,7 @@ final class WindowTests: XCTestCase {
     }
 
     func testChangingWindowKeepsTheSelectionAndBothDrafts() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try await windowScene()
         let fleet = Fleet()
         fleet.locked = false
         fleet.started = true

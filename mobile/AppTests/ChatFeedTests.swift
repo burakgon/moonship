@@ -112,10 +112,10 @@ import Testing
         // The turn is over and it works on in the background: in sight under the turn's last words.
         #expect(shown(ChatFeed.rows(work("doing", true), state: nil, opened: [])) == ["turn-t", "x", "a", "q"])
         // Back: its line is folded away with the turn, and opens to all it did.
-        #expect(shown(ChatFeed.rows(work("done", true), state: nil, opened: [])) == ["turn-t", "x"])
+        #expect(shown(ChatFeed.rows(work("done", true), state: nil, opened: [])) == ["turn-t", "x", "foot-t"])
         #expect(
             shown(ChatFeed.rows(work("done", true), state: nil, opened: ["t", "a"])) == [
-                "turn-t", "a", "r", "q", "y", "x",
+                "turn-t", "a", "r", "q", "y", "x", "foot-t",
             ])
     }
 
@@ -129,9 +129,9 @@ import Testing
                         item(["id": "x", "kind": "text", "at": 3, "turn": "t", "text": "Both are back."]),
                     ], state: nil, opened: []))
         }
-        #expect(turn(1200, "done") == ["x"])
-        #expect(turn(9000, "done") == ["turn-t", "x"])
-        #expect(turn(1200, "stopped") == ["turn-t", "x"])
+        #expect(turn(1200, "done") == ["x", "foot-t"])
+        #expect(turn(9000, "done") == ["turn-t", "x", "foot-t"])
+        #expect(turn(1200, "stopped") == ["turn-t", "x", "foot-t"])
     }
 
     @Test func stepsBeyondTheLastThreeOfARowFoldIntoOneLine() {
@@ -200,11 +200,11 @@ import Testing
             ]
         }
         let told = items(["by": "x", "answers": ["q1": ["Yes"]]])
-        #expect(ids(ChatFeed.rows(told, state: nil, opened: [])) == ["turn-t", "ask", "words"])
+        #expect(ids(ChatFeed.rows(told, state: nil, opened: [])) == ["turn-t", "ask", "words", "foot-t"])
         // Nothing else was done: there is nothing to unfold.
         let alone = told.filter { $0.id != "run" }
-        #expect(ids(ChatFeed.rows(alone, state: nil, opened: [])) == ["ask", "words"])
-        #expect(ids(ChatFeed.rows(items(["by": "Terminal"]), state: nil, opened: [])) == ["turn-t", "words"])
+        #expect(ids(ChatFeed.rows(alone, state: nil, opened: [])) == ["ask", "words", "foot-t"])
+        #expect(ids(ChatFeed.rows(items(["by": "Terminal"]), state: nil, opened: [])) == ["turn-t", "words", "foot-t"])
     }
 
     @Test func aQuestionSaysWhichOfHowManyItIs() {
