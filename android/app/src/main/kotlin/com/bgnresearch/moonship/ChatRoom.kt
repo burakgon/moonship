@@ -192,11 +192,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     fun answer(card: ChatItem, choice: String, words: String?) {
         notTaken.remove(card.id)
         if (words != null) write("")
+        // Words that did not go are where they were written.
+        fun back() { if (words != null && draft.isBlank()) write(words) }
         host.scope.launch {
             try { line.answer(card.id, choice, words) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (refusal: ChatRefusal) { refuse(card, refusal.words) }
-            catch (_: Exception) {}
+            catch (refusal: ChatRefusal) { refuse(card, refusal.words); back() }
+            catch (_: Exception) { back() }
         }
     }
 

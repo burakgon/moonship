@@ -630,12 +630,12 @@ internal class ShotsTest : ProjectClient() {
         asked("Which database should the project use?", context.getString(R.string.chat_plan_of, 1, 3))
         ui.onNodeWithTag("ask-terminal-$card").assertDoesNotExist()
         ui.onNodeWithTag("question-skip").assertTextEquals(context.getString(R.string.chat_skip))
-        ui.onNodeWithTag("choice-2").performClick()
+        ui.onNodeWithTag("choice-choice-2").performClick()
         capture("asked-first-$theme")
         ui.onNodeWithTag("question-answer").performClick()
         // It did not go: why, what was chosen still is, and the way there.
         seen("refused-$card")
-        ui.onNodeWithTag("choice-2").assertIsSelected()
+        ui.onNodeWithTag("choice-choice-2").assertIsSelected()
         seen("ask-terminal-$card")
         Thread.sleep(400)
         capture("asked-refused-$theme")
@@ -648,15 +648,15 @@ internal class ShotsTest : ProjectClient() {
         // The next one is answered here, with words of one's own.
         asked("Which checks should run before a commit?", context.getString(R.string.chat_plan_of, 2, 3))
         ui.onNodeWithTag("refused-$card").assertDoesNotExist()
-        ui.onNodeWithTag("choice-1").performClick()
-        ui.onNodeWithTag("choice-3").performClick()
+        ui.onNodeWithTag("choice-choice-1").performClick()
+        ui.onNodeWithTag("choice-choice-3").performClick()
         ui.onNodeWithTag("choice-own").performClick()
         ui.onNodeWithTag("own-words").performTextInput("and lint")
         Thread.sleep(400)
         capture("asked-several-$theme")
         ui.onNodeWithTag("question-answer").performClick()
         asked("Where does it go out?", context.getString(R.string.chat_plan_of, 3, 3))
-        ui.onNodeWithTag("choice-1").performClick()
+        ui.onNodeWithTag("choice-choice-1").performClick()
         ui.onNodeWithTag("question-answer").performClick()
         // One was answered there: all are shown before they go.
         asked("Send these answers?", null)
@@ -668,7 +668,12 @@ internal class ShotsTest : ProjectClient() {
         told("Told: Which database should the project use? = half")
         for (words in listOf("Which database should the project use?  half", "Where does it go out?  GitHub",
             "Which checks should run before a commit?  Unit tests, Format, and lint"))
-            ui.waitUntil(10_000) { ui.onAllNodesWithText(words, substring = true).fetchSemanticsNodes().isNotEmpty() }
+            try { ui.waitUntil(10_000) { ui.onAllNodesWithText(words, substring = true).fetchSemanticsNodes().isNotEmpty() } }
+            catch (e: Throwable) {
+                capture("asked-missing-$theme")
+                android.util.Log.i("ASKS", words + "\n" + ui.runOnUiThread { room.items.joinToString("\n") { it.json.toString() } })
+                throw e
+            }
         Thread.sleep(600)
         capture("asked-decided-$theme")
         // A plan stands in the conversation; what to change in it goes with the no.
