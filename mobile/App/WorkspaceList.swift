@@ -1,109 +1,59 @@
 import MoonshipBridge
 import SwiftUI
 
-/// What a workspace's row says about its agents, the one that asks most of
-/// the person first. The same order as the desktop's.
-enum WorkspaceState: Int, Comparable {
-    case quiet, done, working, waiting, failed
-    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
-}
-
-/// One row of the list: a workspace as the computer sends it, with what its
-/// agents do now. Built from the desktop's rules (`sidebar/list.rs`).
-struct WorkspaceEntry: Identifiable {
-    struct Helper: Identifiable {
-        let id: TerminalID
-        let name, line: String
-        let state: WorkspaceState
-    }
-    let row: Projects.Row
-    var id: Data { start.map { Data($0.id.uuidString.utf8) } ?? row.id }
-    let letters: String
-    let hue: Int
-    let name, aside, line: String
-    let state: WorkspaceState
-    /// No tab is open: the workspace is saved on the computer.
-    let closed: Bool
-    let pinned: Bool
-    let helpers: [Helper]
-    /// One on its way, or one that failed to start.
-    var start: Starting? = nil
-}
-
 extension Computer {
-    private static let shells: Set<String> = [
-        "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh",
-    ]
-
-    func state(of id: TerminalID) -> WorkspaceState {
-        guard let facts = facts[id], facts.exitStatus == nil, !facts.status.isEmpty || facts.questions > 0 else {
-            return .quiet
+    /// What the list is made from: this computer's workspaces, Terminals and
+    /// Sidebar, and what this phone remembers of them.
+    var listing: ListComputer {
+        var rows: [Projects.Row]
+        var plain: (name: String, aside: String)?
+        if profile.mode != .moonship {
+            rows = [Projects.Row(workspace: nil, folder: profile.name, terminals: layout.ordered)]
+            plain = (profile.mode.rawValue, profile.mode.multiplexer != nil ? profile.defaultSession : "")
+        } else {
+            rows = projects.rows
+            if !projects.ungrouped.isEmpty && (projects.failure != nil || projects.catalog != nil) {
+                rows.append(Projects.Row(workspace: nil, folder: profile.name, terminals: projects.ungrouped))
+            }
         }
-        switch facts.attentionStatus {
-        case "working": return .working
-        case "blocked": return .waiting
-        case "error": return .failed
-        case "done" where layout.unseen.contains(id): return .done
-        default: return .quiet
+        var names = [String: String]()
+        var last = [Data: TerminalID]()
+        for row in rows {
+            names[row.workspace?.root ?? row.folder] = projects.projectName(row)
+            last[row.id] = projects.preferred(in: row)
         }
+        return ListComputer(
+            rows: rows, facts: facts, layout: layout, selected: selected, starts: projects.starts, names: names,
+            last: last, user: profile.endpoint.user, plain: plain)
     }
+
+    /// This computer's clock at `date`, where it told how far it is from
+    /// this phone's.
+    func clock(at date: Date = .now) -> UInt64? {
+        clockOffset.map { UInt64(max(0, date.timeIntervalSince1970 + $0)) }
+    }
+
+    /// This computer's workspaces, as the list shows them.
+    var entries: [ListEntry] { listing.entries(now: clock()) }
+
+    func state(of id: TerminalID) -> WorkspaceState { ListComputer.state(facts[id], unseen: layout.unseen) }
 
     /// The home folder of the account as `~`, where it can be told.
     func abbreviate(_ path: String) -> String {
-        let user = profile.endpoint.user
-        for home in ["/Users/" + user, "/home/" + user, user == "root" ? "/root" : nil].compactMap({ $0 })
-        where path == home || path.hasPrefix(home + "/") {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
+        ListComputer(rows: [], facts: [:], layout: Sidebar(), user: profile.endpoint.user).abbreviate(path)
     }
 
     /// One line of what a Terminal's program or agent says. `words`: the
     /// engine's, for a chat's line, which the engine writes.
     func says(_ id: TerminalID, words: ChatWords = .shared) -> String {
-        guard let facts = facts[id] else { return "" }
-        let folder = abbreviate(facts.folder)
-        let agent = !facts.status.isEmpty || facts.questions > 0
-        if !agent && !facts.conversation {
-            let shell = facts.name.isEmpty && (facts.title.isEmpty || facts.title == facts.program)
-            return shell && Self.shells.contains(facts.program) ? folder : facts.displayName
-        }
-        if facts.exitStatus != nil { return String(localized: "Ended") }
-        let said =
-            switch (facts.attentionKind, facts.questions) {
-            case ("question", 1): String(localized: "There’s a question for you")
-            case ("question", 2...): String(localized: "There are questions for you")
-            // The computer's words for an agent that asks to trust its folder.
-            case _ where facts.message == "Asks whether you trust this folder":
-                String(localized: "Asks whether you trust this folder")
-            default: facts.message
-            }
-        let message =
-            said.split(whereSeparator: \.isNewline).lazy
-            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
-        if !message.isEmpty {
-            // A chat's line is the engine's ("Run cargo bench?", "Asking a sub-agent: …"): in the
-            // phone's language. A Terminal's is its agent's own, which no table knows.
-            let local = layout.chats[id] != nil ? words.local(message) : message
-            guard local == message else { return local }
-            // What an agent asks is a sentence, however it writes it.
-            guard state(of: id) == .waiting, let first = message.first else { return message }
-            return first.uppercased() + message.dropFirst()
-        }
-        switch (facts.attentionStatus, facts.attentionKind) {
-        // A bell says no more than that.
-        case ("blocked", _) where facts.inferred: return String(localized: "Wants your attention")
-        case ("blocked", "auth"): return String(localized: "Sign in to continue")
-        case ("blocked", "permission"): return String(localized: "Needs your approval")
-        case ("blocked", _): return String(localized: "Needs your answer")
-        case ("error", _): return String(localized: "Stopped with an error")
-        default: return facts.displayName.isEmpty ? folder : facts.displayName
-        }
+        var listing = ListComputer(rows: [], facts: facts, layout: layout, selected: selected, user: profile.endpoint.user)
+        listing.words = words
+        return listing.says(id)
     }
 
     /// The first letters of a project's name: of its first two words, or the
     /// first two of its only one.
-    static func letters(_ name: String) -> String {
+    nonisolated static func letters(_ name: String) -> String {
         let last = name.split(separator: "/").last.map(String.init) ?? name
         let words = last.split { !$0.isLetter && !$0.isNumber }
         guard let first = words.first else { return "·" }
@@ -123,7 +73,7 @@ extension Computer {
 
     /// A colour for each project that stays with its name, the next free one
     /// where two would look the same.
-    static func hues(_ projects: [(root: String, name: String)]) -> [String: Int] {
+    nonisolated static func hues(_ projects: [(root: String, name: String)]) -> [String: Int] {
         var taken = [Int]()
         var found = [String: Int]()
         for (root, name) in projects where found[root] == nil {
@@ -136,104 +86,6 @@ extension Computer {
             found[root] = hue
         }
         return found
-    }
-
-    /// This computer's rows, in the order of its projects, with those that
-    /// hold a pinned Terminal first.
-    var entries: [WorkspaceEntry] {
-        var rows: [Projects.Row]
-        if profile.mode != .moonship {
-            rows = [Projects.Row(workspace: nil, folder: profile.name, terminals: layout.ordered)]
-        } else {
-            rows = projects.rows
-            if !projects.ungrouped.isEmpty && (projects.failure != nil || projects.catalog != nil) {
-                rows.append(Projects.Row(workspace: nil, folder: profile.name, terminals: projects.ungrouped))
-            }
-        }
-        rows = Self.grouped(rows, ordered: layout.ordered, pins: layout.pins)
-        let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
-        let hues = Self.hues(rows.map { (root($0), $0.project) })
-        var entries = rows.map { row in
-            let e = entry(row)
-            return WorkspaceEntry(
-                row: row, letters: e.letters, hue: hues[root(row)] ?? 0, name: e.name, aside: e.aside, line: e.line,
-                state: e.state, closed: e.closed, pinned: e.pinned, helpers: e.helpers)
-        }
-        // One on its way stands where it will be: last of its project.
-        for start in projects.starts {
-            let source = start.order.source
-            let row = Projects.Row(workspace: nil, folder: source.root, terminals: [])
-            let entry = WorkspaceEntry(
-                row: row, letters: Self.letters(source.project), hue: hues[source.root] ?? 0,
-                name: ReviewSource.visible(start.order.name), aside: projects.projectName(for: source),
-                line: start.failure ?? String(localized: "Starting…"),
-                state: start.failure == nil ? .working : .failed, closed: false, pinned: false, helpers: [],
-                start: start)
-            let last = entries.lastIndex { root($0.row) == source.root }
-            entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
-        }
-        return entries
-    }
-
-    /// The rows of one project stand together, where it first appears, in
-    /// the computer's order; those holding a pinned Terminal come first, in
-    /// the order of their pins.
-    static func grouped(_ rows: [Projects.Row], ordered: [TerminalID], pins: Set<TerminalID>) -> [Projects.Row] {
-        let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
-        var roots = [String]()
-        var byRoot = [String: [Projects.Row]]()
-        for row in rows {
-            if byRoot[root(row)] == nil { roots.append(root(row)) }
-            byRoot[root(row), default: []].append(row)
-        }
-        let together = roots.flatMap { byRoot[$0] ?? [] }
-        let order = Dictionary(ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        let pin = { (row: Projects.Row) in row.terminals.filter(pins.contains).compactMap { order[$0] }.min() ?? Int.max
-        }
-        return together.enumerated().sorted { (pin($0.element), $0.offset) < (pin($1.element), $1.offset) }
-            .map(\.element)
-    }
-
-    private func entry(_ row: Projects.Row) -> WorkspaceEntry {
-        let open = row.terminals.filter { terminals[$0] != nil || facts[$0] != nil }
-        let helpers = open.filter { layout.parents[$0] != nil }
-        let main = open.filter { layout.parents[$0] == nil }
-        let last = projects.preferred(in: row).flatMap { main.contains($0) ? $0 : nil } ?? main.first
-        let speaks = main.max { (state(of: $0), $0 == last ? 1 : 0) < (state(of: $1), $1 == last ? 1 : 0) }
-        var status = speaks.map { state(of: $0) } ?? .quiet
-        let shown = helpers.filter { id in
-            state(of: id) != .quiet || selected == id || facts[id]?.status.isEmpty == true
-        }
-        // A helper that asks speaks for its workspace too.
-        status = max(status, shown.map { self.state(of: $0) }.max() ?? .quiet)
-        let item = row.workspace
-        let isMain = item.map { $0.folder.utf8.elementsEqual($0.root.utf8) } ?? true
-        let name: String
-        let aside: String
-        if profile.mode != .moonship {
-            name = profile.mode.rawValue
-            aside = profile.mode.multiplexer != nil ? profile.defaultSession : ""
-        } else if let item {
-            let named = !item.name.isEmpty && item.name != item.branch && item.name != item.project
-            name = isMain && !named ? projects.projectName(row) : item.name
-            aside = isMain && !named ? item.branch : projects.projectName(row)
-        } else {
-            name = row.name
-            aside = ""
-        }
-        let speaker = status == .quiet ? last : speaks
-        let line = speaker.map { says($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? abbreviate(row.folder)
-        return WorkspaceEntry(
-            row: row, letters: Self.letters(row.project), hue: 0, name: ReviewSource.visible(name),
-            aside: ReviewSource.visible(aside), line: ReviewSource.visible(line), state: status, closed: main.isEmpty,
-            pinned: row.terminals.contains { layout.pins.contains($0) },
-            helpers: shown.map { id in
-                let title = facts[id]?.displayName ?? "#\(id)"
-                let line = says(id)
-                return .init(
-                    id: id, name: ReviewSource.visible(title),
-                    line: line == title ? "" : ReviewSource.visible(line), state: state(of: id))
-            })
     }
 }
 
@@ -273,6 +125,19 @@ struct ProjectTile: View {
     }
 }
 
+extension WorkspaceState {
+    /// What its sign says to VoiceOver; nothing for one at rest.
+    var spoken: String? {
+        switch self {
+        case .working: String(localized: "Working")
+        case .waiting: String(localized: "Waiting for you")
+        case .done: String(localized: "Done")
+        case .failed: String(localized: "Failed")
+        case .quiet: nil
+        }
+    }
+}
+
 /// The one status icon at the end of a row: a turning ring, a question, a
 /// check, or a failure.
 struct WorkspaceSignal: View {
@@ -309,46 +174,158 @@ struct WorkspaceSignal: View {
     }
 }
 
+
+/// The list's sizes: on the phone's page, or in the column beside the work
+/// (an iPad, an open Duo). Words grow with the person's text size, signs
+/// less.
+struct ListMetrics {
+    let beside: Bool
+    /// The person's text size: 1 at the standard one.
+    let scale: CGFloat
+    var signs: CGFloat { min(scale, 1.5) }
+    var heading: CGFloat { (beside ? 38 : 44) * scale }
+    var tile: CGFloat { (beside ? 22 : 26) * signs }
+    var project: CGFloat { (beside ? 15 : 17) * scale }
+    var branch: CGFloat { (beside ? 13 : 14) * scale }
+    var tall: CGFloat { (beside ? 50 : 60) * scale }
+    var short: CGFloat { (beside ? 38 : 44) * scale }
+    var mark: CGFloat { (beside ? 17 : 20) * signs }
+    var name: CGFloat { (beside ? 15 : 16) * scale }
+    var line: CGFloat { (beside ? 13 : 14) * scale }
+    var age: CGFloat { (beside ? 12 : 13) * scale }
+    var sign: CGFloat { (beside ? 18 : 20) * signs }
+    var helper: CGFloat { (beside ? 32 : 38) * scale }
+    var helperMark: CGFloat { (beside ? 13 : 14) * signs }
+    var helperWords: CGFloat { (beside ? 13 : 14) * scale }
+    var helperSign: CGFloat { (beside ? 14 : 16) * signs }
+    var step: CGFloat { (beside ? 24 : 30) * signs }
+    var between: CGFloat { beside ? 6 : 8 }
+    /// The column of signs, and the room between it and the words.
+    var column: CGFloat { 30 * signs }
+    let gap: CGFloat = 12
+    let outside: CGFloat = 8
+    let inside: CGFloat = 12
+}
+
+/// The sign at the start of a row: the agent's maker's mark, in one ink,
+/// the app's spark for any other program, or a branch.
+struct ListMark: View {
+    /// The program the mark goes by: "claude", "codex", "opencode", "pi" or
+    /// "agy"; none for the spark.
+    let program: String?
+    var branch = false
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if branch {
+                Image(systemName: "arrow.triangle.branch").font(.system(size: size * 0.8))
+            } else if let program {
+                Image("agent-" + (program == "agy" ? "antigravity" : program)).renderingMode(.template).resizable()
+                    .scaledToFit().frame(width: size * 0.9, height: size * 0.9)
+            } else {
+                Image(systemName: "sparkle").font(.system(size: size * 0.75))
+            }
+        }
+        .frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
+/// A Helper's name and what it says, on one line: the name takes the room
+/// it needs, and what it says keeps what a long name leaves of the row, at
+/// most a bit less than half.
+struct HelperLine: Layout {
+    let gap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let wide = sizes.map(\.width).reduce(0, +) + gap * CGFloat(max(0, sizes.count - 1))
+        return CGSize(width: min(proposal.width ?? wide, wide), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let name = subviews.first else { return }
+        let says = subviews.dropFirst().first.map { $0.sizeThatFits(.unspecified).width + gap } ?? 0
+        let room = bounds.width
+        let width = min(name.sizeThatFits(.unspecified).width, max(room - says, room * 0.55))
+        name.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+            proposal: ProposedViewSize(width: width, height: bounds.height))
+        let x = bounds.minX + width + gap
+        subviews.dropFirst().first?.place(
+            at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+            proposal: ProposedViewSize(width: max(0, bounds.maxX - x), height: bounds.height))
+    }
+}
+
 struct WorkspaceList: View {
-    var narrow = false
+    /// In the column beside the work, not the phone's page.
+    var beside = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var phase
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     @State private var query = ""
     @FocusState private var searching: Bool
     @State private var renaming: (Computer, ProjectWorkspace)?
     @State private var title = ""
+    /// The projects folded on this phone: a line for each, its computer and
+    /// its folder there.
+    @AppStorage("folded-projects") private var foldedLines = ""
+    @State private var seen = false
+    /// Ages go on once a minute while the list is seen.
+    @State private var minute = Date.now
+    @State private var width: CGFloat = 0
+
+    private var size: ListMetrics { ListMetrics(beside: beside, scale: scale) }
+
+    /// Run by the UI tests: the arrows that fold are elements of their own
+    /// there, and only actions of their headings for VoiceOver.
+    private static let testing = ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost")
+
+    private var folded: [UUID: Set<String>] {
+        var folded = [UUID: Set<String>]()
+        for line in foldedLines.split(separator: "\n") {
+            guard let tab = line.firstIndex(of: "\t"), let id = UUID(uuidString: String(line[..<tab])) else { continue }
+            folded[id, default: []].insert(String(line[line.index(after: tab)...]))
+        }
+        return folded
+    }
 
     var body: some View {
         let search = CommandSearch(query)
+        let folded = search.isEmpty ? folded : [:]
+        let _ = minute
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(fleet.computers) { host in
                     let name = fleet.computerName(host)
-                    let entries = host.entries.filter { search.isEmpty || matches($0, on: host, name, search) }
+                    let page = ListPage(
+                        host.listing.entries(now: host.clock()), folded: folded[host.id] ?? [], search: search,
+                        computer: name, found: { found(host, $0, search) })
                     let talks = conversations(on: host, search)
-                    if !entries.isEmpty || !talks.isEmpty || search.isEmpty || search.score(name) != nil {
+                    if !page.rows.isEmpty || !talks.isEmpty || search.isEmpty || search.score(name) != nil {
                         heading(host, name: name)
-                        ForEach(entries) { entry in
-                            row(entry, on: host)
-                            ForEach(entry.helpers) { helper(entry, $0, on: host) }
+                        ForEach(page.rows) { row in
+                            listed(row, of: page, on: host, folded: folded[host.id]?.contains(page.entries[row.entry].root) == true)
                         }
-                        if host.online, host.profile.mode == .moonship, host.entries.isEmpty, search.isEmpty {
+                        if host.online, host.profile.mode == .moonship, page.entries.isEmpty, search.isEmpty {
                             Button("Open folder…", systemImage: "folder.badge.plus") {
                                 fleet.panel = .addProject(host.id)
                             }
-                            .font(.subheadline).padding(.horizontal, narrow ? 12 : 20).frame(minHeight: 44)
+                            .font(.subheadline).padding(.horizontal, beside ? 12 : 20).frame(minHeight: 44)
                             // Whoever closed everything yesterday starts here.
                             if host.resumes {
                                 Button("Resume a conversation…", systemImage: "clock.arrow.circlepath") {
                                     fleet.panel = .resume(host.id)
                                 }
-                                .font(.subheadline).padding(.horizontal, narrow ? 12 : 20).frame(minHeight: 44)
+                                .font(.subheadline).padding(.horizontal, beside ? 12 : 20).frame(minHeight: 44)
                             }
                         }
                         if !talks.isEmpty {
                             Text("Conversations").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
-                                .padding(.horizontal, narrow ? 12 : 20).padding(.top, 8).frame(minHeight: 28)
+                                .padding(.horizontal, beside ? 12 : 20).padding(.top, 8).frame(minHeight: 28)
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(talks, id: \.key) { conversation($0, on: host) }
                         }
@@ -356,6 +333,18 @@ struct WorkspaceList: View {
                 }
             }
             .padding(.bottom, 12)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onAppear { seen = true }
+        .onDisappear { seen = false }
+        // Nothing runs while the list is not seen.
+        .task(id: seen && phase == .active) {
+            guard seen && phase == .active else { return }
+            while !Task.isCancelled {
+                minute = .now
+                let rest = 60 - Date.now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
+                try? await Task.sleep(for: .seconds(rest))
+            }
         }
         .scrollDismissesKeyboard(.interactively)
         .background(theme.backdrop)
@@ -394,18 +383,20 @@ struct WorkspaceList: View {
         }
     }
 
-    private func matches(_ entry: WorkspaceEntry, on host: Computer, _ computer: String, _ search: CommandSearch)
-        -> Bool
-    {
-        let row = entry.row
-        if search.score(entry.name, "\(computer) \(entry.aside) \(row.project) \(row.branch) \(row.folder)") != nil {
-            return true
-        }
-        return row.terminals.contains { id in
-            guard let t = host.terminals[id] else { return search.score(host.facts[id]?.displayName ?? "") != nil }
-            return search.score(t.facts.displayName, t.facts.message) != nil
-                || t.projectDrafts.contains { $0.inTab && search.score($0.file.path) != nil }
-        }
+    /// Folds a project on this phone, or shows what is under it again.
+    private func fold(_ root: String, on host: Computer) {
+        var lines = Set(foldedLines.split(separator: "\n").map(String.init))
+        let line = host.id.uuidString + "\t" + root
+        if lines.remove(line) == nil { lines.insert(line) }
+        foldedLines = lines.sorted().joined(separator: "\n")
+    }
+
+    /// Whether what is typed finds a Terminal by its own words, or a file
+    /// open in its tab.
+    private func found(_ host: Computer, _ id: TerminalID, _ search: CommandSearch) -> Bool {
+        guard let t = host.terminals[id] else { return search.score(host.facts[id]?.displayName ?? "") != nil }
+        return search.score(t.facts.displayName, t.facts.message) != nil
+            || t.projectDrafts.contains { $0.inTab && search.score($0.file.path) != nil }
     }
 
     /// The newest conversations of a computer that what is typed finds, at
@@ -423,9 +414,9 @@ struct WorkspaceList: View {
             searching = false
             fleet.resume(talk, on: host) { fleet.notice = $0 }
         } label: {
-            HStack(spacing: narrow ? 10 : 13) {
-                Image(systemName: "clock.arrow.circlepath").font(.system(size: narrow ? 15 : 17))
-                    .foregroundStyle(Ink.secondary).frame(width: narrow ? 30 : 38)
+            HStack(spacing: beside ? 10 : 13) {
+                Image(systemName: "clock.arrow.circlepath").font(.system(size: beside ? 15 : 17))
+                    .foregroundStyle(Ink.secondary).frame(width: beside ? 30 : 38)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: talk.title).font(.callout.weight(.semibold))
                         .foregroundStyle(talk.elsewhere ? Ink.secondary : .primary)
@@ -445,7 +436,7 @@ struct WorkspaceList: View {
                 }
                 .font(.footnote).fixedSize()
             }
-            .padding(.horizontal, narrow ? 8 : 12).frame(minHeight: narrow ? 52 : 64).contentShape(.rect)
+            .padding(.horizontal, beside ? 8 : 12).frame(minHeight: beside ? 52 : 64).contentShape(.rect)
         }
         .buttonStyle(.plain).padding(.horizontal, 8)
         .disabled(host.workspaceOpening != nil || !host.canInteract)
@@ -482,7 +473,7 @@ struct WorkspaceList: View {
             .accessibilityLabel("New workspace").accessibilityIdentifier("new-workspace")
             .keyboardShortcut("n", modifiers: .command)
         }
-        .buttonStyle(.plain).padding(.horizontal, narrow ? 10 : 20).padding(.top, 8).padding(.bottom, 6)
+        .buttonStyle(.plain).padding(.horizontal, beside ? 10 : 20).padding(.top, 8).padding(.bottom, 6)
         .background(theme.backdrop)
     }
 
@@ -502,7 +493,7 @@ struct WorkspaceList: View {
             }
         }
         .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
-        .padding(.horizontal, narrow ? 12 : 20).frame(minHeight: 34).padding(.top, 10).contentShape(.rect)
+        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 34).padding(.top, 10).contentShape(.rect)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         .contextMenu {
             if host.online, host.profile.mode == .moonship {
@@ -525,81 +516,320 @@ struct WorkspaceList: View {
         }
     }
 
-    private func row(_ entry: WorkspaceEntry, on host: Computer) -> some View {
-        let selected =
-            fleet.expanded && host === fleet.current && host.selected.map(entry.row.terminals.contains) == true
-        let waiting = entry.state == .waiting
+    @ViewBuilder private func listed(_ row: ListRow, of page: ListPage, on host: Computer, folded: Bool) -> some View {
+        let entry = page.entries[row.entry]
+        switch row.kind {
+        case .project:
+            project(row.entry, of: page, on: host, folded: folded).padding(.top, row.entry == 0 ? 0 : size.between)
+        case .task: task(entry, row, of: page, on: host)
+        case .agent(let n): agent(entry.agents[n], row, of: page, on: host)
+        case .helper(let n): helper(entry.helpers[n], row, of: page, on: host)
+        }
+    }
+
+    /// Whether a row is of what the work beside the list shows: an agent's
+    /// or a Helper's for itself, a workspace's for all else there, and a
+    /// folded project's for all of it. On the phone's page none is.
+    private func inFront(_ row: ListRow, of page: ListPage, on host: Computer, folded: Bool = false) -> Bool {
+        guard beside, fleet.expanded, host === fleet.current, let focus = host.selected else { return false }
+        let entry = page.entries[row.entry]
+        let own = { (entry: ListEntry) in
+            entry.helpers.contains { $0.id == focus } || entry.spreads && entry.agents.contains { $0.id == focus }
+        }
+        switch row.kind {
+        case .agent(let n): return entry.agents[n].id == focus
+        case .helper(let n): return entry.helpers[n].id == focus
+        case .project where folded: return page.project(row.entry).contains { $0.row.terminals.contains(focus) }
+        case .project where !entry.own: return false
+        default: return !own(entry) && entry.row.terminals.contains(focus)
+        }
+    }
+
+    /// The soft face under the row open beside the work.
+    private func face(_ lit: Bool) -> some View {
+        RoundedRectangle(cornerRadius: beside ? 11 : 18).fill(lit ? Ink.focus : .clear)
+    }
+
+    /// How a name is cut where it has no room: in its middle where another
+    /// one under the project begins alike for so long that both would be
+    /// cut to the same text.
+    private func cut(_ name: String, shared: Int, room: CGFloat, size: CGFloat, weight: UIFont.Weight) -> Text.TruncationMode {
+        guard shared > 0, room > 0 else { return .tail }
+        let alike = (String(name.prefix(shared)) + "…") as NSString
+        return alike.size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: weight)]).width >= room
+            ? .middle : .tail
+    }
+
+    /// The room a row's name has before its sign, `deep` steps in.
+    private func room(_ deep: Int) -> CGFloat {
+        width - 2 * (size.outside + size.inside) - CGFloat(deep) * size.step - size.column - size.gap - size.sign - 8
+    }
+
+    private func lineInk(_ state: WorkspaceState, failed: Bool = false) -> Color {
+        switch state {
+        case .waiting: Ink.waitingText
+        case .failed: Ink.failed
+        case .quiet: failed ? Ink.failed : Ink.tertiary
+        default: Ink.secondary
+        }
+    }
+
+    /// A project's heading: its tile, name and branch, and the arrow that
+    /// folds what is under it. Folded it says how many agents are there and
+    /// the state that asks most.
+    private func project(_ first: Int, of page: ListPage, on host: Computer, folded: Bool) -> some View {
+        let entry = page.entries[first]
+        let folds = page.folds(first)
+        let sum = folded ? page.sum(first) : nil
+        let branch = entry.own ? entry.aside : ""
+        let closed = entry.own && entry.closed && entry.agents.isEmpty
+        let name = Text(verbatim: entry.project).font(.system(size: size.project, weight: .semibold))
+            .foregroundStyle(closed ? Ink.secondary : .primary)
+        let fold = { fold(entry.root, on: host) }
+        let foldWord = folded ? String(localized: "Show") : String(localized: "Fold")
+        var told = [branch]
+        if let sum {
+            told += [String(localized: "\(sum.agents) agents"), sum.state.spoken ?? ""]
+        }
+        return HStack(spacing: 0) {
+            Button {
+                if !host.online {
+                    fleet.connect(host)
+                } else if let wants = sum?.wants {
+                    fleet.select(host, wants)
+                } else if !entry.own {
+                    fold()
+                } else if entry.row.terminals.isEmpty && entry.row.workspace == nil {
+                    fleet.show(host)
+                } else {
+                    fleet.open(entry.row, on: host)
+                }
+            } label: {
+                HStack(spacing: 0) {
+                    ProjectTile(letters: entry.letters, hue: entry.hue, closed: closed, edge: size.tile)
+                        .frame(width: size.column)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            name.fixedSize()
+                            Text(verbatim: branch).font(.system(size: size.branch)).foregroundStyle(Ink.tertiary)
+                                .fixedSize()
+                        }
+                        name
+                    }
+                    .lineLimit(type.isAccessibilitySize ? 2 : 1)
+                    .padding(.leading, size.gap)
+                    Spacer(minLength: 8)
+                    if let sum {
+                        if sum.agents > 0 {
+                            Text(verbatim: "\(sum.agents)").font(.system(size: 12 * size.scale, weight: .medium))
+                                .monospacedDigit().foregroundStyle(Ink.secondary).padding(.horizontal, 6)
+                                .frame(minWidth: 20 * size.signs, minHeight: 18 * size.signs)
+                                .background(Ink.chip, in: .capsule).padding(.trailing, 8)
+                        }
+                        if host.online { WorkspaceSignal(state: sum.state, size: size.sign) }
+                    }
+                }
+                .padding(.leading, size.inside).padding(.trailing, folds ? 0 : size.inside)
+                .frame(minHeight: size.heading).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: entry.project))
+            .accessibilityValue(Text(verbatim: told.filter { !$0.isEmpty }.joined(separator: ", ")))
+            .accessibilityIdentifier("workspace-row-" + entry.project)
+            .accessibilityActions {
+                if folds { Button(foldWord, action: fold) }
+                if host.online, entry.own, entry.start == nil { actions(entry, host) }
+            }
+            .contextMenu {
+                if host.online, entry.own, entry.start == nil {
+                    actions(entry, host)
+                    if folds { Divider() }
+                }
+                if folds {
+                    Button(
+                        folded ? String(localized: "Show project") : String(localized: "Fold project"),
+                        systemImage: folded ? "chevron.right" : "chevron.down", action: fold)
+                }
+            }
+            if folds {
+                Button(action: fold) {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 13 * size.signs, weight: .semibold)).foregroundStyle(Ink.tertiary)
+                        .frame(width: 44, height: size.heading).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(foldWord)
+                .accessibilityIdentifier("fold-" + entry.project)
+                // For VoiceOver it is an action of the heading.
+                .accessibilityHidden(!Self.testing)
+            }
+        }
+        .background(face(inFront(ListRow(kind: .project, entry: first, deep: 0, id: ""), of: page, on: host, folded: folded)))
+        .opacity(host.online ? 1 : 0.6)
+        .padding(.horizontal, size.outside)
+    }
+
+    /// A row under a project: at the left who, at the right how it goes. One
+    /// at rest steps back behind those with news.
+    private func lines(
+        mark: ListMark, name: String, shared: Int, apart: Bool, line: String, age: Int?, state: WorkspaceState,
+        ink: Color, deep: Int, online: Bool
+    ) -> some View {
+        let rests = state == .quiet
+        let room = room(deep) - (apart ? 18 : 0)
+        let mode = cut(name, shared: shared, room: room, size: size.name, weight: .medium)
+        let limit = type.isAccessibilitySize ? 2 : 1
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 0) {
+                mark.foregroundStyle(Ink.secondary).frame(width: size.column)
+                HStack(spacing: 5) {
+                    Text(verbatim: name).font(.system(size: size.name, weight: .medium))
+                        .foregroundStyle(rests ? Ink.secondary : .primary).truncationMode(mode)
+                    if apart {
+                        Image(systemName: "arrow.triangle.branch").font(.system(size: 12 * size.signs))
+                            .foregroundStyle(Ink.tertiary).accessibilityHidden(true)
+                    }
+                }
+                .lineLimit(limit).padding(.leading, size.gap)
+                Spacer(minLength: 8)
+                if online { WorkspaceSignal(state: state, size: size.sign) }
+            }
+            if !line.isEmpty || age != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: line).font(.system(size: size.line)).foregroundStyle(ink).lineLimit(limit)
+                    Spacer(minLength: 0)
+                    if let age {
+                        Text(verbatim: ConversationAge.words(seconds: age)).font(.system(size: size.age))
+                            .monospacedDigit().foregroundStyle(Ink.tertiary).fixedSize()
+                    }
+                }
+                .padding(.leading, size.column + size.gap)
+            }
+        }
+        .padding(.leading, size.inside + CGFloat(deep) * size.step).padding(.trailing, size.inside)
+        .frame(minHeight: !line.isEmpty || age != nil ? size.tall : size.short)
+    }
+
+    /// What VoiceOver says of a row after its name: how it goes, what it
+    /// says, and since when.
+    private func told(_ state: WorkspaceState, _ line: String, _ age: Int?) -> Text {
+        Text(verbatim: [state.spoken, line, age.map(ConversationAge.spoken(seconds:))].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+
+    /// A workspace made for a task: by its name, with what its one agent
+    /// says, or its name over the rows of its agents.
+    private func task(_ entry: ListEntry, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+        let one = entry.one
+        let says = entry.says
+        let state = entry.spreads ? WorkspaceState.quiet : entry.state
+        let line = says ? entry.line : ""
+        let age = says ? entry.ago : nil
         return Button {
             if let start = entry.start {
                 if start.failure != nil { fleet.reopen(start, on: host) }
             } else if !host.online {
                 fleet.connect(host)
-            } else if entry.row.terminals.isEmpty && entry.row.workspace == nil {
-                fleet.show(host)
             } else {
                 fleet.open(entry.row, on: host)
             }
         } label: {
-            HStack(spacing: narrow ? 10 : 13) {
-                ProjectTile(letters: entry.letters, hue: entry.hue, closed: entry.closed, edge: narrow ? 30 : 38)
-                VStack(alignment: .leading, spacing: 2) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Text(verbatim: entry.name).font(.callout.weight(.semibold)).fixedSize()
-                            Text(verbatim: entry.aside).font(.subheadline).foregroundStyle(Ink.tertiary).fixedSize()
-                        }
-                        Text(verbatim: entry.name).font(.callout.weight(.semibold))
-                    }
-                    .foregroundStyle(entry.closed ? Ink.secondary : .primary)
-                    PathLine(text: entry.line).font(.subheadline)
-                        .foregroundStyle(
-                            waiting ? Ink.waitingText : entry.start?.failure != nil ? Ink.failed : Ink.secondary)
-                }
-                .lineLimit(type.isAccessibilitySize ? 2 : 1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if host.online { WorkspaceSignal(state: entry.state) }
-            }
-            .padding(.horizontal, narrow ? 8 : 12).frame(minHeight: narrow ? 52 : 64)
-            .background(selected ? Ink.focus : .clear, in: .rect(cornerRadius: narrow ? 11 : 18))
+            lines(
+                mark: ListMark(program: one?.mark, branch: one == nil, size: size.mark), name: entry.name, shared: 0,
+                apart: one != nil, line: line, age: age, state: state,
+                ink: lineInk(state, failed: entry.start?.failure != nil), deep: row.deep, online: host.online
+            )
+            .background(face(inFront(row, of: page, on: host)))
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
-        .buttonStyle(.plain).padding(.horizontal, 8)
+        .buttonStyle(.plain).padding(.horizontal, size.outside)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: [entry.name, one.flatMap { $0.mark }.map(AgentName.title) ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityValue(told(state, line, age))
         .accessibilityIdentifier("workspace-row-" + entry.name)
-        .accessibilityValue(Text(verbatim: entry.line))
-        .contextMenu {
-            if let start = entry.start {
-                if start.failure != nil {
-                    Button("Try again…", systemImage: "arrow.counterclockwise") { fleet.reopen(start, on: host) }
-                    Button("Dismiss", systemImage: "xmark", role: .destructive) {
-                        host.projects.starts.removeAll { $0 === start }
+        .accessibilityActions { menu(entry, host) }
+        .contextMenu { menu(entry, host) }
+    }
+
+    @ViewBuilder private func menu(_ entry: ListEntry, _ host: Computer) -> some View {
+        if let start = entry.start {
+            if start.failure != nil {
+                Button("Try again…", systemImage: "arrow.counterclockwise") { fleet.reopen(start, on: host) }
+                Button("Dismiss", systemImage: "xmark", role: .destructive) {
+                    host.projects.starts.removeAll { $0 === start }
+                }
+            }
+        } else if host.online {
+            actions(entry, host)
+        }
+    }
+
+    private func agent(_ agent: ListAgent, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+        let maker = agent.mark.map(AgentName.title)
+        return Button {
+            if host.online { fleet.select(host, agent.id) } else { fleet.connect(host) }
+        } label: {
+            lines(
+                mark: ListMark(program: agent.mark, size: size.mark), name: agent.name, shared: agent.shared,
+                apart: false, line: agent.line, age: agent.ago, state: agent.state, ink: lineInk(agent.state),
+                deep: row.deep, online: host.online
+            )
+            .background(face(inFront(row, of: page, on: host)))
+            .contentShape(.rect).opacity(host.online ? 1 : 0.6)
+        }
+        .buttonStyle(.plain).padding(.horizontal, size.outside)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: [agent.name, maker == agent.name ? nil : maker].compactMap { $0 }
+            .joined(separator: ", ")))
+        .accessibilityValue(told(agent.state, agent.line, agent.ago))
+        .accessibilityIdentifier("agent-row-\(agent.id)")
+        .accessibilityActions { if host.terminals[agent.id] != nil { TerminalMenu(host: host, id: agent.id) } }
+        .contextMenu { if host.online, host.terminals[agent.id] != nil { TerminalMenu(host: host, id: agent.id) } }
+    }
+
+    /// A Helper, one line under the agent that opened it.
+    private func helper(_ helper: ListHelper, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
+        let deep = CGFloat(row.deep)
+        return Button {
+            if host.online { fleet.select(host, helper.id) } else { fleet.connect(host) }
+        } label: {
+            HStack(spacing: 0) {
+                ListMark(program: helper.mark, size: size.helperMark).foregroundStyle(Ink.secondary)
+                    .frame(width: size.column)
+                HelperLine(gap: 8) {
+                    Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary)
+                    if !helper.line.isEmpty {
+                        Text(verbatim: helper.line).foregroundStyle(
+                            helper.state == .waiting ? Ink.waitingText : helper.state == .failed ? Ink.failed : Ink.secondary)
                     }
                 }
-            } else if host.online {
-                actions(entry, host)
+                .font(.system(size: size.helperWords)).lineLimit(1).padding(.leading, size.gap)
+                Spacer(minLength: 8)
+                if host.online { WorkspaceSignal(state: helper.state, size: size.helperSign) }
             }
-        }
-    }
-
-    private func helper(_ entry: WorkspaceEntry, _ helper: WorkspaceEntry.Helper, on host: Computer) -> some View {
-        Button {
-            fleet.select(host, helper.id)
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: "sparkle").font(.system(size: 12)).foregroundStyle(Ink.secondary)
-                // A conversation's name can fill the row: of two long ones each has half.
-                Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary)
-                Text(verbatim: helper.line).foregroundStyle(helper.state == .waiting ? Ink.waitingText : Ink.secondary)
+            .padding(.leading, deep * size.step)
+            // A line down from the mark of the one that opened it.
+            .background(alignment: .leading) {
+                Rectangle().fill(Ink.edge).frame(width: 1.5)
+                    .padding(.leading, (deep - 1) * size.step + size.column / 2 - 0.75)
             }
-            .lineLimit(1).font(.subheadline).padding(.leading, narrow ? 14 : 22).padding(.trailing, narrow ? 12 : 20)
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-            .overlay(alignment: .leading) { Rectangle().fill(Ink.edge).frame(width: 1.5) }
-            .contentShape(.rect)
+            .padding(.leading, size.inside).padding(.trailing, size.inside)
+            .frame(minHeight: size.helper)
+            .background(face(inFront(row, of: page, on: host)))
+            .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
-        .buttonStyle(.plain).padding(.leading, narrow ? 24 : 46)
+        .buttonStyle(.plain).padding(.horizontal, size.outside)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: helper.name))
+        .accessibilityValue(told(helper.state, helper.line, nil))
         .accessibilityIdentifier("helper-\(helper.id)")
+        .accessibilityActions { if host.terminals[helper.id] != nil { TerminalMenu(host: host, id: helper.id) } }
+        .contextMenu { if host.online, host.terminals[helper.id] != nil { TerminalMenu(host: host, id: helper.id) } }
     }
 
-    @ViewBuilder private func actions(_ entry: WorkspaceEntry, _ host: Computer) -> some View {
+    @ViewBuilder private func actions(_ entry: ListEntry, _ host: Computer) -> some View {
         let row = entry.row
         if let item = row.workspace {
             Button("New tab", systemImage: "plus") { fleet.openProject(item, on: host) }
@@ -633,27 +863,6 @@ struct WorkspaceList: View {
             }
         } else {
             Button("New tab", systemImage: "plus") { fleet.newTerminal(on: host) }
-        }
-    }
-}
-
-/// A line under a name. A path keeps its end, which is the part that tells:
-/// it is cut at the front, the last folder always whole.
-struct PathLine: View {
-    let text: String
-
-    var body: some View {
-        if text.hasPrefix("/") || text.hasPrefix("~/") {
-            let parts = text.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            ViewThatFits(in: .horizontal) {
-                Text(verbatim: text).fixedSize()
-                ForEach(Array(stride(from: min(parts.count - 1, 4), through: 1, by: -1)), id: \.self) { keep in
-                    Text(verbatim: "…/" + parts.suffix(keep).joined(separator: "/")).fixedSize()
-                }
-                Text(verbatim: "…/" + (parts.last ?? text)).truncationMode(.head)
-            }
-        } else {
-            Text(verbatim: text)
         }
     }
 }

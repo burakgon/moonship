@@ -85,6 +85,9 @@ final class Computer: Identifiable {
     var connectedAt: Date?
     var address = ""
     var layout = Sidebar()
+    /// How many seconds this computer's clock is ahead of this phone's, as
+    /// its last Sidebar told (0.24): none from a computer of before.
+    private(set) var clockOffset: Double?
     let projects = Projects()
     let conversations = ComputerConversations()
     var inspectorTool: InspectorTool = .changes
@@ -1143,6 +1146,9 @@ final class Computer: Identifiable {
         // What was in view: a tab that comes into view takes its form then.
         let inView = Set(group?.ids ?? [])
         if layout != update { layout = update }
+        let offset = update.clock > 0 ? Double(update.clock) - Date.now.timeIntervalSince1970 : nil
+        // A second or two is the way there, not the clock.
+        if (offset == nil) != (clockOffset == nil) || abs((offset ?? 0) - (clockOffset ?? 0)) > 2 { clockOffset = offset }
         let order = update.ordered
         let ids = Set(order)
         if let earlyScreen {

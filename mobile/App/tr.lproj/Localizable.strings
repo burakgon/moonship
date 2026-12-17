@@ -1071,3 +1071,9 @@
 "%lldh" = "%lld sa";
 "%lldd" = "%lld gün";
 "%lldw" = "%lld hf";
+"now" = "şimdi";
+"Fold project" = "Projeyi katla";
+"Show project" = "Projeyi aç";
+"Fold" = "Katla";
+"Show" = "Aç";
+"%lld agents" = "%lld ajan";

@@ -62,6 +62,11 @@ public struct Sidebar: Sendable, Equatable {
     public var talks: [TerminalID: String] = [:]
     /// The frame carries `talks`: the computer follows conversations (0.19).
     public var follows = false
+    /// Since which second the agent in a Terminal works, waits, rests or is
+    /// gone, by the computer's clock (0.24): none where that is not known.
+    public var since: [TerminalID: UInt64] = [:]
+    /// That clock when the computer told this; 0 from a computer of before.
+    public var clock: UInt64 = 0
     public init() {}
 
     public var ordered: [TerminalID] {

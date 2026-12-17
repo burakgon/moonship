@@ -80,6 +80,9 @@ targets:
       # The engine's words in Turkish, one table with Android's.
       - path: ../android/app/src/main/res/raw/engine_words.tsv
         buildPhase: resources
+      # What the list shows, as cases: the window's and Android's tests read it too.
+      - path: ../docs/cases/list.txt
+        buildPhase: resources
     dependencies:
       - target: Moonship
     settings:
