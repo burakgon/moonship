@@ -30,11 +30,22 @@ struct TerminalRelay: Sendable {
         guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw LinkFailure.unavailable
         }
-        var env = ProcessInfo.processInfo.environment.filter {
-            ["HOME", "USER", "LOGNAME", "LANG", "LC_CTYPE", "TMPDIR", "SHELL", "SSH_AUTH_SOCK"].contains($0.key)
-        }
+        return Self(
+            executable: URL(fileURLWithPath: path), environment: environment(of: ProcessInfo.processInfo.environment),
+            directory: home)
+    }
+
+    /// What the Bridge is told of where things are: as this window, which
+    /// may have been opened from a shell that has them elsewhere, so that a
+    /// phone reaches the Terminals the window shows and never others.
+    static func environment(of window: [String: String]) -> [String: String] {
+        let places = [
+            "HOME", "USER", "LOGNAME", "LANG", "LC_CTYPE", "TMPDIR", "SHELL", "SSH_AUTH_SOCK",
+            "MOONSHIP_RUNTIME_DIR", "MOONSHIP_RESTORE", "MOONSHIP_SETTINGS",
+        ]
+        var env = window.filter { places.contains($0.key) }
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
-        return Self(executable: URL(fileURLWithPath: path), environment: env, directory: home)
+        return env
     }
 
     func serve(_ stream: DirectStream, resume: Bool = false) async throws {

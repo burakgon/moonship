@@ -24,6 +24,7 @@
 - The tab of an agent you started by typing its name in a shell has that name, where it sets no title of its own. An Antigravity stood there as “zsh”.
 - The numbers of a long list in an answer are all there. From 10 on the window drew “…” in their place.
 - A turn that changed one file says “1 file”.
+- A phone connected to your Mac directly always shows the terminals your window shows. Opened from a shell with a temporary folder of its own, Moonship showed the phone an empty one.
 
 ## 0.19.2 · 2026-12-17
 

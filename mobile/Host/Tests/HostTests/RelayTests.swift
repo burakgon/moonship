@@ -65,6 +65,16 @@ private let testEnvironment = ProcessInfo.processInfo.environment
     }
 }
 
+/// Opened from a shell of another Moonship, or one with folders of its own,
+/// a window shows the Terminals it was told of: a phone gets those, too.
+@Test func thePhoneReachesTheTerminalsItsWindowShows() {
+    let places = ["HOME": "/Users/ada", "TMPDIR": "/private/tmp/shell", "MOONSHIP_RUNTIME_DIR": "/private/tmp/ada/moonship"]
+    let others = ["MOONSHIP_TERMINAL": "1", "MOONSHIP_EXE": "/elsewhere/moonship", "API_KEY": "secret", "PATH": "/odd"]
+    var told = TerminalRelay.environment(of: places.merging(others) { $1 })
+    #expect(told.removeValue(forKey: "PATH") == "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
+    #expect(told == places)
+}
+
 @Test(.enabled(if: testEnvironment["MS_TEST_DIR"] != nil)) @MainActor
 func compareBothTransportsOnTheSameTerminal() async throws {
     let env = testEnvironment
