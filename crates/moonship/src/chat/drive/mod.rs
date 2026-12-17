@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod process;
 pub mod follow;
+pub mod prompt;
 pub mod setup;
 pub mod transcript;
 

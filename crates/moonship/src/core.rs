@@ -508,7 +508,7 @@ impl Core {
         let agent = agent(id, terminal, &self.layout);
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
         let (status, kind, message) = agent.map(|a| (a.status, a.kind, a.message)).unwrap_or_default();
-        Reply::Talk { session, folder, pid, status, kind, message }
+        Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version() }
     }
 
     /// Asks to hear when process `pid` ends; false if it has ended.

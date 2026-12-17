@@ -21,7 +21,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn of(j: J, rev: u64) -> Option<Item> {
+    pub(super) fn of(j: J, rev: u64) -> Option<Item> {
         let id = j.str("id")?.to_owned();
         let kind = j.str("kind")?.to_owned();
         let at = j.num("at").unwrap_or(0.0);

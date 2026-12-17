@@ -119,11 +119,11 @@ impl Talk {
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
         let placeholder = if fresh {
             "What should it do?"
-        } else if approval {
+        } else if approval && self.refusable() {
             "Or tell it what to do instead"
         } else if self.composer.editing.is_some() {
             "Change what waits"
-        } else if working {
+        } else if working && !approval {
             "Say something to add"
         } else {
             "Ask for the next step"

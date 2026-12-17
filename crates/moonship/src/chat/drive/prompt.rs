@@ -1,0 +1,290 @@
+//! What Claude Code's own program shows in a Terminal, read off its screen
+//! as Claude Code 2.1.350 draws it: the line a message is typed on, between
+//! two rules, and the numbered answers of what it asks.
+use vt::{Attrs, Screen};
+
+/// The line a message is typed on.
+#[derive(Debug, PartialEq)]
+pub struct Prompt {
+    /// What is typed there; empty when it shows only its dim suggestion.
+    pub draft: String,
+    /// Words typed earlier are put aside already (Ctrl+S).
+    pub stashed: bool,
+}
+
+/// What Claude Code asks, with its numbered answers.
+#[derive(Debug, PartialEq, Clone)]
+pub struct Menu {
+    pub question: String,
+    /// Each answer's number and words; `None` where they may go on past
+    /// what the screen shows.
+    pub answers: Vec<(u32, Option<String>)>,
+    /// What the dialog shows above its question, from its upper rule, with
+    /// its line breaks: `None` unless the screen shows all of it.
+    pub body: Option<String>,
+    /// The command of a dialog that asks for one alone, and what else the
+    /// dialog says about it.
+    pub command: Option<(String, String)>,
+}
+
+impl Menu {
+    /// The same ask, however the Terminal's width wraps it.
+    pub fn same(&self, other: &Menu) -> bool {
+        let squash = |body: &Option<String>| body.as_deref().map(|b| b.split_whitespace().collect::<Vec<_>>().join(" "));
+        self.question == other.question && self.answers == other.answers && squash(&self.body) == squash(&other.body)
+    }
+}
+
+/// A row that tells the dialog shows only part of what it holds.
+fn folded(text: &str) -> bool {
+    text.contains("more lines") || text.contains("ctrl+o to expand") || (text.contains("… +") && text.contains(" lines"))
+}
+
+/// A row's text, and its text without what is drawn dim.
+fn row(screen: &Screen, at: usize, from: usize) -> (String, String) {
+    let (mut all, mut bright) = (String::new(), String::new());
+    for cell in screen.line(at).iter().skip(from) {
+        let text = screen.text(cell);
+        let text = if text.is_empty() { " " } else { text };
+        all.push_str(text);
+        bright.push_str(if cell.style.attrs.contains(Attrs::DIM) { " " } else { text });
+    }
+    (all.trim_end().to_owned(), bright.trim_end().to_owned())
+}
+
+fn rule(screen: &Screen, at: usize) -> bool {
+    let (text, _) = row(screen, at, 0);
+    text.chars().count() + 1 >= screen.size().0 as usize && text.chars().all(|c| c == '─')
+}
+
+/// The line a message is typed on, if the screen shows it: `❯` between two
+/// rules, at the bottom. A picker, a pager or a question has none.
+pub fn prompt(screen: &Screen) -> Option<Prompt> {
+    let rows = screen.size().1 as usize;
+    let below = (0..rows).rev().find(|&at| rule(screen, at))?;
+    let above = (below.saturating_sub(24)..below).rev().find(|&at| rule(screen, at))?;
+    // Older versions draw `>` where `❯` stands.
+    if above + 1 >= below || !row(screen, above + 1, 0).0.starts_with(['❯', '>']) {
+        return None;
+    }
+    let draft: Vec<String> = (above + 1..below).map(|at| row(screen, at, 2).1.trim().to_owned()).filter(|t| !t.is_empty()).collect();
+    let stashed = above > 0 && row(screen, above - 1, 0).0.contains("draft stashed");
+    Some(Prompt { draft: draft.join("\n"), stashed })
+}
+
+/// An answer's row: its number and the column its words begin at.
+fn answer(text: &str) -> Option<(u32, usize)> {
+    let rest = text.trim_start();
+    let rest = rest.strip_prefix(['❯', '>']).map_or(rest, str::trim_start);
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let after = rest[digits.len()..].strip_prefix(". ")?;
+    let number = digits.parse().ok()?;
+    Some((number, text.chars().count() - after.trim_start().chars().count()))
+}
+
+/// What Claude Code asks, if the screen shows numbered answers: the lowest
+/// block of them, its question the words above it.
+pub fn menu(screen: &Screen) -> Option<Menu> {
+    let rows = screen.size().1 as usize;
+    let last = (0..rows).rev().find(|&at| answer(&row(screen, at, 0).0).is_some())?;
+    let mut first = last;
+    while first > 0 {
+        let (text, _) = row(screen, first - 1, 0);
+        if answer(&text).is_some() || (!text.trim().is_empty() && text.starts_with("    ")) {
+            first -= 1;
+        } else {
+            break;
+        }
+    }
+    let asks = (0..first).rev().find(|&at| !row(screen, at, 0).0.trim().is_empty())?;
+    let question = row(screen, asks, 0).0.trim().to_owned();
+    let mut answers: Vec<(u32, Option<String>)> = Vec::new();
+    let mut at = first;
+    while at < rows {
+        let (text, _) = row(screen, at, 0);
+        let Some((number, column)) = answer(&text) else { break };
+        let mut words = text.chars().skip(column).collect::<String>().trim().to_owned();
+        at += 1;
+        // Its words go on in the rows below that begin further in, until
+        // one drawn dim tells about it.
+        let mut about = false;
+        while at < rows {
+            let (more, bright) = row(screen, at, 0);
+            let indent = more.chars().take_while(|c| *c == ' ').count();
+            if answer(&more).is_some() || more.trim().is_empty() || indent < column {
+                break;
+            }
+            about |= bright.trim().is_empty();
+            if !about {
+                words = format!("{words} {}", more.trim());
+            }
+            at += 1;
+        }
+        // The last row of the screen may cut them.
+        let whole = at < rows;
+        answers.push((number, whole.then_some(words)));
+    }
+    if answers.is_empty() {
+        return None;
+    }
+    // The dialog from its upper rule down: whole unless it is folded or
+    // goes on above the screen.
+    let top = (0..asks).rev().find(|&at| rule(screen, at));
+    let after = (at..rows).take_while(|&k| !row(screen, k, 0).0.contains("esc to cancel")).any(|k| folded(&row(screen, k, 0).0));
+    let whole = top.filter(|&top| !after && !(top + 1..asks).any(|k| folded(&row(screen, k, 0).0)));
+    let command = whole.and_then(|top| command(&(top + 1..asks).map(|k| row(screen, k, 0).0).collect::<Vec<_>>()));
+    let body = whole.map(|top| {
+        let lines: Vec<String> = (top + 1..asks)
+            .map(|k| row(screen, k, 0).0)
+            .filter(|t| !t.trim_start().starts_with('╌'))
+            .map(|t| {
+                let t = t.strip_prefix(' ').unwrap_or(&t).to_owned();
+                // A command is drawn in a box: its words after the bar.
+                t.strip_prefix("│ ").map_or(t.clone(), str::to_owned)
+            })
+            .collect();
+        lines.join("\n").trim_matches('\n').to_owned()
+    });
+    Some(Menu { question, answers, body, command })
+}
+
+/// The command in a dialog of exactly this form: its name, what Claude says
+/// it is for, and the command between two dashed rows. What stands beside
+/// the command goes with it, as a warning does. `None` for any other, which
+/// is shown as it is.
+fn command(rows: &[String]) -> Option<(String, String)> {
+    let dashes = |t: &String| t.trim_start().starts_with('╌');
+    let named = rows.iter().position(|t| !t.trim().is_empty())?;
+    if rows[named].trim() != "Bash command" {
+        return None;
+    }
+    let open = rows.iter().position(dashes)?;
+    let close = rows.iter().rposition(dashes)?;
+    let inside: Vec<&str> = rows.get(open + 1..close)?.iter().map(|t| t.strip_prefix(' ').unwrap_or(t)).collect();
+    // Some are drawn behind a bar, all their rows; others are not.
+    let barred: Option<Vec<&str>> = inside.iter().map(|t| t.strip_prefix('│').map(|t| t.strip_prefix(' ').unwrap_or(t))).collect();
+    let lines = barred.unwrap_or(inside);
+    if lines.iter().all(|t| t.trim().is_empty()) || lines.iter().any(|t| t.starts_with('│')) {
+        return None;
+    }
+    let about: Vec<&str> = rows[named + 1..open].iter().chain(&rows[close + 1..]).map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
+    Some((lines.join("\n"), about.join("\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(rows: &[&str]) -> Screen {
+        let mut screen = Screen::new(80, 24);
+        let start = 24 - rows.len();
+        for (k, line) in rows.iter().enumerate() {
+            screen.feed(format!("\x1b[{};1H{line}\x1b[0m", start + k + 1).as_bytes());
+        }
+        screen
+    }
+
+    const RULE: &str = "────────────────────────────────────────────────────────────────────────────────";
+
+    #[test]
+    fn the_prompt_is_found_between_its_rules_its_dim_suggestion_is_no_draft() {
+        let rule = format!("\x1b[37m{RULE}");
+        let empty = screen(&["\x1b[2m◐ medium · /effort", &rule, "❯ \x1b[2mTry \"refactor <filepath>\"", &rule, "  ⏸ manual mode on"]);
+        assert_eq!(prompt(&empty), Some(Prompt { draft: String::new(), stashed: false }));
+        let draft = screen(&["\x1b[2m◐ medium · /effort", &rule, "❯ half a thought", &rule, "  ⏸ manual mode on"]);
+        assert_eq!(prompt(&draft), Some(Prompt { draft: "half a thought".into(), stashed: false }));
+        let stashed = screen(&["\x1b[2m◐ medium · /effort · draft stashed", &rule, "❯ said again", &rule, "  ⏸ manual mode on"]);
+        assert_eq!(prompt(&stashed), Some(Prompt { draft: "said again".into(), stashed: true }));
+        // While it works the sign is dim; what is typed is not.
+        let working = screen(&[&rule, "\x1b[2m❯\u{a0}\x1b[0m[Pasted text #1 +60 lines]", &rule]);
+        assert_eq!(prompt(&working).map(|p| p.draft), Some("[Pasted text #1 +60 lines]".into()));
+        // A picker has none.
+        let picker = screen(&["  Select model", "    1.  Default (recommended)", "  ❯ 5.  Haiku 5.5 ✔", "  ↑/↓ to navigate · enter to save · esc to cancel"]);
+        assert_eq!(prompt(&picker), None);
+    }
+
+    #[test]
+    fn an_approval_is_read_with_its_answers_whole_and_one_the_screen_cuts_is_not() {
+        let asks = [
+            " Do you want to create \x1b[1mb.txt\x1b[0m?",
+            " \x1b[34m❯\x1b[0m \x1b[2m1. \x1b[0m\x1b[34mYes",
+            "   \x1b[2m2. \x1b[0mYes, and switch to \x1b[1maccept edits (auto-approve file edits and common file",
+            "      \x1b[1mcommands)\x1b[0m for this session \x1b[1m(shift+tab)",
+            "   \x1b[2m3. \x1b[0mNo",
+            "",
+            " \x1b[2mtab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
+        ];
+        let menu = menu(&screen(&asks)).unwrap();
+        assert_eq!(menu.question, "Do you want to create b.txt?");
+        let words = "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)";
+        assert_eq!(menu.answers, vec![(1, Some("Yes".into())), (2, Some(words.into())), (3, Some("No".into()))]);
+        // Cut by the bottom of the screen: the last one's end is not known.
+        let cut = super::menu(&screen(&asks[..5])).unwrap();
+        assert_eq!(cut.answers[2], (3, None));
+        // Without its upper rule on the screen, the dialog is not whole.
+        assert_eq!(menu.body, None);
+        // A question's answers tell about themselves in dim rows.
+        let question = super::menu(&screen(&["  Do you like tea or coffee?", "  \x1b[34m❯\x1b[0m \x1b[2m1.\x1b[0m Tea", "       \x1b[2mYou prefer tea.", "    \x1b[2m2.\x1b[0m Coffee", "    \x1b[2m3. \x1b[0mType something else", "", "  \x1b[2m↑/↓ to navigate"])).unwrap();
+        assert_eq!(question.answers, vec![(1, Some("Tea".into())), (2, Some("Coffee".into())), (3, Some("Type something else".into()))]);
+    }
+
+    #[test]
+    fn an_approval_s_dialog_is_read_whole_from_its_upper_rule_unless_it_is_folded() {
+        let rule = format!("\x1b[34m{RULE}");
+        let dashes = "╌".repeat(80);
+        let dialog = [
+            rule.as_str(),
+            " \x1b[1mBash command",
+            " Append two lines to out.txt",
+            "",
+            dashes.as_str(),
+            " │ printf 'line 1\\n' >> out.txt",
+            " │ printf 'line 2\\n' >> out.txt",
+            dashes.as_str(),
+            "",
+            " Do you want to proceed?",
+            " \x1b[34m❯\x1b[0m \x1b[2m1. \x1b[0mYes",
+            "   \x1b[2m2. \x1b[0mNo",
+            "",
+            " \x1b[2mtab to amend · esc to cancel",
+        ];
+        let menu = menu(&screen(&dialog)).unwrap();
+        assert_eq!(menu.question, "Do you want to proceed?");
+        assert_eq!(menu.body.as_deref(), Some("Bash command\nAppend two lines to out.txt\n\nprintf 'line 1\\n' >> out.txt\nprintf 'line 2\\n' >> out.txt"));
+        // The command alone, what it is for and every warning beside it.
+        assert_eq!(menu.command, Some(("printf 'line 1\\n' >> out.txt\nprintf 'line 2\\n' >> out.txt".into(), "Append two lines to out.txt".into())));
+        let mut warned = dialog.to_vec();
+        warned[8] = " It writes outside the project";
+        assert_eq!(super::menu(&screen(&warned)).unwrap().command.unwrap().1, "Append two lines to out.txt\nIt writes outside the project");
+        let mut plain = dialog.to_vec();
+        (plain[5], plain[6]) = (" mkdir -p notes && date >", "  notes/first.txt");
+        assert_eq!(super::menu(&screen(&plain)).unwrap().command.unwrap().0, "mkdir -p notes && date >\n notes/first.txt");
+        let mut mixed = dialog.to_vec();
+        mixed[5] = " printf 'line 1\\n' >> out.txt";
+        assert_eq!(super::menu(&screen(&mixed)).unwrap().command, None);
+        let mut unsandboxed = dialog.to_vec();
+        unsandboxed[1] = " Bash command (unsandboxed)";
+        assert_eq!(super::menu(&screen(&unsandboxed)).unwrap().command, None);
+        // Folded, or scrolled inside its box: not whole.
+        let mut more = dialog.to_vec();
+        more.insert(12, " ↑ 4 more lines ");
+        assert_eq!(super::menu(&screen(&more)).unwrap().body, None);
+        let mut folded = dialog.to_vec();
+        folded[6] = "   … +38 lines (ctrl+o to expand)";
+        assert_eq!(super::menu(&screen(&folded)).unwrap().body, None);
+        // The same ask, however it is wrapped; another is not.
+        let mut wrapped = dialog.to_vec();
+        wrapped[2] = " Append two lines";
+        wrapped.insert(3, "  to out.txt");
+        assert!(super::menu(&screen(&wrapped)).unwrap().same(&menu));
+        let mut other = dialog.to_vec();
+        other[6] = " │ printf 'line 3\\n' >> out.txt";
+        assert!(!super::menu(&screen(&other)).unwrap().same(&menu));
+        // Older versions draw `>` where `❯` stands.
+        let mut older = dialog.to_vec();
+        older[10] = " > 1. Yes";
+        assert_eq!(super::menu(&screen(&older)).unwrap().answers[0], (1, Some("Yes".into())));
+        let rule = format!("\x1b[37m{RULE}");
+        assert_eq!(prompt(&screen(&[&rule, "> half a thought", &rule])).map(|p| p.draft), Some("half a thought".into()));
+    }
+}

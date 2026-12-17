@@ -111,8 +111,9 @@ STATE:
      "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
      "background":3?,                     sub-agents still at work in the background; absent when none
      "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said
-                                          and chosen there comes here; `can` has "stop" (one Esc there) while it works,
-                                          and nothing to write with until it has "queue"; the model is `locked`
+                                          and chosen there comes here; `phase` is its Status's (working, asking,
+                                          quiet) with or without a turn; "stop" is one Esc there, only while it
+                                          works, never "hard"; the model is `locked`, chosen there
      "form":"chat|terminal"}
 
 `turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
@@ -128,6 +129,14 @@ has no `turn`; a message sent into a running turn has it.
 
     user    {"text","files":[{"name","type","bytes","path"}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?}
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
+            A conversation that goes on in its Terminal (`follows`) gets a message pasted into its prompt, what
+            was typed there put aside first and back after; held while it asks. It is `sent` once the prompt
+            lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
+            `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
+            else now." (a picker, a pager, a question) when it cannot go. Words that begin with `!` go with a
+            space before them, so that they stay words. Files go as their paths in its words. When the Terminal
+            shows something of its own in place of its prompt (after `/model`, or with such a failure), a note
+            says "Claude Code shows this in the Terminal." with the action `terminal`.
             "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.
     text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams
     thought {"text","ms"?,"open"?}
@@ -151,9 +160,17 @@ has no `turn`; a message sent into a running turn has it.
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only.
-            A card of a conversation that goes on in its Terminal (`follows`) may have no choices and
-            `"action":{"id":"terminal","name":"Show Terminal"}`: it is answered there, and the client shows that
-            Terminal; it ends `answered` by "Terminal" once it no longer asks.
+            A card of a conversation that goes on in its Terminal (`follows`) has
+            `"action":{"id":"terminal","name":"Show Terminal"}`: the client shows that Terminal. An approval has the
+            answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those that allow more
+            whole as `standing`), and an answer is pressed only while the screen still asks the same; anything
+            else has no choices and is answered there. Where Claude Code has not written its tool down, the card
+            is its dialog as the screen shows it (`code`, for a command the command alone, with what else the dialog
+            says in `why`), and has answers only when the screen shows all of it. `"drawn":true`: the line breaks of
+            `code` are the screen's, and no sign says that they belong to it. Words with an answer are a message of
+            their own, sent once the prompt is back. Each
+            Status report, or a new question on the screen, is a new ask. Answered there, it ends `answered` by
+            "Terminal".
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
             More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for

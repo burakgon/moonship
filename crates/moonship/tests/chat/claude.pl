@@ -43,47 +43,120 @@ unless (grep { $_ eq '-p' } @ARGV) {
     $session ||= sprintf('%08x-1111-4111-8111-%012x', $$, time);
     $file = "$home/projects/stand-in/$session.jsonl";
     mkdir "$home"; mkdir "$home/projects"; mkdir "$home/projects/stand-in";
-    if (defined $ENV{OSC7577_TOKEN}) {
+    my $report = sub {
+        return unless defined $ENV{OSC7577_TOKEN};
         require Digest::SHA; require MIME::Base64;
         my $b64 = sub { MIME::Base64::encode_base64($_[0], '') };
         my $body = "pid=$$:time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->(do { require Cwd; Cwd::getcwd() });
         my $mac = Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}");
         print "\e]7577;$body:mac=$mac\e\\";
-    }
+    };
+    $report->();
     print "Stand-in Claude Code in a terminal\n";
     logged('interactive', $session);
     my $n = 0;
     # Key by key, as a real one: Esc stops what it does.
     system('stty', '-icanon') if -t STDIN;
-    my ($typed, $working) = ('', 0);
+    my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0);
+    my ($rows, $cols) = ((-t STDIN ? `stty size` : '') =~ /^(\d+) (\d+)/);
+    ($rows, $cols) = (24, 80) unless $rows;
     my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
+    # Once told `box`, it draws its own in the last twelve rows, as Claude
+    # Code's: its line between two rules, with a dim suggestion when empty;
+    # what it asks, from an upper rule down to numbered answers (`menu`: a
+    # new file, `menu WORD`: a command, `menu folded`: one it shows in
+    # part); or a picker (/model). What it says goes on above.
+    my $draw = sub {
+        return unless $box;
+        my $rule = "\e[37m" . ('─' x $cols) . "\e[0m";
+        my $dashes = "\e[2m" . ('╌' x $cols) . "\e[0m";
+        my $shown = $typed; utf8::decode($shown);
+        my @answers = (" \e[34m❯\e[0m \e[2m1. \e[0mYes", '', "   \e[2m3. \e[0mNo", '', " \e[2mesc to cancel\e[0m");
+        my @rows = $picker
+            ? ('  Select model', "  \e[34m❯\e[0m 1. Default (recommended)", '    2. Haiku 5.5', '', '  esc to cancel')
+            : $menu eq 'file'
+            ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Create file', ' b.txt', $dashes, '    1 y', $dashes, ' Do you want to create b.txt?', @answers)
+            : $menu ne ''
+            ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', " Run $menu", $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : " │ printf $menu", $dashes, ' Do you want to proceed?', @answers)
+            : ($stash ne '' ? "\e[2mdraft stashed\e[0m" : '', $rule, '❯ ' . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown), $rule, "  \e[2m? for shortcuts\e[0m");
+        $rows[8] = $menu eq 'file' ? '   2. Yes, allow all edits during this session' : "   2. Yes, and don't ask again for printf $menu" if $menu ne '' && !$picker;
+        unshift @rows, '' while @rows < 12;
+        utf8::encode($_) for @rows;
+        print "\e7";
+        print "\e[" . ($rows - 11 + $_) . ";1H\e[2K$rows[$_]" for 0 .. 11;
+        print "\e8";
+    };
+    my $say = sub { if ($box) { print "\e7\e[" . ($rows - 12) . ";1H\n$_[0]\e8" } else { print "$_[0]\n" } };
+    $SIG{TERM} = sub { print "\e[r"; exit 0 };
     while (sysread(STDIN, my $key, 1)) {
         if ($key eq "\e") {
+            # A paste comes whole between its marks; Esc alone stops.
+            my $more = '';
+            while (length $more < 5) { my $ready = ''; vec($ready, 0, 1) = 1; last unless select($ready, undef, undef, 0.05); sysread(STDIN, my $b, 1) or last; $more .= $b }
+            if ($more eq '[200~') {
+                my $paste = '';
+                $paste .= $key while $paste !~ /\e\[201~$/ && sysread(STDIN, $key, 1);
+                $paste =~ s/\e\[201~$//; $paste =~ s/\r\n?/\n/g;
+                my $lines = () = $paste =~ /\n/g;
+                if ($lines > 1) { $pasted = $paste; $pastes++; $typed .= "[Pasted text #$pastes +" . ($lines + 1) . " lines]" } else { $typed .= $paste }
+                logged('pasted', length $paste); $draw->(); next
+            }
+            if ($picker) { $picker = 0; $draw->(); next }
             logged('esc');
             # As Claude Code's own: what ran is cut off, in its transcript.
             $write->($json->encode({ type => 'user', uuid => "ti-$$-$n", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] } }) . "\n") if $working;
-            print "\e]7501;state=idle:app=claude-code\e\\stopped\n"; ($typed, $working) = ('', 0); next
+            print "\e]7501;state=idle:app=claude-code\e\\"; $say->('stopped'); ($typed, $working, $menu, $pasted) = ('', 0, '', undef); $draw->(); next
         }
-        if ($key !~ /[\r\n]/) { $typed .= $key; next }
-        (my $line, $typed) = ($typed, '');
+        if ($menu ne '') { if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; $draw->() } next }
+        next if $picker;
+        # Ctrl+S puts what is typed aside, and brings it back.
+        if ($key eq "\x13") { logged('stash'); if ($typed ne '') { ($stash, $typed) = ($typed, '') } elsif ($stash ne '') { ($typed, $stash) = ($stash, '') } $draw->(); next }
+        if ($key eq "\x15") { $typed = ''; $draw->(); next }
+        if ($key !~ /[\r\n]/) { $typed .= $key; $draw->(); next }
+        # Told `deaf`, one Return does nothing: the words stay.
+        if ($deaf) { $deaf = 0; next }
+        my $line = defined $pasted ? $typed =~ s/\[Pasted text #\d+ \+\d+ lines\]/$pasted/r : $typed;
+        ($typed, $pasted) = ('', undef);
+        $draw->();
         utf8::decode($line);
         next if $line eq '';
-        exit 0 if $line eq '/exit';
+        if ($line eq '/exit') { print "\e[r"; exit 0 }
+        if ($line eq 'box') { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->(); $say->('boxed'); next }
+        # A new conversation, as /clear begins one: told the Terminal.
+        # Told `slow`, the next /clear tells the Terminal only after the
+        # message that follows it, as a slow hook of Claude Code's does.
+        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
+        if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
+        if ($line =~ /^menu(?: (\w+))?$/) { $menu = $1 // 'file'; $draw->(); next }
+        if ($line eq '/model') { $picker = 1; $draw->(); next }
+        if ($line eq 'swallow') { $swallow = 1; $say->('swallowing'); next }
+        if ($line eq 'deaf') { $deaf = 1; $say->('deaf'); next }
         # What its hooks tell Moonship: `status working` and the like.
-        if ($line =~ /^status (\w+)(?: (.+))?$/) { $working = $1 =~ /^(working|blocked)$/; print "\e]7501;state=$1:app=claude-code" . ($2 ? ":$2" : '') . "\e\\told\n"; next }
+        if ($line =~ /^status (\w+)(?: (.+))?$/) { $working = $1 =~ /^(working|blocked)$/; print "\e]7501;state=$1:app=claude-code" . ($2 ? ":$2" : '') . "\e\\"; $say->('told'); $draw->(); next }
         # Records the test wrote, as Claude Code writes them while it works.
         if ($line =~ /^append (\w+)$/) {
             open my $records, '<', "$ENV{HOME}/records/$1.jsonl" or die "no records $1";
             $write->(join '', <$records>);
-            print "appended\n"; next
+            $say->('appended'); next
+        }
+        logged('message', length $line);
+        # What was put aside comes back once a message went.
+        ($typed, $stash) = ($stash, '') if $stash ne '';
+        if ($swallow) { $swallow = 0; $draw->(); next }
+        # Drawn as Claude Code draws, it keeps what comes while it works.
+        if ($working && $box) {
+            $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => '2026-12-16T15:00:05.000Z', sessionId => $session, content => $line }) . "\n");
+            $say->('queued'); $draw->(); next
         }
         $n++;
         open my $t, '>>', $file;
         print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => $line } }), "\n";
         print $t $json->encode({ type => 'assistant', uuid => "ta-$$-$n", timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }), "\n";
         close $t;
-        print "answered\n";
+        if ($late) { $late = 0; $report->() }
+        $say->('answered'); $draw->();
     }
+    print "\e[r";
     exit 0;
 }
 sub out { print $json->encode($_[0]), "\n" }
