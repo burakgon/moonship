@@ -112,10 +112,14 @@ pub enum Command {
     /// Show the conversation of the Pane in front as a chat, or its
     /// Terminal again.
     SwitchForm = 82,
+    /// Immediately open a new numbered Session in the active or default folder.
+    NewSession = 83,
+    /// Rename the active Session or Workspace inline in the Sidebar.
+    RenameWorkspace = 84,
 }
 
 impl Command {
-    const ALL: [Command; 67] = [
+    const ALL: [Command; 69] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -183,6 +187,8 @@ impl Command {
         Command::WhatsNew,
         Command::NewWorkspace,
         Command::SwitchForm,
+        Command::NewSession,
+        Command::RenameWorkspace,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -225,7 +231,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | NewSession | RenameWorkspace => Reach::Front,
         }
     }
 }
@@ -346,13 +352,15 @@ pub const APP: [Menu; 7] = [
     Menu {
         title: "File",
         items: &[
-            Do("New Workspace…", Command::NewWorkspace as isize, "n", COMMAND),
+            Do("New Session", Command::NewSession as isize, "n", COMMAND),
+            Do("New Workspace…", Command::NewWorkspace as isize, "n", COMMAND | SHIFT),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
             Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
             Separator,
+            Do("Rename Session…", Command::RenameWorkspace as isize, "", 0),
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
         ],
@@ -421,7 +429,8 @@ const HELP: Menu = Menu { title: "Help", items: &[Do("Moonship Help", Command::H
 
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
 /// Ghostty's and iTerm2's open a terminal from it.
-pub const DOCK: [desktop::window::MenuItem; 2] = [
+pub const DOCK: [desktop::window::MenuItem; 3] = [
+    Do("New Session", Command::NewSession as isize, "", 0),
     Do("New Workspace…", Command::NewWorkspace as isize, "", 0),
     Do("New Tab", Command::NewTerminal as isize, "", 0),
 ];

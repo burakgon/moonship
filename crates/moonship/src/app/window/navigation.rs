@@ -120,6 +120,8 @@ impl Viewer {
                         | Command::Settings
                         | Command::Review
                         | Command::NewWorkspace
+                        | Command::NewSession
+                        | Command::RenameWorkspace
                         | Command::DevelopmentServers
                         | Command::Computers
                         | Command::Commands
@@ -189,9 +191,18 @@ impl Viewer {
             }
             MouseKind::Up => {
                 let Some(held) = self.held.take() else { return false };
-                // The second click of a double click does nothing more:
-                // where the first one's was, something else may be now.
-                if left && m.clicks <= 1 && hit.as_ref() == Some(&held) {
+                if left && m.clicks == 2 && hit.as_ref() == Some(&held) {
+                    if let Held::List(Action::Open { computer, workspace, .. }) = held {
+                        let can_rename = computer == self.connection.name()
+                            && !workspace.is_empty()
+                            && !crate::app::projects::Projects::stands_in(&workspace)
+                            && self.bar.as_ref().is_some_and(|bar| bar.projects.ready && bar.projects.tasks);
+                        if can_rename {
+                            self.forget_pointer(view);
+                            self.rename_workspace(view, workspace);
+                        }
+                    }
+                } else if left && m.clicks <= 1 && hit.as_ref() == Some(&held) {
                     // Until the pointer moves, what slides under it stays
                     // as it is.
                     self.forget_pointer(view);
@@ -210,6 +221,7 @@ impl Viewer {
         let command = match button {
             Button::Sidebar => Command::ToggleSidebar,
             Button::Panel => Command::ToggleInspector,
+            Button::NewSession => Command::NewSession,
             Button::NewWorkspace => Command::NewWorkspace,
             Button::OpenFolder => Command::OpenFolder,
             Button::Split if self.split_document(view, at) => return,

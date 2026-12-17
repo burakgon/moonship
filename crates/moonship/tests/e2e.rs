@@ -6557,7 +6557,7 @@ fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
     };
     let has = |title: &str, start: &str| menu(title).iter().any(|line| line.starts_with(start));
     // What is made first in File, what is gone to in Go.
-    assert!(has("File", "item New Workspace…\tcommand:\tn\t100000\t"), "{:#?}", menu("File"));
+    assert!(has("File", "item New Session\tcommand:\tn\t100000\t") && has("File", "item New Workspace…\tcommand:\tn\t120000\t"), "{:#?}", menu("File"));
     assert!(has("File", "item New Tab\tcommand:\tt\t100000\t") && has("File", "item Close Tab\tcommand:\tw\t100000\t"), "{:#?}", menu("File"));
     assert!(has("Go", "item Search…\tcommand:\tp\t100000\t") && has("Go", "item Next Waiting Agent\tcommand:\tj\t100000\t"), "{:#?}", menu("Go"));
     assert!(has("Go", "item Connect Phone…\tcommand:\t"), "{:#?}", menu("Go"));
@@ -6597,7 +6597,7 @@ fn the_sidebar_is_put_away_and_shown_again_with_command_b_and_with_command_slash
     key(&mut app, "down", 0x0b, COMMAND, ["b", "b", "B"]);
     let described = app.describe_until(|d| !listed(d));
     let hidden = described.find("pane", &id).unwrap();
-    assert!(described.find("button", "new-workspace").is_none() && described.find("button", "sidebar").is_some());
+    assert!(described.find("button", "new-session").is_none() && described.find("button", "sidebar").is_some());
     assert!(hidden[0] < shown[0] && hidden[2] > shown[2], "wider, from further left: {hidden:?} against {shown:?}");
     assert_eq!((hidden[1], hidden[3]), (shown[1], shown[3]));
     assert_eq!(app.ask("menu-title toggle-sidebar"), "ok Show Sidebar");
@@ -8139,7 +8139,7 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
     for id in tabs(&shown) {
         ms.ok(&["close", &id]);
     }
-    app.describe_until(|d| d.find("button", "start-folder").is_some() && d.find("button", "start-workspace").is_some() && tabs(d).is_empty());
+    app.describe_until(|d| d.find("button", "start-session").is_some() && d.find("button", "start-folder").is_some() && tabs(d).is_empty());
 }
 
 #[test]
@@ -13584,7 +13584,7 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
     let id = opened(&mut app, &format!("serve-folder {}", served.display()));
     pwd(&id, &served);
     // The Dock's menu opens a Terminal too.
-    assert_eq!(app.ask("dock-menu"), "ok New Workspace…\\nNew Tab");
+    assert_eq!(app.ask("dock-menu"), "ok New Session\\nNew Workspace…\\nNew Tab");
     opened(&mut app, "dock-choose New Tab");
     // What is not there opens nothing.
     assert_eq!(app.ask(&format!("open-with {}", home.join("missing").display())), "ok");
@@ -14294,7 +14294,7 @@ fn the_app_reviews_an_update_before_installing_it_and_preserves_install_at_quit(
     assert!(!fetched.exists());
     assert_eq!(bundle_version(&installed), current);
     // An offer takes nothing of the list away.
-    assert!(preview.find("button", "new-workspace").is_some() && preview.find("button", "settings").is_some());
+    assert!(preview.find("button", "new-session").is_some() && preview.find("button", "settings").is_some());
     // Cancel is the safe keyboard default.
     key(&mut app, "down", 0x24, 0, ["\r", "\r", "\r"]);
     let shown = app.describe();

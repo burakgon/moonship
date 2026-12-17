@@ -151,6 +151,8 @@ pub enum Action {
     Computer(String),
     /// A new workspace on one computer.
     Start(String),
+    /// A new Session on one computer.
+    NewSession(String),
     Open { computer: String, workspace: String, terminal: Option<u32> },
     Helper { computer: String, terminal: u32 },
     /// One that is being made, or could not be.
@@ -216,7 +218,7 @@ impl List {
         let name = |group: usize| Some(self.groups.get(group)?.name.clone());
         Some(match kind {
             Kind::Computer(group) => Action::Computer(name(group)?),
-            Kind::Start(group) => Action::Start(name(group)?),
+            Kind::Start(group) => Action::NewSession(name(group)?),
             Kind::Folder(group) => Action::Folder(name(group)?),
             Kind::Entry(..) => {
                 let (group, row) = self.entry(kind)?;
@@ -342,9 +344,10 @@ impl Bar {
         let hues = hues(roots.iter().map(|(_, all)| all[0]));
         let mut rows: Vec<_> = roots.into_iter().flat_map(|(_, all)| all).collect();
         let pins: Vec<_> = self.sidebar.pinned.iter().map(|&id| self.sidebar.helpers.root(id)).collect();
-        if !pins.is_empty() {
-            rows.sort_by_key(|ws| pins.iter().position(|id| ws.terminals.contains(id)).unwrap_or(usize::MAX));
-        }
+        rows.sort_by_key(|ws| {
+            let pin = pins.iter().position(|id| ws.terminals.contains(id));
+            (pin.is_none(), pin.unwrap_or(usize::MAX), !self.is_session_ws(ws))
+        });
         let mut entries: Vec<_> = rows.iter().map(|ws| self.entry(ws, hues[ws.root.as_str()])).collect();
         // One on its way stands where it will be: last of its project.
         for start in &self.starting {
@@ -408,19 +411,20 @@ impl Bar {
         let asks = |state: State| usize::from(state >= State::Waiting);
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
-        let main = ws.main() || ws.name == ws.project;
         let leaving = self.leaving.contains(&ws.id);
-        // The folder a shell starts in is no project of that name.
-        let home = main && self.abbreviate(&ws.folder) == "~";
+        let session = self.is_session_ws(ws);
+        let main = !session && (ws.main() || ws.name == ws.project);
+        let custom_main = main && Self::custom_main_name(ws);
+        let name = self.display_name(ws).to_owned();
         Entry {
             workspace: ws.id.clone(),
             // A press goes back to where the user was, unless one wants them.
             terminal: if matches!(state, State::Quiet | State::Working) { last } else { speaks },
-            letters: if home { "~".into() } else { letters(&ws.project) },
+            letters: if session { "~".into() } else { letters(&ws.project) },
             hue,
-            name: if home { "Home".into() } else if main { ws.project.clone() } else { ws.name.clone() },
-            shared: if main { ws.shared_prefix } else { 0 },
-            aside: if main { ws.branch.clone() } else { ws.project.clone() },
+            name,
+            shared: if main && !custom_main { ws.shared_prefix } else { 0 },
+            aside: if session { String::new() } else if main && !custom_main { ws.branch.clone() } else { ws.project.clone() },
             folder: self.abbreviate(&ws.folder),
             line: if leaving {
                 "Deleting…".into()
@@ -442,7 +446,7 @@ impl Bar {
             status: status.to_owned(),
             detail: detail.to_owned(),
             rows: self.entries(),
-            bare: self.projects.ready && !self.projects.workspaces.iter().any(|ws| ws.git),
+            bare: self.projects.ready && self.projects.workspaces.is_empty(),
         }
     }
 
@@ -638,7 +642,7 @@ impl Bar {
         let keys = |mac: &'static str, linux: &'static str| if cfg!(target_os = "linux") { linux } else { mac };
         if let Some(place) = self.place_at(x, y) {
             return Some(Cow::Owned(match place.kind {
-                Kind::Start(at) => format!("New workspace on {}", self.list.groups[at].title()),
+                Kind::Start(at) => format!("New session on {}", self.list.groups[at].title()),
                 Kind::Folder(_) => "Open a project folder to start a branch in it".into(),
                 Kind::Computer(at) => {
                     let group = &self.list.groups[at];
@@ -663,7 +667,7 @@ impl Bar {
         }
         Some(Cow::Borrowed(match self.list_action_at(x, y)? {
             Action::Hide => keys("Hide the sidebar (⌘B)", "Hide the sidebar (Ctrl+Alt+Shift+B)"),
-            Action::New => keys("New workspace (⌘N)", "New workspace (Ctrl+Shift+N)"),
+            Action::New => keys("New session (⌘N)", "New session (Ctrl+Shift+N)"),
             Action::Search => keys("Find a workspace, a terminal or a command (⌘P)", "Find a workspace, a terminal or a command (Ctrl+Shift+O)"),
             Action::Computers => "Connect computers and phones",
             Action::Settings => keys("Settings (⌘,)", "Settings (Ctrl+,)"),
@@ -855,7 +859,7 @@ impl Bar {
                 Action::Settings => p.icon(r, Icon::Settings, quiet),
                 Action::New | Action::Search => {
                     let (icon, label, mac, linux) = if action == Action::New {
-                        (Icon::Plus, "New workspace", "⌘N", "Ctrl+Shift+N")
+                        (Icon::Plus, "New session", "⌘N", "Ctrl+Shift+N")
                     } else {
                         (Icon::Search, "Search", "⌘P", "Ctrl+Shift+O")
                     };
@@ -916,7 +920,7 @@ impl Bar {
         for (rect, action) in self.fixed() {
             let (name, text) = match action {
                 Action::Hide => ("sidebar", Cow::Borrowed("")),
-                Action::New => ("new-workspace", "New workspace".into()),
+                Action::New => ("new-session", "New session".into()),
                 Action::Search => ("search", "Search".into()),
                 Action::Computers => ("computers", "Computers".into()),
                 Action::Settings => ("settings", "Settings".into()),
@@ -985,6 +989,7 @@ mod tests {
                 git: !branch.is_empty(),
                 own: true,
                 deletable: false,
+                session: false,
                 terminals: terminals.to_vec(),
                 setup: None,
             });
@@ -1195,9 +1200,12 @@ mod tests {
 
     #[test]
     fn a_computer_without_a_project_offers_to_open_a_folder() {
-        let mut bar = listing(&[("notes", "", "notes", "", &[1])]);
+        let mut bar = listing(&[]);
         bar.lay_out((1280, 800), 1.);
         assert!(bar.describe().contains("open-folder local "));
+        let mut bar = listing(&[("notes", "", "notes", "", &[1])]);
+        bar.lay_out((1280, 800), 1.);
+        assert!(!bar.describe().contains("open-folder"));
         bar.projects.workspaces[0].git = true;
         bar.lay_out((1280, 800), 1.);
         assert!(!bar.describe().contains("open-folder"));

@@ -25,7 +25,36 @@ impl Client {
             .env("MOONSHIP_RESTORE", self.0.join("state/restore"))
             .env_remove("MOONSHIP_TERMINAL")
             .env("SHELL", "/bin/sh")
-            .env("PATH", "/usr/bin:/bin");
+            .env("PATH", "/usr/bin:/bin")
+            .env("MOONSHIP_SHELL_PROBE", "1");
+        // Keep host package-manager paths and agent configs from overriding
+        // stubs installed under the test's private HOME.
+        for var in [
+            "HOMEBREW_PREFIX",
+            "NVM_BIN",
+            "NVM_DIR",
+            "FNM_MULTISHELL_PATH",
+            "FNM_DIR",
+            "VOLTA_HOME",
+            "MISE_DATA_DIR",
+            "ASDF_DATA_DIR",
+            "PNPM_HOME",
+            "NPM_CONFIG_PREFIX",
+            "npm_config_prefix",
+            "YARN_PREFIX",
+            "BUN_INSTALL",
+            "DENO_INSTALL",
+            "CARGO_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CONFIG_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "OPENCODE_CONFIG_DIR",
+            "PI_CODING_AGENT_DIR",
+        ] {
+            c.env_remove(var);
+        }
         c
     }
     fn run(&self, args: &[&str]) -> Output {
@@ -81,9 +110,10 @@ struct Pair {
 const EARLIER: &str = r#"
 use strict; my ($way, $version) = @ARGV; binmode STDIN; binmode STDOUT; $| = 1;
 sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
-my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks taskAgents deletable);
+my @asks = qw(ship push commit pr rename delete session); my @tells = qw(workspaceTasks taskAgents deletable sessions session);
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
-if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
+if ($version eq "0.18") { @asks = qw(upload files session); @tells = qw(uploads sessions session) }
+if ($version eq "0.22") { @asks = qw(session); @tells = qw(sessions session) }
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);

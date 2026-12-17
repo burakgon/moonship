@@ -231,7 +231,7 @@ fn holding_backspace_in_the_list_of_branches_deletes_nothing_of_the_task() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some());
-    app.click("button new-workspace");
+    app.ask("command 81");
     see(&mut app, "new-workspace card ");
     app.ask("commit Keep this task");
     until(|| app.scene().contains(" New branch from main"));

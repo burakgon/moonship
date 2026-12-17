@@ -1598,7 +1598,17 @@ impl Viewer {
                         }
                         Command::CheckForUpdates | Command::WhatsNew => self.show_notes(view, command == Command::CheckForUpdates),
                         Command::Quit => self.quit(view),
+                        Command::NewSession => self.open_from_selection(view, projects::Shortcut::Session),
                         Command::NewTerminal => self.open_from_selection(view, projects::Shortcut::Tab),
+                        Command::RenameWorkspace => {
+                            if let Some(bar) = &self.bar
+                                && bar.projects.ready
+                                && bar.projects.tasks
+                                && let Some(id) = bar.selection().and_then(|t| bar.workspace_id(t)).filter(|id| !super::projects::Projects::stands_in(id)).map(str::to_owned)
+                            {
+                                self.rename_workspace(view, id);
+                            }
+                        }
                         Command::RenameTerminal => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.start_rename(view, id);
@@ -2763,11 +2773,40 @@ impl Viewer {
     }
 
     /// Another shell in the workspace in front, in its own folder.
+    fn focused_cwd(&self) -> Option<String> {
+        let pane = self.panes.get(self.focused)?;
+        let dir = self.bar.as_ref()?.works_in(pane.id)?;
+        (!dir.is_empty() && (self.connection.remote() || std::path::Path::new(dir).is_dir())).then(|| dir.to_owned())
+    }
+
+    fn new_session(&mut self, view: View) {
+        let Some(bar) = &self.bar else {
+            return self.new_terminal(view);
+        };
+        if bar.projects.ready && bar.projects.sessions {
+            let cwd = self.focused_cwd();
+            self.open_session_tab(view, cwd);
+        } else if bar.projects.ready && bar.projects.named_workspaces {
+            let home_id = bar.projects.workspaces.iter().find(|ws| bar.is_session_ws(ws) && ws.own)
+                .or_else(|| bar.projects.workspaces.iter().find(|ws| bar.is_session_ws(ws)))
+                .map(|ws| ws.id.clone());
+            let known = bar.projects.workspaces.iter().map(|ws| ws.id.clone()).collect();
+            let used = bar.projects.workspaces.iter()
+                .filter(|ws| bar.is_session_ws(ws))
+                .map(|ws| ws.name.to_lowercase())
+                .collect();
+            self.open_legacy_session(view, home_id, known, used);
+        } else {
+            self.new_terminal(view);
+        }
+    }
+
     fn new_tab(&mut self, view: View) {
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready)
             && let Some(workspace) = bar.selection().and_then(|id| bar.workspace_id(id)).map(str::to_owned)
         {
-            self.open_workspace_tab(view, workspace);
+            let cwd = if bar.projects.sessions { self.focused_cwd() } else { None };
+            self.open_workspace_tab_in(view, workspace, cwd);
         } else {
             self.new_terminal(view);
         }
@@ -3065,7 +3104,7 @@ impl Viewer {
     fn rename_workspace(&mut self, view: View, id: String) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
-        self.renaming = Some(Prompt::new(Named::Workspace(id), ws.name.clone()));
+        self.renaming = Some(Prompt::new(Named::Workspace(id), bar.display_name(ws).to_owned()));
         view.request_frame();
     }
 
@@ -3735,8 +3774,11 @@ impl Viewer {
             ["secure-keyboard"] => reply_text(&format!("asked {} held {}", self.secure, self.secured)),
             ["menu-title", "close"] => reply_text(&view.menu_title(Command::CloseTerminal as isize).unwrap_or_default()),
             ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
-            [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
+            [what @ ("new-session" | "new-workspace" | "rename-workspace" | "new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
                 let command = match *what {
+                    "new-session" => Command::NewSession,
+                    "new-workspace" => Command::NewWorkspace,
+                    "rename-workspace" => Command::RenameWorkspace,
                     "new-terminal" => Command::NewTerminal,
                     "toggle-sidebar" => Command::ToggleSidebar,
                     "show-waiting-agent" => Command::ShowWaitingAgent,

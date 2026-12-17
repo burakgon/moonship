@@ -326,10 +326,14 @@ impl Viewer {
         // Without a word to tell it by, work in the project's folder is a
         // tab of the row that folder has. An earlier Moonship keeps one row
         // for a folder whatever it is called.
+        let source_ws = bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned();
+        let is_session = source_ws.as_ref().is_some_and(|ws| bar.is_session_ws(ws));
+        order.source.session = is_session;
         if order.place == Place::Folder
             && order.files.is_empty()
             && (order.words.trim().is_empty() || !bar.projects.named_workspaces)
-            && let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned()
+            && (!is_session || !bar.projects.named_workspaces)
+            && let Some(ws) = source_ws
         {
             native::set_pointer(Pointer::Arrow);
             view.tool_tip(None);

@@ -77,6 +77,7 @@ pub enum Button {
     PageMenu(u32),
     /// The conversation of the Pane in front as a chat, or in its Terminal.
     Form(bool),
+    NewSession,
     NewWorkspace,
     OpenFolder,
 }
@@ -85,7 +86,7 @@ impl Button {
     fn icon(self) -> Icon {
         match self {
             Button::Sidebar => Icon::Sidebar,
-            Button::Add | Button::NewWorkspace => Icon::Plus,
+            Button::Add | Button::NewSession | Button::NewWorkspace => Icon::Plus,
             // The tabs there is no room for open downwards, apart from the
             // "…" of a page beside them.
             Button::More => Icon::Down,
@@ -112,6 +113,7 @@ impl Button {
             Button::PageMenu(id) => format!("{id}.page-menu"),
             Button::Form(true) => "show-chat".into(),
             Button::Form(false) => "show-terminal".into(),
+            Button::NewSession => "start-session".into(),
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
         }
@@ -136,6 +138,8 @@ impl Button {
             Button::Form(true) => "Show the conversation as a chat (⌥⌘T)",
             Button::Form(false) if linux => "Show the agent in its terminal (Ctrl+Alt+Shift+T)",
             Button::Form(false) => "Show the agent in its terminal (⌥⌘T)",
+            Button::NewSession if linux => "Start a new session (Ctrl+Shift+N)",
+            Button::NewSession => "Start a new session (⌘N)",
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
         }
@@ -800,11 +804,12 @@ impl Bar {
         }
         let first = Rect { x: area.x + (area.width - 2 * width - gap) / 2, y: area.y + area.height / 2, width, height };
         let second = Rect { x: first.x + width + gap, ..first };
-        // Where there is no project, a folder comes first.
+        // New Session is always primary; pair with Open Folder when no
+        // projects exist, or New Workspace otherwise.
         if self.projects.workspaces.is_empty() {
-            vec![(Button::OpenFolder, first), (Button::NewWorkspace, second)]
+            vec![(Button::NewSession, first), (Button::OpenFolder, second)]
         } else {
-            vec![(Button::NewWorkspace, first), (Button::OpenFolder, second)]
+            vec![(Button::NewSession, first), (Button::NewWorkspace, second)]
         }
     }
 
@@ -1679,17 +1684,64 @@ impl Bar {
         self.spin
     }
 
-    /// The project a new workspace is offered for first: the one in front,
-    /// or else the one used last. A separate task starts where the project
-    /// does, not from the work that happens to be open.
+    /// Whether `ws` is a home-anchored Session, trusting the host flag when
+    /// available and falling back to `~` abbreviation on earlier hosts.
+    pub fn is_session_ws(&self, ws: &super::projects::Workspace) -> bool {
+        ws.session || (!self.projects.sessions && self.abbreviate(&ws.folder) == "~" && (!ws.git || !ws.own))
+    }
+
+    /// Whether a `main` (non-Session) Workspace has an explicit user-given title
+    /// distinct from its project label, folder basename and branch.
+    pub(super) fn custom_main_name(ws: &super::projects::Workspace) -> bool {
+        let leaf = std::path::Path::new(&ws.folder).file_name().and_then(|s| s.to_str()).unwrap_or(&ws.project);
+        !ws.name.is_empty() && ws.name != ws.project && ws.name != leaf && ws.name != ws.branch
+    }
+
+    /// The primary label shown for a Session or Workspace row (respecting
+    /// custom names on `main` / `Home` rows).
+    pub fn display_name<'a>(&self, ws: &'a super::projects::Workspace) -> &'a str {
+        if self.is_session_ws(ws) {
+            if ws.name.is_empty() || (ws.own && ws.name == ws.project) { "Home" } else { &ws.name }
+        } else if ws.main() {
+            if Self::custom_main_name(ws) { &ws.name } else { &ws.project }
+        } else {
+            &ws.name
+        }
+    }
+
+    /// The project a new workspace is offered for first: the one in front, or
+    /// when starting from a Session: (1) saved project matching the focused
+    /// Terminal's live cwd, (2) most recently used non-Session project, (3) any
+    /// saved non-Session project, (4) `~` if present, (5) none (folder picker).
     pub fn creation_source(&self) -> Option<&super::projects::Workspace> {
         let projects = &self.projects;
         if !projects.ready {
             return None;
         }
-        let here = self.focus().and_then(|id| projects.workspace(self.sidebar.helpers.root(id)));
-        let ws = here.or_else(|| projects.latest()).or_else(|| projects.workspaces.first())?;
-        projects.main(&ws.root)
+        let focus = self.focus().map(|id| self.sidebar.helpers.root(id));
+        let here = focus.and_then(|id| projects.workspace(id));
+        let ws = match here {
+            Some(ws) if !self.is_session_ws(ws) => ws,
+            _ => {
+                let by_cwd = focus
+                    .and_then(|id| self.works_in(id))
+                    .filter(|dir| !dir.is_empty())
+                    .and_then(|dir| {
+                        let path = std::path::Path::new(dir);
+                        projects
+                            .workspaces
+                            .iter()
+                            .filter(|ws| !self.is_session_ws(ws) && !ws.folder.is_empty() && path.starts_with(&ws.folder))
+                            .max_by_key(|ws| (ws.folder.len(), ws.main()))
+                    });
+                by_cwd
+                    .or_else(|| projects.latest_matching(|ws| !self.is_session_ws(ws)))
+                    .or_else(|| projects.workspaces.iter().find(|ws| !self.is_session_ws(ws)))
+                    .or(here)
+                    .or_else(|| projects.workspaces.first())?
+            }
+        };
+        projects.main(&ws.root).or(Some(ws))
     }
 
     /// The Terminal a workspace is shown by: the one used last of those
@@ -2078,13 +2130,18 @@ impl Bar {
         let c = &theme.chrome;
         let area = self.main_area();
         let mut p = Paint { marks, scale: self.scale };
-        let title = if self.projects.workspaces.is_empty() { "Open a project to start" } else { "Start something, or pick a workspace" };
+        let title = if self.projects.workspaces.is_empty() { "Start a session, or open a project" } else { "Start a session, or pick a workspace" };
         p.text(Rect { y: first.y - p.px(44.), height: p.px(24.), ..area }, title, Style::Dialog, Align::Center, c.label);
         for (at, (button, r)) in buttons.into_iter().enumerate() {
             let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
             let (under, ink) = if at == 0 { (tint(c.label, if over { 225 } else { 255 }), theme.background) } else { (if over { c.focus } else { c.tab }, c.label) };
             p.fill(r, 10., under);
-            p.text(r, if button == Button::OpenFolder { "Open folder…" } else { "New workspace…" }, Style::Heading, Align::Center, ink);
+            let label = match button {
+                Button::NewSession => "New session",
+                Button::OpenFolder => "Open folder…",
+                _ => "New workspace…",
+            };
+            p.text(r, label, Style::Heading, Align::Center, ink);
         }
     }
 
@@ -2856,9 +2913,16 @@ mod tests {
         assert!(!bar.peeking() && bar.owns(20.) && bar.card().x == 284);
     }
 
+    fn git_window(ids: &[u32], size: (usize, usize)) -> Bar {
+        let mut bar = window(ids, size);
+        bar.projects.workspaces[0].git = true;
+        bar.lay_out(size, 1.0);
+        bar
+    }
+
     #[test]
     fn the_panel_gives_way_before_the_card_does() {
-        let mut bar = window(&[1], (1280, 800));
+        let mut bar = git_window(&[1], (1280, 800));
         let panel = bar.panel().expect("a panel");
         assert_eq!((panel.width, panel.x + panel.width), (304, 1274));
         assert_eq!(bar.card().x + bar.card().width, panel.x - 6);
@@ -2877,7 +2941,9 @@ mod tests {
 
     #[test]
     fn by_itself_the_panel_comes_only_where_a_terminal_keeps_eighty_columns() {
-        let mut bar = window(&[1], (1280, 800));
+        // Non-Git workspaces never auto-open the right panel, even on wide windows.
+        assert!(window(&[1], (1600, 800)).panel().is_none());
+        let mut bar = git_window(&[1], (1280, 800));
         let mut lay = |open, width| {
             bar.panel_open = open;
             bar.lay_out((width, 800), 1.0);
@@ -2897,7 +2963,7 @@ mod tests {
 
     #[test]
     fn a_window_too_narrow_for_the_panel_lays_it_over_the_card_when_asked() {
-        let mut bar = window(&[1], (900, 800));
+        let mut bar = git_window(&[1], (900, 800));
         let (card, button) = (bar.card(), middle(place(&bar, "button panel").expect("a way to it")));
         assert!(bar.peek_panel(true) && !bar.peek_panel(true));
         bar.lay_out((900, 800), 1.0);
@@ -2922,7 +2988,7 @@ mod tests {
     #[test]
     fn a_closed_panel_leaves_its_button_telling_the_lines() {
         use super::super::shipping::Pill;
-        let mut bar = window(&[1], (1280, 800));
+        let mut bar = git_window(&[1], (1280, 800));
         bar.pill = Some(Pill::Lines(42, 7));
         bar.lay_out((1280, 800), 1.0);
         let plain = place(&bar, "button panel").unwrap();
@@ -2974,17 +3040,17 @@ mod tests {
         bar.lay_out((1280, 800), 1.0);
         let theme = Theme::named("dark").unwrap();
         let says = |bar: &Bar, words: &str| bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == words));
-        assert!(bar.nothing() && says(&bar, "Open a project to start"));
+        assert!(bar.nothing() && says(&bar, "Start a session, or open a project"));
+        let session = place(&bar, "button start-session").unwrap();
         let folder = place(&bar, "button start-folder").unwrap();
-        let workspace = place(&bar, "button start-workspace").unwrap();
-        assert!(folder.x < workspace.x && place(&bar, "button new-tab").is_none());
-        assert_eq!(bar.button_at(middle(folder).0, middle(folder).1), Some(Button::OpenFolder));
-        // With a project, a task comes first.
+        assert!(session.x < folder.x && place(&bar, "button new-tab").is_none());
+        assert_eq!(bar.button_at(middle(session).0, middle(session).1), Some(Button::NewSession));
+        // With a project, New Session stays primary and pairs with New Workspace.
         bar.projects.preview([(1, 1, "/Code/orbit".into())].into_iter());
         bar.lay_out((1280, 800), 1.0);
-        assert!(says(&bar, "Start something, or pick a workspace"));
-        assert!(place(&bar, "button start-workspace").unwrap().x < place(&bar, "button start-folder").unwrap().x);
+        assert!(says(&bar, "Start a session, or pick a workspace"));
+        assert!(place(&bar, "button start-session").unwrap().x < place(&bar, "button start-workspace").unwrap().x);
         let bar = window(&[1], (1280, 800));
-        assert!(!bar.nothing() && place(&bar, "button start-folder").is_none());
+        assert!(!bar.nothing() && place(&bar, "button start-session").is_none());
     }
 }

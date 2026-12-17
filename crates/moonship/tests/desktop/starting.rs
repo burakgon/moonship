@@ -76,7 +76,7 @@ fn orbit(host: &Client) -> App {
 }
 
 fn new_card(app: &mut App) {
-    app.click("button new-workspace");
+    app.ask("command 81");
     see(app, "new-workspace card ");
 }
 
@@ -381,9 +381,10 @@ fn what_is_typed_before_the_folders_are_read_finds_one_among_them() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace studio.Atlas ");
-    see(&mut app, "\nopen-folder studio ");
+    assert!(!app.scene().contains("\nopen-folder studio "));
+    app.menu_of("computer studio");
     std::fs::write(&slow, "").unwrap();
-    app.click("open-folder studio");
+    app.choose("Open Folder…");
     app.ask("commit cod");
     assert!(app.scene().contains("Reading the folders"), "{}", app.scene());
     see(&mut app, " chosen Code");
@@ -1012,12 +1013,13 @@ fn behind_the_card_the_empty_page_says_nothing_of_its_own() {
     let mut app = orbit(&host);
     let terminal = app.scene().lines().find_map(|l| l.strip_prefix("workspace local.Orbit ")).and_then(|l| l.split(" | ").next()?.rsplit(' ').nth(1).map(str::to_owned)).unwrap();
     host.ok(&["close", &terminal]);
-    see(&mut app, "\nbutton start-folder ");
+    see(&mut app, "\nbutton start-session ");
+    assert!(app.scene().contains("\nbutton start-workspace "), "{}", app.scene());
     new_card(&mut app);
     let scene = app.scene();
-    assert!(!scene.contains("\nbutton start-folder ") && scene.matches("\nbutton start-workspace ").count() <= 1, "{scene}");
+    assert!(!scene.contains("\nbutton start-session ") && scene.matches("\nbutton start-workspace ").count() <= 1, "{scene}");
     app.ask(ESCAPE);
-    see(&mut app, "\nbutton start-folder ");
+    see(&mut app, "\nbutton start-session ");
 }
 
 /// The files another computer took, by their names there.

@@ -71,8 +71,9 @@ impl Bar {
     pub(super) fn panel_beside(&self) -> Option<Rect> {
         let panel = self.panel_column(self.panel_room());
         let open = self.panel_open.unwrap_or_else(|| {
+            let is_git = self.selection().and_then(|id| self.projects.workspace(id)).is_some_and(|ws| ws.git);
             let left = self.panel_room() + self.px(CARD) - panel.width;
-            left - 2 * self.px(size::MAIN_X) >= self.px(TERMINAL)
+            is_git && left - 2 * self.px(size::MAIN_X) >= self.px(TERMINAL)
         });
         (open && self.panel_fits()).then_some(panel)
     }

@@ -113,7 +113,11 @@ impl Start {
     /// What it is called before the computer says so: the same rule names
     /// it there.
     pub fn name(&self) -> String {
-        if self.order.words.trim().is_empty() { "Workspace".into() } else { first_line(&self.order.words) }
+        if self.order.words.trim().is_empty() {
+            if self.order.source.session { "Session".into() } else { "Workspace".into() }
+        } else {
+            first_line(&self.order.words)
+        }
     }
 
     /// Whether the list has it by itself now.
@@ -147,8 +151,8 @@ impl Start {
 }
 
 /// The names to try for a workspace the computer does not name itself.
-fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
-    let (base, first) = if words.trim().is_empty() { ("Workspace".to_owned(), 1) } else { (first_line(words), 0) };
+fn names(words: &str, default_base: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
+    let (base, first) = if words.trim().is_empty() { (default_base.to_owned(), 1) } else { (first_line(words), 0) };
     let free = move |name: &String| !used.contains(&name.to_lowercase());
     // The list here may be older than the computer's.
     (first..first + 200)
@@ -196,7 +200,8 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         true if chat || files.is_empty() => Some(order.words.clone()),
         true => Some(behind(&order.words, files)),
     };
-    let names: Vec<_> = if task.is_some() && order.files.is_empty() { vec![String::new()] } else { names(&order.words, used).collect() };
+    let default_base = if order.source.session { "Session" } else { "Workspace" };
+    let names: Vec<_> = if task.is_some() && order.files.is_empty() { vec![String::new()] } else { names(&order.words, default_base, used).collect() };
     let mut reason = NAME_USED.to_owned();
     for name in names {
         let mut args = match &key {
@@ -251,10 +256,11 @@ mod tests {
     #[test]
     fn a_workspace_with_nothing_to_say_gets_the_next_free_number() {
         let used = ["workspace 1", "workspace 2", "login"].map(str::to_owned).into();
-        assert_eq!(names("", &used).next().unwrap(), "Workspace 3");
-        assert_eq!(names("Login", &used).next().unwrap(), "Login 2");
-        assert_eq!(names("Search", &used).take(3).collect::<Vec<_>>(), ["Search", "Search 2", "Search 3"]);
-        assert_eq!(names("Search", &used).count(), 20, "it gives up in the end");
+        assert_eq!(names("", "Workspace", &used).next().unwrap(), "Workspace 3");
+        assert_eq!(names("", "Session", &used).next().unwrap(), "Session 1");
+        assert_eq!(names("Login", "Workspace", &used).next().unwrap(), "Login 2");
+        assert_eq!(names("Search", "Workspace", &used).take(3).collect::<Vec<_>>(), ["Search", "Search 2", "Search 3"]);
+        assert_eq!(names("Search", "Workspace", &used).count(), 20, "it gives up in the end");
     }
 
     #[test]

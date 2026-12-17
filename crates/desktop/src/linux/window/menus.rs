@@ -46,7 +46,7 @@ pub(super) const F11: &str = "\u{f70e}";
 const FULL_SCREEN: &str = "Enter Full Screen";
 
 /// Commands opened most often stay on the first page.
-const HEAD: &[&[&str]] = &[&["New Workspace…", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
+const HEAD: &[&[&str]] = &[&["New Session", "New Workspace…", "New Tab", "Split Right", "Split Down"], &["Search…", "Command Palette…", "Open Folder…"]];
 
 /// The pages the first one leads to, each a group of related commands.
 const PAGES: &[(&str, &[&[&str]])] = &[
@@ -72,7 +72,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         &[
             &["Next Waiting Agent", "Back", "Forward"],
             &["Next Tab", "Previous Tab"],
-            &["Rename Tab…", "Close Tab"],
+            &["Rename Session…", "Rename Tab…", "Close Tab"],
         ],
     ),
     (
@@ -269,7 +269,7 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         // Keep the terminal switcher's established key. Open a project file
         // by location, even when no browser is installed.
         ("o", COMMAND) => ("l", CS),
-        ("n", COMMAND_SHIFT) => ("n", CS),
+        ("n", COMMAND_SHIFT) => ("n", CS | OPTION),
         // The desktop has its own key to minimize a window.
         ("m", COMMAND) => return None,
         // The size of the text, as GNOME Terminal, Konsole and Ghostty change it.
@@ -1052,13 +1052,15 @@ pub(super) mod sample {
         (
             "File",
             &[
-                Do("New Workspace…", 81, "n", COMMAND),
+                Do("New Session", 83, "n", COMMAND),
+                Do("New Workspace…", 81, "n", COMMAND | SHIFT),
                 Do("New Tab", 2, "t", COMMAND),
                 Do("Split Right", 19, "d", COMMAND),
                 Do("Split Down", 20, "d", COMMAND | SHIFT),
                 Separator,
                 Do("Open Folder…", 69, "o", COMMAND),
                 Separator,
+                Do("Rename Session…", 84, "", 0),
                 Do("Rename Tab…", 44, "", 0),
                 Do("Close Tab", 7, "w", COMMAND),
             ],
@@ -1214,7 +1216,7 @@ mod tests {
         assert_eq!(
             first,
             [
-                vec!["New Workspace…", "New Tab", "Split Right", "Split Down"],
+                vec!["New Session", "New Workspace…", "New Tab", "Split Right", "Split Down"],
                 vec!["Search…", "Command Palette…", "Open Folder…"],
                 vec!["Edit >", "View >", "Go >", "Panes >", "Browser >"],
                 vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
@@ -1301,7 +1303,8 @@ mod tests {
         assert_eq!(accel("p", COMMAND | SHIFT), "<Control><Shift>p");
         assert_eq!(accel("p", COMMAND), "<Control><Shift>o");
         assert_eq!(accel("o", COMMAND), "<Control><Shift>l");
-        assert_eq!(accel("n", COMMAND | SHIFT), "<Control><Shift>n");
+        assert_eq!(accel("n", COMMAND), "<Control><Shift>n");
+        assert_eq!(accel("n", COMMAND | SHIFT), "<Control><Shift><Alt>n");
         // The text's size and full screen, as on every Linux desktop.
         assert_eq!(accel("+", COMMAND), "<Control>plus");
         assert_eq!(accel("-", COMMAND), "<Control>minus");

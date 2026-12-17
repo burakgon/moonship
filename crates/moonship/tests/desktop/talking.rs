@@ -978,7 +978,7 @@ fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
     let [_, _, _, one] = row(&mut app);
     assert!(app.scene().contains(" written \n"), "{}", app.scene());
     // As much as it needs, in as many lines as that takes.
-    app.ask(&format!("commit {}", "Water, as cold as it can be had here, and a slice of lemon in it. ".repeat(3)));
+    app.ask(&format!("commit {}", "Water, as cold as it can be had here, and a slice of lemon in it. ".repeat(5)));
     press(&mut app, 0x24, SHIFT, ["\r"; 3]);
     press(&mut app, 0x13, 0, ["2", "2", "\""]);
     until(|| row(&mut app)[3] >= 4 * one);

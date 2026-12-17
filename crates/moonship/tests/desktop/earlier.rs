@@ -41,7 +41,7 @@ fn an_earlier_computer_puts_work_on_a_branch_with_the_name_it_was_given() {
     for version in ["0.15", "0.16"] {
         let pair = Pair::earlier(version);
         let mut app = window(&pair);
-        app.click("button new-workspace");
+        app.ask("command 81");
         until(|| app.scene().lines().any(|line| line.starts_with("chip place ") && line.ends_with(" New branch from main")));
         // It could not tell an agent what to do: the words are a name.
         assert!(app.scene().contains(" Name this workspace\n"), "{version}: {}", app.scene());
@@ -57,7 +57,7 @@ fn an_earlier_computer_puts_work_on_a_branch_with_the_name_it_was_given() {
 fn work_in_a_folder_of_a_0_15_computer_is_a_tab_of_its_row_and_the_card_says_so() {
     let pair = Pair::earlier("0.15");
     let mut app = window(&pair);
-    app.click("button new-workspace");
+    app.ask("command 81");
     see(&mut app, "\nnew-workspace card ");
     app.click("chip place");
     app.choose("Work in the Project Folder");

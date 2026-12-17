@@ -440,6 +440,7 @@ fn an_expanded_tree_follows_tabs_and_restores_each_project_without_reusing_an_ol
     until(|| app.scene().contains("pane 2 ") && app.scene().contains("explorer-folder Sources "));
     assert!(app.scene().contains("explorer-file Sources/Navigation.swift "));
     app.click("workspace local.Atlas");
+    app.click("button panel");
     until(|| app.scene().contains("explorer-file atlas.md "));
     assert!(!app.scene().contains("explorer-folder Sources "));
     app.click("workspace local.Orbit");
@@ -480,6 +481,7 @@ fn files_and_workspaces_in_sight_take_one_click_from_the_editor_or_a_review() {
     app.click("explorer-file README.md");
     ready(&mut app, "files-lines 1 1 1 false");
     app.click("workspace local.Atlas");
+    app.click("button panel");
     ready(&mut app, "explorer-file notes.md ");
     assert!(!app.scene().contains("files-lines "));
     app.click("workspace local.Orbit");
@@ -768,6 +770,7 @@ fn workspace_rows_reopen_the_front_document_and_history_walks_back_to_the_termin
     ready(&mut app,"file-tab README.md ");
     app.ask("commit unsaved");
     app.click("workspace local.Atlas");
+    app.click("button panel");
     app.show_files("file Info.md");
     assert!(app.scene().contains(&format!("pane {other} ")));
     app.click("workspace local.Orbit");

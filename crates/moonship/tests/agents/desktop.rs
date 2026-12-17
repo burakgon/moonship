@@ -26,7 +26,10 @@ exec cat
     }
     let command = |args: &[&str]| {
         let mut c = host.command(args);
-        c.current_dir(&folder).env("SHELL", &shell).env("PATH", format!("{}/bin:/usr/bin:/bin", host.0.display()));
+        c.current_dir(&folder)
+            .env("SHELL", &shell)
+            .env("PATH", format!("{}/bin:/usr/bin:/bin", host.0.display()))
+            .env_remove("MOONSHIP_SHELL_PROBE");
         c
     };
     assert!(command(&["open", "--", "cat"]).output().unwrap().status.success());
@@ -54,7 +57,7 @@ fn an_agent_from_the_plus_starts_with_the_shells_exports_in_the_workspaces_folde
 fn a_new_workspace_offers_an_agent_installed_only_in_nvm() {
     let host = Client::new();
     let mut app = window(&host, ".nvm/versions/node/v22.10.0/bin");
-    app.click("button new-workspace");
+    app.ask("new-workspace");
     see(&mut app, "new-workspace card ");
     until(|| {
         app.click("chip agent");

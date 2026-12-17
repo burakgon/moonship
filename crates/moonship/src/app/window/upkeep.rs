@@ -159,7 +159,7 @@ impl Viewer {
         if !bar.projects.ready || self.connection.stale() || bar.leaving.contains(id) {
             return;
         }
-        let name = if ws.main() { ws.project.clone() } else { ws.name.clone() };
+        let name = bar.display_name(ws).to_owned();
         let (title, accept) = if ws.deletable { (format!("Delete “{name}”?"), "Delete") } else { (format!("Remove “{name}” from the list?"), "Remove") };
         let words = Words { card: "delete card", cancel: "cancel", accept: "confirm" };
         let mut question = Question::new(words, title, vec![(Tone::Plain, "Looking at what is there…".into())], accept);

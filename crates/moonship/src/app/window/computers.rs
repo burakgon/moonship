@@ -74,6 +74,7 @@ struct Job {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Then {
     Show,
+    Session,
     Start,
     Folder,
 }
@@ -869,7 +870,7 @@ impl Viewer {
         }
         match action {
             Action::Hide => self.toggle_sidebar(view),
-            Action::New => self.new_selected_workspace(view),
+            Action::New => self.open_from_selection(view, super::projects::Shortcut::Session),
             Action::Search => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
             Action::Computers => self.open_computers(view, None),
             Action::Settings => self.toggle_settings(view),
@@ -884,6 +885,7 @@ impl Viewer {
                     }
                 }
             },
+            Action::NewSession(name) => self.go_to_computer(view, name, Then::Session),
             Action::Start(name) => self.go_to_computer(view, name, Then::Start),
             Action::Folder(name) => self.go_to_computer(view, name, Then::Folder),
             Action::Open { computer, workspace, .. } if self.resume_page(view, &computer, &workspace) => {}
@@ -940,6 +942,7 @@ impl Viewer {
     fn once_there(&mut self, view: View, then: Then) {
         match then {
             Then::Show => {}
+            Then::Session => self.open_from_selection(view, super::projects::Shortcut::Session),
             Then::Start => self.new_selected_workspace(view),
             Then::Folder => self.want_folder(view, super::starting::Wanted::Project),
         }

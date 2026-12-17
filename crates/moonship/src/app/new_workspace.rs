@@ -44,6 +44,7 @@ pub struct Source {
     pub folder: String,
     pub branch: String,
     pub git: bool,
+    pub session: bool,
 }
 
 impl Source {
@@ -55,6 +56,7 @@ impl Source {
             folder: ws.folder.clone(),
             branch: ws.branch.clone(),
             git: ws.git,
+            session: ws.session,
         }
     }
 }
@@ -1653,7 +1655,7 @@ mod tests {
         let folder = "/work/orbit".to_owned();
         NewWorkspace {
             connection: Connection::default(),
-            source: Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git },
+            source: Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git, session: false },
             words: Editor::task(String::new()),
             agent: String::new(),
             place: Place::Fresh,

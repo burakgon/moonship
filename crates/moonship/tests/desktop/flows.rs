@@ -37,6 +37,8 @@ mod return_to_work;
 mod search;
 #[path = "servers.rs"]
 mod servers;
+#[path = "sessions.rs"]
+mod sessions;
 #[path = "shipping.rs"]
 mod shipping;
 #[path = "tabs.rs"]
@@ -167,7 +169,8 @@ fn a_folder_still_opens_after_the_last_terminal_of_another_computer_was_closed()
     until(|| app.row("studio.Orbit").is_some() && app.scene().contains("\npane 1 "));
     pair.there.ok(&["close", &terminal]);
     until(|| !app.scene().contains("\npane ") && app.row("studio.Orbit").is_some());
-    app.click("button start-folder");
+    app.menu_of("computer studio");
+    app.choose("Open Folder…");
     see(&mut app, "folders studio ");
     app.ask("commit Atlas");
     app.pick("Atlas");
@@ -197,10 +200,10 @@ fn a_start_after_everything_was_closed_opens_nothing_and_leads_to_the_work_there
         app.click("button start-workspace");
         until(|| app.scene().lines().any(|line| line.starts_with("chip project ") && line.ends_with(" Orbit")));
         send_key(&mut app, 0x35, 0);
-        app.click("button start-folder");
+        app.ask("command 69");
         see(&mut app, "folders local ");
         send_key(&mut app, 0x35, 0);
-        assert!(app.scene().contains("\nbutton start-folder "), "{}", app.scene());
+        assert!(app.scene().contains("\nbutton start-session "), "{}", app.scene());
     }
     assert!(app.row("local.Orbit").is_none(), "{}", app.scene());
     app.click("button sidebar");

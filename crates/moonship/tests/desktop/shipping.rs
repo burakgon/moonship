@@ -273,6 +273,8 @@ fn a_workspace_without_git_says_so_and_each_keeps_its_own() {
     });
     ship.see("\nship-file 0 ");
     ship.app.click("workspace local.Plain");
+    assert!(!ship.app.scene().contains("\npanel right "));
+    ship.app.click("button panel");
     ship.see(" This folder has no Git repository.\n");
     assert_eq!(ship.panel().len(), 1);
     // The last answer is there with the click, before a new one can be.
@@ -418,6 +420,8 @@ fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
     ship.app.ask("commit to-the-shell");
     until(|| ship.host.ok(&["read", "1"]).contains("to-the-shell"));
     ship.app.click("workspace local.Plain");
+    assert!(!ship.app.scene().contains("\npanel right "));
+    ship.app.click("button panel");
     ship.see(" no Git repository.\n");
     ship.app.click("workspace local.Orbit");
     ship.app.click("ship next");

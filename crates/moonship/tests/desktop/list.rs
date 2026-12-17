@@ -141,10 +141,11 @@ fn a_row_follows_its_branch_and_the_panel_its_files_with_no_word_from_the_termin
 #[test]
 fn the_list_and_the_panel_give_way_to_the_work_as_the_window_narrows() {
     let host = Client::new();
+    github_fixture(&host);
     terminal_in(&host, "Orbit", "Editor");
     let mut app = window(&host, "1290 720");
     see(&mut app, "\npane 1 ");
-    until(|| app.row("local.Orbit").is_some());
+    until(|| app.row("local.Orbit").is_some_and(|row| row.aside == "main"));
     let scene = app.scene();
     let [edge, ..] = rect_of(&scene, "edge sidebar ");
     let [panel, ..] = rect_of(&scene, "panel right ");
@@ -172,9 +173,10 @@ fn the_list_and_the_panel_give_way_to_the_work_as_the_window_narrows() {
 #[test]
 fn the_panels_edge_is_dragged_and_a_double_click_puts_it_back() {
     let host = Client::new();
+    github_fixture(&host);
     terminal_in(&host, "Orbit", "Editor");
     let mut app = window(&host, "1300 700");
-    until(|| app.row("local.Orbit").is_some() && app.scene().contains("\npane 1 "));
+    until(|| app.row("local.Orbit").is_some_and(|row| row.aside == "main") && app.scene().contains("\npane 1 "));
     let scene = app.scene();
     let [panel, top, _, height] = rect_of(&scene, "panel right ");
     let card = rect_of(&scene, "card window ");

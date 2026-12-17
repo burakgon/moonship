@@ -23,6 +23,8 @@ pub struct Workspace {
     /// It has a folder and a branch that Moonship made for it, or shares
     /// another's. What the user made only leaves the list.
     pub deletable: bool,
+    /// Home-anchored Session reported by the computer (since 0.23).
+    pub session: bool,
     pub terminals: Vec<u32>,
     /// What a new workspace of the project runs first, on the row of its
     /// own folder: since 0.19.
@@ -103,6 +105,7 @@ struct Directory {
     setups: bool,
     agent_models: bool,
     uploads: bool,
+    sessions: bool,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -227,15 +230,18 @@ fn decode(body: &str) -> Option<Directory> {
                 name: text(v, "name")?,
                 branch,
                 git,
-                own: true,
+                own: !v.get("additional").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
                 deletable: v.get("deletable").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
+                session: v.get("session").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
                 setup: v.get("setup").and_then(|setup| Setup::read(body, setup)),
             })
         })
         .collect::<Option<Vec<_>>>()?;
     // The Core lists what shares a folder after the folder's own.
+    // On hosts that send `additional`, `own` already distinguishes shared rows
+    // even if the base row was removed; older hosts fall back to first-seen.
     let mut folders = HashSet::new();
-    let own: Vec<_> = workspaces.iter().map(|ws| folders.insert(ws.folder.as_str())).collect();
+    let own: Vec<_> = workspaces.iter().map(|ws| ws.own && folders.insert(ws.folder.as_str())).collect();
     for (ws, own) in workspaces.iter_mut().zip(own) {
         ws.own = own;
     }
@@ -263,6 +269,8 @@ fn decode(body: &str) -> Option<Directory> {
         agent_models: says("agentModels"),
         // Since 0.19: it takes files for its Terminals from another computer.
         uploads: says("uploads"),
+        // Since 0.23: supports atomic `projects session`, `--cwd`, and row `session` flags.
+        sessions: says("sessions"),
         agents,
     })
 }
@@ -275,6 +283,26 @@ pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
     // Those that share a folder come after the one it belongs to.
     let owner = listed.into_iter().rev().filter(|ws| std::path::Path::new(path).starts_with(&ws.folder));
     owner.max_by_key(|ws| ws.folder.len()).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
+}
+
+/// Adds `~` on a host and locates the resulting home workspace without
+/// requiring the caller to know the host's expanded home directory path.
+pub fn add_home(computer: &Connection, known: &HashSet<String>) -> Result<Workspace, String> {
+    let body = request(computer, &["add", "~"])?;
+    let listed = decode(&body).map(|listing| listing.workspaces).unwrap_or_default();
+    if let Some(created) = listed.iter().find(|ws| !known.contains(&ws.id)) {
+        return Ok(created.clone());
+    }
+    listed
+        .into_iter()
+        .find(|ws| ws.own && (ws.session || is_home_path(&ws.folder)))
+        .ok_or_else(|| "Could not add this folder. Try again.".to_owned())
+}
+
+fn is_home_path(path: &str) -> bool {
+    path == "/root"
+        || path.strip_prefix("/Users/").is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+        || path.strip_prefix("/home/").is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
 }
 
 /// What a computer answers, in its own words. That an earlier Moonship does
@@ -318,6 +346,8 @@ pub struct Projects {
     /// The computer tells an agent the model and effort chosen at its
     /// start: since 0.19.
     pub agent_models: bool,
+    /// The computer supports home-anchored Sessions and `--cwd` on open/share.
+    pub sessions: bool,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -378,6 +408,7 @@ impl Projects {
                     git: false,
                     own: true,
                     deletable: false,
+                    session: false,
                     terminals: vec![],
                     setup: None,
                 });
@@ -405,10 +436,13 @@ impl Projects {
         self.workspaces.iter().filter(move |ws| seen.insert(&ws.root)).filter_map(|ws| self.main(&ws.root))
     }
 
-    /// Where the user worked last, of the Terminals still open.
-    pub fn latest(&self) -> Option<&Workspace> {
-        let (&id, _) = self.last_used.iter().max_by_key(|&(id, &used)| (used, *id))?;
-        self.workspace(id)
+    /// Most recently used open workspace satisfying `keep`.
+    pub fn latest_matching(&self, keep: impl Fn(&Workspace) -> bool) -> Option<&Workspace> {
+        self.last_used
+            .iter()
+            .filter_map(|(&id, &used)| self.workspace(id).filter(|ws| keep(ws)).map(|ws| (used, id, ws)))
+            .max_by_key(|&(used, id, _)| (used, id))
+            .map(|(_, _, ws)| ws)
     }
 
     /// Which workspace each Terminal is in.
@@ -507,6 +541,7 @@ impl Projects {
                         self.setups = rows.setups;
                         self.uploads = rows.uploads;
                         self.agent_models = rows.agent_models;
+                        self.sessions = rows.sessions;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
                         self.ready = true;

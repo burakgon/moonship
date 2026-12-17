@@ -32,6 +32,7 @@ enum EarlierFocus {
 
 #[derive(Clone, Copy)]
 pub(in super::super) enum Shortcut {
+    Session,
     Tab,
     Split(u32),
 }
@@ -170,6 +171,7 @@ impl Viewer {
             return;
         }
         match shortcut {
+            Shortcut::Session => self.new_session(view),
             Shortcut::Tab => self.new_tab(view),
             Shortcut::Split(side) => self.new_pane(view, side),
         }
@@ -178,7 +180,7 @@ impl Viewer {
     fn wait_for_selection(&self, shortcut: Shortcut) -> bool {
         self.bar.as_ref().is_some_and(|bar| {
             !self.told
-                || (matches!(shortcut, Shortcut::Tab)
+                || (matches!(shortcut, Shortcut::Tab | Shortcut::Session)
                     && !bar.projects.ready
                     && bar.projects.busy())
         })
@@ -293,16 +295,21 @@ impl Viewer {
     }
 
     pub(in super::super) fn open_workspace_tab(&mut self, view: View, id: String) {
+        self.open_workspace_tab_in(view, id, None);
+    }
+
+    pub(in super::super) fn open_workspace_tab_in(&mut self, view: View, id: String, cwd: Option<String>) {
         let route = self.connection.clone();
         let label = self
             .bar
             .as_ref()
             .and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id))
             .map(|ws| {
-                if ws.name.is_empty() || ws.name == ws.project {
-                    ws.project.clone()
+                let shown = self.bar.as_ref().map_or(ws.name.as_str(), |bar| bar.display_name(ws));
+                if shown.is_empty() || shown == ws.project || self.bar.as_ref().is_some_and(|bar| bar.is_session_ws(ws)) {
+                    shown.to_owned()
                 } else {
-                    format!("{} · {}", ws.project, ws.name)
+                    format!("{} · {shown}", ws.project)
                 }
             })
             .unwrap_or_else(|| "terminal".into());
@@ -311,7 +318,11 @@ impl Viewer {
         if std::thread::Builder::new()
             .name("open-project".into())
             .spawn(move || {
-                let r = projects::request(&route, &["open", &id]).and_then(|body| {
+                let r = match cwd.as_deref() {
+                    Some(dir) if !dir.is_empty() => projects::request(&route, &["open", &id, "--cwd", dir]),
+                    _ => projects::request(&route, &["open", &id]),
+                }
+                .and_then(|body| {
                     projects::read(&body)
                         .and_then(|v| projects::number(&body, v.get("terminal")?))
                         .ok_or_else(|| "Check this computer before opening another tab.".to_owned())
@@ -323,6 +334,88 @@ impl Viewer {
             .is_err()
         {
             self.opening_failed(view, "Could not open workspace.");
+        }
+    }
+
+    /// Starts a new numbered Session on the active computer via `projects session`,
+    /// preserving type-ahead while the shell starts.
+    pub(in super::super) fn open_session_tab(&mut self, view: View, cwd: Option<String>) {
+        let route = self.connection.clone();
+        let tx = self.begin_opening(view, "session".into(), false);
+        let waker = view.waker();
+        if std::thread::Builder::new()
+            .name("open-session".into())
+            .spawn(move || {
+                let r = match cwd.as_deref() {
+                    Some(dir) if !dir.is_empty() => projects::request(&route, &["session", "--cwd", dir]),
+                    _ => projects::request(&route, &["session"]),
+                }
+                .and_then(|body| {
+                    projects::read(&body)
+                        .and_then(|v| projects::number(&body, v.get("terminal")?))
+                        .ok_or_else(|| "Check this computer before opening a new session.".to_owned())
+                });
+                if tx.send(r).is_ok() {
+                    waker.wake();
+                }
+            })
+            .is_err()
+        {
+            self.opening_failed(view, "Could not open session.");
+        }
+    }
+
+    /// Fallback for 0.16–0.22 remote computers that support `sharedWorkspaces`
+    /// but predate `projects session` and `--cwd`.
+    pub(in super::super) fn open_legacy_session(
+        &mut self,
+        view: View,
+        home_id: Option<String>,
+        known: std::collections::HashSet<String>,
+        used: std::collections::HashSet<String>,
+    ) {
+        let route = self.connection.clone();
+        let tx = self.begin_opening(view, "session".into(), false);
+        let waker = view.waker();
+        if std::thread::Builder::new()
+            .name("open-legacy-session".into())
+            .spawn(move || {
+                let r = match home_id {
+                    None => projects::add_home(&route, &known)
+                        .and_then(|ws| {
+                            if ws.terminals.is_empty() {
+                                projects::request(&route, &["open", &ws.id])
+                            } else {
+                                let name = (1..=4096)
+                                    .map(|n| format!("Session {n}"))
+                                    .find(|name| !used.contains(&name.to_lowercase()))
+                                    .ok_or_else(|| crate::projects::NAME_USED.to_owned())?;
+                                projects::request(&route, &["share", &ws.id, &name])
+                            }
+                        })
+                        .and_then(|body| {
+                            projects::read(&body)
+                                .and_then(|v| projects::number(&body, v.get("terminal")?))
+                                .ok_or_else(|| "Check this computer before opening a new session.".to_owned())
+                        }),
+                    Some(id) => (1..=4096)
+                        .map(|n| format!("Session {n}"))
+                        .find(|name| !used.contains(&name.to_lowercase()))
+                        .ok_or_else(|| crate::projects::NAME_USED.to_owned())
+                        .and_then(|name| projects::request(&route, &["share", &id, &name]))
+                        .and_then(|body| {
+                            projects::read(&body)
+                                .and_then(|v| projects::number(&body, v.get("terminal")?))
+                                .ok_or_else(|| "Check this computer before opening a new session.".to_owned())
+                        }),
+                };
+                if tx.send(r).is_ok() {
+                    waker.wake();
+                }
+            })
+            .is_err()
+        {
+            self.opening_failed(view, "Could not open session.");
         }
     }
 
@@ -346,7 +439,7 @@ impl Viewer {
         }
         if self.project_actions.opening.is_some()
             && matches!(event, Event::Command(n) if matches!(Command::numbered(*n),
-                Some(Command::NewTerminal | Command::NewPaneRight | Command::NewPaneBelow)))
+                Some(Command::NewSession | Command::NewTerminal | Command::NewPaneRight | Command::NewPaneBelow)))
         {
             // Let begin_opening replace the pending launch, preserving
             // any focus changes that are already in flight.

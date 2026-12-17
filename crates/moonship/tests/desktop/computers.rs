@@ -273,7 +273,8 @@ fn a_computer_whose_terminals_were_all_ended_comes_back_with_its_plus() {
     works_in(&mut app, &pair, "studio.Orbit", "1", "before");
     pair.here.ok(&["shutdown"]);
     until(|| app.row("local.Orbit").is_none());
-    app.click("computer-new local");
+    app.menu_of("computer local");
+    app.choose("New Workspace…");
     until(|| app.scene().contains("new-workspace card ") && app.row("local.Orbit").is_some_and(|row| row.terminal == "0"));
     send_key(&mut app, 0x35, 0);
     app.click("workspace local.Orbit");
@@ -324,8 +325,8 @@ fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back(
     until(|| offline(&mut app));
     let says = |app: &mut App, what: &str| app.scene().lines().any(|line| line.starts_with(what) && line.ends_with(" studio is not connected."));
     let off = |app: &mut App| app.scene().lines().any(|line| line.starts_with("button start ") && line.ends_with(" off"));
-    for way in ["command 81", "button new-workspace"] {
-        if way.starts_with("command") { app.ask(way); } else { app.click(way); }
+    for way in ["command 81", "new-workspace"] {
+        app.ask(way);
         see(&mut app, "new-workspace card ");
         assert!(says(&mut app, "new-note ") && off(&mut app), "{}", app.scene());
         send_key(&mut app, 0x35, 0);

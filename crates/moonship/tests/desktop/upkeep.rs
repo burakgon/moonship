@@ -87,8 +87,8 @@ fn a_workspace_is_renamed_where_its_name_stands_and_keeps_its_branch() {
     app.ask("key down 33 0 - - -");
     app.ask(RETURN);
     assert!(app.row("local.Find").is_some());
-    // The project's own folder goes by the project's name.
-    assert!(!app.menu_of("workspace local.Orbit").contains(&"Rename…".to_owned()));
+    // The project's own folder can also be renamed.
+    assert!(app.menu_of("workspace local.Orbit").contains(&"Rename…".to_owned()));
 }
 
 #[test]

@@ -135,6 +135,7 @@ fn search_leads_to_the_draft_on_the_computer_it_is_on() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some() && app.row("studio.Orbit").is_some());
+    app.click("button panel");
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     see(&mut app, "files-lines ");
@@ -180,7 +181,7 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
             "command 52", // Set Up Agents
             #[cfg(target_os = "macos")]
             "command 66", // Connect Phone
-            "button new-workspace",
+            "command 81", // New Workspace
             "button search",
             "button computers",
             "button settings",
@@ -489,7 +490,7 @@ fn a_file_beside_the_terminal_stays_there_and_keeps_the_keyboard_where_it_was() 
     let beside = rect_of(&app.scene(), "pane 1 ");
     // Each size a Terminal is given makes its agent draw itself again.
     app.click("pane 1");
-    for tool in ["settings", "go-to-terminal", "computers", "button new-workspace", "command 26", "command 26"] {
+    for tool in ["settings", "go-to-terminal", "computers", "new-workspace", "command 26", "command 26"] {
         if tool.starts_with("button") {
             app.click(tool);
         } else {
@@ -552,7 +553,7 @@ fn choosing_the_covered_terminal_itself_shows_it() {
     until(|| host.ok(&["read", "1"]).trim() == "shell-draft-again");
     // A press that is taken back leads nowhere.
     app.click("file-tab notes.txt");
-    let (x, y) = app.center_of("button new-workspace");
+    let (x, y) = app.center_of("button new-session");
     app.ask(&format!("mouse down 0 {x} {y}"));
     app.ask(&format!("mouse up 0 {} {}", x + 400, y + 300));
     assert!(app.scene().contains("files-lines 1 1 1 true"), "{}", app.scene());

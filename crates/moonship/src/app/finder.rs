@@ -532,7 +532,8 @@ fn commands(remote: bool) -> Vec<Entry> {
 
 /// What is offered before anything is typed, and the order of commands that
 /// match as well as each other.
-const FIRST: [Command; 8] = [
+const FIRST: [Command; 9] = [
+    Command::NewSession,
     Command::NewWorkspace,
     Command::NewTerminal,
     Command::Browser,
@@ -555,7 +556,9 @@ fn aliases(command: Command) -> &'static str {
         Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
         Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",
         Command::OpenFolder => "add project browse directory files open new terminal path git proje klasör",
+        Command::NewSession => "create start new session shell terminal quick home oturum yeni oturum başla",
         Command::NewWorkspace => "create start new task worktree branch project separate agent ajan görev yeni çalışma alanı dal",
+        Command::RenameWorkspace => "rename session workspace title name oturum çalışma alanı yeniden adlandır isim değiştir",
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
         Command::SwitchForm => "conversation claude code view form show sohbet",
         Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device quic sharing access permissions devices settings wifi tailscale",
@@ -683,7 +686,15 @@ mod tests {
         let item = found.item(1, None);
         assert_eq!(item.name, "Split Down");
         assert_eq!(item.end, if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" });
-        for (words, name) in [("rename tab", "Rename Tab"), ("skill", "Set Up Agents"), ("preferences", "Settings"), ("add project", "Open Folder")] {
+        for (words, name) in [
+            ("new session", "New Session"),
+            ("oturum", "New Session"),
+            ("rename workspace", "Rename Session"),
+            ("rename tab", "Rename Tab"),
+            ("skill", "Set Up Agents"),
+            ("preferences", "Settings"),
+            ("add project", "Open Folder"),
+        ] {
             assert!(names(&finder(words)).contains(&name.to_owned()), "{words}: {:?}", names(&finder(words)));
         }
         assert!(!names(&finder("quit")).iter().any(|name| name.starts_with("Quit")));

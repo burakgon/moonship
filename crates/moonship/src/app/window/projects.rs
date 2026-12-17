@@ -31,7 +31,7 @@ impl Viewer {
         } else if !bar.projects.busy() {
             self.project_actions.startup = None;
             if bar.projects.workspaces.is_empty() && bar.ids().is_empty() {
-                self.new_terminal(view);
+                self.new_session(view);
             }
         }
     }

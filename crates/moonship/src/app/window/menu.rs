@@ -541,8 +541,7 @@ impl Viewer {
                     menu.add("Setup Command…", Offer::Setup(workspace.clone()));
                 }
                 menu.rule();
-                // A project's own folder goes by the project's name.
-                if bar.projects.ready && bar.projects.tasks && !ws.main() {
+                if bar.projects.ready && bar.projects.tasks {
                     menu.add("Rename…", Offer::RenameWorkspace(workspace.clone()));
                 }
                 let open: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
@@ -575,6 +574,7 @@ impl Viewer {
             Action::Computer(name) => {
                 let connected = self.fleet.connected(&name);
                 if connected != Some(false) {
+                    menu.add("New Session", Offer::List(Action::NewSession(name.clone())));
                     menu.add("New Workspace…", Offer::List(Action::Start(name.clone())));
                     menu.add("Open Folder…", Offer::List(Action::Folder(name.clone())));
                     menu.rule();
