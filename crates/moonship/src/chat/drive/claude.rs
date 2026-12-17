@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 /// How long `initialize` may take before the agent is taken for lost: a
 /// busy computer and many MCP servers can make it a minute or more.
 const BOOT: Duration = Duration::from_secs(300);
-/// Claude's context window until it tells its own.
-const WINDOW: f64 = 200_000.0;
 
 #[derive(Debug)]
 struct Block {
@@ -127,7 +125,8 @@ pub struct Claude {
     /// The model Claude said answers, in its `system/init`.
     answering: Option<String>,
     before_plan: Option<String>,
-    window: f64,
+    /// How much the conversation may hold, once Claude Code said so.
+    window: Option<f64>,
     used: f64,
     notes: u64,
     /// The process ended at its start: a resume that found nothing.
@@ -199,7 +198,7 @@ impl Claude {
             current_mode: String::new(),
             answering: None,
             before_plan: None,
-            window: WINDOW,
+            window: None,
             used: 0.0,
             notes: 0,
             tried_fresh: false,
@@ -834,11 +833,17 @@ impl Claude {
     }
 
     fn usage(&mut self, usage: Option<&J>) {
-        let Some(usage) = usage else { return };
-        let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| usage.num(k)).sum::<f64>();
+        let used = usage.map_or(0.0, held);
         if used > 0.0 && used != self.used {
             self.used = used;
-            self.events.push(Event::State(J::obj().with("context", J::obj().with("used", used).with("of", self.window))));
+            self.room();
+        }
+    }
+
+    /// Tells how full the conversation is.
+    fn room(&mut self) {
+        if let Some(of) = self.window.filter(|_| self.used > 0.0) {
+            self.events.push(Event::State(J::obj().with("context", J::obj().with("used", self.used).with("of", of))));
         }
     }
 
@@ -983,8 +988,11 @@ impl Claude {
     }
 
     fn result(&mut self, frame: &J) {
-        if let Some(window) = frame.get("modelUsage").and_then(|u| u.members().first().and_then(|(_, m)| m.num("contextWindow"))) {
+        // Small models help on the way: the conversation's is the largest.
+        let window = frame.get("modelUsage").and_then(|u| u.members().iter().filter_map(|(_, m)| m.num("contextWindow")).reduce(f64::max));
+        if window.is_some() && window != self.window {
             self.window = window;
+            self.room();
         }
         if !self.working {
             // A notice Claude took in without a turn.
@@ -1633,6 +1641,14 @@ pub(super) fn allow_card(mut item: J, tool: &str, input: &J, display: Option<&st
         item.set("why", said.join("\n"));
     }
     item
+}
+
+/// The tokens a conversation holds, from the usage of an answer: what its
+/// last request was given. Where the answer took more than one, as with an
+/// adviser asked on the way, the whole is the sum of them all.
+pub(super) fn held(usage: &J) -> f64 {
+    let given = |u: &J| ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| u.num(k)).sum::<f64>();
+    usage.arr("iterations").iter().rev().find(|one| one.str("type") == Some("message")).map_or_else(|| given(usage), given)
 }
 
 /// A step whose tool's result came: its state, its title in the past,

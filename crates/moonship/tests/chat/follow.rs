@@ -109,7 +109,10 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     let working = client.until(|l| l.contains(r#""phase":"working""#) && l.contains("Running sleep 30")).join("\n");
     assert!(working.contains(r#""verb":"run","title":"Running","what":"sleep 30 && echo late","state":"doing""#), "{working}");
     assert!(working.contains(r#""can":["images","queue","steer","stop"]"#), "{working}");
-    assert!(working.contains(r#""shown":"Haiku 5.5""#) && working.contains(r#""locked":true"#) && working.contains(r#""context":{"used":21003"#), "{working}");
+    assert!(working.contains(r#""shown":"Haiku 5.5""#) && working.contains(r#""locked":true"#), "{working}");
+    // The transcript doesn't say how much its model takes: nothing is told
+    // of it before Claude has compacted by itself.
+    assert!(!working.contains(r#""context""#), "{working}");
     assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
     assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
     let mut stopped = client.until(|l| l.contains(r#""id":"t-u-run""#) && l.contains(r#""end":"stopped""#)).join("\n");

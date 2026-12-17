@@ -643,8 +643,10 @@ impl Follow {
                 .with("choices", J::Arr(Vec::new()));
             state.set("options", J::Arr(vec![option]));
         }
-        if let Some(used) = self.reader.used {
-            let of = if used > 200_000.0 { 1_000_000.0 } else { 200_000.0 };
+        // Only where its size is known: where it was compacted last.
+        if let (Some(used), Some(of)) = (self.reader.used, self.reader.room)
+            && used <= of
+        {
             state.set("context", J::obj().with("used", used).with("of", of));
         }
         if state.text() != self.state.text() {

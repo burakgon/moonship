@@ -63,6 +63,9 @@ pub struct Transcript {
     /// The model that answered last, and the context it was given.
     pub model: Option<String>,
     pub used: Option<f64>,
+    /// How full it was when Claude Code last compacted it by itself: the
+    /// transcript tells no other size.
+    pub room: Option<f64>,
     /// Steps keep no output nor diff: the older part of a long conversation.
     pub lean: bool,
     /// When the last record was written.
@@ -342,13 +345,14 @@ impl Transcript {
         let uuid = record.str("uuid").unwrap_or_default().to_owned();
         let id = message.str("id").unwrap_or_default().to_owned();
         if let Some(model) = message.str("model").filter(|m| !m.starts_with('<')) {
+            // Another model may have another size.
+            if self.model.as_deref().is_some_and(|was| was != model) {
+                self.room = None;
+            }
             self.model = Some(model.to_owned());
         }
-        if let Some(usage) = message.get("usage") {
-            let used: f64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| usage.num(k)).sum();
-            if used > 0.0 {
-                self.used = Some(used);
-            }
+        if let Some(used) = message.get("usage").map(super::claude::held).filter(|used| *used > 0.0) {
+            self.used = Some(used);
         }
         // The turn it belongs to: the one that runs, the one its message
         // ended, else one Claude began by itself.
@@ -515,6 +519,12 @@ impl Transcript {
             }
             Some("compact_boundary") => {
                 let uuid = record.str("uuid").unwrap_or_default();
+                if let Some(told) = record.get("compactMetadata") {
+                    if told.str("trigger") == Some("auto") {
+                        self.room = told.num("preTokens").filter(|full| *full > 0.0);
+                    }
+                    self.used = told.num("postTokens").or(self.used);
+                }
                 self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted."));
             }
             _ => {}
@@ -753,6 +763,31 @@ mod tests {
         // Never told queued: the words of its blocks.
         let items = read(&[&attachment]);
         assert_eq!(items[0].str("text"), Some("[Image #4] Look at this"));
+    }
+
+    /// The sum of an answer's requests is not what the conversation holds,
+    /// and how much it may hold is known from where it compacted by itself.
+    #[test]
+    fn what_a_conversation_holds_is_its_last_request_and_its_size_where_it_compacted_by_itself() {
+        let answer = |uuid: &str, model: &str, usage: &str| {
+            format!(r#"{{"type":"assistant","uuid":"{uuid}","timestamp":"2026-12-17T10:00:00.000Z","message":{{"id":"m-{uuid}","model":"{model}","role":"assistant","content":[{{"type":"text","text":"Yes."}}],"usage":{usage}}}}}"#)
+        };
+        let once = r#"{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":20000,"output_tokens":9}"#;
+        let twice = r#"{"input_tokens":4,"cache_creation_input_tokens":2000,"cache_read_input_tokens":60000,"iterations":[{"type":"message","input_tokens":2,"cache_read_input_tokens":30000},{"type":"advisor_message","input_tokens":30500},{"type":"message","input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":30000}]}"#;
+        let compacted = |trigger: &str| format!(r#"{{"type":"system","subtype":"compact_boundary","uuid":"c-{trigger}","timestamp":"2026-12-17T10:01:00.000Z","compactMetadata":{{"trigger":"{trigger}","preTokens":372000,"postTokens":48000}}}}"#);
+        let mut reader = Transcript::new("/w");
+        let mut heard = |line: &str| {
+            reader.line(line.as_bytes());
+            (reader.used, reader.room)
+        };
+        assert_eq!(heard(&answer("a", "claude-haiku-5-5", once)), (Some(21002.), None));
+        assert_eq!(heard(&answer("b", "claude-haiku-5-5", twice)), (Some(31002.), None));
+        // Compacted because one asked for it: not full.
+        assert_eq!(heard(&compacted("manual")), (Some(48000.), None));
+        assert_eq!(heard(&compacted("auto")), (Some(48000.), Some(372_000.)));
+        assert_eq!(heard(&answer("c", "claude-haiku-5-5", once)), (Some(21002.), Some(372_000.)));
+        // Another model may take more, or less.
+        assert_eq!(heard(&answer("d", "claude-opus-5-5", once)), (Some(21002.), None));
     }
 
     #[test]

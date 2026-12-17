@@ -122,7 +122,9 @@ STATE:
      "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves
      "can":["images","steer","queue","terminal","compact","clear","stop"],   "hard" too, ten seconds into a stop;
                                           no compact or clear while the form is terminal
-     "context":{"used":84000,"of":1000000}?,
+     "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
+                                          both. Claude Code's transcript has no size, so a conversation followed in a
+                                          Terminal has it from its first automatic compaction on
      "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
      "background":3?,                     sub-agents still at work in the background; absent when none
      "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said

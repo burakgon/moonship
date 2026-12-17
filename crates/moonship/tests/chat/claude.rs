@@ -62,7 +62,8 @@ fn a_message_streams_back_as_items_and_its_turn_ends_done() {
     assert!(!turn.contains(".s1\""), "{turn}");
     assert!(turn.contains(r#""kind":"text","at":"#) && turn.contains(r#""text":"You said: hello there 🌙""#), "{turn}");
     assert!(turn.contains(r#""kind":"thought""#) && turn.contains(r#""end":"done""#), "{turn}");
-    assert!(turn.contains(r#""context":{"used":40002,"of":200000}"#), "{turn}");
+    // Claude says how many tokens its model takes once a turn is done.
+    assert!(turn.contains(r#""context":{"used":40002,"of":1000000}"#) && !turn.contains(r#""of":200000"#), "{turn}");
     let log = log(&ms);
     assert!(log.contains("--permission-prompt-tool stdio") && log.contains("--replay-user-messages") && log.contains("--session-id "), "{log}");
     // The agent carries the chat's mark, and never the Terminal's secret.
