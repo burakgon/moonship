@@ -5,22 +5,33 @@
 ### Read the same conversation as a chat or in its terminal
 
 - Press Chat above the tabs, and the Claude Code in that terminal shows as a chat: its answers as text, its steps as lines, its questions as cards. Nothing is stopped. Press Terminal, and you are back in its own program. ⌥⌘T does both.
+- Write from the chat, also while it works. Your words go into the terminal’s own prompt, and what you had begun to type there stays.
+- Allow a command or an edit from its card, once the card shows all of it. What can only be chosen in the terminal has a button that takes you there.
 - It works for every Claude Code, also one you started by typing claude in a shell, and on your other computers.
 - Moonship remembers what you chose for each conversation.
+
+### Say everything on one card
+
+- Choose the model and its effort in the agent’s menu on the New workspace card. The + beside the tabs starts the agent the same way.
+- Drop pictures and files on the card, or paste a picture with ⌘V. Type @ to name a file of the project.
 
 ### A new workspace that can run the project
 
 - Your `.env` files come along: ignored `.env`, `.env.*` and `.dev.vars` files are copied into a new workspace. A `.worktreeinclude` still says exactly which.
-- Where Moonship sees how a project is set up, the New workspace card has one line, such as “Run pnpm install first”. Tick it once, and every new workspace of the project runs it before the agent starts, in the same tab. Edit… or ⌘E changes the command.
-- It runs with your shell the way your terminal does, so pnpm, bun, nvm and mise are found.
+- Where Moonship sees how a project is set up, the card has one line, such as “Run pnpm install first”. Tick it once, and every new workspace of the project runs it before the agent starts, with your shell, the way your terminal does. Edit… or ⌘E changes the command.
 - In a chat it is the first step, and your message waits under it. If it fails, start the agent anyway or run it again.
 - Nothing runs that you didn’t tick. When the project’s file says something else later, the line is unticked again.
-- `moonship projects setup` shows and changes it.
 
 ### Your other Macs
 
 - Moonship puts itself on a Mac with Apple silicon that has none yet, as it does on Linux: one press, no administrator rights.
 - Agents you start there from afar are signed in as you are at that Mac. Stay logged in at its screen, which may be locked.
+
+### On the iPhone, iPad and Android
+
+- Claude Code in a terminal opens as a chat: read, answer and write while it goes on at your computer. One press shows the terminal, and the app remembers what you prefer.
+- VoiceOver says who wrote a message and who asks.
+- What Moonship says about an agent is in Turkish where your phone is.
 
 ## 0.18.1 · 2026-12-17
 
