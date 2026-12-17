@@ -74,7 +74,11 @@ targets:
   MoonshipTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [AppTests]
+    sources:
+      - AppTests
+      # The engine's words in Turkish, one table with Android's.
+      - path: ../android/app/src/main/res/raw/engine_words.tsv
+        buildPhase: resources
     dependencies:
       - target: Moonship
     settings:

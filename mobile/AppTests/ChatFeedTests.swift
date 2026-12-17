@@ -172,10 +172,12 @@ import Testing
         #expect(ChatAsk.settle(typing: false) == .zero)
     }
 
-    /// road-0180/phone/engine-words.tsv, copied here: Android has the same list.
+    /// Android's table of the engine's words (res/raw/engine_words.tsv), which
+    /// the tests carry: the phones say the same.
     private var engineWords: [(english: String, turkish: String)] {
-        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "engine-words.tsv")
-        return ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
+        let file = Bundle(for: EngineWordsMarker.self).url(forResource: "engine_words", withExtension: "tsv")
+        return (file.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "").split(separator: "\n").compactMap {
+            line in
             let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
             return parts.count == 2 ? (String(parts[0]), String(parts[1])) : nil
         }
@@ -183,7 +185,7 @@ import Testing
 
     @Test func theEnginesOwnSentencesAreSaidInThePhonesLanguage() throws {
         let rows = engineWords
-        #expect(rows.count > 60)
+        #expect(rows.count > 200)
         let words = ChatWords(
             Dictionary(
                 rows.map {
@@ -204,7 +206,7 @@ import Testing
         }
         // What is not ours, the agent's own words, stays as it came.
         #expect(words.local("Which color?") == "Which color?")
-        #expect(words.local("Allow mcp__db__query?") == "mcp__db__query için izin verilsin mi?")
+        #expect(words.local("Allow mcp__db__query?") == "mcp__db__query kullanılsın mı?")
         // The phone carries the same list, in Turkish.
         let bundled = try #require(
             Bundle(for: ChatListLayout.self).path(
@@ -212,8 +214,36 @@ import Testing
         let table = try #require(NSDictionary(contentsOfFile: bundled) as? [String: String])
         #expect(table.count == rows.count)
         for row in rows {
-            #expect(table[row.english.replacingOccurrences(of: "%s", with: "%@")] != nil, "\(row.english)")
+            // Word for word Android's: a row missing or different on either side is red.
+            #expect(
+                table[row.english.replacingOccurrences(of: "%s", with: "%@")]
+                    == row.turkish.replacingOccurrences(of: "%s", with: "%@"), "\(row.english)")
         }
+    }
+
+    @Test func wordsTakeThePlaceOfANoOnlyWhereTheCardHasOne() {
+        let no: [String: Any] = ["id": "deny", "name": "Don’t Allow", "no": true]
+        let yes: [String: Any] = ["id": "allow", "name": "Allow"]
+        #expect(ChatComposer.refusable(item(["id": "a", "kind": "ask", "choices": [yes, no]])))
+        // A question, what only the Terminal answers, and the trust question: words wait their turn.
+        #expect(!ChatComposer.refusable(item(["id": "a", "kind": "ask", "choices": [yes]])))
+        #expect(!ChatComposer.refusable(item(["id": "a", "kind": "ask", "action": ["id": "terminal"]])))
+        #expect(!ChatComposer.refusable(item(["id": "a", "kind": "ask", "trust": true, "choices": [yes, no]])))
+        #expect(!ChatComposer.refusable(nil))
+    }
+
+    @Test func aNoteOffersAtMostThreeActionsAndOneOfBefore() {
+        func ids(_ fields: [String: Any]) -> [String] {
+            ChatNote.actions(item(["id": "n", "kind": "note", "text": "Setup failed"].merging(fields) { $1 })).map(\.id)
+        }
+        let start: [String: Any] = ["id": "start", "name": "Start Anyway"]
+        let again: [String: Any] = ["id": "again", "name": "Run Again"]
+        #expect(ids(["actions": [start, again], "action": start]) == ["start", "again"])
+        #expect(ids(["action": again]) == ["again"])
+        #expect(ids([:]).isEmpty)
+        let four = (1...4).map { ["id": "a\($0)", "name": "A\($0)"] }
+        #expect(ids(["actions": four]) == ["a1", "a2", "a3"])
+        #expect(ids(["actions": [["id": "nameless"], again]]) == ["again"])
     }
 
     @Test func anEditAndTheTrustQuestionLeaveTheirOwnLines() {
@@ -364,3 +394,6 @@ import Testing
         #expect(ChatCode.name("zig") == "zig")
     }
 }
+
+/// Finds the tests' bundle, which carries Android's table of the engine's words.
+private final class EngineWordsMarker {}

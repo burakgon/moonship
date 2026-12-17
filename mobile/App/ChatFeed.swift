@@ -25,6 +25,13 @@ final class ChatFeed {
     var problemWithSend: String?
     /// What this phone kept from before the app closed was sent again.
     @ObservationIgnored var resumed = false
+    /// The agent's name, as the chat's hello gives it: "Claude Code".
+    var agentName: String { hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent") }
+    /// The Terminal holds no conversation to show any more: a followed one ended.
+    private(set) var gone = false
+    /// Shows the Terminal in place of a followed conversation: what the feed
+    /// can't show is answered there.
+    @ObservationIgnored var showTerminal: () -> Void = {}
 
     @ObservationIgnored private var openSteps = false
     @ObservationIgnored let session: ChatSession
@@ -56,6 +63,7 @@ final class ChatFeed {
         do {
             try session.connect(bridge)
             problem = nil
+            gone = false
         } catch { lost(error) }
     }
 
@@ -89,6 +97,7 @@ final class ChatFeed {
         sync()
         if let failure = error as? ChatFailure, case .none = failure {
             problem = failure.localizedDescription
+            gone = true
             return
         }
         problem = nil

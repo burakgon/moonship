@@ -4,12 +4,14 @@ import SwiftUI
 /// A chat's Markdown as blocks: the shared subset, drawn by the app.
 struct ChatMarkdownView: View {
     let blocks: [MarkdownBlock]
+    /// Who said it, for VoiceOver at its first words: "Claude Code said, …".
+    var said: String?
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(blocks.indices, id: \.self) { index in
-                ChatBlockView(block: blocks[index])
+                ChatBlockView(block: blocks[index], said: index == 0 ? said : nil)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,15 +55,18 @@ enum ChatType {
 
 struct ChatBlockView: View {
     let block: MarkdownBlock
+    var said: String?
     @Environment(\.theme) private var theme
     @ScaledMetric(relativeTo: .body) private var text = ChatType.text
 
     var body: some View {
         switch block {
         case .paragraph(let spans):
-            Text(ChatSpans.attributed(spans, theme: theme, size: text)).chatFont(size: ChatType.text)
+            let words = ChatSpans.attributed(spans, theme: theme, size: text)
+            Text(words).chatFont(size: ChatType.text)
                 .lineSpacing(ChatType.leading).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                .modifier(SaidBy(name: said, words: String(words.characters)))
         case .heading(let level, let spans):
             // The runs carry the font, so the heading's size and weight go into them.
             Text(
@@ -71,19 +76,28 @@ struct ChatBlockView: View {
                     weight: .semibold)
             )
             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            .modifier(
+                SaidBy(name: said, words: String(ChatSpans.attributed(spans, theme: theme, size: text).characters))
+            )
             .accessibilityAddTraits(.isHeader)
         case .code(let lang, let text):
-            ChatCode(lang: lang, text: text)
+            ChatCode(lang: lang, text: text, said: said)
         case .quote(let blocks):
             HStack(alignment: .top, spacing: 10) {
                 Capsule().fill(Ink.rule).frame(width: 3)
-                ChatMarkdownView(blocks: blocks).foregroundStyle(Ink.secondary)
+                ChatMarkdownView(blocks: blocks, said: said).foregroundStyle(Ink.secondary)
             }
         case .list(let ordered, let start, let items):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(items.indices, id: \.self) { index in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        marker(ordered: ordered, number: start + index, check: items[index].check)
+                        let check = items[index].check
+                        marker(ordered: ordered, number: start + index, check: check)
+                            .modifier(
+                                SaidBy(
+                                    name: index == 0 ? said : nil,
+                                    words: check.map { String(localized: $0 ? "Done" : "Not done") }
+                                        ?? (ordered ? "\(start + index)." : "•")))
                         ChatMarkdownView(blocks: items[index].blocks)
                     }
                 }
@@ -91,7 +105,7 @@ struct ChatBlockView: View {
         case .rule:
             Rectangle().fill(Ink.rule).frame(height: 1).padding(.vertical, 4)
         case .table(let align, let head, let rows):
-            ChatTable(align: align, head: head, rows: rows)
+            ChatTable(align: align, head: head, rows: rows, said: said)
         }
     }
 
@@ -147,6 +161,7 @@ enum ChatSpans {
 struct ChatCode: View {
     let lang: String
     let text: String
+    var said: String?
     @Environment(\.theme) private var theme
 
     static func name(_ lang: String) -> String {
@@ -166,10 +181,12 @@ struct ChatCode: View {
         VStack(alignment: .leading, spacing: 6) {
             if !lang.isEmpty {
                 Text(verbatim: Self.name(lang)).font(.caption.weight(.medium)).foregroundStyle(Ink.secondary)
+                    .modifier(SaidBy(name: said, words: Self.name(lang)))
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: text).chatFont(size: ChatType.code, design: .monospaced)
                     .lineSpacing(6).fixedSize().textSelection(.enabled)
+                    .modifier(SaidBy(name: lang.isEmpty ? said : nil, words: text))
             }
         }
         .padding(12)
@@ -183,6 +200,7 @@ struct ChatTable: View {
     let align: [String]
     let head: [[MarkdownSpan]]
     let rows: [[[MarkdownSpan]]]
+    var said: String?
     @Environment(\.theme) private var theme
     @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 15
 
@@ -207,7 +225,9 @@ struct ChatTable: View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow {
                     ForEach(head.indices, id: \.self) { column in
-                        Text(ChatSpans.attributed(head[column], theme: theme, size: cell, weight: .semibold))
+                        let words = ChatSpans.attributed(head[column], theme: theme, size: cell, weight: .semibold)
+                        Text(words)
+                            .modifier(SaidBy(name: column == 0 ? said : nil, words: String(words.characters)))
                             .frame(minWidth: widths[column], alignment: alignment(column))
                     }
                 }
@@ -224,5 +244,15 @@ struct ChatTable: View {
             .textSelection(.enabled)
             .padding(.vertical, 4)
         }
+    }
+}
+
+/// Who said it, said before the words to VoiceOver, as Messages does.
+struct SaidBy: ViewModifier {
+    let name: String?
+    let words: String
+
+    func body(content: Content) -> some View {
+        if let name { content.accessibilityLabel(Text("\(name) said, \(words)")) } else { content }
     }
 }

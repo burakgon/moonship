@@ -151,11 +151,23 @@ final class Terminal: Identifiable {
     let agent = AgentDraft()
     /// The chat this Terminal holds, kept while the tab exists.
     @ObservationIgnored private var chat: ChatFeed?
+    /// Its program's conversation, followed, is shown as a chat: held while
+    /// the tab is in view, whatever the computer names meanwhile.
+    var talkShown = false
+    /// The form its followed conversation was last shown in, kept while it lives.
+    @ObservationIgnored var talkForm: ConversationForm?
     func chatFeed() -> ChatFeed {
         if let chat { return chat }
         let feed = ChatFeed(terminal: id)
         chat = feed
         return feed
+    }
+    /// A followed conversation that ended leaves its feed: one begun anew in
+    /// the Terminal is read from its start.
+    func forgetEndedChat() {
+        guard let chat, chat.gone || chat.state?.phase == "ended" else { return }
+        chat.detach()
+        self.chat = nil
     }
     // Interactive programs always keep their real terminal. Chat is an
     // alternate view of a consultation owned by this terminal's Keeper.

@@ -42,6 +42,56 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(throws: BridgeFailure.self) { try Reply.decode(wire.data.dropLast()) }
 }
 
+@Test func aSidebarNamesAfterItsChatsTheTerminalsWhoseConversationCanBeFollowed() throws {
+    func sidebar(_ wire: Writer) throws -> Sidebar {
+        guard case .sidebar(let layout) = try Reply.decode(wire.data) else { throw BridgeFailure.malformed }
+        return layout
+    }
+    let chat = "0123456789abcdef0123456789abcdef"
+    let session = "7f3c2a10-5b1e-4c7d-9a2e-0d4b8c6f1e23"
+    var head = Writer()
+    head.tag(13, 2, 0, 7, 0, 9, 0, 0, 0, 8)
+    head.u64(17)
+    head.u64(32)
+    var old = head
+    old.u32(1)
+    old.u32(9)
+    old.string(chat)
+    // As a computer of 0.18 writes it: no Terminal is followed.
+    let before = try sidebar(old)
+    #expect(before.chats == [9: chat] && before.talks.isEmpty && !before.follows)
+    var both = old
+    both.u32(1)
+    both.u32(7)
+    both.string(session)
+    let after = try sidebar(both)
+    #expect(after.chats == before.chats && after.talks == [7: session] && after.follows)
+    // Only talks: the chats' count is written, as 0. A session's shape isn't checked.
+    var only = head
+    only.u32(0)
+    let empty = only
+    only.u32(2)
+    only.u32(7)
+    only.string(session)
+    only.u32(9)
+    only.string("x")
+    let followed = try sidebar(only)
+    #expect(followed.chats.isEmpty && followed.talks == [7: session, 9: "x"])
+    // Cut inside the list, or naming a Terminal it hasn't, twice, or one that is a chat: refused.
+    for cut in 1..<(only.data.count - empty.data.count) {
+        #expect(throws: BridgeFailure.self) { try Reply.decode(only.data.dropLast(cut)) }
+    }
+    for (frame, wrong) in [(empty, [5]), (empty, [7, 7]), (old, [9])] {
+        var frame = frame
+        frame.u32(UInt32(wrong.count))
+        for id in wrong {
+            frame.u32(UInt32(id))
+            frame.string(session)
+        }
+        #expect(throws: BridgeFailure.malformed) { try Reply.decode(frame.data) }
+    }
+}
+
 @Test @MainActor func projectsIncludePlainFoldersWithNoTerminals() async throws {
     var sent = [Data]()
     let bridge = Bridge(send: { sent.append($0) }, stop: {})

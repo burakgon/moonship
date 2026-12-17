@@ -10,6 +10,7 @@ original_path=$PATH
 output_script="$PWD/mobile/Scripts/output.py"
 codex_script="$PWD/mobile/Scripts/offline-question.py"
 long_chat="$PWD/mobile/Scripts/long-chat.py"
+follow_chat="$PWD/mobile/Scripts/follow-chat.py"
 if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
     codex_cli="$(command -v codex)" || { echo "Install Codex CLI for this optional check." >&2; exit 1; }
 fi
@@ -137,6 +138,12 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == 1 ]]; then
     python3 -I "$long_chat" "$MS_TEST_DIR/long-chat.jsonl"
     played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/long-chat.jsonl")
     fixture rename "$played" "Long chat"
+fi
+# MS_TEST_CHAT_PLAY=follow: a stand-in for Claude Code followed in its Terminal.
+if [[ "${MS_TEST_CHAT_PLAY:-}" == follow ]]; then
+    python3 -I "$follow_chat" "$MS_TEST_DIR/follow-chat.jsonl"
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/follow-chat.jsonl")
+    fixture rename "$played" "Claude Code"
 fi
 fixture focus "$first"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then

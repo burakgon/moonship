@@ -75,6 +75,13 @@ import Testing
         shell.folder = "/Users/dev/code/notes"
         host.facts[7] = shell
         #expect(host.says(7) == "~/code/notes")
+        // A chat's line is the engine's, in the phone's language; a Terminal's agent's words stay its own.
+        let words = ChatWords(["Run %@?": "%@ çalıştırılsın mı?", "Running %@": "Çalıştırıyor: %@"])
+        agent(8, "blocked", "Run cargo bench?")
+        agent(9, "working", "Running the migration")
+        host.layout.chats = [8: "0123456789abcdef0123456789abcdef"]
+        #expect(host.says(8, words: words) == "cargo bench çalıştırılsın mı?")
+        #expect(host.says(9, words: words) == "Running the migration")
     }
 
     @Test func anAgentIsKnownByWhatItTellsOfItself() {
