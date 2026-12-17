@@ -502,10 +502,7 @@ impl Claude {
         let mut options = vec![J::obj().with("id", "model").with("name", "Model").with("value", model.as_str()).with("shown", shown).with("choices", J::Arr(choices))];
         let levels = found.map(|m| m.arr("supportedEffortLevels").to_vec()).unwrap_or_default();
         if !levels.is_empty() {
-            let name = |level: &str| match level {
-                "xhigh" => "Extra High".to_owned(),
-                level => level[..1].to_uppercase() + &level[1..],
-            };
+            let name = crate::models::effort_label;
             let value = self.effort.clone().unwrap_or_default();
             // Nothing while it is the model's own.
             let shown = if value.is_empty() { String::new() } else { name(&value) };

@@ -156,11 +156,11 @@ impl Codex {
             .unwrap_or_default()
             .iter()
             .filter_map(|e| e.str("reasoningEffort"))
-            .map(|e| J::obj().with("id", e).with("name", e[..1].to_uppercase() + &e[1..]))
+            .map(|e| J::obj().with("id", e).with("name", crate::models::effort_label(e)))
             .collect();
         if !efforts.is_empty() {
             let value = self.effort.clone().unwrap_or_default();
-            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value.as_str()).with("shown", if value.is_empty() { "Default".to_owned() } else { value[..1].to_uppercase() + &value[1..] }).with("choices", J::Arr(efforts)));
+            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value.as_str()).with("shown", crate::models::effort_label(&value)).with("choices", J::Arr(efforts)));
         }
         let mode = self.mode.clone().unwrap_or_else(|| "settings".into());
         let modes = [("settings", "As in your settings", "Codex's own"), ("ask", "Ask before edits", "untrusted, read-only"), ("edit", "Edit without asking", "on-request, workspace-write"), ("full", "Full access", "never, danger-full-access")];
