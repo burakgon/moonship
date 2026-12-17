@@ -657,16 +657,21 @@ fn questions_asked_in_a_terminal_are_answered_one_after_another() {
     let chose = |key: &str| log().lines().filter(|l| *l == format!("chose {key}")).count();
     host.ok(&["write", &id, "ask three\r"]);
     see(&mut app, " 0 0 0 0 1 of 3");
-    app.ask("click-on talk-card option-2");
-    app.ask("click-on talk-card option-2");
+    // The second press meets the card, the next one, or neither.
+    let (x, y) = app.center_of("talk-card option-2");
+    for _ in 0..2 {
+        app.ask(&format!("click {x} {y}"));
+    }
     see(&mut app, " 0 0 0 0 2 of 3");
+    // Nor is a press that began on the one before, or a key meant for it.
     app.ask("click-on talk-card option-2");
+    press(&mut app, 0x13, 0, ["2", "2", "\""]);
     assert!(app.scene().contains("choose Which checks? question 1 at 0 chosen  guarded false"), "{}", app.scene());
     // The way to the Terminal is not offered while nothing went wrong.
     assert!(!app.scene().contains("talk-card choice-terminal "));
     std::thread::sleep(std::time::Duration::from_millis(500));
     press(&mut app, 0x12, 0, ["1", "1", "!"]);
-    see(&mut app, "choose Which checks? question 1 at 0 chosen 1 ");
+    see(&mut app, "choose Which checks? question 1 at 0 chosen choice-1 ");
     // Words typed there meanwhile are the person's: nothing is pressed.
     let type_there = |keys: &[&str]| {
         for key in keys {
@@ -679,20 +684,147 @@ fn questions_asked_in_a_terminal_are_answered_one_after_another() {
     press(&mut app, 0x24, 0, ["\r"; 3]);
     see(&mut app, "\ntalk-refused ");
     see(&mut app, "\ntalk-card choice-terminal ");
-    assert!(app.scene().contains("There is an unsent answer in the Terminal.") && app.scene().contains("chosen 1 "), "{}", app.scene());
-    // Answered there, the next comes: what was said of the last is gone.
+    assert!(app.scene().contains("There is an unsent answer in the Terminal.") && app.scene().contains("chosen choice-1 "), "{}", app.scene());
+    // Answered there, the next comes: what was said of the last is gone, and
+    // a press held meanwhile isn't for it.
+    let (x, y) = app.center_of("talk-card option-1");
+    app.ask(&format!("mouse down 0 {x} {y}"));
     type_there(&["\x1b[B", "\r"]);
     see(&mut app, " 0 0 0 0 3 of 3");
-    assert!(!app.scene().contains("talk-refused "));
+    see(&mut app, "question 1 at 0 chosen  guarded false");
+    app.ask(&format!("mouse up 0 {x} {y}"));
+    assert!(!app.scene().contains("talk-refused ") && app.scene().contains("chosen  guarded false"), "{}", app.scene());
     app.click("talk-card option-1");
     see(&mut app, "Send these answers?");
     assert_eq!((chose("2"), chose("1")), (1, 1), "{}", log());
+    std::thread::sleep(std::time::Duration::from_millis(500));
     press(&mut app, 0x24, COMMAND, ["\r"; 3]);
     until(|| log().contains("answers Which database? = PostgreSQL; Which checks? = half; Where to? = GitHub"));
     // What was decided stays in sight once the turn is over.
     see(&mut app, "Which database?  PostgreSQL · you, here");
     see(&mut app, "Which checks?  half · you, on Terminal");
     see(&mut app, "Where to?  GitHub · you, here");
+}
+
+/// A window on a Claude Code in its Terminal, shown as a chat, that asks one
+/// question with two choices at "ask one".
+fn one_question(host: &Client) -> (App, String) {
+    let (id, say) = typed_claude(host);
+    let question = r#"[{"question":"Tea or coffee?","header":"Drink","multiSelect":false,"options":[{"label":"Tea","description":"Hot."},{"label":"Coffee","description":"Hot, too."}]}]"#;
+    std::fs::create_dir_all(host.0.join("records")).unwrap();
+    std::fs::write(host.0.join("records/one.jsonl"), question).unwrap();
+    let mut app = open(host);
+    app.ask("focus in");
+    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show as Chat"));
+    app.choose("Show as Chat");
+    see(&mut app, "\ntalk-text ");
+    say("box", "boxed");
+    (app, id)
+}
+
+/// One's own words have a field in the row after the choices. Nothing that
+/// was not chosen or written goes as an answer, which would stop the agent;
+/// and what was written for it before the question came is there after.
+#[test]
+fn an_answer_of_one_s_own_is_written_in_its_row_and_an_empty_one_never_goes() {
+    let host = Client::new();
+    let (mut app, id) = one_question(&host);
+    let log = || std::fs::read_to_string(host.0.join("claude.log")).unwrap();
+    app.ask("commit For later");
+    // Typed on as the card comes, it is for the composer still.
+    host.ok(&["write", &id, "ask one\r"]);
+    let started = std::time::Instant::now();
+    while !app.scene().contains("\ntalk-ask ") {
+        press(&mut app, 0x2d, 0, ["n", "n", "N"]);
+        assert!(started.elapsed() < std::time::Duration::from_secs(8), "no card");
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    let scene = app.scene();
+    assert!(scene.contains("at 0 chosen  guarded true") && scene.lines().any(|l| l.starts_with("talk-composer ") && l.contains(" For latern") && l.ends_with("n1")), "{scene}");
+    see(&mut app, "at 0 chosen  guarded false");
+    // Up to the row after the choices: Return begins to write there, and
+    // sends nothing that is empty. Nor does the button.
+    let row = |app: &mut App| rect_of(&app.scene(), "talk-own ");
+    press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
+    for _ in 0..2 {
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+    }
+    app.click("talk-card answer");
+    let [_, _, _, one] = row(&mut app);
+    assert!(app.scene().contains(" written \n"), "{}", app.scene());
+    // As much as it needs, in as many lines as that takes.
+    app.ask(&format!("commit {}", "Water, as cold as it can be had here, and a slice of lemon in it. ".repeat(3)));
+    press(&mut app, 0x24, SHIFT, ["\r"; 3]);
+    press(&mut app, 0x13, 0, ["2", "2", "\""]);
+    until(|| row(&mut app)[3] >= 4 * one);
+    let [x, y, _, high] = row(&mut app);
+    let [_, top, _, card] = rect_of(&app.scene(), "talk-card card ");
+    assert!(y >= top && y + high < top + card && app.scene().contains("lemon in it. ⏎2\n"), "{}", app.scene());
+    // A press in it puts the cursor there.
+    app.ask(&format!("click {} {}", x + 1, y + one / 2));
+    press(&mut app, 0x2f, 0, [".", ".", ":"]);
+    assert!(app.scene().contains(" written .Water, as cold"), "{}", app.scene());
+    // Over its first line are the choices; the words wait in their row.
+    press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
+    assert!(app.scene().contains(" at 1 chosen ") && app.scene().contains(" left .Water, as cold"), "{}", app.scene());
+    app.ask("click-on talk-card own");
+    assert!(app.scene().contains(" written .Water, as cold"), "{}", app.scene());
+    // Escape is out of the row, and no answer: Claude goes on asking.
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    assert!(app.scene().contains(" at 2 chosen ") && app.scene().contains(" left .Water, as cold"), "{}", app.scene());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!log().contains("esc") && !log().contains("chose") && !log().contains("answers"), "{}", log());
+    // A letter begins to write; the button sends what is written.
+    press(&mut app, 0x2c, 0, ["!", "!", "?"]);
+    let written = app.scene();
+    assert!(written.contains(" written ") && written.contains("!"), "{written}");
+    app.click("talk-card answer");
+    until(|| log().contains("answers Tea or coffee? = .!Water, as cold"));
+    assert!(!log().contains("esc"), "{}", log());
+    // What was written before the question is there again.
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-composer ") && l.contains(" For latern") && l.ends_with("n1")));
+}
+
+/// With one question alone, Stop stops the agent; what was written for the
+/// question can then be said as a message.
+#[test]
+fn stop_at_a_question_leaves_what_was_written_for_it_in_the_composer() {
+    let host = Client::new();
+    let (mut app, id) = one_question(&host);
+    host.ok(&["write", &id, "ask one\r"]);
+    see(&mut app, "\ntalk-ask ");
+    press(&mut app, 0x14, 0, ["3", "3", "^"]);
+    app.ask("commit Neither, we walk");
+    see(&mut app, " written Neither, we walk");
+    app.click("talk-card skip");
+    until(|| std::fs::read_to_string(host.0.join("claude.log")).unwrap().contains("esc"));
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-composer ") && l.ends_with(" Neither, we walk")));
+}
+
+/// Words that go with a no tell what to do instead; a yes leaves them in the
+/// composer.
+#[test]
+fn a_yes_leaves_what_is_written_and_a_no_takes_it_along() {
+    for (key, choice) in [(0x24, "allow"), (0x35, "deny")] {
+        let host = Client::new();
+        let id = play(&host, &approval(0));
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+        app.ask("commit Use the smaller one");
+        if choice == "allow" {
+            press(&mut app, key, COMMAND, ["\r"; 3]);
+        } else {
+            app.click("talk-card choice-deny");
+        }
+        until(|| answer_of(&host, &id, "i3").is_some());
+        let answer = answer_of(&host, &id, "i3").unwrap();
+        let written = |app: &mut App| app.scene().lines().any(|l| l.starts_with("talk-composer ") && l.ends_with(" Use the smaller one"));
+        assert!(answer.contains(&format!(r#""choice":"{choice}""#)) && answer.contains("Use the smaller one") == (choice == "deny"), "{answer}");
+        until(|| written(&mut app) == (choice == "allow"));
+    }
 }
 
 /// A chat that has its Terminal starts the agent anew in its other form: at

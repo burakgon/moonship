@@ -124,7 +124,12 @@ pub struct Talk {
     pub(super) plan_open: bool,
     pub(super) card_hits: Vec<(super::asking::Pick, Rect)>,
     pub(super) card_hover: Option<super::asking::Pick>,
-    pub(super) card_pressed: Option<super::asking::Pick>,
+    pub(super) card_pressed: Option<(Option<String>, super::asking::Pick)>,
+    /// Where one's own words are written on a question's card, and the caret
+    /// there; and those told of an ask that is gone, should they be refused.
+    pub(super) own_place: Rect,
+    pub(super) own_caret: Option<Rect>,
+    pub(super) own_told: Option<(String, String)>,
     pub(super) spin: u8,
     /// A form asked for while it worked, to ask for once it stopped.
     pub(super) form_after_stop: Option<&'static str>,
@@ -226,6 +231,9 @@ impl Talk {
             card_hits: vec![],
             card_hover: None,
             card_pressed: None,
+            own_place: Rect::default(),
+            own_caret: None,
+            own_told: None,
             spin: 0,
             form_after_stop: None,
             card_cap: std::cell::Cell::new(None),

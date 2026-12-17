@@ -37,6 +37,9 @@ const BODY: Look = Look { inset: (4., 2.), ..COMMIT };
 /// What a person writes to an agent in a chat: as it will read, and as much
 /// as a message may hold.
 const CHAT: Look = Look { style: Style::Body, line: 21., inset: (0., 0.), most: 1 << 20 };
+/// An answer of one's own, in the row after the choices of a question: as
+/// they read.
+const ANSWER: Look = Look { style: Style::Cell, line: 19., inset: (0., 0.), most: 1 << 16 };
 /// A command, as it is typed in a shell: a project's setup.
 const COMMAND: Look = Look { style: Style::Code, line: 18., inset: (8., 5.), most: crate::projects::setup::COMMAND_MOST };
 
@@ -250,6 +253,10 @@ impl Editor {
     pub fn chat(text: String) -> Self {
         Self { look: CHAT, ..Self::new(text) }
     }
+    /// An answer of one's own to a question on a card.
+    pub fn answer(text: String) -> Self {
+        Self { look: ANSWER, ..Self::new(text) }
+    }
     pub fn command(text: String) -> Self {
         Self { look: COMMAND, ..Self::new(text) }
     }
@@ -304,6 +311,16 @@ impl Editor {
     }
     pub fn rows(&self, width: i32, scale: f64) -> usize {
         self.layout(self.area(Rect {width, height: 0, ..Rect::default()},scale)).0.rows.len()
+    }
+    /// Whether it has more lines than `rect` shows.
+    pub fn overflows(&self, rect: Rect, scale: f64) -> bool {
+        let a = self.area(rect, scale);
+        self.layout(a).0.rows.len() as f64 > a.page() + 0.1
+    }
+    /// Whether the cursor is on the first of its lines.
+    pub fn at_first_line(&self, rect: Rect, scale: f64) -> bool {
+        let (l, pos) = self.layout(self.area(rect, scale));
+        l.row(pos) == 0
     }
     fn changed(&mut self) {
         self.column = None;

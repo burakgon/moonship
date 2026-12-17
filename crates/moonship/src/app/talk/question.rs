@@ -1,0 +1,493 @@
+//! A question of the agent's, on a card in the composer's place: its
+//! choices, and after them a row for words of one's own. One question at a
+//! time. Nothing goes as an answer that was not chosen or written: passing
+//! a question over is Skip's alone.
+
+use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, meet};
+use super::model::Item;
+use super::text;
+use super::view::{TERMINAL, Talk};
+use crate::app::{
+    card::{Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    multiline::Editor,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    theme::Theme,
+};
+use crate::chat::js::J;
+use desktop::window::{Key, modifiers};
+use std::time::Instant;
+
+/// The codes of the keys a question reads.
+const RETURN: u16 = 0x24;
+const ENTER: u16 = 0x4c;
+const ESCAPE: u16 = 0x35;
+const SPACE: u16 = 0x31;
+const UP: u16 = 0x7e;
+const DOWN: u16 = 0x7d;
+
+/// A row's line in points; what stands beside the words of a row; and the
+/// most lines of one's own words in sight at once.
+const LINE: f64 = 19.;
+const BESIDE: f64 = 67.;
+const OWN_MOST: usize = 6;
+
+/// Words of one's own for a question, and whether they are its answer:
+/// where another was chosen they wait in their row.
+#[derive(Debug)]
+pub struct Own {
+    pub on: bool,
+    pub words: Editor,
+}
+
+impl Default for Own {
+    fn default() -> Own {
+        Own { on: false, words: Editor::answer(String::new()) }
+    }
+}
+
+impl Own {
+    pub fn blank(&self) -> bool {
+        self.words.field.value.trim().is_empty()
+    }
+
+    /// The lines they take in a card `width` points wide.
+    pub fn rows(&self, width: f64, scale: f64) -> usize {
+        if self.on || !self.blank() { self.words.rows(own_width(width, scale), scale).clamp(1, OWN_MOST) } else { 1 }
+    }
+}
+
+/// How wide the field for one's own words is in a card, in pixels.
+fn own_width(width: f64, scale: f64) -> i32 {
+    ((width - BESIDE) * scale).round() as i32
+}
+
+impl Asking {
+    /// Whether the question shown has an answer: a choice, or words.
+    fn given(&self) -> bool {
+        self.chosen.get(self.question).is_some_and(|chosen| !chosen.is_empty()) || self.own.get(self.question).is_some_and(|own| own.on && !own.blank())
+    }
+
+    /// The field for one's own words is left: they stay the answer, beside
+    /// what is chosen, or wait there for another time.
+    fn leave(&mut self, stay: bool) {
+        self.writing = false;
+        if let Some(own) = self.own.get_mut(self.question) {
+            own.on = stay && !own.blank();
+        }
+    }
+}
+
+/// A question laid out for a column `width` points wide: its title, and
+/// each choice's name and what it says of itself, in lines.
+pub struct Laid {
+    title: Vec<String>,
+    choices: Vec<(Vec<String>, Vec<String>)>,
+}
+
+impl Laid {
+    pub fn of(q: &J, width: f64) -> Laid {
+        let inner = width - 32.;
+        let title = text::wrap_words(&super::asking::prose(q.str("title").unwrap_or_default()), Style::Strong, inner - 26. - 50.);
+        let words = width - BESIDE;
+        let choices = q
+            .arr("choices")
+            .iter()
+            .map(|c| {
+                let about = c.str("about").unwrap_or_default();
+                (
+                    text::wrap_words(&super::asking::prose(c.str("name").unwrap_or_default()), Style::Cell, words),
+                    if about.is_empty() { vec![] } else { text::wrap_words(&super::asking::prose(about), Style::Entry, words) },
+                )
+            })
+            .collect();
+        Laid { title, choices }
+    }
+
+    /// How high row `n` is; the one after the choices has `own` lines.
+    fn row(&self, n: usize, own: usize) -> f64 {
+        self.choices.get(n).map_or(18. + LINE * own as f64, |(name, about)| 18. + LINE * name.len().max(1) as f64 + 17. * about.len() as f64)
+    }
+
+    /// The whole card with `own` lines for one's own words, if it has a row
+    /// for them, and `said` lines that say why an answer did not go.
+    pub fn height(&self, own: Option<usize>, said: usize) -> f64 {
+        let rows: f64 = (0..self.choices.len() + usize::from(own.is_some())).map(|n| self.row(n, own.unwrap_or(1))).sum();
+        15. + 20. * self.title.len().max(1) as f64 + 9. + rows + 12. + said_height(said) + 32. + 14.
+    }
+}
+
+/// Which of several questions a card shows: of its own, or of those asked
+/// one card at a time.
+pub fn one_of(ask: &Item, question: usize) -> Option<String> {
+    let questions = ask.j.arr("questions").len();
+    let (number, count) = match (ask.j.num("number"), ask.j.num("count")) {
+        (Some(number), Some(count)) if questions == 1 => (number as usize, count as usize),
+        _ => (question + 1, questions),
+    };
+    (count > 1).then(|| format!("{number} of {count}"))
+}
+
+/// Why an answer was not taken, in the lines it has in a question's card,
+/// and how high they stand over its buttons.
+pub fn said_lines(asking: Option<&Asking>, width: f64) -> Vec<String> {
+    asking.and_then(|a| a.said.as_deref()).map_or(vec![], |said| text::wrap_words(said, Style::Message, width - 32.))
+}
+
+fn said_height(lines: usize) -> f64 {
+    if lines == 0 { 0. } else { 18. * lines as f64 + 10. }
+}
+
+impl Talk {
+    /// The question the card shows.
+    fn question(&self) -> Option<J> {
+        let ask = self.open_ask().filter(|a| a.str("of") == "choose")?;
+        ask.j.arr("questions").get(self.asking.as_ref()?.question).cloned()
+    }
+
+    /// Whether words of one's own are being written on the card.
+    pub fn writing_own(&self) -> bool {
+        self.asking.as_ref().is_some_and(|a| a.writing)
+    }
+
+    /// The field the keys write in: the row for words of one's own, or the
+    /// composer's; and where it is.
+    pub fn field(&mut self) -> &mut Editor {
+        match self.asking.as_mut().filter(|a| a.writing).and_then(|a| a.own.get_mut(a.question)) {
+            Some(own) => &mut own.words,
+            None => &mut self.composer.editor,
+        }
+    }
+
+    pub fn field_place(&self) -> Rect {
+        if self.writing_own() { self.own_place } else { self.dock.field }
+    }
+
+    /// Opens the row for words of one's own, if the question has one.
+    pub(super) fn write_own(&mut self) {
+        let Some(q) = self.question().filter(|q| q.flag("own")) else { return };
+        let Some(a) = &mut self.asking else { return };
+        (a.at, a.reveal, a.writing) = (q.arr("choices").len(), true, true);
+        if !q.flag("many") {
+            a.chosen[a.question].clear();
+        }
+        a.own[a.question].on = true;
+    }
+
+    /// Words that come over a question are an answer of one's own; but what
+    /// is typed on as its card comes is for the composer, as it was.
+    pub fn over_question(&mut self) {
+        if self.question_shown() && !self.writing_own() && !self.held_back() && !self.on_its_way() && !self.under_the_press() {
+            self.write_own();
+        }
+    }
+
+    /// Something was written in the row for one's own words, which stays in
+    /// sight as it grows; or was too long for an answer.
+    pub(super) fn own_written(&mut self, taken: bool) {
+        if let Some(a) = &mut self.asking {
+            a.reveal = true;
+            a.said = (!taken).then(|| "An answer says at most 64 KB.".to_owned());
+        }
+    }
+
+    /// Words of one's own on a card that is gone: not told, they are in the
+    /// composer, if nothing else is.
+    pub(super) fn keep_own(&mut self, over: &Asking) {
+        let Some(own) = over.own.get(over.question).filter(|own| own.on && !own.blank()) else { return };
+        let words = own.words.field.value.trim().to_owned();
+        if over.told {
+            self.own_told = Some((over.ask.clone(), words));
+        } else if self.composer.empty() {
+            self.composer.set(&words);
+            self.composer.keep();
+        }
+    }
+
+    /// Chooses choice `n` of the question shown: one alone, or one more of
+    /// many.
+    fn pick(&mut self, n: usize) {
+        let Some(q) = self.question() else { return };
+        let Some(id) = q.arr("choices").get(n).and_then(|c| c.str("id")).map(str::to_owned) else { return };
+        let Some(a) = &mut self.asking else { return };
+        a.leave(q.flag("many"));
+        (a.at, a.reveal) = (n, true);
+        let list = &mut a.chosen[a.question];
+        match list.iter().position(|c| *c == id) {
+            Some(at) if q.flag("many") => {
+                list.remove(at);
+            }
+            None if q.flag("many") => list.push(id),
+            _ => *list = vec![id],
+        }
+    }
+
+    /// Row `n` of the question pressed: where one choice is enough it is
+    /// the answer.
+    pub(super) fn option(&mut self, n: usize) {
+        let Some(q) = self.question() else { return };
+        if n >= q.arr("choices").len() {
+            return self.write_own();
+        }
+        self.pick(n);
+        if !q.flag("many") {
+            self.next_question();
+        }
+    }
+
+    /// Goes on with what was chosen or written; with neither, the question
+    /// waits for it.
+    pub(super) fn answer_question(&mut self) {
+        if self.asking.as_ref().is_some_and(Asking::given) {
+            self.next_question();
+        }
+    }
+
+    /// Passes the question over. Where that stops the agent, what was written
+    /// for it can still be said: it is in the composer.
+    pub(super) fn skip_question(&mut self) {
+        let stops = self.open_ask().is_some_and(|ask| ask.str("skip") == "stop");
+        let Some(a) = &mut self.asking else { return };
+        a.chosen[a.question].clear();
+        a.leave(false);
+        let words = a.own.get(a.question).filter(|own| stops && !own.blank()).map(|own| own.words.field.value.trim().to_owned());
+        self.next_question();
+        if let Some(words) = words.filter(|_| self.composer.empty()) {
+            self.composer.set(&words);
+            self.composer.keep();
+        }
+    }
+
+    /// Goes to the next question, or answers the card when it was the last.
+    fn next_question(&mut self) {
+        let Some(ask) = self.open_ask().cloned() else { return };
+        let Some(a) = &mut self.asking else { return };
+        let questions = ask.j.arr("questions");
+        if a.question + 1 < questions.len() {
+            (a.question, a.at, a.reveal, a.writing) = (a.question + 1, 0, true, false);
+            return;
+        }
+        let mut answers = J::obj();
+        for (k, q) in questions.iter().enumerate() {
+            let Some(id) = q.str("id") else { continue };
+            let mut given: Vec<J> = a.chosen.get(k).cloned().unwrap_or_default().into_iter().map(J::from).collect();
+            given.extend(a.own.get(k).filter(|own| own.on && !own.blank()).map(|own| J::from(own.words.field.value.trim())));
+            if !given.is_empty() {
+                answers.set(id, J::Arr(given));
+            }
+        }
+        (a.said, a.told) = (None, true);
+        let id = ask.id.clone();
+        self.answer_sent = Some(Instant::now());
+        self.ask(J::obj().with("do", "answer").with("ask", id).with("answers", answers));
+    }
+
+    /// A key while a question is shown; whether it took it. What it leaves
+    /// is written: in the row for one's own words, or in the composer.
+    pub(super) fn question_key(&mut self, key: &Key, scale: f64) -> bool {
+        let (back, place) = (self.held_back(), self.own_place);
+        let Some(q) = self.question() else { return false };
+        let Some(a) = &mut self.asking else { return false };
+        let (choices, many) = (q.arr("choices").len(), q.flag("many"));
+        let rows = choices + usize::from(q.flag("own"));
+        let held = key.modifiers;
+        let shift = held & modifiers::SHIFT != 0;
+        let command = held & (modifiers::COMMAND | modifiers::CONTROL) != 0;
+        let words = a.own.get(a.question);
+        match key.code {
+            _ if key.composing => {
+                self.over_question();
+                return false;
+            }
+            // Out of one's own words, and else past the question.
+            ESCAPE => {
+                if a.writing {
+                    a.leave(false);
+                } else if !back && !key.repeat {
+                    self.skip_question();
+                }
+            }
+            RETURN | ENTER if a.writing && shift => return false,
+            RETURN | ENTER => {
+                if back || key.repeat {
+                } else if !a.writing && a.at == choices && words.is_some_and(|own| !own.on) {
+                    self.write_own();
+                } else {
+                    if !a.writing && !many && a.chosen[a.question].is_empty() {
+                        let at = a.at;
+                        self.pick(at);
+                    }
+                    self.answer_question();
+                }
+            }
+            // Over the first line of one's own words are the choices.
+            UP if a.writing && !command && !shift && choices > 0 && words.is_some_and(|own| own.words.at_first_line(place, scale)) => {
+                a.leave(many);
+                (a.at, a.reveal) = (choices - 1, true);
+            }
+            _ if a.writing => return false,
+            UP | DOWN if rows > 0 => {
+                if !back {
+                    a.at = if key.code == UP { (a.at + rows - 1) % rows } else { (a.at + 1) % rows };
+                    a.reveal = true;
+                }
+            }
+            // Typed on as the card came: for the composer, as it was.
+            _ if back => return false,
+            SPACE if a.at < choices => {
+                let at = a.at;
+                self.pick(at);
+            }
+            SPACE => self.write_own(),
+            _ => {
+                let digit = key.characters.chars().next().and_then(|c| c.to_digit(10)).map(|d| d as usize);
+                let plain = !command && held & modifiers::OPTION == 0;
+                if let Some(n) = digit.filter(|n| plain && (1..=rows).contains(n)) {
+                    if !key.repeat {
+                        self.option(n - 1);
+                    }
+                } else if !command && !key.text.is_empty() && !key.text.chars().any(char::is_control) {
+                    self.over_question();
+                    return !self.writing_own();
+                }
+            }
+        }
+        true
+    }
+
+    /// Draws a question in its card, which is `natural` points high where it
+    /// is not cut; what can be pressed goes to `hits`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn paint_question(&mut self, p: &mut Paint<'_, '_>, t: &Theme, ask: &Item, q: &J, card: Rect, natural: f64, hits: &mut Vec<(Pick, Rect)>) {
+        let scale = p.scale;
+        let px = |v: f64| (v * scale).round() as i32;
+        let c = t.chrome;
+        let width = f64::from(card.width) / scale;
+        let guard = self.held_back();
+        let hover = self.card_hover.clone();
+        let Some(asking) = &self.asking else { return };
+        let inner = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: card.height - px(29.) };
+        let laid = Laid::of(q, width);
+        if let Some(aside) = one_of(ask, asking.question) {
+            let aw = px(text::wide(Style::Message, &aside));
+            p.text(Rect { x: inner.x + inner.width - aw, width: aw + 2, height: px(20.), ..inner }, &aside, Style::Message, Align::Start, c.tertiary);
+        }
+        for (k, words) in laid.title.iter().enumerate() {
+            p.text(Rect { x: inner.x + px(26.), y: inner.y + px(20. * k as f64), width: inner.width - px(26. + 50.), height: px(20.) }, words, Style::Strong, Align::Start, c.label);
+        }
+        // What is between the title and the buttons moves inside a card that
+        // is cut; the buttons stay at its foot.
+        let head_end = inner.y + px(20. * laid.title.len().max(1) as f64);
+        let buttons_y = card.y + card.height - px(14. + 32.);
+        let said = said_lines(Some(asking), width);
+        let said_y = buttons_y - px(said_height(said.len()));
+        for (k, words) in said.iter().enumerate() {
+            p.text(Rect { x: inner.x, y: said_y + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Message, Align::Start, c.status[2]);
+        }
+        let inside = Rect { x: card.x, y: head_end + px(2.), width: card.width, height: (said_y - px(8.) - head_end).max(0) };
+        let choices = q.arr("choices");
+        let many = q.flag("many");
+        let count = choices.len() + usize::from(q.flag("own"));
+        let mine = asking.own.get(asking.question);
+        let lines = mine.map_or(1, |own| own.rows(width, scale));
+        let cut = self.card_cap.get().filter(|cap| *cap < natural).map(|cap| natural - cap);
+        let mut scroll = cut.map_or(0., |most| self.card_scroll.min(most));
+        if let Some(most) = cut.filter(|_| asking.reveal) {
+            let top = 9. + (0..asking.at).map(|n| laid.row(n, lines)).sum::<f64>();
+            let least = top + laid.row(asking.at, lines) + 4. - f64::from(inside.height) / scale;
+            scroll = scroll.max(least).min(top - 4.).clamp(0., most);
+        }
+        if cut.is_some() {
+            p.marks.push(Mark::Clip(Some(inside)));
+        }
+        let (mut place, mut caret) = (Rect::default(), None);
+        let mut oy = head_end - px(scroll) + px(9.);
+        for n in 0..count {
+            let own = mine.filter(|_| n == choices.len());
+            let r = Rect { x: inner.x - px(8.), y: oy, width: inner.width + px(16.), height: px(laid.row(n, lines)) };
+            oy += r.height;
+            let pick = if n == choices.len() { Pick::Own } else { Pick::Option(n) };
+            let chosen = own.map_or_else(|| choices.get(n).and_then(|c| c.str("id")).is_some_and(|id| asking.chosen.get(asking.question).is_some_and(|l| l.iter().any(|c| c == id))), |own| own.on);
+            if n == asking.at || hover.as_ref() == Some(&pick) {
+                p.fill(r, 11., tint(c.label, 0x12));
+            }
+            let badge = Rect { x: r.x + px(10.), y: r.y + px(9.), width: px(20.), height: px(20.) };
+            p.fill(badge, 6., if chosen { tint(t.accent(), 0xff) } else { tint(c.label, 0x1a) });
+            if chosen && many {
+                p.sized(badge, Icon::Check, 12., [0xff; 3]);
+            } else if n < 9 {
+                p.text(badge, &(n + 1).to_string(), Style::Caption, Align::Center, if chosen { [0xff; 3] } else { c.secondary });
+            }
+            let words = Rect { x: badge.x + px(31.), y: r.y + px(9.), width: r.width - px(51.), height: px(LINE) };
+            let seen = if cut.is_some() { meet(r, inside) } else { r };
+            match own {
+                // Written where it stands, as wide as it is laid out.
+                Some(own) if asking.writing && seen.height == r.height => {
+                    place = Rect { width: own_width(width, scale), height: px(LINE * lines as f64), ..words };
+                    if own.words.field.value.is_empty() && own.words.field.composing.is_empty() {
+                        p.text(Rect { x: words.x + px(3.), ..words }, "Your own words", Style::Cell, Align::Start, c.tertiary);
+                    }
+                    let at = own.words.draw_focused(p, place, t, "", self.focused);
+                    caret = self.focused.then_some(at);
+                    if cut.is_some() {
+                        p.marks.push(Mark::Clip(Some(inside)));
+                    }
+                    continue;
+                }
+                Some(own) if own.on || !own.blank() => {
+                    for (k, line) in text::wrap_words(&own.words.field.value, Style::Cell, width - BESIDE).iter().take(lines).enumerate() {
+                        p.text(Rect { y: words.y + px(LINE * k as f64), ..words }, line, Style::Cell, Align::Start, if own.on { c.label } else { c.secondary });
+                    }
+                }
+                Some(_) => p.text(words, "Something else…", Style::Cell, Align::Start, c.tertiary),
+                None => {
+                    let Some((name, about)) = laid.choices.get(n) else { continue };
+                    for (k, l) in name.iter().enumerate() {
+                        p.text(Rect { y: words.y + px(LINE * k as f64), ..words }, l, Style::Cell, Align::Start, c.label);
+                    }
+                    let below = words.y + px(LINE * name.len().max(1) as f64);
+                    for (k, l) in about.iter().enumerate() {
+                        p.text(Rect { y: below + px(17. * k as f64), height: px(17.), ..words }, l, Style::Entry, Align::Start, c.secondary);
+                    }
+                }
+            }
+            if seen.height > 0 {
+                hits.push((pick, seen));
+            }
+        }
+        if let Some(most) = cut {
+            p.marks.push(Mark::Clip(None));
+            fade_edges(p, inside, scroll, most, tint(super::view::composer_face(t), 0xff));
+        }
+        let row = Rect { x: inner.x, y: buttons_y, width: inner.width, height: px(32.) };
+        let answer = if asking.question + 1 >= ask.j.arr("questions").len() { "Answer" } else { "Next" };
+        let aw = button_width(answer, "⏎", true);
+        let b = Rect { x: row.x + row.width - px(aw), width: px(aw), ..row };
+        // It answers once there is an answer.
+        button(p, t, b, answer, "⏎", true, hover.as_ref() == Some(&Pick::Answer), guard || !asking.given());
+        hits.push((Pick::Answer, b));
+        // With nothing to go on to, passing it over stops the agent.
+        let skip = if ask.str("skip") == "stop" { "Stop" } else { "Skip" };
+        let sw = button_width(skip, "", false);
+        let s = Rect { x: b.x - px(7. + sw), width: px(sw), ..row };
+        button(p, t, s, skip, "", false, hover.as_ref() == Some(&Pick::Skip), guard);
+        hits.push((Pick::Skip, s));
+        // Once an answer did not go: the way to where it can.
+        if let Some((id, name, ..)) = choices_of(ask).into_iter().find(|c| c.0 == TERMINAL) {
+            let pick = Pick::Choice(id);
+            let w = Rect { width: px(button_width(&name, "", false)).min(s.x - row.x - px(7.)), ..row };
+            button(p, t, w, &name, "", false, hover.as_ref() == Some(&pick), false);
+            hits.push((pick, w));
+        }
+        self.card_scroll = scroll;
+        (self.own_place, self.own_caret) = (place, caret);
+        if place.height > 0 {
+            self.dock_hits = vec![(super::composer::Press::Field, place)];
+        }
+        if let Some(a) = &mut self.asking {
+            a.reveal = false;
+        }
+    }
+}

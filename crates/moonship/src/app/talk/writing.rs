@@ -41,11 +41,11 @@ impl Talk {
         self.code_room.set(None);
         self.plan_hidden.set(false);
         self.card_cap.set(None);
-        let card = self.card_natural(width);
+        let card = self.card_natural(width, scale);
         let question = self.question_shown();
         let queue = self.queued().len();
         let total = |rows: usize, cut: f64| {
-            let cards = self.cards_height(width);
+            let cards = self.cards_height(width, scale);
             if question {
                 // A question takes the composer's place.
                 cards - cut - 8. + held
@@ -173,7 +173,7 @@ impl Talk {
             self.cards_place = Some((frame.column, foot + frame.px(8.)));
             let (hits, _) = self.paint_cards(p, t, frame.column, foot + frame.px(8.), false);
             self.card_hits = hits;
-            return None;
+            return self.own_caret;
         }
         let (dock, hits, caret) = self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused);
         self.dock = dock;
@@ -383,12 +383,17 @@ impl Talk {
 
     /// A key for the composer; whether it took it.
     pub fn key(&mut self, view: View, key: &Key, scale: f64) -> bool {
-        if self.card_key(key) {
+        if self.card_key(key, scale) {
             self.after_edit();
             return true;
         }
         self.typed = Some(Instant::now());
-        let field = self.dock.field;
+        let field = self.field_place();
+        if self.writing_own() {
+            let taken = self.field().key(view, key, field, scale);
+            self.own_written(taken);
+            return true;
+        }
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;
         let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
@@ -450,7 +455,12 @@ impl Talk {
 
     /// Words typed or pasted in the field.
     pub fn insert(&mut self, text: &str) {
+        self.over_question();
         self.typed = Some(Instant::now());
+        if self.writing_own() {
+            let taken = self.field().insert(text);
+            return self.own_written(taken);
+        }
         if !self.composer.editor.insert(text) {
             self.composer.warning = Some("A message says at most 1 MB.".into());
         }
@@ -515,34 +525,41 @@ impl Talk {
 
     /// A press, a drag or a release in the dock; whether it was there.
     pub fn dock_mouse(&mut self, m: &Mouse, scale: f64) -> bool {
-        if let Some(pick) = self.card_at(m.x, m.y).or_else(|| self.card_pressed.clone().filter(|_| m.kind == MouseKind::Up)) {
+        let at = self.dock_at(m.x, m.y);
+        let place = self.field_place();
+        // The field for one's own words is in a row of its card.
+        let field = at == Some(Press::Field) || self.field().field.dragging;
+        let under = self.card_at(m.x, m.y);
+        if !field && let Some(pick) = under.clone().or_else(|| self.card_pressed.as_ref().filter(|_| m.kind == MouseKind::Up).map(|(_, pick)| pick.clone())) {
+            // Pressed and let go on the same card: the next may have come
+            // between.
+            let ask = self.asking.as_ref().map(|a| a.ask.clone());
             match m.kind {
-                MouseKind::Down if m.button == 0 => self.card_pressed = (!self.under_the_click()).then_some(pick),
-                MouseKind::Up if m.button == 0 && self.card_pressed.take().is_some_and(|p| Some(&p) == self.card_at(m.x, m.y).as_ref()) => {
+                MouseKind::Down if m.button == 0 => self.card_pressed = self.takes_press(&pick).then_some((ask, pick)),
+                MouseKind::Up if m.button == 0 && self.card_pressed.take().is_some_and(|(on, pressed)| on == ask && Some(&pressed) == under.as_ref()) => {
                     self.card_press(&pick);
                 }
                 _ => {}
             }
             return true;
         }
-        let at = self.dock_at(m.x, m.y);
         match m.kind {
             MouseKind::Down if m.button == 0 => {
                 if at == Some(Press::Field) {
-                    self.composer.editor.mouse(m, self.dock.field, scale);
+                    self.field().mouse(m, place, scale);
                     self.dock_pressed = None;
                     return true;
                 }
                 self.dock_pressed = at.clone();
                 at.is_some() || self.dock.card.contains(m.x, m.y)
             }
-            MouseKind::Dragged if self.composer.editor.field.dragging => {
-                self.composer.editor.mouse(m, self.dock.field, scale);
+            MouseKind::Dragged if self.field().field.dragging => {
+                self.field().mouse(m, place, scale);
                 true
             }
             MouseKind::Up if m.button == 0 => {
-                if self.composer.editor.field.dragging {
-                    self.composer.editor.mouse(m, self.dock.field, scale);
+                if self.field().field.dragging {
+                    self.field().mouse(m, place, scale);
                     return true;
                 }
                 let pressed = self.dock_pressed.take();

@@ -13,6 +13,7 @@ pub(crate) mod pictures;
 mod line;
 pub mod markdown;
 mod model;
+mod question;
 mod text;
 mod view;
 mod writing;
@@ -252,7 +253,7 @@ impl Talks {
                     }
                     return Some(None);
                 }
-                if (in_dock || talk.composer.editor.field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
+                if (in_dock || talk.field().field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
                 } else {
                     let hit = talk.hit(&frame, m.x, m.y);
                     match m.kind {
@@ -271,10 +272,13 @@ impl Talks {
                 let step = if s.precise { 1. } else { 24. };
                 // Sideways, or with Shift, a wheel moves a wide table.
                 let dx = if s.modifiers & modifiers::SHIFT != 0 && s.dx == 0. { s.dy } else { s.dx };
-                if talk.dock.field.contains(s.x, s.y) {
-                    talk.composer.editor.scroll(s.dy, s.precise, talk.dock.field, scale);
+                let field = talk.field_place();
+                // One's own words scroll within their row only where they are
+                // more than it shows.
+                if field.contains(s.x, s.y) && (!talk.writing_own() || talk.field().overflows(field, scale)) {
+                    talk.field().scroll(s.dy, s.precise, field, scale);
                 } else if talk.card_rect.is_some_and(|r| r.contains(s.x, s.y)) {
-                    talk.scroll_card(s.dy * step, f64::from(frame.column.width) / scale);
+                    talk.scroll_card(s.dy * step, f64::from(frame.column.width) / scale, scale);
                 } else if dx.abs() > s.dy.abs() || s.modifiers & modifiers::SHIFT != 0 {
                     if !talk.pan(&frame, s.x, s.y, dx * step) {
                         return Some(None);
@@ -285,7 +289,7 @@ impl Talks {
                 }
             }
             Event::Copy => {
-                let text = talk.composer.editor.field.selected_text().map(str::to_owned).or_else(|| talk.copied());
+                let text = talk.field().field.selected_text().map(str::to_owned).or_else(|| talk.copied());
                 if let Some(text) = text {
                     let _ = view.set_pasteboard_text(&text);
                 }
@@ -293,10 +297,11 @@ impl Talks {
             }
             Event::Command(n) => match Command::numbered(*n)? {
                 Command::SelectAll => {
-                    if talk.composer.empty() || talk.selection.is_some() {
+                    let empty = if talk.writing_own() { talk.field().field.value.is_empty() } else { talk.composer.empty() };
+                    if empty || talk.selection.is_some() {
                         talk.select_all();
                     } else {
-                        talk.composer.editor.select_all();
+                        talk.field().select_all();
                     }
                 }
                 Command::PageUp => talk.page_by(&frame, 1.),
@@ -316,8 +321,12 @@ impl Talks {
             }
             Event::Paste(text) => talk.insert(text),
             Event::Marked { text, selected } => {
-                talk.composer.editor.field.composing = text.clone();
-                talk.composer.editor.field.composing_cursor = *selected;
+                if !text.is_empty() {
+                    talk.over_question();
+                }
+                let field = &mut talk.field().field;
+                field.composing = text.clone();
+                field.composing_cursor = *selected;
             }
             Event::Drop { items, .. } => {
                 let paths: Vec<String> = items.iter().filter_map(|i| if let Dropped::File(p) = i { Some(p.clone()) } else { None }).collect();
