@@ -214,6 +214,8 @@ pub enum Want {
     Menu(u32, String, Rect),
     /// A file of the folder of the chat in a Terminal, at a line.
     File(u32, String, usize),
+    /// A file elsewhere on this computer, shown in its folder.
+    Show(String),
     Changes,
     /// The Terminal of the conversation shown, in its place.
     Terminal(u32),
@@ -669,11 +671,12 @@ impl Talk {
             Hit::Link(url) => self.wants.push(Want::Open(url.clone())),
             Hit::File(path, line) => {
                 // A path written whole: in the chat's folder, Files opens
-                // it; elsewhere on this computer, the computer's own way.
+                // it; elsewhere on this computer, its folder shows it. It
+                // is never run: a link may lead to a program.
                 let folder = self.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned();
                 match path.strip_prefix(&format!("{folder}/")).filter(|_| !folder.is_empty()) {
                     Some(inside) => self.wants.push(Want::File(self.terminal, inside.to_owned(), *line)),
-                    None if path.starts_with('/') && !self.route.remote() => self.wants.push(Want::Open(format!("file://{path}"))),
+                    None if path.starts_with('/') && !self.route.remote() => self.wants.push(Want::Show(path.clone())),
                     None if path.starts_with('/') => {}
                     None => self.wants.push(Want::File(self.terminal, path.clone(), *line)),
                 }
@@ -953,13 +956,34 @@ impl Talk {
     }
 }
 
+/// A path and the line after it: `render.rs:42`, also `render.rs:42:7`.
+fn numbered(text: &str) -> (&str, Option<usize>) {
+    let number = |text: &str| Some(text).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok());
+    let one = |text| str::rsplit_once(text, ':').and_then(|(path, line)| Some((path, number(line)?)));
+    match one(text) {
+        Some((rest, column)) => one(rest).map_or((rest, Some(column)), |(path, line)| (path, Some(line))),
+        None => (text, None),
+    }
+}
+
+/// The file a link leads to, and the line: by its path or its address,
+/// `file:///w/render.rs#L42`. None for what is no file, as a page.
+fn linked(target: &str) -> Option<(String, usize)> {
+    let (place, lines) = target.rsplit_once("#L").map_or((target, None), |(place, lines)| (place, lines.split(|c: char| !c.is_ascii_digit()).next()));
+    let line = lines.and_then(|line| line.parse().ok());
+    if !place.starts_with("file:///") && (!place.starts_with('/') || place.starts_with("//")) {
+        return file_of(place).filter(|_| !place.contains("://")).map(|(path, said)| (path, line.unwrap_or(said)));
+    }
+    let path = crate::chat::path_of(place);
+    let (path, said) = numbered(&path);
+    (!path.split('/').any(|part| part == "..")).then(|| (path.to_owned(), line.or(said).unwrap_or(1).max(1)))
+}
+
 /// A path in the chat's folder, and a line in it, when `text` reads as
 /// one: `src/render.rs`, `render.rs:42`.
 fn file_of(text: &str) -> Option<(String, usize)> {
-    let (path, line) = match text.rsplit_once(':') {
-        Some((path, line)) if line.chars().all(|c| c.is_ascii_digit()) && !line.is_empty() => (path, line.parse().unwrap_or(1)),
-        _ => (text, 1),
-    };
+    let (path, line) = numbered(text);
+    let line = line.unwrap_or(1);
     let name = path.rsplit('/').next()?;
     let (stem, extension) = name.rsplit_once('.')?;
     let fits = !path.is_empty()
@@ -1109,10 +1133,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
             && let Some(run) = line.runs.iter().find(|r| tx + shift(line, pans) >= line.x + r.x && tx + shift(line, pans) <= line.x + r.x + r.width)
         {
             if let Some(link) = run.link.as_ref().filter(|l| !l.is_empty()) {
-                return Some(match file_of(link) {
-                    Some((path, line)) if !link.contains("://") => Hit::File(path, line),
-                    _ => Hit::Link(link.clone()),
-                });
+                return Some(linked(link).map_or_else(|| Hit::Link(link.clone()), |(path, line)| Hit::File(path, line)));
             }
             if run.code
                 && let Some((path, line)) = file_of(&run.text)
@@ -1460,6 +1481,26 @@ fn selected(laid: &text::Laid, k: usize, selection: Option<&(Point, Point)>, p: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_leads_to_a_file_by_its_path_or_its_address_and_to_its_line() {
+        let to = |target: &str| linked(target).map(|(path, line)| format!("{path} {line}")).unwrap_or_default();
+        for (target, wanted) in [
+            ("src/render.rs", "src/render.rs 1"),
+            ("src/render.rs:42", "src/render.rs 42"),
+            ("src/render.rs#L42", "src/render.rs 42"),
+            ("/w/orbit/notes.txt:12:7", "/w/orbit/notes.txt 12"),
+            ("/w/orbit/Makefile", "/w/orbit/Makefile 1"),
+            ("file:///w/orbit/my%20notes%C4%9F.txt", "/w/orbit/my notesğ.txt 1"),
+            ("file:///w/orbit/notes.txt#L12-L30", "/w/orbit/notes.txt 12"),
+            ("file:///w/orbit/../secret.txt", ""),
+            ("//example.com/a.txt", ""),
+            ("https://example.com/a.txt#L4", ""),
+            ("https://example.com/", ""),
+        ] {
+            assert_eq!(to(target), wanted, "{target}");
+        }
+    }
 
     #[test]
     fn a_notes_buttons_are_found_where_each_is_and_nowhere_between() {

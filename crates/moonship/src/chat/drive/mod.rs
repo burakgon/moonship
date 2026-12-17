@@ -4,16 +4,31 @@
 //! file beside this one.
 
 pub mod acp;
+pub mod antigravity;
 pub mod asks;
+pub mod calls;
 pub mod claude;
 pub mod codex;
 pub mod process;
 pub mod follow;
+pub mod join;
 pub mod prompt;
 pub mod setup;
 pub mod socket;
 pub mod transcript;
 pub mod watch;
+
+/// A step: its verb, what it is called while it is done and after, what it
+/// is about, and how far it is.
+fn step(verb: &str, titles: (&str, &str), what: &str, state: &str) -> J {
+    let title = if state == "doing" { titles.0 } else { titles.1 };
+    J::obj().with("kind", "step").with("verb", verb).with("title", title).with("what", what).with("state", state)
+}
+
+/// The first line of something longer, as of what a sub-agent is told.
+fn line(text: &str) -> &str {
+    text.trim().lines().next().unwrap_or_default()
+}
 
 /// A command without the `cd` into the chat's own folder it begins with,
 /// as agents write in front of nearly every command in a worktree:

@@ -2,8 +2,8 @@
 //! chat that runs a `codex app-server` of its own and for one that joins the
 //! server a Codex in a Terminal speaks with (`codex-ts/`, Codex 0.178).
 
-use crate::chat::drive::PARTIAL;
 use crate::chat::drive::claude::shown_path;
+use crate::chat::drive::{PARTIAL, line, step};
 use crate::chat::js::J;
 use crate::chat::pictures;
 use std::path::Path;
@@ -26,13 +26,6 @@ fn state(item: &J, done: bool) -> &'static str {
         _ if done => "done",
         _ => "doing",
     }
-}
-
-/// A step: its verb, what it is called while it is done and after, what it
-/// is about, and how far it is.
-fn step(verb: &str, titles: (&str, &str), what: &str, state: &str) -> J {
-    let title = if state == "doing" { titles.0 } else { titles.1 };
-    J::obj().with("kind", "step").with("verb", verb).with("title", title).with("what", what).with("state", state)
 }
 
 /// Adds to `all` what it has not.
@@ -168,11 +161,6 @@ fn sought(item: &J, done: bool) -> J {
         Some("findInPage" | "find_in_page") if !url.is_empty() => step("fetch", ("Searching", "Searched"), &format!("{} in {url}", action.str("pattern").unwrap_or_default()), state),
         _ => step("fetch", ("Searching the web", "Searched the web"), &query(), state),
     }
-}
-
-/// The first line of what a sub-agent is told.
-fn line(text: &str) -> &str {
-    text.trim().lines().next().unwrap_or_default()
 }
 
 fn asked(item: &J, done: bool) -> Option<J> {

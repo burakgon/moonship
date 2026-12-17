@@ -945,6 +945,12 @@ pub fn open_url(uri: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Shows the folder of the file at `path`.
+pub fn show_file(path: &str) -> Result<(), String> {
+    let folder = std::path::Path::new(path).parent().filter(|folder| folder.is_dir()).ok_or("its folder is gone")?;
+    open_url(&folder.display().to_string())
+}
+
 fn preference(key: &str) -> Option<std::path::PathBuf> {
     if !key.chars().all(|c| c.is_ascii_alphanumeric()) {
         return None;

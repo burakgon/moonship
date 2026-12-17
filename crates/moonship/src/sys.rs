@@ -789,6 +789,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_process_tells_the_files_it_holds_open_and_no_more_once_it_closed_them() {
+        let path = std::env::temp_dir().join(format!("ms-open-{}", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        let path = std::fs::canonicalize(&path).unwrap();
+        let own = std::process::id() as Pid;
+        assert!(open_files(own).contains(&path), "{:?}", open_files(own));
+        // More than one look at the list holds.
+        let many: Vec<_> = (0..300).map_while(|_| std::fs::File::open("/dev/null").ok()).collect();
+        let last = std::fs::File::open(&path).unwrap();
+        drop(file);
+        assert!(many.len() == 300 && open_files(own).contains(&path));
+        drop(last);
+        std::fs::remove_file(&path).unwrap();
+        assert!(!open_files(own).contains(&path));
+        assert!(open_files(Pid::MAX).is_empty());
+    }
+
+    #[test]
     fn a_process_s_environment_tells_its_variables_by_their_whole_names() {
         let kept = b"HOMER=simpson\0HOME=/home/ada\0EMPTY=\0\0LATER=no\0";
         assert_eq!(variable_in(kept, "HOME").as_deref(), Some(&b"/home/ada"[..]));

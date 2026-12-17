@@ -132,6 +132,8 @@ pub fn trusted(argv: &[String]) -> Option<Vec<String>> {
         [first, "--resume", id] if named(first, "claude") && uuid(id) => &["claude", "--resume", id],
         [first, "resume", id] if named(first, "codex") && uuid(id) => &["codex", "resume", id],
         [first, "resume", id, "--no-daemon"] if named(first, "codex") && uuid(id) => &["codex", "resume", id, "--no-daemon"],
+        // It reports none: the Core finds which it shows.
+        [first, "--conversation", id] if named(first, "agy") && uuid(id) => &["agy", "--conversation", id],
         [first, "--session", id] if named(first, "pi") && uuid(id) => &["pi", "--session", id],
         [first, "--session", id] if named(first, "opencode") && opencode_session(id) => &["opencode", "--session", id],
         // A chat of this Moonship, opened again by the Moonship that runs.

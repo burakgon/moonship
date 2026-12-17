@@ -122,6 +122,13 @@ pub fn listener_id(pid: Pid, fd: RawFd, _address: std::net::SocketAddr) -> Optio
         .ok()
 }
 
+/// The files this user's process `pid` holds open.
+pub fn open_files(pid: Pid) -> Vec<std::path::PathBuf> {
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return Vec::new() };
+    // A socket or a pipe is named by its number, not by a path.
+    fds.flatten().filter_map(|fd| std::fs::read_link(fd.path()).ok()).filter(|path| path.is_absolute()).collect()
+}
+
 /// The variable `name` in the environment this user's process `pid` was
 /// started with.
 pub fn variable(pid: Pid, name: &str) -> Option<std::ffi::OsString> {

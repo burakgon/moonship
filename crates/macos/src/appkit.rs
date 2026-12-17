@@ -189,6 +189,7 @@ methods! {
     fn pointing_hand_cursor() -> Id = Class c"NSCursor" c"pointingHandCursor";
     fn shared_workspace() -> Id = Class c"NSWorkspace" c"sharedWorkspace";
     fn open_url_in(url: Id) -> bool = Instance c"NSWorkspace" c"openURL:";
+    fn select_file(path: Id, root: Id) -> bool = Instance c"NSWorkspace" c"selectFile:inFileViewerRootedAtPath:";
     fn url_with_string(string: Id) -> Id = Class c"NSURL" c"URLWithString:";
     fn set_cursor() = Instance c"NSCursor" c"set";
     fn general_pasteboard() -> Id = Class c"NSPasteboard" c"generalPasteboard";
@@ -465,6 +466,16 @@ pub fn open_url(uri: &str) -> Result<(), String> {
         !url.is_null() && open_url_in(shared_workspace(workspace), url)
     };
     if opened { Ok(()) } else { Err(format!("macOS cannot open {uri}")) }
+}
+
+/// Shows the file at `path` in the Finder, chosen in its folder.
+pub fn show_file(path: &str) -> Result<(), String> {
+    let workspace = crate::objc::class(c"NSWorkspace").ok_or("AppKit cannot show files")?;
+    let (file, root) = (cf::string(path)?, cf::string("")?);
+    // SAFETY: the shared workspace lives as long as the process; it reads
+    // both strings within the call.
+    let shown = unsafe { select_file(shared_workspace(workspace), file.as_id(), root.as_id()) };
+    if shown { Ok(()) } else { Err(format!("macOS cannot show {path}")) }
 }
 
 /// The names of the light and dark appearances: `NSAppearanceNameAqua`

@@ -206,6 +206,39 @@ pub fn folder(pid: Pid) -> Option<String> {
     String::from_utf8(path.to_vec()).ok().filter(|path| path.starts_with('/'))
 }
 
+/// The files this user's process `pid` holds open.
+pub fn open_files(pid: Pid) -> Vec<std::path::PathBuf> {
+    const PROC_PIDLISTFDS: c_int = 1;
+    /// A `struct vnode_fdinfowithpath`: its `struct proc_fileinfo`, then a
+    /// `struct vnode_info_path`.
+    const PROC_PIDFDVNODEPATHINFO: c_int = 2;
+    const FILE_INFO: usize = 24;
+    const SIZE: usize = FILE_INFO + WORKING_FOLDER + MAXPATHLEN;
+    const PROX_FDTYPE_VNODE: u32 = 1;
+    // Each a `struct proc_fdinfo`: the descriptor, then what kind it is of.
+    let mut fds = vec![[0u32; 2]; 256];
+    loop {
+        // SAFETY: the kernel writes at most the buffer's size to it.
+        let told = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), size_of_val(&fds[..]) as c_int) };
+        let count = told.max(0) as usize / size_of::<[u32; 2]>();
+        // Filled whole, there may be more.
+        if count < fds.len() || count >= 1 << 16 {
+            fds.truncate(count);
+            break;
+        }
+        fds.resize(count * 2, [0; 2]);
+    }
+    let path = |fd: u32| {
+        let mut info = [0u8; SIZE];
+        // SAFETY: this is an output buffer with the advertised byte capacity.
+        let told = unsafe { proc_pidfdinfo(pid, fd as c_int, PROC_PIDFDVNODEPATHINFO, info.as_mut_ptr().cast(), SIZE as c_int) };
+        let path = info.get(FILE_INFO + WORKING_FOLDER..).filter(|_| told == SIZE as c_int)?;
+        let path = &path[..path.iter().position(|&b| b == 0)?];
+        (!path.is_empty()).then(|| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+    };
+    fds.iter().filter(|[_, kind]| *kind == PROX_FDTYPE_VNODE).filter_map(|[fd, _]| path(*fd)).collect()
+}
+
 /// The variable `name` in the environment this user's process `pid` was
 /// started with.
 pub fn variable(pid: Pid, name: &str) -> Option<std::ffi::OsString> {

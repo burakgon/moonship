@@ -172,6 +172,20 @@ pub(crate) fn journal_id() -> String {
     journal::new_id().unwrap_or_else(|_| format!("{:032x}", std::process::id()))
 }
 
+/// The path the address of a file means, as in `file:///a%20b`; a plain one
+/// is itself.
+pub fn path_of(address: &str) -> String {
+    let Some(mut rest) = address.strip_prefix("file://").map(str::as_bytes) else { return address.to_owned() };
+    let mut bytes = Vec::with_capacity(rest.len());
+    while let [first, after @ ..] = rest {
+        let hex = after.get(..2).filter(|hex| *first == b'%' && hex.iter().all(u8::is_ascii_hexdigit));
+        let byte = hex.and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        bytes.push(byte.unwrap_or(*first));
+        rest = if byte.is_some() { &after[2..] } else { after };
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 pub fn run(args: &[&str]) -> Result<u8, String> {
     match args {
         ["--play", file] => program(Start::Play(file)).map(|()| 0),
@@ -492,6 +506,7 @@ fn follow(terminal: &str) -> Result<(), String> {
     let (agent, name) = match told.agent.as_str() {
         "claude" => ("claude", "Claude Code"),
         "codex" => ("codex", "Codex"),
+        "antigravity" => ("antigravity", "Antigravity"),
         _ => return Err("This Moonship cannot show that agent's conversation.".into()),
     };
     let listener = match host::listen(&path, false) {
@@ -500,15 +515,23 @@ fn follow(terminal: &str) -> Result<(), String> {
         Err(why) => return Err(why),
     };
     let session = told.session.clone();
-    let (driver, folder): (Box<dyn drive::Driver>, String) = if agent == "codex" {
-        let joined = drive::codex::joined::Joined::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
-        let folder = joined.folder().to_owned();
-        (Box::new(joined), folder)
-    } else {
-        let mut follow = drive::follow::Follow::new(watch, told);
-        follow.read();
-        let folder = follow.folder().to_owned();
-        (Box::new(follow), folder)
+    let (driver, folder): (Box<dyn drive::Driver>, String) = match agent {
+        "codex" => {
+            let joined = drive::codex::joined::Joined::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
+            let folder = joined.folder().to_owned();
+            (Box::new(joined), folder)
+        }
+        "antigravity" => {
+            let joined = drive::antigravity::joined::Joined::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
+            let folder = joined.folder().to_owned();
+            (Box::new(joined), folder)
+        }
+        _ => {
+            let mut follow = drive::follow::Follow::new(watch, told);
+            follow.read();
+            let folder = follow.folder().to_owned();
+            (Box::new(follow), folder)
+        }
     };
     let chat = journal::new_id()?;
     let head = J::obj()

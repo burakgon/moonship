@@ -12,6 +12,11 @@ const COMPARED: usize = 4 << 20;
 /// path in the folder): hunks with three lines around each change and the
 /// lines' numbers. A new file is all its lines; nothing changed, nothing.
 pub fn unified(path: &str, old: Option<&str>, new: &str) -> String {
+    unified_after(0, path, old, new)
+}
+
+/// The same for a piece of a file, which begins after `before` lines of it.
+pub fn unified_after(before: usize, path: &str, old: Option<&str>, new: &str) -> String {
     let (from, to) = if path.starts_with(['/', '~']) { (path.to_owned(), path.to_owned()) } else { (format!("a/{path}"), format!("b/{path}")) };
     let Some(old) = old else {
         let lines: Vec<&str> = new.lines().collect();
@@ -55,7 +60,7 @@ pub fn unified(path: &str, old: Option<&str>, new: &str) -> String {
         let (old_from, new_from) = places[start];
         let old_count = ops[start..end].iter().filter(|op| !matches!(op, Op::Added)).count();
         let new_count = ops[start..end].iter().filter(|op| !matches!(op, Op::Taken)).count();
-        let number = |from: usize, count: usize| if count == 0 { from } else { from + 1 };
+        let number = |from: usize, count: usize| before + if count == 0 { from } else { from + 1 };
         diff += &format!("@@ -{},{old_count} +{},{new_count} @@\n", number(old_from, old_count), number(new_from, new_count));
         for k in start..end {
             let (i, j) = places[k];

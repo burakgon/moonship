@@ -3,6 +3,7 @@
 #![deny(unsafe_code)]
 
 mod agents;
+mod antigravity;
 mod app;
 mod attach;
 mod bridge;

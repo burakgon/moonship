@@ -288,8 +288,8 @@ pub struct Layout {
     /// What the Terminals show whose Claude Code left its own conversation
     /// to the background. Kept nowhere: each Core finds it out.
     away: BTreeMap<u32, Away>,
-    /// The Codex programs whose server others can join; found again by each
-    /// Core.
+    /// The agents' programs whose server others can join; found again by
+    /// each Core.
     served: BTreeSet<i32>,
     /// The name the user gave each Terminal, which the Sidebar shows in
     /// place of its title: it names the Terminal, not what runs in it, so
@@ -684,7 +684,8 @@ impl Layout {
 
     /// The conversation the programs in Terminal `id` told of, the nearest to
     /// the Terminal's own of those this user's: Claude Code's, whose
-    /// transcript is read, or Codex's, joined at the server it speaks with.
+    /// transcript is read, or Codex's or Antigravity's, joined at the server
+    /// it speaks with.
     fn told(&self, id: u32) -> Option<Conversation> {
         self.resumes_by(id)
             .filter(|(_, r)| r.uid == crate::sys::uid())
@@ -693,6 +694,7 @@ impl Layout {
                 let (agent, session) = match argv.as_slice() {
                     [agent, how, session] if agent == "claude" && how == "--resume" => ("claude", session),
                     [agent, how, session] if agent == "codex" && how == "resume" && self.served.contains(&pid) => ("codex", session),
+                    [agent, how, session] if agent == "agy" && how == "--conversation" && self.served.contains(&pid) => ("antigravity", session),
                     _ => return None,
                 };
                 let folder = [&r.cwd, &r.folder].into_iter().find(|f| !f.is_empty()).cloned();
@@ -702,13 +704,14 @@ impl Layout {
             .map(|(_, told)| told)
     }
 
-    /// The processes that told how to resume a Codex that speaks with a
-    /// server.
-    pub fn codexes(&self) -> Vec<i32> {
-        self.resumes.values().flatten().filter(|(_, r)| crate::codex::resumes(&r.argv)).map(|(&pid, _)| pid).collect()
+    /// The processes of agents whose conversation is joined at a server, if
+    /// there is one: with how each is resumed.
+    pub fn joinable(&self) -> Vec<(i32, Vec<String>)> {
+        let joined = |r: &Resume| crate::codex::resumes(&r.argv) || crate::antigravity::resumes(&r.argv).is_some();
+        self.resumes.values().flatten().filter(|(_, r)| joined(r)).map(|(&pid, r)| (pid, r.argv.clone())).collect()
     }
 
-    /// Whether the Codex in process `pid` speaks with a server that others
+    /// Whether the agent in process `pid` speaks with a server that others
     /// can join.
     pub fn serves(&mut self, pid: i32, server: bool) {
         if server {
@@ -1624,7 +1627,7 @@ mod tests {
         let session = "019b7c1e-0000-7000-8000-000000000001";
         layout.set_resume(1, 10, told(["codex", "resume", session], 1));
         assert!(layout.talks().is_empty(), "nobody knows its server yet");
-        assert_eq!(layout.codexes(), [10]);
+        assert_eq!(layout.joinable().iter().map(|(pid, _)| *pid).collect::<Vec<_>>(), [10]);
         layout.serves(10, true);
         assert_eq!(layout.conversation(1), Some(Conversation { agent: "codex", pid: 10, session: session.into(), folder: Some("/w".into()) }));
         assert_eq!(layout.talks(), [(1, session.to_owned())]);
@@ -1636,11 +1639,16 @@ mod tests {
         assert_eq!(layout.talks(), [(1, session.to_owned())]);
         // A Core that takes over looks for the server again.
         let mut read = Layout::decode(&layout.encode()).unwrap();
-        assert_eq!((read.codexes(), read.talks()), (vec![10], vec![(1, other.to_owned())]));
+        assert_eq!((read.joinable().len(), read.talks()), (1, vec![(1, other.to_owned())]));
         read.serves(10, true);
         assert_eq!(read.talks(), [(1, session.to_owned())]);
         layout.serves(10, false);
         assert_eq!(layout.talks(), [(1, other.to_owned())]);
+        // An Antigravity is, too: the Core finds which it shows.
+        layout.set_resume(1, 14, Resume { argv: crate::antigravity::resumed(session), time: 0, ..told(["", "", ""], 0) });
+        assert_eq!((layout.joinable().len(), layout.talks()), (2, vec![(1, other.to_owned())]));
+        layout.serves(14, true);
+        assert_eq!(layout.conversation(1).map(|shown| (shown.agent, shown.pid, shown.session)), Some(("antigravity", 14, session.to_owned())));
     }
 
     #[test]

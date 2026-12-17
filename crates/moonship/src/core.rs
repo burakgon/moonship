@@ -7,6 +7,7 @@ mod agent_tab;
 mod conversations;
 mod line_editor;
 mod projects;
+use crate::antigravity;
 use crate::claude;
 use crate::codex;
 use crate::handoff::{self, ClientState, State, TerminalState};
@@ -379,8 +380,8 @@ impl Core {
                 self.layout.forget_resumes(pid, |r| r.started == started);
             }
         }
-        for pid in self.layout.codexes() {
-            self.layout.serves(pid, codex::server(pid).is_some());
+        for (pid, argv) in self.layout.joinable() {
+            self.layout.serves(pid, has_server(pid, &argv));
         }
         for (&id, t) in &self.terminals {
             self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
@@ -396,6 +397,7 @@ impl Core {
         for &id in &ids {
             self.check_left(id);
             self.find_shown(id);
+            self.find_held(id);
         }
         self.keep_layout();
     }
@@ -464,7 +466,7 @@ impl Core {
                 // Where it works now stands in for a folder it did not name.
                 let folder = if cwd.is_none() { sys::folder(heard.pid).unwrap_or_default() } else { String::new() };
                 let (started, depth, uid, time, cwd) = (owner.started, depth_below(heard.pid, top), sys::uid(), heard.time, cwd.unwrap_or_default());
-                let server = codex::resumes(&argv) && codex::server(heard.pid).is_some();
+                let server = has_server(heard.pid, &argv);
                 self.layout.set_resume(id, heard.pid, Resume { started, depth, uid, time, argv, cwd, folder });
                 self.layout.serves(heard.pid, server);
                 if !self.hear_end(heard.pid) {
@@ -587,12 +589,47 @@ impl Core {
         self.layout_changed |= self.layout.talks() != talks;
     }
 
+    /// Finds which conversation the Antigravity in Terminal `id` shows, which
+    /// it tells nobody, and keeps it as if it had told how to resume that
+    /// one: another after `/clear`, none before the first message.
+    fn find_held(&mut self, id: u32) {
+        let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else { return };
+        if self.layout.gone(id) || !t.screen.records().iter().any(|r| r.app.as_deref() == Some(antigravity::APP)) {
+            return;
+        }
+        let top = t.pid;
+        let Some(pid) = sys::process(top).map(|program| if program.foreground > 0 { program.foreground } else { top }) else { return };
+        let told = self.layout.resume(id, pid);
+        // One that tells by itself knows best.
+        if told.is_some_and(|told| told.time > 0) {
+            return;
+        }
+        let known = told.and_then(|told| antigravity::resumes(&told.argv));
+        let talks = self.layout.talks();
+        let (shows, server) = antigravity::shows(pid).unzip();
+        if known != shows {
+            self.memory_changed = true;
+            self.restore_changed = true;
+            self.layout.forget_resumes(pid, |_| true);
+            if let (Some(shows), Some(process)) = (shows, sys::process(pid))
+                && self.hear_end(pid)
+            {
+                let (argv, folder) = (antigravity::resumed(&shows), sys::folder(pid).unwrap_or_default());
+                self.layout.set_resume(id, pid, Resume { started: process.started, depth: depth_below(pid, top), uid: sys::uid(), time: 0, argv, cwd: String::new(), folder });
+            }
+        }
+        // Its server may be heard a moment after.
+        self.layout.serves(pid, server.flatten().is_some());
+        self.layout_changed |= self.layout.talks() != talks;
+    }
+
     /// The conversation an agent's program shows in Terminal `id`, for a
     /// follower that shows it as a chat: the agent, its session, folder and
     /// process, and the Terminal's Status. Failed once the Terminal, its conversation or
     /// its program is gone, or a chat holds it: the follower ends.
     fn talk(&mut self, id: u32) -> Reply {
         self.check_left(id);
+        self.find_held(id);
         let Some(terminal) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
             return Reply::Failed { reason: format!("no terminal {id}") };
         };
@@ -1889,6 +1926,9 @@ impl Core {
         let mut busy = false;
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         for id in ids {
+            if self.terminals.get(&id).is_some_and(|t| t.received != t.ticked) {
+                self.find_held(id);
+            }
             let Some(t) = self.terminals.get_mut(&id) else { continue };
             let recent = t.received - t.ticked;
             t.ticked = t.received;
@@ -2555,6 +2595,12 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
         env.push(("OSC7577_TOKEN".into(), token.to_owned()));
     }
     env
+}
+
+/// Whether the agent in process `pid`, resumed by `argv`, speaks with a
+/// server where others can join its conversation.
+fn has_server(pid: Pid, argv: &[String]) -> bool {
+    codex::resumes(argv) && codex::server(pid).is_some() || antigravity::resumes(argv).is_some() && antigravity::server(pid).is_some()
 }
 
 /// How many parents up from process `pid` a Terminal's program `top` is:

@@ -1411,6 +1411,7 @@ impl Viewer {
             for want in self.talks.take_wants() {
                 match want {
                     super::talk::Want::Open(uri) => self.open(&uri),
+                    super::talk::Want::Show(path) => self.show_file(&path),
                     super::talk::Want::Changes => self.toggle_changes(view),
                     super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
                     super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
@@ -2531,6 +2532,15 @@ impl Viewer {
         if self.control {
             self.links_opened.push(uri.to_owned());
         } else if let Err(reason) = native::open_url(uri) {
+            eprintln!("moonship: {reason}");
+        }
+    }
+
+    /// Shows a file in its folder, as the system shows one.
+    fn show_file(&mut self, path: &str) {
+        if self.control {
+            self.links_opened.push(path.to_owned());
+        } else if let Err(reason) = native::show_file(path) {
             eprintln!("moonship: {reason}");
         }
     }

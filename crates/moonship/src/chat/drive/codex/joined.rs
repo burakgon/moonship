@@ -8,6 +8,7 @@
 use super::items;
 use crate::chat::drive::claude::uuid_of;
 use crate::chat::drive::follow::said_with;
+use crate::chat::drive::join::{AGAIN, AWAY, BYTES, Elsewhere, ITEMS, JOIN, Outbox, READ, ask_there, only_there};
 use crate::chat::drive::socket::Socket;
 use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message};
@@ -15,30 +16,14 @@ use crate::chat::js::{self, J};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// How long joining may take, and how much of it reading what was said: a
-/// client waits for it.
-const JOIN: Duration = Duration::from_millis(2500);
-const READ: Duration = Duration::from_millis(1200);
-/// How much of a long conversation is read, from its end: this many items,
-/// or this many bytes of them.
-const ITEMS: usize = 3000;
-const BYTES: usize = 24 << 20;
 /// How many turns and items the server tells of at once, at most.
 const PAGE: usize = 100;
 /// How many of the server's other conversations are looked through for
 /// sub-agents of this one.
 const KIN: usize = 64;
-/// How soon and for how long the server is looked for once it went: Codex
-/// starts it anew, as for an update.
-const AGAIN: Duration = Duration::from_millis(500);
-const AWAY: Duration = Duration::from_secs(20);
-/// How long a message may wait for the server to say that it has it.
-const HEARD: Duration = Duration::from_secs(20);
-/// How long the Terminal asks something this chat knows nothing of before a
-/// card says so: its Status comes a moment after what the server tells.
-const ASKS: Duration = Duration::from_secs(1);
 
 const GONE: &str = "Codex’s server does not answer.";
+const ASKS: &str = "Codex asks something in the Terminal.";
 /// One that was started to run without the server, where another runs.
 const ALONE: &str = "This Codex runs by itself, so its conversation is in the Terminal only.";
 const OLD: &str = "This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.";
@@ -100,21 +85,6 @@ fn named(turn: &str) -> String {
     format!("t-{}", items::id(turn))
 }
 
-/// A message of the person's on its way.
-#[derive(Debug)]
-struct Out {
-    item: J,
-    text: String,
-    since: Instant,
-    /// Whether the server was given it, and whether it has it.
-    given: bool,
-    there: bool,
-    /// It goes once no turn runs.
-    after: bool,
-    /// The mode it begins its turn in.
-    mode: Option<&'static str>,
-}
-
 #[derive(Debug)]
 struct Ask {
     /// The server's request, or none for the card under a plan.
@@ -166,16 +136,15 @@ pub struct Joined {
     kin: HashMap<String, String>,
     /// The edits they make, while they do.
     edits: HashMap<String, J>,
-    out: HashMap<String, Out>,
+    /// What a person said here, with the mode it begins its turn in.
+    out: Outbox<Option<&'static str>>,
     models: Vec<J>,
     model: String,
     effort: String,
     mode: String,
     /// How much it thinks in its default mode, which another keeps to itself.
     base: J,
-    /// Since when its Terminal asks something this chat shows no card for,
-    /// and the card that says so.
-    elsewhere: Option<(Instant, Option<J>)>,
+    elsewhere: Elsewhere,
     context: Option<J>,
     state: J,
     over: bool,
@@ -207,13 +176,13 @@ impl Joined {
             asks: HashMap::new(),
             kin: HashMap::new(),
             edits: HashMap::new(),
-            out: HashMap::new(),
+            out: Outbox::new(),
             models: Vec::new(),
             model: String::new(),
             effort: String::new(),
             mode: String::new(),
             base: J::Null,
-            elsewhere: None,
+            elsewhere: Elsewhere::default(),
             context: None,
             state: J::obj(),
             over: false,
@@ -454,12 +423,8 @@ impl Joined {
     /// is new.
     fn person(&mut self, item: &J, turn: &str) {
         let opens = self.turn.as_ref().is_some_and(|now| now.id == turn && !now.told);
-        let ours = item.str("clientId").and_then(|uuid| self.out.get_mut(uuid));
-        if let Some(ours) = ours {
-            if !std::mem::replace(&mut ours.there, true) {
-                let id = ours.item.str("id").unwrap_or_default().to_owned();
-                self.events.push(Event::Sent(id));
-            }
+        if let Some(told) = item.str("clientId").and_then(|uuid| self.out.found(uuid)) {
+            self.events.extend(told);
         } else {
             let mut user = items::user(item);
             if user.str("text").is_none_or(str::is_empty) && user.arr("files").is_empty() {
@@ -722,25 +687,6 @@ impl Joined {
         J::obj().with("mode", mode).with("settings", J::obj().with("model", self.model.as_str()).with("reasoning_effort", effort).with("developer_instructions", J::Null))
     }
 
-    /// Its Terminal asks something no card here is for, as for a sub-agent:
-    /// one says where. It goes once the Terminal asks no more.
-    fn asks_elsewhere(&mut self, asks: bool, now: Instant) {
-        let shown = self.asks.values().any(|ask| ask.request.is_some());
-        if !asks || shown || self.away.is_some() {
-            if let Some((_, Some(card))) = self.elsewhere.take() {
-                self.set(card.with("state", "gone"));
-            }
-            return;
-        }
-        let (since, card) = self.elsewhere.get_or_insert((now, None));
-        if card.is_none() && now >= *since + ASKS {
-            self.notes += 1;
-            let item = ask_there(&format!("ask-there-{}-{}", self.notes, &crate::chat::journal_id()[..8]), "Codex asks something in the Terminal.");
-            *card = Some(item.clone());
-            self.set(item);
-        }
-    }
-
     /// Asks whether to start on the plan, as Codex's own program does, when
     /// that is the last thing that was said.
     fn offer_plan(&mut self) {
@@ -794,7 +740,7 @@ impl Joined {
         let change = params.str("itemId").and_then(|id| self.open.get(id).map(|open| &open.item).or_else(|| self.edits.get(id))).and_then(|item| items::item(item, false, &self.folder));
         let mut item = items::card(&key, method, &params, change.as_ref()).unwrap_or_else(|| {
             let what = params.arr("questions").first().and_then(|q| q.str("question")).or_else(|| params.str("message"));
-            ask_there(&key, what.unwrap_or("Codex asks something in the Terminal."))
+            ask_there(&key, what.unwrap_or(ASKS))
         });
         if let Some(name) = kin {
             // Its steps are not here. And Codex's own program keeps asking
@@ -815,7 +761,8 @@ impl Joined {
         match (self.pending.remove(&id), error) {
             (Some(For::Whose(beside)), None) => self.whose(beside, message.get("result").unwrap_or(&J::Null)),
             (Some(For::Models), None) => self.models = message.get("result").map(|r| r.arr("data").to_vec()).unwrap_or_default(),
-            (Some(For::Message(uuid)), Some(why)) => self.fail(&uuid, &format!("Codex did not take it: {why}")),
+            (Some(For::Message(uuid)), None) => self.events.extend(self.out.taken(&uuid)),
+            (Some(For::Message(uuid)), Some(why)) => self.events.extend(self.out.failed(&uuid, &format!("Codex did not take it: {why}"))),
             (Some(For::Choice), Some(why)) => {
                 self.notes += 1;
                 let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
@@ -825,39 +772,25 @@ impl Joined {
         }
     }
 
-    fn fail(&mut self, uuid: &str, why: &str) {
-        if let Some(out) = self.out.remove(uuid).filter(|out| !out.there) {
-            self.set(out.item.with("state", "failed").with("why", why));
-        }
-    }
-
     /// Gives the server what waits for it: a message read in a turn that
     /// runs, or beginning one.
     fn give(&mut self, now: Instant) {
         if self.away.is_some() || self.socket.is_none() {
             return;
         }
-        let idle = self.turn.is_none();
-        let mut go = Vec::new();
-        for (uuid, out) in self.out.iter_mut().filter(|(_, out)| !out.given && (idle || !out.after)) {
-            (out.given, out.since) = (true, now);
-            let input = items::input(&out.text, out.item.arr("files"), false);
-            let params = J::obj().with("threadId", self.told.session.as_str()).with("clientUserMessageId", uuid.as_str()).with("input", input);
-            go.push((uuid.clone(), params, out.mode));
-        }
-        for (uuid, mut params, mode) in go {
-            if let Some(mode) = mode {
+        for going in self.out.next(self.turn.is_none(), now) {
+            let mut params = self.thread().with("clientUserMessageId", going.uuid.as_str()).with("input", items::input(&going.text, &going.files, false));
+            if let Some(mode) = going.with {
                 params.set("collaborationMode", self.mode_of(mode));
             }
-            self.call("turn/start", params, For::Message(uuid));
+            self.call("turn/start", params, For::Message(going.uuid));
         }
     }
 
     /// A message of the person's that this puts into the conversation.
     fn speak(&mut self, item: J, text: &str, after: bool, mode: Option<&'static str>) {
-        let uuid = uuid_of(&crate::chat::journal_id());
         self.set(item.clone());
-        self.out.insert(uuid, Out { item, text: text.to_owned(), since: Instant::now(), given: false, there: false, after, mode });
+        self.out.put(uuid_of(&crate::chat::journal_id()), item, text, after, mode);
         self.give(Instant::now());
     }
 
@@ -867,11 +800,7 @@ impl Joined {
         self.socket = None;
         self.pending.clear();
         self.here = self.turn.take().filter(|turn| turn.told).map(|turn| turn.id).or(self.here.take());
-        for out in self.out.values_mut().filter(|out| out.given && !out.there) {
-            // It is `sent` once it is found in the conversation.
-            let id = out.item.str("id").unwrap_or_default().to_owned();
-            self.events.push(Event::Unsure(id));
-        }
+        self.events.extend(self.out.lost());
         for (_, ask) in self.asks.drain() {
             self.events.push(Event::Set(ask.item.with("state", "gone")));
         }
@@ -915,16 +844,6 @@ fn nick(thread: &J) -> String {
     thread.str("agentNickname").or_else(|| thread.str("name")).unwrap_or("it has no name").to_owned()
 }
 
-/// The card of something Codex asks in its Terminal.
-fn ask_there(id: &str, title: &str) -> J {
-    only_there(J::obj().with("id", id).with("kind", "ask").with("state", "open").with("of", "allow").with("title", title))
-}
-
-/// A card that is answered in the Terminal only.
-fn only_there(card: J) -> J {
-    card.with("choices", J::Arr(Vec::new())).with("action", J::obj().with("id", "terminal").with("name", "Show Terminal"))
-}
-
 impl Driver for Joined {
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         Err("It goes on in its Terminal already.".into())
@@ -965,12 +884,11 @@ impl Driver for Joined {
     }
 
     fn wake(&self) -> Option<Instant> {
-        let waits = self.out.values().filter(|out| !out.there).map(|out| out.since + HEARD).min();
-        [Some(self.watch.wake()), self.away.map(|(_, next)| next), waits].into_iter().flatten().min()
+        [Some(self.watch.wake()), self.away.map(|(_, next)| next), self.out.wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
-        if self.watch.left(now) && self.out.values().all(|out| out.there) {
+        if self.watch.left(now) && !self.out.under_way() {
             self.over = true;
             return;
         }
@@ -978,7 +896,11 @@ impl Driver for Joined {
             match self.watch.hear(now) {
                 // Another conversation is another chat's.
                 Some(Ok(told)) if (told.pid, &told.session) != (self.told.pid, &self.told.session) => self.over = true,
-                Some(Ok(told)) => self.asks_elsewhere(told.status == "blocked", now),
+                Some(Ok(told)) => {
+                    // As for a sub-agent.
+                    let asks = told.status == "blocked" && self.asks.values().all(|ask| ask.request.is_none()) && self.away.is_none();
+                    self.events.extend(self.elsewhere.tell(asks, ASKS, now));
+                }
                 Some(Err(_)) => self.over = true,
                 None => {}
             }
@@ -990,14 +912,7 @@ impl Driver for Joined {
                 self.lost(now);
             }
         }
-        let late: Vec<(String, bool)> = self.out.iter().filter(|(_, out)| !out.there && now >= out.since + HEARD).map(|(uuid, out)| (uuid.clone(), out.given)).collect();
-        for (uuid, given) in late {
-            if !given {
-                self.fail(&uuid, GONE);
-            } else if let Some(out) = self.out.remove(&uuid) {
-                self.events.push(Event::Unsure(out.item.str("id").unwrap_or_default().to_owned()));
-            }
-        }
+        self.events.extend(self.out.late(GONE, now));
         self.tell_state();
     }
 
@@ -1016,8 +931,7 @@ impl Driver for Joined {
             return Err(format!("Codex takes /{command} in the Terminal only."));
         }
         let item = J::obj().with("id", message.id).with("kind", "user").with("text", message.text).with("files", J::Arr(message.files.to_vec())).with("key", message.key);
-        let out = Out { item, text: message.text.to_owned(), since: Instant::now(), given: false, there: false, after: false, mode: None };
-        self.out.insert(uuid_of(message.key), out);
+        self.out.put(uuid_of(message.key), item, message.text, false, None);
         self.give(Instant::now());
         // Its turn begins when Codex says so.
         Ok(false)
