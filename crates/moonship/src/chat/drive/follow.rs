@@ -280,7 +280,7 @@ impl Follow {
                 match said.strip_prefix("answer: ").filter(|question| !question.is_empty()) {
                     // Its question, with the answers it offers behind.
                     Some(question) => {
-                        let (question, answers) = question.strip_suffix(')').and_then(|q| q.rsplit_once(" (")).filter(|(_, answers)| answers.contains(" · ")).unwrap_or((question, ""));
+                        let (question, answers) = offered(question);
                         card.set("title", question);
                         if !answers.is_empty() {
                             card.set("why", answers);
@@ -767,8 +767,20 @@ impl Driver for Follow {
     }
 }
 
-/// Whether the prompt shows what was pasted: its beginning, or Claude
-/// Code's short form of a long paste.
+/// A question as the Status tells it, and the answers it offers behind it:
+/// in the parentheses that end it, as an answer may have its own.
+fn offered(words: &str) -> (&str, &str) {
+    let mut open = 0;
+    let begins = words.char_indices().rev().take_while(|_| words.ends_with(')')).find(|(_, c)| {
+        open += i32::from(*c == ')') - i32::from(*c == '(');
+        open == 0
+    });
+    match begins {
+        Some((at, _)) if words[..at].ends_with(' ') && words[at..].contains(" · ") => (words[..at].trim_end(), &words[at + 1..words.len() - 1]),
+        _ => (words, ""),
+    }
+}
+
 /// Whether the screen shows the tool Claude wrote down: a line of its
 /// command, or the name of the file it writes.
 fn shows_tool(screen: &vt::Screen, name: &str, input: &J) -> bool {
@@ -786,6 +798,8 @@ fn shows_tool(screen: &vt::Screen, name: &str, input: &J) -> bool {
     }
 }
 
+/// Whether the prompt shows what was pasted: its beginning, or Claude
+/// Code's short form of a long paste.
 fn shows(draft: &str, words: &str) -> bool {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     // The prompt's first row holds the first line, or its start.
@@ -796,7 +810,18 @@ fn shows(draft: &str, words: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::shows;
+    use super::{offered, shows};
+
+    #[test]
+    fn a_question_is_told_from_its_answers_also_where_one_has_parentheses() {
+        assert_eq!(offered("Tea or coffee? (Tea · Coffee)"), ("Tea or coffee?", "Tea · Coffee"));
+        assert_eq!(offered("Which database? (SQLite (Recommended) · PostgreSQL · Redis)"), ("Which database?", "SQLite (Recommended) · PostgreSQL · Redis"));
+        assert_eq!(offered("Which one (for now)? (One · Two (2))"), ("Which one (for now)?", "One · Two (2)"));
+        // No answers behind it, or none that can be told.
+        assert_eq!(offered("Go on (as said)"), ("Go on (as said)", ""));
+        assert_eq!(offered("Which? (Sad :( · Glad)"), ("Which? (Sad :( · Glad)", ""));
+        assert_eq!(offered("Which?"), ("Which?", ""));
+    }
 
     #[test]
     fn a_paste_shows_by_its_first_line_or_as_pasted_text() {
