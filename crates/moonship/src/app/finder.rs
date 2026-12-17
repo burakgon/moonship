@@ -557,6 +557,7 @@ fn aliases(command: Command) -> &'static str {
         Command::OpenFolder => "add project browse directory files open new terminal path git proje klasör",
         Command::NewWorkspace => "create start new task worktree branch project separate agent ajan görev yeni çalışma alanı dal",
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
+        Command::SwitchForm => "conversation claude code view form show sohbet",
         Command::PairPhone => "direct qr pair scan ios ipad iphone mobile device quic sharing access permissions devices settings wifi tailscale",
         Command::Computers => "bridge remote ssh connect network machines",
         Command::MarkupBrowser => "annotate feedback capture draw",

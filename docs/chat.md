@@ -111,8 +111,9 @@ STATE:
      "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
      "background":3?,                     sub-agents still at work in the background; absent when none
      "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said
-                                          and chosen there comes here; `can` has "stop" (one Esc there) while it works,
-                                          and nothing to write with until it has "queue"; the model is `locked`
+                                          and chosen there comes here; `phase` is its Status's (working, asking,
+                                          quiet) with or without a turn; "stop" is one Esc there, only while it
+                                          works, never "hard"; the model is `locked`, chosen there
      "form":"chat|terminal"}
 
 `turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
@@ -128,6 +129,11 @@ has no `turn`; a message sent into a running turn has it.
 
     user    {"text","files":[{"name","type","bytes","path"}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?}
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
+            A conversation that goes on in its Terminal (`follows`) gets a message pasted into its prompt, what
+            was typed there put aside first and back after; held while it asks; `unsure` when its transcript
+            does not have it in 20 seconds; `failed` with "There is unsent text in the Terminal's own prompt."
+            or "The Terminal shows something else now." (a picker, a pager, a question) when it cannot go.
+            Files go as their paths in its words.
             "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.
     text    {"text","open"?}                        the agent's words, Markdown. `open` while it streams
     thought {"text","ms"?,"open"?}
@@ -151,11 +157,15 @@ has no `turn`; a message sent into a running turn has it.
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only.
-            A card of a conversation that goes on in its Terminal (`follows`) may have no choices and
-            `"action":{"id":"terminal","name":"Show Terminal"}`: it is answered there, and the client shows that
-            Terminal; it ends `answered` by "Terminal" once it no longer asks.
+            A card of a conversation that goes on in its Terminal (`follows`) has
+            `"action":{"id":"terminal","name":"Show Terminal"}`: the client shows that Terminal. An approval has the
+            answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those that allow more
+            whole as `standing`), and an answer is pressed only while the screen still asks the same; anything
+            else has no choices and is answered there. Answered there, it ends `answered` by "Terminal".
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
-    note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"}}
+    note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
+            More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for
+            clients that know only that.
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer

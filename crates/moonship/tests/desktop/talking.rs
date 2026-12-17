@@ -471,17 +471,17 @@ fn a_question_is_answered_by_its_numbers_one_at_a_time() {
 }
 
 #[test]
-fn a_chat_goes_on_as_its_terminal_and_back_from_the_tabs_menu() {
+fn a_chat_shows_its_terminal_from_the_tabs_menu() {
     let host = Client::new();
     let id = play(&host, DONE);
     let mut app = open(&host);
     see(&mut app, "\ntalk-said i1 ");
     let menu = app.menu_of(&format!("tab {id}"));
-    assert_eq!(menu[..2], ["Continue as Terminal".to_owned(), "Rename…".to_owned()], "{menu:?}");
+    assert_eq!(menu[..2], ["Show Terminal".to_owned(), "Rename…".to_owned()], "{menu:?}");
     assert!(["Find…", "Copy Last Answer", "Compact", "New Conversation"].iter().all(|item| menu.iter().any(|m| m == item)), "{menu:?}");
     // A played chat has no agent of its own to go on as: the program says
     // so, and the window tells it.
-    app.choose("Continue as Terminal");
+    app.choose("Show Terminal");
     see(&mut app, "talk-warning 1 0 0 0 0 This agent cannot go on as a Terminal.");
     let _ = id;
     // What the agent said last is copied as it was written.
@@ -492,49 +492,151 @@ fn a_chat_goes_on_as_its_terminal_and_back_from_the_tabs_menu() {
 }
 
 /// Claude Code typed in a shell, as most people start it: only its own word
-/// names it. At work it is asked about first: a No leaves it alone, a Yes
-/// stops it as one Esc does.
-#[test]
-fn an_agent_typed_in_a_shell_goes_on_as_a_chat_and_at_work_only_with_a_yes() {
-    let host = Client::new();
-    install_in(&host, "claude", include_str!("../chat/claude.pl"));
+/// names it. The Terminal's id, and what types there and waits for an answer.
+fn typed_claude(host: &Client) -> (String, impl Fn(&str, &str)) {
+    install_in(host, "claude", include_str!("../chat/claude.pl"));
     let path = format!("{}:/usr/bin:/bin", host.0.display());
-    let out = host.command(&["open", "--", "sh"]).env("PATH", path).output().unwrap();
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let out = host.command(&["open", "--", "sh"]).env("PATH", path).current_dir(folder).output().unwrap();
     let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
-    let say = |words: &str, shown: &str| {
-        host.ok(&["write", &id, &format!("{words}\r")]);
-        until(|| host.ok(&["read", &id]).contains(shown));
+    let terminal = id.clone();
+    let say = move |words: &str, shown: &str| {
+        host.ok(&["write", &terminal, &format!("{words}\r")]);
+        until(|| host.ok(&["read", &terminal]).contains(shown));
     };
     say("claude", "Stand-in Claude Code in a terminal");
     say("begun in a terminal", "answered");
-    let tells = |status: &str| {
-        say(&format!("status {status}"), "told");
-        until(|| host.ok(&["agents"]).contains(&format!("live\t{id}\tclaude-code\t{status}\t")));
-    };
-    tells("done");
+    (id, say)
+}
+
+/// Waits until the agent in Terminal `id` is told of with `status`.
+fn told(host: &Client, id: &str, status: &str) {
+    until(|| host.ok(&["agents"]).contains(&format!("live\t{id}\tclaude-code\t{status}\t")));
+}
+
+#[test]
+fn a_conversation_in_a_terminal_shows_as_a_chat_and_back_while_its_agent_works_on() {
+    let host = Client::new();
+    let (id, say) = typed_claude(&host);
+    say("status working", "told");
+    told(&host, &id, "working");
     let mut app = open(&host);
-    see(&mut app, &format!("\ntab {id} "));
-    // Offered once the window knows which agents can be a chat here.
-    until(|| app.menu_of(&format!("tab {id}"))[0] == "Continue as Chat");
-    tells("working");
-    app.menu_of(&format!("tab {id}"));
-    app.choose("Continue as Chat");
+    app.ask("focus in");
+    // The Terminal, as it was, with the two forms named in its strip.
+    see(&mut app, "\nbutton show-terminal ");
+    let scene = app.scene();
+    let shown = |scene: &str| scene.lines().filter(|l| l.starts_with("button show-") && l.ends_with(" shown")).map(|l| l.split(' ').nth(1).unwrap().to_owned()).collect::<Vec<_>>();
+    assert!(shown(&scene) == ["show-terminal"] && scene.contains("\nbutton show-chat ") && !scene.contains("\ntalk-"), "{scene}");
+    // The strip moves once as the panel comes: a press is tried again.
+    until(|| {
+        app.click("button show-chat");
+        shown(&app.scene()) == ["show-chat"]
+    });
+    see(&mut app, "begun in a terminal");
+    see(&mut app, "Terminal answer to: begun in a terminal");
+    // Nothing was asked, and the agent was not stopped.
+    assert!(!app.scene().contains("form question "), "{}", app.scene());
+    say("and more of it", "answered");
+    see(&mut app, "Terminal answer to: and more of it");
+    assert!(!host.ok(&["read", &id]).contains("stopped"));
+    told(&host, &id, "working");
+    let menu = app.menu_of(&format!("tab {id}"));
+    assert_eq!(menu[0], "Show Terminal", "{menu:?}");
+    assert!(menu.iter().any(|item| item == "Find…") && !menu.iter().any(|item| item == "Compact" || item == "New Conversation"), "{menu:?}");
+    app.choose("Copy Last Answer");
+    // The same key leads there and back, from the chat and from the Terminal.
+    let switch = |app: &mut App| press(app, 0x11, COMMAND | OPTION, ["₺", "t", "T"]);
+    switch(&mut app);
+    until(|| shown(&app.scene()) == ["show-terminal"] && !app.scene().contains("\ntalk-text "));
+    assert_eq!(app.menu_of(&format!("tab {id}"))[0], "Show as Chat");
+    switch(&mut app);
+    see(&mut app, "\ntalk-text ");
+    // The next window shows it as this one did, and the Terminal once its
+    // agent is gone.
+    drop(app);
+    let mut app = open(&host);
+    see(&mut app, "Terminal answer to: and more of it");
+    host.ok(&["write", &id, "/exit\r"]);
+    until(|| !host.ok(&["layout"]).contains("talks "));
+    until(|| !app.scene().contains("\ntalk-") && !app.scene().contains("\nbutton show-"));
+}
+
+#[test]
+fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
+    let pair = Pair::new();
+    let (_, say) = typed_claude(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nbutton show-chat ");
+    until(|| {
+        app.click("button show-chat");
+        app.scene().contains("\ntalk-text ")
+    });
+    see(&mut app, "Terminal answer to: begun in a terminal");
+    // Lost and back, it is the same conversation, still shown as a chat.
+    pause_bridge(&pair).disconnect();
+    see(&mut app, "lost The connection to the chat was lost.");
+    until(|| app.scene().contains("lost no"));
+    say("and more of it", "answered");
+    see(&mut app, "Terminal answer to: and more of it");
+    assert_eq!(app.scene().matches("Terminal answer to: begun in a terminal").count(), 1, "{}", app.scene());
+}
+
+#[test]
+fn what_can_only_be_answered_in_the_terminal_leads_there() {
+    let host = Client::new();
+    let (id, say) = typed_claude(&host);
+    say("status working", "told");
+    let mut app = open(&host);
+    app.ask("focus in");
+    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show as Chat"));
+    app.choose("Show as Chat");
+    see(&mut app, "\ntalk-text ");
+    host.ok(&["write", &id, "status blocked permission\r"]);
+    see(&mut app, "\ntalk-card choice-terminal ");
+    // Its button and its key both lead there; Return alone does nothing.
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    assert!(app.scene().contains("\ntalk-card choice-terminal "));
+    app.click("talk-card choice-terminal");
+    until(|| !app.scene().contains("\ntalk-"));
+    assert!(app.scene().lines().any(|l| l.starts_with("button show-terminal ") && l.ends_with(" shown")), "{}", app.scene());
+    app.click("button show-chat");
+    see(&mut app, "\ntalk-card choice-terminal ");
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| !app.scene().contains("\ntalk-"));
+}
+
+/// A chat that has its Terminal starts the agent anew in its other form: at
+/// work it is asked about first. A No leaves it alone, a Yes stops it as one
+/// Esc does.
+#[test]
+fn a_chat_shown_in_its_terminal_comes_back_at_work_only_with_a_yes() {
+    let host = Client::new();
+    let (id, say) = typed_claude(&host);
+    say("status done", "told");
+    told(&host, &id, "done");
+    let chat = host.ok(&["chat", "continue", &id]).trim().to_owned();
+    until(|| host.run(&["chat", "form", &chat, "terminal"]).status.success());
+    let say = |words: &str, shown: &str| {
+        host.ok(&["write", &chat, &format!("{words}\r")]);
+        until(|| host.ok(&["read", &chat]).contains(shown));
+    };
+    until(|| host.ok(&["read", &chat]).contains("Stand-in Claude Code in a terminal"));
+    say("status working", "told");
+    until(|| host.ok(&["agents"]).lines().any(|l| l.starts_with(&format!("live\t{chat}\t")) && l.contains("\tworking\t")));
+    let mut app = open(&host);
+    until(|| app.menu_of(&format!("tab {chat}")).first().is_some_and(|item| item == "Show as Chat"));
+    app.choose("Show as Chat");
     see(&mut app, "\nform question ");
     let asked = app.scene();
     assert!(asked.contains(" Claude Code is not done yet.\n") && asked.contains("form-says Busy This stops what it does now."), "{asked}");
     app.click("form cancel");
-    assert!(!app.scene().contains("form question ") && !host.ok(&["read", &id]).contains("stopped"));
-    app.menu_of(&format!("tab {id}"));
-    app.choose("Continue as Chat");
+    assert!(!app.scene().contains("form question ") && !host.ok(&["read", &chat]).contains("stopped"));
+    app.click("button show-chat");
     app.click("form confirm");
-    let mut new = String::new();
-    until(|| {
-        let layout = host.ok(&["layout"]);
-        new = layout.lines().find_map(|l| l.strip_prefix("chat ")).map(|l| l.split(' ').next().unwrap().to_owned()).unwrap_or_default();
-        !new.is_empty() && !layout.contains(&format!("tab {id}\n"))
-    });
-    until(|| host.run(&["chat", "read", &new]).status.success());
-    assert!(host.ok(&["chat", "read", &new]).contains("Terminal answer to: begun in a terminal"));
+    see(&mut app, "\ntalk-composer ");
+    until(|| host.ok(&["chat", "read", &chat]).contains("Terminal answer to: begun in a terminal"));
 }
 
 /// A stand-in Claude Code where the computer finds it: it can be a chat

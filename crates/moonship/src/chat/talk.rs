@@ -107,6 +107,9 @@ pub struct Talk {
     /// Each send's key, by the user item it made.
     sends: HashMap<String, String>,
     uploads: Vec<Upload>,
+    /// Where files uploaded are kept, when not beside the journal: those of
+    /// a conversation kept nowhere go with its program.
+    files: Option<std::path::PathBuf>,
     /// Items as they became whole, for the transcript in the Terminal.
     shown: Vec<J>,
 }
@@ -128,7 +131,9 @@ impl Talk {
     pub fn fleeting(chat: &str, head: J, path: &std::path::Path) -> Result<Talk, String> {
         let journal = Journal::create(path, &head).map_err(io)?;
         let _ = std::fs::remove_file(path);
-        Ok(Self::with(chat, head, journal, Vec::new()))
+        let mut talk = Self::with(chat, head, journal, Vec::new());
+        talk.files = Some(path.with_extension("files"));
+        Ok(talk)
     }
 
     /// The conversation `chat` of this computer, as its journal left it:
@@ -209,6 +214,7 @@ impl Talk {
             keys: VecDeque::new(),
             sends: HashMap::new(),
             uploads: Vec::new(),
+            files: None,
             shown: Vec::new(),
         };
         let mut seen = seen;
@@ -579,7 +585,8 @@ impl Talk {
                 // A turn that ended by itself leaves the agent what it was
                 // given meanwhile: it may read it next. Any other end may
                 // have lost it.
-                Some("user") if item.str("state") == Some("sending") && end != "done" => {
+                // One being typed into a Terminal goes on by itself.
+                Some("user") if item.str("state") == Some("sending") && end != "done" && !self.told.flag("follows") => {
                     item.set("state", "unsure");
                     item.set("why", "It may have arrived.");
                     true
@@ -849,6 +856,8 @@ impl Talk {
             Some(phase @ ("starting" | "compacting" | "ended")) => phase,
             _ if !asks.is_empty() => "asking",
             _ if self.stopping.is_some() && self.running.is_some() => "stopping",
+            // A conversation followed in its Terminal works as its Status says.
+            Some(phase @ ("working" | "asking" | "quiet")) if self.told.flag("follows") => phase,
             _ if self.running.is_some() => "working",
             _ => "quiet",
         };
@@ -988,8 +997,6 @@ impl Talk {
         let reads = matches!(what, "page" | "item" | "commands");
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "file" | "part") {
             Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
-        } else if self.told.flag("follows") && matches!(what, "send" | "file" | "part" | "edit" | "drop" | "go") && !self.told.arr("can").iter().any(|c| c.as_str() == Some("queue")) {
-            Err("Write to this conversation in its Terminal.".to_owned())
         } else {
             match what {
                 "send" => self.send(who, &key, request, driver),
@@ -1095,8 +1102,9 @@ impl Talk {
 
     fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
         if self.running.is_none() {
-            // A new workspace's setup under way: Stop ends it.
-            if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) {
+            // A new workspace's setup under way, or a Terminal's program at
+            // work with no turn written down: Stop ends it.
+            if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) || (self.told.flag("follows") && self.told.str("phase") == Some("working")) {
                 driver.stop(hard)?;
             }
             return Ok(J::obj());
@@ -1189,6 +1197,9 @@ impl Talk {
         for upload in self.uploads.drain(..).filter(|u| !u.sent) {
             let _ = std::fs::remove_file(&upload.path);
         }
+        if let Some(folder) = &self.files {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 
     /// The model, effort or mode the person chose, kept in the journal's
@@ -1264,7 +1275,10 @@ impl Talk {
             return Err("Too many files are under way.".into());
         }
         let id = self.new_id().replacen('i', "f", 1);
-        let folder = journal::folder().ok_or("no state folder")?.join(&self.chat);
+        let folder = match &self.files {
+            Some(folder) => folder.clone(),
+            None => journal::folder().ok_or("no state folder")?.join(&self.chat),
+        };
         {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(io)?;

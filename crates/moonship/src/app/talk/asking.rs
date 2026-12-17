@@ -5,7 +5,7 @@
 //! (CONTRACT.md §4, rule 6), and Return alone never allows.
 
 use super::text;
-use super::view::Talk;
+use super::view::{TERMINAL, Talk, Want};
 use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
@@ -310,6 +310,9 @@ impl Talk {
     /// Answers an approval with one of its choices; words go along.
     pub fn allow(&mut self, choice: &str) {
         let Some((ask, trust)) = self.open_ask().map(|a| (a.id.clone(), of_trust(a))) else { return };
+        if choice == TERMINAL {
+            return self.wants.push(Want::Terminal(self.terminal));
+        }
         // What is written for the agent itself is no part of such an answer.
         let words = if trust { String::new() } else { self.composer.text().trim().to_owned() };
         let mut request = J::obj().with("do", "answer").with("ask", ask).with("choice", choice);
@@ -323,14 +326,7 @@ impl Talk {
 
     /// The approval's own answers: the main one, the standing ones, the no.
     fn choices(&self) -> Vec<(String, String, bool, bool)> {
-        self.open_ask()
-            .map(|a| {
-                a.j.arr("choices")
-                    .iter()
-                    .filter_map(|c| Some((c.str("id")?.to_owned(), c.str("name")?.to_owned(), c.flag("main"), c.flag("no"))))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.open_ask().map(choices_of).unwrap_or_default()
     }
 
     /// Words instead of an answer: the approval's "no", with them.
@@ -408,7 +404,7 @@ impl Talk {
                 // A yes with part of the command unseen shows the next
                 // part instead; a no is a no at once.
                 let no = self.choices().into_iter().any(|c| c.0 == *id && c.3);
-                if no || !self.unseen() {
+                if no || id == TERMINAL || !self.unseen() {
                     self.allow(id);
                 }
             }
@@ -865,21 +861,28 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, ro
     Laid::of(&question, width).height(question.flag("own"))
 }
 
+/// An approval's answers, each its id, its name, and whether it is the main
+/// one or the no. What can be answered only in the Terminal has the way there
+/// in their place.
+fn choices_of(ask: &super::model::Item) -> Vec<(String, String, bool, bool)> {
+    let of = |c: &J| Some((c.str("id")?.to_owned(), c.str("name")?.to_owned(), c.flag("main"), c.flag("no")));
+    let mut choices: Vec<_> = ask.j.arr("choices").iter().filter_map(of).collect();
+    if let Some((id, name, ..)) = ask.j.get("action").and_then(of).filter(|action| action.0 == TERMINAL) {
+        choices.push((id, name, choices.is_empty(), false));
+    }
+    choices
+}
+
 /// An approval's buttons in rows, `width` points wide: on one row while
 /// they go on it; else the main one and the "no" first, and the others on
 /// rows under them.
 fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
-    let choices = ask.j.arr("choices");
+    let choices = choices_of(ask);
     let wide = |n: usize| {
-        let c = &choices[n];
-        let name = c.str("name").unwrap_or_default();
-        if c.flag("no") {
-            button_width(&no_name(ask, name), "", false)
-        } else {
-            button_width(name, if c.flag("main") { ALLOW_KEY } else { "" }, c.flag("main"))
-        }
+        let (_, name, main, no) = &choices[n];
+        if *no { button_width(&no_name(ask, name), "", false) } else { button_width(name, if *main { ALLOW_KEY } else { "" }, *main) }
     };
-    let ends: Vec<usize> = (0..choices.len()).filter(|n| choices[*n].flag("main") || choices[*n].flag("no")).collect();
+    let ends: Vec<usize> = (0..choices.len()).filter(|n| choices[*n].2 || choices[*n].3).collect();
     let others: Vec<usize> = (0..choices.len()).filter(|n| !ends.contains(n)).collect();
     let all: f64 = (0..choices.len()).map(wide).sum::<f64>() + 7. * choices.len().saturating_sub(1) as f64;
     if all <= width {

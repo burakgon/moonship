@@ -121,7 +121,7 @@ A Tab whose program is `moonship chat`: the conversation with an **Agent** drawn
 _Avoid_: thread, session, transcript (for the whole)
 
 **Form**:
-How a conversation with an Agent is shown in its Tab: as a **Terminal**, the Agent's own program, or as a **Chat**. One becomes the other in place, with the Agent's own resume.
+How a conversation with an Agent is shown in its Tab: as a chat or in its **Terminal**, the Agent's own program. An Agent that goes on in its Terminal only looks different as a chat: Moonship reads its transcript, and types there what is written. A **Chat** holds its Terminal itself, so its other form starts the Agent's own program, with the Agent's own resume.
 _Avoid_: mode, view
 
 **Card**:

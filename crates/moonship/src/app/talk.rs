@@ -8,6 +8,7 @@ mod asking;
 mod composer;
 mod feed;
 mod find;
+mod forms;
 mod pictures;
 mod line;
 pub mod markdown;
@@ -43,11 +44,18 @@ pub(crate) type Found = (Option<(u32, u32)>, bool);
 
 /// A chat not shown for this long lets its line go.
 const REST: Duration = Duration::from_secs(30);
+/// How long a Terminal stays in sight while its conversation is read to be
+/// shown as a chat in its place.
+const TURN: Duration = Duration::from_secs(1);
 
 /// The chats a window holds, of every computer it shows.
 #[derive(Default)]
 pub(crate) struct Talks {
     talks: RefCell<Vec<Talk>>,
+    /// Which conversations in Terminals show as chats, and the one that
+    /// was just chosen to, until it can be drawn.
+    forms: forms::Forms,
+    turning: Option<(u32, Instant)>,
     /// What the chats asked the window to do.
     wants: Vec<Want>,
     /// A chat went, with all it drew.
@@ -56,8 +64,8 @@ pub(crate) struct Talks {
 
 impl Talks {
     /// The Panes shown that are chats, of the computer in front.
-    fn shown(bar: &Bar) -> impl Iterator<Item = &Shown> {
-        bar.panes().iter().filter(|s| bar.chat_of(s.id).is_some())
+    fn shown<'b>(&self, route: &Connection, bar: &'b Bar) -> impl Iterator<Item = &'b Shown> {
+        bar.panes().iter().filter(|s| bar.chat_of(s.id).is_some() || self.forms.chat(route, bar, s.id))
     }
 
     /// Where a chat's parts are in its Pane, its foot as high as it needs.
@@ -67,8 +75,28 @@ impl Talks {
 
     /// Whether Pane `id` shows its chat, in place of its Terminal.
     pub fn covers(&self, route: &Connection, bar: &Bar, id: u32) -> bool {
-        bar.chat_of(id).is_some()
-            && self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).is_none_or(|t| t.conv.form() == "chat")
+        self.shows(route, bar, id) == Some(true) && self.turning.is_none_or(|(turning, _)| turning != id)
+    }
+
+    /// Whether the conversation in Terminal `id` shows as a chat or in its
+    /// Terminal; none if it has only one form.
+    pub fn shows(&self, route: &Connection, bar: &Bar, id: u32) -> Option<bool> {
+        if bar.chat_of(id).is_some() {
+            return Some(self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).is_none_or(|t| t.conv.form() == "chat"));
+        }
+        bar.talk_of(id).map(|_| self.forms.chat(route, bar, id))
+    }
+
+    /// Shows the conversation that goes on in Terminal `id` as a chat, or
+    /// its Terminal: nothing of it is stopped or told.
+    pub fn show(&mut self, view: View, route: &Connection, bar: &Bar, id: u32, chat: bool) {
+        self.forms.choose(route, bar, id, chat);
+        self.turning = None;
+        if chat && !self.talks.get_mut().iter().any(|t| t.terminal == id && t.route.same(route) && t.conv.ready) {
+            self.turning = Some((id, Instant::now()));
+            view.waker().wake_after(TURN + Duration::from_millis(5));
+        }
+        self.sync(view, route, bar, true);
     }
 
     /// Whether a chat went since this was last asked: the glyphs its words
@@ -86,8 +114,15 @@ impl Talks {
     /// longer there, and takes what their lines heard; whether to draw.
     pub fn sync(&mut self, view: View, route: &Connection, bar: &Bar, wake: bool) -> bool {
         let mut redraw = false;
-        let shown: Vec<u32> = Self::shown(bar).map(|s| s.id).collect();
+        self.forms.sync(route, bar);
+        let shown: Vec<u32> = self.shown(route, bar).map(|s| s.id).collect();
         let talks = self.talks.get_mut();
+        // A chat that began where a conversation was followed is another, and
+        // the other way round.
+        talks.retain(|t| {
+            let (chat, talk) = (bar.chat_of(t.terminal).is_some(), bar.talk_of(t.terminal).is_some());
+            !t.route.same(route) || if t.followed { !chat } else { chat || !talk }
+        });
         for &id in &shown {
             match talks.iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
                 Some(talk) => {
@@ -97,7 +132,10 @@ impl Talks {
                     }
                 }
                 None => {
-                    talks.push(Talk::new(view, route, id, bar.chat_of(id)));
+                    talks.push(match bar.chat_of(id) {
+                        Some(chat) => Talk::new(view, route, id, Some(chat), false),
+                        None => Talk::new(view, route, id, bar.talk_of(id), true),
+                    });
                     redraw = true;
                 }
             }
@@ -108,7 +146,7 @@ impl Talks {
         // A closed tab's chat goes, and all it held with it.
         let before = talks.len();
         if !route.stale() {
-            talks.retain(|t| !t.route.same(route) || bar.chat_of(t.terminal).is_some());
+            talks.retain(|t| !t.route.same(route) || bar.chat_of(t.terminal).is_some() || bar.talk_of(t.terminal).is_some());
         }
         talks.retain(|t| !t.route.retired());
         self.closed |= talks.len() < before;
@@ -128,19 +166,27 @@ impl Talks {
                 talk.rest();
             }
         }
+        // It can be drawn now, or it takes too long to wait for.
+        if let Some((id, since)) = self.turning
+            && (since.elapsed() >= TURN || !shown.contains(&id) || talks.iter().any(|t| t.terminal == id && t.route.same(route) && (t.conv.ready || t.lost.is_some())))
+        {
+            self.turning = None;
+            redraw = true;
+        }
         redraw
     }
 
     /// Whether the chat in front has the keys for its text.
     pub fn typing(&self, route: &Connection, bar: &Bar) -> bool {
-        bar.selection().is_some_and(|id| self.covers(route, bar, id))
+        bar.selection().is_some_and(|id| self.shows(route, bar, id) == Some(true))
     }
 
-    /// The chat Pane a point is in, or the one keys go to.
+    /// The chat Pane a point is in, or the one keys go to: from the moment
+    /// it was chosen, also while the Terminal is still in sight.
     fn target<'b>(&self, route: &Connection, bar: &'b Bar, point: Option<(f64, f64)>) -> Option<&'b Shown> {
-        Self::shown(bar).filter(|s| self.covers(route, bar, s.id)).find(|s| match point {
-            Some((x, y)) => s.part.contains(x, y) && !s.header.contains(x, y),
-            None => bar.selection() == Some(s.id),
+        self.shown(route, bar).find(|s| match point {
+            Some((x, y)) => self.covers(route, bar, s.id) && s.part.contains(x, y) && !s.header.contains(x, y),
+            None => bar.selection() == Some(s.id) && self.shows(route, bar, s.id) == Some(true),
         })
     }
 
@@ -311,14 +357,6 @@ impl Talks {
         }
     }
 
-    /// The form of the chat in Terminal `id`, if it holds one: "chat" or
-    /// "terminal".
-    pub fn form(&self, route: &Connection, bar: &Bar, id: u32) -> Option<String> {
-        bar.chat_of(id)?;
-        let talks = self.talks.borrow();
-        Some(talks.iter().find(|t| t.terminal == id && t.route.same(route)).map_or("chat", |t| t.conv.form()).to_owned())
-    }
-
     /// The source of the last thing the agent said in the chat of `id`.
     pub fn last_answer(&self, route: &Connection, id: u32) -> Option<String> {
         let talks = self.talks.borrow();
@@ -338,7 +376,7 @@ impl Talks {
     /// bringing it into view. Which match is shown of how many, and whether
     /// none is found.
     pub fn find(&mut self, route: &Connection, bar: &Bar, id: u32, typed: &str, older: Option<bool>, scale: f64) -> Found {
-        let Some(shown) = Self::shown(bar).find(|s| s.id == id).copied() else { return (None, false) };
+        let Some(shown) = self.shown(route, bar).find(|s| s.id == id).copied() else { return (None, false) };
         let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) else { return (None, false) };
         let find = talk.find.get_or_insert_with(Default::default);
         let changed = find.look(&talk.conv, typed);
@@ -380,7 +418,7 @@ impl Talks {
 
     /// Draws each chat shown; where the caret of the one with the keys is.
     pub fn draw(&self, route: &Connection, bar: &Bar, theme: &Theme, p: &mut Paint<'_, '_>, keys: bool) -> Option<crate::app::sidebar::Rect> {
-        let shown: Vec<Shown> = Self::shown(bar).copied().collect();
+        let shown: Vec<Shown> = self.shown(route, bar).copied().collect();
         let spin = bar.step();
         let mut caret = None;
         for s in shown {
@@ -406,7 +444,7 @@ impl Talks {
         if bar.panes().len() < 2 {
             return;
         }
-        for s in Self::shown(bar) {
+        for s in self.shown(route, bar) {
             if bar.selection() == Some(s.id) || !self.covers(route, bar, s.id) {
                 continue;
             }
@@ -424,7 +462,7 @@ impl Talks {
         let lines = held.iter().filter(|t| !t.resting()).count();
         rows.push_str(&format!("talks-held {} 0 0 0 0 lines {lines}\n", held.len()));
         drop(held);
-        let shown: Vec<Shown> = Self::shown(bar).copied().collect();
+        let shown: Vec<Shown> = self.shown(route, bar).copied().collect();
         for s in shown {
             if !self.covers(route, bar, s.id) {
                 continue;

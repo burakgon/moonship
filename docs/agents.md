@@ -22,7 +22,9 @@ Claude Code, Codex, OpenCode, Pi and Antigravity report this by themselves. Any 
 
 Claude Code and Antigravity have two forms. In a **terminal** you work with their own program. As a **chat** Moonship talks with them for you and shows the conversation as text, steps and cards. Both use your own account, your settings and your agent’s permissions.
 
-Choose the form beside the agent on the **New workspace** card, or under the agents behind **+**. Moonship remembers it. To change a conversation, right-click its tab and choose **Continue as Chat** or **Continue as Terminal**. This also works for a Claude Code you typed in a shell; its terminal closes and the chat takes its place. The model, effort and permission mode stay as you chose them. While the agent works or waits for an answer, Moonship asks before it stops it.
+**A Claude Code you started in a terminal**, also by typing `claude` in a shell, can be read and answered as a chat while it goes on there. Press **Chat** above the tabs, or **⌥⌘T** on Mac and **Ctrl+Alt+Shift+T** on Linux. **Terminal** brings its own program back, with nothing stopped and nothing lost either way. Moonship remembers what you chose for each conversation, in every window and after a restart. What can only be chosen in the terminal, such as a list Claude Code draws itself, has a button that takes you there.
+
+**To start as a chat**, choose the form beside the agent on the **New workspace** card, or under the agents behind **+**. Moonship remembers it. Then the chat has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it.
 
 | To | Do this |
 |---|---|
