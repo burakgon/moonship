@@ -15,7 +15,7 @@ use crate::app::{
     theme::Theme,
 };
 pub use crate::app::attached::{File, THUMB};
-use crate::app::attached::{self, TILE};
+use crate::app::attached;
 use crate::chat::js::J;
 use std::path::PathBuf;
 
@@ -188,7 +188,7 @@ impl Composer {
 
     /// The composer's card, in points.
     pub fn card_height(&self, width: f64, scale: f64) -> f64 {
-        13. + if self.files.is_empty() { 0. } else { TILE + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
+        13. + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
     }
 }
 
@@ -356,7 +356,7 @@ impl Composer {
         if !self.files.is_empty() {
             let boxes = attached::paint(p, t, &self.files, &shown.thumbs, card.x + px(12.), inner_y, card.width - px(24.));
             hits.extend(boxes.into_iter().map(|(n, x_box)| (Press::Unfile(n), x_box)));
-            inner_y += px(TILE + 9.);
+            inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
         }
         let rows = self.field_rows(width, scale);
         let field = Rect { x: card.x + px(16.), y: inner_y, width: card.width - px(26.), height: px(rows * ROW) };

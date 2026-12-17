@@ -16,11 +16,15 @@ use std::path::PathBuf;
 /// A file's tile over the field, and a picture's own in it, in points.
 pub const TILE: f64 = 52.;
 pub const THUMB: f64 = 44.;
-/// The widest a tile is, and the least of a name it keeps where they share
-/// too little room.
+/// The widest a tile is; how much of a name a row keeps before a tile goes
+/// on to the next row; and the least of a name a tile alone in its row
+/// keeps where there is too little room.
 const WIDEST: f64 = 240.;
+const NAME_KEPT: f64 = 96.;
 const NAME_LEAST: f64 = 28.;
+/// Between tiles, and between their rows.
 const SPACE: f64 = 7.;
+const ROW_SPACE: f64 = 8.;
 /// The largest part of a file said at once: under 3 MB once in base64.
 const PART: usize = 2 << 20;
 
@@ -111,22 +115,52 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
-/// Where a picture's tile has it and where another file's has its symbol:
-/// the name begins after it.
-fn lead(thumb: bool) -> f64 {
-    if thumb { 4. + THUMB + 9. } else { 11. + 15. + 9. }
+/// Where a picture's tile has it, or its symbol until it is read, and where
+/// another file's has its symbol: the name begins after it.
+fn lead(file: &File) -> f64 {
+    if file.picture() { 4. + THUMB + 9. } else { 11. + 15. + 9. }
 }
 
-/// How wide each tile is, in points, for them to share `room`: each as its
-/// name and what it says need, at most 240; where that is more than the
-/// room, the longest give way first, down to a little of their name.
-fn widths(files: &[File], thumbs: &[Option<u64>], room: f64) -> Vec<f64> {
-    let mut widths: Vec<f64> = files
-        .iter()
-        .enumerate()
-        .map(|(n, f)| (Style::Entry.wide(&f.name).max(Style::Note.wide(&f.says())) + lead(thumbs.get(n).copied().flatten().is_some()) + 9.).min(WIDEST))
-        .collect();
-    let least: Vec<f64> = (0..files.len()).map(|n| lead(thumbs.get(n).copied().flatten().is_some()) + NAME_LEAST + 8.).collect();
+/// How wide a tile is that has all of its name and what it says, in points:
+/// at most 240.
+fn natural(file: &File) -> f64 {
+    (Style::Entry.wide(&file.name).max(Style::Note.wide(&file.says())) + lead(file) + 9.).min(WIDEST)
+}
+
+/// Which files share each row, in `room` points: a row takes the next
+/// file while each in it keeps a fair part of its name; the rest go on to
+/// the next row.
+fn rows(files: &[File], room: f64) -> Vec<std::ops::Range<usize>> {
+    let mut rows = vec![];
+    let (mut start, mut used) = (0, 0.);
+    for (n, file) in files.iter().enumerate() {
+        let kept = natural(file).min(lead(file) + NAME_KEPT + 8.);
+        if n > start && used + SPACE + kept > room + 0.5 {
+            rows.push(start..n);
+            (start, used) = (n, 0.);
+        }
+        used += if n > start { SPACE } else { 0. } + kept;
+    }
+    if start < files.len() {
+        rows.push(start..files.len());
+    }
+    rows
+}
+
+/// How high the files are over a field `room` points wide, in points: none
+/// takes nothing.
+pub fn height(files: &[File], room: f64) -> f64 {
+    let rows = rows(files, room).len() as f64;
+    if rows == 0. { 0. } else { rows * TILE + (rows - 1.) * ROW_SPACE }
+}
+
+/// How wide each tile of a row is, in points, for them to share `room`:
+/// each as its name and what it says need, at most 240; where that is more
+/// than the room, the longest give way first, down to a little of their
+/// name. A short name is never cut while a longer one can give.
+fn widths(files: &[File], room: f64) -> Vec<f64> {
+    let mut widths: Vec<f64> = files.iter().map(natural).collect();
+    let least: Vec<f64> = files.iter().map(|f| lead(f) + NAME_LEAST + 8.).collect();
     let room = room - SPACE * files.len().saturating_sub(1) as f64;
     // The longest is cut to the next longest, until all fit or none can
     // give more.
@@ -143,19 +177,22 @@ fn widths(files: &[File], thumbs: &[Option<u64>], room: f64) -> Vec<f64> {
     widths
 }
 
-/// Where each tile is, in pixels, laid out from `x` and `y` in `width`
-/// pixels.
-pub fn tiles(files: &[File], thumbs: &[Option<u64>], x: i32, y: i32, width: i32, scale: f64) -> Vec<Rect> {
+/// Where each tile is, in pixels, laid out in rows from `x` and `y` in
+/// `width` pixels.
+pub fn tiles(files: &[File], x: i32, y: i32, width: i32, scale: f64) -> Vec<Rect> {
     let px = |v: f64| (v * scale).round() as i32;
-    let mut x = x;
-    widths(files, thumbs, f64::from(width) / scale)
-        .into_iter()
-        .map(|w| {
-            let tile = Rect { x, y, width: px(w), height: px(TILE) };
-            x += tile.width + px(SPACE);
-            tile
-        })
-        .collect()
+    let room = f64::from(width) / scale;
+    let mut tiles = vec![];
+    for (row, range) in rows(files, room).into_iter().enumerate() {
+        let mut at = x;
+        let top = y + px(row as f64 * (TILE + ROW_SPACE));
+        for w in widths(&files[range], room) {
+            let tile = Rect { x: at, y: top, width: px(w), height: px(TILE) };
+            at += tile.width + px(SPACE);
+            tiles.push(tile);
+        }
+    }
+    tiles
 }
 
 /// Where a tile's × is: on its corner.
@@ -171,14 +208,19 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, files: &[File], thumbs: &[Option<
     let px = |v: f64| (v * scale).round() as i32;
     let c = &t.chrome;
     let mut boxes = vec![];
-    for (n, (file, tile)) in files.iter().zip(tiles(files, thumbs, x, y, width, scale)).enumerate() {
+    for (n, (file, tile)) in files.iter().zip(tiles(files, x, y, width, scale)).enumerate() {
         let says = file.says();
-        let thumb = thumbs.get(n).copied().flatten();
-        let lead = lead(thumb.is_some());
+        let lead = lead(file);
         p.fill(tile, 11., tint(c.label, 0x14));
-        match thumb {
-            Some(key) => p.marks.push(Mark::Picture { key, x: tile.x + px(4.), y: tile.y + px(4.), width: px(THUMB) as u16, height: px(THUMB) as u16 }),
-            None => p.sized(Rect { x: tile.x + px(11.), width: px(15.), ..tile }, if file.picture() { Icon::Picture } else { Icon::File }, 15., c.secondary),
+        let picture = Rect { x: tile.x + px(4.), y: tile.y + px(4.), width: px(THUMB), height: px(THUMB) };
+        match thumbs.get(n).copied().flatten() {
+            Some(key) => p.marks.push(Mark::Picture { key, x: picture.x, y: picture.y, width: picture.width as u16, height: picture.height as u16 }),
+            // Until it is read, its symbol where it will be.
+            None if file.picture() => {
+                p.fill(picture, 7., tint(c.label, 0x10));
+                p.sized(picture, Icon::Picture, 15., c.secondary);
+            }
+            None => p.sized(Rect { x: tile.x + px(11.), width: px(15.), ..tile }, Icon::File, 15., c.secondary),
         }
         let words = Rect { x: tile.x + px(lead), y: tile.y + px(9.), width: tile.width - px(lead + 8.), height: px(18.) };
         p.text(words, &file.name, Style::Entry, Align::Start, c.label);
@@ -207,17 +249,36 @@ mod tests {
 
     #[test]
     fn tiles_share_a_narrow_room_and_the_longest_names_give_way_first() {
-        let files = [file("a-very-long-name-of-a-screenshot-taken-today.png"), file("b.png"), file("notes.pdf")];
-        let thumbs = [Some(1), Some(2), None];
-        let wide = widths(&files, &thumbs, 2000.);
+        let files = [file("a-very-long-name-of-a-screenshot-taken-today.png"), file("cookie-after-redirect.png"), file("auth-flow.md")];
+        let wide = widths(&files, 2000.);
         assert_eq!(wide[0], WIDEST, "at most 240 points");
-        let narrow = widths(&files, &thumbs, 400.);
-        assert!(narrow.iter().sum::<f64>() + 2. * SPACE <= 400.5, "{narrow:?}");
-        // The short ones keep what they need.
+        let room = wide.iter().sum::<f64>() + 2. * SPACE - 20.;
+        let narrow = widths(&files, room);
+        assert!(narrow.iter().sum::<f64>() + 2. * SPACE <= room + 0.5, "{narrow:?}");
+        // The short ones keep what they need while the long one can give.
         assert_eq!((narrow[1], narrow[2]), (wide[1], wide[2]), "{narrow:?}");
+        // Then the two longest give alike, and the shortest still keeps all.
+        let narrower = widths(&files, room - 80.);
+        assert!((narrower[0] - narrower[1]).abs() < 1. && narrower[2] == wide[2], "{narrower:?}");
         // Too little room for all: each keeps a little of its name.
-        let least = widths(&files, &thumbs, 100.);
-        assert!(least.iter().zip(&thumbs).all(|(w, t)| *w >= lead(t.is_some()) + NAME_LEAST + 8. - 0.01), "{least:?}");
+        let least = widths(&files, 100.);
+        assert!(least.iter().zip(&files).all(|(w, f)| *w >= lead(f) + NAME_LEAST + 8. - 0.01), "{least:?}");
+    }
+
+    #[test]
+    fn more_files_than_a_row_holds_go_on_in_rows_below() {
+        let files: Vec<File> = (1..=6).map(|n| file(&format!("Screenshot 2026-12-17 at 10.4{n}.08.png"))).collect();
+        assert_eq!(rows(&files, 1100.).len(), 1, "a wide card holds them in one row");
+        assert_eq!(rows(&files, 600.), [0..3, 3..6]);
+        assert_eq!(height(&files, 600.), 2. * TILE + ROW_SPACE);
+        let narrow = rows(&files, 420.);
+        assert_eq!(narrow, [0..2, 2..4, 4..6]);
+        assert_eq!(height(&[], 420.), 0.);
+        assert_eq!(rows(&files[..1], 100.).len(), 1, "one alone stays, however narrow");
+        // Each row shares its own room.
+        let tiles = tiles(&files, 0, 0, 840, 2.);
+        assert!(tiles.iter().all(|t| t.x + t.width <= 840), "{tiles:?}");
+        assert_eq!(tiles[2].y, ((TILE + ROW_SPACE) * 2.).round() as i32);
     }
 
     #[test]

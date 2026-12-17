@@ -941,3 +941,17 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     app.ask("commit /co");
     assert!(!app.scene().contains("new-menu"), "{}", app.scene());
 }
+
+#[test]
+fn behind_the_card_the_empty_page_says_nothing_of_its_own() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let terminal = app.scene().lines().find_map(|l| l.strip_prefix("workspace local.Orbit ")).and_then(|l| l.split(" | ").next()?.rsplit(' ').nth(1).map(str::to_owned)).unwrap();
+    host.ok(&["close", &terminal]);
+    see(&mut app, "\nbutton start-folder ");
+    new_card(&mut app);
+    let scene = app.scene();
+    assert!(!scene.contains("\nbutton start-folder ") && scene.matches("\nbutton start-workspace ").count() <= 1, "{scene}");
+    app.ask(ESCAPE);
+    see(&mut app, "\nbutton start-folder ");
+}

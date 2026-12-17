@@ -3159,6 +3159,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
+            bar.covered = self.starting.in_front();
         }
         let page = self.review_area();
         let reads = !self.writing_message();

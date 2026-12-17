@@ -970,13 +970,13 @@ impl NewWorkspace {
             None if self.setup_line().is_some() => px(26.),
             None => 0,
         };
-        let tiles = if self.files.is_empty() { 0 } else { px(attached::TILE + 9.) };
+        let tiles = if self.files.is_empty() { 0 } else { px(attached::height(&self.files, f64::from(wide) / scale) + 9.) };
         let fixed = 2 * px(PAD) + tiles + px(10.) + px(CHIP + 2.) + if two { row } else { 0 } + setup + note;
         let room = size.1 as i32 - 2 * px(8.) - fixed;
         // It grows with what is written, up to half of the window.
         let high = self.words.height(wide, scale).max(px(104.)).min((size.1 as i32 / 2).max(px(104.))).min(room).max(px(26.));
         let card = picker::place(size, scale, fixed + high);
-        let files = attached::tiles(&self.files, &self.thumbs(scale), card.x + px(PAD), card.y + px(PAD), wide, scale);
+        let files = attached::tiles(&self.files, card.x + px(PAD), card.y + px(PAD), wide, scale);
         let unfile = files.iter().map(|tile| attached::unfile(*tile, scale)).collect();
         let words = Rect { x: card.x + px(PAD), y: card.y + px(PAD) + tiles, width: wide, height: high };
         let y = words.y + high + px(10.);
