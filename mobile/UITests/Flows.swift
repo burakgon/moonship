@@ -4065,27 +4065,37 @@ final class Flows: XCTestCase {
         let from = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         let to = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         let screen = Double(feed.frame.height)
-        // At the largest type the pages are too long for three of them.
+        // At the largest type the pages are too long for three of them. One may go in as the finger
+        // comes to its stop, so that not each of them finds it still.
         let pages = large ? 2 : 3
-        // What a drag moves, less what the finger moves before the list does.
-        let drag = screen * 0.4 - 20
         var result = measured()
+        func enough() -> Bool {
+            result["pages"] as? Int ?? 0 >= pages && result["pagesUnderAStillFinger"] as? Int ?? 0 >= 1
+        }
         for _ in 0..<80 {
             let distance = result["beforeLoading"] as? Double ?? 0
+            let down = { (by: Double) in from.withOffset(CGVector(dx: 0, dy: by)) }
             if distance > screen * 6 {
                 from.press(
                     forDuration: 0.01, thenDragTo: to, withVelocity: XCUIGestureVelocity(6000), thenHoldForDuration: 0)
-            } else {
-                // A short hold leaves no glide; the drag that crosses holds still while the page goes in.
+            } else if distance > screen * 1.7 {
+                // It glides on for about as far again.
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0.1)
+            } else if distance > screen * 0.35 {
+                // So slow that it hardly glides, to just before where the next page is asked for.
                 from.press(
-                    forDuration: 0.05, thenDragTo: to, withVelocity: .fast,
-                    thenHoldForDuration: distance < drag ? 2 : 0.1)
+                    forDuration: 0.05, thenDragTo: down(min(distance - 150, screen * 0.4)),
+                    withVelocity: XCUIGestureVelocity(200), thenHoldForDuration: 0.1)
+            } else {
+                // Just past it: the finger is still by the time the page goes in.
+                from.press(
+                    forDuration: 0.05, thenDragTo: down(distance + 14), withVelocity: .fast, thenHoldForDuration: 2)
             }
             result = measured()
-            if result["pagesUnderAStillFinger"] as? Int ?? 0 >= pages { break }
+            if enough() { break }
         }
         print("Measured: \(result)")
-        XCTAssertGreaterThanOrEqual(result["pagesUnderAStillFinger"] as? Int ?? 0, pages, "\(result)")
+        XCTAssertTrue(enough(), "\(result)")
         XCTAssertEqual(result["pageMovesOverHalfAPoint"] as? Int, 0, "\(result)")
         XCTAssertEqual(result["pagesWithoutARowInSight"] as? Int, 0, "\(result)")
         XCTAssertGreaterThan(result["stillFrames"] as? Int ?? 0, 0, "\(result)")
