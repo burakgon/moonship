@@ -36,7 +36,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     val follows: Boolean = false) {
     /** How this phone signs its answers. */
     val by: String = deviceName(host.app)
-    val line = ChatLine(terminal, "android ${BuildConfig.VERSION_NAME}", by)
+    val line = ChatLine(terminal, "android ${BuildConfig.VERSION_NAME}", by, meant = chat.takeIf { follows })
     var items by mutableStateOf<List<ChatItem>>(emptyList())
         private set
     var state by mutableStateOf<ChatState?>(null)

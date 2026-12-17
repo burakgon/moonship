@@ -293,7 +293,7 @@ impl Follow {
 
     /// Writes `keys`, and waits until the screen shows what they do.
     fn press(&mut self, asked: &Asks, keys: &[u8], done: impl Fn(&Seen) -> bool) -> Result<Seen, String> {
-        self.write(keys).map_err(|_| "The Terminal could not be written to.".to_owned())?;
+        self.write(keys)?;
         let until = Instant::now() + SHOWS;
         loop {
             let seen = self.seen(asked)?;

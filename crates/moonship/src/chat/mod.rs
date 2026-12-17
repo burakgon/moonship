@@ -511,11 +511,12 @@ fn follow(terminal: &str) -> Result<(), String> {
     host::Host::new(talk, Box::new(follow), show, listener, path, None)?.run()
 }
 
-/// Whether an older version of the program follows a conversation at
-/// `path`, and gave way to this one. It would serve for as long as a
-/// client stays, and an update would bring nothing to a conversation that
-/// is open. A newer one is left alone, so that two versions on a computer
-/// never take turns; a chat's own program takes up the update by itself.
+/// Whether the program at `path` that follows a conversation is gone: it
+/// ends as a client comes once its Terminal shows another, and an older
+/// version gives way to this one. That would serve for as long as a client
+/// stays, and an update would bring nothing to a conversation that is open.
+/// A newer one is left alone, so that two versions on a computer never take
+/// turns; a chat's own program takes up the update by itself.
 fn gave_way(path: &std::path::Path) -> bool {
     let older = || {
         let mut stream = UnixStream::connect(path).ok()?;
@@ -527,7 +528,7 @@ fn gave_way(path: &std::path::Path) -> bool {
             && lines.take_while(|line| line.get("ready").is_none()).any(|line| line.get("state").is_some_and(|state| state.flag("follows")));
         follows.then_some(stream)
     };
-    let Some(mut stream) = older() else { return false };
+    let Some(mut stream) = older() else { return !path.exists() };
     let _ = stream.write_all(b"{\"do\":\"yield\"}\n");
     let until = Instant::now() + Duration::from_secs(2);
     while path.exists() && Instant::now() < until {

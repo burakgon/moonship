@@ -48,6 +48,24 @@ impl Side {
     }
 }
 
+/// Claude Code in a Terminal no longer shows the conversation its process
+/// told of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Away {
+    /// That process.
+    from: i32,
+    shows: Option<Background>,
+}
+
+/// A conversation that runs in the background: its process, session and
+/// folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Background {
+    pub pid: i32,
+    pub session: String,
+    pub folder: String,
+}
+
 /// How a program in a Terminal said it may be resumed after a reboot (OSC
 /// 7577).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,6 +275,9 @@ pub struct Layout {
     /// How the programs in each Terminal said they may be resumed, by
     /// process.
     resumes: BTreeMap<u32, BTreeMap<i32, Resume>>,
+    /// What the Terminals show whose Claude Code left its own conversation
+    /// to the background. Kept nowhere: each Core finds it out.
+    away: BTreeMap<u32, Away>,
     /// The name the user gave each Terminal, which the Sidebar shows in
     /// place of its title: it names the Terminal, not what runs in it, so
     /// it comes back after a reboot, as Rex brings back its panes' labels.
@@ -480,6 +501,7 @@ impl Layout {
         self.workspaces.remove(&id);
         self.tokens.remove(&id);
         self.resumes.remove(&id);
+        self.away.remove(&id);
         self.names.remove(&id);
         self.questions.clear(id);
     }
@@ -635,10 +657,21 @@ impl Layout {
             .collect()
     }
 
-    /// The Claude Code conversation the programs in Terminal `id` told of,
-    /// the nearest to the Terminal's own of those this user's: its process,
-    /// session and folder, if it named one.
+    /// The Claude Code conversation Terminal `id` shows: its process,
+    /// session and folder, if it named one. The one its programs told of,
+    /// or, once that was left to the background, the one shown from there:
+    /// none while it isn't known which.
     pub fn conversation(&self, id: u32) -> Option<(i32, String, Option<String>)> {
+        let told = self.told(id)?;
+        match self.away.get(&id).filter(|away| away.from == told.0) {
+            Some(away) => away.shows.as_ref().map(|shown| (shown.pid, shown.session.clone(), Some(shown.folder.clone()))),
+            None => Some(told),
+        }
+    }
+
+    /// The Claude Code conversation the programs in Terminal `id` told of,
+    /// the nearest to the Terminal's own of those this user's.
+    fn told(&self, id: u32) -> Option<(i32, String, Option<String>)> {
         self.resumes_by(id)
             .filter(|(_, r)| r.uid == crate::sys::uid())
             .filter_map(|(pid, r)| match crate::resume::trusted(&r.argv)?.as_slice() {
@@ -652,8 +685,34 @@ impl Layout {
             .map(|(_, pid, session, folder)| (pid, session, folder))
     }
 
+    /// The process that told of Terminal `id`'s Claude Code conversation,
+    /// and whether it shows that one still.
+    pub fn teller(&self, id: u32) -> Option<(i32, bool)> {
+        let (pid, ..) = self.told(id)?;
+        Some((pid, self.away.get(&id).is_none_or(|away| away.from != pid)))
+    }
+
+    /// The process of the conversation from the background that Terminal `id`
+    /// shows.
+    pub fn shown_from_background(&self, id: u32) -> Option<i32> {
+        self.away.get(&id)?.shows.as_ref().map(|shown| shown.pid)
+    }
+
+    /// Claude Code in Terminal `id` shows its own conversation no longer, but
+    /// `shows`, or it isn't known what.
+    pub fn leave(&mut self, id: u32, shows: Option<Background>) {
+        if let Some((from, ..)) = self.told(id) {
+            self.away.insert(id, Away { from, shows });
+        }
+    }
+
+    /// Claude Code in Terminal `id` shows its own conversation again.
+    pub fn come_back(&mut self, id: u32) {
+        self.away.remove(&id);
+    }
+
     /// Each Terminal whose Claude Code conversation can be followed as a
-    /// chat, with the conversation's session: one its program told of, in a
+    /// chat, with the conversation's session: the one it shows, in a
     /// Terminal that holds no chat.
     pub fn talks(&self) -> Vec<(u32, String)> {
         let chats = self.chats();
@@ -843,6 +902,7 @@ impl Layout {
             }
         }
         self.resumes.retain(|_, by| !by.is_empty());
+        self.away.retain(|id, away| self.resumes.get(id).is_some_and(|by| by.contains_key(&away.from)));
         changed
     }
 

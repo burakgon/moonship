@@ -48,7 +48,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         return unless defined $ENV{OSC7577_TOKEN};
         require Digest::SHA; require MIME::Base64;
         my $b64 = sub { MIME::Base64::encode_base64($_[0], '') };
-        my $body = "pid=$$:time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->(do { require Cwd; Cwd::getcwd() });
+        my $body = 'pid=' . ($_[0] // $$) . ":time=" . time . ":argv=" . join(',', map { $b64->($_) } 'claude', '--resume', $session) . ":cwd=" . $b64->(do { require Cwd; Cwd::getcwd() });
         my $mac = Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}");
         print "\e]7577;$body:mac=$mac\e\\";
     };
@@ -60,6 +60,40 @@ unless (grep { $_ eq '-p' } @ARGV) {
     system('stty', '-icanon') if -t STDIN;
     my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef, 0);
     my ($rows, $cols) = (24, 80);
+    # Sessions in the background, as `←` on an empty prompt moves one there:
+    # each has a process, a transcript that begins with a copy, and a file in
+    # `sessions` that tells of it. $list: they are listed; $shown: the one
+    # that is shown, with its name, which stands in the rule over the prompt.
+    my ($list, $shown, $parked, $name, @jobs) = (0, undef, undef, '');
+    my $title = sub { my ($words) = @_; utf8::encode($words); print "\e]0;$words\a" };
+    my $entry = sub {
+        my ($pid, %told) = @_;
+        require Cwd;
+        mkdir "$home/sessions";
+        open my $to, '>', "$home/sessions/.$pid" or die "$home/sessions: $!";
+        print $to $json->encode({ pid => $pid + 0, cwd => Cwd::getcwd(), status => 'idle', %told });
+        close $to;
+        rename "$home/sessions/.$pid", "$home/sessions/$pid.json";
+    };
+    my $start = sub {
+        my ($called, $from) = @_;
+        my $me = $$;
+        my $pid = fork() // die "fork: $!";
+        if (!$pid) {
+            require POSIX;
+            close $_ for *STDIN, *STDOUT, *STDERR;
+            select undef, undef, undef, 0.05 while getppid() == $me;
+            POSIX::_exit(0);
+        }
+        my $job = { pid => $pid, session => sprintf('%08x-3333-4333-8333-%012x', $pid, time), name => $called };
+        $job->{id} = substr $job->{session}, 0, 8;
+        open my $to, '>', "$home/projects/stand-in/$job->{session}.jsonl" or die "transcript: $!";
+        if (defined $from && open my $copy, '<', $from) { print {$to} <$copy> }
+        close $to;
+        $entry->($pid, kind => 'bg', sessionId => $job->{session}, jobId => $job->{id}, name => $called);
+        push @jobs, $job;
+        $#jobs
+    };
     my $sized = sub { ($rows, $cols) = ($1, $2) if -t STDIN && `stty size` =~ /^(\d+) (\d+)/ && $1 };
     $sized->();
     my $write = sub { open my $t, '>>', $file; print $t @_; close $t };
@@ -136,19 +170,22 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $draw = sub {
         return unless $box;
         my $rule = "\e[37m" . ('─' x $cols) . "\e[0m";
+        my $upper = $name eq '' ? $rule : "\e[37m" . ('─' x ($cols - 3 - length $name)) . " $name ─\e[0m";
         my $dashes = "\e[2m" . ('╌' x $cols) . "\e[0m";
-        my $shown = $typed; utf8::decode($shown);
+        my $shown_words = $typed; utf8::decode($shown_words);
         my $more = $menu eq 'file' ? 'Yes, allow all edits during this session' : "Yes, and don't ask again for printf $menu";
         my @answers = (" \e[34m❯\e[0m \e[2m1. \e[0mYes", $fold->("   2. $more", $cols - 1, ' ' x 6), "   \e[2m3. \e[0mNo", '', " \e[2mesc to cancel\e[0m");
-        my @rows = $ask
-            ? $asks->()
+        my @rows = $list
+            ? (map({ "  ✻ $_->{name}" } @jobs), $rule, '❯ ' . ($typed eq '' ? "\e[2mdescribe a task for a new session\e[0m" : $shown_words), $rule, "  \e[2menter to open · ? for shortcuts\e[0m")
+            : $ask
+            ? ($asks->(), $name eq '' ? () : $upper)
             : $picker
             ? ('  Select model', "  \e[34m❯\e[0m 1. Default (recommended)", '    2. Haiku 5.5', '', '  esc to cancel')
             : $menu eq 'file'
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Create file', ' b.txt', $dashes, '    1 y', $dashes, ' Do you want to create b.txt?', @answers)
             : $menu ne ''
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
-            : ($stash ne '' ? "\e[2mdraft stashed\e[0m" : '', $rule, '❯ ' . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown), $rule, "  \e[2m? for shortcuts\e[0m");
+            : ($stash ne '' ? "\e[2mdraft stashed\e[0m" : '', $upper, '❯ ' . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, "  \e[2m? for shortcuts\e[0m");
         # Of a dialog higher than the screen it shows the end.
         if (@rows > $rows) { my $n = @rows - $rows + 1; my $keys = pop @rows; @rows = (@rows[$n .. $#rows], "\e[93m ↑ $n more lines\e[0m", $keys) }
         my $now = @rows > 12 ? @rows : 12;
@@ -158,6 +195,19 @@ unless (grep { $_ eq '-p' } @ARGV) {
         print "\e7";
         print "\e[" . ($rows - $#rows + $_) . ";1H\e[2K$rows[$_]" for 0 .. $#rows;
         print "\e8";
+    };
+    # What the Terminal is told as one is opened, or left for the list.
+    my $opens = sub {
+        ($shown, $list, $typed) = ($_[0], 0, '');
+        my $job = $jobs[$shown];
+        ($session, $name, $file) = ($job->{session}, $job->{name}, "$home/projects/stand-in/$job->{session}.jsonl");
+        my $words = $name; utf8::encode($words);
+        print "\e]7501;state=clear\e\\\e]0;$words\a\e]7501;state=clear\e\\\e]7501;state=idle:app=claude-code\e\\\e]0;$words\a";
+        $draw->();
+    };
+    my $lists = sub {
+        ($shown, $list, $name, $typed) = (undef, 1, '', '');
+        print "\e]7501;state=clear\e\\"; $title->('claude agents'); $draw->();
     };
     my $say = sub { if ($box) { print "\e7\e[" . ($rows - 12) . ";1H\n$_[0]\e8" } else { print "$_[0]\n" } };
     # A question answered, the next is shown, and at last it is told.
@@ -258,6 +308,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 logged('pasted', length $paste); $draw->(); next
             }
             if ($picker) { $picker = 0; $draw->(); next }
+            if ($list) { $opens->($parked) if $more eq ''; next }
             if ($ask) { $asked->({ '' => 'esc', '[A' => 'up', '[B' => 'down', '[C' => 'right' }->{$more} // ''); next }
             logged('esc');
             # As Claude Code's own: what ran is cut off, in its transcript.
@@ -272,6 +323,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         if ($menu ne '') { if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; $draw->() } next }
         next if $picker;
+        # A number opens the session in that place of the list; what is
+        # written there begins one.
+        if ($list) {
+            if ($key =~ /^[1-9]$/ && $typed eq '' && $jobs[$key - 1]) { logged("opened $key"); $opens->($key - 1) }
+            elsif ($key =~ /[\r\n]/) { logged('task', $typed); $typed = ''; $draw->() }
+            else { $typed .= $key; $draw->() }
+            next;
+        }
         # Ctrl+S puts what is typed aside, and brings it back.
         if ($key eq "\x13") { logged('stash'); if ($typed ne '') { ($stash, $typed) = ($typed, '') } elsif ($stash ne '') { ($typed, $stash) = ($stash, '') } $draw->(); next }
         if ($key eq "\x15") { $typed = ''; $draw->(); next }
@@ -288,7 +347,53 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # A new conversation, as /clear begins one: told the Terminal.
         # Told `slow`, the next /clear tells the Terminal only after the
         # message that follows it, as a slow hook of Claude Code's does.
-        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
+        if ($line eq '/clear' && defined $shown) {
+            # In the background the same process goes on, and nothing but its
+            # file tells which session it has now.
+            my $job = $jobs[$shown];
+            $job->{session} = $session = sprintf('%08x-4444-4444-8444-%012x', $job->{pid}, time);
+            $file = "$home/projects/stand-in/$session.jsonl";
+            print "\e]7501;state=working:app=claude-code\e\\";
+            $entry->($job->{pid}, kind => 'bg', sessionId => $session, jobId => $job->{id}, name => $name);
+            $title->('Claude Code'); print "\e]7501;state=idle:app=claude-code\e\\"; $title->($name);
+            $say->('cleared'); next;
+        }
+        # Another begun in the background, with words of its own.
+        if ($line =~ /^start (\S+) (.+)$/) {
+            my ($called, $words) = ($1, $2);
+            my $job = $jobs[$start->($called)];
+            open my $to, '>>', "$home/projects/stand-in/$job->{session}.jsonl"; my $k = $job->{id};
+            print $to $json->encode({ type => 'user', uuid => "ju-$k", timestamp => '2026-12-16T14:00:00.000Z', message => { role => 'user', content => $words } }), "\n";
+            print $to $json->encode({ type => 'assistant', uuid => "ja-$k", timestamp => '2026-12-16T14:00:02.000Z', message => { id => "msg_$k", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Background answer to: $words" }] } }), "\n";
+            close $to;
+            $say->('started'); next;
+        }
+        # Left for the list: what the Terminal showed goes on in the
+        # background, the first time in a session of its own there. `told`:
+        # with the hook of Moonship's before 0.19.1, that tells this Terminal
+        # of it. `late`: what tells of it is written down a moment after.
+        if ($line =~ /^park(?: (\S+)(?: (told|late))?)?$/) {
+            if (!defined $shown && !defined $parked) {
+                my ($called, $how) = ($1 // 'Alpha', $2 // '');
+                $parked = $start->($called, $file);
+                my $own = $session;
+                my $down = sub { $entry->($$, kind => 'interactive', sessionId => $own, name => $called, parkedJobId => $jobs[$parked]{id}) };
+                $down->() unless $how eq 'late';
+                $lists->();
+                if ($how eq 'late') { select undef, undef, undef, 0.4; $down->() }
+                if ($how eq 'told') { $session = $jobs[$parked]{session}; $report->($jobs[$parked]{pid}) }
+            } else { $lists->() }
+            next;
+        }
+        # The session shown is called something else from now on.
+        if ($line =~ /^name (\S+)$/ && defined $shown) {
+            my $job = $jobs[$shown]; $job->{name} = $name = $1;
+            $entry->($job->{pid}, kind => 'bg', sessionId => $session, jobId => $job->{id}, name => $name);
+            $title->($name); $say->('named'); next;
+        }
+        # Suspended and back: its Status goes, and comes again.
+        if ($line eq 'suspend') { print "\e]7501;state=clear\e\\"; select undef, undef, undef, 0.5; print "\e]7501;state=idle:app=claude-code\e\\"; $say->('back'); next }
+        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; logged("session $session"); if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
         if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }
         # Asks what the test wrote, as the tool AskUserQuestion is given it.

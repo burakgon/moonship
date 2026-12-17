@@ -3,7 +3,9 @@
 //! the Core what the Program Resume Protocol has a program tell its
 //! terminal. A hook has no terminal to write to, so it tells the Core.
 //! Where Moonship's skill is set up, the hook also tells claude that it
-//! runs in a Moonship Terminal, and which.
+//! runs in a Moonship Terminal, and which. And what Claude Code writes down
+//! of the sessions that run, which tells what a Terminal shows once its
+//! Claude Code left its session to the background.
 
 use crate::{agents, cli, core, hooks, json, resume, sys, wire};
 use std::io::Read;
@@ -31,6 +33,11 @@ pub fn hook() {
 }
 
 fn tell(deadline: Instant) -> Option<()> {
+    // A session in the background has the environment of the Terminal that
+    // Claude Code's service was first started from, which may never show it.
+    if std::env::var("CLAUDE_CODE_SESSION_KIND").is_ok_and(|kind| kind == "bg") {
+        return None;
+    }
     let terminal: u32 = std::env::var("MOONSHIP_TERMINAL").ok()?.parse().ok()?;
     let token = std::env::var("OSC7577_TOKEN").ok()?;
     let event = event(deadline)?;
@@ -92,6 +99,53 @@ fn agent() -> Option<sys::Pid> {
         pid = process.parent;
     }
     None
+}
+
+/// A session that runs, as Claude Code writes it down under the number of
+/// its process.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Session {
+    pub id: String,
+    /// What Claude Code calls it, which titles the Terminal that shows it.
+    pub name: String,
+    pub folder: String,
+    /// It runs in the background: its process has no Terminal.
+    pub background: bool,
+    /// Its process left it to one in the background, and shows that one,
+    /// another of them, or the list of them all.
+    pub left: bool,
+}
+
+/// What is written down of a session takes about 1 KB: no file is read that
+/// is larger than this.
+const SESSION_MAX: u64 = 64 << 10;
+
+/// The session process `pid` runs, if Claude Code wrote one down.
+pub fn session(pid: sys::Pid) -> Option<Session> {
+    written(&home()?.join("sessions").join(format!("{pid}.json")))
+}
+
+/// The sessions called `name` that run in the background, each by its
+/// process: none without a name.
+pub fn in_background(name: &str) -> Vec<(sys::Pid, Session)> {
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let files = home().and_then(|home| std::fs::read_dir(home.join("sessions")).ok()).into_iter().flatten().flatten();
+    let pids = files.filter_map(|file| file.file_name().to_str()?.strip_suffix(".json")?.parse().ok());
+    let found = pids.filter_map(|pid| Some((pid, session(pid)?)));
+    // One that was killed left its file behind.
+    found.filter(|(pid, session)| session.background && session.name == name && sys::process(*pid).is_some()).collect()
+}
+
+fn written(file: &Path) -> Option<Session> {
+    if !std::fs::metadata(file).is_ok_and(|file| file.is_file() && file.len() <= SESSION_MAX) {
+        return None;
+    }
+    let written = json::parse(&std::fs::read_to_string(file).ok()?)?;
+    let word = |key: &str| written.get(key).and_then(json::Value::as_str).unwrap_or_default().to_owned();
+    let (id, name, folder) = (word("sessionId"), word("name"), word("cwd"));
+    resume::uuid(&id).then(|| Session { id, name, folder, background: word("kind") == "bg", left: !word("parkedJobId").is_empty() })
 }
 
 /// The command of Moonship's hook: run only in a Moonship Terminal, by the

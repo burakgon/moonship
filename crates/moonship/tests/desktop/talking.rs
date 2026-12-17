@@ -562,6 +562,51 @@ fn a_conversation_in_a_terminal_shows_as_a_chat_and_back_while_its_agent_works_o
     until(|| !app.scene().contains("\ntalk-") && !app.scene().contains("\nbutton show-"));
 }
 
+/// Claude Code leaves a conversation to the background, where it goes on in
+/// another session, and shows a list of those, then one of them: the chat is
+/// never of another than its Terminal shows.
+#[test]
+fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
+    let host = Client::new();
+    let (id, say) = typed_claude(&host);
+    say("box", "boxed");
+    say("start Burns early burns", "started");
+    let mut app = open(&host);
+    app.ask("focus in");
+    let chat = |app: &mut App, words: &str| {
+        see(app, "\nbutton show-chat ");
+        until(|| {
+            app.click("button show-chat");
+            app.scene().contains("\ntalk-text ")
+        });
+        see(app, words);
+    };
+    chat(&mut app, "Terminal answer to: begun in a terminal");
+    // Its list has nothing to talk with: the Terminal, where one is chosen.
+    host.ok(&["write", &id, "park Landing\r"]);
+    until(|| !app.scene().contains("\ntalk-") && !app.scene().contains("\nbutton show-"));
+    host.ok(&["write", &id, "1"]);
+    chat(&mut app, "Background answer to: early burns");
+    assert!(!app.scene().contains("begun in a terminal"), "{}", app.scene());
+    // What is written goes to the one shown.
+    app.ask("commit and land");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "Terminal answer to: and land");
+    // A window that looks again only once yet another is shown, as one that
+    // slept, has the chat of that one, and nothing of the one before.
+    app.hold(true);
+    host.ok(&["write", &id, "park\r"]);
+    until(|| !host.ok(&["layout"]).contains("talks "));
+    host.ok(&["write", &id, "2"]);
+    until(|| host.ok(&["layout"]).contains("talks "));
+    app.hold(false);
+    see(&mut app, "Terminal answer to: begun in a terminal");
+    assert!(!app.scene().contains("early burns") && !app.scene().contains("and land"), "{}", app.scene());
+    app.ask("commit and back");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "Terminal answer to: and back");
+}
+
 #[test]
 fn a_conversation_in_a_terminal_of_another_computer_shows_as_a_chat_too() {
     let pair = Pair::new();

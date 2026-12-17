@@ -4,9 +4,11 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel as Inbox
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -233,6 +235,23 @@ class ChatGrowthTest {
             return true
         }
         override fun close() {}
+    }
+
+    @Test fun whatIsAskedOfAConversationInItsTerminalNamesItAlsoWhenItGoesAgain() = runBlocking<Unit> {
+        val loop = Loop()
+        val line = ChatLine(4, "test", "phone", meant = "s1")
+        val asked = launch(start = CoroutineStart.UNDISPATCHED) { line.send("Go on", key = "k1") }
+        line.connect { opening, _, _ -> loop.write(opening); loop }
+        line.connect { opening, _, _ -> loop.write(opening); loop }
+        val said = loop.said.filter { it.optString("do") == "send" }
+        assertEquals(listOf("s1", "s1"), said.map { it.getString("for") })
+        asked.cancel()
+        val own = Loop()
+        val chat = ChatLine(4, "test", "phone")
+        chat.connect { opening, _, _ -> own.write(opening); own }
+        val stop = launch(start = CoroutineStart.UNDISPATCHED) { chat.stop() }
+        assertFalse(own.said.last().has("for"))
+        stop.cancel()
     }
 
     @Test fun growthThatDoesNotFitAsksForTheItemWholeAndAnotherEpochDropsAll() {

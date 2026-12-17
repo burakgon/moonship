@@ -233,6 +233,10 @@ pub struct Message<'a> {
     pub steer: bool,
 }
 
+/// Why what a person said or chose isn't taken where a conversation goes on
+/// in its Terminal.
+pub const ELSEWHERE: &str = "The Terminal shows something else now.";
+
 pub trait Driver {
     /// Whether the agent works, in a turn or in the background: a chat
     /// is quiet only when not.
@@ -294,6 +298,11 @@ pub trait Driver {
     /// gives way to a chat that starts there.
     fn follows(&self) -> bool {
         false
+    }
+    /// Whether what a client asks for the conversation with `session` is for
+    /// this one: what a Terminal shows may have changed by the time it comes.
+    fn serves(&mut self, _session: &str) -> bool {
+        true
     }
     /// Whether the program is to end: what it showed is gone.
     fn over(&self) -> bool {

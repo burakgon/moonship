@@ -128,6 +128,9 @@ impl Talks {
             match talks.iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
                 Some(talk) => {
                     talk.seen = Instant::now();
+                    if talk.followed && talk.session.as_deref() != bar.talk_of(id) {
+                        talk.session = bar.talk_of(id).map(str::to_owned);
+                    }
                     if talk.resting() {
                         talk.wake(view);
                     }

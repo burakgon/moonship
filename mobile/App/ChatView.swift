@@ -89,12 +89,10 @@ struct ChatView: View {
             feed.showTerminal = { computer?.showTalk(id, as: .terminal, choosing: false) }
             // What waited on this phone goes, also where a question stands in
             // the composer's place.
-            if let chat = terminal.conversation { feed.resume(chat: chat) }
+            resume()
         }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
-        .onChange(of: terminal.conversation) {
-            if let chat = terminal.conversation { feed.resume(chat: chat) }
-        }
+        .onChange(of: terminal.conversation) { resume() }
         // A followed conversation that ended gives the Terminal back.
         .onChange(of: terminal.chatID == nil && (feed.gone || feed.state?.phase == "ended"), initial: true) {
             if $1 { host.endTalk(terminal.id) }
@@ -106,6 +104,13 @@ struct ChatView: View {
                 composing = false
             }
         }
+    }
+
+    /// What is asked from here on is meant for the conversation shown now.
+    private func resume() {
+        guard let chat = terminal.conversation else { return }
+        feed.session.meant = terminal.followed ? chat : nil
+        feed.resume(chat: chat)
     }
 }
 

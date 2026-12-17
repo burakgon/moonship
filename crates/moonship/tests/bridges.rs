@@ -1058,6 +1058,11 @@ impl App {
     fn click(&mut self, what: &str) {
         self.ask(&format!("click-on {what}"));
     }
+    /// Stops the window where it is, or lets it go on.
+    fn hold(&self, held: bool) {
+        let signal = if held { "-STOP" } else { "-CONT" };
+        assert!(Command::new("kill").args([signal, &self.child.id().to_string()]).status().unwrap().success());
+    }
     fn right_click(&mut self, what: &str) {
         let (x, y) = self.center_of(what);
         self.ask(&format!("mouse down 1 {x} {y}"));

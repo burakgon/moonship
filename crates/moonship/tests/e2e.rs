@@ -9990,6 +9990,15 @@ fn claudes_hook_ends_within_a_second_says_nothing_and_starts_no_moonship() {
         took
     };
     let run = ms.dir.join("run");
+    // A session in the background has the variables of a Terminal that need
+    // not show it: its hook ends before it has read a thing.
+    let mut background = ms.command(&["hook", "claude"]);
+    background.env("MOONSHIP_TERMINAL", &a).env("OSC7577_TOKEN", "A".repeat(43)).env("CLAUDE_CODE_SESSION_KIND", "bg");
+    let (reader, kept) = std::io::pipe().unwrap();
+    let started = Instant::now();
+    let told = background.stdin(reader).output().unwrap();
+    assert!(told.status.success() && told.stdout.is_empty() && started.elapsed() < Duration::from_millis(500), "{told:?}");
+    drop(kept);
     // Taken as soon as it is whole, whether or not the input ends.
     assert!(hook(&run, true, event, false) < Duration::from_millis(500));
     // A Core that does not answer, an event that never comes, one that is

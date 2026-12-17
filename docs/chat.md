@@ -25,6 +25,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which serves the same
   socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends when the
   Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one serves both.
+  Which conversation a Terminal shows (0.19.1): the one its program told of (OSC 7577, or the hook), until that program
+  takes its Status back. Claude Code does as it leaves a session to the background (`←`), where the session goes on in a
+  process of its own, under another id, with a transcript that begins with a copy. From then on `talks` has the
+  Terminal only once the one it shows is found: the session in the background whose name, in what Claude Code writes
+  down of those that run (`sessions/PID.json`), is the Terminal's title, and no other has that name. A list of sessions
+  has no Status, and no chat. A follower is of one process: it ends when the Terminal shows another's conversation,
+  and before it types anything there it asks whether the Terminal shows its own still.
   `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
@@ -208,6 +215,10 @@ Every request has a `key` the client makes up (a UUID; the program takes 1 to 96
 key again gives the same answer and does nothing twice. A `send`'s key stays with its message, so this holds after a
 restart of the program too. Answers: `{"re":KEY,"ok":true,…}` or `{"re":KEY,"error":"Words a person can read."}`; what a
 request changed is told before its answer.
+
+A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
+in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
+other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
 
     {"key","do":"send","text","files":[FILE_ID],"when":"now|after"}     now: read at the agent's next step; after: in the queue
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets

@@ -105,6 +105,9 @@ class ChatLine(
     private val app: String,
     private val by: String,
     private val last: Int = 40,
+    /** The session of a conversation that goes on in its Terminal. What is asked is meant for it: should the Terminal
+     * show another by the time it comes there, it is refused (0.19.1). */
+    private val meant: String? = null,
 ) {
     var hello: ChatHello? = null
         private set
@@ -183,6 +186,7 @@ class ChatLine(
     suspend fun ask(request: JSONObject): JSONObject {
         val key = request.optString("key").ifEmpty { UUID.randomUUID().toString() }
         request.put("key", key)
+        if (meant != null) request.put("for", meant)
         val existing = waiting[key]
         val pending = existing ?: Pending(request, CompletableDeferred()).also { waiting[key] = it }
         if (existing == null) pipe?.write(line(request))

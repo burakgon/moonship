@@ -4,7 +4,7 @@
 //! holds the items since the last turn began and an index of the rest;
 //! older items are read from the journal when asked for.
 
-use super::drive::{Driver, Event, Message};
+use super::drive::{Driver, ELSEWHERE, Event, Message};
 use super::journal::{self, Journal, Seen};
 use super::js::{self, J};
 use std::collections::{HashMap, VecDeque};
@@ -997,6 +997,8 @@ impl Talk {
         let reads = matches!(what, "page" | "item" | "commands");
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "file" | "part") {
             Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
+        } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
+            Err(ELSEWHERE.to_owned())
         } else {
             match what {
                 "send" => self.send(who, &key, request, driver),
@@ -1450,6 +1452,9 @@ mod tests {
         fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
             Ok(())
         }
+        fn serves(&mut self, session: &str) -> bool {
+            session == "this"
+        }
     }
 
     /// A conversation with a journal in a folder of its own, which goes
@@ -1521,6 +1526,22 @@ mod tests {
         let answer = t.request(&person(), &request(r#"{"key":"k","do":"item","id":"i1"}"#), &mut d);
         assert!(answer.len() <= 4 << 20, "{}", answer.len());
         assert!(answer.contains(r#""cut":true"#));
+    }
+
+    #[test]
+    fn what_is_meant_for_another_conversation_does_nothing_here() {
+        let mut t = talk("another");
+        let mut d = Taker::default();
+        t.put(request(r#"{"id":"i3","kind":"ask","of":"allow","title":"Run?","choices":[{"id":"allow","name":"Allow"}],"state":"open"}"#));
+        for (key, what) in [("a", r#""do":"send","text":"hello""#), ("b", r#""do":"answer","ask":"i3","choice":"allow""#), ("c", r#""do":"stop""#)] {
+            let answer = t.request(&person(), &request(&format!(r#"{{"key":"{key}",{what},"for":"another"}}"#)), &mut d);
+            assert_eq!(answer, format!(r#"{{"re":"{key}","error":"The Terminal shows something else now."}}"#));
+        }
+        assert!(d.sent.is_empty() && d.answered.is_empty() && t.recent(5).len() == 1);
+        for what in [r#"{"key":"d","do":"answer","ask":"i3","choice":"allow","for":"this"}"#, r#"{"key":"e","do":"send","text":"hello","for":"this"}"#] {
+            assert!(t.request(&person(), &request(what), &mut d).contains(r#""ok":true"#));
+        }
+        assert_eq!((d.sent.len(), d.answered.len()), (1, 1));
     }
 
     #[test]

@@ -130,6 +130,11 @@ public final class ChatSession {
     private let app: String
     public let by: String
     private let last: Int
+    /// The session of a conversation that goes on in its Terminal. What is
+    /// asked is meant for it: should the Terminal show another by the time
+    /// it comes there, it is refused (0.19.1).
+    public var meant: String?
+
     private weak var bridge: Bridge?
     private var stream: UInt32?
     private var buffer = Data()
@@ -180,6 +185,7 @@ public final class ChatSession {
     public func request(_ line: [String: Any], key: String = UUID().uuidString) async throws -> [String: ChatValue] {
         var line = line
         line["key"] = key
+        if let meant { line["for"] = meant }
         return try await withCheckedThrowingContinuation { done in
             if let earlier = requests[key] {
                 earlier.done.resume(throwing: CancellationError())

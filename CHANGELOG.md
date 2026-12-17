@@ -17,6 +17,9 @@
 
 ### Put right
 
+- A chat always shows the conversation its terminal shows. When you press ← in Claude Code, your session goes on in the background as a new one, and the chat used to stay with the old one. Now it goes along: there is none while the list of sessions is open, and whichever you open has its own.
+- You can write to a Claude Code session that has a name from the chat, and answer what it asks.
+- A message meant for one conversation is never typed into another. If the terminal shows something else by the time it arrives, as after a lost connection, your words come back to where you wrote them.
 - Pressing Return or Answer on “Something else…” with nothing written no longer stops the agent. Only Skip, Stop and Esc pass a question over, and what you wrote for it stays in the composer when that stops the agent.
 - Your own answer has a field of its own in its row: it wraps, the mouse works in it, and the message you had begun in the composer is there afterwards.
 - Allowing something leaves what you had begun to write in the composer. Along with a no it goes to the agent, now to Antigravity, too.

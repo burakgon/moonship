@@ -7,9 +7,10 @@ mod agent_tab;
 mod conversations;
 mod line_editor;
 mod projects;
+use crate::claude;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
-use crate::layout::{self, Layout, Resume};
+use crate::layout::{self, Background, Layout, Resume};
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::restore;
 use crate::resume;
@@ -279,6 +280,9 @@ struct Core {
     /// A Terminal has had output since the Terminals were last asked
     /// whether they had gone quiet: they will be, in a moment.
     settling: bool,
+    /// The Terminals it is being found out of which conversation they show,
+    /// with how often it was tried.
+    looks: BTreeMap<u32, usize>,
     /// Finds still stepping through a Terminal's history, one slice a turn.
     finds: Vec<PendingFind>,
     /// What sockets are read into, made once.
@@ -377,6 +381,18 @@ impl Core {
         for (&id, t) in &self.terminals {
             self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
         }
+        // What sessions in the background told a Terminal that need not show
+        // them, as the hook of before did; then what those Terminals show
+        // whose Claude Code left its own to the background.
+        for (pid, started) in self.layout.resume_owners() {
+            if claude::session(pid).is_some_and(|session| session.background) {
+                self.layout.forget_resumes(pid, |r| r.started == started);
+            }
+        }
+        for &id in &ids {
+            self.check_left(id);
+            self.find_shown(id);
+        }
         self.keep_layout();
     }
 
@@ -433,6 +449,10 @@ impl Core {
             None => self.layout.void_resumes(heard.pid),
             Some(report) => {
                 let Some(owner) = sys::process(heard.pid) else { return };
+                // The hook of before told of sessions in the background, too.
+                if claude::session(heard.pid).is_some_and(|session| session.background) {
+                    return;
+                }
                 let (argv, cwd) = match report {
                     resume::Report::Clear => (Vec::new(), None),
                     resume::Report::Set { argv, cwd } => (argv, cwd),
@@ -464,7 +484,9 @@ impl Core {
         if !self.live(id) {
             return Reply::Failed { reason: format!("no terminal {id}") };
         }
-        let Some((pid, session, folder)) = self.layout.conversation(id) else {
+        // One in the background goes on there: no other can take it up.
+        let own = self.layout.teller(id).is_some_and(|(_, own)| own);
+        let Some((pid, session, folder)) = self.layout.conversation(id).filter(|_| own) else {
             return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation to go on with.".into() };
         };
         // Its program ends for this: never in the middle of its work, nor
@@ -491,11 +513,80 @@ impl Core {
         }
     }
 
-    /// The Claude Code conversation in Terminal `id`, for a follower that
+    /// Whether Claude Code in Terminal `id` left its conversation to the
+    /// background, where nothing in the Terminal tells: under tmux, and
+    /// while no Core ran.
+    fn check_left(&mut self, id: u32) {
+        if let Some((pid, true)) = self.layout.teller(id)
+            && claude::session(pid).is_some_and(|session| session.left)
+        {
+            self.left(id);
+            self.look_for(id, 0);
+        }
+    }
+
+    /// Claude Code in Terminal `id` took back its Status: it ends, or left
+    /// its conversation and shows its list of those in the background. Which
+    /// it shows from here on isn't known until it is found: never that of
+    /// before, as a chat shows what its Terminal does.
+    fn left(&mut self, id: u32) {
+        let talks = self.layout.talks();
+        self.layout.leave(id, None);
+        self.looks.remove(&id);
+        self.layout_changed |= self.layout.talks() != talks;
+    }
+
+    /// Finds out in a moment what Terminal `id` shows: a title goes with its
+    /// Status, but comes after it.
+    fn look_for(&mut self, id: u32, tries: usize) {
+        if let Some(&delay) = LOOKS.get(tries) {
+            self.looks.insert(id, tries);
+            let _ = self.kq.after(LOOK + id as usize, delay);
+        }
+    }
+
+    /// Finds which conversation Terminal `id` shows since its Claude Code
+    /// left its own: that one again, or the one in the background its title
+    /// names. None in the list, which has no Status, nor where two have that
+    /// name: a chat missed is found in the Terminal, a wrong one misleads.
+    fn find_shown(&mut self, id: u32) {
+        let Some(tries) = self.looks.remove(&id) else { return };
+        let (Some((teller, false)), Some(t)) = (self.layout.teller(id), self.terminals.get(&id)) else { return };
+        let talks = self.layout.talks();
+        let found = match self.layout.shown_from_background(id) {
+            // The same process goes on, after `/clear` in another session.
+            Some(pid) => claude::session(pid).filter(|session| session.background).map(|session| (pid, session)),
+            None if t.screen.records().is_empty() => return,
+            None => match claude::session(teller) {
+                // As after it was suspended.
+                Some(own) if !own.left => {
+                    self.layout.come_back(id);
+                    self.layout_changed |= self.layout.talks() != talks;
+                    return;
+                }
+                Some(_) => {
+                    let mut named = claude::in_background(t.screen.title().trim());
+                    let one = named.pop();
+                    one.filter(|_| named.is_empty())
+                }
+                None => None,
+            },
+        };
+        if let Some((pid, _)) = found {
+            self.hear_end(pid);
+        } else {
+            self.look_for(id, tries + 1);
+        }
+        self.layout.leave(id, found.map(|(pid, session)| Background { pid, session: session.id, folder: session.folder }));
+        self.layout_changed |= self.layout.talks() != talks;
+    }
+
+    /// The Claude Code conversation Terminal `id` shows, for a follower that
     /// shows it as a chat: its session, folder and process, and the
     /// Terminal's Status. Failed once the Terminal, its conversation or
     /// its program is gone, or a chat holds it: the follower ends.
-    fn talk(&self, id: u32) -> Reply {
+    fn talk(&mut self, id: u32) -> Reply {
+        self.check_left(id);
         let Some(terminal) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
             return Reply::Failed { reason: format!("no terminal {id}") };
         };
@@ -528,6 +619,13 @@ impl Core {
             }
         }
         let (chats, talks) = (self.layout.chats(), self.layout.talks());
+        if running.is_none() {
+            for id in self.layout.terminals() {
+                if self.layout.shown_from_background(id) == Some(pid) {
+                    self.left(id);
+                }
+            }
+        }
         if self.layout.forget_resumes(pid, |r| Some(r.started) != running) {
             self.memory_changed = true;
             self.restore_changed = true;
@@ -639,6 +737,7 @@ impl Core {
             restore_changed: true,
             following: BTreeSet::new(),
             settling: false,
+            looks: BTreeMap::new(),
             finds: Vec::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
         };
@@ -715,6 +814,7 @@ impl Core {
                 let _ = self.kq.after(ev.ident, GRACE);
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
+            (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -1545,7 +1645,7 @@ impl Core {
             self.settling = self.kq.after(SETTLE, Duration::from_secs(1)).is_ok();
         }
         let Some(t) = self.terminals.get_mut(&id) else { return };
-        let (before, before_title) = (t.screen.records_version(), t.screen.title_version());
+        let (before, before_title, before_cleared) = (t.screen.records_version(), t.screen.title_version(), t.screen.records_cleared());
         // Watchers and the Keeper count the original PTY bytes. Only the
         // screen and viewers see a redraw aligned to the new columns.
         let adjusted = if t.repaint.is_some() {
@@ -1565,6 +1665,7 @@ impl Core {
         t.received += bytes.len() as u64;
         let events = t.screen.take_events();
         let records_changed = t.screen.records_version() != before;
+        let cleared = t.screen.records_cleared() != before_cleared;
         let mut changed = records_changed || t.screen.title_version() != before_title;
         if records_changed {
             self.memory_changed |= self.layout.set_gone(id, false);
@@ -1583,6 +1684,13 @@ impl Core {
         if dropped_gone {
             let reset = self.layout.judge(id, None);
             self.checkpoint_after_drop(id, reset && records_empty);
+        }
+        if cleared {
+            self.left(id);
+        }
+        // Looked for anew with each change, but for one that is about to be.
+        if changed && self.looks.get(&id) != Some(&0) && self.layout.teller(id).is_some_and(|(_, own)| !own) {
+            self.look_for(id, 0);
         }
         // Whatever ran in front and is gone is over before what the output
         // asks for is heard.
@@ -2486,6 +2594,14 @@ fn asks_for_trust(screen: &vt::Screen) -> bool {
 /// The timer that asks the Terminals whether they have gone quiet: no
 /// program's pid.
 const SETTLE: usize = 0;
+
+/// The timers that look for what a Terminal shows: the first is this, then
+/// one for each Terminal, above every process's number.
+const LOOK: usize = 1 << 40;
+
+/// How long after a Terminal's title or Status changed it is looked for, and
+/// again while it isn't found: a session just begun has its name later.
+const LOOKS: [Duration; 4] = [Duration::from_millis(250), Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(10)];
 /// Less output than this in the second before, and a Terminal is quiet:
 /// a spinner or a clock is.
 const QUIET: u64 = 4 << 10;

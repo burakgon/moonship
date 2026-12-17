@@ -44,6 +44,8 @@ extension ChatFeed {
                     ["do": "send", "text": entry.text, "files": entry.files, "when": entry.when], key: entry.key)
             } catch ChatFailure.refused(let words) {
                 problemWithSend = words
+                // Words that did not go are where they were written.
+                draft = draft.isEmpty ? entry.text : entry.text + "\n\n" + draft
             } catch { return }
             ChatOutbox.save(ChatOutbox.entries(chat).filter { $0.key != entry.key }, chat)
             outbox = ChatOutbox.entries(chat)

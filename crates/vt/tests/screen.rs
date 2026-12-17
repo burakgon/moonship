@@ -1440,8 +1440,13 @@ fn records_have_ids_and_clearing_one_clears_those_beneath_it() {
     assert_eq!(s.records().len(), 5, "an id of exactly 128 bytes counts");
     s.feed(&report("state=clear:id=a"));
     assert_eq!(ids(&s)[..2], [("".into(), Status::Working), ("ab".into(), Status::Done)]);
+    assert_eq!(s.records_cleared(), 0);
     s.feed(&report("state=clear"));
-    assert_eq!(s.records(), []);
+    assert_eq!((s.records(), s.records_cleared()), (&[][..], 1));
+    // Each time every one is forgotten is counted, also where others come
+    // in the same breath, so that one can tell it from a change.
+    s.feed(&[report("state=working"), report("state=clear"), report("state=working")].concat());
+    assert_eq!((s.records().len(), s.records_cleared()), (1, 2));
 }
 
 #[test]

@@ -271,6 +271,9 @@ impl Host {
                     }
                 } else if fd == self.listener.as_raw_fd() {
                     self.accept();
+                    // Before the first is answered: what is followed may be
+                    // over since the last one left.
+                    self.driver.clients(self.clients.len());
                 } else if fd == 0 && self.interactive && event.filter == sys::EVFILT_READ {
                     self.keys();
                 } else if self.clients.contains_key(&fd) {

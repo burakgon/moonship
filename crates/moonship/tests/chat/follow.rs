@@ -772,3 +772,211 @@ fn the_terminal_s_status_says_whether_it_works_with_or_without_a_turn_written_do
     let quiet = client.until(|l| l.contains(r#""state":{"phase":"quiet""#)).pop().unwrap();
     assert!(!quiet.contains(r#""stop""#), "{quiet}");
 }
+
+/// The prompt under Claude Code's list of sessions, where words begin
+/// another.
+const LIST: &str = "❯ describe a task for a new session";
+
+/// Whether the Sidebar tells of a conversation in Terminal `id` that a chat
+/// can show, waited for.
+fn offered(ms: &Moonship, id: &str, wanted: bool) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while ms.ok(&["layout"]).lines().any(|l| l.strip_prefix("talks ").is_some_and(|ids| ids.split([' ', ',']).any(|one| one == id))) != wanted {
+        assert!(Instant::now() < deadline, "offered should be {wanted}: {}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What a client of Terminal `id`'s chat is first told, until `words` are in
+/// it: none of `others`.
+fn reads(ms: &Moonship, id: &str, words: &str, others: &[&str]) -> Client {
+    let (client, first) = Client::reach(ms, id);
+    let first = first.join("\n");
+    assert!(first.contains(words), "no {words:?} in {first}");
+    assert!(others.iter().all(|other| !first.contains(other)), "one of {others:?} in {first}");
+    client
+}
+
+#[test]
+fn a_chat_shows_the_conversation_its_terminal_shows_once_claude_code_left_its_own_to_the_background() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    say(&ms, &id, "start Burns early burns", "started", 1);
+    let mut client = reads(&ms, &id, "begun in the terminal", &["early burns"]);
+    // Left for the list: there is no conversation to show, and none of before.
+    ms.ok(&["write", &id, "park Alpha\r"]);
+    shows(&ms, &id, LIST);
+    assert!(client.ends(), "the chat of the conversation that was left ends");
+    offered(&ms, &id, false);
+    let none = ms.command(&["chat", "connect", &id]).stdin(Stdio::null()).output().unwrap();
+    assert!(!none.status.success() || String::from_utf8_lossy(&none.stdout).contains("holds no chat"), "{none:?}");
+    // Opened again, it goes on in a session of its own there.
+    ms.ok(&["write", &id, "\x1b"]);
+    offered(&ms, &id, true);
+    say(&ms, &id, "said in the background", "answered", 1);
+    let mut client = reads(&ms, &id, "Terminal answer to: said in the background", &["early burns"]);
+    assert!(client.ask(r#"{"do":"send","text":"from the chat","files":[],"when":"now"}"#).contains(r#""ok":true"#));
+    client.until(|l| l.contains("Terminal answer to: from the chat"));
+    // Another from the list has a chat of its own, with nothing of this one.
+    ms.ok(&["write", &id, "park\r"]);
+    shows(&ms, &id, LIST);
+    assert!(client.ends());
+    offered(&ms, &id, false);
+    ms.ok(&["write", &id, "1"]);
+    offered(&ms, &id, true);
+    let mut client = reads(&ms, &id, "Background answer to: early burns", &["begun in the terminal", "from the chat"]);
+    // Its name changes, and it is the same one; begun anew there, it goes on
+    // in the same chat.
+    say(&ms, &id, "name Landing", "named", 1);
+    say(&ms, &id, "/clear", "cleared", 1);
+    client.until(|l| l.contains("A new conversation began in the Terminal."));
+    say(&ms, &id, "after clear", "answered", 3);
+    client.until(|l| l.contains("Terminal answer to: after clear"));
+    // The next Core finds the same, after an update and after a crash.
+    ms.ok(&["handoff"]);
+    offered(&ms, &id, true);
+    reads(&ms, &id, "Terminal answer to: after clear", &["begun in the terminal", "from the chat"]);
+    assert!(Command::new("kill").args(["-9", &ms.core_pid()]).status().unwrap().success());
+    offered(&ms, &id, true);
+    reads(&ms, &id, "Terminal answer to: after clear", &["begun in the terminal", "from the chat"]);
+    ms.ok(&["write", &id, "park\r"]);
+    shows(&ms, &id, LIST);
+    offered(&ms, &id, false);
+    ms.ok(&["handoff"]);
+    std::thread::sleep(Duration::from_millis(600));
+    offered(&ms, &id, false);
+}
+
+#[test]
+fn no_chat_is_offered_while_it_cannot_be_told_which_conversation_a_terminal_shows() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    say(&ms, &id, "start Burns early burns", "started", 1);
+    say(&ms, &id, "start Alpha of the same name", "started", 2);
+    ms.ok(&["write", &id, "park Alpha\r"]);
+    shows(&ms, &id, LIST);
+    offered(&ms, &id, false);
+    // Two have the name the Terminal shows: it may be either.
+    ms.ok(&["write", &id, "\x1b"]);
+    shows(&ms, &id, "❯ Try \"refactor <filepath>\"");
+    std::thread::sleep(Duration::from_millis(1600));
+    offered(&ms, &id, false);
+    let none = ms.command(&["chat", "connect", &id]).stdin(Stdio::null()).output().unwrap();
+    assert!(!String::from_utf8_lossy(&none.stdout).contains("ready"), "{none:?}");
+    // It gets a name of its own: the Terminal and what Claude Code wrote
+    // down tell which it is.
+    say(&ms, &id, "name Landing", "named", 1);
+    offered(&ms, &id, true);
+    reads(&ms, &id, "begun in the terminal", &["early burns", "of the same name"]);
+    // One whose process was killed is in the list no longer.
+    ms.ok(&["write", &id, "park\r"]);
+    shows(&ms, &id, LIST);
+    ms.ok(&["write", &id, "1"]);
+    offered(&ms, &id, true);
+    reads(&ms, &id, "early burns", &["begun in the terminal"]);
+}
+
+#[test]
+fn a_message_never_goes_into_the_list_of_sessions_nor_into_another_conversation() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    say(&ms, &id, "start Burns early burns", "started", 1);
+    // Sent the moment the list stands there, before the chat heard of it.
+    for round in 0..4 {
+        let (mut client, _) = Client::reach(&ms, &id);
+        ms.ok(&["write", &id, "park Alpha\r"]);
+        shows(&ms, &id, LIST);
+        client.say(r#"{"key":"k1","do":"send","text":"for the one that was left","files":[],"when":"now"}"#);
+        let mut told = String::new();
+        while let Ok(line) = client.lines.recv_timeout(Duration::from_secs(10)) {
+            told += &line;
+        }
+        // Told that it did not go, if it was heard at all.
+        assert!(!told.contains("for the one that was left") || told.contains(r#""state":"failed","why":"The Terminal shows something else now.""#), "{round}: {told}");
+        shows(&ms, &id, LIST);
+        ms.ok(&["write", &id, "1"]);
+        offered(&ms, &id, true);
+        shows(&ms, &id, "❯ Try \"refactor <filepath>\"");
+    }
+    let told = log(&ms);
+    assert!(!told.contains("pasted") && !told.contains("task"), "{told}");
+}
+
+#[test]
+fn what_is_meant_for_the_conversation_of_before_never_goes_to_the_one_shown_now() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let session = |begun: &str| log(&ms).lines().find_map(|l| l.strip_prefix(begun).map(str::to_owned)).unwrap();
+    let first = session("interactive ");
+    boxed(&ms, &id);
+    let meant = |session: &str, words: &str| format!(r#"{{"do":"send","text":"{words}","for":"{session}"}}"#);
+    let (mut client, _) = Client::reach(&ms, &id);
+    client.ask(&meant(&first, "one"));
+    client.until(|l| l.contains("Terminal answer to: one"));
+    // Begun anew there, it is the same still: named as the client knew it,
+    // and by its new session the moment that is told.
+    ms.ok(&["write", &id, "/clear\r"]);
+    shows(&ms, &id, "cleared");
+    let new = session("session ");
+    let sent = client.ask(&meant(&new, "two"));
+    assert!(sent.contains(r#""ok":true"#), "{sent}");
+    client.until(|l| l.contains("Terminal answer to: two"));
+    client.ask(&meant(&first, "three"));
+    client.until(|l| l.contains("Terminal answer to: three"));
+    // Another is shown: its chat takes nothing that was meant for the first.
+    say(&ms, &id, "start Burns early burns", "started", 1);
+    ms.ok(&["write", &id, "park\r"]);
+    shows(&ms, &id, LIST);
+    ms.ok(&["write", &id, "1"]);
+    offered(&ms, &id, true);
+    let (mut client, _) = Client::reach(&ms, &id);
+    let before = log(&ms);
+    for session in [&first, &new] {
+        let refused = client.ask(&meant(session, "four"));
+        assert!(refused.contains(r#""error":"The Terminal shows something else now.""#), "{refused}");
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(log(&ms), before);
+}
+
+#[test]
+fn what_tells_of_a_session_late_or_of_one_this_terminal_need_not_show_changes_nothing() {
+    for how in ["late", "told"] {
+        let ms = agents();
+        let id = claude_terminal(&ms);
+        boxed(&ms, &id);
+        ms.ok(&["write", &id, &format!("park Alpha {how}\r")]);
+        shows(&ms, &id, LIST);
+        offered(&ms, &id, false);
+        std::thread::sleep(Duration::from_millis(700));
+        offered(&ms, &id, false);
+        ms.ok(&["handoff"]);
+        std::thread::sleep(Duration::from_millis(400));
+        offered(&ms, &id, false);
+        ms.ok(&["write", &id, "\x1b"]);
+        offered(&ms, &id, true);
+        reads(&ms, &id, "begun in the terminal", &[]);
+    }
+}
+
+#[test]
+fn a_claude_code_that_was_suspended_shows_its_own_conversation_again() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let home = ms.dir.join("home/.claude/sessions");
+    std::fs::create_dir_all(&home).unwrap();
+    let pid = log(&ms).lines().find_map(|l| l.strip_prefix("pid ").map(str::to_owned)).unwrap();
+    let session = ms.ok(&["layout"]);
+    assert!(session.contains("talks "), "{session}");
+    let named = std::fs::read_dir(ms.dir.join("home/.claude/projects/stand-in")).unwrap().flatten().next().unwrap().path();
+    let named = named.file_stem().unwrap().to_str().unwrap().to_owned();
+    std::fs::write(home.join(format!("{pid}.json")), format!(r#"{{"pid":{pid},"kind":"interactive","sessionId":"{named}","name":"orbit-c6","cwd":"/"}}"#)).unwrap();
+    ms.ok(&["write", &id, "suspend\r"]);
+    offered(&ms, &id, false);
+    offered(&ms, &id, true);
+    reads(&ms, &id, "begun in the terminal", &[]);
+}

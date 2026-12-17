@@ -95,6 +95,9 @@ pub struct Talk {
     pub terminal: u32,
     /// Whether the conversation goes on in the Terminal's own program.
     pub followed: bool,
+    /// The session of one that is followed, as its computer tells of it now:
+    /// what is asked is meant for it, and for none shown there later.
+    pub session: Option<String>,
     pub route: Connection,
     line: Option<Line>,
     pub conv: Conversation,
@@ -216,6 +219,7 @@ impl Talk {
         Talk {
             terminal,
             followed,
+            session: name.filter(|_| followed).map(str::to_owned),
             route: route.clone(),
             line: Some(Line::open(view, route, terminal, followed)),
             conv: Conversation::default(),
@@ -311,7 +315,10 @@ impl Talk {
     /// Asks the program; the answer comes back as a line with its key.
     pub fn ask(&mut self, request: J) -> String {
         let key = self.new_key();
-        let request = request.with("key", key.as_str());
+        let mut request = request.with("key", key.as_str());
+        if let Some(session) = &self.session {
+            request.set("for", session.as_str());
+        }
         if let Some(line) = &self.line {
             line.say(&request);
         }

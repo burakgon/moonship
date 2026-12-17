@@ -214,6 +214,7 @@ impl Screen {
                 titles: Vec::new(),
                 records: Vec::new(),
                 records_version: 0,
+                cleared: 0,
                 history_lines: HISTORY_LINES,
                 history_bytes: HISTORY_BYTES,
                 encoded: Vec::new(),
@@ -438,6 +439,13 @@ impl Screen {
     /// A number that changes whenever the records do.
     pub fn records_version(&self) -> u64 {
         self.grid.records_version
+    }
+
+    /// How often the program took back everything it had reported of its
+    /// work: a report that comes after, in the same bytes even, is of
+    /// something else.
+    pub fn records_cleared(&self) -> u64 {
+        self.grid.cleared
     }
 
     /// Tells the screen its program has exited: records of work under way
@@ -1435,6 +1443,8 @@ struct Grid {
     records: Vec<Record>,
     /// Counts the changes to `records`.
     records_version: u64,
+    /// Counts the times the program took all of them back.
+    cleared: u64,
     /// The text of clusters too long for their cells.
     clusters: Clusters,
     /// The hyperlinks cells and pens hold.
@@ -2938,6 +2948,7 @@ impl Actions for Grid {
                         let beneath = format!("{id}/");
                         self.records.retain(|r| !id.is_empty() && r.id != id && !r.id.starts_with(&beneath));
                         self.records_version += 1;
+                        self.cleared += u64::from(id.is_empty());
                     }
                     None => {}
                 }

@@ -250,6 +250,13 @@ impl Talk {
             "send" | "edit" | "drop" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" => {
                 if let Some(error) = error {
                     self.composer.warning = Some(error);
+                    // Words that did not go are where they were written.
+                    if let Some(words) = request.str("text").filter(|text| !text.is_empty()) {
+                        let since = self.composer.text();
+                        let both = if since.is_empty() { words.to_owned() } else { format!("{words}\n\n{since}") };
+                        self.composer.set(&both);
+                        self.composer.keep();
+                    }
                 }
                 true
             }
