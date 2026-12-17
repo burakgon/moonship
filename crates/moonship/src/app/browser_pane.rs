@@ -270,10 +270,14 @@ impl Browsers {
         self.by_key(key).and_then(|p| p.workspace.as_deref())
     }
 
-    /// Learns the workspaces of pages opened before they were known.
-    pub fn settle(&mut self, workspace: impl Fn(u32) -> Option<String>) {
-        for page in self.pages.iter_mut().filter(|p| p.workspace.is_none()) {
-            page.workspace = workspace(page.opener);
+    /// Learns the workspaces of pages opened before they were known, or
+    /// under an id no longer listed: until the projects are read, rows with
+    /// ids of their own stand in for them.
+    pub fn settle(&mut self, listed: impl Fn(&str) -> bool, workspace: impl Fn(u32) -> Option<String>) {
+        for page in self.pages.iter_mut().filter(|p| !p.workspace.as_deref().is_some_and(&listed)) {
+            if let Some(now) = workspace(page.opener) {
+                page.workspace = Some(now);
+            }
         }
     }
 

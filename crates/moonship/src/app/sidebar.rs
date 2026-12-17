@@ -1665,7 +1665,10 @@ impl Bar {
         }
         if !self.browsers.is_empty() {
             let (projects, helpers) = (&self.projects, &self.sidebar.helpers);
-            self.browsers.settle(|opener| projects.workspace(helpers.root(opener)).map(|ws| ws.id.clone()));
+            self.browsers.settle(
+                |id| projects.workspaces.iter().any(|ws| ws.id == id),
+                |opener| projects.workspace(helpers.root(opener)).map(|ws| ws.id.clone()),
+            );
         }
         self.lay_out_list();
         self.lay_out_main();
@@ -2472,6 +2475,32 @@ mod tests {
         bar.look_at(atlas);
         assert_eq!((bar.focus(), bar.tab_order()), (Some(2), vec![2, atlas]));
         assert_eq!(bar.last_page(), Some(701));
+    }
+
+    #[test]
+    fn a_page_opened_before_the_projects_are_read_stays_among_the_tabs_of_its_terminal() {
+        let mut bar = Bar::new(Shared::default());
+        bar.sidebar.rows = vec![Node::Terminal(1), Node::Terminal(2), Node::Terminal(3)];
+        bar.projects.preview([(1, 1, "/Code/orbit".into()), (2, 2, "/Code/orbit".into()), (3, 3, "/Code/atlas".into())].into_iter());
+        bar.look_at(1);
+        bar.lay_out((1800, 900), 1.0);
+        let (orbit, _) = bar.open_page(700, 1, Opening::Tab);
+        let (atlas, _) = bar.open_page(701, 3, Opening::Tab);
+        bar.look_at(orbit);
+        // The projects are read: the same folders, under ids of their own.
+        for ws in &mut bar.projects.workspaces {
+            ws.id = format!("read-{}", ws.name);
+        }
+        bar.lay_out((1800, 900), 1.0);
+        assert_eq!((bar.selection(), bar.tab_order()), (Some(orbit), vec![1, 2, orbit]));
+        assert_eq!(bar.last_page(), Some(700));
+        assert!(bar.same_workspace(orbit, 1) && bar.same_workspace(atlas, 3));
+        // It stays where it was opened when its Terminal closes.
+        bar.sidebar.rows.remove(0);
+        bar.projects.workspaces[0].terminals.retain(|&id| id != 1);
+        bar.projects.index();
+        bar.lay_out((1800, 900), 1.0);
+        assert!(bar.same_workspace(orbit, 2));
     }
 
     #[test]
