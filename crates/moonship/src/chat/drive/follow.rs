@@ -122,6 +122,12 @@ pub struct Follow {
     shown: Option<Asks>,
     answered: Vec<usize>,
     held: Option<Instant>,
+    /// The questions asked that are over, as far as the cards tell: their
+    /// titles, with the card of one answered in the Terminal, whose answer
+    /// the transcript tells once all are answered.
+    ended: Vec<(String, Option<J>)>,
+    /// What a client said to change in a plan: the transcript has it, too.
+    change: Option<String>,
     lands: Duration,
     /// A message was taken: by then the prompt is back, or Claude Code works
     /// or asks, else it shows something of its own there.
@@ -175,6 +181,8 @@ impl Follow {
             shown: None,
             answered: Vec::new(),
             held: None,
+            ended: Vec::new(),
+            change: None,
             lands: std::env::var("MOONSHIP_FOLLOW_LANDS_MS").ok().and_then(|ms| ms.parse().ok()).map_or(LANDS, Duration::from_millis),
             drawn: None,
             notes: 0,
@@ -189,7 +197,7 @@ impl Follow {
         // ended.
         if self.reader.running() && !matches!(self.told.status.as_str(), "working" | "blocked") {
             self.reader.finish("done");
-            self.events.extend(self.reader.take());
+            self.tell();
         }
     }
 
@@ -218,7 +226,7 @@ impl Follow {
                 // What the old conversation said last is read before the new one.
                 self.grow();
                 self.reader.finish("done");
-                self.events.extend(self.reader.take());
+                self.tell();
                 let id = format!("note-{}", &told.session[..8.min(told.session.len())]);
                 self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", "A new conversation began in the Terminal.")));
             }
@@ -239,6 +247,7 @@ impl Follow {
             self.asking = Some(self.told.reports);
             self.shown = None;
             self.answered.clear();
+            self.ended.clear();
             if self.told.kind == "question" || self.told.message == "approve plan" {
                 self.held = Some(Instant::now() + HELD);
                 self.look();
@@ -259,7 +268,45 @@ impl Follow {
             } else {
                 card.with("state", "answered").with("answer", J::obj().with("by", "Terminal"))
             };
+            if ended.str("of") == Some("choose") {
+                self.ended.push((ended.str("title").unwrap_or_default().to_owned(), Some(ended.clone())));
+            }
             self.events.push(Event::Set(ended));
+        }
+    }
+
+    /// What the transcript told goes on to the clients, but for what they
+    /// have from the screen already: of questions asked there the cards that
+    /// do not know their answer get it.
+    fn tell(&mut self) {
+        for event in self.reader.take() {
+            let Event::Set(mut item) = event else {
+                self.events.push(event);
+                continue;
+            };
+            if item.str("kind") == Some("ask") {
+                let mut left = Vec::new();
+                for question in item.arr("questions") {
+                    let same = |title: &str| asked::plain(title) == asked::plain(question.str("title").unwrap_or_default());
+                    let given = item.get("answer").and_then(|a| a.get("answers")).and_then(|a| a.get(question.str("id").unwrap_or_default())).cloned().unwrap_or_default();
+                    let mut told = false;
+                    for (_, card) in self.ended.iter_mut().filter(|(title, _)| same(title)) {
+                        told = true;
+                        if let Some(card) = card.take() {
+                            let answer = card.get("answer").cloned().unwrap_or_default().with("answers", J::obj().with("q1", given.clone()));
+                            self.events.push(Event::Set(card.with("answer", answer)));
+                        }
+                    }
+                    if !told {
+                        left.push(question.clone());
+                    }
+                }
+                let Some(title) = left.first().map(|q| q.str("title").unwrap_or_default().to_owned()) else { continue };
+                item = item.with("title", title).with("questions", J::Arr(left));
+            } else if item.str("id").is_some_and(|id| id.ends_with("-words")) && self.change.take().is_some() {
+                continue;
+            }
+            self.events.push(Event::Set(item));
         }
     }
 
@@ -658,7 +705,7 @@ impl Follow {
             // A line not yet whole waits for its end.
             self.partial.extend_from_slice(&buffer[start..n]);
             self.read += n as u64;
-            self.events.extend(self.reader.take());
+            self.tell();
         }
     }
 }
@@ -668,13 +715,19 @@ impl Follow {
     /// a no ends Claude Code's turn.
     fn say_after(&mut self, ask: &J, answer: &J) -> Result<(), String> {
         if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
-            let id = format!("{}-words", ask.str("id").unwrap_or_default());
-            self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sending")));
+            let item = said_with(ask, words, "sending");
+            let id = item.str("id").unwrap_or_default().to_owned();
+            self.events.push(Event::Set(item));
             let message = Message { id: &id, key: "", text: words, files: &[], steer: false };
             self.send(&message)?;
         }
         Ok(())
     }
+}
+
+/// Words given with the answer to `ask`, as a message of the person's.
+pub fn said_with(ask: &J, words: &str, state: &str) -> J {
+    J::obj().with("id", format!("{}-words", ask.str("id").unwrap_or_default())).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", state)
 }
 
 impl Driver for Follow {
@@ -774,8 +827,15 @@ impl Driver for Follow {
     fn answer(&mut self, ask: &J, answer: &J) -> Result<(), String> {
         if let Some(asked) = self.shown.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id"))) {
             self.choose(&asked, answer)?;
+            if !matches!(asked, Asks::Plan(..)) {
+                return self.say_after(ask, answer);
+            }
             // What to change in a plan was told with it.
-            return if matches!(asked, Asks::Plan(..)) { Ok(()) } else { self.say_after(ask, answer) };
+            if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
+                self.change = Some(words.to_owned());
+                self.events.push(Event::Set(said_with(ask, words, "sent")));
+            }
+            return Ok(());
         }
         let menu = self.menu.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id") && !c.arr("choices").is_empty())).ok_or("Answer it in the Terminal.")?;
         let number: u32 = answer.str("choice").and_then(|c| c.parse().ok()).ok_or("That is not one of the choices.")?;

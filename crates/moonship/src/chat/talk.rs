@@ -1159,14 +1159,28 @@ impl Talk {
             }
             answer.set("choice", choice);
         }
-        if let Some(words) = request.str("words").filter(|w| !w.trim().is_empty()) {
+        let words = request.str("words").filter(|w| !w.trim().is_empty());
+        if let Some(words) = words {
             answer.set("words", words);
         }
         answer.set("key", key);
         driver.answer(&ask, &answer)?;
         ask.set("state", "answered");
         ask.set("answer", answer);
+        // Words with an answer are the person's, as any message of theirs.
+        let said = words.filter(|_| !driver.follows()).map(|words| {
+            let mut said = crate::chat::drive::follow::said_with(&ask, words, "sent");
+            for (key, value) in [("turn", ask.str("turn")), ("by", who.inside.then_some(who.by.as_str()))] {
+                if let Some(value) = value {
+                    said.set(key, value);
+                }
+            }
+            said
+        });
         self.put(ask);
+        if let Some(said) = said {
+            self.put(said);
+        }
         Ok(J::obj())
     }
 

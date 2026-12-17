@@ -879,6 +879,13 @@ impl Claude {
         }
     }
 
+    /// The plan Claude asks to start on, as words it says.
+    fn planned(&mut self, id: &str, input: &J) {
+        if let Some(plan) = input.str("plan").map(str::trim).filter(|plan| !plan.is_empty()) {
+            self.events.push(Event::Set(J::obj().with("id", format!("planned-{id}")).with("kind", "text").with("text", plan)));
+        }
+    }
+
     fn tool_use(&mut self, block: &J, inside: Option<String>) {
         let id = block.str("id").unwrap_or_default().to_owned();
         let name = block.str("name").unwrap_or_default().to_owned();
@@ -887,8 +894,9 @@ impl Claude {
             return;
         }
         match name.as_str() {
-            // Questions and plans arrive as cards.
-            "AskUserQuestion" | "ExitPlanMode" => return,
+            // Questions arrive as cards, and whether to start on a plan.
+            "AskUserQuestion" => return,
+            "ExitPlanMode" => return self.planned(&id, &input),
             "TodoWrite" => {
                 let steps: Vec<J> = input
                     .arr("todos")
@@ -935,35 +943,11 @@ impl Claude {
         let id: String = format!("ask-{request_id}").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
         let mut item = J::obj().with("id", id.as_str()).with("kind", "ask").with("state", "open");
         if tool == "AskUserQuestion" {
-            let questions: Vec<J> = input
-                .arr("questions")
-                .iter()
-                .enumerate()
-                .map(|(n, q)| {
-                    let choices: Vec<J> = q
-                        .arr("options")
-                        .iter()
-                        .enumerate()
-                        .map(|(k, o)| {
-                            let mut c = J::obj().with("id", (k + 1).to_string()).with("name", o.str("label").unwrap_or_default());
-                            if let Some(about) = o.str("description") {
-                                c.set("about", about);
-                            }
-                            c
-                        })
-                        .collect();
-                    let mut question = J::obj().with("id", format!("q{}", n + 1)).with("title", q.str("question").unwrap_or_default()).with("own", true).with("choices", J::Arr(choices));
-                    if q.flag("multiSelect") {
-                        question.set("many", true);
-                    }
-                    question
-                })
-                .collect();
-            let title = input.arr("questions").first().and_then(|q| q.str("question")).unwrap_or("A question").to_owned();
-            item.set("of", "choose");
-            item.set("title", title);
-            item.set("questions", J::Arr(questions));
+            item = choose_card(item, &input);
         } else {
+            if tool == "ExitPlanMode" {
+                self.planned(request.str("tool_use_id").unwrap_or(&request_id), &input);
+            }
             item = allow_card(item, &tool, &input, request.str("display_name"), request.str("description"), &self.folder);
             let mut choices = vec![J::obj().with("id", "allow").with("name", if tool == "ExitPlanMode" { "Yes, Go Ahead" } else { "Allow" }).with("main", true)];
             if let Some((words, kept)) = standing(&tool, &suggestions, &self.folder) {
@@ -1634,7 +1618,8 @@ pub(super) fn allow_card(mut item: J, tool: &str, input: &J, display: Option<&st
     if let Some(what) = what {
         item.set("what", what);
     }
-    let why = if tool == "ExitPlanMode" { input.str("plan") } else { description.or_else(|| input.str("description")) };
+    // A plan stands in the conversation, over its card.
+    let why = description.or_else(|| input.str("description")).filter(|_| tool != "ExitPlanMode");
     // Claude names a file as the reason for editing it: no reason.
     let mut said: Vec<String> = why.filter(|w| item.str("what") != Some(&shown_path(w, folder)) && *w != item.str("what").unwrap_or_default()).map(str::to_owned).into_iter().collect();
     // What a command is let do beside itself, in words.
@@ -1921,6 +1906,62 @@ pub fn uuid_of(key: &str) -> String {
     b[8] = (b[8] & 0x3f) | 0x80;
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+/// The card of the questions Claude asks at once.
+fn choose_card(card: J, input: &J) -> J {
+    let questions: Vec<J> = input
+        .arr("questions")
+        .iter()
+        .enumerate()
+        .map(|(n, q)| {
+            let choices: Vec<J> = q
+                .arr("options")
+                .iter()
+                .enumerate()
+                .map(|(k, o)| {
+                    let mut c = J::obj().with("id", (k + 1).to_string()).with("name", o.str("label").unwrap_or_default());
+                    if let Some(about) = o.str("description") {
+                        c.set("about", about);
+                    }
+                    c
+                })
+                .collect();
+            let mut question = J::obj().with("id", format!("q{}", n + 1)).with("title", q.str("question").unwrap_or_default()).with("own", true).with("choices", J::Arr(choices));
+            if q.flag("multiSelect") {
+                question.set("many", true);
+            }
+            question
+        })
+        .collect();
+    let title = input.arr("questions").first().and_then(|q| q.str("question")).unwrap_or("A question").to_owned();
+    card.with("of", "choose").with("title", title).with("questions", J::Arr(questions))
+}
+
+/// The card of questions that were answered, from what Claude keeps of
+/// them: the names of the choices, then words of one's own, in one line.
+pub(super) fn answered_card(card: J, told: &J) -> Option<J> {
+    let said = told.get("answers").filter(|said| matches!(said, J::Obj(_)))?;
+    let card = choose_card(card, told);
+    let mut answers = J::obj();
+    for question in card.arr("questions") {
+        let (id, title) = (question.str("id")?, question.str("title")?);
+        let mut rest = said.str(title).unwrap_or_default().trim();
+        let mut values: Vec<J> = Vec::new();
+        for choice in question.arr("choices") {
+            let name = choice.str("name").unwrap_or_default();
+            let after = rest.strip_prefix(name).filter(|after| !name.is_empty() && (after.is_empty() || (question.flag("many") && after.starts_with(", "))));
+            if let Some(after) = after {
+                values.push(choice.str("id").unwrap_or_default().into());
+                rest = after.trim_start_matches(", ");
+            }
+        }
+        if !rest.is_empty() {
+            values.push(rest.into());
+        }
+        answers.set(id, J::Arr(values));
+    }
+    Some(card.with("state", "answered").with("answer", J::obj().with("answers", answers)))
 }
 
 /// What Claude's own transcript of `session` tells of the turn opened by

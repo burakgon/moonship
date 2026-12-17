@@ -4,7 +4,7 @@
 //! Claude writes each block of its answer as a record of its own once the
 //! block is whole, a tool's result once it ran, and the end of a turn.
 use super::Event;
-use super::claude::{describe, iso_ms, output_of, step_end};
+use super::claude::{answered_card, describe, iso_ms, output_of, step_end};
 use crate::chat::js::J;
 use std::collections::HashMap;
 
@@ -46,6 +46,8 @@ pub struct Transcript {
     ours: Vec<(String, String, bool)>,
     /// The file Claude keeps the conversation's plan in, once it plans.
     pub plan: Option<std::path::PathBuf>,
+    /// The ids of the plans it asked to start on.
+    plans: Vec<String>,
     /// The tools Claude asked for and has no result of yet.
     asked: Vec<(String, String, J)>,
     /// The model that answered last, and the context it was given.
@@ -56,6 +58,9 @@ pub struct Transcript {
     /// When the last record was written.
     pub last: f64,
 }
+
+/// What Claude puts before the words the person gave with a no.
+const INSTEAD: &str = "the user said:\n";
 
 /// Where `needle` is in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -194,6 +199,21 @@ impl Transcript {
         self.events.push(Event::Set(item));
     }
 
+    /// A plan Claude asks to start on, as words it says: the same item when
+    /// it asks and once the transcript has it, another each time it asks.
+    pub fn planned(&self, plan: &str) -> J {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        plan.trim().hash(&mut hash);
+        let same = format!("planned-{:016x}", hash.finish());
+        let before = self.plans.iter().filter(|id| id.starts_with(&same)).count();
+        let item = J::obj().with("id", format!("{same}-{before}")).with("kind", "text").with("text", plan.trim());
+        match self.turn_id() {
+            Some(turn) => item.with("turn", turn),
+            None => item,
+        }
+    }
+
     fn turn_id(&self) -> Option<String> {
         self.turn.as_ref().map(|t| t.id.clone())
     }
@@ -316,7 +336,15 @@ impl Transcript {
         self.asked.push((id.clone(), name.clone(), input.clone()));
         match name.as_str() {
             // Asked of the person: a card, not a step.
-            "AskUserQuestion" | "ExitPlanMode" => return,
+            "AskUserQuestion" => return,
+            "ExitPlanMode" => {
+                if let Some(plan) = input.str("plan").filter(|plan| !plan.trim().is_empty()) {
+                    let item = self.planned(plan);
+                    self.plans.extend(item.str("id").map(str::to_owned));
+                    self.set(item);
+                }
+                return;
+            }
             "TodoWrite" => {
                 let steps: Vec<J> = input
                     .arr("todos")
@@ -344,8 +372,21 @@ impl Transcript {
     fn result(&mut self, block: &J, record: &J, when: f64) {
         let id = block.str("tool_use_id").unwrap_or_default().to_owned();
         self.asked.retain(|(asked, _, _)| *asked != id);
-        let Some(open) = self.steps.remove(&id) else { return };
         let told = record.get("toolUseResult").cloned().unwrap_or_default();
+        // Words given with a no are what the person said next.
+        let words = told.as_str().and_then(|told| Some(told[told.find(INSTEAD)? + INSTEAD.len()..].trim())).filter(|words| !words.is_empty());
+        let words = words.map(|words| J::obj().with("id", format!("{id}-words")).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent"));
+        let in_turn = |item: J| match self.turn.as_ref() {
+            Some(turn) => item.with("turn", turn.id.as_str()),
+            None => item,
+        };
+        let words = words.map(in_turn);
+        let Some(open) = self.steps.remove(&id) else {
+            let card = J::obj().with("id", format!("asked-{id}")).with("kind", "ask");
+            let card = answered_card(card, &told).map(in_turn);
+            self.events.extend(card.or(words).map(Event::Set));
+            return;
+        };
         let result = if matches!(told, J::Obj(_)) { told.clone() } else { J::obj() };
         // It goes on in the background: a sub-agent, or a command.
         let output = result.str("backgroundOutputPath").map(str::to_owned);
@@ -367,6 +408,7 @@ impl Transcript {
             item.remove("diff");
         }
         self.set(item);
+        self.events.extend(words.map(Event::Set));
     }
 
     /// Claude's notice of work in the background that ended.
@@ -535,6 +577,36 @@ mod tests {
         assert!(Transcript::wanted(br#"{"type":"queue-operation","operation":"enqueue"}"#));
         assert!(Transcript::wanted(br#"{"parentUuid":"a","isSidechain":false,"promptId":"p","type":"user"}"#));
         assert!(!Transcript::wanted(br#"{"parentUuid":"a","isSidechain":true,"type":"user"}"#));
+    }
+
+    #[test]
+    fn questions_and_what_was_answered_are_a_card_that_is_over() {
+        let items = read(&[
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.853Z","message":{"role":"user","content":"Ask me"}}"#,
+            r#"{"type":"assistant","uuid":"a1","timestamp":"2026-12-16T23:13:13.265Z","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"AskUserQuestion","input":{"questions":[]}}],"stop_reason":"tool_use"}}"#,
+            r#"{"type":"user","uuid":"r1","timestamp":"2026-12-16T23:13:21.298Z","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"Answered."}]},"toolUseResult":{"questions":[{"question":"Which database?","header":"Database","multiSelect":false,"options":[{"label":"SQLite","description":"One file."},{"label":"PostgreSQL"}]},{"question":"Which checks?","header":"Checks","multiSelect":true,"options":[{"label":"Tests, all"},{"label":"Clippy"},{"label":"Format"}]},{"question":"Where to?","header":"Out","multiSelect":false,"options":[{"label":"GitHub"},{"label":"Nowhere"}]},{"question":"When?","header":"When","multiSelect":false,"options":[{"label":"Now"},{"label":"Later"}]}],"answers":{"Which database?":"PostgreSQL","Which checks?":"Tests, all, Format, and lint, too","Where to?":"GitHub, my own"},"annotations":{}}}"#,
+            r#"{"type":"assistant","uuid":"a2","timestamp":"2026-12-16T23:13:22.216Z","message":{"id":"m2","content":[{"type":"text","text":"Thanks."}],"stop_reason":"end_turn"}}"#,
+        ]);
+        let card = items.iter().find(|i| i.str("kind") == Some("ask")).expect("a card");
+        assert_eq!((card.str("id"), card.str("state"), card.str("of"), card.str("title"), card.str("turn")), (Some("asked-toolu_1"), Some("answered"), Some("choose"), Some("Which database?"), Some("t-u1")));
+        assert_eq!(card.get("answer").unwrap().text(), r#"{"answers":{"q1":["2"],"q2":["1","3","and lint, too"],"q3":["GitHub, my own"],"q4":[]}}"#);
+        let at = |kind: &str| items.iter().position(|i| i.str("kind") == Some(kind)).unwrap();
+        assert!(at("ask") < at("text"));
+    }
+
+    #[test]
+    fn words_given_with_a_no_are_the_person_s() {
+        let no = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\\nUse trash\\ninstead.";
+        let items = read(&[
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.853Z","message":{"role":"user","content":"Clean up"}}"#,
+            r#"{"type":"assistant","uuid":"a1","timestamp":"2026-12-16T23:13:13.265Z","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"rm -r old"}},{"type":"tool_use","id":"toolu_2","name":"ExitPlanMode","input":{"plan":"The plan\n\n1. Look"}}],"stop_reason":"tool_use"}}"#,
+            &format!(r#"{{"type":"user","uuid":"r1","timestamp":"2026-12-16T23:13:21.298Z","message":{{"role":"user","content":[{{"tool_use_id":"toolu_1","type":"tool_result","content":"{no}","is_error":true}}]}},"toolUseResult":"Error: {no}"}}"#),
+            &format!(r#"{{"type":"user","uuid":"r2","timestamp":"2026-12-16T23:13:31.298Z","message":{{"role":"user","content":[{{"tool_use_id":"toolu_2","type":"tool_result","content":"{no}","is_error":true}}]}},"toolUseResult":"Error: {no}"}}"#),
+        ]);
+        let told: Vec<(&str, &str)> = items.iter().filter(|i| i.str("kind") != Some("turn")).map(|i| (i.str("id").unwrap_or_default(), i.str("text").or(i.str("state")).unwrap_or_default())).collect();
+        assert_eq!(told[1].0, "toolu_1", "{told:?}");
+        assert!(told[2].0.starts_with("planned-") && told[2].1 == "The plan\n\n1. Look", "{told:?}");
+        assert_eq!(told[3..], [("toolu_1-words", "Use trash\ninstead."), ("toolu_2-words", "Use trash\ninstead.")]);
     }
 
     #[test]

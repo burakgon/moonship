@@ -81,6 +81,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # part), higher where its words are long; or a picker (/model). What it
     # says goes on above.
     my $high = 12;
+    # The keys under a dialog, over as many rows as they need.
+    my $foot = sub { my ($in, $grey, $words) = @_; map { "$in$grey$_\e[0m" } $fold->($words, $cols - 2 - length $in, '') };
     # The dialog of its own questions, as Claude Code 2.1.351 draws it:
     # $ask has the questions, which one is shown (one past the last is what
     # was answered), the row the cursor is on, and of each what is ticked,
@@ -95,7 +97,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             '  ' . ('╌' x ($cols - 4)), (map { "   $_" } @plan), '  ' . ('╌' x ($cols - 4)), '', '  ' . ('─' x ($cols - 4)),
             '   Would you like to proceed?', '', $row->(0, 'Yes, and use auto mode'), $row->(1, 'Yes, manually approve edits'),
             $row->(2, @own ? "\e[39m$own[0]" : "\e[37mTell Claude what to change"), (map { "        $_" } @own[1 .. $#own]), "        ${grey}shift+tab to approve with this feedback\e[0m", '',
-            "   ${grey}ctrl+g to edit in Vim · …" . substr($session, -20) . ".md · esc to cancel\e[0m",
+            $foot->('   ', $grey, 'ctrl+g to edit in Vim · …' . substr($session, -20) . '.md · esc to cancel'),
         )
     };
     my $asks = sub {
@@ -108,7 +110,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my $row = sub { my ($at, $words) = @_; my $on = $ask->{cursor} == $at; ($on ? "  \e[94m❯\e[0m" : '   ') . " $grey" . ($at + 1) . ".\e[0m " . ($on ? "\e[94m" : '') . "$words\e[0m" };
         if ($ask->{at} == $n) {
             push @rows, map { "  \e[1m$ask->{questions}[$_]{header}:\e[0m  " . ($ask->{said}[$_] eq '' ? "${grey}Not answered\e[0m" : $ask->{said}[$_]) } 0 .. $n - 1;
-            return (@rows, '', $row->(0, 'Submit answers'), $row->(1, 'Cancel'), '', "  $grey↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\e[0m");
+            return (@rows, '', $row->(0, 'Submit answers'), $row->(1, 'Cancel'), '', $foot->('  ', $grey, '↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'));
         }
         my @asked = map { $fold->($_, $cols - 6, '') } split /\n/, $q->{question};
         push @rows, map { (@asked > 1 ? "  \e[2m│\e[0m " : '  ') . $_ } @asked;
@@ -122,7 +124,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my @own = split /\n/, $own;
         push @rows, $row->(scalar @o, $box->(scalar @o) . ($own eq '' ? ($ask->{cursor} == @o ? "\e[39m\e[2m" : "\e[37m") . 'Type something else' : "\e[39m$own[0]")), map { "$in$_" } @own[1 .. $#own];
         push @rows, ($ask->{cursor} > @o ? "  \e[94m❯\e[0m    " : ' ' x 7) . "\e[1m" . ($n == 1 ? 'Submit' : 'Next') . "\e[0m" if $many;
-        (@rows, '', "  $grey↑/↓ to navigate · " . ($n == 1 ? '' : '←/→ to switch · ') . ($many ? 'space to toggle' : 'enter to select') . " · esc to cancel\e[0m")
+        (@rows, '', $foot->('  ', $grey, '↑/↓ to navigate · ' . ($n == 1 ? '' : '←/→ to switch · ') . ($many ? 'space to toggle' : 'enter to select') . ' · esc to cancel'))
     };
     my $draw = sub {
         return unless $box;
@@ -158,10 +160,20 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my $input = defined $plan ? { plan => $plan } : { questions => $ask->{questions} };
         my $name = defined $plan ? 'ExitPlanMode' : 'AskUserQuestion';
         my $id = $ask->{id};
+        # As Claude Code keeps them: what was answered to which question, or
+        # with a no what was said to do instead.
+        my $result = "The user doesn't want to proceed with this tool use.";
+        my $kept = $refused ? 'User rejected tool use' : $told;
+        if (defined $plan && $told =~ /^to change: (.*)/s) { $result .= " To tell you how to proceed, the user said:\n$1"; $kept = "Error: $result" }
+        elsif (!defined $plan && !$refused) {
+            my @q = @{ $ask->{questions} };
+            $kept = { questions => \@q, annotations => {}, answers => { map { $q[$_]{question} => $ask->{said}[$_] } grep { $ask->{said}[$_] ne '' } 0 .. $#q } };
+        }
+        $result = $told unless $refused || $kept eq "Error: $result";
         $ask = undef;
         logged($refused ? 'declined' : "answers $told");
         $write->($json->encode({ type => 'assistant', uuid => "aa-$id", timestamp => '2026-12-16T15:00:07.000Z', message => { id => "m-$id", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_$id", name => $name, input => $input }] } }) . "\n"
-            . $json->encode({ type => 'user', uuid => "ar-$id", timestamp => '2026-12-16T15:00:08.000Z', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_$id", content => $refused ? "The user doesn't want to proceed with this tool use." : $told, is_error => $refused ? JSON::PP::true : JSON::PP::false }] } }) . "\n"
+            . $json->encode({ type => 'user', uuid => "ar-$id", timestamp => '2026-12-16T15:00:08.000Z', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_$id", content => $result, is_error => $result eq $told ? JSON::PP::false : JSON::PP::true }] }, toolUseResult => $kept }) . "\n"
             . ($refused ? $json->encode({ type => 'user', uuid => "ai-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user for tool use]' }] } })
                 : $json->encode({ type => 'assistant', uuid => "at-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { id => "mt-$id", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Told: $told" }] } })) . "\n");
         print "\e]7501;state=idle:app=claude-code\e\\"; $working = 0; $draw->();

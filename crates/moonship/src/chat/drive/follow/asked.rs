@@ -13,7 +13,7 @@ const LOOK: Duration = Duration::from_millis(15);
 /// Claude Code drops a Return that comes too soon after a paste into one of
 /// its dialogs: some at 30 ms, none from 60 ms on.
 const PASTED: Duration = Duration::from_millis(150);
-/// The longest plan a card shows, in bytes.
+/// The longest plan a chat shows, in bytes.
 const PLAN: u64 = 256 << 10;
 const ELSE: &str = "The Terminal asks something else now.";
 const UNSENT: &str = "There is unsent text in the Terminal's own prompt.";
@@ -36,6 +36,11 @@ impl Seen {
     fn over(&self) -> bool {
         matches!(self, Seen::Next(_) | Seen::Other | Seen::Gone)
     }
+}
+
+/// Words without what a screen changes of them.
+pub(super) fn plain(words: &str) -> String {
+    words.chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
 impl Follow {
@@ -82,10 +87,12 @@ impl Follow {
                 card = card.with("of", "allow").with("title", "Send these answers?").with("why", said.join("\n")).with("choices", J::Arr(choices));
             }
             Asks::Plan(plan, shown) => {
+                // It stands in the conversation, over the card.
                 let whole = self.plan(shown);
+                self.events.extend(whole.as_deref().map(|plan| Event::Set(self.reader.planned(plan))));
                 let mut choices: Vec<J> = plan.choices.iter().enumerate().map(|(k, choice)| one(k + 1, &choice.name).with(if k == 0 { "main" } else { "standing" }, true)).collect();
                 choices.push(one(choices.len() + 1, "Keep Planning").with("no", true));
-                card = allow_card(card, "ExitPlanMode", &J::obj().with("plan", whole.as_deref().unwrap_or_default()), None, None, &self.told.folder);
+                card = allow_card(card, "ExitPlanMode", &J::obj(), None, None, &self.told.folder);
                 // Answered here only where the plan can be read here.
                 card.set("choices", J::Arr(if whole.is_some() { choices } else { Vec::new() }));
             }
@@ -93,9 +100,22 @@ impl Follow {
         if let Some(turn) = self.reader.turn() {
             card.set("turn", turn);
         }
-        card.set("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+        // A question is answered here; the way to the Terminal comes with it
+        // only once an answer did not go.
+        if !matches!(asks, Asks::Question(_)) {
+            card.set("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+        }
         self.events.push(Event::Set(card.clone()));
         self.card = Some(card);
+    }
+
+    /// An answer to the question on the card did not go: it has the way to
+    /// the Terminal from now on.
+    fn refused(&mut self) {
+        if let Some(card) = self.card.as_mut().filter(|card| card.get("action").is_none()) {
+            card.set("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+            self.events.push(Event::Set(card.clone()));
+        }
     }
 
     /// The plan Claude Code asks to start on, from the file it keeps it in,
@@ -103,7 +123,6 @@ impl Follow {
     fn plan(&self, shown: &[String]) -> Option<String> {
         let path = self.reader.plan.as_ref().filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= PLAN))?;
         let plan = std::fs::read_to_string(path).ok()?;
-        let plain = |words: &str| words.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
         let whole = plain(&plan);
         let (there, rows) = shown.iter().map(|row| plain(row)).filter(|row| !row.is_empty()).fold((0, 0), |(there, rows), row| (there + usize::from(whole.contains(&row)), rows + 1));
         (rows > 0 && there * 4 >= rows * 3).then(|| plan.trim().to_owned())
@@ -112,7 +131,23 @@ impl Follow {
     /// A client's answer to the dialog of the card: the numbers of its
     /// choices and words of one's own, or none of both to pass it over.
     pub(super) fn choose(&mut self, asked: &Asks, answer: &J) -> Result<(), String> {
-        let after = match asked {
+        let after = self.go_on(asked, answer).inspect_err(|_| self.refused())?;
+        if let Asks::Question(question) = asked {
+            self.ended.push((question.title.clone(), None));
+        }
+        (self.card, self.shown) = (None, None);
+        match after {
+            Some(Seen::Next(next)) => self.dialog(next),
+            // It gets a card once nothing more is drawn of it.
+            Some(Seen::Other) => self.held = Some(Instant::now() + HELD),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Answers the dialog: what is there after.
+    fn go_on(&mut self, asked: &Asks, answer: &J) -> Result<Option<Seen>, String> {
+        Ok(match asked {
             Asks::Question(question) => {
                 let values = answer.get("answers").and_then(|a| a.get("q1")).map(|v| v.as_arr().iter().filter_map(J::as_str).map(str::to_owned).collect::<Vec<_>>()).unwrap_or_default();
                 let after = self.fill(asked, question, &values)?;
@@ -134,15 +169,7 @@ impl Follow {
                 }
                 Some(self.press(asked, key.as_bytes(), Seen::over)?)
             }
-        };
-        (self.card, self.shown) = (None, None);
-        match after {
-            Some(Seen::Next(next)) => self.dialog(next),
-            // It gets a card once nothing more is drawn of it.
-            Some(Seen::Other) => self.held = Some(Instant::now() + HELD),
-            _ => {}
-        }
-        Ok(())
+        })
     }
 
     /// Fills in the question on the screen and goes on: what is there after.

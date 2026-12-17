@@ -133,11 +133,14 @@ fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_pat
     send(&mut client, "approve");
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     let ask = field(&card, "id").unwrap();
-    client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny","words":"use cargo test instead"}}"#));
+    let said = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny","words":"use cargo test instead"}}"#));
     let log = logged(&ms, "answer ");
     assert!(log.contains(r#""behavior":"deny","message":"The user declined this tool call and said:\nuse cargo test instead""#), "{log}");
     let turn = quiet(&mut client);
     assert!(turn.contains(r#""state":"refused""#), "{turn}");
+    // They are in the conversation as the person's, in the turn they went to.
+    let words = said.iter().find(|l| l.contains(&format!(r#"{{"id":"{ask}-words","kind":"user""#))).unwrap_or_else(|| panic!("{said:?}"));
+    assert!(words.contains(r#""text":"use cargo test instead""#) && words.contains(r#""state":"sent""#) && words.contains(r#""turn":""#), "{words}");
     // The edit as a diff of the file as it is: the lines it changes, three
     // around them, their numbers.
     std::fs::create_dir_all(ms.dir.join("folder/src")).unwrap();
@@ -168,9 +171,13 @@ fn questions_are_answered_in_claudes_own_words_and_an_approved_plan_leaves_plan_
     assert!(client.ask(r#"{"do":"option","id":"mode","value":"plan"}"#).contains(r#""ok":true"#));
     logged(&ms, r#""mode":"plan""#);
     send(&mut client, "plan it");
-    let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
-    assert!(card.contains(r#""title":"Start on this plan?""#) && card.contains(r#""why":"1. Measure\n2. Compare""#) && !card.contains("standing"), "{card}");
-    let ask = field(&card, "id").unwrap();
+    // The plan itself stands in the conversation, once, over its card.
+    let lines = client.until(|l| l.contains(r#""kind":"ask""#));
+    let card = lines.last().unwrap();
+    assert!(card.contains(r#""title":"Start on this plan?""#) && !card.contains("why") && !card.contains("standing"), "{card}");
+    let plan = r#"{"id":"planned-toolu_p","kind":"text","#;
+    assert!(lines.iter().any(|l| l.contains(plan) && l.contains(r#""text":"1. Measure\n2. Compare""#)), "{}", lines.join("\n"));
+    let ask = field(card, "id").unwrap();
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     let log = logged(&ms, r#""toolUseID":"toolu_p""#);
     let back = log.rfind(r#""mode":"default""#).expect("leaves plan mode");
