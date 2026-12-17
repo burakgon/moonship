@@ -49,9 +49,12 @@ public struct ProjectCatalog: ProjectResponse {
     /// The computer keeps the names of workspaces and lets several use one
     /// folder. Earlier ones have a workspace for each folder.
     public let named: Bool
+    /// The computer lists its agents' conversations and resumes one
+    /// (`projects conversations`, `projects resume`).
+    public private(set) var conversations = false
 
     private enum Key: String, CodingKey {
-        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents
+        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -71,6 +74,7 @@ public struct ProjectCatalog: ProjectResponse {
         chatAgents = try list.decodeIfPresent([String].self, forKey: .chatAgents) ?? []
         agents = try list.decode([String].self, forKey: .agents)
         named = try list.decodeIfPresent(Bool.self, forKey: .named) ?? false
+        conversations = try list.decodeIfPresent(Bool.self, forKey: .conversations) == true
     }
 
     func validate() throws {
@@ -92,7 +96,7 @@ public struct ProjectCatalog: ProjectResponse {
     }
 }
 
-private struct ProjectLaunch: ProjectResponse {
+struct ProjectLaunch: ProjectResponse {
     let version: Int
     let terminal: TerminalID
 
@@ -103,11 +107,11 @@ private struct ProjectLaunch: ProjectResponse {
 
 public struct ProjectRequest: Sendable {
     let args: [String]
-    fileprivate let connection: UUID
+    let connection: UUID
 
     var readOnly: Bool {
         switch args.first {
-        case "list", "ship", "bases": true
+        case "list", "ship", "bases", "conversations": true
         default: false
         }
     }

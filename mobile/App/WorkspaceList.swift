@@ -327,7 +327,8 @@ struct WorkspaceList: View {
                 ForEach(fleet.computers) { host in
                     let name = fleet.computerName(host)
                     let entries = host.entries.filter { search.isEmpty || matches($0, on: host, name, search) }
-                    if !entries.isEmpty || search.isEmpty || search.score(name) != nil {
+                    let talks = conversations(on: host, search)
+                    if !entries.isEmpty || !talks.isEmpty || search.isEmpty || search.score(name) != nil {
                         heading(host, name: name)
                         ForEach(entries) { entry in
                             row(entry, on: host)
@@ -338,6 +339,19 @@ struct WorkspaceList: View {
                                 fleet.panel = .addProject(host.id)
                             }
                             .font(.subheadline).padding(.horizontal, narrow ? 12 : 20).frame(minHeight: 44)
+                            // Whoever closed everything yesterday starts here.
+                            if host.resumes {
+                                Button("Resume a conversation…", systemImage: "clock.arrow.circlepath") {
+                                    fleet.panel = .resume(host.id)
+                                }
+                                .font(.subheadline).padding(.horizontal, narrow ? 12 : 20).frame(minHeight: 44)
+                            }
+                        }
+                        if !talks.isEmpty {
+                            Text("Conversations").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+                                .padding(.horizontal, narrow ? 12 : 20).padding(.top, 8).frame(minHeight: 28)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(talks, id: \.key) { conversation($0, on: host) }
                         }
                     }
                 }
@@ -361,6 +375,12 @@ struct WorkspaceList: View {
         .safeAreaInset(edge: .bottom) { searchBar }
         .tint(.primary)
         .onChange(of: fleet.searchRequested) { searching = true }
+        // The conversations of each computer are read when the search is
+        // first used, and again when it is used anew after a minute; a
+        // computer that comes while it is used is read as it comes.
+        .onChange(of: searching ? fleet.computers.filter(\.resumes).map(\.id) : []) { _, ids in
+            for host in fleet.computers where ids.contains(host.id) { host.conversations.freshen(on: host) }
+        }
         .alert(
             "Rename workspace", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
         ) {
@@ -387,6 +407,51 @@ struct WorkspaceList: View {
             return search.score(t.facts.displayName, t.facts.message) != nil
                 || t.projectDrafts.contains { $0.inTab && search.score($0.file.path) != nil }
         }
+    }
+
+    /// The newest conversations of a computer that what is typed finds, at
+    /// most four. Read quietly: none until they came, and nothing said when
+    /// they could not be read.
+    private func conversations(on host: Computer, _ search: CommandSearch) -> [Conversation] {
+        guard !search.isEmpty, host.resumes, let all = host.conversations.rows else { return [] }
+        return Array(ResumeRows.found(all, places: ConversationPlaces(host), query: query).prefix(4))
+    }
+
+    /// With no heading of other projects here, each says its project.
+    private func conversation(_ talk: Conversation, on host: Computer) -> some View {
+        let detail = AgentName.title(talk.agent) + " · " + ConversationPlaces(host).name(of: talk.folder)
+        return Button {
+            searching = false
+            fleet.resume(talk, on: host) { fleet.notice = $0 }
+        } label: {
+            HStack(spacing: narrow ? 10 : 13) {
+                Image(systemName: "clock.arrow.circlepath").font(.system(size: narrow ? 15 : 17))
+                    .foregroundStyle(Ink.secondary).frame(width: narrow ? 30 : 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: talk.title).font(.callout.weight(.semibold))
+                        .foregroundStyle(talk.elsewhere ? Ink.secondary : .primary)
+                    Text(verbatim: detail).font(.subheadline).foregroundStyle(Ink.secondary)
+                }
+                .lineLimit(type.isAccessibilitySize ? 2 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if talk.terminal != nil {
+                        Text(String(localized: "conversation.open", defaultValue: "Open")).foregroundStyle(theme.interfaceTint)
+                    } else if talk.running {
+                        Text("Running").foregroundStyle(Ink.secondary)
+                    } else {
+                        Text(verbatim: ConversationAge.words(used: talk.used)).monospacedDigit()
+                            .foregroundStyle(Ink.secondary)
+                    }
+                }
+                .font(.footnote).fixedSize()
+            }
+            .padding(.horizontal, narrow ? 8 : 12).frame(minHeight: narrow ? 52 : 64).contentShape(.rect)
+        }
+        .buttonStyle(.plain).padding(.horizontal, 8)
+        .disabled(host.workspaceOpening != nil || !host.canInteract)
+        .accessibilityLabel(Text(verbatim: talk.title + ", " + detail))
+        .accessibilityIdentifier("listed-conversation-" + talk.title)
     }
 
     private func update(_ host: Computer, action: @escaping (Bridge) async throws -> ProjectCatalog) {
@@ -446,6 +511,11 @@ struct WorkspaceList: View {
                     fleet.panel = .newWorkspace(host.id, host.projects.start())
                 }
                 Button("Open folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
+                if host.resumes {
+                    Button("Resume a conversation…", systemImage: "clock.arrow.circlepath") {
+                        fleet.panel = .resume(host.id)
+                    }
+                }
             }
             if host.online {
                 Button("Disconnect", systemImage: "bolt.horizontal.circle") { host.disconnect() }

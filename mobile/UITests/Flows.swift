@@ -4597,6 +4597,230 @@ final class Flows: XCTestCase {
         capture("Settings", fold: false)
     }
 
+    /// The fixture computer with closed conversations of Claude Code, Codex
+    /// and Antigravity (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1 MS_TEST_CONVERSATIONS=1).
+    private func startConversations(turkish: Bool = false, large: Bool = false, list: Bool = false) throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CONVERSATIONS"] == "1" else {
+            throw XCTSkip("Use MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1 MS_TEST_CONVERSATIONS=1.")
+        }
+        try startProjectFixture(turkish: turkish, large: large, list: list)
+    }
+
+    private func conversation(_ title: String) -> XCUIElement { app.buttons["conversation-" + title].firstMatch }
+
+    /// "Resume a conversation…" in the + at the end of the tabs.
+    private func openResumeSheet(_ words: String = "Resume a conversation…", picture: String? = nil) {
+        button("workspace-new-tab").tap()
+        let item = app.buttons[words].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
+        if let picture { capture(picture, fold: false) }
+        item.tap()
+        XCTAssertTrue(conversation("Flaky bridge test on Linux").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    private var tabCount: Int {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'")).count
+    }
+
+    private func terminalShows(_ words: String) -> Bool {
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-' AND value CONTAINS %@", words)
+        ).firstMatch
+        return grid.waitForExistence(timeout: 25)
+    }
+
+    /// From the +: the conversations of the project in front first, found by
+    /// typing; one goes on as a chat, then says Open and leads to its tab,
+    /// started once; another goes on in a Terminal from a long press; one that
+    /// runs elsewhere and one whose agent is not here start nothing. The
+    /// list's search finds them too.
+    func testAConversationIsResumedOnceFromThePlusAndFoundAgain() throws {
+        try startConversations()
+        openResumeSheet(picture: "New tab")
+        let order = [
+            "Flaky bridge test on Linux", "Skip idle frames", "Rename the socket", "Seçiciyi yeniden çiz 🎨",
+            "Find out why the bridge reconnects twice after the Mac wakes from sleep on a slow hotel network",
+            "Profile the startup", "Rate limits for the routes", "Smaller previews", "Outline the talk",
+        ]
+        let heading = app.staticTexts["Other projects"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
+        // Those in sight, at least the project's and three others: in this order.
+        let tops = order.filter { conversation($0).exists }.map { conversation($0).frame.minY }
+        XCTAssertGreaterThanOrEqual(tops.count, 8, app.debugDescription)
+        XCTAssertEqual(tops, tops.sorted(), app.debugDescription)
+        XCTAssertTrue(heading.frame.minY > tops[4] && heading.frame.maxY <= tops[5] + 1, app.debugDescription)
+        XCTAssertTrue(conversation("Profile the startup").label.contains("Claude Code · Orbit"), app.debugDescription)
+        XCTAssertEqual(conversation("Profile the startup").value as? String, "Running outside Moonship")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        capture("Resume a conversation", fold: false)
+
+        // Every word typed, in the title, the agent, the project or the folder.
+        let field = element("resume-search")
+        field.tap()
+        field.typeText("socket")
+        XCTAssertTrue(conversation("Flaky bridge test on Linux").waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(conversation("Rename the socket").exists && !heading.exists, app.debugDescription)
+        capture("Found", fold: false)
+        button("Clear search").tap()
+        field.typeText("seciciyi CIZ")
+        let chosen = conversation("Seçiciyi yeniden çiz 🎨")
+        XCTAssertTrue(chosen.waitForExistence(timeout: 5), app.debugDescription)
+        let before = tabCount
+        chosen.tap()
+
+        // As a chat: what was said is there; the sheet closed.
+        XCTAssertTrue(field.waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("Seçiciyi yeniden çiz").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(tabCount, before + 1)
+        capture("Resumed as a chat", fold: false)
+
+        // Again from the shell: it says Open and leads to its tab, nothing new.
+        openShellWorkspace()
+        XCTAssertTrue(element("chat-field").waitForNonExistence(timeout: 5), app.debugDescription)
+        openResumeSheet()
+        let open = conversation("Seçiciyi yeniden çiz 🎨")
+        XCTAssertTrue(open.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(open.value as? String, "Open in a tab")
+        capture("Open", fold: false)
+        open.tap()
+        XCTAssertTrue(element("chat-field").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(tabCount, before + 1)
+
+        // A long press: as a chat or in a Terminal; in a Terminal, in Orbit.
+        openResumeSheet()
+        let other = conversation("Rate limits for the routes")
+        other.press(forDuration: 1.2)
+        let terminal = app.buttons["Resume in a terminal"].firstMatch
+        XCTAssertTrue(terminal.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Resume as a chat"].exists, app.debugDescription)
+        capture("Long press", fold: false)
+        terminal.tap()
+        XCTAssertTrue(terminalShows("Stand-in Claude Code in a terminal"), app.debugDescription)
+        capture("Resumed in a terminal", fold: false)
+
+        // Orbit in front now: its own first. One that runs elsewhere says so
+        // and starts nothing; so does one whose agent is not installed there.
+        openResumeSheet()
+        let running = conversation("Profile the startup")
+        XCTAssertTrue(running.frame.minY < conversation("Flaky bridge test on Linux").frame.minY, app.debugDescription)
+        XCTAssertEqual(conversation("Rate limits for the routes").value as? String, "Open in a tab")
+        running.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(
+            alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "running outside Moonship")).count > 0,
+            alert.debugDescription)
+        capture("Running elsewhere", fold: false)
+        alert.buttons["OK"].tap()
+        let socket = conversation("Rename the socket")
+        socket.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(
+            alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Codex is not installed")).count > 0,
+            alert.debugDescription)
+        capture("Refused", fold: false)
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(socket.waitForExistence(timeout: 5) && socket.isEnabled, app.debugDescription)
+        button("Close").tap()
+
+        // The list's search: after the workspaces, a few that match.
+        showList()
+        let search = element("workspace-search")
+        search.tap()
+        search.typeText("rate limits")
+        let listed = app.buttons["listed-conversation-Rate limits for the routes"].firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Conversations"].exists, app.debugDescription)
+        XCTAssertTrue(listed.label.hasSuffix("Claude Code · Orbit"), listed.label)
+        capture("List search", fold: false)
+        listed.tap()
+        XCTAssertTrue(terminalShows("Stand-in Claude Code in a terminal"), app.debugDescription)
+    }
+
+    /// For the pictures: the list's search, which reads the conversations by
+    /// itself before any sheet did; the sheet from the +, found by typing and
+    /// finding nothing (MS_TEST_CONVERSATIONS=1).
+    func testResumeAConversationLooksAsTheAppDoes() throws {
+        try startConversations(list: true)
+        let search = element("workspace-search")
+        search.tap()
+        search.typeText("socket")
+        let listed = app.buttons["listed-conversation-Rename the socket"].firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Conversations"].exists, app.debugDescription)
+        XCTAssertTrue(listed.label.hasSuffix("Codex · Projects"), listed.label)
+        capture("List search", fold: false)
+        // A press there does what it does in the sheet: Codex is not here.
+        listed.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(
+            alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Codex is not installed")).count > 0,
+            alert.debugDescription)
+        capture("Refused from the list", fold: false)
+        alert.buttons["OK"].tap()
+        button("Clear").tap()
+
+        openShellWorkspace()
+        openResumeSheet(picture: "New tab")
+        capture("Resume a conversation", fold: false)
+        let field = element("resume-search")
+        field.tap()
+        field.typeText("bridge")
+        XCTAssertTrue(conversation("Skip idle frames").waitForNonExistence(timeout: 5), app.debugDescription)
+        capture("Found", fold: false)
+        field.typeText(" nowhere")
+        XCTAssertTrue(conversation("Flaky bridge test on Linux").waitForNonExistence(timeout: 5), app.debugDescription)
+        capture("Nothing found", fold: false)
+        button("Close").tap()
+    }
+
+    /// A computer that can resume and has nothing to resume says so
+    /// (MS_TEST_PROJECTS=1 without MS_TEST_CONVERSATIONS).
+    func testResumeAConversationSaysWhenThereIsNone() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["MS_TEST_CONVERSATIONS"] == "1", "Without conversations.")
+        try startProjectFixture()
+        button("workspace-new-tab").tap()
+        let item = app.buttons["Resume a conversation…"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
+        item.tap()
+        XCTAssertTrue(
+            app.staticTexts["No conversations to resume here yet"].firstMatch.waitForExistence(timeout: 10),
+            app.debugDescription)
+        capture("Nothing to resume", fold: false)
+    }
+
+    /// In Turkish, from the computer's menu in the list.
+    func testResumeAConversationInTurkish() throws {
+        try startConversations(turkish: true, list: true)
+        let heading = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH 'Studio' AND (elementType == %d OR elementType == %d)",
+                XCUIElement.ElementType.other.rawValue, XCUIElement.ElementType.staticText.rawValue)
+        ).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 8), app.debugDescription)
+        heading.press(forDuration: 1.2)
+        let item = app.buttons["Konuşmayı sürdür…"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Klasör aç…"].exists, app.debugDescription)
+        capture("Computer menu", fold: false)
+        item.tap()
+        XCTAssertTrue(conversation("Flaky bridge test on Linux").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Diğer projeler"].exists, app.debugDescription)
+        capture("Konuşmayı sürdür", fold: false)
+        conversation("Rate limits for the routes").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Terminalde sürdür"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Uzun basış", fold: false)
+    }
+
+    func testResumeAConversationAtTheLargestType() throws {
+        try startConversations(large: true)
+        openResumeSheet()
+        capture("Largest type", fold: false)
+        presentedContent().swipeUp()
+        capture("Largest type, further", fold: false)
+    }
+
     func testAWideScreenKeepsTheListTheCardAndThePanelSideBySide() throws {
         try start()
         guard app.windows.firstMatch.frame.width >= 700 else {

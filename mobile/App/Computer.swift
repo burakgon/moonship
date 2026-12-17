@@ -86,6 +86,7 @@ final class Computer: Identifiable {
     var address = ""
     var layout = Sidebar()
     let projects = Projects()
+    let conversations = ComputerConversations()
     var inspectorTool: InspectorTool = .changes
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
@@ -718,6 +719,7 @@ final class Computer: Identifiable {
                     focusedTerminal = nil
                     for id in visible { terminals[id]?.switchStream() }
                     projects.disconnect()
+                    conversations.disconnect()
                     bridge = nil
                     continue
                 }
@@ -1433,6 +1435,7 @@ final class Computer: Identifiable {
         cancelUpgrade()
         standby.reset(clearCount: userStopped)
         projects.disconnect()
+        conversations.disconnect()
         inspectorTool = .changes
         connectionID = UUID()
         earlyScreen?.detach()
