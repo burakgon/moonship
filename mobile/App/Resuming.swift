@@ -56,7 +56,7 @@ extension ConversationPlaces {
     }
 }
 
-/// The rows of the sheet or of the list's search: those of the project in
+/// The rows of the sheet: those of the project in
 /// front first, then the others, each newest first as the computer tells.
 struct ResumeRows {
     let here: [Conversation]
@@ -66,21 +66,21 @@ struct ResumeRows {
     var isEmpty: Bool { here.isEmpty && others.isEmpty }
     var all: [Conversation] { here + others }
 
-    init(here: [Conversation], others: [Conversation]) {
-        self.here = here
-        self.others = others
-    }
-
     /// What is typed is found in the title, the agent, the project's name and
     /// the folder, every word of it, as the list's search finds a workspace.
     init(_ conversations: [Conversation], places: ConversationPlaces, query: String) {
+        let found = Self.found(conversations, places: places, query: query)
+        here = found.filter { places.inFront($0.folder) }
+        others = found.filter { !places.inFront($0.folder) }
+    }
+
+    /// Those that what is typed finds, in the computer's order: newest first.
+    static func found(_ conversations: [Conversation], places: ConversationPlaces, query: String) -> [Conversation] {
         let search = CommandSearch(query)
-        let found = conversations.filter { talk in
+        return conversations.filter { talk in
             let around = [AgentName.title(talk.agent), places.name(of: talk.folder), talk.folder]
             return search.score(talk.title, around.joined(separator: " ")) != nil
         }
-        here = found.filter { places.inFront($0.folder) }
-        others = found.filter { !places.inFront($0.folder) }
     }
 }
 
@@ -96,11 +96,14 @@ enum ResumePress: Equatable {
     /// The computer's own sentence for one that a program outside Moonship has.
     static let running = "This conversation is running outside Moonship. Resume it once it has ended there."
 
-    /// As a chat where the computer says it can, unless a Terminal is asked for.
-    init(_ talk: Conversation, chat: Bool? = nil) {
-        if let terminal = talk.terminal {
+    /// As a chat where the computer says it can, unless a Terminal is asked
+    /// for. An open one whose tab the phone does not have (`shown` says no)
+    /// is asked for again: the computer answers with the Terminal that has
+    /// it, and never starts it twice.
+    init(_ talk: Conversation, chat: Bool? = nil, shown: (TerminalID) -> Bool = { _ in true }) {
+        if let terminal = talk.terminal, shown(terminal) {
             self = .show(terminal)
-        } else if talk.running {
+        } else if talk.elsewhere {
             self = .refuse(Self.running)
         } else {
             self = .resume(chat: talk.chat && chat != false)
@@ -162,11 +165,20 @@ final class ComputerConversations {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var readAt: ContinuousClock.Instant?
 
-    /// Reads them anew. What was read stays until the answer comes.
+    /// Whether the sheet reads now: anew when it opens, then again only where
+    /// nothing is there and no read is on its way, as after a lost connection
+    /// or a new bridge; and only where the computer can be asked.
+    nonisolated static func reads(opening: Bool, askable: Bool, rows: Bool, reading: Bool) -> Bool {
+        askable && (opening || (!rows && !reading))
+    }
+
+    /// Reads them anew. What was read stays until the answer comes; a
+    /// failure goes at once, so that the waiting sign stands meanwhile.
     func read(on host: Computer) {
         guard host.resumes, host.canInteract, let bridge = host.bridge else { return }
         task?.cancel()
         reading = true
+        if rows == nil { failure = nil }
         task = Task { [weak self, weak host] in
             let result: Result<[Conversation], any Error>
             do { result = .success(try await bridge.conversations()) } catch { result = .failure(error) }
@@ -226,7 +238,7 @@ extension Fleet {
     func resume(
         _ talk: Conversation, on host: Computer, chat: Bool? = nil, refused: @escaping (String) -> Void
     ) {
-        switch ResumePress(talk, chat: chat) {
+        switch ResumePress(talk, chat: chat, shown: { host.terminals[$0] != nil }) {
         case .show(let terminal):
             panel = nil
             select(host, terminal)

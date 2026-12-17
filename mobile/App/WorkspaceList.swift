@@ -351,7 +351,7 @@ struct WorkspaceList: View {
                             Text("Conversations").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
                                 .padding(.horizontal, narrow ? 12 : 20).padding(.top, 8).frame(minHeight: 28)
                                 .accessibilityAddTraits(.isHeader)
-                            ForEach(talks.all, id: \.key) { conversation($0, talks, on: host) }
+                            ForEach(talks, id: \.key) { conversation($0, on: host) }
                         }
                     }
                 }
@@ -376,9 +376,10 @@ struct WorkspaceList: View {
         .tint(.primary)
         .onChange(of: fleet.searchRequested) { searching = true }
         // The conversations of each computer are read when the search is
-        // first used, and again when it is used anew after a minute.
-        .onChange(of: searching) { _, now in
-            if now { for host in fleet.computers where host.resumes { host.conversations.freshen(on: host) } }
+        // first used, and again when it is used anew after a minute; a
+        // computer that comes while it is used is read as it comes.
+        .onChange(of: searching ? fleet.computers.filter(\.resumes).map(\.id) : []) { _, ids in
+            for host in fleet.computers where ids.contains(host.id) { host.conversations.freshen(on: host) }
         }
         .alert(
             "Rename workspace", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
@@ -408,20 +409,17 @@ struct WorkspaceList: View {
         }
     }
 
-    /// The conversations of a computer that what is typed finds, at most
-    /// four: those of the project in front first. Read quietly: none until
-    /// they came, and nothing said when they could not be read.
-    private func conversations(on host: Computer, _ search: CommandSearch) -> ResumeRows {
-        let all = !search.isEmpty && host.resumes ? host.conversations.rows ?? [] : []
-        let found = ResumeRows(all, places: ConversationPlaces(host), query: query)
-        let here = Array(found.here.prefix(4))
-        return ResumeRows(here: here, others: Array(found.others.prefix(4 - here.count)))
+    /// The newest conversations of a computer that what is typed finds, at
+    /// most four. Read quietly: none until they came, and nothing said when
+    /// they could not be read.
+    private func conversations(on host: Computer, _ search: CommandSearch) -> [Conversation] {
+        guard !search.isEmpty, host.resumes, let all = host.conversations.rows else { return [] }
+        return Array(ResumeRows.found(all, places: ConversationPlaces(host), query: query).prefix(4))
     }
 
-    private func conversation(_ talk: Conversation, _ found: ResumeRows, on host: Computer) -> some View {
-        let agent = AgentName.title(talk.agent)
-        let places = ConversationPlaces(host)
-        let detail = found.here.contains { $0.key == talk.key } ? agent : agent + " · " + places.name(of: talk.folder)
+    /// With no heading of other projects here, each says its project.
+    private func conversation(_ talk: Conversation, on host: Computer) -> some View {
+        let detail = AgentName.title(talk.agent) + " · " + ConversationPlaces(host).name(of: talk.folder)
         return Button {
             searching = false
             fleet.resume(talk, on: host) { fleet.notice = $0 }

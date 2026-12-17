@@ -12,9 +12,17 @@ struct ResumeSheet: View {
     @State private var query = ""
     @State private var pressed: String?
     @State private var refusal: String?
+    /// It has read since it opened.
+    @State private var asked = false
     @FocusState private var focused: Bool
 
     private var shelf: ComputerConversations { host.conversations }
+    private var askable: Bool { host.canInteract && host.resumes && host.bridge != nil }
+
+    private struct Asking: Equatable {
+        let connection: UUID
+        let askable: Bool
+    }
     /// One is on its way: the others take no press meanwhile.
     private var opening: Bool { host.workspaceOpening != nil }
 
@@ -22,8 +30,17 @@ struct ResumeSheet: View {
         content
             .sheetTitle("Resume a conversation")
             .navigationSubtitle(fleet.computers.count > 1 ? fleet.computerName(host) : "")
-            // Read anew each time it opens: what was read before stays meanwhile.
-            .task(id: host.connectionID) { shelf.read(on: host) }
+            // Read anew each time it opens, what was read before standing
+            // meanwhile; and again where nothing is there once the computer
+            // can be asked, as after a lost connection or a new bridge.
+            .task(id: Asking(connection: host.connectionID, askable: askable)) {
+                if ComputerConversations.reads(
+                    opening: !asked, askable: askable, rows: shelf.rows != nil, reading: shelf.reading)
+                {
+                    asked = true
+                    shelf.read(on: host)
+                }
+            }
             .alert(
                 "Resume a conversation", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
             ) {
@@ -73,25 +90,27 @@ struct ResumeSheet: View {
         let places = ConversationPlaces(host)
         let rows = ResumeRows(all, places: places, query: query)
         return List {
+            if !rows.here.isEmpty {
+                Section {
+                    ForEach(rows.here, id: \.key) { row($0, project: nil) }
+                }
+            }
+            if !rows.others.isEmpty {
+                // Each of another project says which.
+                let others = ForEach(rows.others, id: \.key) { row($0, project: places.name(of: $0.folder)) }
+                if rows.headed {
+                    Section("Other projects") { others }
+                } else {
+                    Section { others }
+                }
+            }
+        }
+        // Over the list, not in a row of it: a row cuts what was typed to one line.
+        .overlay {
             if all.isEmpty {
                 ContentUnavailableView("No conversations to resume here yet", systemImage: "clock.arrow.circlepath")
             } else if rows.isEmpty {
                 ContentUnavailableView.search(text: query)
-            } else {
-                if !rows.here.isEmpty {
-                    Section {
-                        ForEach(rows.here, id: \.key) { row($0, project: nil) }
-                    }
-                }
-                if !rows.others.isEmpty {
-                    // Each of another project says which.
-                    let others = ForEach(rows.others, id: \.key) { row($0, project: places.name(of: $0.folder)) }
-                    if rows.headed {
-                        Section("Other projects") { others }
-                    } else {
-                        Section { others }
-                    }
-                }
             }
         }
         .listStyle(.insetGrouped)

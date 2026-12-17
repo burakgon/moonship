@@ -66,6 +66,10 @@ struct ResumingTests {
         #expect(found("orbit-fix") == ["Skip idle frames"])
         #expect(found("socket atlas").isEmpty)
         #expect(found("nothing like it").isEmpty)
+        // The list's search keeps the computer's order, newest first of all.
+        #expect(ResumeRows.found(all, places: places, query: "claude").map(\.title) == [
+            "Flaky bridge test", "Profile the startup", "Skip idle frames", "Seçiciyi yeniden çiz 🎨",
+        ])
     }
 
     @Test func aPressResumesAsAChatWhereItCanGoesToTheTabThatHasItAndStartsNothingThatRunsElsewhere() {
@@ -83,6 +87,24 @@ struct ResumingTests {
         #expect(ResumePress.choices(open).isEmpty && ResumePress.choices(elsewhere).isEmpty)
         #expect(ResumePress(chat, chat: false) == .resume(chat: false))
         #expect(ResumePress(codex, chat: true) == .resume(chat: false))
+        // An open one whose tab the phone does not have is asked for again:
+        // the computer answers with the Terminal that has it, never a second.
+        #expect(ResumePress(open, shown: { $0 == 7 }) == .show(7))
+        #expect(ResumePress(open, shown: { _ in false }) == .resume(chat: true))
+        #expect(ResumePress(open, chat: false, shown: { _ in false }) == .resume(chat: false))
+    }
+
+    @Test func theSheetReadsWhenItOpensAndAgainWhereNothingIsThereOnceTheComputerCanBeAsked() {
+        func reads(opening: Bool = false, askable: Bool = true, rows: Bool = false, reading: Bool = false) -> Bool {
+            ComputerConversations.reads(opening: opening, askable: askable, rows: rows, reading: reading)
+        }
+        // Anew each time it opens, also over what was read before.
+        #expect(reads(opening: true, rows: true))
+        // Offline, nothing; back again with nothing there, it reads.
+        #expect(!reads(opening: true, askable: false))
+        #expect(reads())
+        // Not again over what is there, nor over a read on its way.
+        #expect(!reads(rows: true) && !reads(reading: true))
     }
 
     @Test func aRefusalIsTheComputersSentenceInThePhonesLanguage() {
