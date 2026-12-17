@@ -1,3 +1,3 @@
-"NSLocalNetworkUsageDescription" = "Seçtiğin adreslerde eşleşmiş aygıtlardan şifreli bağlantı kabul et.";
-"NSScreenCaptureUsageDescription" = "Eşleşmiş aygıtta seçtiğin ekranı veya pencereyi göster.";
-"NSAccessibilityUsageDescription" = "Ekranı veya pencereyi paylaşırken eşleşmiş aygıttan klavye ve imleç girişini kullan.";
+"NSLocalNetworkUsageDescription" = "Seçtiğiniz adreslerde eşleşmiş aygıtlardan şifreli bağlantı kabul edin.";
+"NSScreenCaptureUsageDescription" = "Eşleşmiş aygıtta seçtiğiniz ekranı veya pencereyi gösterin.";
+"NSAccessibilityUsageDescription" = "Ekranı veya pencereyi paylaşırken eşleşmiş aygıttan klavye ve imleç girişini kullanın.";

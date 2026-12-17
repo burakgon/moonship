@@ -624,10 +624,10 @@ struct ChatQuestionCard: View {
                                 )
                                 .chatFont(size: 20).foregroundStyle(on ? Color.primary : Ink.tertiary)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(verbatim: ChatVisible.text(ChatWords.local(choice["name"]?.string ?? "")))
-                                        .chatFont(size: 16)
+                                    // The agent's own words: no table knows them.
+                                    Text(verbatim: ChatVisible.text(choice["name"]?.string ?? "")).chatFont(size: 16)
                                     if let about = choice["about"]?.string {
-                                        Text(verbatim: ChatVisible.text(ChatWords.local(about))).chatFont(size: 13.5)
+                                        Text(verbatim: ChatVisible.text(about)).chatFont(size: 13.5)
                                             .foregroundStyle(
                                                 Ink.secondary)
                                     }

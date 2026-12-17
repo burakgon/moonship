@@ -58,8 +58,9 @@ extension Computer {
         return path
     }
 
-    /// One line of what a Terminal's program or agent says.
-    func says(_ id: TerminalID) -> String {
+    /// One line of what a Terminal's program or agent says. `words`: the
+    /// engine's, for a chat's line, which the engine writes.
+    func says(_ id: TerminalID, words: ChatWords = .shared) -> String {
         guard let facts = facts[id] else { return "" }
         let folder = abbreviate(facts.folder)
         let agent = !facts.status.isEmpty || facts.questions > 0
@@ -81,8 +82,9 @@ extension Computer {
             said.split(whereSeparator: \.isNewline).lazy
             .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
         if !message.isEmpty {
-            // The engine's own words ("Run cargo bench?", "Asking a sub-agent: …") in the phone's language.
-            let local = ChatWords.local(message)
+            // A chat's line is the engine's ("Run cargo bench?", "Asking a sub-agent: …"): in the
+            // phone's language. A Terminal's is its agent's own, which no table knows.
+            let local = layout.chats[id] != nil ? words.local(message) : message
             guard local == message else { return local }
             // What an agent asks is a sentence, however it writes it.
             guard state(of: id) == .waiting, let first = message.first else { return message }
@@ -220,7 +222,7 @@ extension Computer {
             aside = ""
         }
         let speaker = status == .quiet ? last : speaks
-        let line = speaker.map(says).flatMap { $0.isEmpty ? nil : $0 } ?? abbreviate(row.folder)
+        let line = speaker.map { says($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? abbreviate(row.folder)
         return WorkspaceEntry(
             row: row, letters: Self.letters(row.project), hue: 0, name: ReviewSource.visible(name),
             aside: ReviewSource.visible(aside), line: ReviewSource.visible(line), state: status, closed: main.isEmpty,

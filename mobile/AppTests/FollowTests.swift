@@ -80,6 +80,22 @@ import Testing
         #expect(host.terminals[4]?.talkSwitch == nil && host.terminals[4]?.talkInView == false)
     }
 
+    @Test func thePanesThatComeIntoViewTogetherEachTakeTheirForm() {
+        let host = computer()
+        host.expanded = true
+        host.layout.rows = [
+            .split(horizontal: true, children: [.terminal(4), .terminal(5)], weights: [1, 1]), .terminal(6),
+        ]
+        host.select(6)
+        // Reached through 4: 5 beside it comes into view as well, as a chat.
+        host.select(4)
+        #expect(host.terminals[4]?.talkShown == true && host.terminals[5]?.talkShown == true)
+        // Tapping the pane beside keeps what it shows.
+        host.showTalk(5, as: .terminal, choosing: false)
+        host.select(5)
+        #expect(host.terminals[5]?.talkShown == false && host.terminals[4]?.talkShown == true)
+    }
+
     @Test func aComputerSavedBeforeHasNoFormForFollowedConversations() throws {
         var saved = Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test"))
         saved.talkForm = "terminal"

@@ -1125,6 +1125,7 @@ final class Computer: Identifiable {
             if ProcessInfo.processInfo.arguments.contains("-MoonshipTestTalks") {
                 update.talks.merge(update.chats) { talk, _ in talk }
                 update.chats = [:]
+                update.follows = true
             }
         #endif
         let newLink = !seenSidebar
@@ -1137,10 +1138,11 @@ final class Computer: Identifiable {
         let refreshProjects =
             newLink || layout.projectsRevision != update.projectsRevision
             || (changedRows && update.projectsRevision == 0)
+        // What was in view: a tab that comes into view takes its form then.
+        let inView = Set(group?.ids ?? [])
         if layout != update { layout = update }
         let order = update.ordered
         let ids = Set(order)
-        let known = Set(terminals.keys)
         if let earlyScreen {
             if showing && !background, earlyScreen.id == selected, ids.contains(earlyScreen.id) {
                 terminals[earlyScreen.id] = earlyScreen
@@ -1161,7 +1163,7 @@ final class Computer: Identifiable {
             saveSelection()
         }
         // The panes the app opens on come into view with what the computer first says of them.
-        for id in group?.ids ?? [] where !known.contains(id) { enterTalk(id) }
+        for id in group?.ids ?? [] where !inView.contains(id) { enterTalk(id) }
         if newLink && showing && !background { waitingForGrid = selected }
         reconcile()
         if refreshProjects {
@@ -1236,8 +1238,9 @@ final class Computer: Identifiable {
         documentID = document
         projects.remember(id)
         let previousSize = showing && group?.ids.count == 1 ? selectedTerminal?.grid : nil
-        // A tab in view already, the one in front or a pane beside it, keeps its view.
-        let entering = group?.ids.contains(id) != true
+        // A tab in view already, the one in front or a pane beside it, keeps
+        // its view; the panes that come into view with it take their form.
+        let inView = Set(group?.ids ?? [])
         if selected != id {
             waitingForGrid = nil
             lostAt = nil
@@ -1256,7 +1259,7 @@ final class Computer: Identifiable {
             }
             saveSelection()
         }
-        if entering { enterTalk(id) }
+        for shown in group?.ids ?? [] where !inView.contains(shown) { enterTalk(shown) }
         // The sidebar may reveal a hidden workspace synchronously in
         // onSelect. Let the first visible reconciliation claim it once.
         fitOnShow = true
