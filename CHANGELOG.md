@@ -4,8 +4,8 @@
 
 ### Pictures in a terminal, and on your phone
 
-- ⌘V pastes a picture into a terminal. Take a screenshot to the clipboard, press ⌘V, and Claude Code, Codex or Antigravity has it. On Linux it is Ctrl+Shift+V. It worked only in terminals of your other computers.
-- Files you copied in the Finder go in the same way: into a terminal as their paths, into a chat or the New workspace card as files. Only their names were pasted.
+- ⌘V pastes a picture into a terminal. Take a screenshot to the clipboard, press ⌘V, and Claude Code, Codex or Antigravity has it. On Linux it is Ctrl+Shift+V. Until now this worked only in terminals of your other computers.
+- Files you copied in the Finder go in the same way: into a terminal as their paths, into a chat or the New workspace card as files. Before, only their names were pasted.
 - The pictures an agent looks at, and those you sent, stand in the chat on the iPhone, iPad and Android, too: small under their steps, large when you press them. Swipe to the next, pinch to look closer, share one.
 - A link to a file in an answer opens that file at its line on the iPhone, iPad and Android as well.
 
