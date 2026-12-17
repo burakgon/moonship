@@ -92,6 +92,16 @@ fn a_picture_and_a_copied_file_are_pasted_into_a_terminal_here_by_their_paths() 
     let there = std::env::temp_dir().join(format!("moonship-pictures-{}", app.child.id())).join("Pasted Picture 1.png");
     until_written(&host, "1", &dropped(&there));
     assert_eq!(std::fs::read(&there).unwrap(), std::fs::read(&picture).unwrap());
+    // Under a card it is not the Terminal that is pasted into.
+    for (open, card) in [("key down 23 100000 70 70 70", "\nsearch everything "), ("command 1", "\nsetting card ")] {
+        app.ask(open);
+        see(&mut app, card);
+        app.ask(&format!("paste-picture {}", picture.display()));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        app.ask("key down 35 0 1b 1b 1b");
+        until(|| !app.scene().contains(card));
+    }
+    assert!(!rows_of(&host, "1").contains("2.png") && !rows_of(&host, "1").contains("3.png"), "{}", rows_of(&host, "1"));
     #[cfg(target_os = "macos")]
     {
         let shots = host.0.join("Screen Shots");

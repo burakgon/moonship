@@ -1540,16 +1540,17 @@ impl Viewer {
                 }
             }
             // A pasted picture goes with the message, as a dropped one does.
-            Event::Picture(path) => {
+            Event::Picture(path) if self.pastes_below() => {
                 if let Some(bar) = &self.bar
                     && self.talks.typing(&self.connection, bar)
                 {
                     self.talks.attach(&self.connection, bar, &[path]);
                     view.request_frame();
-                } else if self.renaming.is_none() {
+                } else {
                     self.paste_picture_into(view, path);
                 }
             }
+            Event::Picture(_) => {}
             Event::FullScreen(full) => {
                 if self.bar.as_mut().is_some_and(|bar| bar.set_full_screen(full)) {
                     self.place();

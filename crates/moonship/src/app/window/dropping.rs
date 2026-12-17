@@ -74,6 +74,14 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Whether what is pasted now is for the Terminal or the chat in view:
+    /// no card, no document and no field of the window has the keys.
+    pub(super) fn pastes_below(&self) -> bool {
+        let covered = self.has_dialog() && !self.for_terminal(&Event::Paste(String::new()));
+        let finding = self.panes.get(self.focused).is_some_and(|pane| pane.finding().is_some());
+        !covered && !finding && !self.shipping.typing() && !self.seeks_in_tree()
+    }
+
     /// A picture pasted with no text: it lies in a file now, whose path is
     /// written as a dropped one's. Not in a Terminal of a computer that
     /// takes no files: that could not read it.

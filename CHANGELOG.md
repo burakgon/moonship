@@ -17,6 +17,7 @@
 
 ### Put right
 
+- A picture you paste while Search or the settings are open stays out of the terminal behind them.
 - On the iPhone and iPad the round buttons keep their signs in place at the largest text sizes, and VoiceOver can follow the links in an answer.
 
 ## 0.20.0 · 2026-12-17

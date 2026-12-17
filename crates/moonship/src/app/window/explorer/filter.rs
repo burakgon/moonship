@@ -210,6 +210,11 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Whether the field over the files has the keys, as it does while open.
+    pub(in crate::app::window) fn seeks_in_tree(&self) -> bool {
+        self.explorer.filter.is_some()
+    }
+
     pub(in crate::app::window) fn tree_search_input(&mut self, view: View, event: &Event) -> bool {
         if self.explorer.filter.is_none() {
             return false;
