@@ -29,8 +29,17 @@ pub(super) fn listed(ms: &Moonship, id: &str) -> bool {
 /// Waits until the Sidebar names Terminal `id` as one whose conversation a
 /// chat shows.
 pub(super) fn talks(ms: &Moonship, id: &str) {
+    listed_is(ms, id, true);
+}
+
+/// Waits until it names it as one that shows no conversation.
+fn silent(ms: &Moonship, id: &str) {
+    listed_is(ms, id, false);
+}
+
+fn listed_is(ms: &Moonship, id: &str, is: bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !listed(ms, id) {
+    while listed(ms, id) != is {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -332,6 +341,90 @@ fn the_chat_of_a_codex_is_of_what_its_terminal_shows_and_of_nothing_it_does_not_
     let alone = codex_terminal(&ms, &["--no-daemon"]);
     say(&ms, &alone, "by myself", "• You said: by myself", 1);
     assert!(!listed(&ms, &alone));
+}
+
+#[test]
+fn a_codex_started_with_options_is_a_chat_too_though_it_does_not_tell_what_it_shows() {
+    let ms = agents();
+    let id = codex_terminal(&ms, &["--yolo", "-m", "gpt-6.3-astra"]);
+    assert!(!listed(&ms, &id), "nothing was said yet");
+    say(&ms, &id, "hello there", "• You said: hello there", 1);
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains(r#""agent":"codex","name":"Codex","folder":"/"#) && first.contains("You said: hello there"), "{first}");
+    let session = log(&ms).lines().find_map(|line| line.strip_prefix("thread/resume ")?.split(' ').next().map(str::to_owned)).unwrap();
+    send(&mut client, "approve cargo doc");
+    let (ask, _) = card(&mut client);
+    answer(&mut client, &ask, r#""choice":"allow""#);
+    turn(&mut client, "done");
+    // Given another name it is the same conversation, and so it is for the
+    // next Core.
+    ms.ok(&["write", &id, "/rename my own name\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "renamed"));
+    ms.ok(&["handoff"]);
+    send(&mut client, "and after");
+    assert!(turn(&mut client, "done").contains("You said: and after"));
+    // Another one is another chat's: none before its first message, and what
+    // was meant for the one before does not reach it any more. Files are told
+    // apart by when they came, with room for a clock that counts in steps.
+    std::thread::sleep(Duration::from_secs(2));
+    ms.ok(&["write", &id, "/new\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "a new conversation"));
+    client.say(&format!(r#"{{"key":"late","do":"send","text":"for the one before","for":"{session}"}}"#));
+    assert!(client.ends());
+    silent(&ms, &id);
+    assert!(!log(&ms).contains("for the one before"), "{}", log(&ms));
+    // Begun with the very name of the one before, it is told from that.
+    say(&ms, &id, "my own name", "• You said: my own name", 1);
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains("You said: my own name") && !first.contains("You said: hello there"), "{first}");
+    // Back in the one before, the title is the same: nobody knows which it
+    // is, until that has a name of its own.
+    ms.ok(&["write", &id, "/open 0\r"]);
+    assert!(client.ends());
+    silent(&ms, &id);
+    ms.ok(&["write", &id, "/rename the first\r"]);
+    talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    assert!(first.join("\n").contains("You said: hello there"), "{first:?}");
+    // It ends with its Codex.
+    ms.ok(&["write", &id, "/quit\r"]);
+    assert!(client.ends());
+}
+
+#[test]
+fn a_codex_that_does_not_tell_has_a_chat_only_where_it_is_certain_what_it_shows() {
+    let ms = agents();
+    // Its server is another's by now: the Sidebar says what there is.
+    let [one, two] = [(); 2].map(|()| codex_terminal(&ms, &["--yolo"]));
+    say(&ms, &one, "hello", "• You said: hello", 1);
+    talks(&ms, &one);
+    // The same words in the same folder: the first is shown already.
+    say(&ms, &two, "hello", "• You said: hello", 1);
+    talks(&ms, &two);
+    assert!(listed(&ms, &one));
+    // A Core that finds both at once cannot say which is which.
+    ms.ok(&["handoff"]);
+    silent(&ms, &one);
+    silent(&ms, &two);
+    ms.ok(&["write", &two, "/rename the second\r"]);
+    talks(&ms, &two);
+    ms.ok(&["write", &one, "and more\r"]);
+    talks(&ms, &one);
+    // One that runs by itself, and one whose shell goes on without it.
+    let alone = codex_terminal(&ms, &["--yolo", "--no-daemon"]);
+    say(&ms, &alone, "by myself", "• You said: by myself", 1);
+    let shell = ms.open(&["sh", "-c", "codex --yolo; echo it left; exec cat"]);
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
+    say(&ms, &shell, "from a shell", "• You said: from a shell", 1);
+    talks(&ms, &shell);
+    assert!(!listed(&ms, &alone));
+    ms.ok(&["write", &shell, "/quit\r"]);
+    ms.wait_for_screen(&shell, |rows| rows.iter().any(|r| r.trim() == "it left"));
+    silent(&ms, &shell);
 }
 
 #[test]

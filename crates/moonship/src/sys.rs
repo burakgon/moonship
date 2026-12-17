@@ -32,6 +32,23 @@ use os::{MAP_ANON, NSIG, O_NOCTTY, O_NONBLOCK, SIG_SETMASK, TIOCGWINSZ, TIOCSCTT
 
 pub type Pid = i32;
 
+/// Among how many programs one is looked for.
+const AMONG: usize = 32;
+
+/// The first that `is` holds of among process `front`, those it started and
+/// those they did: itself, or one it waits for.
+pub fn nearest(front: Pid, is: impl Fn(Pid) -> bool) -> Option<Pid> {
+    let mut all = vec![front];
+    for at in 0..AMONG {
+        let pid = *all.get(at)?;
+        if is(pid) {
+            return Some(pid);
+        }
+        all.extend(children(pid).into_iter().filter(|child| !all.contains(child)).collect::<Vec<_>>());
+    }
+    None
+}
+
 // Leading fields shared by Darwin and Linux. The rest of each linked
 // entry belongs to getifaddrs and is never read or copied.
 #[repr(C)]

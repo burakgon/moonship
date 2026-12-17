@@ -14,9 +14,6 @@ use std::path::{Path, PathBuf};
 /// How it calls itself in its reports.
 pub const APP: &str = "antigravity";
 
-/// Among how many of a Terminal's programs it is looked for.
-const AMONG: usize = 32;
-
 /// The conversation that resumes with `argv`, if it is one of Antigravity's.
 pub fn resumes(argv: &[String]) -> Option<String> {
     match <[String; 3]>::try_from(resume::trusted(argv)?) {
@@ -57,15 +54,7 @@ pub fn shows(pid: sys::Pid) -> Option<(String, Option<Server>)> {
 /// programs `front` leads: itself, or one it waits for, as the shell does
 /// that stays once a resumed one ends.
 pub fn in_front(front: sys::Pid) -> Option<sys::Pid> {
-    let mut all = vec![front];
-    for at in 0..AMONG {
-        let pid = *all.get(at)?;
-        if lock(pid).is_some() {
-            return Some(pid);
-        }
-        all.extend(sys::children(pid).into_iter().filter(|child| !all.contains(child)).collect::<Vec<_>>());
-    }
-    None
+    sys::nearest(front, |pid| lock(pid).is_some())
 }
 
 /// Where an Antigravity's server is heard on this computer, and the word it

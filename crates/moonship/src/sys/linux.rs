@@ -137,6 +137,14 @@ pub fn variable(pid: Pid, name: &str) -> Option<std::ffi::OsString> {
     super::variable_in(&raw, name).map(std::ffi::OsString::from_vec)
 }
 
+/// The arguments this user's process `pid` was started with, its own name
+/// first.
+pub fn arguments(pid: Pid) -> Vec<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let told = raw.strip_suffix(b"\0").unwrap_or(&raw);
+    if told.is_empty() { Vec::new() } else { told.split(|&b| b == 0).map(|argument| String::from_utf8_lossy(argument).into_owned()).collect() }
+}
+
 pub fn folder(pid: Pid) -> Option<String> {
     std::fs::read_link(format!("/proc/{pid}/cwd"))
         .ok()?

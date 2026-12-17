@@ -12,7 +12,7 @@ use crate::claude;
 use crate::codex;
 use crate::handoff::{self, ClientState, State, TerminalState};
 use crate::keeper::{KEEPER_FD_VAR, LISTENER_FD_VAR};
-use crate::layout::{self, Background, Conversation, Layout, Resume};
+use crate::layout::{self, Conversation, Layout, Resume, Untold};
 use crate::link::{self, Held, ToCore, ToKeeper};
 use crate::restore;
 use crate::resume;
@@ -285,6 +285,8 @@ struct Core {
     /// The Terminals it is being found out of which conversation they show,
     /// with how often it was tried.
     looks: BTreeMap<u32, usize>,
+    /// How far each Terminal's Codex that does not tell was looked into.
+    codexes: BTreeMap<u32, codex::Shown>,
     /// Finds still stepping through a Terminal's history, one slice a turn.
     finds: Vec<PendingFind>,
     /// What sockets are read into, made once.
@@ -397,7 +399,7 @@ impl Core {
         for &id in &ids {
             self.check_left(id);
             self.find_shown(id);
-            self.find_held(id);
+            self.find_untold(id);
         }
         self.keep_layout();
     }
@@ -585,14 +587,50 @@ impl Core {
         } else {
             self.look_for(id, tries + 1);
         }
-        self.layout.leave(id, found.map(|(pid, session)| Background { pid, session: session.id, folder: session.folder }));
+        self.layout.leave(id, found.map(|(pid, session)| Untold { pid, session: session.id, folder: session.folder }));
+        self.layout_changed |= self.layout.talks() != talks;
+    }
+
+    /// Finds which conversation an agent in Terminal `id` shows, where it
+    /// does not tell.
+    fn find_untold(&mut self, id: u32) {
+        self.find_antigravity(id);
+        self.find_codex(id);
+    }
+
+    /// The program in front in the Terminal whose own is `top`.
+    fn front_of(top: Pid) -> Option<Pid> {
+        sys::process(top).map(|program| if program.foreground > 0 { program.foreground } else { top })
+    }
+
+    /// Finds which conversation a Codex in Terminal `id` shows that was
+    /// started with options of its own, and so does not tell how to resume
+    /// it: none before its first message.
+    fn find_codex(&mut self, id: u32) {
+        let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else { return };
+        let is = !self.layout.gone(id) && t.screen.records().iter().any(|r| r.app.as_deref() == Some(codex::APP));
+        if !is && !self.codexes.contains_key(&id) {
+            return;
+        }
+        let talks = self.layout.talks();
+        // One that tells knows best, also that it shows none now.
+        let shows = if is && !self.layout.resumes_by(id).any(|(pid, _)| sys::process(pid).is_some()) {
+            let kept = self.codexes.entry(id).or_default();
+            let others: Vec<String> = talks.iter().filter(|(other, _)| *other != id).map(|(_, session)| session.clone()).collect();
+            Self::front_of(t.pid).and_then(codex::in_front).and_then(|pid| kept.look(pid, t.screen.title(), &others).map(|(session, folder)| Untold { pid, session, folder }))
+        } else {
+            self.codexes.remove(&id);
+            None
+        };
+        let shows = shows.filter(|shown| self.hear_end(shown.pid));
+        self.layout.show_untold(id, shows);
         self.layout_changed |= self.layout.talks() != talks;
     }
 
     /// Finds which conversation the Antigravity in Terminal `id` shows, which
     /// it tells nobody, and keeps it as if it had told how to resume that
     /// one: another after `/clear`, none before the first message.
-    fn find_held(&mut self, id: u32) {
+    fn find_antigravity(&mut self, id: u32) {
         let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else { return };
         if self.layout.gone(id) || !t.screen.records().iter().any(|r| r.app.as_deref() == Some(antigravity::APP)) {
             return;
@@ -602,8 +640,7 @@ impl Core {
         let (known, pid) = match kept {
             Some((pid, known)) => (Some(known), pid),
             None => {
-                let front = sys::process(top).map(|program| if program.foreground > 0 { program.foreground } else { top });
-                let Some(pid) = front.and_then(antigravity::in_front) else { return };
+                let Some(pid) = Self::front_of(top).and_then(antigravity::in_front) else { return };
                 // One that tells by itself knows best.
                 if self.layout.resume(id, pid).is_some() {
                     return;
@@ -644,7 +681,7 @@ impl Core {
     /// its program is gone, or a chat holds it: the follower ends.
     fn talk(&mut self, id: u32) -> Reply {
         self.check_left(id);
-        self.find_held(id);
+        self.find_untold(id);
         let Some(terminal) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
             return Reply::Failed { reason: format!("no terminal {id}") };
         };
@@ -798,6 +835,7 @@ impl Core {
             following: BTreeSet::new(),
             settling: false,
             looks: BTreeMap::new(),
+            codexes: BTreeMap::new(),
             finds: Vec::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
         };
@@ -1945,7 +1983,7 @@ impl Core {
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         for id in ids {
             if self.terminals.get(&id).is_some_and(|t| t.received != t.ticked) {
-                self.find_held(id);
+                self.find_untold(id);
             }
             let Some(t) = self.terminals.get_mut(&id) else { continue };
             let recent = t.received - t.ticked;
@@ -2023,6 +2061,7 @@ impl Core {
         }
         if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
         self.layout.remove(id);
+        self.codexes.remove(&id);
         // Followers forget it.
         self.changed.insert(id);
         self.send_keeper(&ToKeeper::Close { id });

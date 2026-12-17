@@ -54,13 +54,13 @@ impl Side {
 struct Away {
     /// That process.
     from: i32,
-    shows: Option<Background>,
+    shows: Option<Untold>,
 }
 
-/// A conversation that runs in the background: its process, session and
-/// folder.
+/// A conversation a Terminal shows that nothing in it told of, as one that
+/// runs in the background: its process, session and folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Background {
+pub struct Untold {
     pub pid: i32,
     pub session: String,
     pub folder: String,
@@ -291,6 +291,9 @@ pub struct Layout {
     /// The agents' programs whose server others can join; found again by
     /// each Core.
     served: BTreeSet<i32>,
+    /// What the Terminals show whose Codex does not tell. Kept nowhere, too:
+    /// after a reboot it would be resumed without the options it had.
+    untold: BTreeMap<u32, Untold>,
     /// The name the user gave each Terminal, which the Sidebar shows in
     /// place of its title: it names the Terminal, not what runs in it, so
     /// it comes back after a reboot, as Rex brings back its panes' labels.
@@ -515,6 +518,7 @@ impl Layout {
         self.tokens.remove(&id);
         self.resumes.remove(&id);
         self.away.remove(&id);
+        self.untold.remove(&id);
         self.names.remove(&id);
         self.questions.clear(id);
     }
@@ -675,9 +679,10 @@ impl Layout {
     /// background, the one shown from there: none while it isn't known
     /// which.
     pub fn conversation(&self, id: u32) -> Option<Conversation> {
-        let told = self.told(id)?;
+        let shows = |agent, shown: &Untold| Conversation { agent, pid: shown.pid, session: shown.session.clone(), folder: Some(shown.folder.clone()) };
+        let Some(told) = self.told(id) else { return self.untold.get(&id).map(|shown| shows("codex", shown)) };
         match self.away.get(&id).filter(|away| away.from == told.pid) {
-            Some(away) => away.shows.as_ref().map(|shown| Conversation { agent: told.agent, pid: shown.pid, session: shown.session.clone(), folder: Some(shown.folder.clone()) }),
+            Some(away) => away.shows.as_ref().map(|shown| shows(told.agent, shown)),
             None => Some(told),
         }
     }
@@ -718,6 +723,15 @@ impl Layout {
             self.served.insert(pid);
         } else {
             self.served.remove(&pid);
+            self.untold.retain(|_, shown| shown.pid != pid);
+        }
+    }
+
+    /// The Codex in Terminal `id`, which does not tell, shows this.
+    pub fn show_untold(&mut self, id: u32, shows: Option<Untold>) {
+        match shows {
+            Some(shows) => drop(self.untold.insert(id, shows)),
+            None => drop(self.untold.remove(&id)),
         }
     }
 
@@ -736,7 +750,7 @@ impl Layout {
 
     /// Claude Code in Terminal `id` shows its own conversation no longer, but
     /// `shows`, or it isn't known what.
-    pub fn leave(&mut self, id: u32, shows: Option<Background>) {
+    pub fn leave(&mut self, id: u32, shows: Option<Untold>) {
         if let Some((from, _)) = self.teller(id) {
             self.away.insert(id, Away { from, shows });
         }
@@ -752,7 +766,8 @@ impl Layout {
     /// chat.
     pub fn talks(&self) -> Vec<(u32, String)> {
         let chats = self.chats();
-        let free = self.resumes.keys().copied().filter(|id| !chats.iter().any(|(chat, _)| chat == id));
+        let ids: BTreeSet<u32> = self.resumes.keys().chain(self.untold.keys()).copied().collect();
+        let free = ids.into_iter().filter(|id| !chats.iter().any(|(chat, _)| chat == id));
         free.filter_map(|id| self.conversation(id).map(|shown| (id, shown.session))).collect()
     }
 

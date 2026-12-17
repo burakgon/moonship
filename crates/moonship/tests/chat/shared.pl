@@ -20,17 +20,46 @@ logged('argv', @ARGV);
 if (grep { $_ eq 'app-server' } @ARGV) { exit 1 }
 my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
 my $alone = grep { $_ eq '--no-daemon' } @ARGV;
+# Started with other options it does not tell how to resume what it shows.
+my $mute = grep { /^-/ && $_ ne '--no-daemon' } @ARGV;
+my ($project) = $ENV{PWD} =~ m{([^/]+)/*$};
+$project //= '/';
 my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0, 0);
-my ($typed, $old, $planned, $here) = ('', 0, 0, 1);
+my ($typed, $old, $planned, $here, $next) = ('', 0, 0, 1);
 
 sub ms { int(Time::HiRes::time() * 1000) }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
 sub uuid { sprintf '01a27f80-72f5-71e3-adb7-%06x%06x', $$ % 0x1000000, ++$count }
 sub shown { my ($text) = @_; $text =~ s/\n/\r\n/g; print "$text\r\n" }
-sub status { print "\e]7501;state=$_[0]:app=codex\e\\" }
+sub status {
+    my ($state) = @_;
+    print "\e]7501;state=$state:app=codex\e\\";
+    titled($state =~ /^working/ ? "\xe2\xa0\x8b " : $state =~ /^blocked/ ? '[ ! ] Action Required | ' : '');
+}
+# Its title names the conversation it shows, once that has a name.
+sub titled {
+    my ($sign) = @_;
+    my $name = $thread ? $thread->{name} : undef;
+    if (defined $name) { $name = join ' ', split ' ', $name; $name = substr($name, 0, 45) . '...' if length $name > 48 }
+    print "\e]0;$sign" . (defined $name ? "$name | $project" : $project) . "\a";
+}
+# What its program keeps on the disk: a file for each conversation it takes up, a line for each name, and a
+# record whose first line tells the folder.
+sub taken_up { my ($id) = @_; my $at = "$home/tui-thread-reference-capabilities"; mkdir $_ for $home, $at; open my $mark, '>>', "$at/$id" or die "no mark: $!"; close $mark; utime undef, undef, "$at/$id" }
+sub name { my ($t, $name) = @_; $t->{name} = $name; open my $names, '>>', "$home/session_index.jsonl" or die "no names: $!"; print $names $json->encode({ id => $t->{id}, thread_name => $name, updated_at => 'now' }), "\n"; close $names }
+sub recorded {
+    my ($id) = @_;
+    my (undef, undef, undef, $day, $month, $year) = gmtime(hex(join '', (split /-/, $id)[0, 1]) / 1000);
+    my $at = "$home/sessions";
+    mkdir $at;
+    mkdir $at .= "/$_" for $year + 1900, sprintf('%02d', $month + 1), sprintf('%02d', $day);
+    open my $record, '>', "$at/rollout-$id.jsonl" or die "no record: $!";
+    print $record $json->encode({ type => 'session_meta', payload => { id => $id, cwd => $ENV{PWD} } }), "\n";
+    close $record;
+}
 sub report {
     my ($more) = @_;
-    return unless defined $ENV{OSC7577_TOKEN};
+    return if $mute || !defined $ENV{OSC7577_TOKEN};
     my $body = "pid=$$:time=" . time . ":$more";
     print "\e]7577;$body:mac=" . Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}") . "\e\\";
 }
@@ -57,7 +86,7 @@ sub note {
     my ($t, $method, %params) = @_;
     give($_, { method => $method, params => { threadId => $t->{id}, %params } }) for grep { $_->{up} && hears($_, $t) } @clients;
 }
-sub begun { my ($name, %more) = @_; my $id = uuid(); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', %more } }
+sub begun { my ($name, %more) = @_; my $id = $more{parent} ? uuid() : $next; recorded($id); $threads{$id} = { id => $id, n => ++$count, name => $name, items => [], turns => [], open => {}, loaded => $here, model => 'gpt-6.3-astra', effort => 'high', mode => 'default', %more } }
 sub shown_turn { my ($turn) = @_; return { map { $_ => $turn->{$_} } qw(id status error startedAt completedAt durationMs) } }
 sub activity { my ($t) = @_; return { type => $t->{turn} ? 'active' : 'idle', $t->{turn} ? (activeFlags => []) : () } }
 
@@ -259,8 +288,10 @@ END { unlink "/tmp/codex-stand-in-$$" if $listener }
 # Its Terminal's side.
 sub line {
     my ($line) = @_;
-    if ($line =~ m{^/new}) { report('clear=1'); $thread = undef; status('idle'); return shown('a new conversation') }
-    if ($line =~ m{^/open (\d+)}) { report('clear=1'); ($thread) = (grep { !$_->{parent} } sort { $a->{n} <=> $b->{n} } values %threads)[$1]; tells($thread); status('idle'); return shown('opened') }
+    if ($line =~ m{^/new}) { report('clear=1'); $thread = undef; taken_up($next = uuid()); status('idle'); return shown('a new conversation') }
+    if ($line =~ m{^/open (\d+)}) { report('clear=1'); ($thread) = (grep { !$_->{parent} } sort { $a->{n} <=> $b->{n} } values %threads)[$1]; taken_up($thread->{id}); tells($thread); status('idle'); return shown('opened') }
+    if ($line =~ m{^/rename (.+)}) { name($thread, $1); note($thread, 'thread/name/updated', threadName => $1); status('idle'); return shown('renamed') }
+    if ($line eq '/quit') { exit 0 }
     if ($line eq '/away') { return away() }
     if ($line eq '/back') { opens(); return shown('the server is back') }
     if ($line eq '/elsewhere') { $here = 0; $thread->{loaded} = 0 if $thread; return shown('not here') }
@@ -277,7 +308,7 @@ sub line {
         }
         return shown('many');
     }
-    $thread //= begun($line);
+    if (!$thread) { $thread = begun(undef); name($thread, $line) }
     begins($thread, [{ type => 'text', text => $line }], uuid());
 }
 sub key {
@@ -294,6 +325,7 @@ sub key {
 
 system 'stty', '-icanon', '-echo', 'min', '1' if -t STDIN;
 opens() unless $alone;
+taken_up($next = uuid());
 shown('Stand-in Codex in a terminal');
 status('idle');
 while (1) {

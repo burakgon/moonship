@@ -52,7 +52,7 @@ fn write(logs: &Path, role: &str, info: &PanicHookInfo<'_>) -> std::io::Result<(
 
 /// The year, month and day `days` after 1970-01-01, in the proleptic
 /// Gregorian calendar (Howard Hinnant's `civil_from_days`).
-fn civil(days: u64) -> (u64, u64, u64) {
+pub fn civil(days: u64) -> (u64, u64, u64) {
     let z = days + 719_468;
     let era = z / 146_097;
     let doe = z - era * 146_097;

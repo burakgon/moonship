@@ -622,6 +622,19 @@ impl Joined {
         self.away = Some((self.away.map_or(now, |(since, _)| since), now + AGAIN));
     }
 
+    /// Asks the Core what the Terminal shows: another conversation is another
+    /// chat's.
+    fn look(&mut self, now: Instant) {
+        match self.watch.hear(now) {
+            Some(Ok(told)) if (told.pid, &told.session) == (self.told.pid, &self.told.session) => {
+                let asks = told.status == "blocked" && self.asks.is_empty() && self.away.is_none();
+                self.events.extend(self.elsewhere.tell(asks, ASKS, now));
+            }
+            Some(_) => self.over = true,
+            None => {}
+        }
+    }
+
     fn tell_state(&mut self) {
         let mut can = ["images", "queue", "steer"].map(J::from).to_vec();
         can.push(J::from(if self.working { "stop" } else { "compact" }));
@@ -706,7 +719,9 @@ impl Driver for Joined {
         true
     }
 
+    /// What its Terminal shows now, not a moment ago.
     fn serves(&mut self, session: &str) -> bool {
+        self.look(Instant::now());
         session == self.told.session && !self.over
     }
 
@@ -743,16 +758,7 @@ impl Driver for Joined {
             return;
         }
         if self.watch.due(now, false) {
-            match self.watch.hear(now) {
-                // Another conversation is another chat's.
-                Some(Ok(told)) if (told.pid, &told.session) != (self.told.pid, &self.told.session) => self.over = true,
-                Some(Ok(told)) => {
-                    let asks = told.status == "blocked" && self.asks.is_empty() && self.away.is_none();
-                    self.events.extend(self.elsewhere.tell(asks, ASKS, now));
-                }
-                Some(Err(_)) => self.over = true,
-                None => {}
-            }
+            self.look(now);
         }
         if let Some((since, next)) = self.away.filter(|_| !self.over) {
             if now >= since + AWAY {
