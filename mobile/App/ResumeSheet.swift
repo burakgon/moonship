@@ -119,8 +119,11 @@ struct ResumeSheet: View {
                 }
                 Text(verbatim: detail).font(.caption).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading).contentShape(.rect)
+            // The whole row is at least 56 points: the list's own space
+            // above and below is inside it, its insets at the sides as Open file's.
+            .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading).contentShape(.rect)
         }
+        .listRowInsets(.init(top: 0, leading: 20, bottom: 0, trailing: 20))
         .disabled(opening)
         .contextMenu {
             ForEach(choices, id: \.self) { chat in

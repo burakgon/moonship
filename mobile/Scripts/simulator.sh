@@ -12,6 +12,7 @@ codex_script="$PWD/mobile/Scripts/offline-question.py"
 long_chat="$PWD/mobile/Scripts/long-chat.py"
 follow_chat="$PWD/mobile/Scripts/follow-chat.py"
 copy_chat="$PWD/mobile/Scripts/copy-chat.py"
+conversations="$PWD/mobile/Scripts/conversations.py"
 if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
     codex_cli="$(command -v codex)" || { echo "Install Codex CLI for this optional check." >&2; exit 1; }
 fi
@@ -80,6 +81,17 @@ if [[ "${MS_TEST_PROJECTS:-}" == 1 ]]; then
         git -c user.name=Test -c user.email=fixture@example.invalid commit -q --allow-empty -m 'Start Orbit'
         git worktree add -q -b feature/mobile/preserve-navigation-after-changing-workspaces "$MS_TEST_DIR/Orbit-linked"
     )
+fi
+held=
+if [[ "${MS_TEST_CONVERSATIONS:-}" == 1 ]]; then
+    # Closed conversations of Claude Code, Codex and Antigravity, in this
+    # project and in Orbit, as they keep them; one held by a Claude Code
+    # outside Moonship, a process that lives as long as this computer.
+    [[ "${MS_TEST_PROJECTS:-}" == 1 && -d "$MS_TEST_DIR/Orbit" ]] || exit 2
+    export CLAUDE_CONFIG_DIR="$MS_TEST_DIR/.claude" CODEX_HOME="$MS_TEST_DIR/.codex"
+    /bin/sleep 3000 </dev/null >/dev/null 2>&1 &
+    held=$!
+    RUNNING_PID=$held python3 -I "$conversations" "$MS_TEST_DIR" "$MS_TEST_DIR/Projects" "$MS_TEST_DIR/Orbit" >/dev/null
 fi
 # A root commit and a baseline let the review screen open a real read-only
 # comparison while the original staged and unstaged file stays available.
@@ -174,6 +186,7 @@ container=$(xcrun simctl get_app_container "$sim" "$app" data)
 target="$container/tmp/TestHost.json"
 preview=
 cleanup() {
+    if [[ -n "$held" ]]; then kill "$held" 2>/dev/null || true; fi
     if [[ -n "$preview" ]]; then
         kill "$preview" 2>/dev/null || true
         wait "$preview" 2>/dev/null || true

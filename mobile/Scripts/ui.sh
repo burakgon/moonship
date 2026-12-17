@@ -21,7 +21,7 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
       "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ||
       "${MS_TEST_PROJECT_FILES:-}" == 1 || -n "${MS_TEST_RELEASE_PREVIEW:-}" ||
       "${MS_TEST_LONG_LIST:-}" == 1 || "${MS_TEST_LOAD:-}" == question || "${MS_TEST_LOAD:-}" == feedback ||
-      "${MS_TEST_CHAT_AGENT:-}" == 1 || -n "${MS_TEST_CHAT_PLAY:-}" ]]; then
+      "${MS_TEST_CHAT_AGENT:-}" == 1 || -n "${MS_TEST_CHAT_PLAY:-}" || "${MS_TEST_CONVERSATIONS:-}" == 1 ]]; then
     # Keep the test runner in sync with this temporary computer.
     copy=$(mktemp "${tests%/*}/.projects.XXXXXXXX")
     trap 'rm -f "$copy" "$copy.xctestrun"' EXIT
@@ -47,6 +47,9 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
     fi
     if [[ "${MS_TEST_CHAT_AGENT:-}" == 1 ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_CHAT_AGENT -string 1 "$tests"
+    fi
+    if [[ "${MS_TEST_CONVERSATIONS:-}" == 1 ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_CONVERSATIONS -string 1 "$tests"
     fi
     if [[ -n "${MS_TEST_CHAT_PLAY:-}" ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_CHAT_PLAY -string "$MS_TEST_CHAT_PLAY" "$tests"
