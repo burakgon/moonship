@@ -142,7 +142,7 @@ struct ChatRowView: View {
         case .text(let item):
             ChatMarkdownView(
                 blocks: ChatMarkdown.blocks(item.text, open: item.open),
-                said: feed.hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent"))
+                said: feed.agentName)
         case .thought(let item):
             ChatThought(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
         case .steps(let id, let folded, let shown):
@@ -536,6 +536,11 @@ struct ChatNote: View {
                 .foregroundStyle(
                     item["tone"]?.string == "bad"
                         ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : .primary)
+            // What more there is to say: the end of what failed, say.
+            if let more = item["more"]?.string, !more.isEmpty {
+                Text(verbatim: ChatWords.local(more)).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !Self.actions(item).isEmpty {
                 // In a row where they fit, else one under the other.
                 ViewThatFits(in: .horizontal) {

@@ -108,9 +108,13 @@ struct ChatComposer: View {
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
 
     private var placeholder: String {
-        // While the trust question stands, what is written is no answer: it waits in the queue.
-        if trusting { return String(localized: "Ask for the next step") }
-        if !(feed.state?.asks.isEmpty ?? true) { return String(localized: "Or tell it what to do instead") }
+        // Words take the place of a no where the card has one; else, as with
+        // the trust question, what is written waits its turn.
+        if let ask = feed.state?.asks.first {
+            let card = feed.items.first { $0.id == ask }
+            return Self.refusable(card)
+                ? String(localized: "Or tell it what to do instead") : String(localized: "Ask for the next step")
+        }
         if working { return String(localized: "Say something to add") }
         if feed.items.contains(where: { $0.kind == "turn" }) { return String(localized: "Ask for the next step") }
         return String(localized: "What should \(feed.hello?.name ?? "the agent") do?")
@@ -121,6 +125,7 @@ struct ChatComposer: View {
         let options = feed.state?["options"]?.array ?? []
         func shown(_ id: String) -> String? {
             options.first { $0["id"]?.string == id }.flatMap { $0["shown"]?.string ?? $0["value"]?.string }
+                .map(ChatWords.local)
         }
         return [[shown("model"), shown("effort")].compactMap { $0 }.joined(separator: " "), shown("mode")]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ")
@@ -151,8 +156,10 @@ struct ChatComposer: View {
                 .padding(.horizontal, 12)
             }
             if let words = feed.problemWithSend {
-                Text(verbatim: words).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: ChatWords.local(words)).font(.footnote).foregroundStyle(Ink.failed).padding(
+                    .horizontal, 18
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 10) {
                 if !attached.isEmpty {
@@ -358,6 +365,13 @@ struct ChatComposer: View {
         attached.append(Attachment(bytes: data, name: "Pasted.png"))
     }
 
+    /// A card with a choice that says no, and not the trust question: words
+    /// written while it stands take the place of that no.
+    static func refusable(_ card: ChatItem?) -> Bool {
+        guard let card, card["trust"]?.bool != true else { return false }
+        return (card["choices"]?.array ?? []).contains { $0["no"]?.bool == true }
+    }
+
     private var trusting: Bool {
         (feed.state?.asks ?? []).contains { id in feed.items.contains { $0.id == id && $0["trust"]?.bool == true } }
     }
@@ -395,7 +409,7 @@ struct ChatOptions: View {
         NavigationStack {
             List {
                 ForEach(Array((feed.state?["options"]?.array ?? []).enumerated()), id: \.offset) { _, option in
-                    Section(option["name"]?.string ?? "") {
+                    Section(ChatWords.local(option["name"]?.string ?? "")) {
                         ForEach(Array((option["choices"]?.array ?? []).enumerated()), id: \.offset) { _, choice in
                             Button {
                                 guard let id = option["id"]?.string, let value = choice["id"]?.string else { return }
@@ -403,9 +417,10 @@ struct ChatOptions: View {
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(verbatim: choice["name"]?.string ?? "")
+                                        Text(verbatim: ChatWords.local(choice["name"]?.string ?? ""))
                                         if let about = choice["about"]?.string {
-                                            Text(verbatim: about).font(.footnote).foregroundStyle(Ink.secondary)
+                                            Text(verbatim: ChatWords.local(about)).font(.footnote).foregroundStyle(
+                                                Ink.secondary)
                                         }
                                     }
                                     Spacer()

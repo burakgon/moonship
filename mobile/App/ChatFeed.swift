@@ -25,6 +25,8 @@ final class ChatFeed {
     var problemWithSend: String?
     /// What this phone kept from before the app closed was sent again.
     @ObservationIgnored var resumed = false
+    /// The agent's name, as the chat's hello gives it: "Claude Code".
+    var agentName: String { hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent") }
     /// The Terminal holds no conversation to show any more: a followed one ended.
     private(set) var gone = false
     /// Shows the Terminal in place of a followed conversation: what the feed

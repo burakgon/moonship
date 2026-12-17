@@ -314,8 +314,11 @@ struct ChatApprovalCard: View {
     @ViewBuilder private var titleRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
-            Text(verbatim: ChatVisible.text(ChatWords.local(asked["title"]?.string ?? "")))
+            let title = ChatVisible.text(ChatWords.local(asked["title"]?.string ?? ""))
+            Text(verbatim: title)
                 .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
+                // Who asks, to VoiceOver: "Claude Code asks: Run this command?"
+                .accessibilityLabel(Text("\(feed.agentName) asks: \(title)"))
         }
         .padding(.bottom, 6)
     }
@@ -457,8 +460,9 @@ struct ChatApprovalCard: View {
                 .buttonStyle(.plain).accessibilityIdentifier("ask-more")
             }
             if let said = feed.said[item.id] {
-                Text(verbatim: said).chatFont(size: 14).foregroundStyle(Ink.waitingText).accessibilityIdentifier(
-                    "ask-said")
+                Text(verbatim: ChatWords.local(said)).chatFont(size: 14).foregroundStyle(Ink.waitingText)
+                    .accessibilityIdentifier(
+                        "ask-said")
             }
             // Always in sight, one row: Don't Allow works at once, Allow once the end was seen.
             HStack(spacing: 10) {
@@ -594,8 +598,10 @@ struct ChatQuestionCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
-                Text(verbatim: ChatVisible.text(question["title"]?.string ?? item["title"]?.string ?? ""))
+                let title = ChatVisible.text(question["title"]?.string ?? item["title"]?.string ?? "")
+                Text(verbatim: title)
                     .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text("\(feed.agentName) asks: \(title)"))
                 Spacer(minLength: 4)
                 if questions.count > 1 {
                     Text("\(index + 1) of \(questions.count)").chatFont(size: 13.5, digits: true)
@@ -618,10 +624,12 @@ struct ChatQuestionCard: View {
                                 )
                                 .chatFont(size: 20).foregroundStyle(on ? Color.primary : Ink.tertiary)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(verbatim: ChatVisible.text(choice["name"]?.string ?? "")).chatFont(size: 16)
+                                    Text(verbatim: ChatVisible.text(ChatWords.local(choice["name"]?.string ?? "")))
+                                        .chatFont(size: 16)
                                     if let about = choice["about"]?.string {
-                                        Text(verbatim: ChatVisible.text(about)).chatFont(size: 13.5).foregroundStyle(
-                                            Ink.secondary)
+                                        Text(verbatim: ChatVisible.text(ChatWords.local(about))).chatFont(size: 13.5)
+                                            .foregroundStyle(
+                                                Ink.secondary)
                                     }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
@@ -662,7 +670,7 @@ struct ChatQuestionCard: View {
                 shown = $0
             }
             if let said = feed.said[item.id] {
-                Text(verbatim: said).chatFont(size: 14).foregroundStyle(Ink.waitingText)
+                Text(verbatim: ChatWords.local(said)).chatFont(size: 14).foregroundStyle(Ink.waitingText)
             }
             HStack(spacing: 10) {
                 Button {
@@ -729,7 +737,8 @@ struct ChatBlocked: View {
             until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset")
         {
             let time = Date(timeIntervalSince1970: until / 1000).formatted(date: .omitted, time: .shortened)
-            line(String(localized: "Your \(limit["name"]?.string ?? "") is used up until \(time)."), action: nil) {}
+            let name = ChatWords.local(limit["name"]?.string ?? "")
+            line(String(localized: "Your \(name) is used up until \(time)."), action: nil) {}
         }
     }
 

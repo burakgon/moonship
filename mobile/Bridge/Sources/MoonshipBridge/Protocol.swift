@@ -60,6 +60,8 @@ public struct Sidebar: Sendable, Equatable {
     /// while the program goes on (0.19), with the agent's session: `Chat`
     /// opens it as for a chat.
     public var talks: [TerminalID: String] = [:]
+    /// The frame carries `talks`: the computer follows conversations (0.19).
+    public var follows = false
     public init() {}
 
     public var ordered: [TerminalID] {
@@ -565,6 +567,7 @@ struct Reader {
             }
         }
         if available > 0 {
+            layout.follows = true
             for _ in 0..<(try count(stride: 8)) {
                 let id = try u32()
                 let session = try string()

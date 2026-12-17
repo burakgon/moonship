@@ -1,54 +1,54 @@
 Run this command?	Bu komut çalıştırılsın mı?
-Make this edit?	Bu değişiklik yapılsın mı?
-Make these edits?	Bu değişiklikler yapılsın mı?
+Make this edit?	Bu düzenleme yapılsın mı?
+Make these edits?	Bu düzenlemeler yapılsın mı?
 Write this file?	Bu dosya yazılsın mı?
 Edit this notebook?	Bu not defteri düzenlensin mi?
 Fetch this page?	Bu sayfa getirilsin mi?
-Search the web?	Web'de aransın mı?
+Search the web?	Web’de aransın mı?
 Start on this plan?	Bu plana başlansın mı?
 Allow %s?	%s kullanılsın mı?
 A question	Bir soru
-Do you trust this folder?	Bu klasöre güveniyor musun?
+Do you trust this folder?	Bu klasöre güveniyor musunuz?
 Trust and Go On	Güven ve Sürdür
 Don’t Trust	Güvenme
 Allow	İzin Ver
 Don’t Allow	İzin Verme
 Yes, Go Ahead	Evet, Başla
 Keep Planning	Plana Devam Et
-Allow all edits in this chat	Bu sohbetteki tüm değişikliklere izin ver
+Allow all edits in this chat	Bu sohbette tüm düzenlemelere izin ver
 Always allow %s in this chat	Bu sohbette %s için hep izin ver
 Allow %s in this chat	Bu sohbette %s için izin ver
 Always allow this command in this chat	Bu sohbette bu komuta hep izin ver
-Allow these edits for the rest of this chat	Sohbetin kalanında bu değişikliklere izin ver
+Allow these edits for the rest of this chat	Sohbetin kalanında bu düzenlemelere izin ver
 Runs outside the sandbox.	Korumalı alanın dışında çalışır.
 Goes on in the background.	Arka planda sürer.
 The agent does not say more.	Ajan daha fazlasını söylemiyor.
-The edit does not fit the file as it is now: it is shown as Claude gave it.	Değişiklik dosyanın şimdiki hâline uymuyor: Claude'un verdiği gibi gösteriliyor.
-The file could not be read: the change is shown as Claude gave it.	Dosya okunamadı: değişiklik Claude'un verdiği gibi gösteriliyor.
-%s can read, change and run files here, and settings kept in the folder can run commands without asking.	%s buradaki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; klasörde duran ayarlar da sormadan komut çalıştırabilir.
+The edit does not fit the file as it is now: it is shown as Claude gave it.	Düzenleme dosyanın şimdiki hâline uymuyor: Claude’un verdiği gibi gösteriliyor.
+The file could not be read: the change is shown as Claude gave it.	Dosya okunamadı: değişiklik Claude’un verdiği gibi gösteriliyor.
+%s can read, change and run files here, and settings kept in the folder can run commands without asking.	%s buradaki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; klasördeki ayarlar sormadan komut çalıştırabilir.
 %s was not started. Its folder is not trusted.	%s başlatılmadı. Klasörüne güvenilmiyor.
 Claude Code has not started here: its folder is not trusted yet.	Claude Code burada başlamadı: klasörüne henüz güvenilmiyor.
 Claude Code is not signed in on this computer.	Claude Code bu bilgisayarda oturum açmamış.
 Sign In in Terminal	Terminalde Oturum Aç
 Sign in with claude in a Terminal, then send again.	Bir Terminalde claude ile oturum açıp yeniden gönderin.
-Your usage limit is used up until %s.	Kullanım sınırı doldu; %s saatinde yenilenir.
-Your usage limit is used up.	Kullanım sınırı doldu.
-Go On at %s	%s Saatinde Sürdür
+Your usage limit is used up until %s.	Kullanım sınırınız doldu. Yenilenme: %s.
+Your usage limit is used up.	Kullanım sınırınız doldu.
+Go On at %s	%s Olunca Sürdür
 Send a message once the limit resets.	Sınır yenilenince bir mesaj gönderin.
 5-hour limit	5 saatlik sınır
 weekly limit	haftalık sınır
 weekly Opus limit	haftalık Opus sınırı
 weekly Sonnet limit	haftalık Sonnet sınırı
-Context compacted.	Bağlam sıkıştırıldı.
-The turn failed.	Tur başarısız oldu.
+Context compacted.	Bağlam özetlendi.
+The turn failed.	Bu tur başarısız oldu.
 The turn failed	Tur başarısız oldu
 It may have arrived.	Ulaşmış olabilir.
 It was not sent.	Gönderilmedi.
-Could not keep it on disk.	Diske kaydedilemedi.
+Could not keep it on disk.	Diske yazılamadı.
 It works now: stop it first.	Şu an çalışıyor: önce durdurun.
 It goes on in the Terminal now: bring the chat back first.	Şu an Terminalde sürüyor: önce sohbeti geri getirin.
 It goes on here as its own program; a window or a phone can bring the chat back.	Burada kendi programı olarak sürüyor; bir pencere ya da telefon sohbeti geri getirebilir.
-It changes form now: a moment.	Şu an biçim değiştiriyor: bir dakika.
+It changes form now: a moment.	Şu an biçim değiştiriyor: bir an bekleyin.
 Chat or terminal.	Sohbet ya da terminal.
 Claude Code is working: stop it first.	Claude Code çalışıyor: önce durdurun.
 Claude Code asks something: answer it first.	Claude Code bir şey soruyor: önce yanıtlayın.
@@ -58,8 +58,8 @@ Claude Code does not do that here yet.	Claude Code bunu burada henüz yapmıyor.
 Codex does not do that here yet.	Codex bunu burada henüz yapmıyor.
 It does not do that here yet.	Bunu burada henüz yapmıyor.
 It does not do that here.	Bunu burada yapmıyor.
-Claude Code has no such option.	Claude Code'un böyle bir seçeneği yok.
-Codex has no such option.	Codex'in böyle bir seçeneği yok.
+Claude Code has no such option.	Claude Code’un böyle bir seçeneği yok.
+Codex has no such option.	Codex’in böyle bir seçeneği yok.
 It has no such option.	Böyle bir seçeneği yok.
 Claude Code no longer waits for this.	Claude Code artık bunu beklemiyor.
 Codex no longer waits for this.	Codex artık bunu beklemiyor.
@@ -67,10 +67,10 @@ It no longer waits for this.	Artık bunu beklemiyor.
 Claude Code is not installed on this computer.	Claude Code bu bilgisayarda kurulu değil.
 Codex is not installed on this computer.	Codex bu bilgisayarda kurulu değil.
 Claude Code still runs in the Terminal this chat came from.	Claude Code bu sohbetin geldiği Terminalde hâlâ çalışıyor.
-Claude Code has no record of this conversation on this computer: it goes on without what was said before.	Claude Code'un bu bilgisayarda bu konuşmaya dair kaydı yok: daha önce söylenenler olmadan sürüyor.
+Claude Code has no record of this conversation on this computer: it goes on without what was said before.	Claude Code’un bu bilgisayarda bu konuşmaya dair kaydı yok: daha önce söylenenler olmadan sürüyor.
 Claude is overloaded right now. Try again in a moment.	Claude şu an çok yoğun. Biraz sonra yeniden deneyin.
-Claude Code ended unexpectedly (%s).	Claude Code beklenmedik biçimde kapandı (%s).
-Codex ended unexpectedly (%s).	Codex beklenmedik biçimde kapandı (%s).
+Claude Code ended unexpectedly (%s).	Claude Code beklenmedik biçimde sona erdi (%s).
+Codex ended unexpectedly (%s).	Codex beklenmedik biçimde sona erdi (%s).
 Claude Code did not start (%s).	Claude Code başlamadı (%s).
 Codex did not start (%s).	Codex başlamadı (%s).
 It did not start (%s).	Başlamadı (%s).
@@ -78,13 +78,13 @@ Claude Code reported %s.	Claude Code şunu bildirdi: %s.
 Codex reported an error.	Codex bir hata bildirdi.
 Codex could not open this conversation: %s	Codex bu konuşmayı açamadı: %s
 Codex did not take the message: %s	Codex mesajı almadı: %s
-Codex has no turn to read it in.	Codex'in bunu okuyacağı bir turu yok.
+Codex has no turn to read it in.	Codex’in bunu okuyacağı bir turu yok.
 It refused.	Reddetti.
 It ran out of room for its answer.	Yanıtına yer kalmadı.
 It took as many steps as it may.	Atabileceği kadar adım attı.
 It reads messages between turns.	Mesajları turlar arasında okur.
 Choose one of the choices.	Seçeneklerden birini seçin.
-Compact once it is quiet.	Sakinleşince sıkıştırın.
+Compact once it is quiet.	İşi bitince özetleyin.
 Moonship was restarted.	Moonship yeniden başlatıldı.
 Moonship could not read this request.	Moonship bu isteği okuyamadı.
 This conversation is open in another Terminal already.	Bu konuşma zaten başka bir Terminalde açık.
@@ -103,8 +103,8 @@ Max	En Yüksek
 Default	Varsayılan
 Auto	Otomatik
 Plan	Plan
-Ask before edits	Değişiklikten önce sor
-Accept edits	Değişiklikleri kabul et
+Ask before edits	Düzenlemeden önce sor
+Accept edits	Düzenlemeleri kabul et
 Edit without asking	Sormadan düzenle
 Plan mode	Plan modu
 Auto mode	Otomatik mod
@@ -112,38 +112,94 @@ Bypass permissions	İzinleri atla
 Don’t ask	Sorma
 As in your settings	Ayarlardaki gibi
 Full access	Tam erişim
-Running	Çalıştırılıyor
-Ran	Çalıştırıldı
-Reading	Okunuyor
-Read	Okundu
-Editing	Düzenleniyor
-Edited	Düzenlendi
-Writing	Yazılıyor
-Wrote	Yazıldı
-Created	Oluşturuldu
-Searching	Aranıyor
-Searched	Arandı
-Finding	Bulunuyor
-Found	Bulundu
-Fetching	Getiriliyor
-Fetched	Getirildi
-Searching the web	Web'de aranıyor
-Searched the web	Web'de arandı
-Asking a sub-agent	Alt ajana soruluyor
-Asked a sub-agent	Alt ajana soruldu
-Calling	Çağrılıyor
-Called	Çağrıldı
-Using	Kullanılıyor
-Used	Kullanıldı
-Running %s	Çalıştırılıyor: %s
-Reading %s	Okunuyor: %s
-Editing %s	Düzenleniyor: %s
-Writing %s	Yazılıyor: %s
-Searching %s	Aranıyor: %s
-Finding %s	Bulunuyor: %s
-Fetching %s	Getiriliyor: %s
-Searching the web %s	Web'de aranıyor: %s
-Asking a sub-agent %s	Alt ajana soruluyor: %s
-Asking a sub-agent: %s	Alt ajana soruluyor: %s
-Calling %s	Çağrılıyor: %s
-Using %s	Kullanılıyor: %s
+Running	Çalıştırıyor
+Ran	Çalıştırdı
+Reading	Okuyor
+Read	Okudu
+Editing	Düzenliyor
+Edited	Düzenledi
+Writing	Yazıyor
+Wrote	Yazdı
+Created	Oluşturdu
+Searching	Arıyor
+Searched	Aradı
+Finding	Buluyor
+Found	Buldu
+Fetching	Getiriyor
+Fetched	Getirdi
+Searching the web	Web’de arıyor
+Searched the web	Web’de aradı
+Asking a sub-agent	Alt ajana soruyor
+Asked a sub-agent	Alt ajana sordu
+Calling	Çağırıyor
+Called	Çağırdı
+Using	Kullanıyor
+Used	Kullandı
+Running %s	Çalıştırıyor: %s
+Reading %s	Okuyor: %s
+Editing %s	Düzenliyor: %s
+Writing %s	Yazıyor: %s
+Searching %s	Arıyor: %s
+Finding %s	Buluyor: %s
+Fetching %s	Getiriyor: %s
+Searching the web %s	Web’de arıyor: %s
+Asking a sub-agent %s	Alt ajana soruyor: %s
+Asking a sub-agent: %s	Alt ajana soruyor: %s
+Calling %s	Çağırıyor: %s
+Using %s	Kullanıyor: %s
+Show Terminal	Terminali Göster
+A new conversation began in the Terminal.	Terminalde yeni bir konuşma başladı.
+Claude Code asks something in the Terminal.	Claude Code Terminalde bir şey soruyor.
+Claude Code asks you something.	Claude Code size bir şey soruyor.
+Answer it in the Terminal.	Terminalde yanıtlayın.
+Choose it in the Terminal.	Terminalde seçin.
+Do it in the Terminal.	Bunu Terminalde yapın.
+Write to this conversation in its Terminal.	Bu konuşmaya Terminalinde yazın.
+Claude Code is not working in the Terminal.	Claude Code Terminalde çalışmıyor.
+Claude Code in a Terminal is stopped with Esc only.	Terminaldeki Claude Code yalnızca Esc ile durdurulur.
+It goes on in its Terminal already.	Zaten Terminalinde sürüyor.
+There is unsent text in the Terminal's own prompt.	Terminalin kendi satırında gönderilmemiş yazı var.
+The Terminal shows something else now.	Terminal şimdi başka bir şey gösteriyor.
+The Terminal asks something else now.	Terminal şimdi başka bir şey soruyor.
+The Terminal did not take the message.	Terminal mesajı almadı.
+The Terminal could not be written to.	Terminale yazılamadı.
+This Moonship cannot show a Terminal's conversation.	Bu Moonship bir Terminalin konuşmasını gösteremiyor.
+The conversation was compacted.	Konuşma özetlendi.
+Moonship is not running.	Moonship çalışmıyor.
+Moonship's Core cannot be reached.	Moonship’e ulaşılamıyor.
+Setting up: %s	Kuruluyor: %s
+Setup failed	Kurulum başarısız oldu
+Setup ended with %s.	Kurulum %s koduyla bitti.
+Setup was stopped.	Kurulum durduruldu.
+Moonship could not run the setup: %s	Moonship kurulumu çalıştıramadı: %s
+Start Anyway	Yine de Başlat
+Run Again	Yeniden Çalıştır
+Start Anyway or Run Again.	Yine de başlatın ya da yeniden çalıştırın.
+It may have run.	Çalışmış olabilir.
+It may have run: the chat ended in the middle of it.	Çalışmış olabilir: sohbet tam ortasında kapandı.
+Run %s?	%s çalıştırılsın mı?
+Edit %s?	%s düzenlensin mi?
+Write %s?	%s yazılsın mı?
+Fetch %s?	%s getirilsin mi?
+Search the web for %s?	Web’de aransın mı: %s?
+Needs your answer	Yanıtınızı bekliyor
+Not signed in	Oturum açılmamış
+Sub-agents work in the background	Alt ajanlar arka planda çalışıyor
+It can't change while it works.	Çalışırken değiştirilemez.
+It is not waiting any more.	Artık beklemiyor.
+Only a person answers this, in a window or on a phone.	Bunu yalnızca bir kişi, pencerede ya da telefonda yanıtlar.
+That is not one of the choices.	Bu, seçeneklerden biri değil.
+The last turn failed.	Son tur başarısız oldu.
+Update Claude Code on this computer, then Send Again.	Bu bilgisayarda Claude Code’u güncelleyip yeniden gönderin.
+Send Again to try once more.	Bir daha denemek için yeniden gönderin.
+Write something to send.	Göndermek için bir şey yazın.
+Too many files are under way.	Yolda çok fazla dosya var.
+A file needs a name and is at most 50 MB.	Bir dosyanın adı olmalı ve en çok 50 MB olabilir.
+A message says at most 1 MB.	Bir mesaj en çok 1 MB olabilir.
+%s answered it already.	%s zaten yanıtladı.
+%s cannot start as a chat on this computer yet. Start it as a Terminal.	%s bu bilgisayarda henüz sohbet olarak başlayamaz. Terminalde başlatın.
+Agent	Alt ajan
+Claude Code shows this in the Terminal.	Claude Code bunu Terminalde gösteriyor.
+Not trusted: %s	Güvenilmedi: %s
+Run?	Çalıştırılsın mı?
+Trusted %s	%s klasörüne güvenildi

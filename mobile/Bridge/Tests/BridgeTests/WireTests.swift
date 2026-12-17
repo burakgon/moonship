@@ -59,13 +59,13 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     old.string(chat)
     // As a computer of 0.18 writes it: no Terminal is followed.
     let before = try sidebar(old)
-    #expect(before.chats == [9: chat] && before.talks.isEmpty)
+    #expect(before.chats == [9: chat] && before.talks.isEmpty && !before.follows)
     var both = old
     both.u32(1)
     both.u32(7)
     both.string(session)
     let after = try sidebar(both)
-    #expect(after.chats == before.chats && after.talks == [7: session])
+    #expect(after.chats == before.chats && after.talks == [7: session] && after.follows)
     // Only talks: the chats' count is written, as 0. A session's shape isn't checked.
     var only = head
     only.u32(0)

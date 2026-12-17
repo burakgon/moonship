@@ -44,7 +44,7 @@ struct MainArea: View {
                 }
                 // The bar with esc, tab and ctrl belongs to the terminal, not a chat.
                 if terminal.keepsControls && !terminal.isFinding
-                    && !terminal.talkShown
+                    && !terminal.talkInView
                     && (terminal.chatForm == "terminal" || !terminal.showingChat && terminal.chatID == nil)
                     && (!host.fullScreen || terminal.keyboard || terminal.inputRejected
                         || terminal.showingHistory || terminal.needsScreenRefresh)

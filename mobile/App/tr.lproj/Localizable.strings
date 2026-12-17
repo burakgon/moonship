@@ -1042,3 +1042,4 @@
 "Trusted %@" = "%@ klasörüne güvenildi";
 "You said, %@" = "Siz dediniz ki: %@";
 "%@ said, %@" = "%1$@ dedi ki: %2$@";
+"%@ asks: %@" = "%1$@ soruyor: %2$@";

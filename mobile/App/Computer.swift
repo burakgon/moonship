@@ -89,6 +89,9 @@ final class Computer: Identifiable {
     var inspectorTool: InspectorTool = .changes
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
+    /// A Sidebar of this computer carried `talks` while the app runs: it
+    /// follows conversations, and never takes one over without being asked.
+    @ObservationIgnored var followsConversations = false
     var selected: TerminalID? {
         didSet {
             if oldValue != selected, let oldValue { terminals[oldValue]?.pasteReview = nil }
@@ -1125,6 +1128,7 @@ final class Computer: Identifiable {
             }
         #endif
         let newLink = !seenSidebar
+        if update.follows { followsConversations = true }
         if newLink {
             established()
             seenSidebar = true
@@ -1156,8 +1160,8 @@ final class Computer: Identifiable {
             selected = update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first
             saveSelection()
         }
-        // The tab the app opens on comes into view with what the computer first says of it.
-        if let selected, !known.contains(selected) { enterTalk(selected) }
+        // The panes the app opens on come into view with what the computer first says of them.
+        for id in group?.ids ?? [] where !known.contains(id) { enterTalk(id) }
         if newLink && showing && !background { waitingForGrid = selected }
         reconcile()
         if refreshProjects {
@@ -1232,7 +1236,8 @@ final class Computer: Identifiable {
         documentID = document
         projects.remember(id)
         let previousSize = showing && group?.ids.count == 1 ? selectedTerminal?.grid : nil
-        let entering = selected != id || terminal.talkForm == nil
+        // A tab in view already, the one in front or a pane beside it, keeps its view.
+        let entering = group?.ids.contains(id) != true
         if selected != id {
             waitingForGrid = nil
             lostAt = nil

@@ -3980,7 +3980,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(said("Stopped after").waitForExistence(timeout: 10), app.debugDescription)
         let card = app.buttons["ask-terminal"]
         XCTAssertTrue(card.waitForExistence(timeout: 90), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Run this command?"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Claude Code asks: Run this command?"].exists, app.debugDescription)
         capture("Followed, a card for its Terminal", fold: false)
         card.tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)

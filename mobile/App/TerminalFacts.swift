@@ -150,7 +150,10 @@ extension Terminal {
 
     /// The chat view covers the Terminal: a chat in its chat form, or a
     /// followed conversation shown as one.
-    var showsChatView: Bool { talkShown || chatForm == "chat" }
+    var showsChatView: Bool { chatID == nil ? talkShown : chatForm == "chat" }
+
+    /// A followed conversation is shown as a chat: not once the Terminal holds a chat of its own.
+    var talkInView: Bool { chatID == nil && talkShown }
 
     /// What this phone keeps written words under: the chat's id, or the
     /// followed conversation's session.
@@ -158,7 +161,7 @@ extension Terminal {
 
     /// The view a press shows: while the chat view is up, also when the
     /// computer stops naming the Terminal for a moment.
-    var talkSwitch: ConversationForm? { talkShown ? .terminal : followed ? .chat : nil }
+    var talkSwitch: ConversationForm? { chatID != nil ? nil : talkShown ? .terminal : followed ? .chat : nil }
 }
 
 extension Computer {
@@ -168,9 +171,8 @@ extension Computer {
     func otherForm(of id: TerminalID) -> ConversationForm? {
         guard let terminal = terminals[id], terminal.facts.exitStatus == nil else { return nil }
         if let form = terminal.chatForm { return form == "chat" ? .terminal : .chat }
-        // A followed one has the switch instead.
-        guard !terminal.followed else { return nil }
-        return AgentName.program(terminal.facts) == "claude" && canChat("claude") ? .chat : nil
+        let program = AgentName.program(terminal.facts)
+        return Self.continuesAsChat(program, chats: canChat(program), follows: followsConversations) ? .chat : nil
     }
 
     /// The form a followed conversation opens in here: the last one chosen.
@@ -218,6 +220,14 @@ extension Computer {
         terminal.keyboard = false
         if form == .chat && terminal.isFinding { terminal.endFind() }
         terminal.talkShown = form == .chat
+    }
+
+    /// Claude Code in a Terminal goes on as a chat only where the computer
+    /// follows no conversations (before 0.19). One that follows shows them
+    /// and never takes one over, also while it stops naming a Terminal for a
+    /// moment.
+    static func continuesAsChat(_ program: String, chats: Bool, follows: Bool) -> Bool {
+        program == "claude" && chats && !follows
     }
 
     /// Whether the agent in a tab works or waits for an answer: a change of
