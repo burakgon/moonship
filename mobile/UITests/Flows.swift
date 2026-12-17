@@ -3622,7 +3622,7 @@ final class Flows: XCTestCase {
         XCTAssertEqual(element("project-position").label, "Ln 2, Col 1")
         capture("The file at its line", fold: false)
         app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Claude Code'")
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Guide'")
         ).firstMatch.tap()
         XCTAssertTrue(said("Claude Code said, You said: Guide Notes").waitForExistence(timeout: 10), app.debugDescription)
         tap(154)
