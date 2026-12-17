@@ -186,6 +186,11 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
+    if !remote && let ["files", id, key @ ..] = args
+        && key.len() <= 1
+    {
+        return creation::files(stream, id, key.first().copied());
+    }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
     }
@@ -244,7 +249,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,

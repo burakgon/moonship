@@ -13,7 +13,10 @@ use super::{
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
     sidebar::{Bar, Rect},
-    talk::pictures::Pictures,
+    talk::{
+        composer::{self, Menu},
+        pictures::Pictures,
+    },
     text_field::visible,
     theme::Theme,
 };
@@ -212,6 +215,12 @@ pub struct NewWorkspace {
     /// thumbnails.
     pub files: Vec<File>,
     pictures: RefCell<Pictures>,
+    /// The menu of "@", and the files it names: of the branch it starts
+    /// from, or of the folder, by that branch's key or none; and those
+    /// asked for.
+    menu: Option<Menu>,
+    named: Option<(String, Result<Vec<String>, String>)>,
+    naming: Option<(String, mpsc::Receiver<Result<String, String>>)>,
 }
 
 /// What the line says of a setup: the command by its first words, and "…"
@@ -240,6 +249,8 @@ pub fn title(program: &str) -> &str {
 
 struct Form {
     card: Rect,
+    /// The menu of "@" and its rows.
+    menu: Option<(Rect, Vec<Rect>)>,
     /// The files over the field, and where each one's × is.
     files: Vec<Rect>,
     unfile: Vec<Rect>,
@@ -299,6 +310,9 @@ impl NewWorkspace {
             waker: Some(view.waker()),
             files: files.iter().filter_map(|path| File::of(path)).collect(),
             pictures: RefCell::default(),
+            menu: None,
+            named: None,
+            naming: None,
         };
         card.read(view);
         card.read_setup();
@@ -591,8 +605,101 @@ impl NewWorkspace {
     /// Takes what the computer told of its branches. One that was lost is
     /// asked again once it is back.
     pub fn wake(&mut self, view: View) -> bool {
-        let told = self.poll_setup() | self.pictures.get_mut().poll();
+        let told = self.poll_setup() | self.pictures.get_mut().poll() | self.poll_named();
         told | self.wake_branches(view)
+    }
+
+    /// The key of what "@" names files of: the branch it starts from, or
+    /// "" for the folder as it is; none while the branch is not known.
+    fn naming_key(&self) -> Option<String> {
+        if !self.branching() || self.place == Place::Folder {
+            return Some(String::new());
+        }
+        Some(self.base()?.key.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    /// The menu for what is written now: the files whose names have what
+    /// follows an "@", asked for of the computer the first time. A "/"
+    /// opens nothing here.
+    fn follow(&mut self) {
+        let Some((true, at, query)) = composer::token_in(&self.words.field) else {
+            self.menu = None;
+            return;
+        };
+        let key = self.naming_key();
+        let named = self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()).map(|(_, files)| files);
+        let items = match named {
+            Some(Ok(files)) => composer::files_named(files, &query.to_lowercase()),
+            // A computer before 0.19 names no files: no menu there.
+            Some(Err(why)) if why == crate::projects::UNKNOWN => {
+                self.menu = None;
+                return;
+            }
+            _ => vec![],
+        };
+        if named.is_none() && self.naming.as_ref().is_none_or(|(of, _)| Some(of) != key.as_ref()) && let Some(key) = key {
+            self.ask_named(key);
+        }
+        let chosen = self.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
+        self.menu = Some(Menu { files: true, at, query, items, chosen });
+    }
+
+    fn ask_named(&mut self, key: String) {
+        let (tx, rx) = mpsc::channel();
+        let (connection, waker) = (self.connection.clone(), self.waker.clone());
+        let mut args = vec!["files".to_owned(), self.source.id.clone()];
+        if !key.is_empty() {
+            args.push(key.clone());
+        }
+        let asking = std::thread::Builder::new().name("files".into()).spawn(move || {
+            let args: Vec<_> = args.iter().map(String::as_str).collect();
+            if tx.send(projects::request(&connection, &args)).is_ok()
+                && let Some(waker) = waker
+            {
+                waker.wake();
+            }
+        });
+        if asking.is_ok() {
+            self.naming = Some((key, rx));
+        }
+    }
+
+    fn poll_named(&mut self) -> bool {
+        let Some((key, answer)) = &self.naming else { return false };
+        let answer = match answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err("Cannot reach this computer.".to_owned()),
+            Ok(answer) => answer,
+        };
+        let files = answer.map(|text| text.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
+        self.named = Some((key.clone(), files));
+        self.naming = None;
+        if self.menu.is_some() {
+            self.follow();
+        }
+        true
+    }
+
+    /// What the menu says where it names nothing.
+    fn menu_none(&self) -> &'static str {
+        match self.named.as_ref().filter(|(of, _)| Some(of) == self.naming_key().as_ref()) {
+            None => "Reading the project’s files…",
+            Some((_, Err(_))) => "The project’s files cannot be read.",
+            Some((_, Ok(_))) => "No file of the project has that name.",
+        }
+    }
+
+    /// Puts the chosen name of the menu in place of what was written for
+    /// it; whether there was one.
+    fn accept(&mut self) -> bool {
+        let Some(menu) = self.menu.take() else { return false };
+        let Some((_, _, insert)) = menu.items.get(menu.chosen).cloned() else { return false };
+        let f = &mut self.words.field;
+        let cursor = f.cursor;
+        f.set_cursor(menu.at, false);
+        f.set_cursor(cursor, true);
+        self.write(&insert);
+        true
     }
 
     fn wake_branches(&mut self, view: View) -> bool {
@@ -773,7 +880,10 @@ impl NewWorkspace {
                 self.connection.remember_program(&name);
                 self.agent = name;
             }
-            Change::Place(place) => self.place = place,
+            Change::Place(place) => {
+                self.place = place;
+                self.menu = None;
+            }
             Change::Branches => {
                 let at = self.base().and_then(|base| self.found("").iter().position(|found| found.key == base.key));
                 self.branches = Some(Picker::on(at.unwrap_or(0)));
@@ -900,7 +1010,14 @@ impl NewWorkspace {
         };
         let after = setup.map_or(below, |r| r.y + r.height);
         let note = (note > 0).then(|| Rect { x: words.x + px(4.), y: after + px(8.), width: wide - px(8.), height: px(18.) });
-        Form { card, files, unfile, words, chips, start, setup, edit, note, short }
+        // The menu of "@" floats under the field, over the chips.
+        let menu = self.menu.as_ref().map(|menu| {
+            let (w, h) = composer::menu_size(menu, wide, scale);
+            let r = Rect { x: words.x, y: words.y + words.height + px(4.), width: w, height: h };
+            let rows = (0..menu.items.len()).map(|n| Rect { x: r.x + px(6.), y: r.y + px(6. + 30. * n as f64), width: r.width - px(12.), height: px(30.) }).collect();
+            (r, rows)
+        });
+        Form { card, menu, files, unfile, words, chips, start, setup, edit, note, short }
     }
 
     /// Whether a chip opens a menu.
@@ -970,6 +1087,18 @@ impl NewWorkspace {
         if self.branches.is_some() {
             return self.branch_input(view, event, size, scale);
         }
+        let before = (self.words.field.value.len(), self.words.field.cursor, self.words.field.value.clone());
+        let outcome = self.input_card(view, event, size, scale);
+        // What is written, or where the cursor went, may name a file.
+        if self.focus != Part::Words || !matches!(outcome, Outcome::Stay) {
+            self.menu = None;
+        } else if before != (self.words.field.value.len(), self.words.field.cursor, self.words.field.value.clone()) {
+            self.follow();
+        }
+        outcome
+    }
+
+    fn input_card(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         let form = self.form(size, scale);
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => return self.key(view, key, &form, scale),
@@ -1019,6 +1148,16 @@ impl NewWorkspace {
                 self.words.scroll(scroll.dy, scroll.precise, form.words, scale);
             }
             Event::Left => (self.hover, self.held) = (None, None),
+            Event::Mouse(mouse) if let Some((_, rows)) = &form.menu && let Some(n) = rows.iter().position(|r| r.contains(mouse.x, mouse.y)) => {
+                window::set_pointer(Pointer::Link);
+                if mouse.kind == MouseKind::Down && mouse.button == 0 {
+                    if let Some(menu) = &mut self.menu {
+                        menu.chosen = n;
+                    }
+                    self.accept();
+                    self.focus = Part::Words;
+                }
+            }
             Event::Mouse(mouse) => {
                 if let (Some(editor), Some(r)) = (&mut self.command, form.setup)
                     && editor.mouse(mouse, r, scale)
@@ -1142,6 +1281,29 @@ impl NewWorkspace {
                     editor.key(view, key, r, scale);
                     return Outcome::Stay;
                 }
+            }
+        }
+        // The menu of "@" has the keys it needs first.
+        if !key.composing && self.focus == Part::Words && self.menu.is_some() {
+            match key.code {
+                0x35 => {
+                    self.menu = None;
+                    return Outcome::Stay;
+                }
+                0x24 | 0x4c | 0x30 if held == 0 && key.modifiers & modifiers::COMMAND == 0 => {
+                    if !self.accept() {
+                        self.menu = None;
+                    }
+                    return Outcome::Stay;
+                }
+                0x7e | 0x7d if held == 0 => {
+                    if let Some(menu) = &mut self.menu {
+                        let n = menu.items.len().max(1);
+                        menu.chosen = if key.code == 0x7e { (menu.chosen + n - 1) % n } else { (menu.chosen + 1) % n };
+                    }
+                    return Outcome::Stay;
+                }
+                _ => {}
             }
         }
         if !key.composing {
@@ -1311,6 +1473,9 @@ impl NewWorkspace {
         if let (Some(r), Some((says, wrong))) = (form.note, self.note()) {
             p.text(r, &says, Style::Note, Align::Start, if wrong { theme.status_label("error") } else { c.secondary });
         }
+        if let (Some(menu), Some((r, _))) = (&self.menu, form.menu) {
+            composer::paint_menu_in(&mut p, theme, menu, r, self.menu_none());
+        }
         field.or(writing.then_some(caret))
     }
 
@@ -1355,6 +1520,17 @@ impl NewWorkspace {
         let _ = writeln!(out, "new-workspace card {}{reading}", form.card);
         let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.words.field.describe(), visible(&self.words.field.value.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}", form.words, self.hint());
+        if let (Some(menu), Some((r, rows))) = (&self.menu, &form.menu) {
+            for (n, ((name, aside, _), row)) in menu.items.iter().zip(rows).enumerate() {
+                let _ = writeln!(out, "new-menu {n} {row} {name}{}", if aside.is_empty() { String::new() } else { format!(" | {aside}") });
+                if n == menu.chosen {
+                    let _ = writeln!(out, "new-menu-chosen {n}");
+                }
+            }
+            if menu.items.is_empty() {
+                let _ = writeln!(out, "new-menu-none {r} {}", self.menu_none());
+            }
+        }
         for (n, ((file, tile), unfile)) in self.files.iter().zip(&form.files).zip(&form.unfile).enumerate() {
             let _ = writeln!(out, "new-file {n} {tile} {} | {}", file.name, file.says());
             let _ = writeln!(out, "new-unfile {n} {unfile}");
@@ -1458,6 +1634,9 @@ mod tests {
             waker: None,
             files: vec![],
             pictures: RefCell::default(),
+            menu: None,
+            named: None,
+            naming: None,
         }
     }
 

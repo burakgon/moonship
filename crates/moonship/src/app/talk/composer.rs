@@ -10,6 +10,7 @@ use crate::app::{
     icons::Icon,
     multiline::Editor,
     renderer::{Align, Mark},
+    text_field::TextField,
     sidebar::Rect,
     theme::Theme,
 };
@@ -135,20 +136,7 @@ impl Composer {
     /// after an "@" that begins a word, a command after a "/" that begins
     /// the field.
     pub fn token(&self) -> Option<(bool, usize, String)> {
-        let f = &self.editor.field;
-        if !f.composing.is_empty() || f.selection().is_some() {
-            return None;
-        }
-        let before = &f.value[..f.cursor.min(f.value.len())];
-        let start = before.rfind(|c: char| c.is_whitespace()).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
-        let word = &before[start..];
-        if let Some(query) = word.strip_prefix('@') {
-            return Some((true, start, query.to_owned()));
-        }
-        if start == 0 && let Some(query) = word.strip_prefix('/') {
-            return Some((false, 0, query.to_owned()));
-        }
-        None
+        token_in(&self.editor.field)
     }
 
     /// The menu for what is written now, from the files of the workspace and
@@ -160,32 +148,7 @@ impl Composer {
         };
         let lower = query.to_lowercase();
         let items: Vec<(String, String, String)> = if is_files {
-            let mut found: Vec<(usize, &String)> = files
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|path| {
-                    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-                    let rank = if name.starts_with(&lower) {
-                        0
-                    } else if name.contains(&lower) {
-                        1
-                    } else if path.to_lowercase().contains(&lower) {
-                        2
-                    } else {
-                        return None;
-                    };
-                    Some((rank * 10_000 + path.len(), path))
-                })
-                .collect();
-            found.sort();
-            found
-                .into_iter()
-                .take(8)
-                .map(|(_, path)| {
-                    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-                    (name.to_owned(), folder.to_owned(), format!("@{path} "))
-                })
-                .collect()
+            files_named(files.unwrap_or_default(), &lower)
         } else {
             self.commands
                 .iter()
@@ -227,6 +190,56 @@ impl Composer {
     pub fn card_height(&self, width: f64, scale: f64) -> f64 {
         13. + if self.files.is_empty() { 0. } else { TILE + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
     }
+}
+
+/// The "@" or "/" being written at the cursor of a field, if one is: a
+/// file's name after an "@" that begins a word, a command after a "/" that
+/// begins the field.
+pub fn token_in(f: &TextField) -> Option<(bool, usize, String)> {
+    if !f.composing.is_empty() || f.selection().is_some() {
+        return None;
+    }
+    let before = &f.value[..f.cursor.min(f.value.len())];
+    let start = before.rfind(|c: char| c.is_whitespace()).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+    let word = &before[start..];
+    if let Some(query) = word.strip_prefix('@') {
+        return Some((true, start, query.to_owned()));
+    }
+    if start == 0 && let Some(query) = word.strip_prefix('/') {
+        return Some((false, 0, query.to_owned()));
+    }
+    None
+}
+
+/// The files whose names have what was written after "@", in lower case:
+/// those that begin so first, the shortest first; at most eight. What each
+/// shows, beside it, and what goes in the field.
+pub fn files_named(files: &[String], lower: &str) -> Vec<(String, String, String)> {
+    let mut found: Vec<(usize, &String)> = files
+        .iter()
+        .filter_map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+            let rank = if name.starts_with(lower) {
+                0
+            } else if name.contains(lower) {
+                1
+            } else if path.to_lowercase().contains(lower) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank * 10_000 + path.len(), path))
+        })
+        .collect();
+    found.sort();
+    found
+        .into_iter()
+        .take(8)
+        .map(|(_, path)| {
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            (name.to_owned(), folder.to_owned(), format!("@{path} "))
+        })
+        .collect()
 }
 
 /// Where the parts of the dock are, in pixels.
@@ -452,18 +465,32 @@ impl Composer {
     /// is, and its rows.
     pub fn paint_menu(&self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32) -> Option<(Rect, Vec<(Press, Rect)>)> {
         let menu = self.menu.as_ref()?;
+        let px = |v: f64| (v * p.scale).round() as i32;
+        let (w, h) = menu_size(menu, column.width, p.scale);
+        let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
+        let none = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "The agent has no such command." };
+        Some((r, paint_menu_in(p, t, menu, r, none)))
+    }
+}
+
+/// How wide and high a menu over a field is, in pixels, in a column so wide.
+pub fn menu_size(menu: &Menu, column: i32, scale: f64) -> (i32, i32) {
+    let px = |v: f64| (v * scale).round() as i32;
+    (px(MENU_WIDTH).min(column), px(12. + MENU_ROW * menu.items.len().max(1) as f64))
+}
+
+/// Draws a menu of files or commands in `r`, as the composer and the New
+/// Workspace card show one; where its rows are. `none` is said where it
+/// has none.
+pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, none: &str) -> Vec<(Press, Rect)> {
+    {
         let scale = p.scale;
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
-        let mut hits = vec![];
-        let shown_items = menu.items.len().max(1);
-        let h = px(12. + MENU_ROW * shown_items as f64);
-        let w = px(MENU_WIDTH).min(column.width);
-        let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
+        let mut hits: Vec<(Press, Rect)> = vec![];
         crate::app::card::small(r, 12., scale, t, p.marks);
         if menu.items.is_empty() {
-            let words = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "The agent has no such command." };
-            p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, words, Style::Entry, Align::Start, c.tertiary);
+            p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, none, Style::Entry, Align::Start, c.tertiary);
         }
         for (n, (name, aside, _)) in menu.items.iter().enumerate() {
             let row = Rect { x: r.x + px(6.), y: r.y + px(6. + MENU_ROW * n as f64), width: r.width - px(12.), height: px(MENU_ROW) };
@@ -482,7 +509,7 @@ impl Composer {
             p.text(Rect { x: at + nw + px(10.), width: row.x + row.width - at - nw - px(18.), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
             hits.push((Press::Menu(n), row));
         }
-        Some((r, hits))
+        hits
     }
 }
 

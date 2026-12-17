@@ -31,6 +31,10 @@ in the list. The **+** beside a computer does the same there.
   the field as in a chat, each with an × to take it off. A chat gets them
   with its first message. An agent in a terminal gets their paths after
   your words, written as a drop into a terminal writes them.
+- **@ for a file.** Type @ and a part of a name: the menu names the
+  project’s files as they are on the branch the workspace starts from, or
+  in the folder when you work there. Return or Tab writes the one chosen,
+  Esc closes the menu.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
 - **The agent.** It is the one you used last for this project’s computer.

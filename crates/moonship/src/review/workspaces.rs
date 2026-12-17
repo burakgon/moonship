@@ -454,6 +454,28 @@ fn checked<'a>(root: &str, project: &'a Project, key: Key) -> Result<&'a Checkou
     Ok(row)
 }
 
+/// The commit a branch of the card stands for, by its key, as a new
+/// workspace from it starts, here and without fetching: of the project
+/// whose folder is `folder`.
+pub(crate) fn commit_of(folder: &str, base: Key) -> Result<String> {
+    let root = repository(Path::new(folder)).map_err(|_| Issue::NotRepo)?;
+    let (_, checkouts) = checkouts(&root)?;
+    let current = checkouts.iter().find(|c| c.current).ok_or(Issue::Changed)?;
+    if current.head.is_empty() {
+        return Err(Issue::NoHistory);
+    }
+    if id(&["base", &root, &current.head, &current.branch]) == base {
+        return Ok(current.head.clone());
+    }
+    history::branches(&root, &current.head)
+        .map_err(|_| Issue::Changed)?
+        .into_iter()
+        .find(|v| v.branch && v.label.key == base)
+        .and_then(|v| v.parent)
+        .filter(|head| history::oid(head))
+        .ok_or(Issue::Changed)
+}
+
 fn create(
     root: &str, project: &Project, home: &Path, base: Key, name: &str, creation: &mut Creation<'_>,
 ) -> Result<Checkout> {

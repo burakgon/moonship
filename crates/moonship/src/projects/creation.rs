@@ -27,6 +27,29 @@ pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     ))
 }
 
+/// The files of a saved project, one to a line, for a name after "@" on
+/// the card: at the commit the branch of `key` stands for, or in its
+/// folder as they are.
+pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result<String, String> {
+    const FILES: &str = "Use projects files ID [KEY].";
+    let folder = super::saved_folder(&mut core, id)?;
+    let commit = match key {
+        None => None,
+        Some(key) => {
+            if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(FILES.into());
+            }
+            let mut bytes = [0; 32];
+            for (i, byte) in bytes.iter_mut().enumerate() {
+                *byte = u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).map_err(|_| FILES)?;
+            }
+            Some(workspaces::commit_of(&folder, bytes).map_err(|issue| issue.message())?)
+        }
+    };
+    let paths = crate::review::files::listed(std::path::Path::new(&folder), commit.as_deref()).map_err(|issue| issue.short())?;
+    Ok(paths.join("\n"))
+}
+
 const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 

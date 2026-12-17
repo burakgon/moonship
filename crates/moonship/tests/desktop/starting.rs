@@ -891,3 +891,53 @@ fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_befor
     assert!(path.ends_with("/Pasted Picture 1.png"), "{path}");
     assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&picture).unwrap());
 }
+
+/// What the menu of "@" on the card offers, by name.
+fn named(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    scene.lines().filter_map(|l| l.strip_prefix("new-menu ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().split(" | ").next().unwrap().to_owned()).collect()
+}
+
+#[test]
+fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let orbit = host.0.join("Orbit");
+    std::fs::create_dir_all(orbit.join("src")).unwrap();
+    std::fs::write(orbit.join("src/login.rs"), "fn login() {}\n").unwrap();
+    git(&host, &["add", "src/login.rs"]);
+    git(&host, &["commit", "-qm", "Login"]);
+    git(&host, &["checkout", "-qb", "fix/scroll"]);
+    std::fs::write(orbit.join("src/scroll.rs"), "fn scroll() {}\n").unwrap();
+    git(&host, &["add", "src/scroll.rs"]);
+    git(&host, &["commit", "-qm", "Scroll"]);
+    git(&host, &["checkout", "-q", "main"]);
+    new_card(&mut app);
+    until(|| chip(&mut app, "place") == "New branch from main");
+    // Not on main: only on the branch.
+    app.ask("commit Look at @scr");
+    until(|| app.scene().contains("\nnew-menu-none "));
+    assert_eq!(named(&mut app), Vec::<String>::new());
+    app.ask(ESCAPE);
+    assert!(!app.scene().contains("new-menu") && app.scene().contains("new-workspace card "), "the menu closes first");
+    pick(&mut app, "place", "Other Branch…");
+    see(&mut app, "picker card ");
+    app.ask("commit scr");
+    app.ask(RETURN);
+    assert_eq!(chip(&mut app, "place"), "New branch from fix/scroll");
+    app.ask("commit o");
+    until(|| named(&mut app) == ["scroll.rs"]);
+    app.ask(RETURN);
+    assert_eq!(words(&mut app), "Look at @src/scroll.rs ");
+    assert!(app.scene().contains("new-workspace card "), "Return took the name, and did not start");
+    // In the project folder, the files as they are.
+    std::fs::write(orbit.join("notes.md"), "unsaved\n").unwrap();
+    pick(&mut app, "place", "Work in the Project Folder");
+    app.ask("commit and @not");
+    until(|| named(&mut app) == ["notes.md"]);
+    app.ask("key down 30 0 09 09 09");
+    assert_eq!(words(&mut app), "Look at @src/scroll.rs and @notes.md ");
+    // A slash says nothing here.
+    app.ask("commit /co");
+    assert!(!app.scene().contains("new-menu"), "{}", app.scene());
+}
