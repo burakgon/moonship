@@ -482,8 +482,8 @@ struct ChatLook: View {
         .padding(.horizontal, 14).padding(.vertical, 6)
         .background {
             // A keyboard turns the pages, too.
-            Button("Earlier") { turn(-1) }.keyboardShortcut(.leftArrow, modifiers: []).hidden()
-            Button("Later") { turn(1) }.keyboardShortcut(.rightArrow, modifiers: []).hidden()
+            Button("Previous") { turn(-1) }.keyboardShortcut(.leftArrow, modifiers: []).hidden()
+            Button("Next") { turn(1) }.keyboardShortcut(.rightArrow, modifiers: []).hidden()
         }
     }
 

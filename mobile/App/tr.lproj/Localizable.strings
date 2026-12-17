@@ -374,6 +374,7 @@
 "Online when exported" = "Dışa aktarım sırasında çevrimiçi";
 "Online · service unverified" = "Çevrimiçi · hizmet doğrulanmadı";
 "Open" = "Aç";
+"Open %@" = "%@ bağlantısını aç";
 "Open as folder" = "Klasör olarak aç";
 "Open in split" = "Yeni bölmede aç";
 "Open keyboard manually" = "Klavyeyi yalnızca düğmeyle aç";
