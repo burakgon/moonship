@@ -249,7 +249,7 @@ impl Viewer {
         }
         let (size, scale) = (self.size, self.glyphs.scale);
         match event {
-            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Drop { .. } | Event::Marked { .. } | Event::Scroll(_)
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Picture(_) | Event::Text(_) | Event::Drop { .. } | Event::Marked { .. } | Event::Scroll(_)
             | Event::Copy | Event::Left => {}
             Event::Command(number) => {
                 match Command::numbered(*number) {

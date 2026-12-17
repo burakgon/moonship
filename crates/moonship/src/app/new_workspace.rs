@@ -994,6 +994,10 @@ impl NewWorkspace {
                     let _ = view.set_pasteboard_text(words);
                 }
             }
+            Event::Picture(path) => {
+                self.says = None;
+                self.attach(path);
+            }
             // Anywhere on the card, pictures and files go with the words, as
             // into a chat's composer; a folder's path and text are written.
             Event::Drop { items, .. } => {

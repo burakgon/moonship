@@ -194,6 +194,8 @@ methods! {
     fn general_pasteboard() -> Id = Class c"NSPasteboard" c"generalPasteboard";
     fn pasteboard_with_name(name: Id) -> Id = Class c"NSPasteboard" c"pasteboardWithName:";
     fn string_for_type(kind: Id) -> Id = Instance c"NSPasteboard" c"stringForType:";
+    fn data_for_type(kind: Id) -> Id = Instance c"NSPasteboard" c"dataForType:";
+    fn set_data_for_type(data: Id, kind: Id) -> bool = Instance c"NSPasteboard" c"setData:forType:";
     fn register_for_dragged_types(types: Id) = Instance c"NSView" c"registerForDraggedTypes:";
     fn init_tracking_area(rect: CGRect, options: usize, owner: Id, user_info: Id) -> Id = Instance c"NSTrackingArea" c"initWithRect:options:owner:userInfo:";
     fn add_tracking_area(area: Id) = Instance c"NSView" c"addTrackingArea:";
@@ -1353,6 +1355,56 @@ impl View {
                 if set_string_for_type(pasteboard, string.as_id(), kind.as_id()) { Ok(()) } else { Err("the pasteboard refused the text".into()) }
             }
         })
+    }
+
+    /// The picture on the pasteboard Paste uses, written to a PNG file of
+    /// its own in a private folder: a PNG as it is, a TIFF, as a screenshot
+    /// to the clipboard may be, made a PNG. Its path; none without one.
+    fn pasted_picture(self) -> Option<String> {
+        let pasteboard = self.pasteboard().ok()?;
+        let read = |kind: &str| -> Option<Vec<u8>> {
+            let kind = cf::string(kind).ok()?;
+            let os = crate::frameworks::os().ok()?;
+            objc::autoreleasepool(|| {
+                // SAFETY: a live pasteboard; the data it returns is
+                // autoreleased, copied within the pool.
+                unsafe {
+                    let data = data_for_type(pasteboard, kind.as_id());
+                    if data.is_null() {
+                        return None;
+                    }
+                    let (bytes, length) = ((os.cf.CFDataGetBytePtr)(data.cast()), (os.cf.CFDataGetLength)(data.cast()));
+                    (!bytes.is_null() && length > 0).then(|| std::slice::from_raw_parts(bytes, length as usize).to_vec())
+                }
+            })
+        };
+        let path = picture_path()?;
+        match (read("public.png"), read("public.tiff")) {
+            (Some(png), _) => std::fs::write(&path, png).ok()?,
+            (None, Some(tiff)) => crate::png::convert(&tiff, &path).ok()?,
+            (None, None) => return None,
+        }
+        Some(path.display().to_string())
+    }
+
+    /// Puts a PNG picture on the view's own pasteboard, and nothing else,
+    /// and chooses Paste, as the menu would: for tests.
+    pub fn paste_picture(self, png: &[u8]) -> Result<(), String> {
+        if state_of(self.0).pasteboard_name.borrow().is_none() {
+            return Err("no pasteboard of its own".into());
+        }
+        let pasteboard = self.pasteboard()?;
+        let (kind, data) = (cf::string("public.png")?, cf::data(png)?);
+        objc::autoreleasepool(|| {
+            // SAFETY: a live pasteboard and data.
+            unsafe {
+                clear_contents(pasteboard);
+                if set_data_for_type(pasteboard, data.as_id(), kind.as_id()) { Ok(()) } else { Err("the pasteboard refused the picture".to_owned()) }
+            }
+        })?;
+        // SAFETY: a live view, which implements the method.
+        unsafe { paste_message(self.0, std::ptr::null_mut()) };
+        Ok(())
     }
 
     /// Puts text on the view's own pasteboard and chooses Paste, as the
@@ -2604,6 +2656,8 @@ extern "C" fn scroll_wheel(this: Id, _: Sel, event: Id) {
 extern "C" fn paste(this: Id, _: Sel, _: Id) {
     if let Some(text) = View(this).pasteboard_text() {
         deliver(this, Event::Paste(text));
+    } else if let Some(path) = View(this).pasted_picture() {
+        deliver(this, Event::Picture(path));
     }
 }
 

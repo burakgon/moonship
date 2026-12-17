@@ -26,7 +26,8 @@ in the list. The **+** beside a computer does the same there.
   agent’s first message, and the workspace takes its name from the first line.
   Shift+Return makes a new line. Leave the field empty to open the agent and
   talk to it there.
-- **Pictures and files.** Drop them anywhere on the card. They stand over
+- **Pictures and files.** Drop them anywhere on the card, or paste a
+  picture with ⌘V (Ctrl+Shift+V on Linux). They stand over
   the field as in a chat, each with an × to take it off. A chat gets them
   with its first message. An agent in a terminal gets their paths after
   your words, written as a drop into a terminal writes them.

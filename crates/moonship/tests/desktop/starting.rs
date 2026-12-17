@@ -853,4 +853,41 @@ fn a_chat_started_from_the_card_gets_its_pictures_and_files_with_its_first_messa
     assert!(read.contains("Why is the login cut?") && read.contains(r#""name":"login (1).png""#) && read.contains(r#""bytes":10"#), "{read}");
     // Not in the words: the agent gets them as files.
     assert!(!read.contains("Screen Shots/notes.txt"), "{read}");
+    // A picture pasted in its composer goes with the next message too.
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask(&format!("paste-picture {}", first.display()));
+    see(&mut app, "| files Pasted Picture 1.png");
+}
+
+#[test]
+fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_before() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let picture = host.0.join("shot.png");
+    std::fs::write(&picture, super::talking::png(40, 30)).unwrap();
+    new_card(&mut app);
+    app.ask("commit Fix the login");
+    app.ask(&format!("paste-picture {}", picture.display()));
+    assert_eq!(card_files(&mut app), ["Pasted Picture 1.png"]);
+    app.ask("paste  and the logout");
+    assert_eq!(words(&mut app), "Fix the login and the logout");
+    assert_eq!(card_files(&mut app), ["Pasted Picture 1.png"]);
+    until(|| chip(&mut app, "place") == "New branch from main");
+    app.ask(RETURN);
+    until(|| app.row("local.Fix_the_login_and_the_logout").is_some_and(|row| row.front));
+    let row = app.row("local.Fix_the_login_and_the_logout").unwrap();
+    // The picture as it was pasted, in a folder of the window's own.
+    let mut screen = String::new();
+    let path = (0..300).find_map(|_| {
+        screen = host.ok(&["read", &row.terminal]).replace('\n', "");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let at = screen.find("told Fix the login and the logout ")?;
+        let rest = &screen[at + "told Fix the login and the logout ".len()..];
+        let end = rest.find(".png")?;
+        Some(rest[..end + 4].replace("\\ ", " "))
+    });
+    let path = path.unwrap_or_else(|| panic!("{screen}"));
+    assert!(path.ends_with("/Pasted Picture 1.png"), "{path}");
+    assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&picture).unwrap());
 }

@@ -1527,6 +1527,15 @@ impl Viewer {
                     view.request_frame();
                 }
             }
+            // A pasted picture goes with the message, as a dropped one does.
+            Event::Picture(path) => {
+                if let Some(bar) = &self.bar
+                    && self.talks.typing(&self.connection, bar)
+                {
+                    self.talks.attach(&self.connection, bar, &[path]);
+                    view.request_frame();
+                }
+            }
             Event::FullScreen(full) => {
                 if self.bar.as_mut().is_some_and(|bar| bar.set_full_screen(full)) {
                     self.place();
@@ -3543,6 +3552,8 @@ impl Viewer {
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
+            // A picture on the pasteboard, alone, from a PNG file, and Paste.
+            ["paste-picture", ..] => reply(std::fs::read(line.split_once(' ').map_or("", |(_, path)| path)).map_err(|e| e.to_string()).and_then(|png| view.paste_picture(&png))),
             // A path given to the App from outside its window, as the Dock
             // and Finder give one.
             ["open-path", ..] => {
