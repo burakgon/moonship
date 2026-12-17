@@ -179,26 +179,33 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         done(outgoing)
     }
 
-    /** Why an answer did not count, in the chat's words: another device answered first. */
-    val answerProblem = mutableStateMapOf<String, String>()
+    /** Why an answer did not go, in the chat's words, by the card that still waits for one. */
+    val notTaken = mutableStateMapOf<String, String>()
+    /** Who was first, by a card that was answered meanwhile. */
+    val answeredFirst = mutableStateMapOf<String, String>()
+
+    private fun refuse(card: ChatItem, words: String) {
+        val open = line.items.firstOrNull { it.id == card.id }?.state == "open"
+        (if (open) notTaken else answeredFirst)[card.id] = words
+    }
 
     fun answer(card: ChatItem, choice: String, words: String?) {
-        answerProblem.remove(card.id)
+        notTaken.remove(card.id)
         if (words != null) write("")
         host.scope.launch {
             try { line.answer(card.id, choice, words) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (refusal: ChatRefusal) { answerProblem[card.id] = refusal.words }
+            catch (refusal: ChatRefusal) { refuse(card, refusal.words) }
             catch (_: Exception) {}
         }
     }
 
     fun answer(card: ChatItem, answers: Map<String, List<String>>) {
-        answerProblem.remove(card.id)
+        notTaken.remove(card.id)
         host.scope.launch {
             try { line.answer(card.id, answers) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (refusal: ChatRefusal) { answerProblem[card.id] = refusal.words }
+            catch (refusal: ChatRefusal) { refuse(card, refusal.words) }
             catch (_: Exception) {}
         }
     }
@@ -457,26 +464,28 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
     }
     val items = if (asked.isEmpty()) all else all.filterNot { it.kind == "step" && it.id in asked }
     val turns = items.filter { it.kind == "turn" }.associateBy { it.id }
-    val members = items.filter { it.turn != null && it.kind != "user" }.groupBy { it.turn!! }
+    val inside = inside(items)
+    val members = items.filter { it.id in inside || (it.turn != null && it.kind != "user") }.groupBy { inside[it.id] ?: it.turn!! }
     val agents = items.filter { it.within != null }.groupBy { it.within!! }
     val rows = ArrayList<ChatRow>()
     val lastTurn = turns.values.lastOrNull()?.id
     for (item in items) {
         if (item.within != null) continue
         when (item.kind) {
-            "user" -> if (item.state != "waiting") rows.add(ChatRow.Said(item))
+            "user" -> if (item.id !in inside) row(item, 0, agents, opened)?.let(rows::add)
             "turn" -> {
                 val own = members[item.id].orEmpty().filter { it.within == null }
                 val finished = item.json.has("end") || (item.json.has("ms") && !(working && item.id == lastTurn))
                 if (finished) {
                     val open = opened[item.id] == true
                     // One that did nothing but answer has no line of its own.
-                    val plain = item.json.optString("end") == "done" && own.all { it.kind == "text" || quick(it) }
+                    val plain = item.json.optString("end") == "done" && own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) }
                     if (!plain || open) rows.add(ChatRow.Fold(item, open))
                     if (open) addAll(rows, own, agents, opened, running = false)
                     else {
-                        // Folded: its notes and its last words stay, and a failure of the turn itself.
-                        own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }?.let { rows.add(ChatRow.Words(it)) }
+                        // Folded: what the person said and decided, its notes and its last words stay, and a failure of the turn itself.
+                        val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
+                        for (member in own) if (member === last || member.kind == "user" || decided(member)) row(member, 0, agents, opened)?.let(rows::add)
                         for (member in own) if (member.kind == "note") rows.add(ChatRow.Note(member))
                         // What the turn left running in the background is in sight until it ends.
                         for (member in own) if (member.kind == "step" && member.state == "doing") add(rows, member, 0, agents, opened)
@@ -491,10 +500,48 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
     return rows
 }
 
+/** Questions the person answered: what they decided stays in sight, and is no work of the turn. */
+internal fun decided(item: ChatItem) = item.kind == "ask" && item.state == "answered" && item.json.optString("of") == "choose" &&
+    item.json.optJSONObject("answer")?.has("answers") == true
+
+/** A question that was answered, and its answer: none where it was passed over, or while only its Terminal knows it. */
+internal data class Decision(val question: String, val answer: String?)
+
+internal fun decisions(item: ChatItem): List<Decision> {
+    val given = item.json.optJSONObject("answer")?.optJSONObject("answers")
+    return item.objects("questions").map { question ->
+        val chosen = given?.optJSONArray(question.optString("id"))?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+        val choices = question.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+        val names = chosen.map { id -> choices.firstOrNull { it.optString("id") == id }?.optString("name") ?: id }
+        Decision(visible(question.optString("title"), breaks = false), names.joinToString(", ").ifEmpty { null }?.let { visible(it, breaks = false) })
+    }
+}
+
+/** Which of several questions a card shows: of its own, or of those asked one card at a time. */
+internal fun place(item: ChatItem, at: Int): Pair<Int, Int>? {
+    val own = item.objects("questions").size
+    if (own != 1) return (at + 1 to own).takeIf { own > 1 }
+    return (item.json.optInt("number") to item.json.optInt("count")).takeIf { it.first > 0 && it.second > 1 }
+}
+
 /** A finished thought of under five seconds: no work of its own. */
 private fun quick(item: ChatItem) = item.kind == "thought" && !item.open && item.json.optLong("ms", 0) < 5_000
 
+/** The messages said while a turn went on, by it: each lies where it was said, and what the agent did then comes after it. */
+private fun inside(items: List<ChatItem>): Map<String, String> {
+    val ends = HashMap<String, Int>()
+    for ((at, item) in items.withIndex()) if (item.kind != "user" && item.within == null) item.turn?.let { ends[it] = at }
+    val inside = HashMap<String, String>()
+    var turn: String? = null
+    for ((at, item) in items.withIndex()) {
+        if (item.kind == "turn") turn = item.id
+        else if (item.kind == "user") turn?.let { if ((ends[it] ?: -1) > at) inside[item.id] = it }
+    }
+    return inside
+}
+
 private fun row(item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>, opened: Map<String, Boolean>): ChatRow? = when (item.kind) {
+    "user" -> if (item.state == "waiting") null else ChatRow.Said(item)
     "text" -> ChatRow.Words(item)
     "thought" -> ChatRow.Thought(item, depth)
     "step" -> ChatRow.Step(item, depth)

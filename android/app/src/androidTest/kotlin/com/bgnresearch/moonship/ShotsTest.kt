@@ -3,6 +3,9 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.Endpoint
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.up
 import androidx.compose.ui.test.moveBy
 import androidx.compose.ui.test.down
@@ -351,7 +354,7 @@ internal class ShotsTest : ProjectClient() {
         }
         waitFor("answered once", 15_000) { room.items.first { it.id == "i22" }.state == "answered" }
         val by = ui.runOnUiThread { room.items.first { it.id == "i22" }.json.getJSONObject("answer").getString("by") }
-        if (by == "MacBook") waitFor("told whose") { room.answerProblem["i22"]?.contains("MacBook") == true }
+        if (by == "MacBook") waitFor("told whose") { room.answeredFirst["i22"]?.contains("MacBook") == true }
         Thread.sleep(1_200)
         capture("chat-answered-$theme")
         ui.runOnUiThread { mac.close() }
@@ -360,7 +363,7 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(1_800)
         capture("chat-question-$theme")
         click("choice-keep")
-        click("question-answer")
+        ui.onNodeWithTag("question-answer").performClick()
         click("choice-tabs")
         capture("chat-question-tabs-$theme")
         ui.onNodeWithTag("choice-tabs").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
@@ -368,7 +371,7 @@ internal class ShotsTest : ProjectClient() {
         click("choice-min")
         Thread.sleep(400)
         capture("chat-question-two-$theme")
-        click("question-answer")
+        ui.onNodeWithTag("question-answer").performClick()
         waitFor("the limit", 30_000) { room.state?.limitName != null && room.state?.working == false }
         Thread.sleep(1_500)
         capture("chat-limit-line-$theme")
@@ -583,6 +586,112 @@ internal class ShotsTest : ProjectClient() {
         waitFor("no conversation any more", 20_000) { terminal !in host.sidebar.talks }
         seen("chat", false)
         seen("workspace-form", false)
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** Claude Code's own questions, asked in a Terminal one after another, and what to change in its plan: answered from the
+     * chat, which says why an answer did not go and leads to the Terminal then (run with claude=chat). */
+    @Test fun chatQuestions() {
+        home()
+        openMain()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        press("workspace-new-tab")
+        Thread.sleep(400)
+        click("launch-claude")
+        var terminal = 0
+        waitFor("its conversation is named", 30_000) { terminal = host.selected ?: 0; terminal in host.sidebar.talks }
+        val session = ui.runOnUiThread { host.sessions[terminal]!! }
+        fun type(words: String) = ui.runOnUiThread { session.write(words.toByteArray()) }
+        fun shows(words: String) = waitFor("$words in its Terminal", 20_000) { session.screen?.text?.contains(words) == true }
+        fun seen(tag: String, there: Boolean = true) =
+            ui.waitUntil(10_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() == there }
+        Thread.sleep(1_000)
+        type("box\r")
+        shows("for shortcuts")
+        type("ask three\r")
+        shows("Which database")
+        // Half an answer is typed there, and left.
+        type("3")
+        Thread.sleep(300)
+        type("half")
+        shows("3. half")
+        press("workspace-form")
+        seen("chat")
+        val room = ui.runOnUiThread { host.talk(terminal)!! }
+        var card = ""
+        fun asked(title: String, place: String?) {
+            waitFor(title, 20_000) { room.asking?.title == title }
+            card = ui.runOnUiThread { room.asking!!.id }
+            if (place != null) { seen("question-place"); ui.onNodeWithTag("question-place").assertTextEquals(place) }
+            else ui.onNodeWithTag("question-place").assertDoesNotExist()
+            // A card answers nothing in its first half second.
+            Thread.sleep(800)
+        }
+        asked("Which database should the project use?", context.getString(R.string.chat_plan_of, 1, 3))
+        ui.onNodeWithTag("ask-terminal-$card").assertDoesNotExist()
+        ui.onNodeWithTag("question-skip").assertTextEquals(context.getString(R.string.chat_skip))
+        ui.onNodeWithTag("choice-2").performClick()
+        capture("asked-first-$theme")
+        ui.onNodeWithTag("question-answer").performClick()
+        // It did not go: why, what was chosen still is, and the way there.
+        seen("refused-$card")
+        ui.onNodeWithTag("choice-2").assertIsSelected()
+        seen("ask-terminal-$card")
+        Thread.sleep(400)
+        capture("asked-refused-$theme")
+        ui.onNodeWithTag("ask-terminal-$card").performClick()
+        seen("chat", false)
+        type("\r")
+        shows("Which checks")
+        press("workspace-form")
+        seen("chat")
+        // The next one is answered here, with words of one's own.
+        asked("Which checks should run before a commit?", context.getString(R.string.chat_plan_of, 2, 3))
+        ui.onNodeWithTag("refused-$card").assertDoesNotExist()
+        ui.onNodeWithTag("choice-1").performClick()
+        ui.onNodeWithTag("choice-3").performClick()
+        ui.onNodeWithTag("choice-own").performClick()
+        ui.onNodeWithTag("own-words").performTextInput("and lint")
+        Thread.sleep(400)
+        capture("asked-several-$theme")
+        ui.onNodeWithTag("question-answer").performClick()
+        asked("Where does it go out?", context.getString(R.string.chat_plan_of, 3, 3))
+        ui.onNodeWithTag("choice-1").performClick()
+        ui.onNodeWithTag("question-answer").performClick()
+        // One was answered there: all are shown before they go.
+        asked("Send these answers?", null)
+        ui.onNodeWithTag("ask-terminal-$card").assertDoesNotExist()
+        Thread.sleep(400)
+        capture("asked-review-$theme")
+        ui.onNodeWithTag("allow-main-$card").performClick()
+        fun told(words: String) = waitFor(words, 20_000) { room.items.any { it.kind == "text" && words in it.text } }
+        told("Told: Which database should the project use? = half")
+        for (words in listOf("Which database should the project use?  half", "Where does it go out?  GitHub",
+            "Which checks should run before a commit?  Unit tests, Format, and lint"))
+            ui.waitUntil(10_000) { ui.onAllNodesWithText(words, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(600)
+        capture("asked-decided-$theme")
+        // A plan stands in the conversation; what to change in it goes with the no.
+        ui.onNodeWithTag("chat-field").performTextInput("plan burns")
+        ui.onNodeWithTag("chat-send").performClick()
+        asked("Start on this plan?", null)
+        told("Landing burns start too late")
+        Thread.sleep(400)
+        capture("asked-plan-$theme")
+        ui.onNodeWithTag("chat-field").performTextInput("Leave out 2.")
+        ui.onNodeWithTag("deny-$card").performClick()
+        told("Told: to change: Leave out 2.")
+        waitFor("what was said with it") { room.items.any { it.kind == "user" && it.text == "Leave out 2." } }
+        Thread.sleep(600)
+        capture("asked-changed-$theme")
+        // A lone question has no other to go on to.
+        ui.onNodeWithTag("chat-field").performTextInput("ask lone")
+        ui.onNodeWithTag("chat-send").performClick()
+        asked("Tea or coffee?", null)
+        capture("asked-lone-$theme")
+        ui.onNodeWithTag("question-skip").assertTextEquals(context.getString(R.string.chat_stop))
+        ui.onNodeWithTag("question-skip").performClick()
+        waitFor("stopped") { room.asking == null && room.state?.working != true }
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 

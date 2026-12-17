@@ -93,6 +93,8 @@
     <string name="chat_allow_title">Allow this?</string>
     <string name="chat_something_else">Something else…</string>
     <string name="chat_skip">Skip</string>
+    <string name="chat_skipped">Skipped</string>
+    <string name="chat_answered">Answered</string>
     <string name="chat_next">Next</string>
     <string name="chat_answer">Answer</string>
     <string name="chat_signin">%1$s is not signed in on this computer.</string>

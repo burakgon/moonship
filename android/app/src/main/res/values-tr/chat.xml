@@ -81,7 +81,7 @@
     <string name="chat_send">Gönder</string>
     <string name="chat_send_now">Şimdi gönder</string>
     <string name="chat_queue">Bu turdan sonra gönder</string>
-    <string name="chat_options">Model ve kip</string>
+    <string name="chat_options">Model ve mod</string>
     <string name="chat_locked">Çalışırken değişemez.</string>
     <string name="chat_remove_file">Kaldır</string>
     <string name="chat_send_waiting">Gönder</string>
@@ -92,7 +92,9 @@
     <string name="chat_sending">Gönderiliyor…</string>
     <string name="chat_allow_title">İzin verilsin mi?</string>
     <string name="chat_something_else">Başka bir şey…</string>
-    <string name="chat_skip">Geç</string>
+    <string name="chat_skip">Atla</string>
+    <string name="chat_skipped">Atlandı</string>
+    <string name="chat_answered">Yanıtlandı</string>
     <string name="chat_next">İleri</string>
     <string name="chat_answer">Yanıtla</string>
     <string name="chat_signin">%1$s bu bilgisayarda oturum açmamış.</string>

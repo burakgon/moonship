@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
@@ -40,7 +41,7 @@ import com.bgnresearch.moonship.bridge.ChatItem
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-private fun ChatItem.objects(name: String): List<JSONObject> =
+internal fun ChatItem.objects(name: String): List<JSONObject> =
     json.optJSONArray(name)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
 
 /** A card that appears while someone types takes no press for 1.5 seconds (CONTRACT §4, rule 6). */
@@ -74,12 +75,14 @@ private fun CardTitle(text: String) {
 }
 
 @Composable
-private fun CardButton(text: String, main: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun CardButton(text: String, main: Boolean, enabled: Boolean, modifier: Modifier = Modifier,
+    /** There is nothing to send yet. */
+    idle: Boolean = false, onClick: () -> Unit) {
     // An agent's own answer can be long: its button grows, and shows all of it.
     Box(modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(15.dp))
-        .background(if (main) ink.text else ink.text.copy(alpha = .10f))
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(text, Modifier.padding(horizontal = 12.dp, vertical = 11.dp), color = (if (main) ink.base else ink.text).copy(alpha = if (enabled) 1f else .45f),
+        .background(if (main) ink.text.copy(alpha = if (idle) .35f else 1f) else ink.text.copy(alpha = .10f))
+        .clickable(enabled = enabled && !idle, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(text, Modifier.padding(horizontal = 12.dp, vertical = 11.dp), color = (if (main) ink.base else ink.text).copy(alpha = if (enabled || idle) 1f else .45f),
             fontSize = 16.sp, lineHeight = 21.sp, fontWeight = if (main) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center)
     }
 }
@@ -145,7 +148,7 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
         Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(end).onGloballyPositioned {
             if (!cardSeen && it.boundsInWindow().height > 0f) cardSeen = true
         })
-        room.answerProblem[card.id]?.let { Text(said(it), Modifier.padding(top = 10.dp), color = ink.warning, fontSize = 14.sp) }
+        Refused(room, card)
         if (no != null || main != null) Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (no != null) CardButton(said(no.optString("name")), false, ready, Modifier.weight(1f).testTag("deny-${card.id}")) {
                 // No words go with an answer to the trust question.
@@ -160,12 +163,25 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
                 allow(choice.optString("id"))
             }
         }
-        // What is asked in the agent's own Terminal can be seen there, and some of it only answered there.
-        card.json.optJSONObject("action")?.takeIf { it.optString("id") == ChatRoom.TERMINAL }?.let { action ->
-            Row(Modifier.padding(top = 10.dp)) {
-                CardButton(said(action.optString("name")), choices.isEmpty(), true, Modifier.weight(1f).testTag("ask-terminal-${card.id}")) { room.showTerminal() }
-            }
-        }
+        // Some of what is asked in the agent's own Terminal is only answered there.
+        if (choices.isEmpty() || room.notTaken[card.id] != null) ToTerminal(room, card, main = choices.isEmpty())
+    }
+}
+
+/** Why an answer did not go, over the buttons it was given with. */
+@Composable
+private fun Refused(room: ChatRoom, card: ChatItem) {
+    room.notTaken[card.id]?.let {
+        Text(said(it), Modifier.padding(top = 10.dp).testTag("refused-${card.id}"), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
+    }
+}
+
+/** The way to where a card can be answered, if its agent asks in a Terminal of its own. */
+@Composable
+private fun ToTerminal(room: ChatRoom, card: ChatItem, main: Boolean) {
+    val action = card.json.optJSONObject("action")?.takeIf { it.optString("id") == ChatRoom.TERMINAL } ?: return
+    Row(Modifier.padding(top = 10.dp)) {
+        CardButton(said(action.optString("name")), main, true, Modifier.weight(1f).testTag("ask-terminal-${card.id}")) { room.showTerminal() }
     }
 }
 
@@ -248,9 +264,9 @@ internal fun visible(text: String, breaks: Boolean): String = buildString {
 }
 
 /** A question takes the composer's place: one question at a time, "1 of 2";
- * choices, "Something else…", Skip and Answer. */
+ * choices, "Something else…", Skip and Answer. [whole]: what it stands in scrolls, not its choices alone. */
 @Composable
-internal fun QuestionCard(room: ChatRoom, card: ChatItem) {
+internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false) {
     val ready = settled(card, room.draft.isNotBlank())
     val questions = card.objects("questions")
     if (questions.isEmpty()) return
@@ -279,13 +295,14 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem) {
     val top = remember(card.id) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     LaunchedEffect(at) { if (at > 0) top.bringIntoView() }
     CardFrame("question-${card.id}") {
-        Row(Modifier.bringIntoViewRequester(top), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { CardTitle(question.optString("title").ifEmpty { card.title }) }
-            if (questions.size > 1) Text(t(R.string.chat_plan_of, at + 1, questions.size), color = ink.quiet, fontSize = 13.5.sp)
+        Row(Modifier.bringIntoViewRequester(top), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f).alignByBaseline()) { CardTitle(question.optString("title").ifEmpty { card.title }) }
+            place(card, at)?.let { (number, count) ->
+                Text(t(R.string.chat_plan_of, number, count), Modifier.alignByBaseline().testTag("question-place"), color = ink.muted, fontSize = 13.5.sp)
+            }
         }
-        room.answerProblem[card.id]?.let { Text(said(it), Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp) }
-        // The foot scrolls as a whole where the card is taller than its room.
-        Column(Modifier.padding(top = 10.dp)) {
+        val choicesScroll = remember(card.id, at) { androidx.compose.foundation.ScrollState(0) }
+        Column(Modifier.padding(top = 10.dp).then(if (whole) Modifier else Modifier.weight(1f, fill = false).verticalScroll(choicesScroll))) {
             val choices = question.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
             for ((index, choice) in choices.withIndex()) {
                 val cid = choice.optString("id")
@@ -300,27 +317,42 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem) {
             if (question.optBoolean("own")) {
                 val words = own[id].orEmpty()
                 val on = writing || words.isNotEmpty()
-                Option(choices.size + 1, if (on) null else t(R.string.chat_something_else), null, on, many, "choice-own") {
+                val focus = remember(card.id, at) { androidx.compose.ui.focus.FocusRequester() }
+                LaunchedEffect(writing, at) { if (writing) focus.requestFocus() }
+                val write = {
+                    if (writing) focus.requestFocus()
                     writing = true
                     if (!many) chosen.remove(id)
+                    Unit
                 }
-                if (on) BasicTextField(words, { own[id] = it }, Modifier.fillMaxWidth().padding(start = 46.dp, end = 8.dp, bottom = 8.dp).testTag("own-words"),
-                    textStyle = TextStyle(color = ink.text, fontSize = 16.sp, lineHeight = 21.sp), cursorBrush = SolidColor(ink.tint)) { inner ->
-                    Box { if (words.isEmpty()) Text(t(R.string.chat_something_else), color = ink.quiet, fontSize = 16.sp); inner() }
-                }
+                Option(choices.size + 1, t(R.string.chat_something_else), null, on, many, "choice-own", if (!on) null else ({
+                    BasicTextField(words, { own[id] = it }, Modifier.fillMaxWidth().focusRequester(focus).testTag("own-words"),
+                        textStyle = TextStyle(color = ink.text, fontSize = 16.sp, lineHeight = 21.sp), cursorBrush = SolidColor(ink.tint),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done)) { inner ->
+                        Box { if (words.isEmpty()) Text(t(R.string.chat_something_else), color = ink.quiet, fontSize = 16.sp, lineHeight = 21.sp); inner() }
+                    }
+                }), write)
             }
         }
+        Refused(room, card)
         Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CardButton(t(R.string.chat_skip), false, ready, Modifier.weight(1f).testTag("question-skip")) { finish(skip = true) }
+            // With nothing to go on to, passing it over stops the agent.
+            val stops = card.json.optString("skip") == "stop"
+            CardButton(t(if (stops) R.string.chat_stop else R.string.chat_skip), false, ready, Modifier.weight(1f).testTag("question-skip")) { finish(skip = true) }
             val can = picked.isNotEmpty() || !own[id].isNullOrBlank()
-            CardButton(t(if (at < questions.lastIndex) R.string.chat_next else R.string.chat_answer), true, ready && can,
-                Modifier.weight(1f).testTag("question-answer")) { finish(skip = false) }
+            CardButton(t(if (at < questions.lastIndex) R.string.chat_next else R.string.chat_answer), true, ready,
+                Modifier.weight(1f).testTag("question-answer"), idle = !can) { finish(skip = false) }
         }
+        ToTerminal(room, card, main = false)
     }
 }
 
 @Composable
-private fun Option(number: Int, name: String?, about: String?, on: Boolean, many: Boolean, tag: String, choose: () -> Unit) {
+private fun Option(number: Int, name: String, about: String?, on: Boolean, many: Boolean, tag: String,
+    /** One's own words stand where the name of a choice does. */
+    field: (@Composable () -> Unit)? = null, choose: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 0.dp).clip(RoundedCornerShape(15.dp))
         .background(if (on) ink.text.copy(alpha = .08f) else Color.Transparent)
         // TalkBack says a box as ticked or not, a round one as chosen or not.
@@ -334,7 +366,7 @@ private fun Option(number: Int, name: String?, about: String?, on: Boolean, many
             else if (on) Box(Modifier.size(8.dp).clip(CircleShape).background(ink.base))
         }
         Column(Modifier.weight(1f)) {
-            Text(name ?: "", color = if (name == null) ink.quiet else ink.text, fontSize = 16.sp, lineHeight = 21.sp)
+            if (field != null) field() else Text(name, color = ink.text, fontSize = 16.sp, lineHeight = 21.sp)
             if (about != null) Text(about, color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
         }
         Text("$number", color = ink.quiet, fontSize = 13.sp)

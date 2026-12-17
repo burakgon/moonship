@@ -107,7 +107,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     }
                 }
             }
-            ChatFoot(state, session, room, tall * .6f)
+            ChatFoot(state, session, room, tall)
         }
     }
     invitation?.let { WebReview(it) { invitation = null } }
@@ -119,22 +119,35 @@ internal fun chatGround(): Color = Color(ink.terminal.background or 0xFF000000.t
 
 /** What stands under the conversation: the plan of the running turn and the composer. */
 @Composable
-private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, most: androidx.compose.ui.unit.Dp) {
+private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, tall: androidx.compose.ui.unit.Dp) {
     val plan = room.items.lastOrNull { it.kind == "plan" }?.takeIf { plan -> room.state?.working == true && plan.turn == room.items.lastOrNull { it.kind == "turn" }?.id }
     val card = room.asking
-    val question = card != null && card.json.optString("of") == "choose"
+    if (card != null && card.json.optString("of") == "choose") {
+        // The conversation waits for it, and it stands in the composer's place: it has most of the room, and nearly all
+        // while one's own words are written. Its title and its buttons stay in sight, its choices scroll between them;
+        // where that leaves them no room (a phone on its side) it scrolls whole.
+        val writing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val most = tall * if (writing) .95f else .75f
+        val whole = most < 280.dp
+        Column(Modifier.heightIn(max = most).then(if (whole) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+            if (plan != null) PlanBar(room, plan)
+            Blocked(room)
+            QuestionCard(room, card, whole)
+        }
+        return
+    }
     // On a short screen (a phone on its side) what stands over the composer scrolls in its own room,
     // and the conversation keeps the rest.
+    val most = tall * .6f
     Box(Modifier.heightIn(max = most)) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (plan != null) PlanBar(room, plan)
             Blocked(room)
-            if (question) QuestionCard(room, card!!) else if (card != null) AllowCard(room, card, most)
+            if (card != null) AllowCard(room, card, most)
         }
         // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
-        if (card != null && !question && room.codeBoxCut) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
+        if (card != null && room.codeBoxCut) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
     }
-    if (question) return
     if (room.writes) ChatComposer(state, session, room) else if (room.state?.working == true) StopAlone(room)
 }
 
@@ -488,6 +501,7 @@ private fun FilesButton(turn: ChatItem, open: () -> Unit) {
 /** A card that was answered stays as a line: what, and whose. */
 @Composable
 private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
+    if (item.state == "answered" && item.json.optString("of") == "choose") return DecidedRow(room, item)
     val answer = item.json.optJSONObject("answer")
     val by = answer?.optString("by").orEmpty()
     val gone = item.state == "gone"
@@ -499,7 +513,6 @@ private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val beforehand = item.json.optBoolean("trust")
     val words = when {
         gone -> t(R.string.chat_ask_gone)
-        item.json.optString("of") == "choose" -> answers(item)
         beforehand -> t(if (denied) R.string.chat_not_trusted else R.string.chat_trusted)
         denied -> t(R.string.chat_denied)
         else -> t(R.string.chat_allowed)
@@ -534,30 +547,38 @@ private fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     }, Modifier.padding(start = 26.dp, bottom = 6.dp).fillMaxWidth()
         .clip(RoundedCornerShape(10.dp)).background(ink.text.copy(alpha = .06f)).padding(horizontal = 11.dp, vertical = 8.dp)
         .testTag("answered-whole-${item.id}"), color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
-    // Answered here too, at the same moment: the other answer counted, and this says whose.
-    room.answerProblem[item.id]?.let { Text(said(it), Modifier.padding(start = 26.dp, bottom = 4.dp).testTag("answered-elsewhere-${item.id}"),
-        color = ink.warning, fontSize = 14.sp) }
+    AnsweredFirst(room, item)
     }
 }
 
-/** The names of what was chosen in a question card. */
+/** Each question that was answered with its answer behind it, whole, and after the last by whom. */
 @Composable
-private fun answers(item: ChatItem): String {
-    val answer = item.json.optJSONObject("answer") ?: return ""
-    val given = answer.optJSONObject("answers") ?: return answer.optString("choice")
-    val questions = item.json.optJSONArray("questions")
-    val names = ArrayList<String>()
-    if (questions != null) for (q in 0 until questions.length()) {
-        val question = questions.optJSONObject(q) ?: continue
-        val chosen = given.optJSONArray(question.optString("id")) ?: continue
-        val choices = question.optJSONArray("choices")
-        for (c in 0 until chosen.length()) {
-            val id = chosen.optString(c)
-            val name = choices?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.firstOrNull { it.optString("id") == id }?.optString("name") }?.let { said(it) }
-            names.add(name ?: id)
+private fun DecidedRow(room: ChatRoom, item: ChatItem) {
+    val answer = item.json.optJSONObject("answer")
+    val by = answer?.optString("by").orEmpty()
+    val who = if (by == room.by) t(R.string.chat_you, deviceKind()) else by
+    val none = t(if (answer?.has("answers") == true) R.string.chat_skipped else R.string.chat_answered)
+    val decisions = decisions(item)
+    Column(Modifier.padding(vertical = 7.dp).testTag("answered-${item.id}").semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((index, each) in decisions.withIndex()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Beside the first line, however many there are.
+            Box(Modifier.heightIn(min = with(LocalDensity.current) { 20.sp.toDp() }), contentAlignment = Alignment.Center) { Glyph(G.CircleCheck, tint = ink.good, size = 16.dp) }
+            val words = ink.text
+            Text(androidx.compose.ui.text.buildAnnotatedString {
+                append(each.question + "  ")
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = words)); append(each.answer?.let { said(it) } ?: none); pop()
+                if (index == decisions.lastIndex && who.isNotEmpty()) append("\u00a0· $who")
+            }, color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp)
         }
+        AnsweredFirst(room, item)
     }
-    return names.joinToString(", ")
+}
+
+/** Answered here too, at the same moment: the other answer counted, and this says whose. */
+@Composable
+private fun AnsweredFirst(room: ChatRoom, item: ChatItem) {
+    room.answeredFirst[item.id]?.let { Text(said(it), Modifier.padding(start = 26.dp, bottom = 4.dp).testTag("answered-elsewhere-${item.id}"),
+        color = ink.warning, fontSize = 14.sp) }
 }
 
 @Composable
