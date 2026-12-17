@@ -15,6 +15,11 @@ final class Flows: XCTestCase {
             turkish ? "tr_TR" : "en_US",
         ]
         if list { app.launchArguments.append("-MoonshipTestList") }
+        // Midnight, Daylight or OLED, as the app keeps it.
+        if let theme = ProcessInfo.processInfo.environment["MS_TEST_THEME"] {
+            let kept = Data("{\"theme\":\"\(theme)\"}".utf8).map { String(format: "%02x", $0) }.joined()
+            app.launchArguments += ["-preferences", "<\(kept)>"]
+        }
         if large {
             app.launchArguments += [
                 "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
@@ -3599,6 +3604,117 @@ final class Flows: XCTestCase {
     /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1): its answer streams, it asks,
     /// Allow on the phone ends the turn; the list's waiting row opens on the
     /// question; the chat goes on as a Terminal, and back as a chat.
+    /// What the agent looked at stands in the chat: under its step, small where the work is folded away, and large
+    /// once it is pressed, with every other of the conversation a swipe away.
+    func testThePicturesAnAgentLooksAtAreSeenInTheChat() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture(list: true)
+        button("new-workspace").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        button("new-workspace-agent").tap()
+        button("Claude Code").tap()
+        field.tap()
+        field.typeText("look at the page")
+        button("start-workspace").tap()
+        let allow = element("ask-allow")
+        XCTAssertTrue(allow.waitForExistence(timeout: 30), app.debugDescription)
+        press(allow)
+        XCTAssertTrue(said("Seen.").waitForExistence(timeout: 30), app.debugDescription)
+        let pictures = app.buttons.matching(identifier: "chat-picture")
+        let loaded = pictures.matching(NSPredicate(format: "value == %@", "Loaded"))
+        func all(_ count: Int) {
+            let there = NSPredicate { _, _ in loaded.count == count && pictures.count == count }
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: there, object: nil)], timeout: 20), .completed,
+                "\(loaded.count) of \(pictures.count), not \(count)")
+        }
+        // The work is folded away: its last ones stand there small, after how
+        // many came before where there is no room for all.
+        XCTAssertTrue(pictures.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        let small = pictures.count
+        all(small)
+        let fold = element("chat-pictures-fold")
+        XCTAssertEqual(fold.exists, small < 7)
+        if small < 7 { XCTAssertEqual(fold.label, "\(7 - small) more pictures") }
+        capture("Pictures of folded work", fold: false)
+        // Opened, each stands under its step.
+        (small < 7 ? fold : app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked'")).firstMatch).tap()
+        XCTAssertTrue(said("shot.png").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(pictures.element(boundBy: 0).label, "Picture, shot.png")
+        all(pictures.count)
+        capture("Pictures under their steps", fold: false)
+        // Pressed, it is large, and the others are a swipe away.
+        pictures.element(boundBy: 0).tap()
+        let place = element("look-place")
+        XCTAssertTrue(place.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(place.label, "1 of 7")
+        XCTAssertEqual(element("look-name").label, "shot.png")
+        let large = element("look-picture")
+        XCTAssertTrue(large.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(button("look-share").exists)
+        capture("A picture large", fold: false)
+        func shows(_ words: String) {
+            let there = NSPredicate(format: "label == %@", words)
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: there, object: place)], timeout: 5), .completed, place.label)
+        }
+        // In the window's own measure: the app's is that of the outer
+        // screen, also while the iPhone Duo is open.
+        func drag(_ from: CGVector, _ to: CGVector) {
+            let page = app.windows.firstMatch
+            page.coordinate(withNormalizedOffset: from).press(
+                forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: to), withVelocity: .fast, thenHoldForDuration: 0)
+        }
+        drag(CGVector(dx: 0.8, dy: 0.5), CGVector(dx: 0.2, dy: 0.5))
+        shows("2 of 7")
+        Thread.sleep(forTimeInterval: 0.8)
+        capture("The next one", fold: false)
+        // Closer, a swipe moves the picture and not the page.
+        large.doubleTap()
+        Thread.sleep(forTimeInterval: 0.8)
+        capture("Closer", fold: false)
+        large.doubleTap()
+        Thread.sleep(forTimeInterval: 0.8)
+        drag(CGVector(dx: 0.2, dy: 0.5), CGVector(dx: 0.8, dy: 0.5))
+        shows("1 of 7")
+        // Drawn down, it goes.
+        drag(CGVector(dx: 0.5, dy: 0.35), CGVector(dx: 0.5, dy: 0.85))
+        XCTAssertTrue(place.waitForNonExistence(timeout: 5), app.debugDescription)
+        // The one that had no room is the first of the rest; ✕ closes, too.
+        let more = element("chat-pictures-more")
+        XCTAssertEqual(more.exists, pictures.count < 7)
+        if more.exists { more.tap() } else { pictures.element(boundBy: 6).tap() }
+        shows("\(min(7, pictures.count + 1)) of 7")
+        button("look-close").tap()
+        XCTAssertTrue(place.waitForNonExistence(timeout: 5), app.debugDescription)
+        capture("Back in the chat", fold: false)
+
+        // A photo the person sends stands over their words.
+        app.buttons["Add"].firstMatch.tap()
+        button("Photo Library").tap()
+        let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
+        photo.tap()
+        let chosen = app.navigationBars.buttons["Add"].firstMatch
+        XCTAssertTrue(chosen.waitForExistence(timeout: 5), app.debugDescription)
+        chosen.tap()
+        let message = element("chat-field")
+        XCTAssertTrue(message.waitForExistence(timeout: 10), app.debugDescription)
+        message.tap()
+        message.typeText("Make it like this")
+        element("chat-send").tap()
+        XCTAssertTrue(said("You said: Make it like this").waitForExistence(timeout: 30), app.debugDescription)
+        all(pictures.count)
+        capture("A photo sent", fold: false)
+        pictures.element(boundBy: pictures.count - 1).tap()
+        shows("8 of 8")
+        capture("The photo large", fold: false)
+        button("look-close").tap()
+    }
+
     func testAChatStartedOnThePhoneAsksAndGoesOnAsATerminalAndBack() throws {
         guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
             throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")

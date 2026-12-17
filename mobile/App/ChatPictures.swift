@@ -1,0 +1,615 @@
+import ImageIO
+import MoonshipBridge
+import SwiftUI
+
+/// A picture of a conversation: one its agent looked at or a tool gave it, or
+/// one sent with a message.
+struct ChatPicture: Hashable, Identifiable, Sendable {
+    let item: String
+    /// Its number among the item's.
+    let n: Int
+    /// Its file's name, else what was done with it.
+    let name: String
+    let size: CGSize
+    let bytes: Int
+    var id: String { "\(n) \(item)" }
+
+    /// The pictures of an item, as far as they say how large they are: the
+    /// computer gives only those.
+    static func of(_ item: ChatItem) -> [ChatPicture] {
+        let all = item[item.kind == "user" ? "files" : "pictures"]?.array ?? []
+        return all.enumerated().compactMap { n, one in
+            guard let width = one["w"]?.number, let height = one["h"]?.number, width >= 1, height >= 1,
+                width.isFinite, height.isFinite
+            else { return nil }
+            let path = one["name"]?.string ?? item["what"]?.string?.split(whereSeparator: \.isNewline).first.map(String.init)
+            let last = path?.split(separator: "/").last.map(String.init) ?? ""
+            return ChatPicture(
+                item: item.id, n: n, name: last.isEmpty ? ChatWords.local(item["title"]?.string ?? "") : last,
+                size: CGSize(width: width, height: height), bytes: one["bytes"]?.int ?? 0)
+        }
+    }
+
+    /// What was sent with a message and can't be shown: its name.
+    static func others(_ item: ChatItem) -> [String] {
+        (item["files"]?.array ?? []).filter { $0["w"] == nil || $0["h"] == nil }.compactMap { $0["name"]?.string }
+    }
+}
+
+/// Pictures side by side in one line, as many as have room, as in the
+/// computer's window: the first ones and how many more there are, or of what
+/// is folded away the last ones, small, after how many came before.
+struct ChatTiles: Equatable {
+    struct Tile: Equatable, Identifiable {
+        let picture: ChatPicture
+        let size: CGSize
+        var id: String { picture.id }
+    }
+    private(set) var shown: [Tile] = []
+    private(set) var more = 0
+    /// The first that has no room.
+    private(set) var next: ChatPicture?
+
+    static let gap: CGFloat = 8
+    private static let most = CGSize(width: 240, height: 120)
+    private static let least = CGSize(width: 48, height: 28)
+    /// Of what is folded away: so high, and so wide.
+    private static let small: CGFloat = 56
+    private static let smallWide: ClosedRange<CGFloat> = 40...112
+
+    /// How high the line is.
+    var height: CGFloat { shown.map(\.size.height).max() ?? 0 }
+    /// How wide "+3" is.
+    static func rest(folded: Bool) -> CGFloat { folded ? 44 : 64 }
+
+    init(_ pictures: [ChatPicture], room: CGFloat, folded: Bool) {
+        let rest = Self.rest(folded: folded)
+        // On a narrow screen the first leaves room for how many more there are.
+        let widest = max(Self.least.width, pictures.count > 1 ? room - rest - Self.gap : room)
+        let order = folded ? pictures.reversed() : pictures
+        var wide: CGFloat = 0
+        for (k, picture) in order.enumerated() {
+            let size = Self.size(picture.size, widest: widest, folded: folded)
+            let after = k + 1 < order.count ? rest + Self.gap : 0
+            if k > 0, wide + size.width + after > room { break }
+            wide += size.width + Self.gap
+            shown.append(Tile(picture: picture, size: size))
+        }
+        more = order.count - shown.count
+        next = more > 0 ? order[shown.count] : nil
+        if folded { shown.reverse() }
+    }
+
+    static func size(_ size: CGSize, widest: CGFloat = most.width, folded: Bool) -> CGSize {
+        if folded {
+            let wide = min((size.width * small / size.height).rounded(), smallWide.upperBound, widest)
+            return CGSize(width: max(wide, smallWide.lowerBound), height: small)
+        }
+        let by = min(min(most.width, widest) / size.width, most.height / size.height, 1)
+        return CGSize(
+            width: max((size.width * by).rounded(), least.width), height: max((size.height * by).rounded(), least.height))
+    }
+}
+
+/// A chat's pictures on this phone. Each comes whole from its computer, part
+/// after part, a few at once and only while it is in sight; it is kept as a
+/// file until the chat goes, and read small for its tile.
+@MainActor @Observable
+final class ChatShelf {
+    /// One over this comes only once it is pressed.
+    static let heavy = 8 << 20
+    private static let atOnce = 3
+    private static let kept = (tiles: 48, bytes: 256 << 20)
+
+    /// The tiles that were read, by picture.
+    private(set) var tiles: [String: UIImage] = [:]
+    /// Why one can't be shown, in words.
+    private(set) var lost: [String: String] = [:]
+    /// Another conversation is shown: what was held went, and what is in
+    /// sight asks anew.
+    private(set) var age = 0
+    /// Those that are here, whole.
+    private(set) var files: [String: URL] = [:]
+
+    typealias Part = (data: Data, bytes: Int, type: String)
+    @ObservationIgnored private let ask: (ChatPicture, Int) async throws -> Part
+    /// Those in sight or looked at, the last one asked for first.
+    @ObservationIgnored private var wanted: [ChatPicture] = []
+    @ObservationIgnored private var large: String?
+    @ObservationIgnored private var under = Set<String>()
+    /// What came of one that went out of sight.
+    @ObservationIgnored private var parts: [String: Data] = [:]
+    @ObservationIgnored private var tileOrder: [String] = []
+    @ObservationIgnored private var fileOrder: [(id: String, bytes: Int)] = []
+    @ObservationIgnored private let folder: URL
+
+    init(ask: @escaping (ChatPicture, Int) async throws -> Part) {
+        self.ask = ask
+        folder = Self.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    /// What the app before this one left goes first.
+    private static let root: URL = {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("chat-pictures", isDirectory: true)
+        try? FileManager.default.removeItem(at: root)
+        return root
+    }()
+
+    func waitsForPress(_ picture: ChatPicture) -> Bool {
+        picture.bytes > Self.heavy && tiles[picture.id] == nil && large != picture.id
+    }
+
+    /// A picture came in sight, or is looked at `large`.
+    func want(_ picture: ChatPicture, large looked: Bool = false) {
+        let id = picture.id
+        if looked { large = id }
+        guard lost[id] == nil, tiles[id] == nil || looked && files[id] == nil else { return }
+        guard looked || !waitsForPress(picture) else { return }
+        wanted.removeAll { $0.id == id }
+        wanted.append(picture)
+        go()
+    }
+
+    /// It went out of sight: what is under way stops at its next part.
+    func leave(_ picture: ChatPicture) {
+        if large != picture.id { wanted.removeAll { $0.id == picture.id } }
+    }
+
+    /// None is looked at large any more.
+    func done() {
+        if let id = large { wanted.removeAll { $0.id == id } }
+        large = nil
+    }
+
+    /// Another conversation.
+    func clear() {
+        let old = place
+        age += 1
+        (tiles, lost, files, wanted, parts) = ([:], [:], [:], [], [:])
+        (tileOrder, fileOrder, under, large) = ([], [], [], nil)
+        Task.detached { try? FileManager.default.removeItem(at: old) }
+    }
+
+    /// Where those of the conversation shown now are kept.
+    private var place: URL { folder.appendingPathComponent(String(age), isDirectory: true) }
+
+    private func go() {
+        while under.count < Self.atOnce, let next = wanted.last(where: { !under.contains($0.id) }) {
+            under.insert(next.id)
+            let age = age
+            Task { [weak self] in await self?.load(next, age: age) }
+        }
+    }
+
+    private func load(_ picture: ChatPicture, age: Int) async {
+        let id = picture.id
+        var found: (url: URL, bytes: Int, tile: UIImage?)?
+        var words: String?
+        do {
+            if let url = files[id] {
+                found = (url, 0, await Darkroom.shared.tile(url, of: picture.size))
+            } else {
+                var data = parts.removeValue(forKey: id) ?? Data()
+                var type = ""
+                while true {
+                    let part = try await ask(picture, data.count)
+                    guard age == self.age else { return }
+                    data.append(part.data)
+                    type = part.type
+                    if part.data.isEmpty || data.count >= part.bytes { break }
+                    guard wanted.contains(where: { $0.id == id }) else {
+                        parts[id] = data
+                        under.remove(id)
+                        return go()
+                    }
+                }
+                let own = place.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                found = try await Darkroom.shared.keep(data, as: picture, type: type, in: own)
+            }
+        } catch ChatFailure.refused(let why) {
+            words = why
+        } catch {
+            words = "The picture is no longer there."
+        }
+        guard age == self.age else { return }
+        under.remove(id)
+        wanted.removeAll { $0.id == id }
+        if let found {
+            if files.updateValue(found.url, forKey: id) == nil { fileOrder.append((id, found.bytes)) }
+            if let tile = found.tile {
+                tiles[id] = tile
+                tileOrder.removeAll { $0 == id }
+                tileOrder.append(id)
+            }
+            letGo()
+        } else {
+            lost[id] = words
+        }
+        go()
+    }
+
+    /// The oldest go once there are too many: they come again when seen.
+    private func letGo() {
+        while tileOrder.count > Self.kept.tiles { tiles[tileOrder.removeFirst()] = nil }
+        var bytes = fileOrder.reduce(0) { $0 + $1.bytes }
+        while bytes > Self.kept.bytes, fileOrder.count > 1, fileOrder[0].id != large {
+            let old = fileOrder.removeFirst()
+            bytes -= old.bytes
+            if let url = files.removeValue(forKey: old.id) { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+}
+
+/// Writes pictures down and reads them small, one at a time and off the main
+/// thread.
+private actor Darkroom {
+    static let shared = Darkroom()
+    /// Larger ones have no tile: they are read only to be looked at.
+    private static let pixels: CGFloat = 50_000_000
+
+    func keep(_ data: Data, as picture: ChatPicture, type: String, in folder: URL) throws -> (url: URL, bytes: Int, tile: UIImage?) {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(ChatPicture.file(picture.name, type: type))
+        try data.write(to: url)
+        return (url, data.count, tile(url, of: picture.size))
+    }
+
+    func tile(_ url: URL, of size: CGSize) -> UIImage? {
+        guard size.width * size.height <= Self.pixels else { return nil }
+        // As many pixels as its tile has on the sharpest screen.
+        let tile = ChatTiles.size(size, folded: false)
+        let by = min(1, max(tile.width * 3 / size.width, tile.height * 3 / size.height))
+        return read(url, longest: max(1, Int(max(size.width, size.height) * by)))
+    }
+
+    /// To be looked at: whole, but no larger than memory bears.
+    func large(_ url: URL) -> UIImage? { read(url, longest: 4096) }
+
+    private func read(_ url: URL, longest: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: longest,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+    }
+}
+
+extension ChatPicture {
+    /// A file's name whose ending says what it is, as the system looks for it.
+    static func file(_ name: String, type: String) -> String {
+        let endings =
+            switch type {
+            case "image/jpeg": ["jpg", "jpeg"]
+            case "image/gif": ["gif"]
+            case "image/webp": ["webp"]
+            default: ["png"]
+            }
+        let name = String(name.replacing("/", with: "-").replacing(":", with: "-").drop { $0 == "." }.suffix(100))
+        guard !name.isEmpty else { return "picture." + endings[0] }
+        return endings.contains((name as NSString).pathExtension.lowercased()) ? name : name + "." + endings[0]
+    }
+}
+
+/// The line of an item's pictures, or of what is folded away.
+struct ChatStrip: View {
+    let pictures: [ChatPicture]
+    let feed: ChatFeed
+    /// How much of the column stands before it.
+    var inset: CGFloat = 0
+    /// How much of the column it may take.
+    var share: CGFloat = 1
+    /// Opens what they are folded away in.
+    var unfold: (() -> Void)?
+    @Environment(\.theme) private var theme
+    @Environment(\.chatWidth) private var width
+
+    var body: some View {
+        let room = (min(720, width > 0 ? width : 375) - 36) * share - inset
+        let tiles = ChatTiles(pictures, room: room, folded: unfold != nil)
+        HStack(alignment: .top, spacing: ChatTiles.gap) {
+            if tiles.more > 0, let unfold { more(tiles, action: unfold) }
+            ForEach(tiles.shown) { ChatTileView(picture: $0.picture, size: $0.size, feed: feed) }
+            if unfold == nil, let next = tiles.next { more(tiles) { feed.look(at: next) } }
+        }
+    }
+
+    private func more(_ tiles: ChatTiles, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: "+\(tiles.more)").chatFont(size: 14.5, weight: .medium, digits: true)
+                .foregroundStyle(Ink.secondary).minimumScaleFactor(0.6).lineLimit(1).padding(.horizontal, 4)
+                .frame(width: ChatTiles.rest(folded: unfold != nil), height: tiles.height)
+                .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 8))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("\(tiles.more) more pictures"))
+        .accessibilityIdentifier(unfold == nil ? "chat-pictures-more" : "chat-pictures-fold")
+    }
+}
+
+private struct ChatTileView: View {
+    let picture: ChatPicture
+    let size: CGSize
+    let feed: ChatFeed
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let shelf = feed.shelf
+        Button {
+            feed.look(at: picture)
+        } label: {
+            ZStack {
+                Color(rgb: theme.foreground).opacity(0.06)
+                if let tile = shelf.tiles[picture.id] {
+                    Image(uiImage: tile).resizable().interpolation(.high).scaledToFill()
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: "photo").chatFont(size: 17)
+                        if shelf.waitsForPress(picture), size.height > 60 {
+                            Text(verbatim: Int64(picture.bytes).formatted(.byteCount(style: .file))).font(.caption2)
+                        }
+                    }
+                    .foregroundStyle(Ink.tertiary)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipShape(.rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color(rgb: theme.foreground).opacity(0.14)) }
+            .contentShape(.rect(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Picture, \(picture.name)"))
+        .accessibilityValue(shelf.tiles[picture.id] == nil ? Text("") : Text("Loaded"))
+        .accessibilityIdentifier("chat-picture")
+        .onAppear { shelf.want(picture) }
+        .onDisappear { shelf.leave(picture) }
+        .onChange(of: shelf.age) { shelf.want(picture) }
+    }
+}
+
+/// A file sent with a message that is no picture: its name.
+struct ChatFileChip: View {
+    let name: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc").chatFont(size: 13).foregroundStyle(Ink.secondary)
+            Text(verbatim: name).chatFont(size: 14.5).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 12).frame(minHeight: 36)
+        .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A picture large, over the app, and from there every other of the
+/// conversation: a swipe to the next one, two fingers or two taps to come
+/// closer, down to close, Share. It is dark in every theme: a picture is seen
+/// best so, and its bar stays readable whatever lies under it.
+struct ChatLook: View {
+    let feed: ChatFeed
+    /// Those there were when it was pressed: none comes in between.
+    @State private var pictures: [ChatPicture]
+    @State private var at: String?
+    @State private var bars = true
+    @State private var close = false
+    /// How far it was drawn down.
+    @State private var pull: CGFloat = 0
+    @Environment(\.dismiss) private var dismiss
+
+    init(feed: ChatFeed, picture: ChatPicture) {
+        self.feed = feed
+        _pictures = State(initialValue: feed.items.flatMap(ChatPicture.of))
+        _at = State(initialValue: picture.id)
+    }
+
+    private static let glass = Glass.regular.tint(.black.opacity(0.45)).interactive()
+    private var index: Int { pictures.firstIndex { $0.id == at } ?? 0 }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(pictures) { picture in
+                    ChatLookPage(picture: picture, shelf: feed.shelf, close: $close) {
+                        withAnimation(.easeOut(duration: 0.15)) { bars.toggle() }
+                    }
+                    .containerRelativeFrame([.horizontal, .vertical])
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging).scrollPosition(id: $at).scrollIndicators(.hidden)
+        .scrollDisabled(close || pull > 0)
+        .offset(y: pull)
+        .ignoresSafeArea()
+        .simultaneousGesture(drawnDown)
+        .background { Color.black.opacity(1 - min(0.7, pull / 500)).ignoresSafeArea() }
+        .overlay(alignment: .top) { if bars && pull == 0 { bar } }
+        .presentationBackground(.clear)
+        .preferredColorScheme(.dark)
+        .statusBarHidden(!bars)
+        .onChange(of: at, initial: true) {
+            close = false
+            guard pictures.indices.contains(index) else { return }
+            feed.shelf.want(pictures[index], large: true)
+            for beside in [index + 1, index - 1] where pictures.indices.contains(beside) { feed.shelf.want(pictures[beside]) }
+        }
+        .onDisappear { feed.shelf.done() }
+    }
+
+    private var bar: some View {
+        let picture = pictures.indices.contains(index) ? pictures[index] : nil
+        return HStack(spacing: 12) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark").chatFont(size: 16, weight: .semibold).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain).glassEffect(Self.glass, in: .circle)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Close").accessibilityIdentifier("look-close")
+            VStack(spacing: 1) {
+                Text(verbatim: picture?.name ?? "").chatFont(size: 15, weight: .semibold).lineLimit(1).truncationMode(.middle)
+                    .accessibilityIdentifier("look-name")
+                Text("\(index + 1) of \(pictures.count)").chatFont(size: 12.5, digits: true).foregroundStyle(.white.opacity(0.75))
+                    .accessibilityIdentifier("look-place")
+            }
+            // Readable over whatever the picture has there.
+            .padding(.horizontal, 18).frame(minHeight: 44).glassEffect(Self.glass, in: .capsule)
+            .frame(maxWidth: .infinity)
+            if let url = picture.flatMap({ feed.shelf.files[$0.id] }) {
+                ShareLink(item: url) {
+                    Image(systemName: "square.and.arrow.up").chatFont(size: 16, weight: .medium).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain).glassEffect(Self.glass, in: .circle)
+                .accessibilityLabel("Share").accessibilityIdentifier("look-share")
+            } else {
+                Color.clear.frame(width: 44, height: 44)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background {
+            // A keyboard turns the pages, too.
+            Button("Earlier") { turn(-1) }.keyboardShortcut(.leftArrow, modifiers: []).hidden()
+            Button("Later") { turn(1) }.keyboardShortcut(.rightArrow, modifiers: []).hidden()
+        }
+    }
+
+    private func turn(_ by: Int) {
+        guard pictures.indices.contains(index + by) else { return }
+        withAnimation { at = pictures[index + by].id }
+    }
+
+    /// Down, while none is seen closer.
+    private var drawnDown: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { drag in
+                guard !close, pull > 0 || drag.translation.height > 2 * abs(drag.translation.width) else { return }
+                pull = max(0, drag.translation.height)
+            }
+            .onEnded { drag in
+                guard pull > 0 else { return }
+                if pull > 120 || drag.predictedEndTranslation.height > 420 {
+                    dismiss()
+                } else {
+                    withAnimation(.spring(duration: 0.25)) { pull = 0 }
+                }
+            }
+    }
+}
+
+private struct ChatLookPage: View {
+    let picture: ChatPicture
+    let shelf: ChatShelf
+    /// It is seen closer than whole.
+    @Binding var close: Bool
+    let tapped: () -> Void
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.clear.contentShape(.rect).onTapGesture(perform: tapped)
+            if let image {
+                ChatZoom(image: image, close: $close, tapped: tapped)
+                    .accessibilityElement().accessibilityLabel(Text("Picture, \(picture.name)"))
+                    .accessibilityAddTraits(.isImage).accessibilityIdentifier("look-picture")
+            } else if let why = shelf.lost[picture.id] {
+                Text(verbatim: ChatWords.local(why)).foregroundStyle(.white.opacity(0.75)).padding(24)
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .task(id: shelf.files[picture.id]) {
+            guard let url = shelf.files[picture.id] else { return }
+            image = await Darkroom.shared.large(url)
+        }
+    }
+}
+
+/// A picture as large as its place, and closer.
+private struct ChatZoom: UIViewRepresentable {
+    let image: UIImage
+    @Binding var close: Bool
+    let tapped: () -> Void
+
+    func makeUIView(context: Context) -> Lens {
+        let lens = Lens(image: image)
+        lens.tapped = tapped
+        lens.seen = { [$close] closer in if $close.wrappedValue != closer { $close.wrappedValue = closer } }
+        return lens
+    }
+    func updateUIView(_ lens: Lens, context: Context) { lens.tapped = tapped }
+
+    final class Lens: UIScrollView, UIScrollViewDelegate {
+        var tapped: () -> Void = {}
+        var seen: (Bool) -> Void = { _ in }
+        private let picture: UIImageView
+        private var room = CGSize.zero
+
+        init(image: UIImage) {
+            picture = UIImageView(image: image)
+            super.init(frame: .zero)
+            picture.isUserInteractionEnabled = true
+            addSubview(picture)
+            delegate = self
+            contentInsetAdjustmentBehavior = .never
+            showsHorizontalScrollIndicator = false
+            showsVerticalScrollIndicator = false
+            decelerationRate = .fast
+            let twice = UITapGestureRecognizer(target: self, action: #selector(closer))
+            twice.numberOfTapsRequired = 2
+            let once = UITapGestureRecognizer(target: self, action: #selector(tap))
+            once.require(toFail: twice)
+            addGestureRecognizer(twice)
+            addGestureRecognizer(once)
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if bounds.size != room, bounds.width > 0, let size = picture.image?.size, size.width > 0, size.height > 0 {
+                room = bounds.size
+                zoomScale = 1
+                let by = min(room.width / size.width, room.height / size.height)
+                picture.frame = CGRect(x: 0, y: 0, width: size.width * by, height: size.height * by)
+                contentSize = picture.frame.size
+                // As close as twice its own pixels, or three times as large as whole.
+                maximumZoomScale = max(3, 2 / (by * max(1, traitCollection.displayScale)))
+                bounces = false
+                bouncesZoom = true
+            }
+            middle()
+        }
+
+        /// What is smaller than its place stands in its middle.
+        private func middle() {
+            let size = contentSize
+            contentInset = UIEdgeInsets(
+                top: max(0, (bounds.height - size.height) / 2), left: max(0, (bounds.width - size.width) / 2), bottom: 0, right: 0)
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            middle()
+            seen(zoomScale > 1.01)
+        }
+
+        @objc private func tap() { tapped() }
+        @objc private func closer(_ tap: UITapGestureRecognizer) {
+            if zoomScale > 1.01 { return setZoomScale(1, animated: true) }
+            let to = min(maximumZoomScale, 3)
+            let spot = tap.location(in: picture)
+            let size = CGSize(width: bounds.width / to, height: bounds.height / to)
+            zoom(to: CGRect(x: spot.x - size.width / 2, y: spot.y - size.height / 2, width: size.width, height: size.height), animated: true)
+        }
+    }
+}

@@ -291,6 +291,8 @@ public final class ChatSession {
             } else {
                 request.done.resume(returning: line)
             }
+            // A part of a picture is for who asked: the conversation is as it was.
+            if line["data"] != nil { return }
         }
         onChange?()
     }

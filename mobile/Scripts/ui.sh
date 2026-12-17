@@ -30,6 +30,9 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
     if [[ -n "${MS_TEST_RELEASE_PREVIEW:-}" ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_RELEASE_PREVIEW -string "$MS_TEST_RELEASE_PREVIEW" "$tests"
     fi
+    if [[ -n "${MS_TEST_THEME:-}" ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_THEME -string "$MS_TEST_THEME" "$tests"
+    fi
     if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_DELAY_OPEN -string 1 "$tests"
     fi

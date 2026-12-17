@@ -843,6 +843,9 @@
 "%lld uncommitted files are kept in Git’s stash." = "Commit edilmemiş %lld dosya Git’in stash’inde saklanır.";
 "1 commit since %@" = "1 commit, %@ dalından beri";
 "1 file" = "1 dosya";
+"Picture, %@" = "Resim, %@";
+"%lld more pictures" = "%lld resim daha";
+"Loaded" = "Yüklendi";
 "Account" = "Hesap";
 "Add" = "Ekle";
 "Add the computer your agents run on." = "Ajanlarınızın çalıştığı bilgisayarı ekleyin.";

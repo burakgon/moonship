@@ -42,6 +42,11 @@ final class ChatFeed {
     /// can't show is answered there.
     @ObservationIgnored var showTerminal: () -> Void = {}
 
+    /// The pictures of the conversation, as far as they are on this phone.
+    @ObservationIgnored let shelf: ChatShelf
+    /// The one that was pressed, until it is shown.
+    var looking: ChatPicture?
+
     @ObservationIgnored private var openSteps = false
     @ObservationIgnored let session: ChatSession
     @ObservationIgnored private weak var bridge: Bridge?
@@ -54,7 +59,15 @@ final class ChatFeed {
             // Pictures: -MoonshipTestOpenSteps opens every step as it comes.
             openSteps = ProcessInfo.processInfo.arguments.contains("-MoonshipTestOpenSteps")
         #endif
-        session = ChatSession(terminal: terminal, app: "iphone " + Diagnostics.version, by: UIDevice.current.name)
+        let session = ChatSession(terminal: terminal, app: "iphone " + Diagnostics.version, by: UIDevice.current.name)
+        self.session = session
+        shelf = ChatShelf { picture, from in
+            let answer = try await session.request(["do": "picture", "id": picture.item, "n": picture.n, "from": from])
+            guard let data = answer["data"]?.string.flatMap({ Data(base64Encoded: $0) }) else {
+                throw ChatFailure.malformed
+            }
+            return (data, answer["bytes"]?.int ?? 0, answer["type"]?.string ?? "")
+        }
         session.onChange = { [weak self] in self?.sync() }
         session.onFailure = { [weak self] error in self?.lost(error) }
     }
@@ -100,7 +113,12 @@ final class ChatFeed {
         if session.items.first(where: { $0.id == id })?.state == "open" { refused[id] = words } else { said[id] = words }
     }
 
+    /// Shows a picture large.
+    func look(at picture: ChatPicture) { looking = picture }
+
     private func sync() {
+        // The ids of another conversation may be those of this one.
+        if let hello, session.hello?.chat != hello.chat { shelf.clear() }
         if openSteps { opened.formUnion(session.items.filter { $0.kind == "step" }.map(\.id)) }
         items = session.items
         state = session.state
@@ -136,8 +154,9 @@ final class ChatFeed {
     /// What the feed draws, in order.
     enum Row: Identifiable {
         case user(ChatItem)
-        /// A turn's head: "Worked for 1 m 12 s ›", open or folded.
-        case turn(ChatItem, open: Bool)
+        /// A turn's head: "Worked for 1 m 12 s ›", open or folded, with the
+        /// pictures folded away.
+        case turn(ChatItem, open: Bool, pictures: [ChatPicture])
         case text(ChatItem)
         case thought(ChatItem)
         /// Steps in a row: those folded into one line, "Read 3 files, ran 2
@@ -153,7 +172,7 @@ final class ChatFeed {
             switch self {
             case .user(let item), .text(let item), .thought(let item), .note(let item), .ask(let item):
                 item.id
-            case .turn(let item, _): "turn-" + item.id
+            case .turn(let item, _, _): "turn-" + item.id
             case .steps(let id, _, _): "steps-" + id
             case .files(let item): "files-" + item.id
             }
@@ -190,6 +209,11 @@ final class ChatFeed {
         // Of each turn its last words, what it left running, and whether it
         // did anything but answer.
         var lastWords = [String: String]()
+        var pictures = [String: [ChatPicture]]()
+        for item in all where item.kind == "step" {
+            guard let turn = item.turn, item["pictures"] != nil else { continue }
+            pictures[turn, default: []] += ChatPicture.of(item)
+        }
         var running = [String: [ChatItem]]()
         var worked = Set<String>()
         for item in items {
@@ -237,7 +261,8 @@ final class ChatFeed {
             case "turn":
                 // One that did nothing but answer has no head.
                 if item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id) {
-                    rows.append(.turn(item, open: item["end"] == nil || opened.contains(item.id)))
+                    let open = item["end"] == nil || opened.contains(item.id)
+                    rows.append(.turn(item, open: open, pictures: open ? [] : pictures[item.id] ?? []))
                 }
                 if item["end"]?.string != nil, lastWords[item.id] == nil, !opened.contains(item.id) { foot(item) }
             case _ where folded:

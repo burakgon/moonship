@@ -82,6 +82,9 @@ struct ChatView: View {
             }
         }
         .background(Color(rgb: theme.background))
+        .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
+            ChatLook(feed: feed, picture: $0)
+        }
         .onAppear {
             feed.attach(host.bridge)
             let id = terminal.id
@@ -132,21 +135,24 @@ struct ChatRowView: View {
         switch row {
         case .user(let item):
             ChatBubble(item: item, terminal: terminal, feed: feed)
-        case .turn(let item, let open):
+        case .turn(let item, let open, let pictures):
             if let ms = item["ms"]?.int, item["end"] != nil {
-                Button {
-                    toggle(item.id)
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(ChatTime.worked(ms, end: item["end"]?.string))
-                        Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
-                            .rotationEffect(.degrees(open ? 90 : 0))
+                VStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        toggle(item.id)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(ChatTime.worked(ms, end: item["end"]?.string))
+                            Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
+                                .rotationEffect(.degrees(open ? 90 : 0))
+                        }
+                        .chatFont(size: 14.5).foregroundStyle(Ink.secondary)
+                        .frame(minHeight: 34)
                     }
-                    .chatFont(size: 14.5).foregroundStyle(Ink.secondary)
-                    .frame(minHeight: 34)
+                    .buttonStyle(.plain)
+                    .accessibilityValue(open ? Text("Open") : Text("Folded"))
+                    if !pictures.isEmpty { ChatStrip(pictures: pictures, feed: feed) { toggle(item.id) } }
                 }
-                .buttonStyle(.plain)
-                .accessibilityValue(open ? Text("Open") : Text("Folded"))
             }
         case .text(let item):
             ChatMarkdownView(
@@ -167,6 +173,10 @@ struct ChatRowView: View {
                         .chatFont(size: 14.5).foregroundStyle(Ink.secondary).frame(minHeight: 34)
                     }
                     .buttonStyle(.plain)
+                    let pictures = folded.flatMap(ChatPicture.of)
+                    if !pictures.isEmpty {
+                        ChatStrip(pictures: pictures, feed: feed) { toggle("fold-" + id) }.padding(.top, 4).padding(.bottom, 8)
+                    }
                 }
                 ForEach(shown) { item in
                     if item["in"]?.string == nil {
@@ -193,7 +203,8 @@ struct ChatRowView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch").chatFont(size: 13)
-                    Text("\(turn["files"]?.int ?? 0) files")
+                    let files = turn["files"]?.int ?? 0
+                    files == 1 ? Text("1 file") : Text("\(files) files")
                     if let add = turn["add"]?.int, add > 0 {
                         Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
                     }
@@ -218,7 +229,7 @@ struct ChatRowView: View {
         case "thought":
             ChatThought(item: item, open: feed.opened.contains(item.id)) { toggle(item.id) }
         default:
-            ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal) {
+            ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal, feed: feed) {
                 toggle(item.id)
             }
         }
@@ -239,13 +250,23 @@ struct ChatBubble: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text(verbatim: item.text).chatFont(size: ChatType.text).lineSpacing(ChatType.leading - 2)
-                .textSelection(.enabled)
-                .accessibilityLabel(Text("You said, \(item.text)"))
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 20))
-                // At most 84 % of the feed's width.
-                .frame(maxWidth: width > 0 ? width * 0.84 : nil, alignment: .trailing)
+            // What went along stands over the words.
+            let pictures = ChatPicture.of(item)
+            let others = ChatPicture.others(item)
+            if !pictures.isEmpty { ChatStrip(pictures: pictures, feed: feed, share: 0.84).padding(.bottom, 4) }
+            ForEach(Array(others.enumerated()), id: \.offset) { _, name in
+                ChatFileChip(name: name)
+                    .frame(maxWidth: width > 0 ? width * 0.84 : nil, alignment: .trailing)
+            }
+            if !item.text.isEmpty {
+                Text(verbatim: item.text).chatFont(size: ChatType.text).lineSpacing(ChatType.leading - 2)
+                    .textSelection(.enabled)
+                    .accessibilityLabel(Text("You said, \(item.text)"))
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 20))
+                    // At most 84 % of the feed's width.
+                    .frame(maxWidth: width > 0 ? width * 0.84 : nil, alignment: .trailing)
+            }
             switch item.state {
             case "sending": Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
             case "unsure", "failed":
@@ -324,6 +345,7 @@ struct ChatStep: View {
     let open: Bool
     let host: Computer
     let terminal: Terminal
+    let feed: ChatFeed
     let toggle: () -> Void
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
@@ -392,6 +414,12 @@ struct ChatStep: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityValue(running ? Text("Working") : item.state == "failed" ? Text("Failed") : Text(""))
+            // What it looked at, or was given: seen without opening it.
+            let pictures = ChatPicture.of(item)
+            if !pictures.isEmpty {
+                ChatStrip(pictures: pictures, feed: feed, inset: (item["in"] == nil ? 1 : 2) * (mark + 10))
+                    .padding(.leading, mark + 10).padding(.bottom, 6)
+            }
             if open { detail }
         }
     }

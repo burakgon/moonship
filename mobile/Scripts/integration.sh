@@ -92,6 +92,22 @@ if [[ "${MS_TEST_CHAT_AGENT:-}" == 1 ]]; then
     mkdir -p "$dir/stand-ins"
     install -m 700 crates/moonship/tests/chat/shared.pl "$dir/stand-ins/codex"
     install -m 700 crates/moonship/tests/chat/agy.pl "$dir/stand-ins/agy"
+    # What it sees when told to `look`: MS_TEST_PICTURES, a folder of PNGs, or
+    # plain ones of every shape.
+    if [[ -n "${MS_TEST_PICTURES:-}" ]]; then
+        cp -R "$MS_TEST_PICTURES" "$dir/pictures"
+    else
+        mkdir -p "$dir/pictures"
+        python3 - "$dir/pictures" <<'PICTURES'
+import struct, sys, zlib
+def chunk(kind, data): return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+def picture(wide, high, at):
+    rows = b"".join(b"\0" + bytes(v for x in range(wide) for v in ((x * 255 // wide + at * 40) % 256, y * 255 // high, 160)) for y in range(high))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+for at, (wide, high) in enumerate([(640, 400), (200, 434), (200, 434), (64, 32), (900, 120), (300, 300), (320, 200)]):
+    open(f"{sys.argv[1]}/{at}.png", "wb").write(picture(wide, high, at))
+PICTURES
+    fi
     # What it asks: `ask three`, `ask lone` and `plan burns`, typed to it.
     mkdir -p "$dir/records"
     cat >"$dir/records/three.jsonl" <<'ASKS'
