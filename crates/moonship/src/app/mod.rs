@@ -40,6 +40,7 @@ mod sidebar;
 pub mod sounds;
 mod sprites;
 mod talk;
+mod sending;
 mod servers;
 mod trail;
 pub mod updater;

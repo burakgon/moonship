@@ -181,11 +181,20 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
     // paths behind the words. The words alone name it then.
     let chat = order.agent.starts_with("chat:");
     let by_line = chat && !order.files.is_empty();
+    // On another computer the files go over first, and their paths there
+    // are written: nothing is made if one does not get there.
+    let over;
+    let files = if order.task && !chat && connection.remote() && !order.files.is_empty() {
+        over = super::sending::over(connection, &order.files, &|_, _| {}).map_err(|why| format!("{why} Press Start to send it again."))?;
+        &over
+    } else {
+        &order.files
+    };
     let task = match order.task {
         false => None,
         true if by_line => None,
-        true if chat || order.files.is_empty() => Some(order.words.clone()),
-        true => Some(behind(&order.words, &order.files)),
+        true if chat || files.is_empty() => Some(order.words.clone()),
+        true => Some(behind(&order.words, files)),
     };
     let names: Vec<_> = if task.is_some() && order.files.is_empty() { vec![String::new()] } else { names(&order.words, used).collect() };
     let mut reason = NAME_USED.to_owned();

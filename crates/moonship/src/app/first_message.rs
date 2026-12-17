@@ -23,21 +23,42 @@ struct Line {
 }
 
 impl Line {
-    /// The chat of Terminal `terminal`, once its program listens.
+    /// The chat of Terminal `terminal`, once its program listens and has
+    /// said all it says first. Over a Bridge the stream is there at once:
+    /// only the chat's answer tells it is.
     fn open(route: &Connection, terminal: u32) -> Result<Line, String> {
         let until = Instant::now() + COMING;
-        let stream = loop {
-            match connect(route, terminal) {
-                Ok(stream) => break stream,
+        loop {
+            match connect(route, terminal).and_then(Line::hello) {
+                Ok(line) => return Ok(line),
                 Err(why) if Instant::now() > until => return Err(why),
                 Err(_) => std::thread::sleep(Duration::from_millis(200)),
             }
-        };
+        }
+    }
+
+    /// Says hello, and reads until the chat is ready.
+    fn hello(stream: UnixStream) -> Result<Line, String> {
         stream.set_read_timeout(Some(ANSWER)).map_err(|e| e.to_string())?;
         let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
         let hello = J::obj().with("hello", 1u64).with("app", format!("{} {}", if cfg!(target_os = "linux") { "linux" } else { "mac" }, env!("CARGO_PKG_VERSION"))).with("by", crate::sys::host_name().unwrap_or_else(|| "this computer".into())).with("last", 0u64);
         writer.write_all(format!("{}\n", hello.text()).as_bytes()).map_err(|_| "The chat could not be reached.".to_owned())?;
-        Ok(Line { reader: BufReader::new(stream), writer, asked: 0 })
+        let mut line = Line { reader: BufReader::new(stream), writer, asked: 0 };
+        let mut text = String::new();
+        loop {
+            text.clear();
+            match line.reader.read_line(&mut text) {
+                Ok(0) | Err(_) => return Err("The chat could not be reached.".into()),
+                Ok(_) => {}
+            }
+            let Some(value) = J::parse(text.trim_end()) else { continue };
+            if let Some(error) = value.str("error") {
+                return Err(error.to_owned());
+            }
+            if value.flag("ready") {
+                return Ok(line);
+            }
+        }
     }
 
     /// Asks, and waits for the answer to this very request.

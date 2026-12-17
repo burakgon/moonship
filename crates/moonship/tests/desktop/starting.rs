@@ -920,10 +920,16 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     assert_eq!(named(&mut app), Vec::<String>::new());
     app.ask(ESCAPE);
     assert!(!app.scene().contains("new-menu") && app.scene().contains("new-workspace card "), "the menu closes first");
-    pick(&mut app, "place", "Other Branch…");
-    see(&mut app, "picker card ");
-    app.ask("commit scr");
-    app.ask(RETURN);
+    // The branch with the newest work may be offered by its name.
+    app.click("chip place");
+    if app.menu().iter().any(|item| item == "New Branch from fix/scroll") {
+        app.choose("New Branch from fix/scroll");
+    } else {
+        app.choose("Other Branch…");
+        see(&mut app, "picker card ");
+        app.ask("commit scr");
+        app.ask(RETURN);
+    }
     assert_eq!(chip(&mut app, "place"), "New branch from fix/scroll");
     app.ask("commit o");
     until(|| named(&mut app) == ["scroll.rs"]);
@@ -940,6 +946,15 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     // A slash says nothing here.
     app.ask("commit /co");
     assert!(!app.scene().contains("new-menu"), "{}", app.scene());
+    // Another project names its own files.
+    std::fs::create_dir_all(host.0.join("Atlas")).unwrap();
+    std::fs::write(host.0.join("Atlas/notes-of-atlas.md"), "atlas\n").unwrap();
+    terminal_in(&host, "Atlas", "There");
+    until(|| app.row("local.Atlas").is_some());
+    pick(&mut app, "project", "Atlas");
+    until(|| chip(&mut app, "project") == "Atlas");
+    app.ask("commit  @not");
+    until(|| named(&mut app) == ["notes-of-atlas.md"]);
 }
 
 #[test]
@@ -954,4 +969,188 @@ fn behind_the_card_the_empty_page_says_nothing_of_its_own() {
     assert!(!scene.contains("\nbutton start-folder ") && scene.matches("\nbutton start-workspace ").count() <= 1, "{scene}");
     app.ask(ESCAPE);
     see(&mut app, "\nbutton start-folder ");
+}
+
+/// What the agent was told in Terminal `terminal` of `host`, once it says
+/// `words`: the rest of that line, its rows put together.
+fn told_after(host: &Client, terminal: &str, words: &str) -> String {
+    let mut screen = String::new();
+    let seen = (0..400).find_map(|_| {
+        screen = host.ok(&["read", terminal]).replace('\n', "");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let at = screen.find(words)?;
+        Some(screen[at + words.len()..].to_owned())
+    });
+    seen.unwrap_or_else(|| panic!("{words}\n{screen}"))
+}
+
+/// The files another computer took, by their names there.
+fn taken(there: &Client) -> Vec<std::path::PathBuf> {
+    let Ok(folders) = std::fs::read_dir(there.0.join("state/files")) else { return vec![] };
+    let mut files: Vec<_> = folders.flatten().flat_map(|f| std::fs::read_dir(f.path()).into_iter().flatten().flatten().map(|f| f.path())).collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn files_go_over_to_an_agent_in_a_terminal_of_another_computer_which_is_told_their_paths_there() {
+    let pair = Pair::new();
+    install_in(&pair.there, ".local/bin/claude", AGENT);
+    // A project of a few thousand files there: "@" names them from there,
+    // as they are on the branch it starts from.
+    github_fixture(&pair.there);
+    let orbit = pair.there.0.join("Orbit");
+    std::fs::create_dir_all(orbit.join("src")).unwrap();
+    std::fs::create_dir_all(orbit.join("deep")).unwrap();
+    for n in 0..3000 {
+        std::fs::write(orbit.join(format!("src/module_number_{n}.rs")), "").unwrap();
+    }
+    std::fs::write(orbit.join("deep/needle.txt"), "found\n").unwrap();
+    git(&pair.there, &["add", "."]);
+    git(&pair.there, &["commit", "-qm", "Many"]);
+    terminal_in(&pair.there, "Orbit", "There");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace studio.Orbit ");
+    let [first, _, notes] = three_files(&pair.here);
+    new_card(&mut app);
+    until(|| chip(&mut app, "project") == "Orbit" && chip(&mut app, "place") == "New branch from main");
+    app.ask("commit Look at @needl");
+    until(|| named(&mut app) == ["needle.txt"]);
+    app.ask(RETURN);
+    assert_eq!(words(&mut app), "Look at @deep/needle.txt ");
+    app.ask("select-all");
+    app.ask("key down 33 0 - - -");
+    app.ask("commit Fix the login");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
+    assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
+    assert!(app.scene().contains("\nbutton start ") && !app.scene().contains(" off\n"), "{}", app.scene());
+    app.ask(RETURN);
+    until(|| app.row("studio.Fix_the_login").is_some_and(|row| row.front));
+    let terminal = app.row("studio.Fix_the_login").unwrap().terminal;
+    let told = told_after(&pair.there, &terminal, "told Fix the login ");
+    // Their paths there, as a drop writes them, with what was sent.
+    let there = taken(&pair.there);
+    assert_eq!(there.len(), 2, "{there:?}");
+    let quoted = |path: &std::path::Path| path.display().to_string().replace(' ', "\\ ").replace('(', "\\(").replace(')', "\\)");
+    assert!(told.starts_with(&format!("{} {}", quoted(&there[0]), quoted(&there[1]))) || told.starts_with(&format!("{} {}", quoted(&there[1]), quoted(&there[0]))), "{told}\n{there:?}");
+    for (here, name) in [(&first, "login (1).png"), (&notes, "notes.txt")] {
+        let path = there.iter().find(|p| p.ends_with(name)).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), std::fs::read(here).unwrap());
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+}
+
+#[test]
+fn a_computer_before_0_19_takes_files_with_a_chat_and_names_none_after_an_at() {
+    let pair = Pair::earlier("0.18");
+    install_in(&pair.there, ".local/bin/claude", AGENT);
+    terminal_in(&pair.there, "Atlas", "There");
+    std::fs::write(pair.there.0.join("Atlas/notes.md"), "there\n").unwrap();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace studio.Atlas ");
+    let [first, _, _] = three_files(&pair.here);
+    new_card(&mut app);
+    until(|| chip(&mut app, "project") == "Atlas");
+    app.ask("commit Look at @not");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(!app.scene().contains("new-menu"), "{}", app.scene());
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, first.display()));
+    assert_eq!(card_files(&mut app), ["login (1).png"]);
+    // In a Terminal there they cannot go: Start waits, and says for what.
+    until(|| app.scene().contains("new-note wrong ") && app.scene().contains("Files go with a chat on studio."));
+    assert!(app.scene().contains("\nbutton start ") && app.scene().lines().any(|l| l.starts_with("button start ") && l.ends_with(" off")), "{}", app.scene());
+    app.ask(RETURN);
+    assert!(app.scene().contains("new-workspace card "), "Start waited");
+    // One press away: as a chat.
+    pick(&mut app, "agent", "As a Chat");
+    until(|| app.scene().lines().any(|l| l.starts_with("button start ") && !l.ends_with(" off")));
+    assert!(!app.scene().contains("Files go with a chat"), "{}", app.scene());
+    assert!(taken(&pair.there).is_empty());
+}
+
+/// Passes on what the window sends to the other computer, and cuts the
+/// connection once, at the second part of a file sent: `marker` tells it
+/// was cut.
+const CUT: &str = r#"
+use strict; my ($marker) = @ARGV; binmode STDIN; binmode STDOUT; $| = 1;
+sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
+my $parts = 0;
+while (1) {
+    my $head = take(9); my $data = take(unpack "x5V", $head);
+    if (! -e $marker && $data =~ /^.{4}\x38.{8}upload-part/s && ++$parts == 2) { open(my $f, ">", $marker); close $f; exit }
+    print $head, $data;
+}
+"#;
+
+#[test]
+fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_sends_it_anew() {
+    let marker = std::env::temp_dir().join(format!("ms-cut-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_file(&marker);
+    let cut = format!("/usr/bin/perl -e '{}' '{}' | ", CUT.replace('\'', r"'\''"), marker.display());
+    let pair = Pair::through(&cut, "");
+    install_in(&pair.there, ".local/bin/claude", AGENT);
+    terminal_in(&pair.there, "Atlas", "There");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace studio.Atlas ");
+    // Larger than two parts.
+    let big = pair.here.0.join("big.bin");
+    std::fs::write(&big, (0..1_500_000u32).map(|n| (n * 7 % 251) as u8).collect::<Vec<_>>()).unwrap();
+    new_card(&mut app);
+    until(|| chip(&mut app, "project") == "Atlas");
+    app.ask("commit Read the dump");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, big.display()));
+    app.ask(RETURN);
+    // Back as it was, and says so.
+    until(|| app.scene().contains("new-workspace card ") && app.scene().contains("big.bin did not reach studio"));
+    assert!(marker.exists());
+    assert_eq!((words(&mut app), card_files(&mut app)), ("Read the dump".to_owned(), vec!["big.bin".to_owned()]));
+    assert!(app.row("studio.Read_the_dump").is_none());
+    pair.run(&["bridge", "connect", "studio"]);
+    until(|| app.scene().lines().any(|l| l.starts_with("button start ") && !l.ends_with(" off")));
+    app.ask(RETURN);
+    until(|| app.row("studio.Read_the_dump").is_some_and(|row| row.front));
+    let terminal = app.row("studio.Read_the_dump").unwrap().terminal;
+    let told = told_after(&pair.there, &terminal, "told Read the dump ");
+    let there = taken(&pair.there);
+    let whole = there.iter().find(|p| p.ends_with("big.bin")).unwrap_or_else(|| panic!("{there:?}"));
+    assert!(told.starts_with(&whole.display().to_string()), "{told}");
+    assert_eq!(std::fs::read(whole).unwrap(), std::fs::read(&big).unwrap());
+    let _ = std::fs::remove_file(&marker);
+}
+
+#[test]
+fn a_chat_on_another_computer_gets_its_pictures_and_files_with_its_first_message() {
+    let pair = Pair::new();
+    install_in(&pair.there, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    terminal_in(&pair.there, "Atlas", "There");
+    let atlas = pair.there.0.join("Atlas").canonicalize().unwrap();
+    std::fs::write(pair.there.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, atlas.display())).unwrap();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace studio.Atlas ");
+    let [first, _, notes] = three_files(&pair.here);
+    new_card(&mut app);
+    until(|| chip(&mut app, "project") == "Atlas");
+    pick(&mut app, "agent", "As a Chat");
+    app.ask("commit Why is the login cut?");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
+    app.ask(RETURN);
+    until(|| pair.there.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
+    let layout = pair.there.ok(&["layout"]);
+    let chat = layout.lines().find_map(|l| l.strip_prefix("chat ")).unwrap().split(' ').next().unwrap().to_owned();
+    // One message there, with both files, as the composer sends them.
+    until(|| pair.there.run(&["chat", "read", &chat, "--json"]).status.success() && pair.there.ok(&["chat", "read", &chat, "--json"]).contains(r#""name":"notes.txt""#));
+    let read = pair.there.ok(&["chat", "read", &chat, "--json"]);
+    assert_eq!(read.matches(r#""kind":"user""#).count(), 1, "{read}");
+    assert!(read.contains("Why is the login cut?") && read.contains(r#""name":"login (1).png""#), "{read}");
+    assert!(taken(&pair.there).is_empty(), "a chat keeps its own");
 }

@@ -47,7 +47,16 @@ pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result
         }
     };
     let paths = crate::review::files::listed(std::path::Path::new(&folder), commit.as_deref()).map_err(|issue| issue.short())?;
-    Ok(paths.join("\n"))
+    // Half of what an answer may be: the first of a very large project.
+    let mut text = String::new();
+    for path in paths {
+        if text.len() + path.len() + 1 > super::REPLY_LIMIT / 2 {
+            break;
+        }
+        text += &path;
+        text.push('\n');
+    }
+    Ok(text)
 }
 
 const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";

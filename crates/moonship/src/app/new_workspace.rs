@@ -199,6 +199,8 @@ pub struct NewWorkspace {
     /// each project's as it was told; what is shown of this one, and what
     /// the computer said of it last, to go back to where a change fails.
     setups: bool,
+    /// The computer takes files for its Terminals from this one.
+    uploads: bool,
     known_setups: HashMap<String, Setup>,
     setup: Option<Setup>,
     told: Option<Setup>,
@@ -215,12 +217,12 @@ pub struct NewWorkspace {
     /// thumbnails.
     pub files: Vec<File>,
     pictures: RefCell<Pictures>,
-    /// The menu of "@", and the files it names: of the branch it starts
-    /// from, or of the folder, by that branch's key or none; and those
-    /// asked for.
+    /// The menu of "@", and the files it names: of the project and the
+    /// branch it starts from, or the folder, by their keys; and those asked
+    /// for.
     menu: Option<Menu>,
-    named: Option<(String, Result<Vec<String>, String>)>,
-    naming: Option<(String, mpsc::Receiver<Result<String, String>>)>,
+    named: Option<(Naming, Result<Vec<String>, String>)>,
+    naming: Option<(Naming, mpsc::Receiver<Result<String, String>>)>,
 }
 
 /// What the line says of a setup: the command by its first words, and "…"
@@ -246,6 +248,9 @@ pub fn title(program: &str) -> &str {
         None => program,
     }
 }
+
+/// A project's id and the key of a branch of it, or "" for its folder.
+type Naming = (String, String);
 
 struct Form {
     card: Rect,
@@ -299,6 +304,7 @@ impl NewWorkspace {
             held: None,
             focus: Part::Words,
             setups: bar.projects.setups,
+            uploads: bar.projects.uploads,
             models: bar.projects.agent_models,
             known_setups,
             told: setup.clone(),
@@ -609,13 +615,15 @@ impl NewWorkspace {
         told | self.wake_branches(view)
     }
 
-    /// The key of what "@" names files of: the branch it starts from, or
-    /// "" for the folder as it is; none while the branch is not known.
-    fn naming_key(&self) -> Option<String> {
+    /// What "@" names files of: the project, and the branch it starts
+    /// from or "" for its folder as it is; none while the branch is not
+    /// known.
+    fn naming_key(&self) -> Option<Naming> {
+        let id = self.source.id.clone();
         if !self.branching() || self.place == Place::Folder {
-            return Some(String::new());
+            return Some((id, String::new()));
         }
-        Some(self.base()?.key.iter().map(|byte| format!("{byte:02x}")).collect())
+        Some((id, self.base()?.key.iter().map(|byte| format!("{byte:02x}")).collect()))
     }
 
     /// The menu for what is written now: the files whose names have what
@@ -644,12 +652,12 @@ impl NewWorkspace {
         self.menu = Some(Menu { files: true, at, query, items, chosen });
     }
 
-    fn ask_named(&mut self, key: String) {
+    fn ask_named(&mut self, key: Naming) {
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), self.waker.clone());
-        let mut args = vec!["files".to_owned(), self.source.id.clone()];
-        if !key.is_empty() {
-            args.push(key.clone());
+        let mut args = vec!["files".to_owned(), key.0.clone()];
+        if !key.1.is_empty() {
+            args.push(key.1.clone());
         }
         let asking = std::thread::Builder::new().name("files".into()).spawn(move || {
             let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -756,7 +764,14 @@ impl NewWorkspace {
             _ => {}
         }
         if !self.files_go() {
-            return Some((if self.agent.is_empty() { "Choose an agent for the files to go to.".into() } else { format!("Update Moonship on {} to start its agents with files.", self.computer()) }, true));
+            let says = if self.agent.is_empty() {
+                "Choose an agent for the files to go to.".into()
+            } else if self.takes_task() && self.can_chat() {
+                format!("Files go with a chat on {}.", self.computer())
+            } else {
+                format!("Update Moonship on {} to start its agents with files.", self.computer())
+            };
+            return Some((says, true));
         }
         if self.task_length() > crate::projects::TASK_LIMIT {
             return Some(("That is too long for a first message. Put it in a file and name the file here.".into(), true));
@@ -788,9 +803,9 @@ impl NewWorkspace {
     }
 
     /// Whether the files have somewhere to go: to an agent that takes a
-    /// first message.
+    /// first message; on another computer, one before 0.19, as a chat.
     fn files_go(&self) -> bool {
-        self.files.is_empty() || self.takes_task()
+        self.files.is_empty() || self.takes_task() && (self.uploads || !self.connection.remote() || self.chat && self.can_chat())
     }
 
     /// What a press on a chip offers.
@@ -1623,6 +1638,7 @@ mod tests {
             held: None,
             focus: Part::Words,
             setups: true,
+            uploads: true,
             models: false,
             known_setups: HashMap::new(),
             setup: None,

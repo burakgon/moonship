@@ -30,7 +30,9 @@ in the list. The **+** beside a computer does the same there.
   picture with ⌘V (Ctrl+Shift+V on Linux). They stand over
   the field as in a chat, each with an × to take it off. A chat gets them
   with its first message. An agent in a terminal gets their paths after
-  your words, written as a drop into a terminal writes them.
+  your words, written as a drop into a terminal writes them. On another
+  computer they go over first, and the agent gets their paths there. One
+  with Moonship before 0.19 takes them with a chat only.
 - **@ for a file.** Type @ and a part of a name: the menu names the
   project’s files as they are on the branch the workspace starts from, or
   in the folder when you work there. Return or Tab writes the one chosen,
@@ -199,6 +201,9 @@ moonship projects setup FOLDER
 moonship projects setup FOLDER --on
 moonship projects setup FOLDER --set 'pnpm install && pnpm db:migrate'
 moonship projects setup FOLDER --clear
+moonship projects files WORKSPACE [KEY]
+moonship projects upload NAME BYTES
+moonship projects upload-part ID OFFSET BASE64
 ```
 
 - `bases` lists the branches to start from, each with a key, and the agents
@@ -226,6 +231,14 @@ moonship projects setup FOLDER --clear
   own command ticked, and `--clear` goes back to what the project proposes.
   `list` has the same as `setup` on the row of a project’s own folder, and
   `"setups":true` where the computer runs them.
+- `files` lists the project’s files, one to a line: in its folder, or as
+  they are on the branch of a key from `bases`. The card’s @ reads them.
+- `upload` begins a file for an agent on that computer, at most 50 MB, and
+  answers its ID. `upload-part` adds its next part in base64, at most 600 KB
+  at a time from where it got to, and answers `got BYTES` or, at the end,
+  `done PATH`. A window of another computer sends a file so before it writes
+  the path there. Only a person sends one, never a program in a Terminal.
+  `list` says `"uploads":true` where the computer takes them.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked
@@ -242,6 +255,8 @@ or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
 within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
 the workspaces that share a folder. `restore.setup` holds each project’s setup
 command, whether it is ticked, and the SHA-256 of what it was proposed from.
+`files` holds the files another computer sent, each in a folder of its own,
+readable by you alone. They go after 30 days, as a chat’s files do.
 
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a
