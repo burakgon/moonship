@@ -96,6 +96,7 @@ as 145% and 175% work without changing the terminal font setting.
 | Next waiting agent | Ctrl+Shift+J |
 | Open a folder | Ctrl+Shift+L |
 | Changes | Ctrl+Alt+Shift+G |
+| A conversation as a chat or in its terminal | Ctrl+Alt+Shift+T |
 | Copy, paste | Ctrl+Shift+C, Ctrl+Shift+V |
 | Find in the terminal | Ctrl+Shift+F |
 | Split right, split down | Ctrl+Shift+D, Ctrl+Alt+Shift+D |

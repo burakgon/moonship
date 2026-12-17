@@ -120,7 +120,7 @@ pub struct Composer {
 
 /// Where drafts are kept: beside the restore file, a file for each chat.
 fn draft_path(chat: &str) -> Option<PathBuf> {
-    if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit()) {
+    if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return None;
     }
     Some(crate::restore::path()?.parent()?.join("drafts").join(format!("{chat}.txt")))
@@ -455,16 +455,19 @@ impl Composer {
         // An effort left as it is by default says nothing.
         let effort = option("effort").and_then(|e| e.str("shown").filter(|s| !s.is_empty()).map(str::to_owned));
         let room = f64::from(card.x + card.width - px(10. + 32. + 8.) - x) / scale;
-        let chip_w = |name: &str, effort: Option<&str>| 8. + text::wide(Style::Tab, name) + effort.map_or(0., |e| 6. + text::wide(Style::Entry, e)) + 6. + 11. + 8.;
+        // What cannot be chosen here says what it is, with no arrow.
+        let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
+        let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
+        let chip_w = |name: &str, effort: Option<&str>, arrow: f64| 8. + text::wide(Style::Tab, name) + effort.map_or(0., |e| 6. + text::wide(Style::Entry, e)) + arrow + 8.;
         let model_name = model_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
         let mode_name = mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
         let has_model = model_o.is_some();
         let has_mode = mode_o.is_some();
-        let mode_full = if has_mode { chip_w(&mode_name, None) } else { 0. };
-        let mode_icon = if has_mode { 8. + 15. + 6. + 11. + 8. } else { 0. };
+        let mode_full = if has_mode { chip_w(&mode_name, None, mode_arrow) } else { 0. };
+        let mode_icon = if has_mode { 8. + 15. + mode_arrow + 8. } else { 0. };
         let mut show_effort = effort.is_some();
         let mut icon_mode = false;
-        let model_w = |with: bool| if has_model { chip_w(&model_name, if with { effort.as_deref() } else { None }) } else { 0. };
+        let model_w = |with: bool| if has_model { chip_w(&model_name, if with { effort.as_deref() } else { None }, model_arrow) } else { 0. };
         if model_w(true) + 4. + mode_full > room {
             show_effort = false;
             if model_w(false) + 4. + mode_full > room {
@@ -479,7 +482,8 @@ impl Composer {
             let icon = which == "mode" && icon_mode;
             let nw = if icon { 15. } else { text::wide(Style::Tab, &name) };
             let ew = effort.as_ref().map_or(0., |e| 6. + text::wide(Style::Entry, e));
-            let mut width = 8. + nw + ew + 6. + 11. + 8.;
+            let arrow = if which == "model" { model_arrow } else { mode_arrow };
+            let mut width = 8. + nw + ew + arrow + 8.;
             let mut nw = nw;
             if which == "model" && width > model_room {
                 nw = (nw - (width - model_room)).max(10.);
@@ -487,10 +491,10 @@ impl Composer {
             }
             let r = Rect { x, width: px(width), ..chip };
             let press = if which == "model" { Press::Model } else { Press::Mode };
-            if hover == Some(&press) {
+            let locked = o.flag("locked");
+            if hover == Some(&press) && !locked {
                 p.fill(r, 8., tint(c.label, 0x10));
             }
-            let locked = o.flag("locked");
             let ink = if locked { c.tertiary } else { c.secondary };
             if icon {
                 p.sized(Rect { x: r.x + px(8.), width: px(15.), ..r }, Icon::Settings, 15., ink);
@@ -500,7 +504,9 @@ impl Composer {
             if let Some(effort) = &effort {
                 p.text(Rect { x: r.x + px(8. + nw + 6.), width: px(ew) + 4, ..r }, effort, Style::Entry, Align::Start, c.tertiary);
             }
-            p.sized(Rect { x: r.x + px(8. + nw + ew + 6.), width: px(11.), ..r }, Icon::Down, 11., c.tertiary);
+            if !locked {
+                p.sized(Rect { x: r.x + px(8. + nw + ew + 6.), width: px(11.), ..r }, Icon::Down, 11., c.tertiary);
+            }
             hits.push((press.clone(), r));
             if which == "model" { model = r } else { mode = r }
             x += r.width + px(4.);

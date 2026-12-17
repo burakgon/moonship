@@ -18,12 +18,14 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
 - Which Terminals hold a chat: the `Sidebar` tells, in a field at its end, `chats`: a u32 count, then for each a u32
   Terminal id and the chat's id (32 hexadecimal digits) as a string. A reader before 0.18 leaves it unread.
 - Which Terminals run a Claude Code conversation that can be shown as a chat without stopping it (0.19): after `chats`,
-  `talks`, a u32 count and the u32 Terminal ids. `chats` is written, with a count of 0, whenever `talks` is. Such a
-  Terminal holds no chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which
-  serves the same socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends
-  when the Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one
-  serves both. `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting
-  at most 3 seconds for its socket.
+  `talks`, written as `chats` is: a u32 count, then for each a u32 Terminal id and the agent's session as a string.
+  `chats` is written, with a count of 0, whenever `talks` is. A client that remembers how a person looks at a
+  conversation remembers it by its session: a Terminal's number is given again after a reboot. Such a Terminal holds no
+  chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which serves the same
+  socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends when the
+  Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one serves both.
+  `moonship chat connect`, `read`, `send`, `stop` and the Bridge's host end start it themselves, waiting at most 3
+  seconds for its socket.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
@@ -161,7 +163,9 @@ has no `turn`; a message sent into a running turn has it.
             whole as `standing`), and an answer is pressed only while the screen still asks the same; anything
             else has no choices and is answered there. Answered there, it ends `answered` by "Terminal".
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
-    note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"}}
+    note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
+            More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for
+            clients that know only that.
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer

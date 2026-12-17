@@ -74,6 +74,8 @@ pub enum Button {
     Close(u32),
     /// What else can be done with a page, by its row key.
     PageMenu(u32),
+    /// The conversation of the Pane in front as a chat, or in its Terminal.
+    Form(bool),
     NewWorkspace,
     OpenFolder,
 }
@@ -88,6 +90,8 @@ impl Button {
             Button::More => Icon::Down,
             Button::PageMenu(_) => Icon::More,
             Button::Split => Icon::PaneRight,
+            Button::Form(true) => Icon::Chat,
+            Button::Form(false) => Icon::Prompt,
             Button::Panel | Button::Section(_) => Icon::Panel,
             Button::Close(_) => Icon::Close,
             Button::OpenFolder => Icon::Folder,
@@ -105,6 +109,8 @@ impl Button {
             Button::Section(panel) => panel.name().into(),
             Button::Close(id) => format!("{id}.close"),
             Button::PageMenu(id) => format!("{id}.page-menu"),
+            Button::Form(true) => "show-chat".into(),
+            Button::Form(false) => "show-terminal".into(),
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
         }
@@ -125,6 +131,10 @@ impl Button {
             Button::Close(_) if linux => "Close (Ctrl+Shift+W)",
             Button::Close(_) => "Close (⌘W)",
             Button::PageMenu(_) => "Point at an element, mark up, record, sizes and tools",
+            Button::Form(true) if linux => "Show the conversation as a chat (Ctrl+Alt+Shift+T)",
+            Button::Form(true) => "Show the conversation as a chat (⌥⌘T)",
+            Button::Form(false) if linux => "Show the agent in its terminal (Ctrl+Alt+Shift+T)",
+            Button::Form(false) => "Show the agent in its terminal (⌥⌘T)",
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
         }
@@ -382,6 +392,8 @@ pub struct Bar {
     /// Whether the user opened the panel or closed it. Until they do, it
     /// comes by itself where there is room for it.
     pub panel_open: Option<bool>,
+    /// The form the Pane in front shows, where it has two: a chat or not.
+    form: Option<bool>,
     /// In a window too narrow for the panel it lies over the card.
     panel_peeking: bool,
     pub panel_width: f64,
@@ -466,6 +478,7 @@ impl Bar {
             leaving: HashSet::new(),
             panel: Panel::default(),
             panel_open: None,
+            form: None,
             panel_peeking: false,
             panel_width: panel::WIDTH,
             pill: None,
@@ -1778,6 +1791,28 @@ impl Bar {
     /// The chat Terminal `id`'s program holds, when it is `moonship chat`.
     pub fn chat_of(&self, id: u32) -> Option<&str> {
         self.sidebar.chats.iter().find(|(terminal, _)| *terminal == id).map(|(_, chat)| chat.as_str())
+    }
+
+    /// The Terminals whose conversation can be shown as a chat, its program
+    /// left as it is, each with the agent's session.
+    pub fn talks(&self) -> &[(u32, String)] {
+        &self.sidebar.talks
+    }
+
+    /// The session of such a conversation in Terminal `id`.
+    pub fn talk_of(&self, id: u32) -> Option<&str> {
+        self.sidebar.talks.iter().find(|(terminal, _)| *terminal == id).map(|(_, session)| session.as_str())
+    }
+
+    /// The form the Pane in front shows, where it has two: a chat or not.
+    /// Whether that moves anything.
+    pub fn show_form(&mut self, form: Option<bool>) -> bool {
+        let form = form.filter(|_| !self.file_replaces_terminal());
+        let changed = std::mem::replace(&mut self.form, form) != form;
+        if changed {
+            self.arrange_tabs();
+        }
+        changed
     }
 
     pub fn conversation(&self, id: u32) -> bool {

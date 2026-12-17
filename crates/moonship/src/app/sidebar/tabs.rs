@@ -32,6 +32,10 @@ const LEAST: f64 = 84.0;
 const MOST: f64 = 220.0;
 const AROUND: f64 = 62.0;
 const GAP: f64 = 4.0;
+/// What the tabs keep before the conversation's two forms are named in
+/// words; with less room an icon leads to the other.
+const NAMED: f64 = 320.0;
+const FORMS: [(bool, &str); 2] = [(true, "Chat"), (false, "Terminal")];
 
 /// Distribute the remaining space equally among labels still truncated.
 /// A short shell name gives its unused width to a longer file name.
@@ -129,6 +133,22 @@ impl Bar {
             strip.actions.push((Button::Split, square(end)));
             end -= px(GAP);
         }
+        // The two forms of the conversation in front, the one shown lit.
+        if let Some(chat) = self.form {
+            let wide = FORMS.map(|(_, name)| self.wide(Style::Tab, name) + px(20.));
+            if end - x >= wide.iter().sum::<i32>() + px(2. + NAMED) {
+                for ((form, _), width) in FORMS.into_iter().zip(wide).rev() {
+                    end -= width;
+                    strip.actions.push((Button::Form(form), Rect { width, ..square(end) }));
+                    end -= px(2.);
+                }
+                end -= px(GAP);
+            } else if end - x >= px(230.) {
+                end -= side;
+                strip.actions.push((Button::Form(!chat), square(end)));
+                end -= px(GAP);
+            }
+        }
         // A page in front alone has its menu in the strip.
         if let Some(key) = self.browsers.selection().filter(|&key| self.browsers.host(key).is_none())
             && !self.file_replaces_terminal()
@@ -201,7 +221,8 @@ impl Bar {
         // A page's agents after its title, and the titles over pages.
         let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
         let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).collect()
+        let forms = FORMS.map(|(_, name)| (Style::Tab, name.to_owned()));
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).collect()
     }
 
     /// Whether a tab is of what the card shows.
@@ -414,6 +435,19 @@ impl Bar {
                 self.pill_marks(r, theme, marks);
                 continue;
             }
+            if let Button::Form(form) = button
+                && r.width > r.height
+            {
+                let chosen = self.form == Some(form);
+                let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+                let mut p = Paint { marks, scale: self.scale };
+                if chosen || over {
+                    p.fill(r, 8., if chosen { c.tab } else { c.hover });
+                }
+                let name = FORMS.iter().find(|(f, _)| *f == form).map_or("", |(_, name)| name);
+                p.text(r, name, Style::Tab, Align::Center, if chosen || over { c.label } else { c.secondary });
+                continue;
+            }
             self.button_mark(button, r, 16., theme, marks);
             if chosen {
                 let mut p = Paint { marks, scale: self.scale };
@@ -437,7 +471,11 @@ impl Bar {
         self.describe_documents(out);
         for (button, rect) in &self.tabs.actions {
             if *button != Button::Sidebar || !self.listed() {
-                let words = if *button == Button::Panel && rect.width > self.px(size::TAB) { self.pill_words() } else { String::new() };
+                let words = match button {
+                    Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(),
+                    Button::Form(form) if self.form == Some(*form) => " shown".into(),
+                    _ => String::new(),
+                };
                 let _ = writeln!(out, "button {} {rect}{words}", button.name());
             }
         }
