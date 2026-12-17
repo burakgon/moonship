@@ -1154,3 +1154,31 @@ fn a_chat_on_another_computer_gets_its_pictures_and_files_with_its_first_message
     assert!(read.contains("Why is the login cut?") && read.contains(r#""name":"login (1).png""#), "{read}");
     assert!(taken(&pair.there).is_empty(), "a chat keeps its own");
 }
+
+#[test]
+fn twenty_files_with_long_names_leave_start_in_a_narrow_window() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let folder = host.0.join("Shots");
+    std::fs::create_dir_all(&folder).unwrap();
+    let items: Vec<String> = (1..=20)
+        .map(|n| {
+            let path = folder.join(format!("Screenshot 2026-12-17 at 10.{n:02}.08 of the login page.png"));
+            std::fs::write(&path, super::talking::png(8, 8)).unwrap();
+            format!("file:{}", path.display())
+        })
+        .collect();
+    app.ask("resize 480 640");
+    app.ask("command 81");
+    see(&mut app, "new-workspace card ");
+    app.ask("commit Fix the login");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    app.ask(&format!("drop {} {}\t{}", x + 12, y + h - 12, items.join("\t")));
+    assert_eq!(card_files(&mut app).len(), 20);
+    let scene = app.scene();
+    let [x, y, width, height] = rect_of(&scene, "new-workspace card ");
+    let start = rect_of(&scene, "button start ");
+    let words = rect_of(&scene, "new-words field ");
+    assert!(y >= 0 && y + height <= 1280 && x + width <= 960 && start[1] + start[3] <= y + height && words[3] >= 52, "{scene}");
+    maybe_save_frame(&mut app, &host.0, "new-workspace-twenty-files");
+}

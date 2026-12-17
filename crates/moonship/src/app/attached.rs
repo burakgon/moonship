@@ -19,9 +19,11 @@ pub const THUMB: f64 = 44.;
 /// The widest a tile is; how much of a name a row keeps before a tile goes
 /// on to the next row; and the least of a name a tile alone in its row
 /// keeps where there is too little room.
-const WIDEST: f64 = 240.;
+const WIDEST: f64 = 320.;
 const NAME_KEPT: f64 = 96.;
 const NAME_LEAST: f64 = 28.;
+/// The most rows in which each tile keeps a fair part of its name.
+const ROWS_FAIR: usize = 3;
 /// Between tiles, and between their rows.
 const SPACE: f64 = 7.;
 const ROW_SPACE: f64 = 8.;
@@ -122,19 +124,25 @@ fn lead(file: &File) -> f64 {
 }
 
 /// How wide a tile is that has all of its name and what it says, in points:
-/// at most 240.
+/// at most 320.
 fn natural(file: &File) -> f64 {
     (Style::Entry.wide(&file.name).max(Style::Note.wide(&file.says())) + lead(file) + 9.).min(WIDEST)
 }
 
 /// Which files share each row, in `room` points: a row takes the next
-/// file while each in it keeps a fair part of its name; the rest go on to
-/// the next row.
+/// file while each in it keeps a fair part of its name, the rest go on to
+/// the next row. More than three rows so, and each keeps only a little of
+/// its name: the card and the composer stay in the window.
 fn rows(files: &[File], room: f64) -> Vec<std::ops::Range<usize>> {
+    let fair = rows_keeping(files, room, NAME_KEPT);
+    if fair.len() <= ROWS_FAIR { fair } else { rows_keeping(files, room, NAME_LEAST) }
+}
+
+fn rows_keeping(files: &[File], room: f64, name: f64) -> Vec<std::ops::Range<usize>> {
     let mut rows = vec![];
     let (mut start, mut used) = (0, 0.);
     for (n, file) in files.iter().enumerate() {
-        let kept = natural(file).min(lead(file) + NAME_KEPT + 8.);
+        let kept = natural(file).min(lead(file) + name + 8.);
         if n > start && used + SPACE + kept > room + 0.5 {
             rows.push(start..n);
             (start, used) = (n, 0.);
@@ -155,7 +163,7 @@ pub fn height(files: &[File], room: f64) -> f64 {
 }
 
 /// How wide each tile of a row is, in points, for them to share `room`:
-/// each as its name and what it says need, at most 240; where that is more
+/// each as its name and what it says need, at most 320; where that is more
 /// than the room, the longest give way first, down to a little of their
 /// name. A short name is never cut while a longer one can give.
 fn widths(files: &[File], room: f64) -> Vec<f64> {
@@ -251,14 +259,14 @@ mod tests {
     fn tiles_share_a_narrow_room_and_the_longest_names_give_way_first() {
         let files = [file("a-very-long-name-of-a-screenshot-taken-today.png"), file("cookie-after-redirect.png"), file("auth-flow.md")];
         let wide = widths(&files, 2000.);
-        assert_eq!(wide[0], WIDEST, "at most 240 points");
+        assert_eq!(wide[0], WIDEST, "at most 320 points");
         let room = wide.iter().sum::<f64>() + 2. * SPACE - 20.;
         let narrow = widths(&files, room);
         assert!(narrow.iter().sum::<f64>() + 2. * SPACE <= room + 0.5, "{narrow:?}");
         // The short ones keep what they need while the long one can give.
         assert_eq!((narrow[1], narrow[2]), (wide[1], wide[2]), "{narrow:?}");
         // Then the two longest give alike, and the shortest still keeps all.
-        let narrower = widths(&files, room - 80.);
+        let narrower = widths(&files, room - 140.);
         assert!((narrower[0] - narrower[1]).abs() < 1. && narrower[2] == wide[2], "{narrower:?}");
         // Too little room for all: each keeps a little of its name.
         let least = widths(&files, 100.);
@@ -275,6 +283,9 @@ mod tests {
         assert_eq!(narrow, [0..2, 2..4, 4..6]);
         assert_eq!(height(&[], 420.), 0.);
         assert_eq!(rows(&files[..1], 100.).len(), 1, "one alone stays, however narrow");
+        // Twenty: more to a row, each with less of its name.
+        let twenty: Vec<File> = (1..=20).map(|n| file(&format!("Screenshot 2026-12-17 at 10.{n:02}.08 of the login page.png"))).collect();
+        assert_eq!(rows(&twenty, 396.).len(), 5, "{:?}", rows(&twenty, 396.));
         // Each row shares its own room.
         let tiles = tiles(&files, 0, 0, 840, 2.);
         assert!(tiles.iter().all(|t| t.x + t.width <= 840), "{tiles:?}");
