@@ -60,7 +60,7 @@ pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result
 }
 
 const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
-const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
+const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT] [--cwd DIR].";
 
 #[derive(Default)]
 struct Options<'a> {
@@ -68,6 +68,7 @@ struct Options<'a> {
     latest: bool,
     agent: &'a str,
     task: Option<&'a str>,
+    cwd: Option<&'a str>,
     choice: crate::models::Choice,
 }
 
@@ -88,6 +89,7 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
             "--task" if result.task.is_none() => result.task = Some(value),
             "--model" if result.choice.model.is_empty() => result.choice.model = value.into(),
             "--effort" if result.choice.effort.is_empty() => result.choice.effort = value.into(),
+            "--cwd" if !create && result.cwd.is_none() => result.cwd = Some(value),
             _ => return Err(usage.into()),
         }
     }
@@ -163,10 +165,13 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
 
 /// The computer that has the folder finds the agent, as for a checkout.
 pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str]) -> Result<String, String> {
-    let Options { agent, task, choice, .. } = self::options(options, false)?;
+    let Options { agent, task, cwd, choice, .. } = self::options(options, false)?;
     let (argv, _) = workspaces::program(agent, task, &choice).map_err(Issue::message)?;
     let executable = if agent.is_empty() { "" } else { &argv[0] };
-    let mut args = vec!["share", id, title, agent, executable];
+    let mut args = match cwd {
+        Some(dir) => vec!["share-cwd", id, title, dir, agent, executable],
+        None => vec!["share", id, title, agent, executable],
+    };
     let first = First { agent, executable, task, choice: &choice };
     args.extend(first.told());
     super::exchange(&mut core, false, &args)

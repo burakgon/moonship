@@ -61,12 +61,21 @@ impl Core {
             ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
             ["deleting", id, fate, terminals] => self.leave(client, id, *fate == "deleted", terminals),
             ["deleted", id] => self.projects.deleted(id, client).map(|()| Reply::Text { text: String::new() }),
-            ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
+            ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program, None)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
+            ["open", id, "--cwd", cwd] if !cwd.is_empty() => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program, Some(cwd))).map(|terminal| Reply::Text {
+                text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
+            }),
+            ["session"] => self.open_session(None),
+            ["session", "--cwd", cwd] if !cwd.is_empty() => self.open_session(Some(cwd)),
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
-                self.share_folder(source, title, agent, executable, task, &choice)
+                self.share_folder(source, title, None, agent, executable, task, &choice)
+            }
+            ["share-cwd", source, title, cwd, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
+                let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
+                self.share_folder(source, title, Some(cwd), agent, executable, task, &choice)
             }
             ["open-created", source, folder, _, agent, executable, title, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
@@ -107,14 +116,46 @@ impl Core {
 
     /// A workspace of its own in a folder another one has. Nothing is saved
     /// for an agent that this computer cannot start.
-    fn share_folder(&mut self, source: &str, title: &str, agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<Reply, String> {
+    #[allow(clippy::too_many_arguments)]
+    fn share_folder(&mut self, source: &str, title: &str, cwd: Option<&str>, agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<Reply, String> {
         let program = startup(agent, executable, task, choice)?;
         let (id, title) = self.projects.share(source, title, task)?;
         let terminal = self
-            .open_workspace(&id, program)
+            .open_workspace(&id, program, cwd)
             .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
         let name = task.map(|_| format!(r#","name":{}"#, crate::json::quoted(title.trim()))).unwrap_or_default();
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}{name}}}"#) })
+    }
+
+    /// Starts a new numbered Session anchored to the host's canonical home
+    /// folder, launching its first shell in `cwd`, else `settings.folder`, else
+    /// home.
+    fn open_session(&mut self, cwd: Option<&str>) -> Result<Reply, String> {
+        let home = crate::review::workspaces::home()
+            .and_then(|p| p.to_str().map(str::to_owned))
+            .ok_or("Cannot find the home folder on this computer.")?;
+        let program = startup("", "", None, &Default::default())?;
+        let default_dir = crate::settings::current()
+            .start_folder()
+            .and_then(|p| p.to_str().map(str::to_owned))
+            .unwrap_or_else(|| home.clone());
+        let dir = resolve_cwd(cwd, &default_dir);
+        let (id, name) = self.projects.create_session(&home)?;
+        let terminal = match self.open_in(&program.0, &dir, &program.1, None, Some(&id)) {
+            Ok(terminal) => terminal,
+            Err(_) => {
+                self.projects.rollback(&id);
+                return Err("Cannot start the shell. Check the settings on this computer.".into());
+            }
+        };
+        self.keep_layout_now();
+        Ok(Reply::Text {
+            text: format!(
+                r#"{{"version":1,"terminal":{terminal},"workspace":{},"name":{}}}"#,
+                crate::json::quoted(&id),
+                crate::json::quoted(&name),
+            ),
+        })
     }
 
     fn may_leave(&self, client: RawFd, id: &str) -> Result<crate::projects::Facts, String> {
@@ -155,20 +196,39 @@ impl Core {
         let setup = crate::projects::setup::root_of(&folder)
             .filter(|root| *root != folder)
             .and_then(|root| crate::projects::setup::runs(&root).map(|command| (command, root)));
-        let Some((command, root)) = setup else { return self.open_workspace(id, program) };
+        let Some((command, root)) = setup else { return self.open_workspace(id, program, None) };
         let name = if title.is_empty() { Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned() } else { title.to_owned() };
         self.begin = Some([command, root, folder, name]);
-        let opened = self.open_workspace(id, program);
+        let opened = self.open_workspace(id, program, None);
         self.begin = None;
         opened
     }
 
-    fn open_workspace(&mut self, id: &str, (argv, env): Startup) -> Result<u32, String> {
-        let folder = self.projects.folder(id)?;
+    fn open_workspace(&mut self, id: &str, (argv, env): Startup, cwd: Option<&str>) -> Result<u32, String> {
+        let saved = self.projects.folder(id)?;
+        let folder = resolve_cwd(cwd, &saved);
         let terminal = self
             .open_in(&argv, &folder, &env, None, Some(id))
             .map_err(|_| "Cannot start the shell. Check the settings on this computer.")?;
         self.keep_layout_now();
         Ok(terminal)
     }
+}
+
+/// Resolves an optional caller-supplied working directory on this host,
+/// expanding a leading `~` and falling back when empty, malformed or missing.
+fn resolve_cwd(cwd: Option<&str>, fallback: &str) -> String {
+    let Some(raw) = cwd.filter(|s| !s.is_empty() && !s.chars().any(char::is_control)) else {
+        return fallback.to_owned();
+    };
+    let expanded = if raw == "~" || raw.starts_with("~/") {
+        let Some(home) = std::env::var("HOME").ok().filter(|h| h.starts_with('/')) else {
+            return fallback.to_owned();
+        };
+        format!("{home}{}", &raw[1..])
+    } else {
+        raw.to_owned()
+    };
+    let path = Path::new(&expanded);
+    if path.is_absolute() && path.is_dir() { expanded } else { fallback.to_owned() }
 }

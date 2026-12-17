@@ -1085,15 +1085,15 @@ impl Core {
                 let (Some(side), Some(t)) = (layout::side_from_code(side), self.terminals.get(&id)) else {
                     return Reply::Failed { reason: format!("no terminal {id}, or no such side") };
                 };
-                // Splits stay with the original Workspace even when the
-                // shell has changed directory. If no record is available,
-                // the Terminal still supplies its live folder while the
-                // pid is valid. A moved saved folder remains an error.
+                // Splits stay with the original Workspace and inherit the
+                // source Terminal's live working directory when still valid,
+                // falling back to the Workspace's saved folder (or `cwd`).
                 let workspace = self.layout.workspaces.get(&id).filter(|w| self.projects.contains(w)).cloned();
+                let live = (!t.ended).then(|| sys::folder(t.pid)).flatten().filter(|dir| Path::new(dir).is_dir());
                 let folder = match workspace.as_deref().map(|id| self.projects.folder(id)) {
-                    Some(Ok(folder)) => folder,
+                    Some(Ok(saved)) => live.unwrap_or(saved),
                     Some(Err(reason)) => return Reply::Failed { reason },
-                    None => (!t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd),
+                    None => live.unwrap_or(cwd),
                 };
                 match self.open_in(&argv, &folder, &env, None, workspace.as_deref()) {
                     Ok(new) => {
@@ -1159,6 +1159,12 @@ impl Core {
                 let reply = self.change_layout(|layout| layout.rename(id, &name));
                 if reply == Reply::Done {
                     self.changed.insert(id);
+                    if self.layout.opener(id).is_none()
+                        && let Some(ws) = self.layout.workspaces.get(&id).cloned()
+                        && self.projects.rename_auto_session(&ws, &name)
+                    {
+                        self.projects.changed();
+                    }
                 }
                 reply
             }
@@ -2067,8 +2073,12 @@ impl Core {
         for fd in t.waiters {
             self.send(fd, &Reply::Failed { reason: format!("terminal {id} was closed") });
         }
-        if self.layout.workspaces.contains_key(&id) { self.projects.changed(); }
+        let workspace = self.layout.workspaces.get(&id).cloned();
+        if workspace.is_some() { self.projects.changed(); }
         self.layout.remove(id);
+        if let Some(ws) = workspace {
+            self.projects.drop_if_empty_session(&ws, &self.layout.workspaces);
+        }
         self.codexes.remove(&id);
         // Followers forget it.
         self.changed.insert(id);

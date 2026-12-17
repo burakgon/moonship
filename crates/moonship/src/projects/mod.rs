@@ -58,8 +58,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
 
   list                                  show saved workspaces and agents
   add PATH                              remember a folder on this computer
-  open ID                               start a shell in this workspace
-  share ID NAME [--agent PROGRAM] [--task TEXT]
+  open ID [--cwd DIR]                   start a shell in this workspace
+  session [--cwd DIR]                   start a new numbered Session in the home folder
+  share ID NAME [--agent PROGRAM] [--task TEXT] [--cwd DIR]
                                         start a separate workspace using the same files
   bases ID                              list starting branches and installed agents
   create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM] [--task TEXT]
@@ -154,7 +155,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "share-cwd" | "deletion" | "deleting" | "deleted", ..]
     ) {
         return Err(UNKNOWN.into());
     }

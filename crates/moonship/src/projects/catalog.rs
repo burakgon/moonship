@@ -62,6 +62,13 @@ impl Workspace {
         ((!self.additional && self.title.is_empty()) || super::valid_title(&self.title)).then_some(())
     }
 
+    /// A Session is anchored to the host's canonical home folder. If `~` is
+    /// itself a Git checkout (such as dotfiles), only additional shared rows
+    /// count as Sessions so the base repository stays a regular Workspace.
+    fn is_session(&self, home: Option<&Path>, git: bool) -> bool {
+        home.is_some_and(|h| Path::new(&self.folder) == h) && (!git || self.additional)
+    }
+
     /// What a client may delete and not only forget: what shares a folder,
     /// and a worktree Moonship made.
     fn deletable(&self, home: Option<&Path>, checkout: Option<&(String, String)>) -> bool {
@@ -198,6 +205,12 @@ impl Snapshot {
                 if of.titles && *sharing > 1 {
                     flags += r#","shared":true"#;
                 }
+                if of.titles && w.additional {
+                    flags += r#","additional":true"#;
+                }
+                if of.titles && w.is_session(home.as_deref(), checkout.is_some()) {
+                    flags += r#","session":true"#;
+                }
                 if of.titles && w.deletable(home.as_deref(), checkout.as_ref()) {
                     flags += r#","deletable":true"#;
                 }
@@ -222,7 +235,7 @@ impl Snapshot {
                 let chats = crate::chat::agents().into_iter().map(quoted).collect::<Vec<_>>().join(",");
                 // Since 0.19 a new workspace runs its project's setup, and
                 // an agent is told the model and effort chosen.
-                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true,"agentModels":true,"uploads":true"#);
+                whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true,"agentModels":true,"uploads":true,"sessions":true"#);
             }
         }
         whole.push('}');
@@ -345,6 +358,13 @@ impl Data {
         let mut ids = BTreeSet::new();
         self.workspaces.iter().all(|w| ids.insert(w.id.as_str()))
     }
+}
+
+fn is_auto_session_title(title: &str) -> bool {
+    title.is_empty()
+        || title.strip_prefix("Session ").is_some_and(|n| {
+            !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
+        })
 }
 
 /// Up to 0.16 bots follow the workspaces. Nothing there is read any more.
@@ -651,6 +671,95 @@ impl Catalog {
         }
         entry.title = title.into();
         self.save(data)
+    }
+
+    /// Atomically creates the next numbered Session anchored to the host's
+    /// canonical home folder. Uses the base (non-additional) slot when no home
+    /// row exists yet and `~` is not a Git repository so the first Session
+    /// creates a single row.
+    pub fn create_session(&mut self, home: &str) -> Result<(String, String), String> {
+        if self.path.is_none() {
+            return Err(UNREADABLE.into());
+        }
+        if !path_ok(home) {
+            return Err(DIRECTORY.into());
+        }
+        let home_is_git = super::checkout::describe(home).is_some();
+        let has_base = self.data.workspaces.iter().any(|w| w.folder == home && !w.additional);
+        let additional = has_base || home_is_git;
+        let taken = self.names_in(home, None).taken;
+        for n in 1..=4096 {
+            let name = format!("Session {n}");
+            if !taken.contains(&name.to_lowercase()) {
+                return self.add(home, &name, additional).map(|id| (id, name));
+            }
+        }
+        Err(super::NAME_USED.into())
+    }
+
+    /// Removes a workspace by ID without leaving checks; used to roll back a
+    /// freshly created Session when its initial shell fails to launch.
+    pub fn rollback(&mut self, id: &str) {
+        let mut data = self.data.clone();
+        let before = data.workspaces.len();
+        data.workspaces.retain(|w| w.id != id);
+        if data.workspaces.len() != before {
+            let _ = self.save(data);
+        }
+    }
+
+    /// Removes `id` from the catalog when it is a home-anchored Session with
+    /// no remaining Terminals and is not mid-deletion. Never touches disk files.
+    pub fn drop_if_empty_session(&mut self, id: &str, opened: &BTreeMap<u32, String>) -> bool {
+        if opened.values().any(|w| w == id) || self.leaving.iter().any(|(leaving, _)| leaving == id) {
+            return false;
+        }
+        let home = crate::review::workspaces::home();
+        let Some(at) = self.data.workspaces.iter().position(|w| {
+            w.id == id && w.is_session(home.as_deref(), super::checkout::describe(&w.folder).is_some())
+        }) else {
+            return false;
+        };
+        let mut data = self.data.clone();
+        data.workspaces.remove(at);
+        self.save(data).is_ok()
+    }
+
+    /// Mirrors a Terminal rename into a home-anchored Session that still holds
+    /// its automatic name (`""` or `Session <positive integer>`), appending
+    /// ` 2`, ` 3`, ... on collision. Never overwrites a custom Session name.
+    pub fn rename_auto_session(&mut self, id: &str, name: &str) -> bool {
+        if self.stands(id).is_err() {
+            return false;
+        }
+        let base = name.trim();
+        if base.is_empty() || !super::valid_title(base) {
+            return false;
+        }
+        let home = crate::review::workspaces::home();
+        let Some(entry) = self.data.workspaces.iter().find(|w| w.id == id) else {
+            return false;
+        };
+        if !entry.is_session(home.as_deref(), super::checkout::describe(&entry.folder).is_some())
+            || !is_auto_session_title(&entry.title)
+        {
+            return false;
+        }
+        let taken = self.names_in(&entry.folder, Some(id)).taken;
+        let chosen = (1..=4096).find_map(|n| {
+            let candidate = if n == 1 { base.to_owned() } else { format!("{base} {n}") };
+            (super::valid_title(&candidate) && !taken.contains(&candidate.to_lowercase())).then_some(candidate)
+        });
+        let Some(title) = chosen else {
+            return false;
+        };
+        let mut data = self.data.clone();
+        if let Some(ws) = data.workspaces.iter_mut().find(|w| w.id == id) {
+            ws.title = title;
+            self.save(data).is_ok()
+        } else {
+            false
+        }
     }
 
     /// Sharing is always an explicit request. Ordinary shell opens and

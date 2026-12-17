@@ -3,7 +3,9 @@ use super::*;
 #[test]
 fn shared_folder_older_bridge_clients_receive_one_folder_and_all_of_its_terminals() {
     let (there, here) = (Host::new(), Host::new());
-    let saved = there.ok(&["projects", "add", "~"]);
+    let notes = there.0.join("Notes");
+    std::fs::create_dir(&notes).unwrap();
+    let saved = there.ok(&["projects", "add", notes.to_str().unwrap()]);
     let main = field(&saved, "id");
     here.bridge_to(&there);
     there.ok(&["projects", "open", main]);
@@ -112,21 +114,22 @@ fn a_bridge_expands_tilde_using_the_host_home_even_before_its_first_shell() {
 }
 
 #[test]
-fn splitting_a_pane_on_another_computer_uses_the_saved_workspace_after_cd() {
+fn splitting_a_pane_on_another_computer_inherits_live_cwd_and_keeps_workspace_after_cd() {
     let (there, here) = (Host::new(), Host::new());
     let folder = there.0.join("Orbit");
+    let elsewhere = there.0.join("Elsewhere");
     std::fs::create_dir(&folder).unwrap();
-    std::fs::create_dir(there.0.join("Elsewhere")).unwrap();
+    std::fs::create_dir(&elsewhere).unwrap();
     here.bridge_to(&there);
     let card = there.ok(&["projects", "add", folder.to_str().unwrap()]);
     there.ok(&["projects", "open", field(&card, "id")]);
     there.ok(&["write", "1", "cd ../Elsewhere && pwd\r"]);
-    until(|| there.ok(&["read", "1"]).contains(there.0.join("Elsewhere").to_str().unwrap()));
+    until(|| there.ok(&["read", "1"]).contains(elsewhere.to_str().unwrap()));
     // Beside, Terminal 1, right side, host shell, empty cwd and environment.
     assert_eq!(here.client(27, &[1, 1, 0, 0, 0]).read(), [1, 2, 0, 0, 0]);
     assert_eq!(there.ok(&["projects", "list"]), card.replace("terminals\":[]", "terminals\":[1,2]"));
     there.ok(&["write", "2", "pwd\r"]);
-    until(|| there.ok(&["read", "2"]).contains(folder.to_str().unwrap()));
+    until(|| there.ok(&["read", "2"]).contains(elsewhere.to_str().unwrap()));
 }
 
 #[test]

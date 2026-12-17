@@ -240,3 +240,6 @@ mod setup;
 
 #[path = "projects/uploads.rs"]
 mod uploads;
+
+#[path = "projects/sessions.rs"]
+mod sessions;
