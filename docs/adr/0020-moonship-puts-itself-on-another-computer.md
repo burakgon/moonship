@@ -22,6 +22,6 @@ From 0.17.2 Moonship goes there over the SSH connection that the user already ha
 ## Consequences
 
 - Two more files belong to each release. They have to be built before both packages, because the packages carry their checksums.
-- A Mac without Moonship got it the way the first one did: the app had to be opened there once. From 0.19.0 it gets the program alone, too, signed, and for Apple silicon. Every Mac with an Intel processor still needs the app.
+- A Mac without Moonship got it the way the first one did: the app had to be opened there once. From 0.19.0 it gets the program alone, too, signed, and for Apple silicon. Moonship isn't made for Macs with an Intel processor, and says so.
 - What SSH starts on a Mac is in a background session, where the login keychain is locked, and so are the programs of a Keeper it starts. From 0.19.0 such a Keeper goes into the session of the person logged in at that Mac, through a job of launchd that is taken away again at once. Nothing is installed for it, and it starts nothing with the Mac.
 - The program there can serve Terminals, projects, changes and chats. It has no window, and can't put itself on a third computer.
