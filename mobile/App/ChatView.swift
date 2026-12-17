@@ -33,6 +33,7 @@ struct ChatView: View {
                             list.toEnd?(true)
                         } label: {
                             Image(systemName: "arrow.down").chatFont(size: 15, weight: .semibold)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .frame(width: 40, height: 40)
                         }
                         .buttonStyle(.plain).glassEffect(in: .circle).padding(.bottom, 10)

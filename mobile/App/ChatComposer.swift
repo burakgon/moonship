@@ -293,13 +293,14 @@ struct ChatComposer: View {
                 let hard = feed.state?.can.contains("hard") ?? false
                 Task { try? await feed.session.request(hard ? ["do": "stop", "hard": true] : ["do": "stop"]) }
             }
-            .labelStyle(.iconOnly).chatFont(size: 14)
+            .labelStyle(.iconOnly).chatFont(size: 14).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
             .background(Color.primary, in: .circle)
             .accessibilityIdentifier("chat-stop")
         } else {
             Button("Send", systemImage: "arrow.up") { send(after: false) }
                 .labelStyle(.iconOnly).chatFont(size: 15, weight: .semibold)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
                 .background(empty ? Ink.tertiary : Color.primary, in: .circle)
                 .disabled(empty || sending)

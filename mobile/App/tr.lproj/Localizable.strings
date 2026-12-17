@@ -1048,3 +1048,4 @@
 "%@ asks: %@" = "%1$@ soruyor: %2$@";
 "1 more line" = "1 satır daha";
 "This file is not in the project." = "Bu dosya projede değil.";
+"This picture can’t be shown." = "Bu resim gösterilemiyor.";

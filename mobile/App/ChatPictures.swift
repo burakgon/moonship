@@ -356,6 +356,8 @@ private struct ChatTileView: View {
                         }
                     }
                     .foregroundStyle(Ink.tertiary)
+                    // Its place is as large at every size of the text.
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -450,7 +452,8 @@ struct ChatLook: View {
             Button {
                 dismiss()
             } label: {
-                Image(systemName: "xmark").chatFont(size: 16, weight: .semibold).frame(width: 44, height: 44)
+                Image(systemName: "xmark").chatFont(size: 16, weight: .semibold)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
             }
             .buttonStyle(.plain).glassEffect(Self.glass, in: .circle)
             .keyboardShortcut(.cancelAction)
@@ -466,7 +469,8 @@ struct ChatLook: View {
             .frame(maxWidth: .infinity)
             if let url = picture.flatMap({ feed.shelf.files[$0.id] }) {
                 ShareLink(item: url) {
-                    Image(systemName: "square.and.arrow.up").chatFont(size: 16, weight: .medium).frame(width: 44, height: 44)
+                    Image(systemName: "square.and.arrow.up").chatFont(size: 16, weight: .medium)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain).glassEffect(Self.glass, in: .circle)
                 .accessibilityLabel("Share").accessibilityIdentifier("look-share")
@@ -513,6 +517,8 @@ private struct ChatLookPage: View {
     @Binding var close: Bool
     let tapped: () -> Void
     @State private var image: UIImage?
+    /// It is here, but it is nothing this phone can draw.
+    @State private var broken = false
 
     var body: some View {
         ZStack {
@@ -521,16 +527,23 @@ private struct ChatLookPage: View {
                 ChatZoom(image: image, close: $close, tapped: tapped)
                     .accessibilityElement().accessibilityLabel(Text("Picture, \(picture.name)"))
                     .accessibilityAddTraits(.isImage).accessibilityIdentifier("look-picture")
-            } else if let why = shelf.lost[picture.id] {
-                Text(verbatim: ChatWords.local(why)).foregroundStyle(.white.opacity(0.75)).padding(24)
+            } else if let why = shelf.lost[picture.id].map(ChatWords.local)
+                ?? (broken ? String(localized: "This picture can’t be shown.") : nil)
+            {
+                Text(verbatim: why).foregroundStyle(.white.opacity(0.75)).padding(24)
             } else {
                 ProgressView().tint(.white)
             }
         }
         .task(id: shelf.files[picture.id]) {
             guard let url = shelf.files[picture.id] else { return }
-            image = await Darkroom.shared.large(url)
+            let read = await Darkroom.shared.large(url)
+            guard !Task.isCancelled else { return }
+            image = read
+            broken = read == nil
         }
+        // Whole ones are large: only those beside the one that is seen stay.
+        .onDisappear { image = nil }
     }
 }
 

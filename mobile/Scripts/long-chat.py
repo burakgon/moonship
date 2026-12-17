@@ -32,7 +32,9 @@ for first in range(0, turns, 20):
         items += [
             {"id": f"u{n}", "kind": "user", "text": f"Step {n}: make pane {n} cheaper and say what changed", "state": "sent"},
             {"id": turn, "kind": "turn", "began": -3600000 + n * 5000, "ms": 12000 + n, "end": "done", "files": 1, "add": 3, "del": 1},
-            {"id": f"r{n}", "kind": "step", "turn": turn, "verb": "read", "title": "Read", "what": f"src/pane_{n}.rs", "state": "done", "ms": 1200},
+            # One in five looked at pictures, which a played chat doesn't have.
+            {"id": f"r{n}", "kind": "step", "turn": turn, "verb": "read", "title": "Read", "what": f"src/pane_{n}.rs", "state": "done", "ms": 1200}
+            | ({"pictures": [{"type": "image/png", "bytes": 120000, "w": 1280, "h": 800}] * (n % 3 + 1)} if n % 5 == 3 else {}),
             {"id": f"c{n}", "kind": "step", "turn": turn, "verb": "run", "title": "Ran", "what": "cargo test pane", "state": "done", "ms": 4200, "out": "test result: ok. 12 passed; 0 failed"},
             {
                 "id": f"x{n}",
