@@ -36,6 +36,10 @@
         private var driven: [Double] = []
         private var still: [Double] = []
         private var pagesUnderStillFinger = 0
+        /// Where the finger was when the last page went in, and for how many
+        /// frames it has been there since: a quick page comes in the frame
+        /// the finger stops in.
+        private var met: (at: CGPoint, frames: Int)?
         /// Pages of older items that came, as the feed holds them.
         private var feedPages = 0
         private var held = 0
@@ -74,7 +78,8 @@
             let after = list.places()
             let moves = before.compactMap { id, y in after[id].map { abs(Double($0 - y)) } }
             pageMoves.append(moves.max() ?? -1)
-            if let held = stillFinger(), held == translation { pagesUnderStillFinger += 1 }
+            guard let held = stillFinger() else { return }
+            if held == translation { pagesUnderStillFinger += 1 } else { met = (held, 0) }
         }
 
         /// Where the finger is while one drags the list; nil when none does,
@@ -108,8 +113,13 @@
             } else if Self.finger, let t = stillFinger() {
                 if let translation, t == translation, let worst = moved.map(abs).max() { still.append(worst) }
                 translation = t
+                if let stood = met {
+                    met = stood.at == t && stood.frames < 2 ? (t, stood.frames + 1) : nil
+                    if stood.at == t && stood.frames == 2 { pagesUnderStillFinger += 1 }
+                }
             } else {
                 translation = nil
+                met = nil
             }
             previous = now
             let top = -scroll.adjustedContentInset.top

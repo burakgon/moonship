@@ -3796,8 +3796,9 @@ final class Flows: XCTestCase {
         own.typeText("To those who asked for it first, and to all the others a week later")
         Thread.sleep(forTimeInterval: 2)
         capture("Longer words of one's own", fold: false)
-        XCTAssertTrue(
-            own.isHittable && own.frame.height > 36 && own.frame.maxY <= answer.frame.minY, app.debugDescription)
+        XCTAssertTrue(own.isHittable && own.frame.maxY <= answer.frame.minY, app.debugDescription)
+        // On an iPad they fit on one line.
+        XCTAssertTrue(own.frame.height > 36 || own.frame.width > 600, app.debugDescription)
         button("ask-choice-choice-1").tap()
         answer.tap()
         // One was answered there: all are shown before they go.
