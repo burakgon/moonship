@@ -390,7 +390,7 @@ import Testing
                 == ChatWords.local("Don’t Allow") + ": cargo check · " + String(localized: "you, on the iPhone"))
         #expect(
             ChatAsk.line(allow("always", by: "MacBook"), said: nil, me: "x", device: "iPhone")
-                == "Always allow cargo · MacBook")
+                == ChatWords.local("Always allow cargo") + " · MacBook")
         // This device's answer came second: the line says whose counted.
         #expect(
             ChatAsk.line(allow("allow", by: "MacBook"), said: "MacBook answered it already.", me: "x", device: "iPhone")

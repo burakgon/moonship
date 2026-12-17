@@ -22,6 +22,7 @@
 
 - A link to a file in an answer opens it in Files, at the line it names. A file that is not in the project is shown in its folder. Such links did nothing before.
 - The tab of an agent you started by typing its name in a shell has that name, where it sets no title of its own. An Antigravity stood there as “zsh”.
+- The numbers of a long list in an answer are all there. From 10 on the window drew “…” in their place.
 - A turn that changed one file says “1 file”.
 
 ## 0.19.2 · 2026-12-17

@@ -92,7 +92,7 @@ struct ChatBlockView: View {
                 ForEach(items.indices, id: \.self) { index in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         let check = items[index].check
-                        marker(ordered: ordered, number: start + index, check: check)
+                        marker(ordered: ordered, number: start + index, of: start + items.count - 1, check: check)
                             .modifier(
                                 SaidBy(
                                     name: index == 0 ? said : nil,
@@ -110,13 +110,17 @@ struct ChatBlockView: View {
     }
 
     @ViewBuilder
-    private func marker(ordered: Bool, number: Int, check: Bool?) -> some View {
+    private func marker(ordered: Bool, number: Int, of last: Int, check: Bool?) -> some View {
         if let check {
             Image(systemName: check ? "checkmark.square.fill" : "square").chatFont(size: 15)
                 .foregroundStyle(check ? Color.primary : Ink.secondary)
                 .accessibilityLabel(check ? Text("Done") : Text("Not done"))
         } else if ordered {
-            Text(verbatim: "\(number).").chatFont(size: ChatType.text, digits: true)
+            // As wide as the last, so that the words of all stand in line.
+            Text(verbatim: "\(last).").chatFont(size: ChatType.text, digits: true).hidden()
+                .overlay(alignment: .trailing) {
+                    Text(verbatim: "\(number).").chatFont(size: ChatType.text, digits: true).fixedSize()
+                }
                 .foregroundStyle(Ink.secondary)
         } else {
             Text(verbatim: "•").chatFont(size: ChatType.text).foregroundStyle(Ink.secondary)

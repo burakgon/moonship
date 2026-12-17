@@ -562,16 +562,19 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
                 laid.decos.push(Deco::Fill { x, y: top, width: 2.5, height: *y - top, radius: 1., alpha: 0xff, ink: Ink::Tertiary, pan: 0 });
             }
             Block::List { ordered, start, items } => {
+                let number = |k: usize| format!("{}.", u64::from(*start) + k as u64);
+                // The words begin after the widest number, one of the last ten.
+                let widest = (0..if *ordered { items.len() } else { 0 }).rev().take(10).map(|k| wide(Style::Body, &number(k)).ceil());
+                let mark = widest.fold(15., f64::max) + 7.;
                 for (k, item) in items.iter().enumerate() {
                     if k > 0 {
                         *y += 3.;
                     }
                     let top = *y;
-                    let mark = 22.;
                     match item.check {
                         Some(ticked) => laid.decos.push(Deco::Check { x: x + 2., y: top + 3., ticked }),
                         None => {
-                            let text = if *ordered { format!("{}.", u64::from(*start) + k as u64) } else { "•".into() };
+                            let text = if *ordered { number(k) } else { "•".into() };
                             laid.decos.push(Deco::Word { x, y: top, width: mark - 7., height: 22., text, style: Style::Body, ink: Ink::Secondary, align: if *ordered { Align::End } else { Align::Center } });
                         }
                     }
@@ -950,6 +953,24 @@ pub fn x_of(run: &Run, n: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_of_a_list_is_never_cut_and_the_words_stand_in_line() {
+        let list = |from: u32, items: usize| {
+            let source = (0..items).map(|k| format!("{}. Step", from as usize + k)).collect::<Vec<_>>().join("\n");
+            let laid = markdown(&source, false, 400., Ink::Label);
+            for deco in &laid.decos {
+                let Deco::Word { width, text, .. } = deco else { panic!("only numbers") };
+                let needs = wide(Style::Body, text);
+                assert!(needs <= *width, "{text} needs {needs} of {width}");
+            }
+            let words: Vec<_> = laid.lines.iter().map(|line| line.x).collect();
+            assert!(words.len() == items && words.iter().all(|x| *x == words[0]), "{words:?}");
+            words[0]
+        };
+        assert_eq!(list(1, 9), 22.);
+        assert!(list(1, 12) > 22. && list(1999, 1) > list(1, 12));
+    }
 
     #[test]
     fn what_is_asked_to_run_is_shown_as_it_is_in_rows_that_go_on_two_in() {
