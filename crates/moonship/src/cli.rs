@@ -204,8 +204,13 @@ pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
 /// both outlive this command and the terminal it was typed in.
 fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     runtime.ensure_private()?;
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "macos")]
+    if crate::launchd::start_keeper(runtime, &exe) {
+        return Ok(());
+    }
     let log = std::fs::File::options().create(true).append(true).open(runtime.log())?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(exe);
     command.arg("keeper").stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
     // The process started goes on as the Keeper in another, and ends at
     // once: collected here, it leaves nothing behind.

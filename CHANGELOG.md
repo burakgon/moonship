@@ -11,6 +11,11 @@
 - Nothing runs that you didn’t tick. When the project’s file says something else later, the line is unticked again.
 - `moonship projects setup` shows and changes it.
 
+### Your other Macs
+
+- Moonship puts itself on a Mac with Apple silicon that has none yet, as it does on Linux: one press, no administrator rights.
+- Agents you start there from afar are signed in as you are at that Mac. Stay logged in at its screen, which may be locked.
+
 ## 0.18.1 · 2026-12-17
 
 ### Your conversation as a chat

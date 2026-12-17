@@ -30,8 +30,8 @@ mkdir -p "$out"
 python3 -I tools/release-notes.py "$version" >"$out/release-notes.md"
 notes=${notes:-$out/release-notes.md}
 
-# The program for the Linux computers this Moonship puts itself on.
-sh tools/servers.sh "$out/servers"
+# The programs for the computers this Moonship puts itself on.
+SIGN=$identity sh tools/servers.sh "$out/servers"
 MOONSHIP_PROGRAMS=$(cat "$out/servers/servers.txt") cargo build --locked --release -p moonship
 sh tools/bundle.sh target/release/moonship "$out" "$identity"
 app=$out/Moonship.app
