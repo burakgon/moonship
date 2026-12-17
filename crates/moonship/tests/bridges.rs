@@ -1072,6 +1072,7 @@ impl App {
     /// The menu a right click on something shows: once more if it moved away
     /// under the pointer.
     fn menu_of(&mut self, what: &str) -> Vec<String> {
+        until(|| self.scene().contains(&format!("\n{what} ")));
         for _ in 0..20 {
             self.right_click(what);
             let menu = self.menu();
