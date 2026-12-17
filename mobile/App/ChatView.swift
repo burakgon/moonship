@@ -87,6 +87,7 @@ struct ChatView: View {
             let id = terminal.id
             weak let computer = host
             feed.showTerminal = { computer?.showTalk(id, as: .terminal, choosing: false) }
+            feed.named = { computer?.terminals[id].map { $0.chatID != nil || $0.followed } ?? false }
             // What waited on this phone goes, also where a question stands in
             // the composer's place.
             resume()

@@ -250,8 +250,10 @@ public final class ChatSession {
 
     /// One line: members in the order the contract tells them.
     func apply(_ line: [String: ChatValue]) {
-        if let words = line["error"]?.string, line["re"] == nil {
-            fail(ChatFailure.refused(words))
+        // The answer to no request: this Terminal holds no chat, and the
+        // stream ends.
+        if line["error"] != nil, line["re"] == nil {
+            fail(ChatFailure.none)
             return
         }
         if line["hello"] != nil {

@@ -29,8 +29,14 @@ final class ChatFeed {
     @ObservationIgnored var resumed = false
     /// The agent's name, as the chat's hello gives it: "Claude Code".
     var agentName: String { hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent") }
-    /// The Terminal holds no conversation to show any more: a followed one ended.
+    /// The Terminal holds no conversation to show any more: a followed one
+    /// ended, or its Terminal shows none.
     private(set) var gone = false
+    /// Whether the computer names a conversation there still.
+    @ObservationIgnored var named: () -> Bool = { true }
+    /// It said that there is none, and is asked once more: what shows it may
+    /// only be starting.
+    @ObservationIgnored private var denied = false
     /// Shows the Terminal in place of a followed conversation: what the feed
     /// can't show is answered there.
     @ObservationIgnored var showTerminal: () -> Void = {}
@@ -66,6 +72,7 @@ final class ChatFeed {
             try session.connect(bridge)
             problem = nil
             gone = false
+            denied = false
         } catch { lost(error) }
     }
 
@@ -99,15 +106,18 @@ final class ChatFeed {
         hello = session.hello
         ready = session.ready
         more = session.more
+        if ready { denied = false }
     }
 
     private func lost(_ error: Error) {
         sync()
-        if let failure = error as? ChatFailure, case .none = failure {
-            problem = failure.localizedDescription
+        let none = error as? ChatFailure == ChatFailure.none
+        if none && denied || !named() {
+            problem = ChatFailure.none.localizedDescription
             gone = true
             return
         }
+        denied = none
         problem = nil
         // The stream ended under a live Bridge: open it again after a moment.
         retry?.cancel()

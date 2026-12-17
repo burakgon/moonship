@@ -189,7 +189,6 @@ extension Computer {
         }
         let form = terminal.talkForm ?? talkDefault
         terminal.talkForm = form
-        terminal.forgetEndedChat()
         show(terminal, form)
     }
 
@@ -218,7 +217,10 @@ extension Computer {
         // Keys held on the Terminal end there; the field has a keyboard of its own.
         terminal.endKeyPresses()
         terminal.keyboard = false
-        if form == .chat && terminal.isFinding { terminal.endFind() }
+        if form == .chat {
+            terminal.forgetEndedChat()
+            if terminal.isFinding { terminal.endFind() }
+        }
         terminal.talkShown = form == .chat
     }
 
