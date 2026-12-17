@@ -870,12 +870,26 @@ fn no_chat_is_offered_while_it_cannot_be_told_which_conversation_a_terminal_show
     say(&ms, &id, "name Landing", "named", 1);
     offered(&ms, &id, true);
     reads(&ms, &id, "begun in the terminal", &["early burns", "of the same name"]);
-    // One whose process was killed is in the list no longer.
     ms.ok(&["write", &id, "park\r"]);
     shows(&ms, &id, LIST);
     ms.ok(&["write", &id, "1"]);
     offered(&ms, &id, true);
     reads(&ms, &id, "early burns", &["begun in the terminal"]);
+    // The process it runs in ends: none is known, until it goes on in
+    // another, which need not be told the Terminal.
+    let files = || std::fs::read_dir(ms.dir.join("home/.claude/sessions")).unwrap().flatten().map(|file| file.path());
+    let shown = files().find(|file| std::fs::read_to_string(file).is_ok_and(|text| text.contains("Burns"))).unwrap();
+    let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+    let text = std::fs::read_to_string(&shown).unwrap();
+    let pid = shown.file_stem().unwrap().to_str().unwrap().to_owned();
+    std::fs::remove_file(&shown).unwrap();
+    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    offered(&ms, &id, false);
+    std::fs::write(shown.with_file_name(format!("{}.json", other.id())), text.replace(&pid, &other.id().to_string())).unwrap();
+    offered(&ms, &id, true);
+    reads(&ms, &id, "early burns", &["begun in the terminal"]);
+    let _ = other.kill();
+    let _ = other.wait();
 }
 
 #[test]

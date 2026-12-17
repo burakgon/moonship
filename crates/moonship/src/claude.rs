@@ -135,7 +135,7 @@ pub fn in_background(name: &str) -> Vec<(sys::Pid, Session)> {
     let pids = files.filter_map(|file| file.file_name().to_str()?.strip_suffix(".json")?.parse().ok());
     let found = pids.filter_map(|pid| Some((pid, session(pid)?)));
     // One that was killed left its file behind.
-    found.filter(|(pid, session)| session.background && session.name == name && sys::process(*pid).is_some()).collect()
+    found.filter(|(pid, session)| session.background && session.name.trim() == name && sys::process(*pid).is_some()).collect()
 }
 
 fn written(file: &Path) -> Option<Session> {

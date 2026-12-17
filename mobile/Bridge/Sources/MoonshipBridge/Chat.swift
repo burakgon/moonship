@@ -183,9 +183,7 @@ public final class ChatSession {
     /// The same key again does nothing twice and gives the same answer.
     @discardableResult
     public func request(_ line: [String: Any], key: String = UUID().uuidString) async throws -> [String: ChatValue] {
-        var line = line
-        line["key"] = key
-        if let meant { line["for"] = meant }
+        let line = asking(line, key: key)
         return try await withCheckedThrowingContinuation { done in
             if let earlier = requests[key] {
                 earlier.done.resume(throwing: CancellationError())
@@ -195,6 +193,15 @@ public final class ChatSession {
             requests[key] = (line, done)
             if connected { write(line) }
         }
+    }
+
+    /// A request as it goes, also when it goes again: with its key, and the
+    /// conversation it is meant for.
+    func asking(_ line: [String: Any], key: String) -> [String: Any] {
+        var line = line
+        line["key"] = key
+        line["for"] = meant
+        return line
     }
 
     /// Older items before the first held, into place.

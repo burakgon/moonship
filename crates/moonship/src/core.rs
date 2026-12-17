@@ -623,6 +623,8 @@ impl Core {
             for id in self.layout.terminals() {
                 if self.layout.shown_from_background(id) == Some(pid) {
                     self.left(id);
+                    // It may go on in another process.
+                    self.look_for(id, 0);
                 }
             }
         }

@@ -342,6 +342,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $draw->();
         utf8::decode($line);
         next if $line eq '';
+        # Done a while later, as by someone else meanwhile.
+        if ($line =~ s/^in (\d+) //) { sleep $1 }
         if ($line eq '/exit') { print "\e[r"; exit 0 }
         if ($line eq 'box') { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->(); $say->('boxed'); next }
         # A new conversation, as /clear begins one: told the Terminal.

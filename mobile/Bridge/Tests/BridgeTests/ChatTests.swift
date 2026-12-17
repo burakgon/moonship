@@ -62,6 +62,13 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(chat.item("s")?["out"]?.string == "a\nb\n")
     }
 
+    @Test func whatIsAskedOfAConversationInItsTerminalNamesIt() {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Test")
+        #expect(chat.asking(["do": "stop"], key: "k1").keys.sorted() == ["do", "key"])
+        chat.meant = "s1"
+        #expect(chat.asking(["do": "send", "text": "Go on"], key: "k2")["for"] as? String == "s1")
+    }
+
     @Test func anotherEpochDropsWhatWasHeld() {
         let chat = ChatSession(terminal: 4, app: "test", by: "Test")
         chat.apply(line(#"{"hello":1,"epoch":"e1"}"#))

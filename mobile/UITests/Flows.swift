@@ -3839,6 +3839,60 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
+    /// Claude Code leaves a conversation to the background and shows a list
+    /// of those, then another: the chat is of the one its Terminal shows now
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
+    func testAChatIsOfTheConversationItsTerminalShowsNow() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture()
+        button("workspace-new-tab").tap()
+        app.buttons["Terminal"].firstMatch.tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        func shows(_ words: String) -> Bool {
+            XCTWaiter().wait(
+                for: [
+                    XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", words), object: grid)
+                ], timeout: 20) == .completed
+        }
+        button("keyboard").tap()
+        app.typeText("\"$HOME/.local/bin/claude\"\n")
+        XCTAssertTrue(shows("Stand-in Claude Code in a terminal"), app.debugDescription)
+        app.typeText("begun in a terminal\n")
+        XCTAssertTrue(shows("answered"), grid.debugDescription)
+        app.typeText("start Burns early burns\n")
+        XCTAssertTrue(shows("started"), grid.debugDescription)
+        app.typeText("box\n")
+        XCTAssertTrue(shows("for shortcuts"), grid.debugDescription)
+        // Left at the computer, while the chat is read here.
+        app.typeText("in 12 park Landing\n")
+        button("change-form").tap()
+        XCTAssertTrue(
+            said("Terminal answer to: begun in a terminal").waitForExistence(timeout: 10), app.debugDescription)
+        // A list of sessions is no conversation: its Terminal is there again.
+        XCTAssertTrue(grid.waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertTrue(shows("describe a task"), grid.debugDescription)
+        XCTAssertTrue(app.buttons["change-form"].waitForNonExistence(timeout: 5), app.debugDescription)
+        capture("A list of sessions has no chat", fold: false)
+        if !app.keyboards.firstMatch.exists { button("keyboard").tap() }
+        app.typeText("1")
+        XCTAssertTrue(app.buttons["change-form"].waitForExistence(timeout: 10), app.debugDescription)
+        button("change-form").tap()
+        XCTAssertTrue(said("Background answer to: early burns").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(said("begun in a terminal").exists, app.debugDescription)
+        // What is written goes to that one.
+        write("and land", in: element("chat-field"))
+        XCTAssertTrue(said("Terminal answer to: and land").waitForExistence(timeout: 10), app.debugDescription)
+        capture("The chat of the session that is shown", fold: false)
+        button("workspace-menu").tap()
+        button("Close tab").tap()
+        button("confirm-close").tap()
+        XCTAssertTrue(app.buttons["confirm-close"].waitForNonExistence(timeout: 10), app.debugDescription)
+    }
+
     /// An agent at work in a Terminal is never stopped to go on as a chat
     /// without a yes; with it, Esc stops it, and the conversation goes on
     /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
