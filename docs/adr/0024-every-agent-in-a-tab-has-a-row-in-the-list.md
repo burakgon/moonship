@@ -27,5 +27,5 @@ Since when an agent works, waits or rests is noted by the Core, which keeps it t
 
 - The list is longer. Folding, the second ink and ⌘J, which goes to the next agent that waits, keep it readable.
 - ⌘1 to ⌘9 still count workspaces, not agents: the numbers don't move while agents come and go.
-- An agent that is typed in a shell has a row from its first report. One whose program reports nothing before the first message, as Codex and Antigravity, comes with that.
+- An agent that is typed in a shell has a row as soon as it runs there, before it reports anything: the Core knows it by the program in front of that shell, looked at for the first seconds after output begins. Its row goes when it is left. Through `ssh`, or under a name of its own, an agent is known only once it reports.
 - The rules are one file of cases, `docs/cases/list.txt`, which the tests of the window, the iPhone and Android all read.

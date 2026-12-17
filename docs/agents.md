@@ -4,7 +4,7 @@ Moonship runs the coding agents you already use in their own interface: Claude C
 
 ## What an agent tells
 
-Every workspace has a row in the list. Its second line is what the agent last said or asks.
+Every agent has a row in the list, under its project: its maker's mark, what its conversation is called, and under that what it last said or asks and since when. Several agents in the tabs of one project each have their own, and so has one you start by typing its name in a shell, such as `claude` or `codex`, from the moment it runs. A workspace made for a task has one row by the task's name, and with a second agent one for each under it. A plain shell has none.
 
 | You see | It means |
 |---|---|

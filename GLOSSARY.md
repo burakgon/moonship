@@ -93,7 +93,7 @@ _Avoid_: color scheme, palette (for the user's word)
 ### Agents
 
 **Agent**:
-A program in a Terminal that has a Status, usually a coding agent. A program becomes an Agent only by reporting a Status or by sending an attention signal; output alone never makes it one, so a dev server or a plain shell is not an Agent.
+A program in a Terminal that has a Status, usually a coding agent. A program becomes an Agent by reporting a Status or by sending an attention signal, and one of the coding agents Moonship knows is one from the moment it runs in a Terminal, also typed into a shell. Output alone never makes a program an Agent, so a dev server or a plain shell is not one.
 _Avoid_: bot, assistant, AI
 
 **Status**:

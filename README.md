@@ -32,7 +32,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="Moonship. At the left a list of workspaces on two computers, one of them waiting for an answer. In the middle Claude Code at work. At the right the files it changed and a button that says Commit 4 files.">
+  <img src="docs/images/hero-light.png" alt="Moonship. At the left a list of two computers: under each project its agents, each with the name of its conversation, what it last said and how it goes. One of them waits for an answer. In the middle Claude Code at work. At the right the files it changed and a button that says Commit 4 files.">
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
@@ -68,9 +68,9 @@ Claude Code, Codex and Antigravity can be used this way, on every computer you c
 
 ## See who needs you
 
-Every workspace has one row, under the computer it is on. The row tells you what its agent last said. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. **⌘J** goes to the next one that waits, on whichever computer that is.
+Every agent has a row in the list, under its project and the computer it is on: the one in each tab, the ones you typed into a shell, and the helpers they opened. A row says what the conversation is called, what the agent last said, and since when. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. What rests steps back. Fold a project, and its line still tells how many agents it has and whether one needs you. **⌘J** goes to the next one that waits, on whichever computer that is.
 
-Agents tell Moonship this themselves. It is never guessed from what a screen shows.
+Agents tell Moonship what they do themselves. It is never guessed from what a screen shows.
 
 ## Review it and ship it
 
