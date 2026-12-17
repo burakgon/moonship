@@ -165,8 +165,10 @@ has no `turn`; a message sent into a running turn has it.
             answers its screen shows (their ids its numbers; "Allow", "Don’t Allow", and those that allow more
             whole as `standing`), and an answer is pressed only while the screen still asks the same; anything
             else has no choices and is answered there. Where Claude Code has not written its tool down, the card
-            is its dialog as the screen shows it, in `code` with its line breaks, and has answers only when the
-            screen shows all of it. Words with an answer go as the next message once the prompt is back. Each
+            is its dialog as the screen shows it (`code`, for a command the command alone, with what else the dialog
+            says in `why`), and has answers only when the screen shows all of it. `"drawn":true`: the line breaks of
+            `code` are the screen's, and no sign says that they belong to it. Words with an answer are a message of
+            their own, sent once the prompt is back. Each
             Status report, or a new question on the screen, is a new ask. Answered there, it ends `answered` by
             "Terminal".
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes

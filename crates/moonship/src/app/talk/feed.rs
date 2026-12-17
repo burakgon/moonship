@@ -644,6 +644,7 @@ impl<'a> Builder<'a> {
                     None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
                 };
                 let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
+                let code = if item.j.flag("drawn") { code.trim_end_matches('␊').to_owned() } else { code };
                 let by = match answer.str("by").unwrap_or_default() {
                     "" => String::new(),
                     by if by == self.signature => "you, here".to_owned(),

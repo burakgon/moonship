@@ -22,6 +22,9 @@ pub struct Menu {
     /// What the dialog shows above its question, from its upper rule, with
     /// its line breaks: `None` unless the screen shows all of it.
     pub body: Option<String>,
+    /// The command of a dialog that asks for one alone, and what else the
+    /// dialog says about it.
+    pub command: Option<(String, String)>,
 }
 
 impl Menu {
@@ -128,7 +131,9 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
     // goes on above the screen.
     let top = (0..asks).rev().find(|&at| rule(screen, at));
     let after = (at..rows).take_while(|&k| !row(screen, k, 0).0.contains("esc to cancel")).any(|k| folded(&row(screen, k, 0).0));
-    let body = top.filter(|&top| !after && !(top + 1..asks).any(|k| folded(&row(screen, k, 0).0))).map(|top| {
+    let whole = top.filter(|&top| !after && !(top + 1..asks).any(|k| folded(&row(screen, k, 0).0)));
+    let command = whole.and_then(|top| command(&(top + 1..asks).map(|k| row(screen, k, 0).0).collect::<Vec<_>>()));
+    let body = whole.map(|top| {
         let lines: Vec<String> = (top + 1..asks)
             .map(|k| row(screen, k, 0).0)
             .filter(|t| !t.trim_start().starts_with('╌'))
@@ -140,7 +145,30 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
             .collect();
         lines.join("\n").trim_matches('\n').to_owned()
     });
-    Some(Menu { question, answers, body })
+    Some(Menu { question, answers, body, command })
+}
+
+/// The command in a dialog of exactly this form: its name, what Claude says
+/// it is for, and the command between two dashed rows. What stands beside
+/// the command goes with it, as a warning does. `None` for any other, which
+/// is shown as it is.
+fn command(rows: &[String]) -> Option<(String, String)> {
+    let dashes = |t: &String| t.trim_start().starts_with('╌');
+    let named = rows.iter().position(|t| !t.trim().is_empty())?;
+    if rows[named].trim() != "Bash command" {
+        return None;
+    }
+    let open = rows.iter().position(dashes)?;
+    let close = rows.iter().rposition(dashes)?;
+    let inside: Vec<&str> = rows.get(open + 1..close)?.iter().map(|t| t.strip_prefix(' ').unwrap_or(t)).collect();
+    // Some are drawn behind a bar, all their rows; others are not.
+    let barred: Option<Vec<&str>> = inside.iter().map(|t| t.strip_prefix('│').map(|t| t.strip_prefix(' ').unwrap_or(t))).collect();
+    let lines = barred.unwrap_or(inside);
+    if lines.iter().all(|t| t.trim().is_empty()) || lines.iter().any(|t| t.starts_with('│')) {
+        return None;
+    }
+    let about: Vec<&str> = rows[named + 1..open].iter().chain(&rows[close + 1..]).map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
+    Some((lines.join("\n"), about.join("\n")))
 }
 
 #[cfg(test)]
@@ -223,6 +251,20 @@ mod tests {
         let menu = menu(&screen(&dialog)).unwrap();
         assert_eq!(menu.question, "Do you want to proceed?");
         assert_eq!(menu.body.as_deref(), Some("Bash command\nAppend two lines to out.txt\n\nprintf 'line 1\\n' >> out.txt\nprintf 'line 2\\n' >> out.txt"));
+        // The command alone, what it is for and every warning beside it.
+        assert_eq!(menu.command, Some(("printf 'line 1\\n' >> out.txt\nprintf 'line 2\\n' >> out.txt".into(), "Append two lines to out.txt".into())));
+        let mut warned = dialog.to_vec();
+        warned[8] = " It writes outside the project";
+        assert_eq!(super::menu(&screen(&warned)).unwrap().command.unwrap().1, "Append two lines to out.txt\nIt writes outside the project");
+        let mut plain = dialog.to_vec();
+        (plain[5], plain[6]) = (" mkdir -p notes && date >", "  notes/first.txt");
+        assert_eq!(super::menu(&screen(&plain)).unwrap().command.unwrap().0, "mkdir -p notes && date >\n notes/first.txt");
+        let mut mixed = dialog.to_vec();
+        mixed[5] = " printf 'line 1\\n' >> out.txt";
+        assert_eq!(super::menu(&screen(&mixed)).unwrap().command, None);
+        let mut unsandboxed = dialog.to_vec();
+        unsandboxed[1] = " Bash command (unsandboxed)";
+        assert_eq!(super::menu(&screen(&unsandboxed)).unwrap().command, None);
         // Folded, or scrolled inside its box: not whole.
         let mut more = dialog.to_vec();
         more.insert(12, " ↑ 4 more lines ");

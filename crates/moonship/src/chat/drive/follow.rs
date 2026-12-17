@@ -336,8 +336,21 @@ impl Follow {
                 self.menu = Some(menu);
                 return;
             };
-            card.set("title", menu.question.as_str());
-            card.set("code", body);
+            match menu.command.clone() {
+                Some((command, about)) => {
+                    card.set("title", "Run this command?");
+                    card.set("code", command);
+                    if !about.is_empty() {
+                        card.set("why", about);
+                    }
+                }
+                None => {
+                    card.set("title", menu.question.as_str());
+                    card.set("code", body);
+                }
+            }
+            // Its line breaks are the screen's, not the command's own.
+            card.set("drawn", true);
             card.remove("what");
         }
         if !choices.iter().any(|c| c.flag("main")) {
@@ -697,10 +710,11 @@ impl Driver for Follow {
         }
         self.write(number.to_string().as_bytes())?;
         self.card = None;
-        // Words with the answer go as the next message, once the prompt is
+        // Words with the answer are the next message, once the prompt is
         // back: a no ends Claude Code's turn.
         if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
             let id = format!("{}-words", ask.str("id").unwrap_or_default());
+            self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sending")));
             let message = Message { id: &id, key: "", text: words, files: &[], steer: false };
             self.send(&message)?;
         }

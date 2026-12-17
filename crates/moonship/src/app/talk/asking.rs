@@ -87,6 +87,8 @@ pub struct Approval {
     diff: Vec<(String, i8, text::Pieces)>,
     why: Vec<String>,
     rows: Vec<Vec<usize>>,
+    /// How high each row is: a long answer has more lines.
+    tall: Vec<f64>,
 }
 
 /// What an approval of an edit shows: its diff, or the lines it changes.
@@ -139,11 +141,18 @@ impl Approval {
         } else if ask.str("code").is_empty() {
             vec![]
         } else {
-            text::wrap_code(&text::as_is(ask.str("code")), Style::Diff, inner - 24.)
+            // Where the breaks are only the screen's that showed it, no sign
+            // says that they belong to the command.
+            let code = text::as_is(ask.str("code"));
+            text::wrap_code(&if ask.j.flag("drawn") { code.replace("␊\n", "\n") } else { code }, Style::Diff, inner - 24.)
         };
         let why = if ask.str("why").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("why")), Style::Entry, inner) };
         let partial = if ask.str("partial").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("partial")), Style::Entry, inner) };
-        Approval { title, beside, under, code, cut: ask.j.flag("cut"), partial, diff, why, rows: allow_rows(ask, inner) }
+        let rows = allow_rows(ask, inner);
+        let names = choices_of(ask);
+        let lines = |n: &usize| names.get(*n).map_or(1, |(_, name, main, no)| if *main || *no { 1 } else { name_lines(name, inner).len() });
+        let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
+        Approval { title, beside, under, code, cut: ask.j.flag("cut"), partial, diff, why, rows, tall }
     }
 
     /// How many rows of the command are in sight, with room for at most
@@ -170,7 +179,12 @@ impl Approval {
         if !self.why.is_empty() {
             h += 8. + 18. * self.why.len() as f64;
         }
-        h + 12. + 32. + 40. * self.rows.len().saturating_sub(1) as f64 + 14.
+        h + 12. + self.buttons() + 14.
+    }
+
+    /// How high the rows of buttons are, with the 8 points between them.
+    fn buttons(&self) -> f64 {
+        self.tall.iter().sum::<f64>() + 8. * self.tall.len().saturating_sub(1) as f64
     }
 }
 
@@ -327,6 +341,12 @@ impl Talk {
     /// The approval's own answers: the main one, the standing ones, the no.
     fn choices(&self) -> Vec<(String, String, bool, bool)> {
         self.open_ask().map(choices_of).unwrap_or_default()
+    }
+
+    /// Whether the card has a "no" that words can go with: what only its
+    /// Terminal answers has none, and words wait for the turn's end.
+    pub fn refusable(&self) -> bool {
+        self.choices().iter().any(|c| c.3)
     }
 
     /// Words instead of an answer: the approval's "no", with them.
@@ -656,15 +676,16 @@ impl Talk {
                 // The buttons at the foot: the main one first, then the no;
                 // when they do not go on one row, the others under them.
                 let choices = self.choices();
-                let first_row = card.y + card.height - px(14. + 32.) - px(40.) * a.rows.len().saturating_sub(1) as i32;
+                let mut top = f64::from(card.height) / scale - 14. - a.buttons();
                 let wrapped = a.rows.len() > 1;
-                for (k, ns) in a.rows.iter().enumerate() {
-                    let row = Rect { x: inner.x, y: first_row + px(40.) * k as i32, width: inner.width, height: px(32.) };
+                for (ns, tall) in a.rows.iter().zip(&a.tall) {
+                    let row = Rect { x: inner.x, y: card.y + px(top), width: inner.width, height: px(*tall) };
+                    top += tall + 8.;
                     let mut x = row.x;
                     for &n in ns {
                         let Some((id, name, main, is_no)) = choices.get(n).cloned() else { continue };
                         let (name, key) = if is_no { (no_name(&ask, &name), "") } else { (name, if main { ALLOW_KEY } else { "" }) };
-                        let w = px(button_width(&name, key, main));
+                        let w = px(button_width(&name, key, main)).min(row.width);
                         let b = if is_no && !wrapped { Rect { x: row.x + row.width - w, width: w, ..row } } else { Rect { x, width: w, ..row } };
                         button(p, t, b, &name, key, main, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
                         hits.push((Pick::Choice(id), b));
@@ -934,6 +955,11 @@ fn button_width(name: &str, key: &str, _main: bool) -> f64 {
     13. + text::wide(Style::Heading, name) + if key.is_empty() { 0. } else { 8. + text::wide(Style::Heading, key) } + 13.
 }
 
+/// An answer's words in the lines its button has in a card `width` wide.
+fn name_lines(name: &str, width: f64) -> Vec<String> {
+    if button_width(name, "", false) <= width { vec![name.to_owned()] } else { text::wrap_words(name, Style::Heading, width - 26.) }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, name: &str, key: &str, main: bool, lit: bool, guard: bool) {
     let c = &t.chrome;
@@ -941,10 +967,42 @@ fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, name: &str, key: &str, main
     let px = |v: f64| (v * scale).round() as i32;
     let (face, ink) = if main { (tint(c.label, if guard { 0x66 } else if lit { 0xdd } else { 0xff }), t.background) } else { (tint(c.label, if lit { 0x20 } else { 0x17 }), c.label) };
     p.fill(r, 9., face);
+    let lines = name_lines(name, f64::from(r.width + 1) / scale);
+    if key.is_empty() && lines.len() > 1 {
+        let top = r.y + (r.height - px(17.) * lines.len() as i32) / 2;
+        for (k, line) in lines.iter().enumerate() {
+            p.text(Rect { x: r.x + px(13.), y: top + px(17.) * k as i32, width: r.width - px(26.) + 2, height: px(17.) }, line, Style::Heading, Align::Start, ink);
+        }
+        return;
+    }
     let nw = px(text::wide(Style::Heading, name));
     p.text(Rect { x: r.x + px(13.), width: nw + 2, ..r }, name, Style::Heading, Align::Start, ink);
     if !key.is_empty() {
         let quiet = std::array::from_fn(|i| ((u16::from(face[i]) + u16::from(ink[i])) / 2) as u8);
         p.text(Rect { x: r.x + px(13. + 8.) + nw, width: r.width - nw - px(21.), ..r }, key, Style::Heading, Align::Start, quiet);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_answer_goes_on_in_its_button_and_what_only_the_screen_broke_has_no_sign() {
+        let ask = |more: &str| {
+            let long = "Yes, and always allow access to /private/tmp/somewhere/quite/far/down/Developer/orbit from this project";
+            let j = J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"allow","state":"open","title":"Run this command?","code":"mkdir -p notes &&\n ls"{more},"choices":[{{"id":"1","name":"Allow","main":true}},{{"id":"2","name":"{long}","standing":true}},{{"id":"3","name":"Don’t Allow","no":true}}]}}"#)).unwrap();
+            super::super::model::Item::of(j, 1).unwrap()
+        };
+        let wide = Approval::of(&ask(""), 1200.);
+        assert_eq!((wide.rows.len(), &wide.tall[..]), (1, &[32.][..]));
+        let narrow = Approval::of(&ask(""), 420.);
+        assert_eq!((narrow.rows.len(), &narrow.tall[..]), (2, &[32., 66.][..]));
+        assert!(narrow.code[0].ends_with('␊'), "{:?}", narrow.code);
+        // All that is drawn has its place: two lines of seventeen points more.
+        let one = Approval { tall: vec![32., 32.], ..Approval::of(&ask(""), 420.) };
+        assert_eq!(narrow.height(2) - one.height(2), 34.);
+        let drawn = Approval::of(&ask(r#","drawn":true"#), 420.);
+        assert_eq!(drawn.code, ["mkdir -p notes &&", " ls"]);
     }
 }

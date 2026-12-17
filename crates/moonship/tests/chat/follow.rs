@@ -409,7 +409,7 @@ fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next(
     all.extend(client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)));
     let first = all.last().unwrap().clone();
     // Nothing of the tool is written down yet: the card is the dialog.
-    assert!(first.contains(r#""title":"Do you want to proceed?""#) && first.contains(r#""code":"Bash command\nRun first\nprintf first""#) && !first.contains(r#""what""#), "{first}");
+    assert!(first.contains(r#""title":"Run this command?""#) && first.contains(r#""code":"printf first""#) && first.contains(r#""why":"Run first""#) && first.contains(r#""drawn":true"#) && !first.contains(r#""what""#), "{first}");
     assert!(first.contains(r#"{"id":"2","name":"Yes, and don't ask again for printf first","standing":true}"#), "{first}");
     let first = field(&first, "id").unwrap();
     let answer = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{first}","choice":"1"}}"#));
@@ -430,6 +430,9 @@ fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next(
     all.extend(client.until(|l| l.contains("Terminal answer to: do it another way")));
     let logged = log(&ms);
     assert!(logged.find("chose 3").unwrap() < logged.find("message 17").unwrap(), "{logged}");
+    // They are said in the conversation, too, as one message that went.
+    let said: Vec<&String> = all.iter().filter(|l| l.contains(r#""kind":"user""#) && l.contains(r#""text":"do it another way""#)).collect();
+    assert!(said.iter().all(|l| field(l, "id") == field(said[0], "id")) && said.last().is_some_and(|l| l.contains(r#""state":"sent""#)), "{said:?}");
     // Each card ended once, answered here: none by the Terminal.
     let all = all.join("\n");
     assert!(!all.contains(r#""answer":{"by":"Terminal"}"#) && all.matches(r#""state":"answered""#).count() == 2, "{all}");
