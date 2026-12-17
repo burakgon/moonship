@@ -1,0 +1,38 @@
+/// The names a computer's interactive agents go by.
+public enum AgentName {
+    /// What people call the agent of that name; nil for a program that is none.
+    private static func known(_ program: String) -> String? {
+        switch program {
+        case "claude", "claude-code": "Claude Code"
+        case "codex": "Codex"
+        case "opencode": "OpenCode"
+        case "pi": "Pi"
+        case "agy", "antigravity": "Antigravity"
+        default: nil
+        }
+    }
+    public static func title(_ program: String) -> String { known(program) ?? program }
+    /// The agent in a tab, by the name of its program: what it tells of
+    /// itself, as Claude Code does with a longer one, or else what the tab was
+    /// opened to run. An agent typed in a shell is known by its word alone.
+    public static func program(_ facts: Facts) -> String {
+        facts.app == "claude-code" ? "claude" : facts.app.isEmpty ? facts.program : facts.app
+    }
+    public static func title(_ facts: Facts) -> String { title(program(facts)) }
+    public static let interactive = ["claude", "codex", "opencode", "pi", "agy"]
+    /// The name a chat knows an agent by: Antigravity's program is agy.
+    public static func chatName(_ program: String) -> String { program == "agy" ? "antigravity" : program }
+}
+
+extension Facts {
+    /// What the Terminal is called, as the window calls it: the name a person
+    /// gave it, else what it is about, which an agent's conversation says,
+    /// else its agent, else its program.
+    public var displayName: String {
+        if let given = [name, title].first(where: { !$0.isEmpty }) { return given }
+        // A chat that has told nothing of itself yet runs Moonship's program.
+        if app.isEmpty && program == "moonship" { return String(localized: "Chat") }
+        let called = AgentName.title(self)
+        return called.isEmpty ? "Terminal \(id)" : called
+    }
+}

@@ -4608,10 +4608,10 @@ final class Flows: XCTestCase {
 
     private func conversation(_ title: String) -> XCUIElement { app.buttons["conversation-" + title].firstMatch }
 
-    /// "Resume a conversation…" in the + at the end of the tabs.
-    private func openResumeSheet(_ words: String = "Resume a conversation…", picture: String? = nil) {
+    /// "Resume…, An earlier conversation" in the + at the end of the tabs.
+    private func openResumeSheet(picture: String? = nil) {
         button("workspace-new-tab").tap()
-        let item = app.buttons[words].firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume…'")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
         if let picture { capture(picture, fold: false) }
         item.tap()
@@ -4782,7 +4782,7 @@ final class Flows: XCTestCase {
         try XCTSkipIf(ProcessInfo.processInfo.environment["MS_TEST_CONVERSATIONS"] == "1", "Without conversations.")
         try startProjectFixture()
         button("workspace-new-tab").tap()
-        let item = app.buttons["Resume a conversation…"].firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume…'")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
         item.tap()
         XCTAssertTrue(

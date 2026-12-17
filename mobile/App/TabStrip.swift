@@ -1,30 +1,6 @@
 import MoonshipBridge
 import SwiftUI
 
-/// The names a computer's interactive agents go by.
-enum AgentName {
-    static func title(_ program: String) -> String {
-        switch program {
-        case "claude", "claude-code": "Claude Code"
-        case "codex": "Codex"
-        case "opencode": "OpenCode"
-        case "pi": "Pi"
-        case "agy", "antigravity": "Antigravity"
-        default: program
-        }
-    }
-    /// The agent in a tab, by the name of its program: what it tells of
-    /// itself, as Claude Code does with a longer one, or else what the tab was
-    /// opened to run. An agent typed in a shell is known by its word alone.
-    static func program(_ facts: Facts) -> String {
-        facts.app == "claude-code" ? "claude" : facts.app.isEmpty ? facts.program : facts.app
-    }
-    static func title(_ facts: Facts) -> String { title(program(facts)) }
-    static let interactive = ["claude", "codex", "opencode", "pi", "agy"]
-    /// The name a chat knows an agent by: Antigravity's program is agy.
-    static func chatName(_ program: String) -> String { program == "agy" ? "antigravity" : program }
-}
-
 extension Computer {
     /// Interactive agents installed on this computer, in its own order.
     var installedAgents: [String] {
@@ -101,7 +77,7 @@ struct TabStrip: View {
     private var front: Front? {
         guard let tab = tabs.first(where: { $0.target == host.selected }), let terminal = host.terminals[tab.target]
         else { return nil }
-        return Front(id: tab.id, name: title(terminal))
+        return Front(id: tab.id, name: title(tab, terminal))
     }
 
     var body: some View {
@@ -140,10 +116,8 @@ struct TabStrip: View {
             } label: {
                 HStack(spacing: 7) {
                     TabIcon(host: host, id: terminal.id).foregroundStyle(selected ? .primary : Ink.secondary)
-                    Text(
-                        verbatim: item.panes > 1 ? "\(terminal.facts.displayName) +\(item.panes - 1)" : title(terminal)
-                    )
-                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 170, alignment: .leading)
+                    Text(verbatim: title(item, terminal))
+                        .lineLimit(1).truncationMode(.tail).frame(maxWidth: 170, alignment: .leading)
                 }
                 .font(.subheadline.weight(selected ? .medium : .regular))
                 // The row is 44 high: past xxxLarge a press and hold shows the name large.
@@ -156,7 +130,7 @@ struct TabStrip: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("workspace-tab-\(item.id)")
             .accessibilityShowsLargeContentViewer {
-                Text(verbatim: item.panes > 1 ? "\(terminal.facts.displayName) +\(item.panes - 1)" : title(terminal))
+                Text(verbatim: title(item, terminal))
             }
             .accessibilityValue(Text(verbatim: terminal.facts.subtitle))
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -164,11 +138,9 @@ struct TabStrip: View {
         }
     }
 
-    private func title(_ terminal: Terminal) -> String {
-        let facts = terminal.facts
-        if !facts.name.isEmpty { return facts.name }
-        if !facts.app.isEmpty && facts.title.isEmpty { return AgentName.title(facts.app) }
-        return facts.displayName
+    private func title(_ item: Tab, _ terminal: Terminal) -> String {
+        let name = terminal.facts.displayName
+        return item.panes > 1 ? "\(name) +\(item.panes - 1)" : name
     }
 
     private func fileTab(_ item: FileTab) -> some View {
@@ -226,8 +198,14 @@ struct TabStrip: View {
                     }
                     Divider()
                     if host.resumes {
-                        Button("Resume a conversation…", systemImage: "clock.arrow.circlepath") {
+                        Button {
                             fleet.panel = .resume(host.id)
+                        } label: {
+                            // In two lines, as the agents above: this menu
+                            // breaks a longer one inside a word.
+                            Text("Resume…")
+                            Text("An earlier conversation")
+                            Image(systemName: "clock.arrow.circlepath")
                         }
                     }
                     Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }

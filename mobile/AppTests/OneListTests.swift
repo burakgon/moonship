@@ -98,6 +98,26 @@ import Testing
         #expect(AgentName.program(facts("", "zsh")) == "zsh")
     }
 
+    @Test func aTabIsCalledByItsConversationWhicheverAgentItIsWith() {
+        func called(_ app: String, _ program: String, title: String = "", name: String = "") -> String {
+            var facts = Facts(id: 7)
+            (facts.app, facts.program, facts.title, facts.name) = (app, program, title, name)
+            return facts.displayName
+        }
+        for (app, program, agent) in [
+            ("claude-code", "zsh", "Claude Code"), ("codex", "moonship", "Codex"), ("", "codex", "Codex"),
+            ("antigravity", "zsh", "Antigravity"), ("antigravity", "moonship", "Antigravity"),
+        ] {
+            #expect(called(app, program, title: "Fix the retry") == "Fix the retry")
+            // Nothing was said to it yet.
+            #expect(called(app, program) == agent)
+            #expect(called(app, program, title: "Fix the retry", name: "Mine") == "Mine")
+        }
+        #expect(called("", "zsh") == "zsh" && called("", "zsh", title: "~/orbit") == "~/orbit")
+        #expect(called("my-agent", "zsh") == "my-agent" && called("", "") == "Terminal 7")
+        #expect(called("", "moonship") == String(localized: "Chat"))
+    }
+
     @Test func aNameFromATaskEndsBeforeItsLittleWords() {
         for (task, name) in [
             ("Make the retry test wait for the server instead of sleeping", "Make the retry test wait"),

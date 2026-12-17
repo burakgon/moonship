@@ -87,10 +87,6 @@ public struct Facts: Sendable, Equatable, Identifiable {
     public var inferred = false, conversation = false
     public init(id: TerminalID) { self.id = id }
 
-    public var displayName: String {
-        [name, title, app, program].first { !$0.isEmpty } ?? "Terminal \(id)"
-    }
-
     public var attentionStatus: String {
         questions > 0 && exitStatus == nil ? "blocked" : status
     }

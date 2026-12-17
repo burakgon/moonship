@@ -228,8 +228,7 @@ extension Computer {
             aside: ReviewSource.visible(aside), line: ReviewSource.visible(line), state: status, closed: main.isEmpty,
             pinned: row.terminals.contains { layout.pins.contains($0) },
             helpers: shown.map { id in
-                let facts = facts[id]
-                let title = facts.map { $0.app.isEmpty ? $0.displayName : AgentName.title($0.app) } ?? "#\(id)"
+                let title = facts[id]?.displayName ?? "#\(id)"
                 let line = says(id)
                 return .init(
                     id: id, name: ReviewSource.visible(title),
@@ -587,12 +586,12 @@ struct WorkspaceList: View {
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: "sparkle").font(.system(size: 12)).foregroundStyle(Ink.secondary)
-                Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary).fixedSize()
+                // A conversation's name can fill the row: of two long ones each has half.
+                Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary)
                 Text(verbatim: helper.line).foregroundStyle(helper.state == .waiting ? Ink.waitingText : Ink.secondary)
-                Spacer(minLength: 0)
             }
             .lineLimit(1).font(.subheadline).padding(.leading, narrow ? 14 : 22).padding(.trailing, narrow ? 12 : 20)
-            .frame(minHeight: 34)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             .overlay(alignment: .leading) { Rectangle().fill(Ink.edge).frame(width: 1.5) }
             .contentShape(.rect)
         }

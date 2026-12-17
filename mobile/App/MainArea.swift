@@ -556,7 +556,7 @@ struct PaneView: View {
                     } label: {
                         ViewThatFits(in: .horizontal) {
                             Label(terminal.facts.displayName, systemImage: terminal.facts.glyph).fixedSize()
-                            Text(verbatim: terminal.facts.displayName).minimumScaleFactor(0.8).truncationMode(.middle)
+                            Text(verbatim: terminal.facts.displayName).minimumScaleFactor(0.8)
                         }.lineLimit(1)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .contentShape(.rect)
