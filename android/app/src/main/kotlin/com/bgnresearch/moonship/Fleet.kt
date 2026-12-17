@@ -113,6 +113,8 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     var loaded by mutableStateOf(false)
         private set
     var notice by mutableStateOf<Int?>(null)
+    /** A tab its row in the list was asked to close: its Terminal, now in front, asks whether to as it does for its tab. */
+    var closeAsked by mutableStateOf<Target?>(null)
     var locked by mutableStateOf(settings.locked)
         private set
     private var visible = false

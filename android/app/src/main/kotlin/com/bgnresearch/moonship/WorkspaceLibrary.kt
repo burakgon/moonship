@@ -115,13 +115,6 @@ internal class WorkspaceLibrary(private val host: Computer) {
             .filter { it.root == workspace?.folder }
     }
 
-    fun search(query: String?): List<WorkspaceInfo> {
-        val value = query?.trim().orEmpty()
-        val all = listing.workspaces
-        if (value.isEmpty()) return all
-        return all.filter { row -> row.matches(value) || row.terminals.any { matchesSession(it, value) } }
-    }
-
     fun matchingTabs(row: WorkspaceInfo, query: String) =
         if (query.isEmpty() || row.matches(query)) row.terminals else row.terminals.filter { matchesSession(it, query) }
 

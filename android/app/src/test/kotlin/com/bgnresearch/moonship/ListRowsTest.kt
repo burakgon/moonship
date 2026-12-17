@@ -81,4 +81,15 @@ class ListRowsTest {
         val agents = listRows(listOf(orbit), plain, tabs + twins).filterIsInstance<AgentRow>()
         assertEquals(listOf("$long (Branch".length, "$long (Branch".length), agents.map { it.agent.shared })
     }
+
+    @Test fun twoNamesThatBeginAlikeAreCutInTheirMiddleWhereTheirEndsWouldLookTheSame() {
+        val long = "Rework how old invoices are brought in from the bank"
+        val shared = "$long (Branch".length
+        assertEquals("Rework how old invo… (Branch)", middleCut("$long (Branch)", shared, 30))
+        assertEquals("Rework how old in… (Branch 2)", middleCut("$long (Branch 2)", shared, 30))
+        // What fits, or differs early enough to be seen when cut at the end, stays whole.
+        assertEquals("$long (Branch)", middleCut("$long (Branch)", shared, 200))
+        assertEquals("$long (Branch)", middleCut("$long (Branch)", 4, 30))
+        assertEquals("$long (Branch)", middleCut("$long (Branch)", 0, 30))
+    }
 }

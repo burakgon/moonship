@@ -174,6 +174,15 @@ internal class Computer(
         return room
     }
 
+    /** The projects folded in this computer's list, by their folders: kept on this phone, also after the app ended. */
+    var folded by mutableStateOf(app.settings.file.getStringSet("folded.$id", null).orEmpty().toSet())
+        private set
+
+    fun fold(root: String, away: Boolean) {
+        folded = if (away) folded + root else folded - root
+        app.settings.file.edit { putStringSet("folded.$id", folded) }
+    }
+
     /** Whether a conversation that goes on in its Terminal opens as a chat here: as it was last chosen, a chat until then. */
     private var talksAsChats: Boolean
         get() = app.settings.file.getBoolean("talks-chats.$id", true)

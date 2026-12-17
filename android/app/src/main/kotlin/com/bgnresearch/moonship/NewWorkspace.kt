@@ -482,5 +482,4 @@ private fun ColumnScope.BranchList(form: StartForm) {
 }
 
 /** The colour a project has in the list of its computer. */
-internal fun Computer.hueOf(root: String): Int =
-    entries(projects.listing.workspaces).firstOrNull { it.workspace.root == root }?.hue ?: 0
+internal fun Computer.hueOf(root: String): Int = hues(projects.listing.workspaces)[root] ?: 0

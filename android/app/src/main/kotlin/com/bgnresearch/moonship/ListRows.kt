@@ -129,6 +129,9 @@ internal class Entry(
 
     /** Whether its row has a second line: for what its one agent says, and for news of any other program. */
     val says get() = one?.says == true || agents.isEmpty() && signal != Signal.None
+
+    /** Whether a Terminal of it has a row to itself. */
+    fun hasRow(id: Int) = helpers.any { it.terminal == id } || spreads && agents.any { it.terminal == id }
 }
 
 /** What a folded project tells in its heading. */
@@ -154,7 +157,8 @@ internal class HelperRow(key: String, depth: Int, val entry: Entry, val helper: 
 internal class StartRow(key: String, val start: Starting, val hue: Int) : Row(key, 0)
 
 /** One computer's list from the top down. [folded] holds the roots of the projects folded here, [last] the Terminal used
- * last in each workspace, [query] what is typed in the search (a folded project shows all then). */
+ * last in each workspace, [query] what is typed in the search (a folded project shows all then), and [holds] what else
+ * finds a workspace: a file open there of that name. */
 internal fun listRows(
     workspaces: List<WorkspaceInfo>,
     sidebar: Sidebar,
@@ -165,6 +169,7 @@ internal fun listRows(
     last: Map<String, Int> = emptyMap(),
     starts: List<Starting> = emptyList(),
     hues: Map<String, Int> = hues(workspaces),
+    holds: (WorkspaceInfo) -> Boolean = { false },
 ): List<Row> {
     val order = sidebar.ordered.withIndex().associate { (at, id) -> id to at }
     val open = workspaces.associateWith { ws -> ws.terminals.filter { it in order && it in tabs }.sortedBy { order[it] } }
@@ -186,7 +191,9 @@ internal fun listRows(
         val root = entries[at].workspace.root
         var end = at
         while (end < entries.size && entries[end].workspace.root == root) end++
-        block(entries.subList(at, end), starts.filter { it.order.source.root == root }, root in folded, query, rows)
+        block(entries.subList(at, end), starts.filter { it.order.source.root == root }, root in folded, query, rows) {
+            it.found(query) || holds(it)
+        }
         at = end
     }
     // One on its way to a project not in the list yet: under a heading of its own.
@@ -243,7 +250,8 @@ private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, ta
 }
 
 /** A project's heading and what stands under it. */
-private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean, query: String, rows: MutableList<Row>) {
+private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean, query: String, rows: MutableList<Row>,
+    found: (WorkspaceInfo) -> Boolean) {
     // Two names under one project that begin alike are cut where they differ.
     val all = entries.flatMap { it.agents }
     val block = entries.map { entry ->
@@ -266,16 +274,16 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
         return
     }
     // A project or a workspace that is found shows all under it; an agent or a Helper that is found, its heading over it.
-    if (first.workspace.project.contains(query, true) || first.own && first.workspace.found(query)) {
+    if (first.workspace.project.contains(query, true) || first.own && found(first.workspace)) {
         rows += ProjectRow("p/$root", first, folds, null)
         rows += under
         return
     }
     val found = under.filter { row ->
         when (row) {
-            is TaskRow -> row.entry.workspace.found(query)
-            is AgentRow -> row.entry.workspace.found(query) && !row.entry.own || row.agent.found(query)
-            is HelperRow -> row.entry.workspace.found(query) && !row.entry.own || row.helper.name.contains(query, true) ||
+            is TaskRow -> found(row.entry.workspace)
+            is AgentRow -> found(row.entry.workspace) && !row.entry.own || row.agent.found(query)
+            is HelperRow -> found(row.entry.workspace) && !row.entry.own || row.helper.name.contains(query, true) ||
                 row.helper.line.text.contains(query, true) || row.helper.maker?.label?.contains(query, true) == true
             is StartRow -> row.start.name.contains(query, true)
             is ProjectRow -> false
@@ -343,3 +351,22 @@ internal fun alike(a: String, b: String): Int {
     while (at < a.length && at < b.length && a[at] == b[at]) at++
     return at
 }
+
+/** A name cut to [room] letters in its middle where it shares [shared] letters from the start with another one, so that the
+ * two still differ; whole where that is not needed (the window's `project_name`). */
+internal fun middleCut(name: String, shared: Int, room: Int): String {
+    if (shared == 0 || name.length <= room || shared + 6 <= room) return name
+    val ends = "-_/. "
+    val word = name.substring(0, shared).trimEnd { it in ends }.indexOfLast { it in ends }.coerceAtLeast(0)
+    val cut = whole(name, when {
+        shared - word <= room / 3 -> word
+        // Some of what they share stays where one or two letters differ, or one name is the start of the other.
+        name.length - shared < room / 3 -> (name.length - room / 3).coerceAtLeast(0)
+        else -> shared
+    })
+    val tail = name.substring(cut)
+    return name.substring(0, whole(name, minOf(cut, (room - 2 - tail.length).coerceAtLeast(0)))) + "…" + tail
+}
+
+/** Never between the two halves of one letter. */
+private fun whole(text: String, at: Int) = if (at in 1 until text.length && text[at - 1].isHighSurrogate()) at - 1 else at
