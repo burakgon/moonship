@@ -38,9 +38,12 @@ pub struct Transcript {
     steps: HashMap<String, Open>,
     /// What the person typed while Claude worked, told already: its words
     /// and its item, until Claude takes it.
-    queued: Vec<(String, String)>,
+    queued: Vec<(String, String, bool)>,
     /// Words Claude took into the turn that ran, as the person typed them.
     absorbed: Vec<String>,
+    /// Messages a client sent, typed into the Terminal for it: their words
+    /// and items, and whether Claude has them.
+    ours: Vec<(String, String, bool)>,
     /// The tool Claude asked for last and has no result of yet.
     asked: Option<(String, String, J)>,
     /// The model that answered last, and the context it was given.
@@ -55,6 +58,31 @@ pub struct Transcript {
 /// Where `needle` is in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Words as compared: Claude keeps a message's lines, not the ends of
+/// them, nor its last line breaks.
+fn same(words: &str) -> String {
+    words.replace("\r\n", "\n").lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_owned()
+}
+
+/// A message as typed: Claude Code keeps what was pasted into it between
+/// `<pasted_content id="N">` and `</pasted_content id="N">`.
+fn unpaste(words: &str) -> String {
+    const OPEN: &str = "<pasted_content id=";
+    if !words.contains(OPEN) {
+        return words.to_owned();
+    }
+    let (mut out, mut rest) = (String::new(), words);
+    while let Some(at) = rest.find(OPEN) {
+        let Some(body) = rest[at..].find('>').map(|end| at + end + 1) else { break };
+        let Some(close) = rest[body..].find("</pasted_content").map(|end| body + end) else { break };
+        out.push_str(&rest[..at]);
+        out.push_str(rest[body..close].trim_matches('\n'));
+        rest = rest[close..].find('>').map_or("", |end| &rest[close + end + 1..]);
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
 }
 
 /// The text between `<name>` and `</name>` in a notice of Claude's.
@@ -110,6 +138,28 @@ impl Transcript {
     /// Whether a turn runs, as far as the transcript tells.
     pub fn running(&self) -> bool {
         self.turn.is_some()
+    }
+
+    /// A client's message `id`, typed into the Terminal as `words`: what
+    /// Claude makes of it is told of that item.
+    pub fn expect(&mut self, words: &str, id: &str) {
+        self.ours.push((same(words), id.to_owned(), false));
+    }
+
+    /// The client's message whose words these are, told sent once.
+    fn claim(&mut self, words: &str, keep: bool) -> Option<String> {
+        let words = same(words);
+        let at = self.ours.iter().position(|(ours, _, _)| *ours == words)?;
+        let (_, id, sent) = &mut self.ours[at];
+        let id = id.clone();
+        if !*sent {
+            *sent = true;
+            self.events.push(Event::Sent(id.clone()));
+        }
+        if !keep {
+            self.ours.remove(at);
+        }
+        Some(id)
     }
 
     /// The turn that runs, as far as the transcript tells.
@@ -168,6 +218,7 @@ impl Transcript {
             Some(J::Arr(blocks)) => blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n"),
             _ => return,
         };
+        let words = unpaste(&words);
         if words.starts_with("[Request interrupted by user") {
             self.end("stopped", when, None);
             return;
@@ -186,6 +237,11 @@ impl Transcript {
         }
         // The next message of the person: a turn still open ended unseen.
         self.end("unknown", when, None);
+        // A client's: its item is the client's own.
+        if self.claim(&words, false).is_some() {
+            self.begin(format!("t-{uuid}"), when);
+            return;
+        }
         let user = J::obj().with("id", format!("u-{uuid}")).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
         self.set(user);
         self.begin(format!("t-{uuid}"), when);
@@ -354,26 +410,35 @@ impl Transcript {
     }
 
     fn queue(&mut self, record: &J, when: f64) {
-        let words = record.str("content").unwrap_or_default().to_owned();
+        let words = unpaste(record.str("content").unwrap_or_default());
         match record.str("operation") {
             Some("enqueue") if !words.starts_with('<') && !words.trim().is_empty() => {
+                if let Some(id) = self.claim(&words, true) {
+                    self.queued.push((words, id, true));
+                    return;
+                }
                 let id = format!("q-{}-{}", when as u64, self.queued.len());
                 let mut user = J::obj().with("id", id.as_str()).with("kind", "user").with("text", words.as_str()).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
                 if let Some(turn) = self.turn_id() {
                     user.set("turn", turn);
                 }
                 self.set(user);
-                self.queued.push((words, id));
+                self.queued.push((words, id, false));
             }
             // It begins the next turn as a message of its own.
             Some("dequeue") if !self.queued.is_empty() => {
-                let (_, id) = self.queued.remove(0);
-                self.events.push(Event::Gone(vec![id]));
+                let (_, id, ours) = self.queued.remove(0);
+                if !ours {
+                    self.events.push(Event::Gone(vec![id]));
+                }
             }
             // Taken into the turn that runs.
             Some("remove") => {
-                if let Some(at) = self.queued.iter().position(|(queued, _)| *queued == words) {
-                    self.queued.remove(at);
+                if let Some(at) = self.queued.iter().position(|(queued, _, _)| *queued == words) {
+                    let (_, _, ours) = self.queued.remove(at);
+                    if ours {
+                        self.claim(&words, false);
+                    }
                     self.absorbed.push(words);
                 }
             }
@@ -386,12 +451,15 @@ impl Transcript {
         if attachment.str("type") != Some("queued_command") || attachment.get("origin").and_then(|o| o.str("kind")).is_some_and(|k| k != "human") {
             return;
         }
-        let words = attachment.str("prompt").unwrap_or_default().to_owned();
+        let words = unpaste(attachment.str("prompt").unwrap_or_default());
         if let Some(at) = self.absorbed.iter().position(|a| *a == words) {
             self.absorbed.remove(at);
             return;
         }
         // Taken in, never told queued.
+        if self.claim(&words, false).is_some() {
+            return;
+        }
         let id = format!("u-{}", attachment.str("source_uuid").or_else(|| record.str("uuid")).unwrap_or_default());
         let mut user = J::obj().with("id", id).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
         if let Some(turn) = self.turn_id() {
@@ -498,6 +566,14 @@ mod tests {
         assert!(step.contains(r#""state":"refused""#), "{step}");
         let turn = text.iter().find(|t| t.contains(r#""id":"t-u2""#)).unwrap();
         assert!(turn.contains(r#""end":"stopped""#), "{turn}");
+    }
+
+    #[test]
+    fn what_was_pasted_is_read_as_typed() {
+        let pasted = "\n\n<pasted_content id=\"4243\">\nline 1\nline 2\n</pasted_content id=\"4243\">\n";
+        assert_eq!(unpaste(pasted), "line 1\nline 2");
+        assert_eq!(unpaste("see <pasted_content id=\"1\">\na\n</pasted_content id=\"1\"> and b"), "see a and b");
+        assert_eq!(unpaste("plain <b>"), "plain <b>");
     }
 
     #[test]

@@ -679,7 +679,7 @@ fn render(id: &str, path: &str, theme: Option<&str>) -> Result<(), String> {
 }
 
 /// A Terminal's screen as it is now, shown to a viewer.
-fn screen_of(id: &str) -> Result<vt::Screen, String> {
+pub(crate) fn screen_of(id: &str) -> Result<vt::Screen, String> {
     let id = id.parse().map_err(|_| format!("not a terminal id: {id}"))?;
     let mut stream = cli::connect_running().map_err(|e| e.to_string())?.ok_or("no Core is running")?;
     wire::send(&mut stream, &Request::Attach { id }.encode()).map_err(|e| e.to_string())?;
