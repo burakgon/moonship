@@ -757,6 +757,11 @@ internal enum class G(vararg val paths: String) {
         "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
         "M3 3v5h5",
     ),
+    RotateCcwClock(
+        "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
+        "M3 3v5h5",
+        "M12 7v5l4 2",
+    ),
     RotateCw(
         "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8",
         "M21 3v5h-5",

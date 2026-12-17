@@ -251,7 +251,8 @@ class Request private constructor(
         57 -> 90_000L
         // Allow the host to finish the confirmed operation and send its receipt.
         56 -> when (directoryOperation) {
-            "ship", "pr", "bases" -> 80_000L
+            // Another computer reads its agents' files first, or opens the one that goes on.
+            "ship", "pr", "bases", "conversations", "resume" -> 80_000L
             "create", "delete", "push", "commit" -> 155_000L
             else -> 20_000L
         }
@@ -260,7 +261,7 @@ class Request private constructor(
     internal val blocksRecovery get() = when (tag) {
         8, 11, 21, 39, 42 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
-        56 -> directoryOperation !in setOf("list", "ship", "bases")
+        56 -> directoryOperation !in setOf("list", "ship", "bases", "conversations")
         else -> true
     }
     internal val blocksUpgrade get() = tag != 8 && tag != 21
