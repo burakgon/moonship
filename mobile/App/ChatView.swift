@@ -61,7 +61,7 @@ struct ChatView: View {
             // place. The feed keeps 120 points while the card has what it needs.
             let ask = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
                 .first
-            if let ask, ask["of"]?.string == "choose" {
+            if let ask, ask["of"]?.string == "choose", ask["action"]?["id"]?.string != "terminal" {
                 ChatQuestionCard(item: ask, feed: feed, room: feedHeight + cardHeight - 120, typing: typing)
                     .frame(maxWidth: 720).id(ask.id).modifier(Measured(height: $cardHeight))
                     .layoutPriority(1)
@@ -72,19 +72,32 @@ struct ChatView: View {
                         // The card has the room before the feed: the feed gives way to nothing.
                         .layoutPriority(1)
                 }
-                ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
+                // A followed conversation is written to in its Terminal until
+                // the computer says it can take a message here.
+                if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
+                    ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
+                } else {
+                    ChatFollowStop(feed: feed)
+                }
             }
         }
         .background(Color(rgb: theme.background))
         .onAppear {
             feed.attach(host.bridge)
+            let id = terminal.id
+            weak let computer = host
+            feed.showTerminal = { computer?.showTalk(id, as: .terminal, choosing: false) }
             // What waited on this phone goes, also where a question stands in
             // the composer's place.
-            if let chat = terminal.chatID { feed.resume(chat: chat) }
+            if let chat = terminal.conversation { feed.resume(chat: chat) }
         }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
-        .onChange(of: terminal.chatID) {
-            if let chat = terminal.chatID { feed.resume(chat: chat) }
+        .onChange(of: terminal.conversation) {
+            if let chat = terminal.conversation { feed.resume(chat: chat) }
+        }
+        // A followed conversation that ended gives the Terminal back.
+        .onChange(of: terminal.chatID == nil && (feed.gone || feed.state?.phase == "ended"), initial: true) {
+            if $1 { host.endTalk(terminal.id) }
         }
         // A card that comes while nothing is written gets the room the
         // keyboard took; words being written keep it up.
@@ -233,14 +246,15 @@ struct ChatBubble: View {
                     )
                     .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failed)
                     Button("Send Again") {
-                        if let chat = terminal.chatID { feed.send(item.text, after: false, chat: chat) }
+                        if let chat = terminal.conversation { feed.send(item.text, after: false, chat: chat) }
                     }
                     .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
                 }
                 .font(.caption)
             default: EmptyView()
             }
-            if let by = item["by"]?.string, by != UIDevice.current.name {
+            // Who wrote it, where it was someone else: a followed conversation is written to in its Terminal.
+            if let by = item["by"]?.string, by != UIDevice.current.name, by != "Terminal" || terminal.chatID != nil {
                 Text(verbatim: by).font(.caption).foregroundStyle(Ink.tertiary)
             }
         }
@@ -520,7 +534,9 @@ struct ChatNote: View {
                     item["tone"]?.string == "bad"
                         ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : .primary)
             if let action = item["action"]?.object, let id = action["id"]?.string, let name = action["name"]?.string {
-                Button(name) {
+                // "Show Terminal" is the app's own: the view turns, nothing is sent.
+                Button(id == "terminal" ? String(localized: "Show Terminal") : name) {
+                    if id == "terminal" { return feed.showTerminal() }
                     Task { try? await feed.session.request(["do": "act", "id": item.id, "action": id]) }
                 }
                 .buttonStyle(.bordered).chatFont(size: 14.5, weight: .medium)
@@ -614,5 +630,29 @@ private struct Measured: ViewModifier {
                 height = $0
             }
             .onDisappear { height = 0 }
+    }
+}
+
+/// The foot of a followed conversation that takes no message here: Stop
+/// while it works, as one Esc in its Terminal.
+struct ChatFollowStop: View {
+    let feed: ChatFeed
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let working = ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "")
+        if working && feed.state?.can.contains("stop") == true {
+            HStack {
+                Spacer()
+                Button("Stop", systemImage: "stop.fill") {
+                    Task { try? await feed.session.request(["do": "stop"]) }
+                }
+                .labelStyle(.iconOnly).chatFont(size: 14)
+                .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
+                .background(Color.primary, in: .circle)
+                .accessibilityIdentifier("chat-stop")
+            }
+            .frame(maxWidth: 720).padding(.horizontal, 26).padding(.bottom, 10)
+        }
     }
 }

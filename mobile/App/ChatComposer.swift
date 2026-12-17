@@ -104,7 +104,7 @@ struct ChatComposer: View {
     @State private var paths: [String]?
     var focused: FocusState<Bool>.Binding
 
-    private var chat: String { terminal.chatID ?? "" }
+    private var chat: String { terminal.conversation ?? "" }
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
 
     private var placeholder: String {
@@ -366,7 +366,7 @@ struct ChatComposer: View {
         let after = asked || trusting
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = attached
-        guard !words.isEmpty || !files.isEmpty, let chat = terminal.chatID else { return }
+        guard !words.isEmpty || !files.isEmpty, let chat = terminal.conversation else { return }
         sending = true
         Task {
             defer { sending = false }

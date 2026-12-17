@@ -3683,11 +3683,11 @@ final class Flows: XCTestCase {
         write("wait for it", in: message)
         XCTAssertTrue(element("chat-stop").waitForExistence(timeout: 10), app.debugDescription)
         let other = button("change-form")
-        XCTAssertEqual(other.label, "Continue as Terminal")
+        XCTAssertEqual(other.label, "Show Terminal")
         other.tap()
         XCTAssertTrue(said("Claude Code is not done yet.").waitForExistence(timeout: 5), app.debugDescription)
         capture("A chat not done yet", fold: false)
-        button("Stop and Continue as Terminal").tap()
+        button("Stop and Show Terminal").tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -3699,7 +3699,7 @@ final class Flows: XCTestCase {
         capture("As a Terminal", fold: false)
         // The menu has it in words, too.
         button("workspace-menu").tap()
-        button("Continue as Chat").tap()
+        button("Show as Chat").tap()
         XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(said("You said: wait for it").waitForExistence(timeout: 20), app.debugDescription)
         capture("Back as a chat", fold: false)
@@ -3905,6 +3905,89 @@ final class Flows: XCTestCase {
     }
 
     /// The app on the fixture's long chat, its feed in sight.
+    /// Claude Code followed in its Terminal (MS_TEST_CHAT_PLAY=follow: a
+    /// played chat the app reads as followed, -MoonshipTestTalks): a chat at
+    /// once, its Terminal and back without a question while it goes on, the
+    /// key bar with the Terminal only; what the chat can't show, there.
+    func testAFollowedConversationIsShownAsAChatOrItsTerminalWhileItGoesOn() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "follow" else {
+            throw XCTSkip("Play the followed conversation in the fixture (MS_TEST_CHAT_PLAY=follow).")
+        }
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipTestTalks", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
+        openShellWorkspace()
+        let tab = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Claude Code'")
+        ).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
+        if tab.frame.maxX > app.windows.firstMatch.frame.maxX - 44 {
+            button("workspace-tab-3").press(forDuration: 0.05, thenDragTo: button("workspace-tab-1"))
+        }
+        tab.tap()
+        // A chat at once: written to in its Terminal, so no field here; Stop while it works.
+        let feed = element("chat-feed")
+        XCTAssertTrue(feed.waitForExistence(timeout: 10), app.debugDescription)
+        let streaming = said("Measuring the list first")
+        XCTAssertTrue(streaming.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(element("chat-field").exists)
+        XCTAssertTrue(app.buttons["chat-stop"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["keyboard"].exists)
+        // Written in its Terminal, as nearly all of it is: not said under each message.
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == 'Terminal'")).firstMatch.exists)
+        let change = button("change-form")
+        XCTAssertEqual(change.label, "Show Terminal")
+        capture("Followed, as a chat", fold: false)
+        // The last word streamed so far.
+        func last() -> Int {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'word'")).allElementsBoundByIndex
+                .compactMap { $0.label.split(separator: " ").last.flatMap { Int($0.dropFirst(4)) } }.max() ?? 0
+        }
+        let before = last()
+        // Its Terminal at once, no question; the key bar comes with it.
+        change.tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.sheets.firstMatch.exists || app.alerts.firstMatch.exists, app.debugDescription)
+        XCTAssertFalse(feed.exists)
+        XCTAssertEqual(button("change-form").label, "Show as Chat")
+        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("Followed, as its Terminal", fold: false)
+        sleep(3)
+        // Back: it went on meanwhile, nothing stopped.
+        button("change-form").tap()
+        XCTAssertTrue(feed.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(said("word\(before + 5)").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["chat-stop"].exists, app.debugDescription)
+        // A note the chat can't show in full opens the Terminal.
+        let note = app.buttons.matching(NSPredicate(format: "label == 'Show Terminal'")).allElementsBoundByIndex
+            .first { $0.identifier != "change-form" }
+        XCTAssertNotNil(note, app.debugDescription)
+        // Stopped; the next turn asks what only its Terminal can answer.
+        button("chat-stop").tap()
+        XCTAssertTrue(said("Stopped after").waitForExistence(timeout: 10), app.debugDescription)
+        let card = app.buttons["ask-terminal"]
+        XCTAssertTrue(card.waitForExistence(timeout: 90), app.debugDescription)
+        capture("Followed, a card for its Terminal", fold: false)
+        card.tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(button("change-form").label, "Show as Chat")
+        // Once it can take a message here, the field stands as in any chat.
+        button("change-form").tap()
+        let field = element("chat-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.tap()
+        app.typeText("Keep the benches")
+        button("chat-send").tap()
+        XCTAssertTrue(said("Keep the benches").waitForExistence(timeout: 10), app.debugDescription)
+        capture("Followed, written to here", fold: false)
+    }
+
     private func openLongChat(arguments: [String]) throws -> XCUIElement {
         guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "1" else {
             throw XCTSkip("Play the long chat in the fixture (MS_TEST_CHAT_PLAY=1).")

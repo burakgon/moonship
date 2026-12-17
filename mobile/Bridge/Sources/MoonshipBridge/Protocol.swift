@@ -56,6 +56,10 @@ public struct Sidebar: Sendable, Equatable {
     public var projectsRevision: UInt64 = 0
     /// The Terminals whose program is a chat, with the chat's id.
     public var chats: [TerminalID: String] = [:]
+    /// The Terminals whose program's conversation can be shown as a chat
+    /// while the program goes on (0.19), with the agent's session: `Chat`
+    /// opens it as for a chat.
+    public var talks: [TerminalID: String] = [:]
     public init() {}
 
     public var ordered: [TerminalID] {
@@ -558,6 +562,14 @@ struct Reader {
                 guard ids.contains(id), layout.chats.updateValue(chat, forKey: id) == nil else {
                     throw BridgeFailure.malformed
                 }
+            }
+        }
+        if available > 0 {
+            for _ in 0..<(try count(stride: 8)) {
+                let id = try u32()
+                let session = try string()
+                guard ids.contains(id), layout.chats[id] == nil, layout.talks.updateValue(session, forKey: id) == nil
+                else { throw BridgeFailure.malformed }
             }
         }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }

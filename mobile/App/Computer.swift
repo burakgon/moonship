@@ -1116,6 +1116,14 @@ final class Computer: Identifiable {
     }
 
     private func accept(_ update: Sidebar) {
+        var update = update
+        #if DEBUG
+            // A stand-in for a computer of 0.19: its chats are followed conversations.
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestTalks") {
+                update.talks.merge(update.chats) { talk, _ in talk }
+                update.chats = [:]
+            }
+        #endif
         let newLink = !seenSidebar
         if newLink {
             established()
@@ -1128,6 +1136,7 @@ final class Computer: Identifiable {
         if layout != update { layout = update }
         let order = update.ordered
         let ids = Set(order)
+        let known = Set(terminals.keys)
         if let earlyScreen {
             if showing && !background, earlyScreen.id == selected, ids.contains(earlyScreen.id) {
                 terminals[earlyScreen.id] = earlyScreen
@@ -1147,6 +1156,8 @@ final class Computer: Identifiable {
             selected = update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first
             saveSelection()
         }
+        // The tab the app opens on comes into view with what the computer first says of it.
+        if let selected, !known.contains(selected) { enterTalk(selected) }
         if newLink && showing && !background { waitingForGrid = selected }
         reconcile()
         if refreshProjects {
@@ -1221,6 +1232,7 @@ final class Computer: Identifiable {
         documentID = document
         projects.remember(id)
         let previousSize = showing && group?.ids.count == 1 ? selectedTerminal?.grid : nil
+        let entering = selected != id || terminal.talkForm == nil
         if selected != id {
             waitingForGrid = nil
             lostAt = nil
@@ -1239,6 +1251,7 @@ final class Computer: Identifiable {
             }
             saveSelection()
         }
+        if entering { enterTalk(id) }
         // The sidebar may reveal a hidden workspace synchronously in
         // onSelect. Let the first visible reconciliation claim it once.
         fitOnShow = true

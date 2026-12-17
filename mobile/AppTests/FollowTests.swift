@@ -1,0 +1,78 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+/// A Terminal's conversation shown as a chat while its program goes on
+/// (0.19): the view is the phone's own, and it never turns by itself.
+@MainActor @Suite struct FollowedConversations {
+    /// A computer that follows the conversations in Terminals 4 and 5.
+    private func computer() -> Computer {
+        let host = Computer(Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test")))
+        var layout = Sidebar()
+        layout.rows = [.terminal(4), .terminal(5), .terminal(6)]
+        layout.talks = [4: "a", 5: "b"]
+        host.layout = layout
+        for id: TerminalID in [4, 5, 6] { host.terminals[id] = Terminal(id: id, host: host) }
+        return host
+    }
+
+    @Test func aFollowedConversationOpensAsAChatAndTheLastChoiceOpensTheNext() {
+        let host = computer()
+        host.select(4)
+        #expect(host.terminals[4]?.talkShown == true && host.terminals[4]?.talkSwitch == .terminal)
+        host.showTalk(4, as: .terminal)
+        #expect(host.terminals[4]?.talkShown == false && host.profile.talkForm == "terminal")
+        host.select(5)
+        #expect(host.terminals[5]?.talkShown == false && host.terminals[5]?.talkSwitch == .chat)
+        host.showTalk(5, as: .chat)
+        // Each keeps its own: 4 as its Terminal, 5 as a chat.
+        host.select(4)
+        #expect(host.terminals[4]?.talkShown == false && host.profile.talkForm == nil)
+        host.select(5)
+        #expect(host.terminals[5]?.talkShown == true)
+        // "Show Terminal" on a card turns the view, not what opens next.
+        host.showTalk(5, as: .terminal, choosing: false)
+        #expect(host.terminals[5]?.talkShown == false && host.profile.talkForm == nil)
+        // A Terminal nobody follows is shown as itself, with no switch.
+        host.select(6)
+        #expect(host.terminals[6]?.talkShown == false && host.terminals[6]?.talkSwitch == nil)
+    }
+
+    @Test func theViewHoldsWhileTheTabIsInViewWhateverTheComputerNames() {
+        let host = computer()
+        host.select(4)
+        // A reconnection or /clear: it isn't named for a moment. The chat stays, and the switch back with it.
+        host.layout.talks = [:]
+        host.select(4)
+        #expect(host.terminals[4]?.talkShown == true && host.terminals[4]?.talkSwitch == .terminal)
+        // Named late, in view: only the switch comes.
+        host.select(6)
+        host.layout.talks = [6: "c"]
+        #expect(host.terminals[6]?.talkShown == false && host.terminals[6]?.talkSwitch == .chat)
+        // Left and come back to: as it is followed now.
+        host.select(4)
+        #expect(host.terminals[4]?.talkShown == false && host.terminals[4]?.talkSwitch == nil)
+        host.select(6)
+        #expect(host.terminals[6]?.talkShown == true)
+        // Ended: the Terminal shows again.
+        host.endTalk(6)
+        #expect(host.terminals[6]?.talkShown == false)
+        // A chat of its own is no followed conversation: "Continue as Chat" stays its own.
+        host.layout.talks = [4: "a"]
+        host.layout.chats = [4: "0123456789abcdef0123456789abcdef"]
+        #expect(host.terminals[4]?.followed == false && host.terminals[4]?.talkSwitch == nil)
+    }
+
+    @Test func aComputerSavedBeforeHasNoFormForFollowedConversations() throws {
+        var saved = Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test"))
+        saved.talkForm = "terminal"
+        var json = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        #expect(json["talkForm"] as? String == "terminal")
+        json["talkForm"] = nil
+        let before = try JSONDecoder().decode(Profile.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(before.talkForm == nil && Computer(before).talkDefault == .chat)
+    }
+}

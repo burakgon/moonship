@@ -81,6 +81,8 @@ struct Profile: Identifiable, Equatable, Codable {
     var mosh: Bool?
     var usesMosh: Bool { mosh == true && route == nil && mode != .moonship }
     var remote: ShellLayout?
+    /// The form a followed conversation opens in: the last one chosen; nil, a chat.
+    var talkForm: String?
     var defaultSession: String { firstSession?.isEmpty == false ? firstSession ?? "moonship" : "moonship" }
 
     // An account can have multiple SSH services on the same host. Use

@@ -112,8 +112,12 @@ struct TerminalMenu: View {
         Button("Screens", systemImage: "display") { fleet.panel = .live(host.id, nil) }
         Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }
         Divider()
-        if let form = host.otherForm(of: id) {
-            Button(form.title, systemImage: form.symbol) { fleet.changeForm(host, id) }
+        if let form = host.terminals[id]?.talkSwitch {
+            Button(form.shown, systemImage: form.symbol) { host.showTalk(id, as: form) }
+        } else if let form = host.otherForm(of: id) {
+            Button(form.title(chat: host.terminals[id]?.chatID != nil), systemImage: form.symbol) {
+                fleet.changeForm(host, id)
+            }
         }
         Button("Rename tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
         Button("Close tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
@@ -125,8 +129,36 @@ struct TerminalMenu: View {
 enum ConversationForm: String {
     case chat, terminal
 
-    var title: LocalizedStringKey { self == .chat ? "Continue as Chat" : "Continue as Terminal" }
+    /// A followed conversation is only shown in the other form: nothing stops.
+    var shown: LocalizedStringKey { self == .chat ? "Show as Chat" : "Show Terminal" }
+    /// A chat's other form has the same words; what it costs, the question
+    /// says. A Terminal of Claude Code on a computer before 0.19 goes on as a
+    /// chat.
+    func title(chat: Bool) -> LocalizedStringKey { chat ? shown : "Continue as Chat" }
+    /// The question's yes, while the agent works.
+    func stop(chat: Bool) -> LocalizedStringKey {
+        guard chat else { return "Stop and Continue as Chat" }
+        return self == .chat ? "Stop and Show as Chat" : "Stop and Show Terminal"
+    }
     var symbol: String { self == .chat ? "bubble.left.and.text.bubble.right" : "apple.terminal" }
+}
+
+extension Terminal {
+    /// Its program's conversation goes on there and the computer can show it
+    /// as a chat (0.19): a chat of its own is not followed.
+    var followed: Bool { chatID == nil && host?.layout.talks[id] != nil }
+
+    /// The chat view covers the Terminal: a chat in its chat form, or a
+    /// followed conversation shown as one.
+    var showsChatView: Bool { talkShown || chatForm == "chat" }
+
+    /// What this phone keeps written words under: the chat's id, or the
+    /// followed conversation's session.
+    var conversation: String? { chatID ?? host?.layout.talks[id] }
+
+    /// The view a press shows: while the chat view is up, also when the
+    /// computer stops naming the Terminal for a moment.
+    var talkSwitch: ConversationForm? { talkShown ? .terminal : followed ? .chat : nil }
 }
 
 extension Computer {
@@ -136,7 +168,56 @@ extension Computer {
     func otherForm(of id: TerminalID) -> ConversationForm? {
         guard let terminal = terminals[id], terminal.facts.exitStatus == nil else { return nil }
         if let form = terminal.chatForm { return form == "chat" ? .terminal : .chat }
+        // A followed one has the switch instead.
+        guard !terminal.followed else { return nil }
         return AgentName.program(terminal.facts) == "claude" && canChat("claude") ? .chat : nil
+    }
+
+    /// The form a followed conversation opens in here: the last one chosen.
+    var talkDefault: ConversationForm { profile.talkForm == "terminal" ? .terminal : .chat }
+
+    /// A tab comes into view: its followed conversation shows in the form it
+    /// had, or this computer's default; anything else, as the Terminal. Not
+    /// called again while it stays in view, so the view never turns by itself.
+    func enterTalk(_ id: TerminalID) {
+        guard let terminal = terminals[id] else { return }
+        guard terminal.followed else {
+            terminal.talkShown = false
+            return
+        }
+        let form = terminal.talkForm ?? talkDefault
+        terminal.talkForm = form
+        terminal.forgetEndedChat()
+        show(terminal, form)
+    }
+
+    /// A person switches the view: nothing goes to the computer. The form is
+    /// kept for the Terminal and, chosen with the switch, is the next default.
+    func showTalk(_ id: TerminalID, as form: ConversationForm, choosing: Bool = true) {
+        guard let terminal = terminals[id] else { return }
+        terminal.talkForm = form
+        show(terminal, form)
+        guard choosing else { return }
+        let saved = form == .terminal ? "terminal" : nil
+        if profile.talkForm != saved {
+            profile.talkForm = saved
+            changed?()
+        }
+    }
+
+    /// The followed conversation ended: the Terminal shows again.
+    func endTalk(_ id: TerminalID) {
+        guard let terminal = terminals[id], terminal.talkShown else { return }
+        show(terminal, .terminal)
+    }
+
+    private func show(_ terminal: Terminal, _ form: ConversationForm) {
+        guard terminal.talkShown != (form == .chat) else { return }
+        // Keys held on the Terminal end there; the field has a keyboard of its own.
+        terminal.endKeyPresses()
+        terminal.keyboard = false
+        if form == .chat && terminal.isFinding { terminal.endFind() }
+        terminal.talkShown = form == .chat
     }
 
     /// Whether the agent in a tab works or waits for an answer: a change of
@@ -215,25 +296,32 @@ struct FormButton: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        if let form = host.otherForm(of: terminal.id) {
-            let question = fleet.formQuestion.flatMap {
-                $0.terminal == terminal.id && $0.computer == host.id ? $0 : nil
-            }
-            Button(form.title, systemImage: form.symbol) { fleet.changeForm(host, terminal.id) }
-                .tint(.primary).disabled(!host.canInteract)
-                .accessibilityIdentifier("change-form")
-                .confirmationDialog(
-                    "\(AgentName.title(terminal.facts)) is not done yet.",
-                    isPresented: Binding(get: { question != nil }, set: { if !$0 { fleet.formQuestion = nil } }),
-                    titleVisibility: .visible, presenting: question
-                ) { question in
-                    Button(question.form == .chat ? "Stop and Continue as Chat" : "Stop and Continue as Terminal") {
-                        fleet.answer(question)
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: { _ in
-                    Text("This stops what it does now. The conversation goes on from there.")
+        let question = fleet.formQuestion.flatMap {
+            $0.terminal == terminal.id && $0.computer == host.id ? $0 : nil
+        }
+        Group {
+            // A followed conversation: the view only, at once, also offline.
+            if let form = terminal.talkSwitch {
+                Button(form.shown, systemImage: form.symbol) { host.showTalk(terminal.id, as: form) }
+                    .tint(.primary)
+            } else if let form = host.otherForm(of: terminal.id) {
+                Button(form.title(chat: terminal.chatID != nil), systemImage: form.symbol) {
+                    fleet.changeForm(host, terminal.id)
                 }
+                .tint(.primary).disabled(!host.canInteract)
+            }
+        }
+        .accessibilityIdentifier("change-form")
+        // The menu's "Continue as Chat" asks here, too.
+        .confirmationDialog(
+            "\(AgentName.title(terminal.facts)) is not done yet.",
+            isPresented: Binding(get: { question != nil }, set: { if !$0 { fleet.formQuestion = nil } }),
+            titleVisibility: .visible, presenting: question
+        ) { question in
+            Button(question.form.stop(chat: terminal.chatID != nil)) { fleet.answer(question) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This stops what it does now. The conversation goes on from there.")
         }
     }
 }

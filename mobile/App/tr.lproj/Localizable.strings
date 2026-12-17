@@ -1032,6 +1032,10 @@
 "Chat" = "Sohbet";
 "Continue as Chat" = "Sohbet Olarak Sürdür";
 "Continue as Terminal" = "Terminalde Sürdür";
+"Show as Chat" = "Sohbet Olarak Göster";
+"Show Terminal" = "Terminali Göster";
+"Stop and Show as Chat" = "Durdur ve Sohbet Olarak Göster";
+"Stop and Show Terminal" = "Durdur ve Terminali Göster";
 "Form" = "Biçim";
 "Not trusted: %@" = "Güvenilmedi: %@";
 "Send Again" = "Yeniden Gönder";

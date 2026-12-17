@@ -468,6 +468,18 @@ struct ChatApprovalCard: View {
                         .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityIdentifier("ask-allow")
                 }
+                // A followed conversation's card without choices is answered in its Terminal.
+                if choices.isEmpty, asked["action"]?["id"]?.string == "terminal" {
+                    Button {
+                        feed.showTerminal()
+                    } label: {
+                        label(String(localized: "Show Terminal"), height: 48)
+                    }
+                    .buttonStyle(.plain).chatFont(size: 16, weight: .semibold)
+                    .foregroundStyle(Color(rgb: theme.background))
+                    .background(Color.primary, in: .rect(cornerRadius: 14))
+                    .accessibilityIdentifier("ask-terminal")
+                }
             }
             .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .onGeometryChange(for: CGFloat.self) {
@@ -710,6 +722,7 @@ struct ChatBlocked: View {
                 action: String(localized: "Sign In in Terminal")
             ) {
                 // Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
+                if feed.state?["follows"]?.bool == true { return feed.showTerminal() }
                 Task { try? await feed.session.request(["do": "form", "form": "terminal"]) }
             }
         } else if let limit = feed.state?["limit"], let until = limit["until"]?.number,

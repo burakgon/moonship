@@ -118,9 +118,15 @@
                     for _ in 0..<100 {
                         try? await Task.sleep(for: .milliseconds(100))
                         guard let self, let host else { return }
-                        if let chat = host.layout.chats.keys.sorted().first, host.terminals[chat] != nil {
+                        if let chat = host.layout.chats.keys.min() ?? host.layout.talks.keys.min(),
+                            host.terminals[chat] != nil
+                        {
                             self.select(host, chat)
                             self.compactColumn = .detail
+                            // -MoonshipTestShowTerminal: a followed conversation, as its Terminal.
+                            if ProcessInfo.processInfo.arguments.contains("-MoonshipTestShowTerminal") {
+                                host.showTalk(chat, as: .terminal)
+                            }
                             // -MoonshipTestLandscape: the phone on its side, where the
                             // tool can't turn the simulator.
                             if ProcessInfo.processInfo.arguments.contains("-MoonshipTestLandscape") {
