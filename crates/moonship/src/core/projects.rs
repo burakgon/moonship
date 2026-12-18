@@ -204,7 +204,7 @@ impl Core {
             false => self.resumed(trusted, &shell, &env, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?,
         };
         let through = profile.map(|profile| profile.id());
-        let terminal = self.open_in(&argv, folder, &env, None, Some(&workspace), through.as_deref()).map_err(|e| match e.kind() {
+        let terminal = self.open_in(&argv, folder, &env, None, Some(&workspace), through.as_deref().map(crate::profiles::Through::plain)).map_err(|e| match e.kind() {
             std::io::ErrorKind::Other => e.to_string(),
             _ => "Cannot start the shell. Check the settings on this computer.".into(),
         })?;

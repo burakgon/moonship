@@ -267,6 +267,8 @@ pub struct Layout {
     /// what comes back after a reboot, or goes on in its place as a chat or
     /// in a Terminal, is the same agent in the same home.
     profiles: BTreeMap<u32, String>,
+    /// The arguments each of those starts was given of its own.
+    extras: BTreeMap<u32, String>,
     /// The Status guessed for each Agent that asks for attention but
     /// reports no Status, with what it asked for.
     inferred: BTreeMap<u32, (vt::Status, String)>,
@@ -534,6 +536,7 @@ impl Layout {
         self.marks.remove(&id);
         self.programs.remove(&id);
         self.profiles.remove(&id);
+        self.extras.remove(&id);
         self.inferred.remove(&id);
         self.since.remove(&id);
         self.fronts.remove(&id);
@@ -709,9 +712,21 @@ impl Layout {
         self.programs.insert(id, program);
     }
 
-    /// Notes the profile Terminal `id`'s agent was started through.
-    pub fn set_profile(&mut self, id: u32, profile: String) {
+    /// Notes the profile Terminal `id`'s agent was started through, and
+    /// the arguments that start was given of its own.
+    pub fn set_profile(&mut self, id: u32, profile: String, extras: String) {
         self.profiles.insert(id, profile);
+        if extras.is_empty() {
+            self.extras.remove(&id);
+        } else {
+            self.extras.insert(id, extras);
+        }
+    }
+
+    /// The arguments the start of Terminal `id`'s agent was given of its
+    /// own; empty if none.
+    pub fn extras(&self, id: u32) -> &str {
+        self.extras.get(&id).map_or("", String::as_str)
     }
 
     /// The profile Terminal `id`'s agent was started through; empty if none.
@@ -886,6 +901,7 @@ impl Layout {
             chats: self.chats(),
             talks: self.talks(),
             since: self.since.iter().filter(|(_, (_, since))| *since > 0).map(|(&id, &(_, since))| (id, since)).collect(),
+            profiles: self.profiles.iter().filter(|(_, profile)| profile.contains('@')).map(|(&id, profile)| (id, profile.clone())).collect(),
             clock: 0,
         }
     }
@@ -999,7 +1015,7 @@ impl Layout {
             .filter(|(_, by)| !by.is_empty())
             .collect();
         let mut saved = Layout {
-            rows, pinned, focus, folders, workspaces: self.workspaces.clone(), resumes, names, profiles,
+            rows, pinned, focus, folders, workspaces: self.workspaces.clone(), resumes, names, profiles, extras: self.extras.clone(),
             helpers: self.helpers.clone(), ..Layout::default()
         };
         // The Ask of a bot from before 0.17, which is still open. Reopening
@@ -1183,7 +1199,7 @@ impl Layout {
         if version >= 15 {
             w.u32(self.profiles.len() as u32);
             for (&id, profile) in &self.profiles {
-                w.u32(id).str(profile);
+                w.u32(id).str(profile).str(self.extras(id));
             }
         }
         w.finish()
@@ -1309,7 +1325,8 @@ impl Layout {
         }
         if version >= 15 {
             for _ in 0..r.u32()? {
-                layout.profiles.insert(r.u32()?, r.str()?);
+                let (id, profile, extras) = (r.u32()?, r.str()?, r.str()?);
+                layout.set_profile(id, profile, extras);
             }
         }
         // Each Terminal sits in one place.
@@ -1556,6 +1573,10 @@ pub struct Sidebar {
     pub since: Vec<(u32, u64)>,
     /// That clock, as this is told. Another computer's may be hours off.
     pub clock: u64,
+    /// Each Terminal whose agent was started through a profile other than
+    /// the agent's own, with that profile's id. After the clock, where a
+    /// reader of 0.24 stops.
+    pub profiles: Vec<(u32, String)>,
 }
 
 impl Sidebar {
@@ -1602,8 +1623,15 @@ impl Sidebar {
         for &(id, since) in &self.since {
             w.u32(id).u64(since);
         }
-        // Last of all: a follower that is told only what is new leaves it out.
         w.u64(self.clock);
+        // Only where there is one, so that all else is told byte for byte
+        // as 0.24 told it.
+        if !self.profiles.is_empty() {
+            w.u32(self.profiles.len() as u32);
+            for (id, profile) in &self.profiles {
+                w.u32(*id).str(profile);
+            }
+        }
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -1635,7 +1663,12 @@ impl Sidebar {
             None => Vec::new(),
         };
         let clock = r.u64().unwrap_or_default();
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock })
+        let profiles = match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>()?,
+            Some(_) => return None,
+            None => Vec::new(),
+        };
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles })
     }
 }
 
@@ -1669,6 +1702,9 @@ impl fmt::Display for Sidebar {
         }
         if !self.talks.is_empty() {
             writeln!(f, "talks {}", list(&self.talks.iter().map(|(id, _)| *id).collect::<Vec<_>>()))?;
+        }
+        for (id, profile) in &self.profiles {
+            writeln!(f, "profile {id} {profile}")?;
         }
         Ok(())
     }
@@ -1802,6 +1838,31 @@ mod tests {
     }
 
     #[test]
+    fn which_profile_an_agent_runs_in_is_told_after_what_a_reader_of_before_reads() {
+        let plain = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], since: vec![(3, 5000)], clock: 5060, ..Sidebar::default() };
+        let told = Sidebar { profiles: vec![(4, "claude@work".to_owned())], ..plain.clone() };
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let (before, after) = (bytes(&plain), bytes(&told));
+        // With none, byte for byte as 0.24 told it: the clock is the end.
+        assert!(before.ends_with(&5060u64.to_le_bytes()));
+        // With one, it follows the clock, and a reader that stops there has all the rest.
+        let more = 4 + 4 + 4 + "claude@work".len();
+        assert_eq!(after.len(), before.len() + more);
+        assert_eq!(after[5..after.len() - more], before[5..]);
+        assert_eq!(Sidebar::read(&mut Reader(&after[5..])).as_ref(), Some(&told));
+        assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - more])).as_ref(), Some(&plain));
+        // A count that cannot be is no Sidebar.
+        let mut torn = after.clone();
+        let at = torn.len() - more;
+        torn[at..at + 4].copy_from_slice(&9u32.to_le_bytes());
+        assert_eq!(Sidebar::read(&mut Reader(&torn[5..])), None);
+    }
+
+    #[test]
     fn since_when_each_agent_is_as_it_is_comes_last_with_the_clock_it_is_told_by() {
         let talks = vec![(3, "0c1d2e3f-0000-4000-8000-000000000003".to_owned())];
         let sidebar = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], talks, since: vec![(3, 5000), (4, 4400)], clock: 5060, ..Sidebar::default() };
@@ -1830,7 +1891,10 @@ mod tests {
         let mut layout = Layout::default();
         layout.add(1);
         layout.add(2);
-        layout.set_profile(2, "claude@work".into());
+        layout.set_profile(2, "claude@work".into(), "--add-dir '/a b'".into());
+        // With the arguments its start was given, and told to who lists it.
+        assert_eq!(Layout::decode(&layout.encode()).unwrap().extras(2), "--add-dir '/a b'");
+        assert_eq!(layout.sidebar().profiles, [(2, "claude@work".to_owned())]);
         let read = Layout::decode(&layout.encode()).unwrap();
         assert_eq!((read.profile(1), read.profile(2)), ("", "claude@work"));
         assert_eq!(Layout::decode(&layout.restorable().encode()).unwrap().profile(2), "claude@work");

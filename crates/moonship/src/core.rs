@@ -207,7 +207,7 @@ impl Peer {
 /// have changed since.
 #[derive(Default)]
 struct Follower {
-    /// The Sidebar as it was last told, encoded.
+    /// The Sidebar as it was last told, encoded with its clock at rest.
     sidebar: Option<Vec<u8>>,
     /// Each Terminal's Facts as they were last told, encoded.
     facts: HashMap<u32, Vec<u8>>,
@@ -541,8 +541,9 @@ impl Core {
         let workspace = self.layout.workspaces.get(&id).cloned();
         let place = self.layout.place(id);
         // The same agent in the same home: its conversation is there.
-        let profile = Some(self.layout.profile(id).to_owned()).filter(|profile| !profile.is_empty());
-        match self.open_in(&argv, &folder, &[], None, workspace.as_deref(), profile.as_deref()) {
+        let profile = Some((self.layout.profile(id).to_owned(), self.layout.extras(id).to_owned())).filter(|(profile, _)| !profile.is_empty());
+        let through = profile.as_ref().map(|(profile, extras)| crate::profiles::Through { profile, extras });
+        match self.open_in(&argv, &folder, &[], None, workspace.as_deref(), through) {
             Ok(new) => {
                 let _ = self.layout.tab(new, place);
                 self.close(id);
@@ -809,7 +810,7 @@ impl Core {
             // What is resumed goes on as it was set up, in its profile's
             // home; the shell that follows it is none of the profile's.
             let profile = profiles.of(saved.profile(old));
-            let theirs: Vec<String> = profile.map(|profile| profile.environment().into_iter().map(|(name, _)| name).collect()).unwrap_or_default();
+            let theirs: Vec<String> = profile.map(|profile| profile.environment_with(saved.extras(old)).into_iter().map(|(name, _)| name).collect()).unwrap_or_default();
             // A program that told how to resume it comes back resumed, the
             // nearest to the Terminal's own of those that can: what they told
             // is a command Moonship trusts, heard by this user, and the
@@ -835,7 +836,8 @@ impl Core {
             let parent = saved.opener(old).and_then(|p| opened.get(&p));
             let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
                 .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
-            if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through.as_deref()) {
+            let through = through.as_deref().map(|profile| crate::profiles::Through { profile, extras: saved.extras(old) });
+            if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
                 // Keep the name of the lasting program, not the sh that
                 // waits for Resume and then execs it.
                 if let Some(name) = argv.first().and_then(|s| Path::new(s).file_name()) {
@@ -1289,6 +1291,23 @@ impl Core {
             Request::Programs => Reply::Text {
                 text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
             },
+            Request::Runs { profile } => {
+                // What runs a profile's agent, for who asks its own program
+                // of its plan on this computer: never over a Bridge.
+                let profiles = crate::profiles::read();
+                match profiles.offered(&crate::profiles::installed()).into_iter().find(|offered| offered.id() == profile) {
+                    Some(profile) => match profile.runs().or_else(|| profile.agent.program()) {
+                        Some(program) => Reply::Text {
+                            text: [profile.agent.name().to_owned(), program.to_string_lossy().into_owned()].into_iter()
+                                .chain(profile.variables().into_iter().map(|(name, value)| format!("{name}={value}")))
+                                .map(|line| line + "\n").collect(),
+                        },
+                        None => Reply::Failed { reason: format!("{} is not installed on this computer.", profile.agent.title()) },
+                    },
+                    None => Reply::Failed { reason: format!("There is no profile called {profile} on this computer.") },
+                }
+            }
+            Request::Usage { .. } => Reply::Failed { reason: "what a plan has left is told by the host".into() },
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
                 self.look_at_profiles();
@@ -1630,7 +1649,12 @@ impl Core {
         let fds: Vec<RawFd> = self.followers.keys().copied().collect();
         // All are told the same.
         let wanted = self.followers.values().any(|follower| layout_changed || follower.sidebar_due);
-        let sidebar = wanted.then(|| Reply::Sidebar(self.sidebar()).encode());
+        // As it is told, and with its clock at rest: that the clock goes
+        // on is no news.
+        let sidebar = wanted.then(|| {
+            let sidebar = self.sidebar();
+            (Reply::Sidebar(layout::Sidebar { clock: 0, ..sidebar.clone() }).encode(), Reply::Sidebar(sidebar).encode())
+        });
         for fd in fds {
             let Some(follower) = self.followers.get_mut(&fd) else { continue };
             follower.sidebar_due |= layout_changed;
@@ -1640,14 +1664,11 @@ impl Core {
             }
             let mut frames = Vec::new();
             if std::mem::take(&mut follower.sidebar_due)
-                && let Some(frame) = &sidebar
+                && let Some((resting, frame)) = &sidebar
+                && follower.sidebar.as_ref() != Some(resting)
             {
-                // That the clock at its end goes on is no news.
-                let news = |told: &Vec<u8>| told[..told.len() - 8] != frame[..frame.len() - 8];
-                if follower.sidebar.as_ref().is_none_or(news) {
-                    frames.extend_from_slice(frame);
-                    follower.sidebar = Some(frame.clone());
-                }
+                frames.extend_from_slice(frame);
+                follower.sidebar = Some(resting.clone());
             }
             for id in std::mem::take(&mut follower.due) {
                 let Some(t) = self.terminals.get(&id) else {
@@ -2260,7 +2281,7 @@ impl Core {
 
     /// Opens a Terminal that runs `argv`. `through` is the profile of the
     /// Terminal this one stands in for, where it does.
-    fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>, through: Option<&str>) -> io::Result<u32> {
+    fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>, through: Option<crate::profiles::Through>) -> io::Result<u32> {
         // `claude@work`, from any client and over a Bridge: the agent as
         // it was set up on this computer, the one place its file is read.
         let opener = parent.map_or("", |parent| self.layout.profile(parent));
@@ -2340,7 +2361,15 @@ impl Core {
         let program = argv.first().and_then(|name| Path::new(name).file_name());
         self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
         if let Some(profile) = profile {
-            self.layout.set_profile(id, profile.id);
+            // What the start said of the model and effort is how the
+            // profile starts from now on, whoever asks next.
+            for (key, value) in &profile.chosen {
+                let _ = crate::profiles::set(&profile.id, key, value);
+            }
+            if !profile.chosen.is_empty() {
+                self.look_at_profiles();
+            }
+            self.layout.set_profile(id, profile.id, profile.extras);
         }
         self.layout.set_folder(id, cwd.to_owned());
         if let Some(workspace) = workspace {

@@ -380,7 +380,7 @@ impl Core {
             // home; any other from its own, as it was set up.
             let through = Agent::offered(&question.agent)
                 .and_then(|agent| crate::profiles::read().alone(agent, self.layout.profile(parent)).map(crate::profiles::Profile::id));
-            self.open_in(&argv, &question.cwd, &env, (!tab).then_some(parent), workspace.as_deref(), through.as_deref()).map_err(|e| e.to_string())?;
+            self.open_in(&argv, &question.cwd, &env, (!tab).then_some(parent), workspace.as_deref(), through.as_deref().map(crate::profiles::Through::plain)).map_err(|e| e.to_string())?;
         }
         let turn = Turn {
             id,

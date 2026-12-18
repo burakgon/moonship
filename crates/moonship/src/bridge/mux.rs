@@ -993,7 +993,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } | Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Projects(_) | Request::Document(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
         Request::ToolContext { .. } | Request::ToolFolder { .. } | Request::ToolCall { .. } |
-        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } | Request::QuestionEvent { .. } => return Err(invalid()),
+        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } | Request::QuestionEvent { .. } | Request::Runs { .. } => return Err(invalid()),
         _ => {}
     }
     Ok(request.encode())

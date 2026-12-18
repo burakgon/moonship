@@ -9589,6 +9589,83 @@ fn an_agent_starts_as_its_profile_says_wherever_it_is_started_and_goes_on_so_aft
 }
 
 #[test]
+fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_the_profile_and_the_conversation_keep() {
+    let ms = Moonship::with_agents();
+    let dir = ms.dir.display().to_string();
+    write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
+    // Codex tells how to resume it in its own words.
+    let codex = PROFILED.replace("$(b64 claude),$(b64 --resume)", "$(b64 codex),$(b64 resume)");
+    assert_ne!(codex, PROFILED);
+    write_program(&ms.dir.join("bin/codex"), codex.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    let file = ms.dir.join("config/profiles");
+    std::fs::write(&file, format!("# Mine.\n[claude@work]\nhome = {dir}/homes/work\narguments = --chrome\nmodel = opus\neffort = low\n")).unwrap();
+    let ran = || std::fs::read_to_string(ms.dir.join("home/ran")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let reported = |id: &str| ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    let work = |words: &str| format!("ran {dir}/bin/claude {words} home={dir}/homes/work note=none proxy=none profile=claude@work told=nonenone");
+
+    // With nothing said it starts as its profile says.
+    let a = ms.open(&["agent:claude@work"]);
+    reported(&a);
+    assert_eq!(ran(), [work("<--chrome> <--model> <opus> <--effort> <low>")]);
+
+    // What this start says: the model and effort in the agent's own words,
+    // its arguments after the profile's.
+    let b = ms.open(&["agent:claude@work", "--model", "fable", "--effort", "high", "--", "--add-dir", "/a b"]);
+    reported(&b);
+    assert_eq!(ran()[1], work("<--chrome> <--add-dir> </a b> <--model> <fable> <--effort> <high>"));
+    // The model and effort are the profile's from then on, whoever starts
+    // it next and however; the arguments were that start's alone.
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text, format!("# Mine.\n[claude@work]\nhome = {dir}/homes/work\narguments = --chrome\nmodel = fable\neffort = high\n"));
+    let c = ms.open(&["claude@work"]);
+    reported(&c);
+    assert_eq!(ran()[2], work("<--chrome> <--model> <fable> <--effort> <high>"));
+    let told = ms.ok(&["profiles", "--json"]);
+    assert!(told.contains(r#""model":"fable","effort":"high""#), "{told}");
+
+    // An agent the file says nothing of is its own profile, in its own words.
+    let d = ms.open(&["agent:codex", "--model", "gpt-6", "--effort", "xhigh", "--", "--search"]);
+    reported(&d);
+    assert!(ran()[3].starts_with(&format!("ran {dir}/bin/codex <--search> <--model> <gpt-6> <-c> <model_reasoning_effort=\"xhigh\"> ")), "{:#?}", ran());
+    assert!(std::fs::read_to_string(&file).unwrap().ends_with("\n[codex]\nmodel = gpt-6\neffort = xhigh\n"));
+
+    // Which profile each runs in is told to who lists them: the agent's
+    // own is no news.
+    let layout = ms.ok(&["layout"]);
+    let profiles: Vec<&str> = layout.lines().filter(|line| line.starts_with("profile ")).collect();
+    assert_eq!(profiles, [format!("profile {a} claude@work"), format!("profile {b} claude@work"), format!("profile {c} claude@work")]);
+
+    // What cannot be started says why, and starts nothing.
+    for (words, why) in [
+        (&["agent:claude@work", "--", "--resume", "abc"][..], "--resume"),
+        (&["agent:claude@work", "--chrome"][..], "takes --model, --effort"),
+        (&["agent:claude@gone"][..], "There is no profile called claude@gone on this computer."),
+        (&["agent:nobody"][..], "is no agent"),
+    ] {
+        let args: Vec<&str> = ["open", "--"].iter().chain(words).copied().collect();
+        let refused = ms.run(&args);
+        assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains(why), "{words:?}: {refused:?}");
+    }
+    assert_eq!(ran().len(), 4);
+
+    // After a reboot each conversation goes on with the arguments its own
+    // start was given, and with the model it has.
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 4);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ran().len() < 8 {
+        assert!(Instant::now() < deadline, "not all came back resumed: {:#?}", ran());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut again: Vec<String> = ran()[4..].iter().filter(|line| line.contains("/bin/claude ")).cloned().collect();
+    again.sort();
+    let resumed = format!("<--resume> <{CONVERSATION}>");
+    assert_eq!(again, [work(&format!("<--chrome> <--add-dir> </a b> {resumed}")), work(&format!("<--chrome> {resumed}")), work(&format!("<--chrome> {resumed}"))]);
+    assert!(ran()[4..].iter().any(|line| line.starts_with(&format!("ran {dir}/bin/codex <--search> <resume> <{CONVERSATION}> "))), "{:#?}", ran());
+}
+
+#[test]
 fn the_profiles_of_a_computer_are_told_and_changed_by_a_command_and_what_is_wrong_is_told_by_its_line() {
     let ms = Moonship::with_agents();
     let file = ms.dir.join("config/profiles");
