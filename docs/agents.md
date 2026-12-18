@@ -30,7 +30,7 @@ Claude Code, Codex and Antigravity have two looks. In a **terminal** you work wi
 | Codex | From version 0.156 and from the first message on, also when started with options such as `--yolo` or `-m`. Model, effort and mode can be changed in the chat. One that runs by itself stays in the terminal, as with `-c`, `-p` or `--no-daemon`. What a sub-agent asks is answered there |
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
 
-**To start as a chat**, which Claude Code, Codex (from version 0.156) and Antigravity can, choose the form in the agent’s menu on the **New workspace** card, or under the agents behind **+**. Moonship remembers it. The same menu has the agent’s models and their effort, for this start only. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
+**To start as a chat**, which Claude Code, Codex (from version 0.156) and Antigravity can, choose **Chat** beside **Open as** on the card behind **+**, or the form in the agent’s menu on the **New workspace** card. Moonship remembers it. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
 
 | To | Do this |
 |---|---|
@@ -56,9 +56,50 @@ The conversation belongs to its tab, not to the window. It goes on while Moonshi
 
 For programs: [what is said with a chat](chat.md).
 
+## Start an agent as you want it
+
+Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on Linux. The card lists your agents, each with the model and effort it starts with and what your plan has left, such as `Week 24% left · resets Sat 00:00`. Type to narrow the list. Return starts the agent in front, as a chat or in a terminal as **Open as** at the foot says.
+
+**›** at the end of a row, Tab or → opens what this start can say:
+
+| | |
+|---|---|
+| **Model** and **Effort** | From the agent’s own list. What you pick is where its next start begins. **Default** leaves the choice to the agent again |
+| **Open as** | A chat or a terminal |
+| **Arguments** | Added to the agent’s command as in a shell, such as `--add-dir ../shared`. They stay with the conversation: it has them again after a restart, and as a chat where the agent takes them there. Tick **Always use these arguments** to start every time with them |
+
+What cannot work is said under the field before anything starts: an open quote, or an option that would pick another conversation. The same choices are in the agent’s menu on the **New workspace** card, in Search, and under **+** on the iPhone, iPad and Android. An agent on another computer starts by what is set up on that computer.
+
+### A second account
+
+**Agents…** at the foot of that card, or **Profiles…** in Settings, shows the agents of each computer with what their plans have left. **Add a Profile…** makes another of an agent under a name of yours, such as Work. With **Its own login** it keeps its settings, its conversations and its sign-in in a folder of its own. Press **Open to Sign In** once and sign in there, as you do in the agent itself.
+
+From then on it stands beside the first wherever you choose an agent, each with its own plan, so you see which account has room before you start. A row in the list says which account its agent runs in, and so does its tab when you point at it. **Resume a Conversation…** lists the conversations of both, and each goes on in its own.
+
+Moonship holds no key of yours and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, and never changes accounts by itself. **Refresh** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
+
+A profile can also name another program for its agent, and variables for its environment. It is a few lines of `~/.config/moonship/profiles` on the computer that runs the agent. **Open Profiles File** shows them, and `moonship profiles` reads and changes them:
+
+```
+[claude]
+arguments = --chrome
+
+[claude@work]
+name = Work
+home = ~/.config/moonship/homes/claude-work
+```
+
+| To | Run |
+|---|---|
+| See what each plan has left | `moonship usage` |
+| Start a profile in a tab | `moonship open -- agent:claude@work` |
+| With a model, an effort and arguments | `moonship open -- agent:claude@work --model opus --effort high --arguments '--add-dir ../shared'` |
+| The same profile as a chat | `moonship open -- chat:claude@work` |
+| Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
+
 ## Set your agents up
 
-**Set Up Agents…** in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away.
+**Set Up Agents…** in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
 
 Moonship refreshes its skill when the app is updated. It leaves a skill alone that you changed or took away. An agent that keeps skills in memory may need a new conversation.
 
