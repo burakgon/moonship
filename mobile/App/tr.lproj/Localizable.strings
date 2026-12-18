@@ -1113,5 +1113,8 @@
 "%@ runs on its own key." = "%@ kendi anahtarıyla çalışır.";
 "%@ plan" = "%@ planı";
 "Starts with" = "Başlangıçta";
+"Start with" = "Neyle başlasın";
+"Agent" = "Ajan";
+"Terminal only" = "Yalnızca Terminal";
 "Not signed in" = "Giriş yapılmadı";
 "Arguments are the profile's. Change them in Agents, on a computer." = "Argümanlar profilindir. Bir bilgisayarda Ajanlar'da değiştirin.";

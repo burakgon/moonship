@@ -137,7 +137,7 @@ PLAN
     export PATH="$fixture_path$PATH"
     [[ "$(command -v claude)" == "$dir/.local/bin/claude" ]] || exit 2
 fi
-if [[ "${MS_TEST_PROFILES:-}" == 1 ]]; then
+if [[ "${MS_TEST_PROFILES:-}" == 1 || "${MS_TEST_PROFILES:-}" == 2 ]]; then
     # Profiles (0.25): Claude Code as it is, `claude@work` signed out in a
     # home of its own, and Codex. Their stand-ins tell what their plans have
     # left and write down in $dir/started how each was started; Claude
@@ -148,10 +148,51 @@ if [[ "${MS_TEST_PROFILES:-}" == 1 ]]; then
     install -m 700 mobile/Scripts/profile-codex.sh "$dir/.local/bin/codex"
     touch "$dir/work-home/signed-out"
     printf '[claude@work]\nname = Work\nhome = %s/work-home\n' "$dir" >"$dir/config/profiles"
+    others=pi
+    if [[ "$MS_TEST_PROFILES" == 2 ]]; then
+        # The plans of 0.27's pictures: `claude@work` signed in, with
+        # arguments of its own and four windows, five hours and a week
+        # starting anew from now and a month that names no time; Pi on a key
+        # of its own, with no models.
+        rm "$dir/work-home/signed-out"
+        printf 'arguments = --chrome\n' >>"$dir/config/profiles"
+        at() { date -u -v+"$1" +%Y-%m-%dT%H:%M:00+00:00; }
+        printf '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"pro","rate_limits_available":true,"rate_limits":{"limits":[{"kind":"five_hour","group":"session","percent":10,"resets_at":"%s","scope":null,"is_active":false},{"kind":"weekly_all","group":"weekly","percent":19,"resets_at":"%s","scope":null,"is_active":true},{"kind":"weekly_scoped","group":"weekly","percent":6,"resets_at":"%s","scope":{"model":{"display_name":"Opus"}},"is_active":false},{"kind":"monthly_all","group":"monthly","percent":71,"scope":null,"is_active":false}]}}}}\n' \
+            "$(at 3H)" "$(at 4d)" "$(at 4d)" >"$dir/work-home/usage"
+        printf '#!/bin/sh\n# Pi: no models in its rpc; any other start is written down.\ncase " $* " in *" rpc "*) exit 0 ;; esac\necho "pi $*" >>"$HOME/started"\necho "Stand-in Pi in a terminal: $*"\nread -r line\n' >"$dir/.local/bin/pi"
+        chmod 700 "$dir/.local/bin/pi"
+        others=
+    fi
+    # A start made on the computer's side, as from its CLI: a workspace in
+    # the folder of ~/Projects through the profile named. And what the
+    # computer's list says that project was last started with.
+    cat >"$dir/.local/bin/share-projects" <<'SHARE'
+#!/bin/sh
+# share-projects NAME AGENT
+set -eu
+id=$(moonship projects list | python3 -I -c 'import json, os, sys
+folder = os.path.realpath(os.environ["HOME"] + "/Projects")
+print(next(w["id"] for w in json.load(sys.stdin)["workspaces"] if os.path.realpath(w["folder"]) == folder))')
+moonship projects share "$id" "$1" --agent "$2" >/dev/null
+echo "shared" "$2" | sed 's/^/found=/'
+SHARE
+    cat >"$dir/.local/bin/last-start" <<'LAST'
+#!/bin/sh
+# last-start PROFILE PLACE: found=noted where the row of ~/Projects says so.
+moonship projects list | python3 -I -c 'import json, os, sys
+folder = os.path.realpath(os.environ["HOME"] + "/Projects")
+whole = json.load(sys.stdin)
+whole = whole.get("workspaceCatalog", whole)
+rows = [w for w in whole["workspaces"] if os.path.realpath(w["folder"]) == folder and w["folder"] == w["root"]]
+last = next((w["lastStart"] for w in rows if "lastStart" in w), None)
+print("last", json.dumps(last))
+if last == {"profile": sys.argv[1], "place": sys.argv[2]}: print("found=noted")' "$@"
+LAST
+    chmod 700 "$dir/.local/bin/share-projects" "$dir/.local/bin/last-start"
     fixture_path="$dir/.local/bin:"
     # No real agent is found, nor asked what its plan has left.
     export PATH="$fixture_path/usr/bin:/bin:/usr/sbin:/sbin"
-    [[ "$(command -v claude)" == "$dir/.local/bin/claude" && -z "$(command -v agy pi opencode)" ]] || exit 2
+    [[ "$(command -v claude)" == "$dir/.local/bin/claude" && -z "$(command -v agy opencode $others)" ]] || exit 2
 fi
 if [[ -n "${MS_TEST_MUX_BIN:-}" ]]; then
     [[ -x "$MS_TEST_MUX_BIN/tmux" && -x "$MS_TEST_MUX_BIN/zellij" ]] || exit 2

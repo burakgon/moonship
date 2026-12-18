@@ -3883,9 +3883,7 @@ final class Flows: XCTestCase {
         button("new-workspace").tap()
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        button("new-workspace-agent").tap()
-        // With profiles the item carries what the plan has left under the name.
-        app.buttons.matching(NSPredicate(format: "label == 'Claude Code' OR label BEGINSWITH 'Claude Code,'")).firstMatch.tap()
+        chooseWorkspaceAgent("claude")
         // A chat, until the person chooses the Terminal.
         let form = element("new-workspace-form")
         XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
@@ -4425,9 +4423,7 @@ final class Flows: XCTestCase {
         button("new-workspace").tap()
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        button("new-workspace-agent").tap()
-        // With profiles the item carries what the plan has left under the name.
-        app.buttons.matching(NSPredicate(format: "label == 'Claude Code' OR label BEGINSWITH 'Claude Code,'")).firstMatch.tap()
+        chooseWorkspaceAgent("claude")
         let form = element("new-workspace-form")
         XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
         form.buttons["Chat"].tap()
@@ -4776,6 +4772,21 @@ final class Flows: XCTestCase {
         try start(turkish: turkish, large: large)
     }
 
+    /// Who starts a new workspace: a profile in the picker the chip opens
+    /// (0.27), or an agent in the chip's menu on a computer of before
+    /// profiles.
+    private func chooseWorkspaceAgent(_ id: String) {
+        button("new-workspace-agent").tap()
+        let row = element("picker-account-" + id)
+        if row.waitForExistence(timeout: 4) {
+            row.tap()
+            button("picker-done").tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5), app.debugDescription)
+        } else {
+            app.buttons.matching(NSPredicate(format: "label == 'Claude Code' OR label BEGINSWITH 'Claude Code,'")).firstMatch.tap()
+        }
+    }
+
     /// Waits until a control can be used: a menu of models once their list
     /// is here.
     @discardableResult private func enabled(_ element: XCUIElement, timeout: TimeInterval = 20) -> Bool {
@@ -4925,15 +4936,16 @@ final class Flows: XCTestCase {
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         button("new-workspace-agent").tap()
-        let work = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Claude Code · Work'")).firstMatch
+        let work = element("picker-account-claude@work")
         XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
         work.tap()
+        XCTAssertTrue(enabled(element("new-tab-model")), app.debugDescription)
+        choose("new-tab-model", "Haiku 5.5")
+        choose("new-tab-effort", "High")
+        button("picker-done").tap()
         let form = element("new-workspace-form")
         XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
         form.buttons["Terminal"].tap()
-        XCTAssertTrue(element("new-workspace-model").waitForExistence(timeout: 20), app.debugDescription)
-        choose("new-workspace-model", "Haiku 5.5")
-        choose("new-workspace-effort", "High")
         field.tap()
         field.typeText("Profile task")
         capture("New workspace with a profile", fold: false)
@@ -4953,11 +4965,13 @@ final class Flows: XCTestCase {
         showList()
         button("new-workspace").tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        let model = element("new-workspace-model")
-        XCTAssertTrue(model.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(model.label.contains("Haiku 5.5"), model.label)
-        choose("new-workspace-model", "Default")
-        XCTAssertFalse(element("new-workspace-effort").exists)
+        let chip = element("new-workspace-agent")
+        XCTAssertTrue(holds(chip, "Haiku 5.5"), chip.debugDescription)
+        chip.tap()
+        choose("new-tab-model", "Default")
+        XCTAssertFalse(element("new-tab-effort").exists)
+        button("picker-done").tap()
+        XCTAssertTrue(holds(chip, "Claude Code, Work"), chip.debugDescription)
         field.tap()
         field.typeText("Default task")
         capture("New workspace back at Default", fold: false)
@@ -5026,6 +5040,59 @@ final class Flows: XCTestCase {
 
     // MARK: One chip, one picker (0.27)
 
+    /// The picker of a new workspace starts another profile with the model
+    /// and effort chosen there and the profile's own arguments, in that
+    /// profile's home; the chip says them before it starts
+    /// (MS_TEST_PROFILES=2 MS_TEST_PROJECTS=1).
+    func testTheNewWorkspacePickerStartsAnotherProfileWithItsArgumentsAndAModelAndEffort() throws {
+        try startProfiles(plans: "2")
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECTS"] == "1" else {
+            throw XCTSkip("Use the projects fixture too (MS_TEST_PROJECTS=1).")
+        }
+        showList()
+        button("new-workspace").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        let chip = element("new-workspace-agent")
+        chip.tap()
+        let work = element("picker-account-claude@work")
+        XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(holds(element("picker-account-claude"), "Week 24% left"), app.debugDescription)
+        XCTAssertTrue(holds(work, "Week 81% left"), work.debugDescription)
+        XCTAssertTrue(holds(element("picker-account-pi"), "own key"), app.debugDescription)
+        // Terminal only starts with nothing of an agent's.
+        button("picker-terminal").tap()
+        XCTAssertFalse(element("new-tab-arguments").exists || element("new-tab-model").exists, app.debugDescription)
+        work.tap()
+        XCTAssertTrue(work.isSelected, work.debugDescription)
+        XCTAssertTrue(enabled(element("new-tab-model")), app.debugDescription)
+        choose("new-tab-model", "Haiku 5.5")
+        choose("new-tab-effort", "Low")
+        // The profile's arguments are shown, not typed.
+        let arguments = element("new-tab-arguments")
+        XCTAssertTrue(holds(arguments, "--chrome"), arguments.debugDescription)
+        XCTAssertTrue(said("Arguments are the profile's.").exists, app.debugDescription)
+        XCTAssertTrue(said("5 h").exists && said("90%").exists, app.debugDescription)
+        capture("Start with, another profile", fold: false)
+        // A press on the profile chosen keeps what was chosen.
+        work.tap()
+        XCTAssertTrue(holds(element("new-tab-model"), "Haiku 5.5"), app.debugDescription)
+        button("picker-done").tap()
+        XCTAssertTrue(holds(chip, "Haiku 5.5, Low · Work"), chip.debugDescription)
+        XCTAssertEqual(chip.label, "Claude Code · Work")
+        element("new-workspace-form").buttons["Terminal"].tap()
+        field.tap()
+        field.typeText("Picked task")
+        capture("New workspace, the chip", fold: false)
+        button("start-workspace").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertTrue(
+            computer(
+                "sleep 2; grep work-home ~/started | grep -e --chrome | grep -q -e '--model claude-haiku-5-5 --effort low' && echo found=all",
+                shows: "found=all"))
+    }
+
     /// Asked first: Open starts a Terminal of the profile with the model
     /// chosen there (MS_TEST_PROFILES=1).
     func testAskedFirstOpensATerminalWithTheModelChosen() throws {
@@ -5046,6 +5113,64 @@ final class Flows: XCTestCase {
         XCTAssertTrue(
             computer(
                 "grep -e '--model claude-haiku-5-5' ~/started | grep -q '/.claude$' && echo found=model", shows: "found=model"))
+    }
+
+    /// What was last started (0.27): a start made on the computer is what
+    /// Return under "+" opens and what New workspace opens with, profile and
+    /// place, after the phone's next list; a start made here is what the
+    /// computer's list then says (MS_TEST_PROFILES=1, MS_TEST_PROJECTS=1 and
+    /// a program that notes starts, MS_TEST_LAST_START=1).
+    func testWhatWasLastStartedOnTheComputerOpensHereAndAStartHereIsNotedThere() throws {
+        try startProfiles()
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["MS_TEST_PROJECTS"] == "1", environment["MS_TEST_LAST_START"] == "1" else {
+            throw XCTSkip("Use the projects fixture and a program that notes starts (MS_TEST_PROJECTS=1, MS_TEST_LAST_START=1).")
+        }
+        // On the computer, as from its CLI: Claude Code · Work in the project's folder.
+        XCTAssertTrue(computer("share-projects 'From the computer' agent:claude@work", shows: "found=shared"))
+        // Return under "+" opens it.
+        button("workspace-new-tab").tap()
+        let work = element("new-tab-profile-claude@work")
+        XCTAssertTrue(work.waitForExistence(timeout: 8), app.debugDescription)
+        openAgents(as: "Terminal")
+        sleep(2)
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        XCTAssertTrue(work.waitForNonExistence(timeout: 10), app.debugDescription)
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(holds(grid, "Stand-in Claude Code in a terminal"), app.debugDescription)
+        XCTAssertTrue(computer("[ $(grep -c work-home ~/started) = 2 ] && echo found=two", shows: "found=two"))
+        // New workspace opens with that profile, in the project's folder.
+        showList()
+        button("new-workspace").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        let chip = element("new-workspace-agent")
+        XCTAssertTrue(labelled(chip, "Claude Code · Work"), chip.debugDescription)
+        let place = element("new-workspace-branch")
+        XCTAssertTrue(labelled(place, "project folder"), place.debugDescription)
+        capture("New workspace, as last started", fold: false)
+        // Started here: Claude Code as it is, on a branch of its own.
+        chooseWorkspaceAgent("claude")
+        XCTAssertEqual(chip.label, "Claude Code")
+        place.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New branch from'")).firstMatch.tap()
+        XCTAssertTrue(labelled(place, "New branch from"), place.debugDescription)
+        element("new-workspace-form").buttons["Terminal"].tap()
+        field.tap()
+        field.typeText("Noted here")
+        button("start-workspace").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertTrue(computer("sleep 1; last-start claude branch", shows: "found=noted"))
+    }
+
+    /// Waits until an element's name holds these words.
+    @discardableResult private func labelled(_ element: XCUIElement, _ words: String, timeout: TimeInterval = 20) -> Bool {
+        XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", words), object: element)],
+            timeout: timeout) == .completed
     }
 
     /// Text in view whose words contain these.

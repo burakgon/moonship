@@ -19,6 +19,30 @@ import Testing
         ModelChoice(id: "claude-haiku-5-5", title: "Haiku 5.5", standard: "", efforts: []),
     ]
 
+    @Test func theChipSaysTheModelThenTheEffortAndProfileElseTheAgentOrATerminal() {
+        func words(_ profile: AgentProfile?, _ agent: String, _ chosen: ModelSelection, _ list: [ModelChoice]?) -> StartChip {
+            StartChip.words(profile: profile, agent: agent, chosen: chosen, models: list, bundle: english)
+        }
+        let own = AgentStarts.own(work, models: true)
+        #expect(words(work, work.id, own, models) == StartChip(main: "Opus 5.5", dim: "High · Work"))
+        // Until the list of models is here, the model's own id.
+        #expect(words(work, work.id, own, nil) == StartChip(main: "claude-opus-5-5", dim: "High · Work"))
+        // A model with no efforts, and the agent's own profile.
+        #expect(words(claude, "claude", ModelSelection(id: "claude-haiku-5-5"), models) == StartChip(main: "Haiku 5.5", dim: ""))
+        // No model named: the agent's name; the profile's still after it.
+        #expect(words(claude, "claude", ModelSelection(), models) == StartChip(main: "Claude Code", dim: ""))
+        #expect(words(work, work.id, ModelSelection(), models) == StartChip(main: "Claude Code", dim: "Work"))
+        // An agent with no models at all.
+        #expect(words(pi, "pi", ModelSelection(), []) == StartChip(main: "Pi", dim: ""))
+        // Terminal only.
+        #expect(words(nil, "", ModelSelection(), nil) == StartChip(main: "Terminal", dim: ""))
+        // A computer of before profiles names its agent alone.
+        #expect(words(nil, "codex", ModelSelection(), nil) == StartChip(main: "Codex", dim: ""))
+        // To VoiceOver: the words, then what the plan has left.
+        #expect(StartChip.spoken(StartChip(main: "Opus 5.5", dim: "High · Work"), left: "Week 24% left") == "Opus 5.5, High · Work, Week 24% left")
+        #expect(StartChip.spoken(StartChip(main: "Terminal", dim: ""), left: nil) == "Terminal")
+    }
+
     @Test func thePickerOffersDefaultFirstAndTheEffortsOfTheModelChosen() {
         let choices = ProfileChoices(profile: work, list: models)
         let own = AgentStarts.own(work, models: true)

@@ -1,0 +1,193 @@
+import MoonshipBridge
+import SwiftUI
+
+/// The words of the chip of a new workspace: the model, then in the second
+/// ink the effort and the account's name ("Opus 5.5", "High · Work"); the
+/// agent's name where no model is named; "Terminal" for a Terminal alone.
+struct StartChip: Equatable {
+    let main: String
+    let dim: String
+
+    static func words(
+        profile: AgentProfile?, agent: String, chosen: ModelSelection, models: [ModelChoice]?, bundle: Bundle = .main
+    ) -> Self {
+        guard !agent.isEmpty else { return Self(main: String(localized: "Terminal", bundle: bundle), dim: "") }
+        guard let profile else { return Self(main: AgentName.title(agent), dim: "") }
+        let model =
+            chosen.id.isEmpty ? AgentName.title(profile.agent) : models?.first { $0.id == chosen.id }?.title ?? chosen.id
+        let effort = chosen.effort.isEmpty ? "" : EffortWords.name(chosen.effort)
+        return Self(main: model, dim: [effort, profile.account].filter { !$0.isEmpty }.joined(separator: " · "))
+    }
+
+    /// What VoiceOver says of it after the agent: its words, then what the
+    /// plan has left in the row's words.
+    static func spoken(_ words: Self, left: String?) -> String {
+        [words.main, words.dim, left ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+/// The inside of the chip: the tile, the words, and the ring.
+struct StartChipLabel: View {
+    let words: StartChip
+    /// The agent's program; nil for a Terminal alone.
+    let agent: String?
+    let left: PlanLeft
+
+    var body: some View {
+        HStack(spacing: 7) {
+            AgentTile(agent: agent, size: 22)
+            Text(verbatim: words.main).foregroundStyle(.primary)
+            if !words.dim.isEmpty { Text(verbatim: words.dim).foregroundStyle(Ink.secondary) }
+            PlanRing(left: left, size: 18)
+        }
+    }
+}
+
+/// The picker of a new workspace: every profile of the computer with what
+/// its plan has left, and a Terminal alone; under them what the one chosen
+/// starts with; at its foot that profile's windows. What is chosen is kept
+/// at once; nothing goes to the computer until the workspace starts.
+struct StartPicker: View {
+    let computer: Computer
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    private var draft: StartDraft { fleet.startDraft }
+    private var profiles: [AgentProfile] { computer.agentProfiles ?? [] }
+    /// The account chosen; none for a Terminal alone.
+    private var profile: AgentProfile? {
+        let chosen = fleet.startAgent(on: computer, in: draft.source?.root)
+        return profiles.first { $0.id == chosen }
+    }
+    private var choices: ProfileChoices? {
+        profile.map { ProfileChoices(profile: $0, list: computer.models(of: $0.agent)) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    SheetLabel(Text("Agent"))
+                    ForEach(profiles) { row($0) }
+                    terminalRow
+                    if let profile, let choices {
+                        ProfileStartsWith(
+                            choices: choices,
+                            chosen: Binding(
+                                get: { draft.model ?? AgentStarts.own(profile, models: true) }, set: { draft.model = $0 }))
+                        foot(profile)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.bottom, 16)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .background(theme.raisedSheet)
+            .navigationTitle("Start with").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("Start with").font(.headline).fixedSize().accessibilityAddTraits(.isHeader)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.fontWeight(.semibold).tint(Ink.working).accessibilityIdentifier("picker-done")
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(theme.raisedSheet)
+        .tint(.primary)
+        .task(id: profile?.agent) {
+            if let agent = profile?.agent { await computer.readModels(agent) }
+        }
+        .task { await computer.readPlans() }
+    }
+
+    /// A profile: its tile, the agent's and the profile's names, what its
+    /// plan has left, and a check where it is the one chosen.
+    private func row(_ profile: AgentProfile) -> some View {
+        let chosen = self.profile?.id == profile.id
+        let left = computer.planLeft(profile)
+        let off = computer.plans[profile.id]?.problem == .signedOut
+        let tall = type.isAccessibilitySize
+        return Button {
+            // Another profile starts at its own model; the same keeps what was chosen.
+            if !chosen { draft.model = nil }
+            draft.agent = profile.id
+        } label: {
+            HStack(spacing: 12) {
+                AgentTile(agent: profile.agent, size: 26 * min(scale, 1.5)).opacity(off ? 0.5 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) { names(profile) }
+                        VStack(alignment: .leading, spacing: 0) { names(profile) }
+                    }
+                    .opacity(off ? 0.5 : 1)
+                    if tall { PlanShare(left: left) }
+                }
+                Spacer(minLength: 8)
+                if !tall { PlanShare(left: left) }
+                check(chosen)
+            }
+            .padding(.vertical, tall ? 6 : 0)
+            .frame(maxWidth: .infinity, minHeight: 52 * scale, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: profile.title))
+        .accessibilityValue(Text(verbatim: PlanWords.row(computer.plans[profile.id])?.words ?? left.spoken ?? ""))
+        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("picker-account-" + profile.id)
+    }
+
+    private var terminalRow: some View {
+        let chosen = profile == nil
+        return Button {
+            draft.agent = ""
+            draft.model = nil
+        } label: {
+            HStack(spacing: 12) {
+                AgentTile(agent: nil, size: 26 * min(scale, 1.5))
+                Text("Terminal only").font(.system(size: 17 * scale, weight: .medium)).foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                check(chosen)
+            }
+            .frame(maxWidth: .infinity, minHeight: 52 * scale, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("picker-terminal")
+    }
+
+    @ViewBuilder private func names(_ profile: AgentProfile) -> some View {
+        Text(verbatim: AgentName.title(profile.agent)).font(.system(size: 17 * scale, weight: .medium))
+            .foregroundStyle(.primary).lineLimit(1)
+        if !profile.account.isEmpty {
+            Text(verbatim: profile.account).font(.system(size: 17 * scale)).foregroundStyle(Ink.secondary).lineLimit(1)
+        }
+    }
+
+    private func check(_ chosen: Bool) -> some View {
+        Image(systemName: "checkmark").font(.system(size: 16 * min(scale, 1.5), weight: .semibold))
+            .foregroundStyle(Ink.working).opacity(chosen ? 1 : 0).frame(width: 22)
+            .accessibilityHidden(true)
+    }
+
+    /// The chosen profile's windows in a line of small meters, or its
+    /// problem's sentence.
+    @ViewBuilder private func foot(_ profile: AgentProfile) -> some View {
+        let reading = computer.plans[profile.id]
+        if PlanProblem.sentence(reading, agent: profile.agent) != nil || reading?.windows.isEmpty == false {
+            VStack(alignment: .leading, spacing: 0) {
+                Rectangle().fill(Ink.rule).frame(height: 1).padding(.top, 16).padding(.bottom, 10)
+                PlanMeters(reading: reading, agent: profile.agent).padding(.horizontal, 4)
+            }
+            .accessibilityElement(children: .contain).accessibilityIdentifier("picker-meters")
+        }
+    }
+}
