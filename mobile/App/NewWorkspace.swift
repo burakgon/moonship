@@ -395,7 +395,7 @@ struct NewWorkspaceSheet: View {
             if !program.isEmpty { await computer.readModels(program) }
             await plans
         }
-        .sheet(isPresented: $picking) {
+        .sheet(isPresented: $picking, onDismiss: { focused = true }) {
             StartPicker(computer: computer)
         }
         .sheet(isPresented: $choosingBranch) {
@@ -497,6 +497,10 @@ struct NewWorkspaceSheet: View {
     @ViewBuilder private var agentChip: some View {
         if computer.agentProfiles != nil {
             Button {
+                // The keyboard goes down under the picker, so that what the
+                // profile chosen starts with and its plan are in sight; it
+                // comes back to the words when the picker is done.
+                focused = false
                 picking = true
             } label: {
                 Chip {
