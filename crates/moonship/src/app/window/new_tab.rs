@@ -67,6 +67,7 @@ impl Viewer {
                     Came::Changed => view.request_frame(),
                     Came::Send(start) => self.send_start(view, start),
                     Came::Opened(id, start) => {
+                        self.started_last.insert(self.connection.name().to_owned(), start.profile.clone());
                         self.close_new_tab_card(view);
                         self.set_aside();
                         self.go_to_opened(view, start.title, id);
@@ -131,7 +132,7 @@ impl Viewer {
         let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
         let (_, folder, env) = self.connection.shell(&self.settings);
         let Some(request) = self.agent_request(workspace, start.argv.clone(), folder, env) else { return };
-        self.started_last.insert(self.connection.name().to_owned(), start.profile.clone());
+        // One from the options counts once its computer said yes.
         if start.stays {
             let (tx, answer) = mpsc::channel();
             let sent = self.requests.send((request, Some(Asker::Opened(tx)))).is_ok();
@@ -144,6 +145,7 @@ impl Viewer {
             view.request_frame();
             return;
         }
+        self.started_last.insert(self.connection.name().to_owned(), start.profile.clone());
         self.close_new_tab_card(view);
         self.set_aside();
         let answer = self.begin_opening(view, start.title, false);

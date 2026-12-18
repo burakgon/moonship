@@ -232,8 +232,32 @@ fn what_each_plan_has_left_is_named_window_by_window_on_its_options() {
     see(&mut app, "\nnew-tab-focus head\n");
     send_key(&mut app, 0x7b, 0);
     see(&mut app, "\nnew-tab list ");
+    let under = line(&mut app, "new-tab list ");
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nnew-tab "));
+    // Its key, ⌃⌘T, opens it in the middle of the window, and puts it away.
+    app.ask("command 84");
+    see(&mut app, "\nnew-tab list ");
+    let middle = line(&mut app, "new-tab list ");
+    let x = |line: &str| line.split(' ').nth(2).unwrap().parse::<i32>().unwrap();
+    assert!(x(&middle) > x(&under), "{under} / {middle}");
+    app.ask("command 84");
+    until(|| !app.scene().contains("\nnew-tab "));
+}
+
+#[test]
+fn another_computer_tells_what_its_plans_have_left() {
+    let pair = Pair::new();
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    terminal_in(&pair.there, "Orbit", "Shell");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));
+    // Asked of its own program there, over the bridge.
+    see(&mut app, "\nnew-tab-left 0 warning\n");
+    assert!(line(&mut app, "pick 0 ").contains(" Claude Code | 24% left · resets "), "{}", app.scene());
+    assert!(pair.there.0.join("claude.args").exists() && !pair.here.0.join("claude.args").exists());
 }
 
 #[test]
