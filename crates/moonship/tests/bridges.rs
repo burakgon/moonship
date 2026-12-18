@@ -434,6 +434,16 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     let file = pair.there.0.join("config/profiles");
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     assert!(!pair.here.0.join("config/profiles").exists());
+    // One variable at a time, the others as they were, told by name alone.
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "OTHER=two words"]);
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "API_KEY=fresh-secret"]);
+    let told = pair.run(&["--on", "studio", "profiles", "--json"]);
+    assert!(told.contains(r#""environment":["API_KEY","OTHER"]"#) && !told.contains("secret") && !told.contains("two words"), "{told}");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\nenvironment = API_KEY=fresh-secret 'OTHER=two words'\n"));
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "OTHER"]);
+    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""environment":["API_KEY"]"#));
+    let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "TMUX=x"]);
+    assert!(why.contains("TMUX is the Terminal's own"), "{why}");
     // What it refuses is said here in its words, and nothing is written.
     let text = std::fs::read_to_string(&file).unwrap();
     let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@is-hesabi", "arguments", "--resume abc"]);

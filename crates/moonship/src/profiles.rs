@@ -771,12 +771,47 @@ pub fn write(text: &str) -> Result<(), String> {
 }
 
 /// `text` with what `key` of the profile `id` says changed to `value`, as
-/// `set` changes it: a program is one that runs on this computer.
+/// `set` changes it: a program is one that runs on this computer, and
+/// `variable` changes one of its environment, `NAME=value` adding or
+/// replacing it and `NAME` alone taking it away, the others as they were.
 pub fn changed(text: &str, id: &str, key: &str, value: &str) -> Result<String, String> {
-    if key == "program" {
-        runnable(value)?;
+    match key {
+        "program" => runnable(value)?,
+        "variable" => {
+            let environment = Profiles::parse(text).of(id).map(|profile| profile.environment.clone()).unwrap_or_default();
+            return with(text, id, "environment", &varied(&environment, value)?);
+        }
+        _ => {}
     }
     with(text, id, key, value)
+}
+
+/// The words of `environment` with one variable changed as `variable`
+/// says: `NAME=value` takes the place of the first of that name and every
+/// other goes, or comes last where there was none; `NAME` takes them away.
+fn varied(environment: &str, variable: &str) -> Result<String, String> {
+    let name = variable.split_once('=').map_or(variable, |(name, _)| name);
+    if name.is_empty() {
+        return Err("variable is NAME=value to add or replace one, or NAME to take it away".into());
+    }
+    let words = crate::settings::words(environment).unwrap_or_default();
+    let of = |word: &String| word.split_once('=').map_or(word.as_str(), |(known, _)| known) == name;
+    let mut kept: Vec<String> = Vec::new();
+    let mut put = false;
+    for word in words {
+        match of(&word) {
+            true if !put && variable.contains('=') => {
+                kept.push(variable.to_owned());
+                put = true;
+            }
+            true => {}
+            false => kept.push(word),
+        }
+    }
+    if !put && variable.contains('=') {
+        kept.push(variable.to_owned());
+    }
+    Ok(join(&kept))
 }
 
 /// Why a profile cannot be set to run `value` on this computer: no file
@@ -866,7 +901,7 @@ impl Profiles {
     }
 }
 
-const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name>\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles remove <id>\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort.";
+const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name>\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles remove <id>\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.";
 
 /// Makes another profile of `agent`, called `name`, and tells its id.
 pub fn add(agent: &str, name: &str) -> Result<String, String> {
@@ -1414,6 +1449,33 @@ mod tests {
         assert_eq!(changed(&format!("{text}program = {gone}\n"), "claude@work", "program", "").unwrap(), text);
         assert_eq!(Profiles::parse(&format!("{text}program = {gone}\n")).problems, []);
         assert!(changed(text, "claude@work", "program", "bin/claude").is_err_and(|why| why.contains("full path")));
+    }
+
+    #[test]
+    fn a_variable_is_added_replaced_and_taken_away_alone_and_what_is_refused_is_said_in_the_same_words() {
+        let text = "[claude@work]\nname = Work\nenvironment = NOTE=\"a b\" KEY=1 NOTE=c\n";
+        let env = |text: &str| Profiles::parse(text).of("claude@work").unwrap().environment.clone();
+        // Replaced where the first of its name stood; the other of that name goes.
+        let replaced = changed(text, "claude@work", "variable", "NOTE=x y").unwrap();
+        assert_eq!(env(&replaced), "'NOTE=x y' KEY=1");
+        assert_eq!(Profiles::parse(&replaced).of("claude@work").unwrap().variables(), [("NOTE".to_owned(), "x y".to_owned()), ("KEY".to_owned(), "1".to_owned())]);
+        // Added last; a value keeps its quotes and its dollar.
+        let added = changed(&replaced, "claude@work", "variable", r#"TOKEN=it's $1"#).unwrap();
+        assert_eq!(Profiles::parse(&added).of("claude@work").unwrap().variables().last().unwrap(), &("TOKEN".to_owned(), "it's $1".to_owned()));
+        // Taken away by its name alone, and the line with the last.
+        let taken = changed(&added, "claude@work", "variable", "NOTE").unwrap();
+        assert_eq!(env(&taken), r#"KEY=1 "TOKEN=it's \$1""#);
+        let none = changed(&changed(&taken, "claude@work", "variable", "KEY").unwrap(), "claude@work", "variable", "TOKEN").unwrap();
+        assert_eq!(none, "[claude@work]\nname = Work\n");
+        assert_eq!(changed(&none, "claude@work", "variable", "GONE").unwrap(), none);
+        // To a profile the file says nothing of, and to the agent's own.
+        assert_eq!(changed("", "claude", "variable", "KEY=1").unwrap(), "[claude]\nenvironment = KEY=1\n");
+        // What the environment refuses, in its words, and nothing changes.
+        for (variable, why) in [("TERM=dumb", "TERM is the Terminal's own"), ("TMUX=x", "TMUX is the Terminal's own"), ("MOONSHIP_X=1", "MOONSHIP_X is Moonship's own"), ("1A=x", "environment is words as NAME=value, not \"1A=x\"")] {
+            assert_eq!(changed(text, "claude@work", "variable", variable), Err(why.to_owned()), "{variable}");
+        }
+        assert!(changed(text, "claude@work", "variable", "").is_err_and(|why| why.starts_with("variable is NAME=value")));
+        assert!(changed(text, "claude@work", "variable", "=x").is_err());
     }
 
     #[test]
