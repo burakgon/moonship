@@ -87,14 +87,6 @@ internal fun NewTabSheet(fleet: Fleet, sheet: NewTab) {
     }
 }
 
-/** The ink a plan's reading is said in. */
-private val PlanInk.color: Color @Composable get() = when (this) {
-    PlanInk.Second -> ink.muted
-    PlanInk.Waiting -> ink.warning
-    PlanInk.Failed -> ink.danger
-    PlanInk.Third -> ink.quiet
-}
-
 /** The app's words for a plan's reading. */
 @Composable
 private fun words(): Words {

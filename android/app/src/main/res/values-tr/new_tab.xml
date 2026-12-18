@@ -25,4 +25,15 @@
     <string name="plan_left_resets">%%%1$d kaldı · %2$s sıfırlanır</string>
     <string name="plan_gone">bitti</string>
     <string name="plan_gone_resets">bitti · %1$s sıfırlanır</string>
+    <string name="plan_sign_in">Giriş yap</string>
+    <string name="plan_own_key">Kendi anahtarı</string>
+    <string name="plan_own_key_sentence">%1$s kendi anahtarıyla çalışır.</string>
+    <string name="plan_heading">%1$s planı</string>
+    <string name="meter_five_hours">5 sa</string>
+    <string name="meter_five_hours_of">%1$s 5 sa</string>
+    <string name="meter_other">Sınır</string>
+    <string name="age_just_now">az önce</string>
+    <string name="age_minutes">%1$d dk önce</string>
+    <string name="age_hours">%1$d sa önce</string>
+    <string name="age_days">%1$d gün önce</string>
 </resources>

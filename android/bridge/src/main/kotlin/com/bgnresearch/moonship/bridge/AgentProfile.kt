@@ -15,6 +15,11 @@ data class AgentProfile(
     val arguments: String = "",
     val model: String = "",
     val effort: String = "",
+    /** The profile whose sign-in folder this one uses (0.27): itself where the computer does not say. */
+    val signIn: String = id,
+    /** The first profile this one is one plan reading with (0.27): rings and meters of two profiles with one [usageOf] are
+     * one reading. Itself where the computer does not say. */
+    val usageOf: String = id,
 ) {
     val program get() = AgentProgram.named(agent)!!
     /** What follows the `@` of its id: none for the agent as it is. */
@@ -32,7 +37,10 @@ data class AgentProfile(
             val own = id == agent || id.startsWith("$agent@") && id.length > agent.length + 1
             if (!own || id.toByteArray().size > 256 || id.any { it.isWhitespace() || it.isISOControl() }) return null
             val title = text("title").takeIf { it.safeLabel(512) } ?: program.label
-            return AgentProfile(id, agent, title, text("name"), text("arguments"), text("model"), text("effort"))
+            // Another profile's id, of the same agent; anything else is read as the profile's own.
+            fun named(key: String) = text(key).takeIf { (it == agent || it.startsWith("$agent@")) && it.safeLabel(256) &&
+                it.none { c -> c.isWhitespace() } } ?: id
+            return AgentProfile(id, agent, title, text("name"), text("arguments"), text("model"), text("effort"), named("signIn"), named("usageOf"))
         }
 
         /** The profiles of a list, each read alone: one that cannot be read is left out, and so is a second of one id. */
@@ -76,8 +84,11 @@ data class PlanReading(
     /** The window to show beside a start of the profile. */
     val show: Int? = null,
     val problem: Problem? = null,
+    /** When the computer read it, by its own clock, in seconds since 1970; none where it does not say. */
+    val read: Long? = null,
 ) {
-    enum class Problem { SignedOut, Other }
+    /** Signed out; an agent that tells no limits (Pi and OpenCode run on a key of their own); or any other. */
+    enum class Problem { SignedOut, Unsupported, Other }
 
     val shown get() = show?.let(windows::getOrNull)
 
@@ -93,8 +104,13 @@ data class PlanReading(
             } catch (_: Exception) {
                 null
             } ?: return null
+            val read = (json.opt("read") as? Number)?.takeIf { it is Int || it is Long }?.toLong()?.takeIf { it > 0 }
             val problem = json.opt("problem") as? String
-            if (problem != null) return PlanReading(problem = if (problem == "signed out") Problem.SignedOut else Problem.Other)
+            if (problem != null) return PlanReading(read = read, problem = when (problem) {
+                "signed out" -> Problem.SignedOut
+                "unsupported" -> Problem.Unsupported
+                else -> Problem.Other
+            })
             val rows = json.opt("windows") as? JSONArray ?: return null
             val windows = (0 until minOf(rows.length(), 32)).mapNotNull { at ->
                 val window = rows.opt(at) as? JSONObject ?: return@mapNotNull null
@@ -110,7 +126,11 @@ data class PlanReading(
             }
             // `show` counts the windows as the computer wrote them: one left out here moves it.
             val show = (json.opt("show") as? Number)?.takeIf { it is Int || it is Long }?.toInt()?.takeIf { it in windows.indices && windows.size == rows.length() }
-            return PlanReading((json.opt("plan") as? String).orEmpty().take(128), windows, show)
+            return PlanReading((json.opt("plan") as? String).orEmpty().take(128), windows, show, read = read)
         }
+
+        /** What stands after a new reading: one that failed leaves the last one with windows standing; signing out is news. */
+        fun kept(last: PlanReading?, new: PlanReading): PlanReading =
+            if (new.problem == Problem.Other && last != null && last.problem == null && last.windows.isNotEmpty()) last else new
     }
 }

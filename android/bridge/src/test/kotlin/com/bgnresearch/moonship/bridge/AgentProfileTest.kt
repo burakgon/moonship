@@ -69,13 +69,53 @@ class AgentProfileTest {
         // On the options the row's first, then the others in order.
         assertEquals(listOf(reading.windows[1], reading.windows[0], reading.windows[2]), reading.ordered)
         assertNull(reading.problem)
+        // When the computer read it, by its clock; none where it does not say, or says it oddly.
+        assertEquals(1797600000L, reading.read)
+        assertNull(PlanReading.of("""{"plan":"","windows":[]}""")!!.read)
+        assertNull(PlanReading.of("""{"read":"soon","plan":"","windows":[]}""")!!.read)
+        assertNull(PlanReading.of("""{"read":1.5,"plan":"","windows":[]}""")!!.read)
+    }
+
+    @Test fun aReadingThatCannotBeHadLeavesTheLastOneStanding() {
+        val last = PlanReading.of("""{"read":1,"plan":"Max","windows":[{"kind":"week","used":19}],"show":0}""")!!
+        val failed = PlanReading.of("""{"read":9,"problem":"failed","why":"x"}""")!!
+        val out = PlanReading.of("""{"read":9,"problem":"signed out"}""")!!
+        assertEquals(last, PlanReading.kept(last, failed))
+        assertEquals(failed, PlanReading.kept(null, failed))
+        // Signing out is news: it is told; so is a reading with no windows after a failure.
+        assertEquals(out, PlanReading.kept(last, out))
+        assertEquals(failed, PlanReading.kept(PlanReading(read = 1), failed))
+        val newer = PlanReading.of("""{"read":20,"plan":"Max","windows":[{"kind":"week","used":30}],"show":0}""")!!
+        assertEquals(newer, PlanReading.kept(last, newer))
+    }
+
+    /** Whose sign-in a profile uses and which plan reading it is one with (0.27): each its own where the computer does not
+     * say, or says something that is not a profile of that agent. */
+    @Test fun aProfileSaysWhoseSignInItUsesAndWhichReadingItIsOneWith() {
+        val list = read(""","profiles":[
+            {"id":"claude","agent":"claude","title":"Claude Code","signIn":"claude","usageOf":"claude"},
+            {"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","signIn":"claude@work","usageOf":"claude@work"},
+            {"id":"claude@twin","agent":"claude","title":"Claude Code · Twin","name":"Twin","signIn":"claude@work","usageOf":"claude@work"},
+            {"id":"claude@key","agent":"claude","title":"Claude Code · Key","name":"Key","signIn":"claude","usageOf":"claude@key"},
+            {"id":"codex","agent":"codex","title":"Codex"},
+            {"id":"codex@odd","agent":"codex","signIn":"claude","usageOf":7},
+            {"id":"pi","agent":"pi","signIn":"pi@a b","usageOf":""}
+        ],"agentVersions":true,"profileSetup":true""").profiles!!
+        assertEquals(listOf("claude", "claude@work", "claude@work", "claude", "codex", "codex@odd", "pi"), list.map { it.signIn })
+        assertEquals(listOf("claude", "claude@work", "claude@work", "claude@key", "codex", "codex@odd", "pi"), list.map { it.usageOf })
+        // An earlier computer's profile: its own.
+        assertEquals(AgentProfile("codex", "codex", "Codex"), list[4])
+        assertEquals("codex", AgentProfile("codex", "codex").usageOf)
     }
 
     @Test fun aProblemIsReadAndKindsAndMembersNotKnownHereBreakNothing() {
-        assertEquals(PlanReading(problem = PlanReading.Problem.SignedOut),
+        assertEquals(PlanReading(problem = PlanReading.Problem.SignedOut, read = 1),
             PlanReading.of("""{"read":1,"problem":"signed out","why":"Sign in to Claude Code."}"""))
-        for (other in listOf("not installed", "unsupported", "failed", "something new"))
-            assertEquals(PlanReading(problem = PlanReading.Problem.Other), PlanReading.of("""{"read":1,"problem":"$other","why":""}"""))
+        // An agent that tells no limits: Pi and OpenCode on a key of their own (0.27).
+        assertEquals(PlanReading(problem = PlanReading.Problem.Unsupported, read = 1),
+            PlanReading.of("""{"read":1,"problem":"unsupported","why":""}"""))
+        for (other in listOf("not installed", "failed", "something new"))
+            assertEquals(PlanReading(problem = PlanReading.Problem.Other, read = 1), PlanReading.of("""{"read":1,"problem":"$other","why":""}"""))
         val odd = PlanReading.of("""{"read":1,"plan":"Pro","later":[1],"windows":[
             {"kind":"quarter","scope":"Fable","used":40,"resets":1797627600,"binds":false,"later":{"a":1}},
             {"kind":"month","used":100}],"show":0}""")!!

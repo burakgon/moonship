@@ -51,6 +51,11 @@ internal object PlanWords {
         if (reading == null) return null
         if (reading.problem == PlanReading.Problem.SignedOut) return words(R.string.plan_signed_out, emptyArray()) to PlanInk.Third
         val window = reading.shown ?: return null
+        return words(window, words)
+    }
+
+    /** A window in the row's words: "Week 24% left", "Week used up". */
+    fun words(window: PlanWindow, words: Words): Pair<String, PlanInk> {
         val name = name(window, words)
         if (window.usedUp) return words(R.string.plan_used_up, arrayOf(name)) to PlanInk.Failed
         return words(R.string.plan_left, arrayOf<Any>(name, window.left)) to ink(window)
@@ -69,9 +74,10 @@ internal object PlanWords {
 }
 
 /** When a window starts anew, in the phone's zone and words: today's as the time alone, this week's with its day, a later one
- * as its date. In Turkish with the ending the time or the month is read with: `Cmt 00:00'da`. */
+ * as its date. In Turkish with the ending the time or the month is read with, `Cmt 00:00'da`, where [ending]: a limit's row
+ * says the time alone. */
 internal object ResetWords {
-    fun at(seconds: Long, nowMillis: Long, zone: TimeZone, locale: Locale, hours24: Boolean): String {
+    fun at(seconds: Long, nowMillis: Long, zone: TimeZone, locale: Locale, hours24: Boolean, ending: Boolean = true): String {
         val turkish = locale.language == "tr"
         val then = Calendar.getInstance(zone, locale).apply { timeInMillis = seconds * 1000 }
         val today = Calendar.getInstance(zone, locale).apply { timeInMillis = nowMillis }
@@ -86,10 +92,10 @@ internal object ResetWords {
             else -> "d MMM"
         }
         val words = SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(Date(seconds * 1000))
-        if (!turkish) return words
-        val ending = if (days > 6) MONTHS[then.get(Calendar.MONTH)]
+        if (!turkish || !ending) return words
+        val end = if (days > 6) MONTHS[then.get(Calendar.MONTH)]
             else read(then.get(Calendar.MINUTE).takeIf { it != 0 } ?: then.get(Calendar.HOUR_OF_DAY))
-        return "$words'$ending"
+        return "$words'$end"
     }
 
     private val MONTHS = listOf("ta", "ta", "ta", "da", "ta", "da", "da", "ta", "de", "de", "da", "ta")
@@ -191,15 +197,37 @@ internal suspend fun Computer.readProfiles() {
     AgentProfile.answer(text)?.let(projects::profilesRead)
 }
 
-/** Asks what each plan of Claude Code, Codex and Antigravity has left, each on a channel of its own, and keeps each
- * reading; ends when the last is answered. */
-internal suspend fun Computer.readPlans() = coroutineScope {
-    val asked = agentProfiles.orEmpty().filter { it.program in PLANNED }.map { it.id }
-    for (id in asked) launch {
-        val reading = said(Request.usage(id))?.let(PlanReading::of) ?: return@launch
-        plans[id] = reading
+/** Asks what the plan of each profile has left, once for profiles that are one reading, each on a channel of its own:
+ * [fresh], or a reading of the last five minutes. Ends when the last is answered. Pi and OpenCode are told at once that they
+ * tell none. Asked only while the computer is connected. */
+internal suspend fun Computer.readPlans(fresh: Boolean = false) = coroutineScope {
+    if (!interactive) return@coroutineScope
+    for (id in agentProfiles.orEmpty().map { it.usageOf }.distinct()) launch { readPlan(id, fresh) }
+}
+
+/** The plan of one reading, by the id of its first profile. While it is asked, [Computer.askingPlans] holds it; a reading
+ * that cannot be had leaves the last one standing. */
+internal suspend fun Computer.readPlan(id: String, fresh: Boolean = false) {
+    if (!fresh && askingPlans.containsKey(id)) return
+    askingPlans[id] = (askingPlans[id] ?: 0) + 1
+    try {
+        val reading = said(Request.usage(id, fresh))?.let(PlanReading::of) ?: return
+        plans[id] = PlanReading.kept(plans[id], reading)
+    } finally {
+        val left = (askingPlans[id] ?: 1) - 1
+        if (left > 0) askingPlans[id] = left else askingPlans.remove(id)
     }
 }
+
+/** What a profile's plan had left when last read: the reading it is one with. */
+internal fun Computer.reading(profile: AgentProfile) = plans[profile.usageOf]
+
+/** What a profile's row shows of its plan now. */
+internal fun Computer.planLeft(profile: AgentProfile, words: Words) =
+    PlanLeft.of(reading(profile), profile.program, askingPlans.containsKey(profile.usageOf), words)
+
+/** The computer's clock now, in seconds since 1970; this phone's where the computer has not told its own. */
+internal val Computer.clockNow: Long get() = System.currentTimeMillis() / 1000 + (clockOffset ?: 0L)
 
 private val PLANNED = setOf(AgentProgram.Claude, AgentProgram.Codex, AgentProgram.Antigravity)
 

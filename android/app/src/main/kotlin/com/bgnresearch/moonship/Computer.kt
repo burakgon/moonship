@@ -88,6 +88,11 @@ internal class Computer(
     /** What each profile's plan had left when it was last read (0.25), by the profile's id: shown at once while it is asked
      * again. */
     val plans = mutableStateMapOf<String, com.bgnresearch.moonship.bridge.PlanReading>()
+    /** The readings being asked now, by the id they are asked by, and how many times at once. */
+    val askingPlans = mutableStateMapOf<String, Int>()
+    /** How far the computer's clock is from this phone's, in seconds, as it last said with its Sidebar. */
+    var clockOffset: Long? = null
+        private set
     /** The models of each agent, by its program, asked once a connection ([modelsOf]). */
     val modelLists = mutableStateMapOf<String, List<com.bgnresearch.moonship.bridge.AgentModel>>()
     var modelsOf = -1L
@@ -676,7 +681,9 @@ internal class Computer(
     private fun accept(layout: Sidebar) {
         val first = phase == Phase.Verifying && liveSince == null
         if (first) established()
-        // Its ages are counted by this phone's clock from here on: the computer's may be hours off.
+        // Its ages are counted by this phone's clock from here on: the computer's may be hours off. What a plan read says
+        // its time by the computer's, so the difference is kept.
+        if (layout.clock != 0L) clockOffset = layout.clock - System.currentTimeMillis() / 1000
         sidebar = layout.byClock(System.currentTimeMillis() / 1000)
         val ids = layout.ordered.toSet()
         for (id in sessions.keys.toList()) if (id !in ids) {
