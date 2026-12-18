@@ -142,23 +142,37 @@ fn a_row_that_is_behind_is_updated_in_a_terminal_in_front_and_then_tells_the_new
     assert!(line(&mut app, "agents-version local.codex ").ends_with(" | 0.178.0 → 0.179.0"), "{}", app.scene());
     // Pressed, it does what Open to Sign In does: the card goes, and the
     // Terminal that updates it opens in front, named for it.
+    // Its updater asks before it updates.
+    std::fs::write(host.0.join("update-asks"), "").unwrap();
     let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
-    shows(&host, &id, "Press Return to close.");
-    assert!(screen(&host, &id).contains("Codex is now 0.179.0."), "{}", screen(&host, &id));
+    shows(&host, &id, "Update now? [y/N]");
     // While it runs, the card says so in the button's place.
     open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0 · Updating…");
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 · Updating…");
     see(&mut app, "\nagents-updating local.codex ");
     assert!(!app.scene().contains("\nbutton agents-update local.codex "), "{}", app.scene());
-    // Once it ends, the card that stayed open tells what it brought.
-    host.ok(&["write", &id, "\r"]);
+    // Once the update ended, the card that stayed open tells what it
+    // brought, though its Terminal still waits for Return.
+    host.ok(&["write", &id, "y\r"]);
+    shows(&host, &id, "Press Return to close.");
+    assert!(screen(&host, &id).contains("Codex is now 0.179.0."), "{}", screen(&host, &id));
     row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0");
     assert!(!app.scene().contains("agents-updating local.codex") && !app.scene().contains("button agents-update local.codex"), "{}", app.scene());
-    // And so does the card opened again.
+    // Asked again while it is open, it is told what was kept: the agent is
+    // not asked its version again and again.
+    let asked = || std::fs::read_to_string(host.0.join("versions.log")).unwrap_or_default().lines().filter(|line| line.split(' ').nth(1) == Some("--version")).count();
+    let before = asked();
+    std::thread::sleep(std::time::Duration::from_secs(7));
+    assert_eq!(asked(), before);
+    // Ended, and the card opened again: the same.
+    host.ok(&["write", &id, "\r"]);
+    host.run(&["wait", &id]);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0");
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagents card "));
     open_card(&mut app);
     row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0");
+    assert!(!app.scene().contains("agents-updating local.codex"), "{}", app.scene());
     assert_eq!(updates(&host.0), [format!("codex update codex={}/.codex note=none", host.0.display())]);
     answered(&host);
 }
@@ -249,6 +263,118 @@ fn agents_at_work_are_told_of_and_an_update_starts_only_when_the_person_says_so(
     answered(&host);
 }
 
+/// Starts on `host` a Terminal whose agent of `app` tells it works.
+fn at_work(host: &Client, app: &str) {
+    let script = format!("printf '\\033]7501;state=working:app={app}\\007'; exec cat");
+    let out = guarded(&mut host.command(&["open", "--", "/bin/sh", "-c", &script])).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// How many agents of `app` work on `host`, as it tells.
+fn working(host: &Client, app: &str) -> usize {
+    host.ok(&["status"]).lines().filter(|line| line.contains(&format!("\tworking\t-\t{app}\t"))).count()
+}
+
+#[test]
+fn an_agent_that_began_to_work_since_the_card_opened_is_told_of_when_update_is_pressed() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    // Read with none at work; one begins after.
+    at_work(&host, "codex");
+    until(|| working(&host, "codex") == 1);
+    see(&mut app, "\nagents card ");
+    let before = tabs(&host);
+    // Pressed, it waits for that reading, here held a moment while the
+    // window wakes for other things.
+    std::fs::write(host.0.join("version-waits"), "").unwrap();
+    read_anew(&host.0.join(".codex/packages/standalone/releases/0.178.0-aarch64-apple-darwin/bin/codex"));
+    app.click("button agents-update local.codex");
+    assert!(line(&mut app, "button agents-update local.codex ").ends_with(" pressed"), "{}", app.scene());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(line(&mut app, "button agents-update local.codex ").ends_with(" pressed"), "{}", app.scene());
+    std::fs::remove_file(host.0.join("version-waits")).unwrap();
+    let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    see(&mut app, &format!("\nupdate-says Busy 1 Codex agent is at work on {place}.\n"));
+    assert!(line(&mut app, "update card ").ends_with(" Update Codex now?"), "{}", app.scene());
+    app.click("update cancel");
+    until(|| !app.scene().contains("\nupdate card "));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(tabs(&host), before);
+    assert!(updates(&host.0).is_empty(), "{:?}", updates(&host.0));
+    answered(&host);
+}
+
+/// Changes the file of the agent at `file`, so that its version is read
+/// anew, from its program: the stand-in holds that answer while
+/// `version-waits` is in its home.
+fn read_anew(file: &Path) {
+    let out = std::process::Command::new("/usr/bin/touch").arg(file).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn update_waits_two_seconds_at_most_for_who_is_at_work_and_is_pressed_once() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    // The reading Update asks as it is pressed does not end.
+    std::fs::write(host.0.join("version-waits"), "").unwrap();
+    read_anew(&host.0.join(".codex/packages/standalone/releases/0.178.0-aarch64-apple-darwin/bin/codex"));
+    let before = tabs(&host);
+    app.click("button agents-update local.codex");
+    // Meanwhile it looks pressed, and pressed again it does nothing more.
+    assert!(line(&mut app, "button agents-update local.codex ").ends_with(" pressed"), "{}", app.scene());
+    app.click("button agents-update local.codex");
+    // After two seconds it goes on with what was read last: none at work.
+    until(|| tabs(&host).len() == before.len() + 1);
+    until(|| !app.scene().contains("\nagents card ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));
+    assert!(host.0.join("version-waits").exists());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(tabs(&host).len(), before.len() + 1);
+    std::fs::remove_file(host.0.join("version-waits")).unwrap();
+}
+
+#[test]
+fn an_update_pressed_goes_with_the_card() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    std::fs::write(host.0.join("version-waits"), "").unwrap();
+    read_anew(&host.0.join(".codex/packages/standalone/releases/0.178.0-aarch64-apple-darwin/bin/codex"));
+    let before = tabs(&host);
+    app.click("button agents-update local.codex");
+    assert!(line(&mut app, "button agents-update local.codex ").ends_with(" pressed"), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents card "));
+    // Its two seconds pass: nothing opens, nothing asks.
+    std::thread::sleep(std::time::Duration::from_millis(2600));
+    assert_eq!(tabs(&host), before);
+    assert!(!app.scene().contains("\nupdate card "), "{}", app.scene());
+    std::fs::remove_file(host.0.join("version-waits")).unwrap();
+    assert!(updates(&host.0).is_empty(), "{:?}", updates(&host.0));
+}
+
+#[test]
+fn a_terminal_the_person_named_for_an_update_updates_nothing() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    let shell = tabs(&host)[0].clone();
+    host.ok(&["rename", &shell, "Update Codex"]);
+    until(|| app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" Update Codex")));
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    see(&mut app, "\nbutton agents-update local.codex ");
+    assert!(!app.scene().contains("agents-updating"), "{}", app.scene());
+}
+
 #[test]
 fn another_computer_tells_its_versions_and_updates_there_and_an_earlier_one_is_asked_none() {
     let pair = Pair::new();
@@ -259,9 +385,18 @@ fn another_computer_tells_its_versions_and_updates_there_and_an_earlier_one_is_a
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     open_card(&mut app);
     row_ends(&mut app, "studio.codex", " | Codex |  | 0.178.0 → 0.179.0");
-    // Its Terminal opens there, in front.
+    // An agent there begins to work after the card read none: pressed,
+    // Update asks, in that computer's name.
+    at_work(&pair.there, "codex");
+    until(|| working(&pair.there, "codex") == 1);
     let before = tabs(&pair.there);
     app.click("button agents-update studio.codex");
+    see(&mut app, "\nupdate-says Busy 1 Codex agent is at work on studio.\n");
+    assert!(line(&mut app, "update card ").ends_with(" Update Codex now?"), "{}", app.scene());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(tabs(&pair.there), before);
+    // Its Terminal opens there, in front.
+    app.click("update confirm");
     until(|| tabs(&pair.there).len() == before.len() + 1);
     let id = tabs(&pair.there).into_iter().find(|id| !before.contains(id)).unwrap();
     until(|| !app.scene().contains("\nagents card ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));

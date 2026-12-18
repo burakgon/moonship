@@ -36,11 +36,12 @@ pub fn release(releases: &Path, host_and_path: &str, body: &str) {
     std::fs::write(file, body).unwrap();
 }
 
-/// An agent at `file` that says `says` when asked for its version, and
-/// that updates itself from `version` to `next` with `update`, as Claude
-/// Code and Codex do: unless a file in its home says it asks first, fails,
-/// or finds nothing to do. Each run is written down in `versions.log` in
-/// its home. Anything else it is asked runs `rest`.
+/// An agent at `file` that says `says` when asked for its version, unless a
+/// file in its home holds it until it goes, and that updates itself from
+/// `version` to `next` with `update`, as Claude Code and Codex do: unless
+/// a file in its home says it asks first, fails, or finds nothing to do.
+/// Each run is written down in `versions.log` in its home. Anything else
+/// it is asked runs `rest`.
 pub fn updatable(file: &Path, says: &str, version: &str, next: &str, rest: &str) {
     let real = file.display();
     let pattern = version.replace('.', "\\.");
@@ -50,7 +51,7 @@ pub fn updatable(file: &Path, says: &str, version: &str, next: &str, rest: &str)
             r#"#!/bin/sh
 echo "${{0##*/}} $* codex=${{CODEX_HOME-none}} note=${{NOTE-none}}" >> "$HOME/versions.log"
 case $1 in
---version) echo '{says}' ;;
+--version) while [ -e "$HOME/version-waits" ]; do sleep 0.1; done; echo '{says}' ;;
 update)
   if [ -e "$HOME/update-asks" ]; then printf 'Update now? [y/N] '; read answer; [ "$answer" = y ] || exit 1; fi
   if [ -e "$HOME/update-fails" ]; then echo 'The download failed.'; exit 1; fi

@@ -85,6 +85,11 @@ impl Section {
         self.profiles.iter().flatten().filter(|other| self.updating.iter().any(|name| named_in(name, &other.title))).any(|other| other.id == profile.id || mine.is_some() && program(&other.id) == mine)
     }
 
+    /// The profiles whose agents are being updated there.
+    fn being_updated_ids(&self) -> Vec<String> {
+        self.profiles.iter().flatten().filter(|profile| self.being_updated(profile)).map(|profile| profile.id.clone()).collect()
+    }
+
     /// What the end of a profile's row shows.
     fn end(&self, profile: &Profile) -> End {
         if !self.versions {
@@ -157,16 +162,22 @@ const UPDATING: &str = "Updating…";
 const MISSING: &str = "not installed";
 /// How long a button says what it copied.
 const COPIED_FOR: Duration = Duration::from_millis(1600);
+/// How long Update waits for the versions it asks anew as it is pressed,
+/// before it goes on with those read last.
+const PRESS_WAITS: Duration = Duration::from_secs(2);
+/// How often the versions of agents being updated are asked again.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
 
 /// What a reading shows at a row's end: only what is known, never a dash
-/// or an error.
+/// or an error. An update runs until the reading is current: then the row
+/// tells what it brought, though its Terminal is still open.
 pub fn end_of(told: Option<&Version>, updating: bool) -> End {
     let Some(told) = told else { return End::Nothing };
+    if updating && told.state != "current" {
+        return End::Updating(told.installed.clone());
+    }
     if told.state == "missing" {
         return End::Missing;
-    }
-    if updating {
-        return End::Updating(told.installed.clone());
     }
     if told.state == "behind" && !told.installed.is_empty() && !told.newest.is_empty() {
         let act = match told.command.is_empty() {
@@ -410,8 +421,6 @@ pub enum Outcome {
     /// The agents that can be added there, under their chip.
     Agents(Rect),
     SignIn(usize, Profile),
-    /// The agents of these profiles of a section, to be updated.
-    Update(usize, Vec<String>),
     Open(String),
     Refresh,
 }
@@ -424,6 +433,20 @@ pub struct Agents {
     top: f64,
     /// The Copy Command pressed last, and when.
     copied: Option<(Spot, Instant)>,
+    /// An Update or Update All pressed, which waits for the versions of
+    /// its profiles read anew: who is at work is told as it is now.
+    pressing: Option<Pressing>,
+    /// When the versions of the agents being updated are asked again next.
+    look: Option<Instant>,
+}
+
+/// An Update or Update All that waits: its button, the section, the
+/// profiles, and when it was pressed.
+struct Pressing {
+    spot: Spot,
+    section: usize,
+    ids: Vec<String>,
+    at: Instant,
 }
 
 /// Sizes, in points.
@@ -491,7 +514,7 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
 
 impl Agents {
     pub fn open(sections: Vec<Section>, waker: &Waker) -> Self {
-        let mut card = Agents { sections, form: None, focus: None, hover: None, top: 0., copied: None };
+        let mut card = Agents { sections, form: None, focus: None, hover: None, top: 0., copied: None, pressing: None, look: None };
         card.ask(waker, false);
         card
     }
@@ -521,6 +544,44 @@ impl Agents {
         if let Some(section) = self.sections.get(at).filter(|section| section.versions) {
             section.connection.ask_versions(&section.ids(), waker, false);
         }
+    }
+
+    /// The Update or Update All pressed, once the versions of its profiles
+    /// were read anew, or after `PRESS_WAITS` with those read last: its
+    /// section and profiles.
+    pub fn pressed(&mut self) -> Option<(usize, Vec<String>)> {
+        let pressing = self.pressing.as_ref()?;
+        let connection = &self.sections.get(pressing.section)?.connection;
+        let read = pressing.ids.iter().all(|id| connection.version_read_since(id, pressing.at));
+        if !read && pressing.at.elapsed() < PRESS_WAITS {
+            return None;
+        }
+        self.pressing.take().map(|pressing| (pressing.section, pressing.ids))
+    }
+
+    /// While a Terminal updates agents on a section's computer, asks their
+    /// versions again every `LOOK_EVERY`, as read lately: what the update
+    /// brought is told once it stored it. Whether it asked.
+    pub fn look(&mut self, waker: &Waker) -> bool {
+        let updating: Vec<(usize, Vec<String>)> = self.sections.iter().enumerate().filter(|(_, section)| section.versions).map(|(at, section)| (at, section.being_updated_ids())).filter(|(_, ids)| !ids.is_empty()).collect();
+        if updating.is_empty() {
+            self.look = None;
+            return false;
+        }
+        let now = Instant::now();
+        if self.look.is_some_and(|due| now < due) {
+            return false;
+        }
+        // The first time, the card was just asked.
+        let due = self.look.is_some();
+        if due {
+            for (at, ids) in &updating {
+                self.sections[*at].connection.ask_versions(ids, waker, false);
+            }
+        }
+        self.look = Some(now + LOOK_EVERY);
+        waker.wake_after(LOOK_EVERY + Duration::from_millis(5));
+        due
     }
 
     /// Takes what came; whether anything did.
@@ -937,11 +998,19 @@ impl Agents {
                                 return Outcome::SignIn(section, profile.clone());
                             }
                         }
-                        Some(Spot::Update(section, id)) => return Outcome::Update(section, vec![id]),
-                        Some(Spot::UpdateAll(section)) => {
-                            let ids = self.sections[section].updatable();
+                        // Who is at work is read anew first; pressed again
+                        // meanwhile, it does nothing more.
+                        Some(spot @ (Spot::Update(..) | Spot::UpdateAll(_))) if self.pressing.is_none() => {
+                            let (section, ids) = match &spot {
+                                Spot::Update(section, id) => (*section, vec![id.clone()]),
+                                Spot::UpdateAll(section) => (*section, self.sections[*section].updatable()),
+                                _ => return Outcome::Stay,
+                            };
                             if !ids.is_empty() {
-                                return Outcome::Update(section, ids);
+                                let at = Instant::now();
+                                self.sections[section].connection.ask_versions(&ids, &waker, false);
+                                self.pressing = Some(Pressing { spot, section, ids, at });
+                                waker.wake_after(PRESS_WAITS + Duration::from_millis(5));
                             }
                         }
                         Some(spot @ Spot::Copy(..)) => {
@@ -1052,7 +1121,7 @@ impl Agents {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
         let mut caret = Rect::default();
-        let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
+        let lit = |spot: &Spot| self.hover.as_ref() == Some(spot) || self.waits(spot);
         let button = |p: &mut Paint<'_, '_>, r: Rect, label: &str, spot: &Spot, main: bool, off: bool| {
             if main {
                 p.fill(r, 9., tint(c.label, if off { 0x50 } else if lit(spot) { 0xdd } else { 0xff }));
@@ -1190,6 +1259,12 @@ impl Agents {
         caret
     }
 
+    /// Whether `spot` is the Update or Update All that was pressed and
+    /// waits.
+    fn waits(&self, spot: &Spot) -> bool {
+        self.pressing.as_ref().is_some_and(|pressing| pressing.spot == *spot)
+    }
+
     /// Whether the Copy Command of `spot` was pressed a moment ago.
     fn copied(&self, spot: &Spot) -> bool {
         self.copied.as_ref().is_some_and(|(copied, at)| copied == spot && at.elapsed() < COPIED_FOR)
@@ -1300,11 +1375,11 @@ impl Agents {
             match spot {
                 Spot::Refresh => out += &format!("button agents-refresh {r}\n"),
                 Spot::SignIn(at, id) => out += &format!("button agents-sign-in {}.{id} {r}\n", name(at)),
-                Spot::Update(at, id) => out += &format!("button agents-update {}.{id} {r}\n", name(at)),
+                Spot::Update(at, id) => out += &format!("button agents-update {}.{id} {r}{}\n", name(at), if self.waits(spot) { " pressed" } else { "" }),
                 Spot::Copy(at, id) => out += &format!("button agents-copy {}.{id} {r}{}\n", name(at), if self.copied(spot) { " copied" } else { "" }),
                 Spot::More(at, id) => out += &format!("button agents-more {}.{id} {r}\n", name(at)),
                 Spot::Add(at) => out += &format!("button agents-add {} {r}\n", name(at)),
-                Spot::UpdateAll(at) => out += &format!("button agents-update-all {} {r}\n", name(at)),
+                Spot::UpdateAll(at) => out += &format!("button agents-update-all {} {r}{}\n", name(at), if self.waits(spot) { " pressed" } else { "" }),
                 Spot::File => out += &format!("button agents-file {r}\n"),
                 _ => {}
             }
@@ -1464,6 +1539,11 @@ mod tests {
         assert!(matches!(end_of(Some(&behind("npm install -g x", false)), false), End::Behind { act: Some(Act::Copy), .. }));
         assert!(matches!(end_of(Some(&behind("", false)), false), End::Behind { act: None, .. }));
         assert_eq!(end_of(Some(&behind("/c update", true)), true).words(), "0.178.0 · Updating…");
+        // Its update ends for the row once the reading is current, though
+        // its Terminal is still open; one that failed leaves it behind.
+        assert_eq!(end_of(Some(&version("0.179.0", "0.179.0", "current", "/c", "/c update", true)), true), End::Version("0.179.0".into()));
+        assert_eq!(end_of(Some(&version("0.179.0", "", "unknown", "/c", "", false)), true).words(), "0.179.0 · Updating…");
+        assert_eq!(end_of(Some(&version("", "", "missing", "", "", false)), true).words(), "Updating…");
         assert_eq!(end_of(Some(&version("", "", "missing", "", "", false)), false).words(), "not installed");
         // Nothing but what is known: no dash, no error.
         assert_eq!(end_of(Some(&version("0.178.0", "", "unknown", "/c", "/c update", true)), false), End::Version("0.178.0".into()));
@@ -1514,7 +1594,7 @@ mod tests {
         section.versions = true;
         section.file = "/h/.config/moonship/profiles".into();
         section.updating = vec!["OpenCode".into()];
-        let card = Agents { sections: vec![section], form: None, focus: None, hover: None, top: 0., copied: None };
+        let card = Agents { sections: vec![section], form: None, focus: None, hover: None, top: 0., copied: None, pressing: None, look: None };
         // Two programs Moonship can update, OpenCode's being updated.
         assert_eq!(card.sections[0].updatable(), ["claude", "codex@x"]);
         for scale in [1., 2.] {

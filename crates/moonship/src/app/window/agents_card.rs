@@ -58,8 +58,12 @@ impl Viewer {
         let Some(card) = &mut self.agents_card else { return false };
         match event {
             Event::Wake => {
-                if card.poll(&view.waker()) {
-                    view.request_frame();
+                // Versions and plans come with a wake too: drawn as they do.
+                card.poll(&view.waker());
+                card.look(&view.waker());
+                view.request_frame();
+                if let Some((section, ids)) = card.pressed() {
+                    self.update_agents(view, section, ids);
                 }
                 return false;
             }
@@ -108,7 +112,6 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::SignIn(section, profile) => self.sign_in(view, section, profile),
-            Outcome::Update(section, ids) => self.update_agents(view, section, ids),
             Outcome::Open(path) => self.open_profiles_file(view, path),
         }
         true
@@ -135,15 +138,19 @@ impl Viewer {
             card.ask_versions(at, &view.waker());
             view.request_frame();
         }
+        card.look(&view.waker());
     }
 
     /// Updates the agents of `ids` of a section in a Terminal on its
-    /// computer; where agents of theirs are at work there, once the person
-    /// says so.
+    /// computer, as their versions were just read: where agents of theirs
+    /// are at work there, once the person says so.
     fn update_agents(&mut self, view: View, section: usize, ids: Vec<String>) {
         let Some(section) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)) else { return };
+        // One that is no longer behind, as read just now, is left out.
+        let ids: Vec<String> = ids.into_iter().filter(|id| section.connection.version(id).is_none_or(|told| told.updatable())).collect();
         let profiles: Vec<&crate::app::new_tab::Profile> = ids.iter().filter_map(|id| section.profiles.iter().flatten().find(|profile| profile.id == *id)).collect();
         if profiles.is_empty() {
+            view.request_frame();
             return;
         }
         let label = format!("Update {}", crate::versions::and(&profiles.iter().map(|profile| profile.title.clone()).collect::<Vec<_>>()));
@@ -269,13 +276,15 @@ impl Viewer {
     }
 }
 
-/// What the Terminals named for an update that run on a computer are
-/// called after "Update ", as its list has them.
+/// What the Terminals that update agents on a computer are called after
+/// "Update ", as its list has them: those that run Moonship's own program
+/// and no agent, as the Core opens them for an update. A Terminal of the
+/// person's that they named so updates nothing.
 fn updates_in(bar: &Bar) -> Vec<String> {
     bar.ids()
         .into_iter()
         .filter_map(|id| bar.terminal_facts(id))
-        .filter(|facts| facts.exited.is_none())
+        .filter(|facts| facts.exited.is_none() && facts.program == "moonship" && facts.app.is_empty())
         .filter_map(|facts| facts.name.strip_prefix("Update ").map(str::to_owned))
         .collect()
 }

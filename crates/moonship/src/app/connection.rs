@@ -19,7 +19,7 @@ use std::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Default)]
@@ -47,8 +47,20 @@ struct Inner {
     /// whether it is being asked now.
     readings: Mutex<HashMap<String, (Option<Told>, bool)>>,
     /// The same of each profile's version.
-    versions: Mutex<HashMap<String, (Option<crate::versions::Told>, bool)>>,
+    versions: Mutex<HashMap<String, Versioned>>,
     reader: Mutex<Option<UnixStream>>,
+}
+
+/// A profile's version as read last, and how it is being asked.
+#[derive(Default)]
+struct Versioned {
+    told: Option<crate::versions::Told>,
+    asking: bool,
+    /// Asked again while it was asked, and whether anew: asked once more
+    /// when that ends.
+    again: Option<bool>,
+    /// When the last ask that ended began.
+    ended: Option<Instant>,
 }
 
 impl Connection {
@@ -306,31 +318,47 @@ impl Connection {
     }
     /// Asks this computer which version of each profile's agent it has,
     /// and the newest, as `ask_usage` asks the plans. Asked only of a
-    /// computer that told it can say: one of before 0.26 cannot.
+    /// computer that told it can say: one of before 0.26 cannot. One asked
+    /// already is asked once more when that ends, so that what it tells
+    /// was read after this.
     pub fn ask_versions(&self, profiles: &[String], waker: &Waker, fresh: bool) {
+        let versions = || self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for profile in profiles {
             {
-                let mut versions = self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut versions = versions();
                 let version = versions.entry(profile.clone()).or_default();
-                if version.1 {
+                if version.asking {
+                    version.again = Some(fresh || version.again == Some(true));
                     continue;
                 }
-                version.1 = true;
+                version.asking = true;
             }
             let (route, asked_of, waker) = (self.clone(), profile.clone(), waker.clone());
             let asked = std::thread::Builder::new().name("versions".into()).spawn(move || {
-                let told = route.versions_of(&asked_of, fresh).as_deref().and_then(crate::versions::Told::parse);
-                let mut versions = route.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let version = versions.entry(asked_of).or_default();
-                if told.is_some() {
-                    version.0 = told;
+                let mut fresh = fresh;
+                loop {
+                    let began = Instant::now();
+                    let told = route.versions_of(&asked_of, fresh).as_deref().and_then(crate::versions::Told::parse);
+                    let mut versions = route.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let version = versions.entry(asked_of.clone()).or_default();
+                    if told.is_some() {
+                        version.told = told;
+                    }
+                    version.ended = Some(began);
+                    let again = version.again.take();
+                    version.asking = again.is_some();
+                    drop(versions);
+                    waker.wake();
+                    match again {
+                        Some(anew) => fresh = anew,
+                        None => break,
+                    }
                 }
-                version.1 = false;
-                drop(versions);
-                waker.wake();
             });
             if asked.is_err() {
-                self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(profile.clone()).or_default().1 = false;
+                let mut versions = versions();
+                let version = versions.entry(profile.clone()).or_default();
+                (version.asking, version.again) = (false, None);
             }
         }
     }
@@ -350,18 +378,23 @@ impl Connection {
     }
     /// The profile's version, as read last.
     pub fn version(&self, profile: &str) -> Option<crate::versions::Told> {
-        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|version| version.0.clone())
+        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|version| version.told.clone())
+    }
+    /// Whether an ask of the profile's version that began at `since` or
+    /// later has ended, whatever it told.
+    pub fn version_read_since(&self, profile: &str, since: Instant) -> bool {
+        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|version| version.ended).is_some_and(|began| began >= since)
     }
     /// Keeps what a profile's plan has left and its version as if they
     /// were read: for the card's tests.
     #[cfg(test)]
     pub fn keep(&self, profile: &str, reading: Option<Told>, version: Option<crate::versions::Told>) {
         self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), (reading, false));
-        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), (version, false));
+        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), Versioned { told: version, ..Versioned::default() });
     }
     /// Whether its version is being asked now.
     pub fn asking_version(&self, profile: &str) -> bool {
-        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).is_some_and(|version| version.1)
+        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).is_some_and(|version| version.asking)
     }
     /// What this computer tells of its profiles, or does to them first, in
     /// the words of `moonship profiles`: its answer, as JSON, or why not.
