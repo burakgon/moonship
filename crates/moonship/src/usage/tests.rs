@@ -1,0 +1,315 @@
+use super::*;
+
+fn window(kind: Kind, scope: &str, used: f32, resets: Option<u64>, binds: bool) -> Window {
+    Window { kind, scope: scope.into(), used, resets, binds }
+}
+
+#[test]
+fn usage_is_one_compact_object_that_reads_back_the_same() {
+    let usage = Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.0, Some(1_797_627_600), false)] };
+    assert_eq!(usage.json(), r#"{"plan":"Max","windows":[{"kind":"week","scope":"","used":76,"resets":1797627600,"binds":false}]}"#);
+    let odd = Usage {
+        plan: "Pro \"lite\" ğ".into(),
+        windows: vec![
+            window(Kind::FiveHours, "", 75.3, None, true),
+            window(Kind::Month, "Claude and GPT models", 0.1, Some(0), false),
+            window(Kind::Other, "a\nb\\c", 100.0, Some(u64::from(u32::MAX) * 4), false),
+            window(Kind::Week, "Fable", 33.3, Some(1), false),
+        ],
+    };
+    assert!(odd.json().contains(r#""used":75.3,"resets":null,"binds":true"#), "{}", odd.json());
+    assert_eq!(Usage::parse(&odd.json()), Some(odd));
+    assert_eq!(Usage::parse(&Usage::default().json()), Some(Usage::default()));
+    // A kind a later version writes is a window still.
+    assert_eq!(Usage::parse(r#"{"plan":"","windows":[{"kind":"fortnight","scope":"","used":5,"resets":null,"binds":false}]}"#).map(|usage| usage.windows[0].kind), Some(Kind::Other));
+    for junk in ["", "{}", "[]", r#"{"plan":"Max"}"#, r#"{"plan":7,"windows":[]}"#, r#"{"plan":"","windows":[{"kind":"week"}]}"#, r#"{"plan":"","windows":[1]}"#] {
+        assert_eq!(Usage::parse(junk), None, "{junk}");
+    }
+    for problem in [Problem::NotInstalled, Problem::SignedOut, Problem::Unsupported, Problem::Failed("Codex did not answer within 20 seconds.".into())] {
+        assert_eq!(Problem::parse(&problem.json()), Some(problem.clone()), "{}", problem.json());
+    }
+    assert_eq!(Problem::SignedOut.json(), r#"{"problem":"signed out"}"#);
+    assert_eq!(Problem::parse(r#"{"problem":"tired"}"#), None);
+}
+
+#[test]
+fn the_tightest_window_is_the_one_that_binds_else_the_one_with_least_left() {
+    let mut usage = Usage { plan: String::new(), windows: vec![window(Kind::Week, "", 76.0, None, false), window(Kind::Week, "Fable", 86.0, None, false), window(Kind::FiveHours, "", 86.0, None, false)] };
+    assert_eq!(usage.tightest(), Some(&usage.windows[1]));
+    usage.windows[0].binds = true;
+    assert_eq!(usage.tightest(), Some(&usage.windows[0]));
+    assert_eq!(Usage::default().tightest(), None);
+}
+
+#[test]
+fn rfc3339_times_are_read_with_their_offsets_and_fractions() {
+    assert_eq!(rfc3339("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(rfc3339("2000-02-29T12:34:56Z"), Some(951_827_696));
+    for same in ["2026-12-18T21:00:00+00:00", "2026-12-18T21:00:00Z", "2026-12-19T00:00:00+03:00", "2026-12-18T15:30:00-05:30", "2026-12-18t21:00:00.999999z", "2026-12-18 21:00:00.5Z"] {
+        assert_eq!(rfc3339(same), Some(1_797_627_600), "{same}");
+    }
+    assert_eq!(rfc3339("2026-12-20T03:37:45Z"), Some(1_797_737_865));
+    for wrong in ["", "2026-12-18", "2026-12-18T21:00:00", "2026-13-01T00:00:00Z", "2026-12-18T24:00:00Z", "2026-12-18T21:00:00+0300", "2026-12-18T21:00:00+03:00x",
+        "2026-12-18T21:00:00.Z", "1969-12-31T23:59:59Z", "2026-12-18T21:00:00+3:000", "2026/12/18T21:00:00Z", "２０２６-12-18T21:00:00Z", "2026-12-18T21:0ğ:00Z", "+2026-12-18T21:00:00Z"] {
+        assert_eq!(rfc3339(wrong), None, "{wrong}");
+    }
+}
+
+#[test]
+fn times_are_short_and_in_the_clocks_own_zone() {
+    let now = 1_797_595_200; // Friday 2026-12-18 12:00 UTC.
+    let istanbul = 3 * 3600;
+    assert_eq!(when(1_797_606_000, now, istanbul), "18:00");
+    assert_eq!(when(1_797_627_600, now, istanbul), "Sat 00:00");
+    assert_eq!(when(1_797_627_600, now, 0), "21:00");
+    assert_eq!(when(1_797_933_492, now, istanbul), "Tue 12:58");
+    assert_eq!(when(1_799_107_200, now, istanbul), "5 Jan");
+    // West of Greenwich the day begins later.
+    assert_eq!(when(1_797_566_400, 1_797_559_200, -5 * 3600), "23:00");
+    assert_eq!(when(1_797_566_400, 1_797_595_200, -5 * 3600), "23:00");
+}
+
+#[test]
+fn a_line_tells_the_tightest_window_first_and_a_reset_once() {
+    let now = 1_797_595_200;
+    let claude = Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "Fable", 86.0, Some(1_797_627_600), false), window(Kind::Week, "", 75.3, Some(1_797_627_600), true)] };
+    assert_eq!(line(&claude, now, 3 * 3600), "Max  week 24% left, resets Sat 00:00  ·  Fable week 14% left");
+    let codex = Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 100.0, Some(1_797_933_492), false)] };
+    assert_eq!(line(&codex, now, 3 * 3600), "Pro  week used up, resets Tue 12:58");
+    let agy = Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, Some(1_797_737_865), false), window(Kind::FiveHours, "Gemini Models", 0.0, None, false), window(Kind::Week, "Claude and GPT models", 1.0, Some(1_797_737_865), false)] };
+    assert_eq!(line(&agy, now, 3 * 3600), "Gemini Models week 98% left, resets Sun 06:37  ·  Gemini Models 5 hours 100% left  ·  Claude and GPT models week 99% left");
+    assert_eq!(line(&Usage::default(), now, 0), "no limits");
+    assert_eq!(line(&Usage { plan: "Team".into(), windows: Vec::new() }, now, 0), "Team  no limits");
+}
+
+/// The programs that stand in for the agents, each a small shell script told
+/// by its environment how to behave, and a folder of their own.
+mod stand_ins {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    pub struct Lab {
+        pub dir: PathBuf,
+    }
+
+    impl Lab {
+        pub fn new() -> Lab {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!("ms-usage-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            std::fs::create_dir_all(dir.join("run")).unwrap();
+            std::fs::create_dir_all(dir.join("home")).unwrap();
+            Lab { dir: dir.canonicalize().unwrap() }
+        }
+
+        /// A stand-in, written as a test that forks meanwhile cannot hold
+        /// it open for writing (Linux would refuse to run it).
+        pub fn program(&self, name: &str, script: &str) -> Command {
+            let path = self.dir.join(name);
+            let mut writer = Command::new("/bin/sh").args(["-c", "cat > \"$0\" && chmod 755 \"$0\""]).arg(&path).stdin(Stdio::piped()).spawn().unwrap();
+            writer.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+            assert!(writer.wait().unwrap().success());
+            let mut command = Command::new(path);
+            // Never the person's own Codex: its folder is the lab's.
+            command.env("LAB", &self.dir).env("HOME", self.dir.join("home")).env("CODEX_HOME", self.dir.join("home/.codex"));
+            command
+        }
+
+        pub fn said(&self, name: &str) -> String {
+            std::fs::read_to_string(self.dir.join(name)).unwrap_or_default()
+        }
+
+        /// Asks a stand-in, given `limit`; how long it took too.
+        pub fn ask(&self, agent: Agent, command: Command, limit: Duration) -> (Result<Usage, Problem>, Duration) {
+            let began = Instant::now();
+            let answer = ask(agent, command, &self.dir.join("run"), limit);
+            (answer, began.elapsed())
+        }
+
+        /// Nothing the stand-in started runs any more, and no folder of an
+        /// asking is left.
+        pub fn all_gone(&self) {
+            let pids: Vec<sys::Pid> = self.said("pids").split_whitespace().filter_map(|pid| pid.parse().ok()).collect();
+            assert!(!pids.is_empty(), "the stand-in told no pid");
+            let until = Instant::now() + Duration::from_secs(2);
+            // A process that was killed may be a moment in its parent's
+            // hands before it is collected.
+            while pids.iter().any(|&pid| running(pid)) {
+                assert!(Instant::now() < until, "still running: {pids:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let left: Vec<_> = std::fs::read_dir(self.dir.join("run")).unwrap().flatten().map(|entry| entry.file_name()).collect();
+            assert!(left.is_empty(), "left in the runtime folder: {left:?}");
+        }
+    }
+
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Whether `pid` runs, a zombie being gone.
+    fn running(pid: sys::Pid) -> bool {
+        let out = Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+        let state = String::from_utf8_lossy(&out.stdout);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+
+    /// Claude Code: answers the two control requests on its input, as its
+    /// answers' shapes are, unless MODE says otherwise.
+    pub const CLAUDE: &str = r#"#!/bin/sh
+printf '%s\n' "$*" > "$LAB/args"
+pwd -P > "$LAB/cwd"
+case $MODE in
+silent) sleep 300 & echo "$$ $!" > "$LAB/pids"; while :; do sleep 1; done ;;
+junk) echo "$$" > "$LAB/pids"; echo 'Welcome to a program that is not Claude'; echo '{"type":"control_response","response":{"subtype":"success","request_id":"other"}}'; exit 0 ;;
+esac
+echo "$$" > "$LAB/pids"
+while IFS= read -r line; do
+  case $line in
+    *'"initialize"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"email":"someone@example.com","organization":"Example","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"},"models":[]}}}' ;;
+    *'"get_usage"'*) echo 'not JSON at all'; echo '{"type":"system","subtype":"status"}'; echo "$ANSWER" ;;
+  esac
+done
+echo "input ended" >> "$LAB/args"
+if [ "$MODE" = stubborn ]; then sleep 300 & echo "$$ $!" > "$LAB/pids"; trap '' TERM HUP; while :; do sleep 1; done; fi
+"#;
+
+    /// Codex's `app-server` on stdio: JSON lines, ids as Moonship gives them.
+    pub const CODEX: &str = r#"#!/bin/sh
+printf '%s\n' "$*" > "$LAB/args"
+echo "$$" > "$LAB/pids"
+[ -n "$OLD" ] && { echo "error: unrecognized subcommand 'app-server'" >&2; exit 2; }
+[ "$*" = app-server ] || exit 3
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$LAB/heard"
+  case $line in
+    *'"initialize"'*) echo '{"id":1,"result":{"userAgent":"stand-in/0.178.0"}}'; echo '{"method":"account/updated","params":{"authMode":"chatgpt","planType":"pro"}}' ;;
+    *'"account/rateLimits/read"'*) echo "$ANSWER" ;;
+    *'"getAuthStatus"'*) echo "$AUTH" ;;
+  esac
+done
+"#;
+
+    /// Antigravity's `usage --json`.
+    pub const AGY: &str = r#"#!/bin/sh
+printf '%s\n' "$*" > "$LAB/args"
+echo "$$" > "$LAB/pids"
+[ "$*" = "usage --json" ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 3
+printf '%s' "$OUT"
+printf '%s' "$ERR" >&2
+if [ -n "$SLOW" ]; then sleep 300 & echo "$$ $!" > "$LAB/pids"; wait; fi
+exit "${CODE:-0}"
+"#;
+}
+
+use stand_ins::{Lab, AGY, CLAUDE, CODEX};
+
+const CLAUDE_ANSWER: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"limits":[{"kind":"weekly_all","group":"weekly","percent":76,"resets_at":"2026-12-18T21:00:00+00:00","scope":null,"is_active":true}]}}}}"#;
+
+#[test]
+fn claude_code_is_asked_in_an_empty_folder_and_leaves_with_its_input() {
+    let lab = Lab::new();
+    let mut claude = lab.program("claude", CLAUDE);
+    claude.env("ANSWER", CLAUDE_ANSWER);
+    let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_secs(10));
+    assert_eq!(answer, Ok(Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.0, Some(1_797_627_600), true)] }));
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(lab.said("args"), "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources  --strict-mcp-config\ninput ended\n");
+    let folder = lab.said("cwd");
+    assert!(folder.starts_with(&format!("{}/usage-", lab.dir.join("run").display())), "{folder}");
+    lab.all_gone();
+}
+
+#[test]
+fn a_claude_code_that_never_answers_is_given_up_in_time_with_all_it_started() {
+    let lab = Lab::new();
+    let mut claude = lab.program("claude", CLAUDE);
+    claude.env("MODE", "silent");
+    let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_millis(500));
+    assert_eq!(answer, Err(Problem::Failed("Claude Code did not answer within 0 seconds.".into())));
+    // Its time, and the grace it has to leave once its input is closed.
+    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + Duration::from_secs(3), "{took:?}");
+    lab.all_gone();
+}
+
+#[test]
+fn a_claude_code_that_answers_and_stays_is_ended_with_what_it_started() {
+    let lab = Lab::new();
+    let mut claude = lab.program("claude", CLAUDE);
+    claude.env("ANSWER", CLAUDE_ANSWER).env("MODE", "stubborn");
+    let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_secs(10));
+    assert!(answer.is_ok(), "{answer:?}");
+    assert!(took >= GRACE && took < GRACE + Duration::from_secs(3), "{took:?}");
+    lab.all_gone();
+}
+
+#[test]
+fn junk_or_an_end_without_an_answer_is_a_failure_of_moonships_words() {
+    let lab = Lab::new();
+    let mut claude = lab.program("claude", CLAUDE);
+    claude.env("MODE", "junk");
+    assert_eq!(lab.ask(Agent::Claude, claude, Duration::from_secs(10)).0, Err(Problem::Failed("Claude Code ended without an answer.".into())));
+    lab.all_gone();
+    // A program that is not there.
+    let gone = Command::new(lab.dir.join("nothing-here"));
+    assert_eq!(lab.ask(Agent::Claude, gone, Duration::from_secs(1)).0, Err(Problem::NotInstalled));
+    assert_eq!(std::fs::read_dir(lab.dir.join("run")).unwrap().count(), 0);
+}
+
+#[test]
+fn codex_is_asked_on_a_server_of_its_own_where_none_runs() {
+    let lab = Lab::new();
+    let limits = r#"{"id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1797887892},"secondary":null},"accountId":"x"}}"#;
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", limits);
+    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Ok(Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 100.0, Some(1_797_887_892), false)] }));
+    let heard = lab.said("heard");
+    assert!(heard.contains(r#""method":"initialize""#) && heard.contains(r#"{"method":"initialized"}"#) && heard.contains(r#""method":"account/rateLimits/read""#), "{heard}");
+    lab.all_gone();
+    // Signed out: the server says so when asked how it is signed in.
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", r#"{"error":{"code":-32600,"message":"codex account authentication required to read rate limits"},"id":2}"#)
+        .env("AUTH", r#"{"id":3,"result":{"authMethod":null,"authToken":null,"requiresOpenaiAuth":true}}"#);
+    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Err(Problem::SignedOut));
+    assert!(lab.said("heard").contains(r#""params":{"includeToken":false,"refreshToken":false}"#));
+    lab.all_gone();
+    // Signed in with a key: no plan, no windows.
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", r#"{"error":{"code":-32600,"message":"codex account authentication required to read rate limits"},"id":2}"#)
+        .env("AUTH", r#"{"id":3,"result":{"authMethod":"apikey","requiresOpenaiAuth":true}}"#);
+    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Ok(Usage::default()));
+    // A version that knows no such request.
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", r#"{"error":{"code":-32600,"message":"Invalid request: unknown variant `account/rateLimits/read`, expected one of `initialize`"},"id":2}"#);
+    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Err(Problem::Unsupported));
+    // One so old that it has no server.
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("OLD", "1");
+    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Err(Problem::Unsupported));
+    // Another error, never in the server's words.
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", r#"{"error":{"code":-32000,"message":"backend said no for someone@example.com"},"id":2}"#)
+        .env("AUTH", r#"{"id":3,"result":{"authMethod":"chatgpt","requiresOpenaiAuth":true}}"#);
+    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Err(Problem::Failed("Codex did not tell its limits (error -32000).".into())));
+    lab.all_gone();
+}
+
+#[test]
+fn antigravity_is_asked_with_its_own_command_and_not_updated_meanwhile() {
+    let lab = Lab::new();
+    let told = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.98,"reset_time":"2026-12-20T03:37:45Z"}]}]}}}"#;
+    let mut agy = lab.program("agy", AGY);
+    agy.env("OUT", told);
+    assert_eq!(lab.ask(Agent::Antigravity, agy, Duration::from_secs(10)).0, Ok(Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, Some(1_797_737_865), false)] }));
+    lab.all_gone();
+    let mut agy = lab.program("agy", AGY);
+    agy.env("ERR", "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n").env("CODE", "1");
+    assert_eq!(lab.ask(Agent::Antigravity, agy, Duration::from_secs(10)).0, Err(Problem::SignedOut));
+    let mut agy = lab.program("agy", AGY);
+    agy.env("OUT", told).env("SLOW", "1");
+    let (answer, took) = lab.ask(Agent::Antigravity, agy, Duration::from_millis(500));
+    assert_eq!(answer, Err(Problem::Failed("Antigravity did not answer within 0 seconds.".into())));
+    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + Duration::from_secs(3), "{took:?}");
+    lab.all_gone();
+}

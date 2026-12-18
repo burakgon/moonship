@@ -1,0 +1,250 @@
+//! Claude Code tells its limits in answer to the control request `get_usage`,
+//! which costs no message: its own program is started without settings or
+//! servers of the person's, saves no session, is asked, and leaves.
+
+use super::{Kind, Problem, Run, Usage, Window};
+use crate::chat::js::J;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const TITLE: &str = "Claude Code";
+
+/// How the account is signed in, as `initialize` tells it: these four
+/// words, and nothing else of what it tells (the address and organisation
+/// are there too).
+#[derive(Debug, Default)]
+struct Account {
+    token: Option<String>,
+    key: Option<String>,
+    provider: Option<String>,
+    plan: Option<String>,
+}
+
+impl Account {
+    fn of(answer: &J) -> Account {
+        let account = answer.get("response").and_then(|response| response.get("account"));
+        let word = |name: &str| account.and_then(|account| account.str(name)).map(str::to_owned);
+        Account { token: word("tokenSource"), key: word("apiKeySource"), provider: word("apiProvider"), plan: word("subscriptionType") }
+    }
+
+    /// Signed in neither to a plan nor with a key nor through a cloud: a
+    /// signed-out Claude Code answers `get_usage` as one with a key does,
+    /// without a plan or limits (tried on 2.1.352).
+    fn out(&self) -> bool {
+        self.token.as_deref().is_none_or(|token| token == "none") && self.key.is_none() && self.plan.is_none() && self.provider.as_deref().is_none_or(|provider| provider == "firstParty")
+    }
+}
+
+pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Result<Usage, Problem> {
+    command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"]);
+    let mut run = Run::start(command, parent, true)?;
+    let until = Instant::now() + limit;
+    let ask = |id: &str, subtype: &str| J::obj().with("type", "control_request").with("request_id", id).with("request", J::obj().with("subtype", subtype)).text();
+    run.say(&J::obj().with("type", "control_request").with("request_id", "init").with("request", J::obj().with("subtype", "initialize").with("hooks", J::Null)).text());
+    run.say(&ask("usage", "get_usage"));
+    let mut account = Account::default();
+    loop {
+        let line = match run.line(until) {
+            Ok(line) => line,
+            // One older than its flags says so, and exits.
+            Err(super::Stop::Ended) if run.errors().contains("unknown option") => return Err(Problem::Unsupported),
+            Err(stop) => return Err(super::stopped(TITLE, stop, limit)),
+        };
+        let Some(message) = J::parse_agent(&line) else { continue };
+        if message.str("type") != Some("control_response") {
+            continue;
+        }
+        let answer = message.get("response").cloned().unwrap_or_default();
+        match answer.str("request_id") {
+            Some("init") => account = Account::of(&answer),
+            Some("usage") => return answered(&answer, &account),
+            _ => {}
+        }
+    }
+}
+
+/// What the answer to `get_usage` says, with how the account is signed in.
+fn answered(answer: &J, account: &Account) -> Result<Usage, Problem> {
+    if answer.str("subtype") == Some("error") {
+        let error = answer.str("error").unwrap_or_default().to_lowercase();
+        return Err(if error.contains("not logged in") || error.contains("/login") { Problem::SignedOut } else { Problem::Unsupported });
+    }
+    let usage = answer.get("response").cloned().unwrap_or_default();
+    let plan = usage.str("subscription_type").or(account.plan.as_deref()).map(super::plan).unwrap_or_default();
+    match usage.get("rate_limits").filter(|limits| matches!(limits, J::Obj(_))) {
+        Some(limits) => Ok(Usage { plan, windows: windows(limits) }),
+        None if usage.flag("rate_limits_available") => Err(Problem::Failed(format!("{TITLE} did not get its limits."))),
+        None if plan.is_empty() && account.out() => Err(Problem::SignedOut),
+        // A key or a cloud: no plan, so no windows.
+        None => Ok(Usage { plan, windows: Vec::new() }),
+    }
+}
+
+/// The windows of `rate_limits`: its list, as Claude Code's own `/usage`
+/// draws it, else the two it always had.
+fn windows(limits: &J) -> Vec<Window> {
+    let listed = limits.arr("limits");
+    if !listed.is_empty() {
+        return listed
+            .iter()
+            .filter_map(|limit| {
+                let used = super::percent(limit.num("percent").or_else(|| limit.num("percent_precise"))?)?;
+                let scope = limit.get("scope").and_then(|scope| scope.get("model").and_then(|model| model.str("display_name")).or_else(|| scope.str("display_name")));
+                Some(Window { kind: kind(&[limit.str("group"), limit.str("kind")]), scope: scope.unwrap_or_default().to_owned(), used, resets: super::seconds(limit.get("resets_at")), binds: limit.flag("is_active") })
+            })
+            .collect();
+    }
+    let window = |window: Option<&J>, kind: Kind, scope: &str| {
+        let window = window?;
+        Some(Window { kind, scope: scope.to_owned(), used: super::percent(window.num("utilization")?)?, resets: super::seconds(window.get("resets_at")), binds: false })
+    };
+    let mut windows: Vec<Window> = [window(limits.get("five_hour"), Kind::FiveHours, ""), window(limits.get("seven_day"), Kind::Week, "")].into_iter().flatten().collect();
+    for scoped in limits.arr("model_scoped") {
+        windows.extend(window(Some(scoped), Kind::Week, scoped.str("display_name").unwrap_or_default()));
+    }
+    windows
+}
+
+/// The kind a limit's words name, the first that names one: "weekly",
+/// "five_hour", "session", "monthly".
+fn kind(words: &[Option<&str>]) -> Kind {
+    for word in words.iter().flatten().map(|word| word.to_lowercase()) {
+        if word.contains("five_hour") || word.contains("5h") || word.contains("session") {
+            return Kind::FiveHours;
+        }
+        if word.contains("week") || word.contains("seven_day") {
+            return Kind::Week;
+        }
+        if word.contains("month") {
+            return Kind::Month;
+        }
+    }
+    Kind::Other
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `get_usage` answered on 2026-12-18, in its shape and with the
+    /// numbers usage.md has.
+    const MAX: &str = r#"{"subtype":"success","request_id":"usage","response":{"session":{"total_cost_usd":0,"model_usage":{}},"subscription_type":"max","rate_limits_available":true,
+        "rate_limits":{"five_hour":null,"seven_day":{"utilization":76,"utilization_precise":75.3,"resets_at":"2026-12-18T21:00:00+00:00"},
+        "limits":[{"kind":"weekly_all","group":"weekly","percent":76,"percent_precise":75.3,"severity":"warning","resets_at":"2026-12-18T21:00:00+00:00","scope":null,"is_active":true,"scope_key":"all"},
+                  {"kind":"weekly_scoped","group":"weekly","percent":86,"percent_precise":85.9,"severity":"warning","resets_at":"2026-12-18T21:00:00+00:00","scope":{"model":{"display_name":"Fable"}},"is_active":false,"scope_key":"m"}],
+        "meter":{"show_from":70,"warning":75,"critical":90},"extra_usage":{"is_enabled":false},"spend":{}}}}"#;
+
+    fn signed_in() -> Account {
+        Account { token: Some("claude.ai".into()), key: None, provider: Some("firstParty".into()), plan: Some("max".into()) }
+    }
+
+    fn answer(text: &str, account: &Account) -> Result<Usage, Problem> {
+        answered(&J::parse(text).unwrap(), account)
+    }
+
+    #[test]
+    fn the_list_of_limits_gives_each_window_with_its_scope_its_reset_and_the_one_that_binds() {
+        let usage = answer(MAX, &signed_in()).unwrap();
+        assert_eq!(usage.plan, "Max");
+        let at = super::super::rfc3339("2026-12-18T21:00:00Z");
+        assert_eq!(usage.windows, [
+            Window { kind: Kind::Week, scope: String::new(), used: 76.0, resets: at, binds: true },
+            Window { kind: Kind::Week, scope: "Fable".into(), used: 86.0, resets: at, binds: false },
+        ]);
+        assert_eq!(usage.tightest(), usage.windows.first());
+    }
+
+    #[test]
+    fn the_window_of_a_model_binds_when_claude_code_says_so() {
+        // As it said later that day: the model's week is the one it marks.
+        let text = MAX.replace(r#""is_active":true"#, r#""is_active":"was""#).replace(r#""is_active":false"#, r#""is_active":true"#);
+        let usage = answer(&text, &signed_in()).unwrap();
+        assert_eq!(usage.tightest().map(|window| (window.scope.as_str(), window.used, window.binds)), Some(("Fable", 86.0, true)));
+        assert_eq!(super::super::line(&usage, 1_797_595_200, 0), "Max  Fable week 14% left, resets 21:00  ·  week 24% left");
+    }
+
+    #[test]
+    fn without_a_list_the_two_windows_and_those_of_a_model_are_read() {
+        let text = r#"{"subtype":"success","request_id":"usage","response":{"subscription_type":"pro","rate_limits_available":true,"rate_limits":{
+            "five_hour":{"utilization":12.5,"resets_at":"2026-12-18T16:00:00Z"},"seven_day":{"utilization":40,"resets_at":null},
+            "model_scoped":[{"display_name":"Fable","utilization":55,"resets_at":"2026-12-20T00:00:00+03:00"},{"display_name":"Odd","utilization":null}]}}}"#;
+        let usage = answer(text, &signed_in()).unwrap();
+        assert_eq!(usage.plan, "Pro");
+        assert_eq!(usage.windows, [
+            Window { kind: Kind::FiveHours, scope: String::new(), used: 12.5, resets: super::super::rfc3339("2026-12-18T16:00:00Z"), binds: false },
+            Window { kind: Kind::Week, scope: String::new(), used: 40.0, resets: None, binds: false },
+            Window { kind: Kind::Week, scope: "Fable".into(), used: 55.0, resets: super::super::rfc3339("2026-12-19T21:00:00Z"), binds: false },
+        ]);
+        // The one with least left, none binding.
+        assert_eq!(usage.tightest().map(|window| window.used), Some(55.0));
+    }
+
+    #[test]
+    fn odd_limits_are_kept_as_well_as_they_can_be_read() {
+        let text = r#"{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits":{"limits":[
+            {"kind":"session","percent":101},
+            {"kind":"something_new","group":"monthly","percent_precise":3.14159},
+            {"kind":"another","group":null,"percent":5,"resets_at":1797627600},
+            {"kind":"weekly_all","percent":"many"},
+            {"kind":"weekly_all","percent":null},
+            null, 7, "text"]}}}"#;
+        let usage = answer(text, &signed_in()).unwrap();
+        assert_eq!(usage.windows, [
+            Window { kind: Kind::FiveHours, scope: String::new(), used: 100.0, resets: None, binds: false },
+            Window { kind: Kind::Month, scope: String::new(), used: 3.1, resets: None, binds: false },
+            Window { kind: Kind::Other, scope: String::new(), used: 5.0, resets: Some(1_797_627_600), binds: false },
+        ]);
+    }
+
+    #[test]
+    fn signed_out_a_key_a_cloud_and_a_refusal_are_told_apart() {
+        // As 2.1.352 answered in a home without a login, and with a key.
+        let none = r#"{"subtype":"success","request_id":"usage","response":{"session":{"total_cost_usd":0},"subscription_type":null,"rate_limits_available":false,"rate_limits":null,"behaviors":null}}"#;
+        let out = Account::of(&J::parse(r#"{"response":{"account":{"tokenSource":"none","apiProvider":"firstParty"}}}"#).unwrap());
+        assert_eq!(answer(none, &out), Err(Problem::SignedOut));
+        let key = Account::of(&J::parse(r#"{"response":{"account":{"tokenSource":"none","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}}}"#).unwrap());
+        assert_eq!(answer(none, &key), Ok(Usage::default()));
+        let cloud = Account::of(&J::parse(r#"{"response":{"account":{"apiProvider":"bedrock"}}}"#).unwrap());
+        assert_eq!(answer(none, &cloud), Ok(Usage::default()));
+        // No answer to `initialize` at all: nothing says it is signed in.
+        assert_eq!(answer(none, &Account::default()), Err(Problem::SignedOut));
+        // Signed in, the plan without its limits: they did not come.
+        let lost = r#"{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":null}}"#;
+        assert!(matches!(answer(lost, &signed_in()), Err(Problem::Failed(_))));
+        // The plan and no windows at all.
+        let bare = r#"{"subtype":"success","request_id":"usage","response":{"subscription_type":"team","rate_limits":{"five_hour":null,"seven_day":null,"limits":[]}}}"#;
+        assert_eq!(answer(bare, &signed_in()), Ok(Usage { plan: "Team".into(), windows: Vec::new() }));
+        // A version that knows no such request, or refuses it here.
+        let refused = r#"{"subtype":"error","request_id":"usage","error":"get_usage is not supported in this context"}"#;
+        assert_eq!(answer(refused, &signed_in()), Err(Problem::Unsupported));
+        let unknown = r#"{"subtype":"error","request_id":"usage","error":"Unsupported control request subtype: get_usage"}"#;
+        assert_eq!(answer(unknown, &signed_in()), Err(Problem::Unsupported));
+        let login = r#"{"subtype":"error","request_id":"usage","error":"Not logged in · Please run /login"}"#;
+        assert_eq!(answer(login, &out), Err(Problem::SignedOut));
+        // Nulls and wrong kinds everywhere.
+        for odd in [r#"{"subtype":"success"}"#, r#"{"subtype":"success","response":null}"#, r#"{"subtype":"success","response":{"rate_limits":[1,2]}}"#, r#"{}"#] {
+            assert_eq!(answer(odd, &out), Err(Problem::SignedOut), "{odd}");
+            assert_eq!(answer(odd, &signed_in()), Ok(Usage { plan: "Max".into(), windows: Vec::new() }), "{odd}");
+        }
+    }
+
+    #[test]
+    fn of_the_account_only_how_it_is_signed_in_is_kept() {
+        let init = r#"{"subtype":"success","request_id":"init","response":{"account":{"email":"someone@example.com","organization":"Example Org","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"},"models":[]}}"#;
+        let account = Account::of(&J::parse(init).unwrap());
+        let kept = format!("{account:?}");
+        assert!(!kept.contains("example") && !kept.contains("Example"), "{kept}");
+        assert_eq!(account.plan.as_deref(), Some("max"));
+        assert!(!account.out());
+    }
+
+    #[test]
+    fn a_huge_answer_is_read_whole() {
+        let many = (0..20_000).map(|n| format!(r#"{{"kind":"weekly_scoped","group":"weekly","percent":{},"scope":{{"model":{{"display_name":"M{n}"}}}}}}"#, n % 101)).collect::<Vec<_>>().join(",");
+        let text = format!(r#"{{"subtype":"success","request_id":"usage","response":{{"subscription_type":"max","rate_limits":{{"limits":[{many}]}}}}}}"#);
+        let usage = answer(&text, &signed_in()).unwrap();
+        assert_eq!(usage.windows.len(), 20_000);
+        assert_eq!(usage.tightest().map(|window| window.scope.as_str()), Some("M100"));
+    }
+}

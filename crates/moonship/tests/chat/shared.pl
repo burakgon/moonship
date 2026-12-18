@@ -262,6 +262,11 @@ sub hear {
         return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low' }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
     }
     if ($method eq 'config/read') { return $ok->({ config => { model => 'gpt-6.3-astra', model_reasoning_effort => 'high' } }) }
+    # What `moonship usage` asks, as 0.178 answered it, without the ids.
+    if ($method eq 'account/rateLimits/read') {
+        return $not->(-32600, 'codex account authentication required to read rate limits') if -e "$ENV{HOME}/codex-signed-out";
+        return $ok->({ rateLimits => { limitId => 'codex', primary => { usedPercent => 100, windowDurationMins => 10080, resetsAt => 1797887892 }, secondary => undef, planType => 'pro' }, accountId => 'stand-in' });
+    }
     if ($method eq 'getAuthStatus') { return $ok->({ authMethod => -e "$ENV{HOME}/codex-signed-out" ? undef : 'chatgpt', authToken => undef, requiresOpenaiAuth => $yes }) }
     if ($method eq 'thread/start') {
         $next = uuid();
