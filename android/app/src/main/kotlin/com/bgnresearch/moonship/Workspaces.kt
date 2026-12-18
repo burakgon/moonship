@@ -24,6 +24,7 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -124,9 +125,11 @@ internal fun Tile(project: String, hue: Int, size: Dp = 38.dp) {
     val (dark, light, base) = hueColors[hue % hueColors.size]
     val text = Color(if (ink.dark) dark else light)
     val fill = Color(base).copy(alpha = if (ink.dark) 0x2b / 255f else 0x22 / 255f)
+    // The tile keeps its size at any size of text, and so do its letters: the name beside it says them.
+    val small = (size.value * 0.4f / LocalDensity.current.fontScale).sp
     Box(Modifier.size(size).background(fill, RoundedCornerShape(size * 0.29f)).clearAndSetSemantics {},
         contentAlignment = Alignment.Center) {
-        Text(letters(project), color = text, maxLines = 1, fontSize = (size.value * 0.4f).sp,
+        Text(letters(project), color = text, maxLines = 1, fontSize = small, lineHeight = small,
             fontWeight = FontWeight.SemiBold, letterSpacing = (-.3).sp)
     }
 }
@@ -480,11 +483,14 @@ private fun Name(text: String, shared: Int, modifier: Modifier, size: Int, weigh
         overflow = TextOverflow.Ellipsis, onTextLayout = { layout ->
             val width = layout.layoutInput.constraints.maxWidth
             val known = room
-            if (shared > 0 && known != null && known.first != width) room = null
-            else if (shared > 0 && known == null && layout.hasVisualOverflow) {
+            when {
+                shared == 0 -> {}
+                known != null && known.first != width -> room = null
                 // As many of its letters as fit, by what one of them takes, as the window counts them.
-                val wide = layout.multiParagraph.intrinsics.maxIntrinsicWidth
-                room = width to (0.96f * width * text.length / wide).toInt()
+                known == null && layout.hasVisualOverflow ->
+                    room = width to (0.96f * width * text.length / layout.multiParagraph.intrinsics.maxIntrinsicWidth).toInt()
+                // Its letters are not all as wide as the one it was counted by: one fewer, until the cut one fits.
+                known != null && shown != text && layout.hasVisualOverflow && known.second > 1 -> room = width to known.second - 1
             }
         })
 }
