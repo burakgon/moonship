@@ -667,10 +667,13 @@ impl Agents {
         let px = |n: f64| (n * scale).round() as i32;
         let margin = px(12.);
         let width = px(WIDE).min(size.0 as i32 - 2 * margin).max(0);
-        let most = size.1 as i32 - 2 * px(8.);
         let mut spots = vec![];
         let (mut headings, mut rows, mut lines) = (vec![], vec![], vec![]);
         let card_x = (size.0 as i32 - width) / 2;
+        // Where it would reach under the window's own buttons, which end 84
+        // points in around a line 26 points down, it begins below them.
+        let least = if cfg!(target_os = "macos") && card_x < px(84.) { px(44.) } else { px(8.) };
+        let most = size.1 as i32 - least - px(8.);
         let (x, inner) = (card_x + px(PAD), width - 2 * px(PAD));
         let end = x + inner;
         let clock = (new_tab::now(), new_tab::offset());
@@ -695,7 +698,7 @@ impl Agents {
             }
         };
         let height = (px(HEAD) + content + px(14.)).min(most);
-        let card = Rect { x: card_x, y: px(84.).min((size.1 as i32 - height) / 3).max(px(8.)), width, height };
+        let card = Rect { x: card_x, y: px(84.).min((size.1 as i32 - height) / 3).max(least), width, height };
         let title = Rect { x, y: card.y + px(18.), width: inner, height: px(24.) };
         let list = Rect { x: card.x + px(12.), y: card.y + px(HEAD), width: card.width - 2 * px(12.), height: (height - px(HEAD) - px(14.)).max(0) };
         if let Some(form) = &self.form {
@@ -1534,6 +1537,11 @@ mod tests {
                     if let End::Behind { .. } = row.end {
                         assert_eq!(row.version.width, wide(Style::Figure, &row.end.version(), scale), "{said}");
                     }
+                }
+                // Clear of the window's own buttons, and within the window.
+                assert!(layout.card.y + layout.card.height <= size.1 as i32, "{width}@{scale}");
+                if cfg!(target_os = "macos") && layout.card.x < (84. * scale) as i32 {
+                    assert!(layout.card.y >= (40. * scale) as i32, "{width}@{scale}");
                 }
                 let foot: Vec<Rect> = [Spot::Add(0), Spot::UpdateAll(0), Spot::File].iter().filter_map(at).collect();
                 assert_eq!(foot.len(), 3);
