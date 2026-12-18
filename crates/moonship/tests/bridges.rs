@@ -97,7 +97,7 @@ while (1) {
     if ($way eq "tell") { for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge } }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
-    elsif ($version eq "0.24" && $data =~ /^.{4}[\x3e-\x40]/s) { substr($data, 4, 1) = "\xff" }
+    elsif ($version eq "0.24" && $data =~ /^.{4}([\x3e-\x40])/s) { if (open(my $log, ">>", "$ENV{HOME}/asked-of-earlier")) { print $log ord($1), "\n" } substr($data, 4, 1) = "\xff" }
     elsif ($version eq "0.15" && $data =~ /^.{4}\x2e.{40}[\x05\x06]/s) { substr($data, 45, 1) = "\x09" }
     print $head, $data;
 }

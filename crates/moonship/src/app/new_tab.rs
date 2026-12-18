@@ -35,6 +35,8 @@ pub struct Profile {
     pub name: String,
     /// What it adds to the agent's command, as written.
     pub arguments: String,
+    /// Where it keeps its own login; none for the agent's usual home.
+    pub home: String,
     /// What it starts with where a start names none.
     pub model: String,
     pub effort: String,
@@ -49,7 +51,7 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
         let (id, title) = (text(v, "id")?, text(v, "title")?);
         (!id.is_empty() && !title.is_empty()).then_some(())?;
         let said = |key: &str| text(v, key).unwrap_or_default();
-        Some(Profile { id, agent: Agent::offered(&text(v, "agent")?)?, title, name: said("name"), arguments: said("arguments"), model: said("model"), effort: said("effort") })
+        Some(Profile { id, agent: Agent::offered(&text(v, "agent")?)?, title, name: said("name"), arguments: said("arguments"), home: said("home"), model: said("model"), effort: said("effort") })
     };
     Some(listed.iter().filter_map(profile).take(64).collect())
 }
@@ -80,11 +82,11 @@ pub fn learn_offset() {
     OFFSET.get_or_init(crate::usage::offset);
 }
 
-fn offset() -> i64 {
+pub fn offset() -> i64 {
     OFFSET.get().copied().unwrap_or_default()
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -197,15 +199,17 @@ pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, lin
 pub fn changes_first(profile: &Profile, model: &str, always: Option<&str>) -> Vec<Vec<String>> {
     let set = |key: &str, value: String| vec!["set".to_owned(), profile.id.clone(), key.to_owned(), value];
     let mut first = Vec::new();
-    if model.is_empty() && !profile.model.is_empty() {
-        first.push(set("model", String::new()));
-        if !profile.effort.is_empty() {
-            first.push(set("effort", String::new()));
-        }
-    }
+    // What may be refused goes first: then nothing is changed where it is.
     if let Some(line) = always.map(str::trim).filter(|line| !line.is_empty()) {
         let own = profile.arguments.trim();
         first.push(set("arguments", if own.is_empty() { line.to_owned() } else { format!("{own} {line}") }));
+    }
+    // An effort needs a model: it goes first.
+    if model.is_empty() && !profile.model.is_empty() {
+        if !profile.effort.is_empty() {
+            first.push(set("effort", String::new()));
+        }
+        first.push(set("model", String::new()));
     }
     first
 }
@@ -321,6 +325,8 @@ pub enum Outcome {
     OpenAs(bool),
     /// The values of a line of the options, under its value.
     Menu(Line, Rect),
+    /// The Agents card, where the profiles are set up.
+    Agents,
 }
 
 /// What came while the card waited.
@@ -403,6 +409,7 @@ pub struct NewTab {
     /// A start from the options, sent, and the computer's answer to come.
     starting: Option<(mpsc::Receiver<Result<u32, String>>, Start)>,
     hover_foot: Option<bool>,
+    hover_agents: bool,
 }
 
 impl NewTab {
@@ -410,7 +417,7 @@ impl NewTab {
     /// where it was pressed; asks the computer for its profiles as they are
     /// now, and what their plans have left.
     pub fn open(view: View, connection: Connection, offers: Offers, last: Option<&str>, under: Option<Rect>) -> Self {
-        let mut this = Self { connection, offers, list: Picker::default(), found: vec![], options: None, asked: None, changing: None, starting: None, hover_foot: None };
+        let mut this = Self { connection, offers, list: Picker::default(), found: vec![], options: None, asked: None, changing: None, starting: None, hover_foot: None, hover_agents: false };
         this.found = this.offers.rows();
         let at = last.and_then(|id| this.offers.profiles.iter().flatten().position(|profile| profile.id == id)).unwrap_or(0);
         this.list = Picker::on(at);
@@ -438,7 +445,7 @@ impl NewTab {
         agents.dedup();
         let waker = view.waker();
         self.connection.ask_models(&agents, &waker);
-        self.connection.ask_usage(&profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>(), &waker);
+        self.connection.ask_usage(&profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>(), &waker, false);
     }
 
     /// What the computer offers now, from its list or its answer: the same
@@ -609,6 +616,15 @@ impl NewTab {
         (foot, segments)
     }
 
+    /// "Agents…" at the foot's right, where the computer has profiles.
+    fn agents_button(&self, layout: &picker::Layout, scale: f64) -> Option<Rect> {
+        self.offers.profiles.as_ref()?;
+        let px = |n: f64| (n * scale).round() as i32;
+        let (foot, _) = self.foot(layout, scale);
+        let width = px(Style::Note.wide("Agents…") + 20.);
+        Some(Rect { x: foot.x + foot.width - px(12.) - width, y: foot.y + (foot.height - px(26.)) / 2, width, height: px(26.) })
+    }
+
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64, chat: bool) -> Outcome {
         view.request_frame();
         if self.options.is_some() {
@@ -651,6 +667,9 @@ impl NewTab {
                 {
                     return Outcome::OpenAs(side == 0);
                 }
+                if mouse.button == 0 && self.agents_button(&layout, scale).is_some_and(|r| r.contains(mouse.x, mouse.y)) {
+                    return Outcome::Agents;
+                }
                 if mouse.button != 0 {
                     return Outcome::Stay;
                 }
@@ -658,7 +677,8 @@ impl NewTab {
             Event::Mouse(mouse) if mouse.kind == MouseKind::Moved => {
                 let over = self.foot(&layout, scale).1.and_then(|segments| segments.iter().position(|r| r.contains(mouse.x, mouse.y))).map(|side| side == 0);
                 self.hover_foot = over;
-                if over.is_some() {
+                self.hover_agents = self.agents_button(&layout, scale).is_some_and(|r| r.contains(mouse.x, mouse.y));
+                if over.is_some() || self.hover_agents {
                     window::set_pointer(Pointer::Link);
                     return Outcome::Stay;
                 }
@@ -1001,6 +1021,12 @@ impl NewTab {
             p.text(Rect { x: foot.x + p.px(18.), width: p.px(80.), ..foot }, "Open as", Style::Note, Align::Start, c.secondary);
             draw_segments(&mut p, theme, segments, chat, self.hover_foot, false);
         }
+        if let Some(r) = self.agents_button(&layout, scale) {
+            if self.hover_agents {
+                p.fill(r, 7., tint(c.label, 0x14));
+            }
+            p.text(r, "Agents…", Style::Note, Align::Center, if self.hover_agents { c.label } else { c.secondary });
+        }
         caret
     }
 
@@ -1179,6 +1205,9 @@ impl NewTab {
                 out += &format!("new-tab-open-as {name} {r}{}\n", if holds { " chosen" } else { "" });
             }
         }
+        if let Some(r) = self.agents_button(&layout, scale) {
+            out += &format!("button new-tab-agents {r}\n");
+        }
         out
     }
 
@@ -1253,7 +1282,7 @@ mod tests {
 
     fn profile(id: &str, title: &str, model: &str, effort: &str) -> Profile {
         let (agent, name) = id.split_once('@').map_or((id, ""), |(agent, _)| (agent, title.rsplit(" · ").next().unwrap()));
-        Profile { id: id.into(), agent: Agent::offered(agent).unwrap(), title: title.into(), name: name.into(), arguments: String::new(), model: model.into(), effort: effort.into() }
+        Profile { id: id.into(), agent: Agent::offered(agent).unwrap(), title: title.into(), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into() }
     }
 
     fn offers() -> Offers {
@@ -1272,7 +1301,7 @@ mod tests {
         let body = r#"{"version":1,"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"--chrome","environment":[],"model":"claude-fable-5-2","effort":"high"},{"id":"agy@x","agent":"agy","title":"Antigravity · X","name":"X","model":"flash","effort":"low"},{"id":"nobody","agent":"nobody","title":"Nobody"},{"id":"codex","title":"Codex"},{"id":"bad","agent":"codex","title":"Bad\u001b[2J"}],"profileProblems":[]}"#;
         let told = profiles(&crate::json::parse(body).unwrap()).unwrap();
         assert_eq!(told.len(), 2);
-        assert_eq!(told[0], Profile { id: "claude".into(), agent: Agent::Claude, title: "Claude Code".into(), name: String::new(), arguments: "--chrome".into(), model: "claude-fable-5-2".into(), effort: "high".into() });
+        assert_eq!(told[0], Profile { id: "claude".into(), agent: Agent::Claude, title: "Claude Code".into(), name: String::new(), arguments: "--chrome".into(), home: String::new(), model: "claude-fable-5-2".into(), effort: "high".into() });
         assert_eq!((told[1].agent, told[1].name.as_str(), told[1].model.as_str()), (Agent::Antigravity, "X", "flash"));
         // A computer of before profiles says nothing of them; one with none
         // installed says so.
@@ -1374,7 +1403,8 @@ mod tests {
         assert_eq!(start_words(&work, false, "claude-haiku-5-5", "high", " --add-dir '~/my shared' "), ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "high", "--arguments", "--add-dir '~/my shared'"]);
         // A model taken away is changed in the profile first.
         let set = |key: &str, value: &str| vec!["set".to_owned(), "claude".into(), key.into(), value.into()];
-        assert_eq!(changes_first(&own, "", None), [set("model", ""), set("effort", "")]);
+        assert_eq!(changes_first(&own, "", None), [set("effort", ""), set("model", "")]);
+        assert_eq!(changes_first(&own, "", Some("--verbose")), [set("arguments", "--verbose"), set("effort", ""), set("model", "")]);
         assert_eq!(changes_first(&own, "claude-fable-5-2", None), Vec::<Vec<String>>::new());
         let chrome = Profile { arguments: "--chrome".into(), ..own.clone() };
         assert_eq!(changes_first(&chrome, "claude-fable-5-2", Some(" --add-dir ../x ")), [set("arguments", "--chrome --add-dir ../x")]);

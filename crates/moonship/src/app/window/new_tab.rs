@@ -119,6 +119,10 @@ impl Viewer {
             }
             Outcome::OpenAs(chat) => self.set_open_as(view, chat),
             Outcome::Menu(line, under) => self.new_tab_menu(view, line, under),
+            Outcome::Agents => {
+                self.close_new_tab_card(view);
+                self.open_agents_card(view);
+            }
         }
         true
     }

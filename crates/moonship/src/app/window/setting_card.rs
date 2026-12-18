@@ -91,6 +91,7 @@ impl Viewer {
             Outcome::Close => self.close_settings(view, false),
             Outcome::Menu(part, under) => self.settings_menu(view, part, under),
             Outcome::Agents => self.ask_about_agents(view),
+            Outcome::Profiles => self.open_agents_card(view),
             Outcome::File => self.open_settings_file(view),
         }
         true

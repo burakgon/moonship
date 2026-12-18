@@ -252,8 +252,9 @@ impl Connection {
     }
     /// Asks this computer what the plans of these profiles have left, of
     /// each that is not being asked already, each on its own: what comes
-    /// wakes the window. What was read last stays until then.
-    pub fn ask_usage(&self, profiles: &[String], waker: &Waker) {
+    /// wakes the window. What was read last stays until then. With
+    /// `fresh`, none read before is told again.
+    pub fn ask_usage(&self, profiles: &[String], waker: &Waker, fresh: bool) {
         for profile in profiles {
             {
                 let mut readings = self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -266,7 +267,7 @@ impl Connection {
             let (route, asked_of, waker) = (self.clone(), profile.clone(), waker.clone());
             let asked = std::thread::Builder::new().name("usage".into()).spawn(move || {
                 super::new_tab::learn_offset();
-                let told = route.usage_of(&asked_of).as_deref().and_then(super::new_tab::told);
+                let told = route.usage_of(&asked_of, fresh).as_deref().and_then(super::new_tab::told);
                 let mut readings = route.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let reading = readings.entry(asked_of).or_default();
                 // What could not be read leaves what was.
@@ -285,13 +286,13 @@ impl Connection {
     /// What a profile's plan has left, here as `usage::of` tells it, there
     /// on a stream of its own, as models are asked: an earlier computer
     /// answers with an error or ends the talk.
-    fn usage_of(&self, profile: &str) -> Option<String> {
+    fn usage_of(&self, profile: &str, fresh: bool) -> Option<String> {
         if !self.remote() {
-            return crate::usage::of(profile, false).ok();
+            return crate::usage::of(profile, fresh).ok();
         }
         let mut stream = self.stream(false).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(40))).ok()?;
-        wire::send(&mut stream, &Request::Usage { profile: profile.to_owned(), fresh: false }.encode()).ok()?;
+        wire::send(&mut stream, &Request::Usage { profile: profile.to_owned(), fresh }.encode()).ok()?;
         match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).ok()?)? {
             Reply::Text { text } => Some(text),
             _ => None,

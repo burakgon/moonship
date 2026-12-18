@@ -48,6 +48,8 @@ pub enum Part {
     Sounds,
     Updates,
     OpenAs,
+    /// The Agents card, where each computer's profiles are set up.
+    Profiles,
     Agents,
     File,
 }
@@ -62,6 +64,8 @@ pub enum Outcome {
     Menu(Part, Rect),
     /// The question about setting up the agents, over the card.
     Agents,
+    /// The Agents card.
+    Profiles,
     /// The settings file, in the editor the system has for it.
     File,
 }
@@ -157,7 +161,7 @@ impl Row {
             Part::Sounds => Row::Sounds,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
-            Part::Agents => Row::Agents,
+            Part::Agents | Part::Profiles => Row::Agents,
             Part::Close | Part::File => return None,
         })
     }
@@ -404,6 +408,7 @@ impl SettingsScreen {
             Part::Updates => updates_label(settings.updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::Agents => "Set Up…".into(),
+            Part::Profiles => "Profiles…".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -474,7 +479,10 @@ impl SettingsScreen {
                     Row::Command => controls.push((Part::Command, at(right, px(FIELD).min(room), CONTROL))),
                     Row::Folder => controls.push((Part::Folder, at(right, px(FIELD).min(room), CONTROL))),
                     Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
-                    Row::Agents => controls.push((Part::Agents, at(right, wide(Style::Tab, "Set Up…") + px(24.), CONTROL))),
+                    Row::Agents => {
+                        let set_up = at(right, wide(Style::Tab, "Set Up…") + px(24.), CONTROL);
+                        controls.extend([(Part::Profiles, at(set_up.x - px(8.), wide(Style::Tab, "Profiles…") + px(24.), CONTROL)), (Part::Agents, set_up)]);
+                    }
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
                     Row::Font => controls.push(pop(Part::Font)),
@@ -552,6 +560,7 @@ impl SettingsScreen {
             Part::Sounds,
             Part::Updates,
             Part::OpenAs,
+            Part::Profiles,
             Part::Agents,
             Part::File,
         ];
@@ -642,6 +651,7 @@ impl SettingsScreen {
             }
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Agents => Outcome::Agents.into(),
+            Part::Profiles => Outcome::Profiles.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -949,9 +959,9 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents => {
+            Part::Agents | Part::Profiles => {
                 p.fill(r, 8., face);
-                p.text(r, "Set Up…", Style::Tab, Align::Center, c.label);
+                p.text(r, if part == Part::Agents { "Set Up…" } else { "Profiles…" }, Style::Tab, Align::Center, c.label);
             }
             Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => {
                 p.fill(r, 8., face);
@@ -987,6 +997,7 @@ impl SettingsScreen {
                 Part::Updates => "updates",
                 Part::OpenAs => "agents-open-as",
                 Part::Agents => "agents",
+                Part::Profiles => "agent-profiles",
                 Part::File => "open-file",
                 Part::Close => "close",
             };
@@ -1127,7 +1138,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..14 {
+        for _ in 0..15 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1136,8 +1147,8 @@ mod tests {
         }
         // Always dark: no light theme to choose.
         assert_eq!(seen[..4], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller]);
-        assert_eq!(seen[10..13], [Part::OpenAs, Part::Agents, Part::File]);
-        assert_eq!(seen[13], Part::Look(Look::Dark));
+        assert_eq!(seen[10..14], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
+        assert_eq!(seen[14], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

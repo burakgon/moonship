@@ -360,7 +360,7 @@ impl NewWorkspace {
             card.connection.ask_models(&card.agents, &view.waker());
         }
         if let Some(profiles) = &card.profiles {
-            card.connection.ask_usage(&profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>(), &view.waker());
+            card.connection.ask_usage(&profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>(), &view.waker(), false);
             card.take_profile(profile);
         }
         card

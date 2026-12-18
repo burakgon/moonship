@@ -23,6 +23,7 @@ mod starting;
 mod dropping;
 mod finding;
 mod new_tab;
+mod agents_card;
 mod resuming;
 mod upkeep;
 mod link;
@@ -483,6 +484,7 @@ fn open(
         notes: None,
         finding: None,
         new_tab_card: None,
+        agents_card: None,
         started_last: HashMap::new(),
         linked: None,
         secure_previews: false,
@@ -1078,6 +1080,8 @@ struct Viewer {
     /// The card of a new tab, while it shows; and the profile started last
     /// from this window, by its computer.
     new_tab_card: Option<super::new_tab::NewTab>,
+    /// The profiles of each computer, and the forms that change them.
+    agents_card: Option<super::agents::Agents>,
     started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
     secure_previews: bool,
@@ -1444,7 +1448,7 @@ impl Viewer {
         if matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Mouse(_)) && self.renaming.is_some() && self.name_field().is_none() {
             self.keep_name(view);
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.new_tab_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -2394,6 +2398,7 @@ impl Viewer {
             self.put_away_cards(view);
             self.finding = None;
             self.new_tab_card = None;
+            self.agents_card = None;
             self.computers = None;
             self.notes = None;
             self.set_aside();
@@ -3078,6 +3083,7 @@ impl Viewer {
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_new_tab_card());
+        rows.push_str(&self.describe_agents_card());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
@@ -3337,6 +3343,7 @@ impl Viewer {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
         self.draw_new_tab_card(view, &mut over);
+        self.draw_agents_card(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);

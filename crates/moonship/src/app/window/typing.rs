@@ -57,7 +57,7 @@ impl Viewer {
         if let Some(screen) = &self.screen {
             return screen.typing();
         }
-        if self.starting.in_front() || self.pull_request.is_some() || self.finding.is_some() || self.new_tab_card.is_some() {
+        if self.starting.in_front() || self.pull_request.is_some() || self.finding.is_some() || self.new_tab_card.is_some() || self.agents_card.is_some() {
             return true;
         }
         if !self.blocking_dialog() && self.explorer.searching() {
