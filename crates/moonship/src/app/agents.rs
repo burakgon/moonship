@@ -45,6 +45,10 @@ pub struct Section {
     /// It makes a profile whole in one request, like another, and changes
     /// its program and one variable alone: none before 0.27 does.
     pub setup: bool,
+    /// The window had not read the computer's list when the page opened:
+    /// the page takes its profiles from it once it has, and asks then. One
+    /// read without them is of before 0.25, and is asked nothing.
+    pub unread: bool,
     asking: Option<mpsc::Receiver<Answer>>,
 }
 
@@ -55,7 +59,7 @@ fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), versions: false, updating: vec![], setup: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), versions: false, updating: vec![], setup: false, unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
@@ -770,13 +774,11 @@ impl Agents {
     /// else as read lately. A computer of before profiles is asked nothing.
     pub fn ask(&mut self, waker: &Waker, fresh: bool) {
         for section in &mut self.sections {
-            // Its profiles, which a window that has not read the
-            // computer's list yet does not know: asked all the same.
-            if section.asking.is_none() {
-                section.asking = Some(send(section.connection.clone(), vec![vec![]], false, waker.clone()));
-            }
             if section.profiles.is_none() {
                 continue;
+            }
+            if section.asking.is_none() {
+                section.asking = Some(send(section.connection.clone(), vec![vec![]], false, waker.clone()));
             }
             let ids = section.ids();
             section.connection.ask_usage(&ids, waker, fresh);
@@ -786,6 +788,20 @@ impl Agents {
             let agents: Vec<String> = section.installed().iter().map(|agent| agent.name().to_owned()).collect();
             section.connection.ask_models(&agents, waker);
         }
+    }
+
+    /// What the window read of a computer's list since the page opened
+    /// before it had: its profiles, none on a computer of before 0.25, and
+    /// whether it tells versions. Asked then, as the page asks as it opens.
+    pub fn read_late(&mut self, computer: &str, profiles: Option<Vec<Profile>>, versions: bool, waker: &Waker) {
+        let Some(at) = self.sections.iter().position(|section| section.unread && section.computer == computer) else { return };
+        let section = &mut self.sections[at];
+        section.unread = false;
+        section.profiles = profiles;
+        section.versions = versions;
+        self.ask(waker, false);
+        self.keep_chosen();
+        self.refill_all();
     }
 
     /// Asks anew, as read lately, the versions on the computer of

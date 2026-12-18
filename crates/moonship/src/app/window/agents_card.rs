@@ -177,11 +177,17 @@ impl Viewer {
     fn tend_updates(&mut self, view: View) {
         let Some(card) = &mut self.agents_card else { return };
         let mut ended = Vec::new();
+        let mut late = Vec::new();
         for (at, section) in card.sections.iter_mut().enumerate() {
             let bar = match section.computer == self.connection.name() {
                 true => self.bar.as_ref(),
                 false => self.fleet.ready_bars().find(|(name, _)| *name == section.computer).map(|(_, bar)| bar),
             };
+            if section.unread
+                && let Some(bar) = bar.filter(|bar| bar.projects.ready)
+            {
+                late.push((section.computer.clone(), bar.projects.profiles.clone(), bar.projects.versions));
+            }
             let Some(now) = bar.map(updates_in) else { continue };
             if section.updating.iter().any(|name| !now.contains(name)) {
                 ended.push(at);
@@ -190,6 +196,11 @@ impl Viewer {
         }
         for at in ended {
             card.ask_versions(at, &view.waker());
+            view.request_frame();
+        }
+        // The page opened before the window had read a computer's list.
+        for (computer, profiles, versions) in late {
+            card.read_late(&computer, profiles, versions, &view.waker());
             view.request_frame();
         }
         card.look(&view.waker());
@@ -336,6 +347,7 @@ pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
     let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
     let mut section = Section::new(connection.name().to_owned(), title, connection.clone(), profiles);
     section.versions = bar.projects.ready && bar.projects.versions;
+    section.unread = !bar.projects.ready;
     section.updating = updates_in(bar);
     section
 }
