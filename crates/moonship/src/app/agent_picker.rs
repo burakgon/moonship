@@ -675,26 +675,37 @@ impl AgentPicker {
     /// What the computer offers now, from its list or its answer: the same
     /// account stays highlighted where it is still there. Profiles once
     /// told stay while it tells none.
-    pub fn listed(&mut self, view: View, mut offers: Offers) {
+    pub fn listed(&mut self, view: View, offers: Offers) {
+        if self.take_listed(offers) {
+            self.ask(view);
+        }
+    }
+
+    /// Takes what the computer tells now: whether it has other profiles.
+    /// The profile highlighted starts as it is told now, unless another
+    /// model or effort was chosen in it here.
+    fn take_listed(&mut self, mut offers: Offers) -> bool {
         if offers.profiles.is_none() {
             offers.profiles.clone_from(&self.offers.profiles);
         }
         if offers == self.offers {
-            return;
+            return false;
         }
         let ids = |offers: &Offers| offers.profiles.iter().flatten().map(|profile| profile.id.clone()).collect::<Vec<_>>();
         let new = ids(&offers) != ids(&self.offers);
         let held = self.id_of(self.at);
+        let untouched = self.account(self.at).is_some_and(|profile| set_up(profile) == (self.model.clone(), self.effort.clone()));
         self.offers = offers;
         self.at = match held {
             Some(id) => self.row_of(&id).unwrap_or(Row::Shell),
             None if self.rows().contains(&self.at) => self.at,
             None => Row::Shell,
         };
-        self.refind();
-        if new {
-            self.ask(view);
+        if untouched {
+            self.at_set_up();
         }
+        self.refind();
+        new
     }
 
     /// Takes the profiles once the computer told them, and finds again
@@ -882,9 +893,7 @@ impl AgentPicker {
 
     /// The model and effort of the account highlighted, as it is set up.
     fn at_set_up(&mut self) {
-        let (model, effort) = self.account(self.at).map(|profile| (profile.model.clone(), profile.effort.clone())).unwrap_or_default();
-        self.effort = if model.is_empty() { String::new() } else { effort };
-        self.model = model;
+        (self.model, self.effort) = self.account(self.at).map(set_up).unwrap_or_default();
     }
 
     fn set_model(&mut self, value: String) {
@@ -2202,6 +2211,12 @@ fn meters_of(told: Option<&Told>) -> bool {
     matches!(told, Some(Told::Left(usage, _)) if !usage.windows.is_empty())
 }
 
+/// The model and effort a profile starts with: no effort without a model.
+fn set_up(profile: &Profile) -> (String, String) {
+    let effort = if profile.model.is_empty() { String::new() } else { profile.effort.clone() };
+    (profile.model.clone(), effort)
+}
+
 /// What stands at the end of an account's row, in a word: the tone of a
 /// share, `asking` for the ring's track alone, `sign-in`, `own-key`, or
 /// `nothing`.
@@ -2385,6 +2400,26 @@ mod tests {
         let none = crate::chat::js::J::parse(r#"{"options":[{"id":"model","value":"opus","locked":true,"choices":[{"id":"opus","name":"Opus 5.5"}]},{"id":"mode","value":"plan","choices":[{"id":"plan","name":"Plan"}]}]}"#).unwrap();
         assert!(Held::of(3, &none, None, String::new(), None).is_none());
         assert!(Held::of(3, &crate::chat::js::J::parse("{}").unwrap(), None, String::new(), None).is_none());
+    }
+
+    #[test]
+    fn a_profile_told_anew_starts_as_it_is_told_unless_another_model_or_effort_was_chosen_in_it() {
+        let work = |model: &str, effort: &str, name: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: format!("Claude Code · {name}"), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into() };
+        let offers = |profile: Profile| Offers { profiles: Some(vec![profile]), ..Offers::default() };
+        let mut picker = AgentPicker::new(Connection::default(), offers(work("claude-haiku-5-5", "high", "Work")), Use::Open { wide: true }, Rect::default());
+        picker.at = Row::Account(0);
+        picker.at_set_up();
+        let held = |picker: &AgentPicker| (picker.model.clone(), picker.effort.clone());
+        assert_eq!(held(&picker), ("claude-haiku-5-5".into(), "high".into()));
+        // Told anew without them, as its computer has it now: it starts so.
+        picker.take_listed(offers(work("", "", "Work")));
+        assert_eq!(held(&picker), (String::new(), String::new()));
+        picker.take_listed(offers(work("claude-opus-5-5", "low", "Work")));
+        assert_eq!(held(&picker), ("claude-opus-5-5".into(), "low".into()));
+        // What was chosen in it holds, whatever is told of the profile.
+        picker.model = "claude-haiku-5-5".into();
+        picker.take_listed(offers(work("", "", "Work Two")));
+        assert_eq!(held(&picker), ("claude-haiku-5-5".into(), "low".into()));
     }
 
     #[test]
