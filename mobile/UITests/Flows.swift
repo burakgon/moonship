@@ -4933,12 +4933,12 @@ final class Flows: XCTestCase {
             computer(
                 "grep work-home ~/started | grep -q -e '--model claude-haiku-5-5 --effort high' && echo found=made",
                 shows: "found=made"))
+        XCTAssertTrue(computer("grep -q 'model = claude-haiku-5-5' ~/config/profiles && echo found=named", shows: "found=named"))
         showList()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Claude Code · Work'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
         capture("The list names the profile", fold: false)
         // Another, back at Default: the profile named Haiku 5.5 since the first.
-        XCTAssertTrue(computer("grep -q 'model = claude-haiku-5-5' ~/config/profiles && echo found=named", shows: "found=named"))
         showList()
         button("new-workspace").tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
