@@ -223,6 +223,45 @@ fn revision_of(frame: &[u8]) -> u64 {
     u64::from_le_bytes(*told[..told.len() - 12].last_chunk().unwrap())
 }
 
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH or this one: those `agents --json` names, and those
+/// `profiles --json` sets up.
+fn agents_found(host: &Host, path: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = host.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).filter(|entry| !entry.contains(r#""availability":"missing""#)).map(|entry| entry.split('"').next().unwrap_or_default().to_owned()).collect()
+    };
+    let mut found = named(programs.split(r#""live":"#).next().unwrap_or_default(), "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders() {
+    let host = Host::new();
+    for path in [None, Some(FINDER_PATH)] {
+        assert_eq!(agents_found(&host, path), Vec::<String>::new(), "with PATH {path:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    host.install("system-bin/codex", "#!/bin/sh\nexit 1\n");
+    assert_eq!(agents_found(&host, Some("/usr/bin:/bin")), Vec::<String>::new());
+    assert_eq!(agents_found(&host, Some(FINDER_PATH)), ["codex", "profile codex"]);
+}
+
 #[path = "projects/bridge.rs"]
 mod bridge;
 

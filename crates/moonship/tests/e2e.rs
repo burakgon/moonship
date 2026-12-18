@@ -8184,6 +8184,64 @@ fn tabs(described: &Described) -> Vec<String> {
     described.0.iter().filter(|(kind, _, _)| kind == "tab").map(|(_, id, _)| id.clone()).collect()
 }
 
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// What the agents leave in a home they ran in.
+const AGENTS_OWN: [&str; 10] =
+    [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH or this one: those `agents --json` names, and those
+/// `profiles --json` sets up.
+fn agents_found(ms: &Moonship, path: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = ms.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).filter(|entry| !entry.contains(r#""availability":"missing""#)).map(|entry| entry.split('"').next().unwrap_or_default().to_owned()).collect()
+    };
+    let mut found = named(programs.split(r#""live":"#).next().unwrap_or_default(), "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
+    for path in [None, Some(FINDER_PATH)] {
+        let ms = Moonship::new();
+        assert_eq!(agents_found(&ms, path), Vec::<String>::new(), "with PATH {path:?}");
+        // A window that shows the page of a new library asks each agent
+        // it finds for its models: none of this computer's, which would
+        // leave their folders in the test's home.
+        let mut command = ms.command(&["app", "--control"]);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        let mut app = AppWindow::attend(&mut command);
+        app.describe_until(|d| d.find("new-workspace", "page").is_some());
+        app.settles();
+        let home = ms.dir.join("home");
+        let left: Vec<&str> = AGENTS_OWN.into_iter().filter(|own| home.join(own).exists()).collect();
+        assert!(left.is_empty(), "with PATH {path:?}: {left:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    let ms = Moonship::new();
+    std::fs::create_dir_all(ms.dir.join("system-bin")).unwrap();
+    write_program(&ms.dir.join("system-bin/codex"), b"#!/bin/sh\nexit 1\n");
+    assert_eq!(agents_found(&ms, Some("/usr/bin:/bin")), Vec::<String>::new());
+    assert_eq!(agents_found(&ms, Some(FINDER_PATH)), ["codex", "profile codex"]);
+}
+
 #[test]
 fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder() {
     let ms = Moonship::new();
@@ -8202,8 +8260,7 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder() {
     // that the home stays empty: the toolkit and the fonts keep caches
     // there on Linux.
     let home = ms.dir.join("home");
-    let agents = [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
-    let left: Vec<_> = agents.into_iter().filter(|own| home.join(own).exists()).collect();
+    let left: Vec<_> = AGENTS_OWN.into_iter().filter(|own| home.join(own).exists()).collect();
     assert!(left.is_empty(), "{left:?}");
     // ⌘T opens the user's shell, in the home folder.
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
