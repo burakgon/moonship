@@ -24,11 +24,11 @@ At the right of a row, a mark shows what its agent does: a turning ring while it
 
 Search is at the bottom; **+** starts a new workspace. Touch and hold a row for **New tab**, **New workspace from here…**, **Rename…**, **Pin** and **Delete…**. A workspace that is not a worktree of its own is removed from the list instead; its folder stays. Before a delete, Moonship says what would be lost: changes that are not committed, commits that are not pushed, a working agent.
 
-A computer's name has its own menu: **New workspace…**, **Open folder…**, **Connect** or **Disconnect** and its settings. An offline computer says so, with **Connect** at the right.
+A computer's name has its own menu: **New workspace…**, **Open folder…**, **Connect** or **Disconnect** and its settings. The rings beside the name show what each plan has left; tap them for **Usage**: every limit with a bar, a mark where an even pace would stand, and when it starts anew. An offline computer says so, with **Connect** at the right.
 
 ## A workspace
 
-A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and what it has changed: lines, files, a pull request or commits to push. Tap that to open Changes. Its tabs are below. **+** opens a sheet: a terminal, the agents as they are set up on that computer, each with what its plan has left, **Resume a conversation…** and the browser. **Chat** or **Terminal** beside "Agents" says how they open, and the phone remembers it. A tap starts an agent as last time; the sliders at the end of its row open the model, the effort and arguments for this start. Touch and hold a tab to rename or close it. **…** has Find, Files, Browser, Screens and Full screen.
+A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and what it has changed: lines, files, a pull request or commits to push. Tap that to open Changes. Its tabs are below. **+** opens a sheet: a terminal, every profile of the agents on that computer, each with what its plan has left, **Resume a conversation…** and the browser. **Chat** or **Terminal** beside "Agents" says how they open, and the phone remembers it. A tap starts a profile as it is set up. The sliders at the end of its row open **Starts with**: its model and effort, which you can change for this start, its arguments and every limit of its plan. Arguments are the profile's own; a profile is made and changed in **Agents**, on a computer. Touch and hold a tab to rename or close it. **…** has Find, Files, Browser, Screens and Full screen.
 
 The key bar above the keyboard has Escape, Tab, Control, Return and more; it scrolls sideways. The arrows are one key beside it that is always in sight: drag it any way to move, further to go faster; tap or hold an edge; tap its middle for large arrow keys. The **+** writes a command in a sheet first, sends a photo or a file, or pastes. Where a program would run each pasted line at once, Moonship shows the text and the terminal first.
 
@@ -46,7 +46,7 @@ A new workspace starts Claude Code as a chat; choose its terminal beside the age
 
 ## Start something
 
-Tap **+** under the list, or **New workspace…** in a menu. Say what an agent should do, or, for a terminal alone, give the workspace a name. Below the text, choose the project, the agent and where it works: a new branch from main, from another branch, or in the project's own folder. **Start** closes the sheet at once. The new workspace shows **Starting…** in the list and opens when it is ready, unless you went elsewhere meanwhile. If it fails, its row says why; tap it to try again, or swipe it away.
+Tap **+** under the list, or **New workspace…** in a menu. Say what an agent should do, or, for a terminal alone, give the workspace a name. Below the text, choose the project, the agent and where it works: a new branch from main, from another branch, or in the project's own folder. The agent's chip opens the same list of profiles, with what each plan has left and the one this project was started with last already chosen. **Start** closes the sheet at once. The new workspace shows **Starting…** in the list and opens when it is ready, unless you went elsewhere meanwhile. If it fails, its row says why; tap it to try again, or swipe it away.
 
 A computer with Moonship before 0.17 starts the workspace without a task: the text becomes its name.
 

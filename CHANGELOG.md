@@ -1,5 +1,48 @@
 # Moonship release notes
 
+## 0.28.0 · 2026-12-19
+
+### The same start on your phone
+
+- iPhone, iPad and Android start work as the window does since 0.27. The + beside the tabs lists every profile of your agents with what its plan has left; a press starts it, as a chat or in a terminal.
+- The sliders beside a profile show what it starts with: its model and effort, which you can change for this start, its arguments and every limit of its plan.
+- A new workspace has one chip for its agent. It opens the same list, with the profile this project was started with last already chosen.
+- The model chip of a chat changes that chat’s model and effort.
+- The rings beside a computer’s name show what each plan has left. A press opens Usage: every limit with a bar, a mark where an even pace would stand, and when it starts anew.
+- Arguments are no longer typed on a phone. They are the profile’s; a profile is made and changed in Agents, on a computer.
+- A computer with an earlier Moonship starts its agents as before.
+
+### A profile’s form you can read
+
+- A profile’s variables are rows now: a name and its value, each changed where it stands, and an empty row at the end for the next one. Tab goes from the name to the value and Return saves.
+- Values are shown, so that one can be read and corrected. One that may be a key shows as dots with an eye that shows it, and taking a key away asks first. A value counts as a key’s by its name, where a part of it has KEY, TOKEN, SECRET, PASSW, PWD or CREDENTIAL in it or is AUTH or PAT, or by how it begins, as sk- or ghp_. This changes what 0.27 said: there a variable showed by its name alone.
+- No value goes to a phone, and the list every window and phone reads still names variables alone. A window asks for the values of the one profile it shows, and for a key’s only when its eye is pressed.
+- Paste NAME=value into a name, or a whole .env file: each line becomes a row.
+- What a name or a value is refused for stands under its own row.
+- Whose sign-in a new profile uses is chosen in words: Share Personal’s sign-in, Sign in separately, or Use a folder that is signed in already, each with a line that says what it means.
+- Every field of a profile is kept when you leave it or press Return and says Saved for a moment. Esc gives back what it held. Choose beside a program finds it in the system’s panel.
+
+### Settings and the other cards say what they do
+
+- In Settings a line under each setting that needs one says what it does, and it changes with the choice you make. “Runs” and “Opens in” are called “New Terminals run” and “New Terminals open in”.
+- Agents have a group of their own in Settings: Profiles opens the Agents page, and Moonship’s skill and hook says whether it is set up, and for which agents.
+- A typed setting says Saved for a moment once it is kept.
+- Adding a computer: each field keeps its caption while you type, the address opens with an example, and the card says what Connect does on that computer.
+- Connecting a phone: the card says over which network the phone reaches this computer, and what that takes.
+- Where new work goes: the menu under the task’s field says for each choice what will happen, a folder of its own on a new branch or the project’s own folder. A folder without Git says why it has one choice.
+- The picker’s list fades at an edge it goes on past.
+
+### Your other computers
+
+- A computer with a Moonship before 0.28 does not tell its variables’ values: they show as dots, by name, as in 0.27.
+
+### Repairs
+
+- A profile that signs in separately gets a folder that is not on the disk yet. One made under the name of a profile that was removed is no longer signed in as that one was.
+- A profile whose sign-in a variable of its environment moves says so, with the folder.
+- Duplicate works where the original’s program has gone since.
+- An agent’s update the window started is followed to its end, however quickly it ended, and the count of updates is asked for anew then.
+
 ## 0.27.0 · 2026-12-18
 
 ### One page to start new work
