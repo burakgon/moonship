@@ -139,9 +139,20 @@ impl Moonship {
             .env_remove("CODEX_HOME")
             .env_remove("OPENCODE_CONFIG_DIR")
             .env_remove("PI_CODING_AGENT_DIR")
-            .env_remove("XDG_CONFIG_HOME");
-        // The stand-ins, and the system's own folders: never the folders
-        // where the real agents are, which a resume would find and run.
+            .env_remove("XDG_CONFIG_HOME")
+            // The system's own folders: never those where the real agents
+            // are, which the card "+" opens asks for their models, the bar
+            // for their versions, and a resume would find and run. Not the
+            // Finder's whole PATH either, to which Moonship adds Homebrew's.
+            .env("PATH", "/usr/bin:/bin");
+        // Nor the folders the agents' installers name.
+        for folder in [
+            "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX", "NVM_BIN", "NVM_DIR", "FNM_MULTISHELL_PATH", "FNM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR",
+            "PNPM_HOME", "NPM_CONFIG_PREFIX", "npm_config_prefix", "YARN_PREFIX", "BUN_INSTALL", "DENO_INSTALL", "CARGO_HOME",
+        ] {
+            command.env_remove(folder);
+        }
+        // The stand-ins first, where there are.
         if self.agents {
             command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display())).env("SHELL", self.dir.join("shell/sh"));
         }
