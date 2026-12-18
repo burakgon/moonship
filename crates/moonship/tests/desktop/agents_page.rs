@@ -1428,7 +1428,7 @@ fn a_folder_that_is_there_already_becomes_a_profiles_sign_in_typed_or_chosen_in_
 }
 
 #[test]
-fn a_computer_of_before_has_the_form_of_before_and_says_what_it_cannot_be_told() {
+fn a_computer_of_before_has_the_same_form_without_what_it_cannot_take_and_says_so_in_its_foot() {
     let pair = Pair::earlier("0.26");
     let now = clock();
     install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
@@ -1441,9 +1441,23 @@ fn a_computer_of_before_has_the_form_of_before_and_says_what_it_cannot_be_told()
     holds(&mut app, "agents-account studio.claude ", " | Claude Code | ");
     app.click("button agents-add studio");
     see(&mut app, "\nagents-form add studio ");
-    holds(&mut app, "agents-select add ", " | Claude Code");
-    holds(&mut app, "agents-says studio.claude ", " | studio runs an older Moonship · update it to set a program, arguments and variables here");
-    assert!(!app.scene().contains("agents-new-sign-in") && !app.scene().contains("agents-field new-program") && !app.scene().contains("\nagents-new "), "{}", app.scene());
+    // The same form, without what it cannot take: its agent and name, and
+    // a sign-in of the agent's usual or its own, which it is.
+    holds(&mut app, "button agents-new-agent studio.claude ", " chosen ");
+    see(&mut app, "\nagents-new studio.claude ");
+    let entries: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
+    assert_eq!(entries, ["Claude Code's", "Its own"], "{}", app.scene());
+    holds(&mut app, "button agents-new-sign-in studio.own ", " chosen");
+    for left in ["agents-field new-program", "agents-field new-arguments", "agents-select new-model", "button agents-add-variable", "agents-field new-home"] {
+        assert!(!app.scene().contains(left), "{left}: {}", app.scene());
+    }
+    // In the foot, where "Kept on" stands, that it is of before; then
+    // Cancel and the one main button, which signs in nothing.
+    let says = lines(&mut app, "agents-says studio.claude ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect::<Vec<_>>().join(" ");
+    assert!(says.contains("studio runs an older Moonship · update it to set a program, arguments and variables here"), "{says}");
+    assert!(!says.contains("Kept on"), "{says}");
+    holds(&mut app, "button agents-form-add studio.claude ", " | Add profile");
+    see(&mut app, "\nbutton agents-form-cancel ");
     // Return adds there as ever, with a sign-in of its own.
     app.ask("commit Remote");
     send_key(&mut app, RETURN, 0);

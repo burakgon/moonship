@@ -166,14 +166,6 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            Outcome::Agents(under) => {
-                let chosen = card.adding.as_ref().map(|adding| adding.agent);
-                let mut menu = Menu::new();
-                for agent in card.installed() {
-                    menu.choose(agent.title(), Some(agent) == chosen, Offer::AgentPick(agent));
-                }
-                self.offer_at(view, menu, Some(under));
-            }
             Outcome::SignIn(section, profile) => self.sign_in(view, section, *profile),
             // The system's panel; under the seam, whose `agents-folder`
             // answers as it would.
@@ -295,13 +287,6 @@ impl Viewer {
         }
         card.change(section, &id, change, &view.waker());
         view.request_frame();
-    }
-
-    pub(super) fn agent_pick(&mut self, view: View, agent: agents::Agent) {
-        if let Some(card) = &mut self.agents_card {
-            card.choose_agent(agent);
-            view.request_frame();
-        }
     }
 
     /// Starts the profile in a Terminal on its own computer, where it signs
