@@ -68,6 +68,15 @@ pub struct Values {
     pub shown: Vec<String>,
 }
 
+#[cfg(test)]
+impl Values {
+    /// Values told of the profile `id` of the section `section`, as its
+    /// computer's answer gives them.
+    pub(super) fn told(section: usize, id: &str, told: Vec<(String, Option<String>)>) -> Self {
+        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, one: Vec::new(), earlier: false, shown: Vec::new() }
+    }
+}
+
 /// Which of a row's two fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Half {

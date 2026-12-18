@@ -2056,12 +2056,19 @@ impl Agents {
                     }
                     p.fill(*r, 8., c.tile);
                     let mut inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
-                    // A value: its eye at its end, and while it is typed in
-                    // the detail, quietly, that Return saves it.
+                    if let Some((at, Half::Value)) = row
+                        && self.eye(at).is_some()
+                    {
+                        inner.width -= p.px(26.);
+                    }
+                    // While Saved shows in it, what it holds ends 8 points
+                    // before it, cut with an ellipsis.
+                    if let Some(saved) = layout.parts.iter().find_map(|(part, at)| (matches!(part, Part::Saved(_)) && at.x > r.x && at.x < r.x + r.width && at.y < r.y + r.height && at.y + at.height > r.y).then_some(at.x)) {
+                        inner.width = inner.width.min(saved - p.px(8.) - inner.x).max(0);
+                    }
+                    // A value, while it is typed in the detail, says quietly
+                    // that Return saves it.
                     if let Some((at, Half::Value)) = row {
-                        if self.eye(at).is_some() {
-                            inner.width -= p.px(26.);
-                        }
                         if has && self.typing_value(at) {
                             let w = wide(Style::Note, RETURN_SAVES, scale);
                             p.text(Rect { x: inner.x + inner.width - w, width: w, ..inner }, RETURN_SAVES, Style::Note, Align::End, c.tertiary);
@@ -2668,6 +2675,39 @@ mod tests {
             });
             assert_eq!(rings, left, "the picker");
             assert!(tiles.starts_with(&[Agent::Claude, Agent::Claude, Agent::Codex]), "the picker: {tiles:?}");
+        }
+    }
+
+    #[test]
+    fn a_value_ends_eight_points_before_saved_while_saved_shows_in_its_field() {
+        use super::super::environment::{Half, Kept, Values};
+        let long = "https://gateway.example.com/v1/projects/lab/a/long/way/to/the/end/of/the/field/and/past/it";
+        let mut page = lab();
+        page.sections[0].setup = true;
+        page.sections[0].profiles.as_mut().unwrap().iter_mut().find(|profile| profile.id == "claude@work").unwrap().environment = vec!["OPENAI_BASE_URL".into()];
+        page.choose(Pick::Profile("claude@work".into()));
+        page.values = Some(Values::told(0, "claude@work", vec![("OPENAI_BASE_URL".into(), Some(long.into()))]));
+        page.refill_env();
+        for scale in [1., 2.] {
+            let size = ((1360. * scale) as usize, (850. * scale) as usize);
+            let drawn = |page: &Agents| {
+                let mut marks = Vec::new();
+                page.draw(size, scale, &crate::app::theme::OLED, &mut marks);
+                let at = |text: &str| marks.iter().find_map(|mark| match mark {
+                    Mark::Label { text: said, x, width, .. } if said == text => Some((*x, i32::from(*width))),
+                    _ => None,
+                });
+                (at(long), at(SAVED))
+            };
+            page.saved = Some((Kept::Variable("OPENAI_BASE_URL".into(), Half::Value), std::time::Instant::now()));
+            let (Some((x, room)), Some((saved, _))) = drawn(&page) else { panic!("no value or Saved at {scale}") };
+            // Saved's tick stands 14 points before its word.
+            let tick = saved - (14. * scale).round() as i32;
+            assert!(x + room + (8. * scale).round() as i32 <= tick, "the value to {} and Saved at {tick}, at {scale}", x + room);
+            // Once it has gone, the value has its whole field again.
+            page.saved = None;
+            let (Some((_, whole)), None) = drawn(&page) else { panic!("no value, or Saved still, at {scale}") };
+            assert!(whole > room, "{whole} {room}");
         }
     }
 
