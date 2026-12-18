@@ -813,3 +813,43 @@ fn a_popover_of_more_accounts_than_fit_scrolls_and_opens_on_the_pressed_chips_bl
     until(|| !lines(&mut app, "usage-block ").last().unwrap().contains(" hidden"));
     assert!(lines(&mut app, "usage-block ")[0].contains(" hidden"), "{}", app.scene());
 }
+
+/// Highlights the row of the picker that reads `words`, by the arrows.
+#[track_caller]
+fn highlight(app: &mut App, words: &str) {
+    for _ in 0..12 {
+        if app.scene().lines().any(|line| line.starts_with("pick ") && line.contains(" chosen ") && line.contains(words)) {
+            return;
+        }
+        send_key(app, DOWN, 0);
+    }
+    panic!("no row of {words:?}: {}", app.scene());
+}
+
+#[test]
+fn the_pickers_agents_opens_the_page_on_its_account_and_add_an_account_the_form_for_its_agent() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    // Work highlighted: Agents… opens the page on Work, the picker gone.
+    app.new_tab();
+    highlight(&mut app, "Work");
+    app.click("button picker-agents");
+    see(&mut app, "\nagents page ");
+    holds(&mut app, "agents-account local.claude@work ", " chosen");
+    assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+    // Codex highlighted: Add an account… opens the form for Codex, its
+    // name typed next.
+    app.new_tab();
+    highlight(&mut app, "Codex");
+    app.click("button picker-add");
+    see(&mut app, "\nagents page ");
+    holds(&mut app, "agents-select add ", " | Codex");
+    holds(&mut app, "agents-field add ", " focused");
+    app.ask("commit Spare");
+    holds(&mut app, "agents-field add ", " | Spare");
+}

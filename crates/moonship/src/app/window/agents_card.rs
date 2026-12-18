@@ -16,6 +16,15 @@ impl Viewer {
         self.open_agents(view, Show::First);
     }
 
+    /// What "Agents…" of the picker opens, the page on the account chosen
+    /// there; and its "Add an account…", the page's form, for the agent of
+    /// that account.
+    pub(super) fn agents_from_picker(&mut self, view: View, add: bool) {
+        let chosen = self.agent_picker.as_ref().and_then(|picker| picker.chosen().profile);
+        self.close_agent_picker(view);
+        self.open_agents(view, if add { Show::Add(chosen) } else { chosen.map_or(Show::First, Show::Account) });
+    }
+
     /// Opens the page on what `show` says; open, it goes there.
     pub(super) fn open_agents(&mut self, view: View, show: Show) {
         view.request_frame();

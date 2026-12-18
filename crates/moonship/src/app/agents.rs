@@ -413,9 +413,9 @@ pub enum Show {
     /// An account of the computer in front, by its id.
     Account(String),
     /// The form that adds an account there: what "Add an account…" of the
-    /// picker opens, where the branches meet.
-    #[allow(dead_code)]
-    Add,
+    /// picker opens, for the agent of the account of that id where it is
+    /// installed there.
+    Add(Option<String>),
     /// The first account of the computer in front with an update.
     Updates,
     First,
@@ -573,9 +573,13 @@ impl Agents {
                 }
                 None => self.choose_first(),
             },
-            Show::Add => {
+            Show::Add(beside) => {
                 self.choose_first();
                 self.begin_add();
+                let agent = beside.and_then(|id| self.section().and_then(|section| section.profile(&id)).map(|profile| profile.agent));
+                if let Some(agent) = agent.filter(|agent| self.installed().contains(agent)) {
+                    self.choose_agent(agent);
+                }
             }
             Show::Updates => {
                 let at = self.sections.iter().position(|section| !section.updatable().is_empty()).unwrap_or(0);
@@ -1250,8 +1254,15 @@ mod tests {
         assert_eq!(opened.name.value, "work");
         let opened = page(Show::Account("pi".into()));
         assert_eq!((opened.tab, opened.chosen_id()), (1, Some("pi")));
-        let opened = page(Show::Add);
+        let opened = page(Show::Add(None));
         assert_eq!(opened.adding.as_ref().map(|adding| (adding.agent, adding.own)), Some((Agent::Claude, true)));
+        // From beside an account: for its agent, its name typed next.
+        let opened = page(Show::Add(Some("codex".into())));
+        assert_eq!(opened.adding.as_ref().map(|adding| (adding.agent, adding.own)), Some((Agent::Codex, true)));
+        assert_eq!(opened.focus, Some(page::Spot::Field(Control::Add)));
+        // Of an account another computer has, the first agent of this one.
+        let opened = page(Show::Add(Some("pi".into())));
+        assert_eq!(opened.adding.as_ref().map(|adding| adding.agent), Some(Agent::Claude));
         let mut opened = Agents::new(vec![here], Show::Updates);
         assert_eq!(opened.chosen_id(), Some("codex"));
         // A tab of another computer, and its first row.

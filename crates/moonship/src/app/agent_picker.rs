@@ -200,6 +200,8 @@ pub enum Outcome {
     OpenAs(bool),
     /// The Agents card, where accounts are set up.
     Agents,
+    /// Its form that adds an account.
+    AddAccount,
     /// The chat's option of that id takes that value; and whether that
     /// was the last step, which closes it.
     Talk(String, String, bool),
@@ -1424,7 +1426,8 @@ impl AgentPicker {
                         self.column = Column::Effort;
                         self.changed()
                     }
-                    Some(Part::Add | Part::Agents) => Outcome::Agents,
+                    Some(Part::Add) => Outcome::AddAccount,
+                    Some(Part::Agents) => Outcome::Agents,
                     Some(Part::OpenAs(chat)) => {
                         self.chat = chat;
                         Outcome::OpenAs(chat)
