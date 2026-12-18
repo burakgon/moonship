@@ -39,4 +39,8 @@
     <string name="age_minutes">%1$d min ago</string>
     <string name="age_hours">%1$d h ago</string>
     <string name="age_days">%1$d d ago</string>
+    <!-- "+" and the forms that ask first (0.27). -->
+    <string name="not_signed_in">Not signed in</string>
+    <string name="starts_with">Starts with</string>
+    <string name="arguments_note">Arguments are the profile\'s. Change them in Agents, on a computer.</string>
 </resources>

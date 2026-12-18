@@ -4,6 +4,7 @@ import com.bgnresearch.moonship.bridge.Endpoint
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.up
@@ -1804,28 +1805,32 @@ internal class ShotsTest : ProjectClient() {
         return ui.runOnUiThread { session.screen?.text.orEmpty() }
     }
 
-    /** "+" shows each profile with what its plan has left; a press starts it in its own home, in a Terminal or as a chat as
-     * the control says. */
+    /** "+" shows each profile with what a press starts and what its plan has left, in one straight column; a press starts it
+     * in its own home, in a Terminal or as a chat as the control says; the project's last profile takes a keyboard's first
+     * focus. */
     @Test fun profilesPlus() {
         val host = profiles()
         press("workspace-new-tab")
-        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex")) }
+        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex", "pi")) }
         ui.waitUntil(5_000) { told("new-tab-profile-claude").contains("Week 24% left") }
-        assertEquals("signed out", told("new-tab-profile-claude@work"))
-        assertEquals("Week used up", told("new-tab-profile-codex"))
+        assertEquals("Week 24% left, Default", told("new-tab-profile-claude"))
+        assertEquals("signed out, Not signed in", told("new-tab-profile-claude@work"))
+        assertEquals("Week used up, Default", told("new-tab-profile-codex"))
+        assertEquals("Its own key, Default", told("new-tab-profile-pi"))
         for (tag in listOf("launch-shell", "new-tab-form", "new-tab-options-claude@work", "launch-resume", "launch-browser"))
             ui.onNodeWithTag(tag).assertExists()
         ui.onNodeWithTag("new-tab-profile-claude@work").assert(hasContentDescription("Claude Code · Work"))
         ui.onNodeWithTag("new-tab-options-claude@work").assert(hasContentDescription(context.getString(R.string.new_tab_options, "Claude Code · Work")))
-        // Pi: its plan is never asked and it names no model, so no second line: its name centred in a row as high as the rest.
-        val pi = part("new-tab-profile-pi")
-        val claude = part("new-tab-profile-claude")
-        assertEquals(claude.height, pi.height, 1.5f)
-        assertEquals(pi.center.y, part("new-tab-name-pi").center.y, 1.5f)
-        assertEquals(0, ui.onAllNodesWithTag("new-tab-plan-pi", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, ui.onAllNodesWithTag("new-tab-starts-pi", useUnmergedTree = true).fetchSemanticsNodes().size)
-        // Claude Code keeps its second line under its name, the plan at its start.
-        assertTrue(abs(part("new-tab-plan-claude").left - part("new-tab-name-claude").left) < 1.5f)
+        // Every row as high, what a press starts under the name, and what is left in one column at the right.
+        val rows = listOf("claude", "claude@work", "codex", "pi")
+        for (id in rows) {
+            assertEquals(id, part("new-tab-profile-claude").height, part("new-tab-profile-$id").height, 1.5f)
+            assertEquals(id, part("new-tab-name-$id").left, part("new-tab-starts-$id").left, 1.5f)
+            assertTrue(id, part("new-tab-starts-$id").top >= part("new-tab-name-$id").bottom - 1.5f)
+            assertTrue(id, part("new-tab-plan-$id").left >= part("new-tab-name-$id").right)
+            assertEquals(id, part("new-tab-plan-claude").right, part("new-tab-plan-$id").right, 1.5f)
+            assertTrue(id, part("new-tab-plan-$id").right <= part("new-tab-options-$id").left + 1.5f)
+        }
         Thread.sleep(500)
         capture("new-tab-$theme")
         // In a Terminal: the stand-in in its own home.
@@ -1865,6 +1870,24 @@ internal class ShotsTest : ProjectClient() {
         val twice = computer(host, "echo work=$(grep -c 'home .*work-home' ~/started) chats=$(grep 'home .*work-home' ~/started | grep -c stream-json)")
         assertTrue(twice, "work=2 chats=1" in twice)
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+        // A hardware keyboard: the row of the profile the project was last started with has the first focus, and is drawn
+        // as the others are.
+        ui.runOnUiThread { host.scope.launch { host.projects.refresh() } }
+        waitFor("the start noted", 20_000) { ui.runOnUiThread { host.lastStarted(host.projects.active?.folder).profile } == "claude@work" }
+        instrumentation.setInTouchMode(false)
+        try {
+            press("workspace-new-tab")
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-profile-claude@work").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(5_000) {
+                ui.onNodeWithTag("new-tab-profile-claude@work").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Focused) == true
+            }
+            ui.onNodeWithTag("new-tab-profile-claude").assertIsNotFocused()
+            assertEquals(part("new-tab-profile-claude").height, part("new-tab-profile-claude@work").height, 1.5f)
+            Thread.sleep(400)
+            capture("new-tab-keyboard-$theme")
+        } finally {
+            instrumentation.setInTouchMode(true)
+        }
     }
 
     /** The options page of a profile, from "+". */
@@ -1881,70 +1904,77 @@ internal class ShotsTest : ProjectClient() {
         return ui.runOnUiThread { host.modelLists[agent]!!.first { it.title == title }.id }
     }
 
-    /** The options start one with its own model, effort and arguments, which the profile keeps; a refused start leaves the
-     * sheet with the reason; back to Default starts it with neither, and the profile names neither. */
+    /** The plans of 0.27's pictures, set on the computer as its own files say them: `claude@work` signed in with arguments of
+     * its own and four windows (five hours and a week starting anew from now, a month that names no time), then each plan
+     * read anew. */
+    private fun plans27(host: Computer) {
+        val at = { span: String -> "\$(date -u -v+$span +%Y-%m-%dT%H:%M:00+00:00)" }
+        val usage = """{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"pro","rate_limits_available":true,"rate_limits":{"limits":[""" +
+            """{"kind":"five_hour","group":"session","percent":10,"resets_at":"%s","scope":null,"is_active":false},""" +
+            """{"kind":"weekly_all","group":"weekly","percent":19,"resets_at":"%s","scope":null,"is_active":true},""" +
+            """{"kind":"weekly_scoped","group":"weekly","percent":6,"resets_at":"%s","scope":{"model":{"display_name":"Opus"}},"is_active":false},""" +
+            """{"kind":"monthly_all","group":"monthly","percent":71,"scope":null,"is_active":false}]}}}}"""
+        val set = computer(host, "rm -f ~/work-home/signed-out; grep -q chrome ~/config/profiles || printf 'arguments = --chrome\\n' >>~/config/profiles; " +
+            "printf '$usage\\n' \"${at("3H")}\" \"${at("4d")}\" \"${at("4d")}\" >~/work-home/usage; echo set=$(grep -c five_hour ~/work-home/usage)")
+        assertTrue(set, "set=1" in set)
+        // Its words off the screen that stands behind the sheets.
+        ui.runOnUiThread { host.selected?.let(host.sessions::get)?.write("clear\r".toByteArray()) }
+        ui.runOnUiThread { host.scope.launch { host.readProfiles(); host.readPlans(fresh = true) } }
+        waitFor("the plans of 0.27", 40_000) {
+            host.plans["claude@work"]?.windows?.size == 4 && host.agentProfiles?.first { it.id == "claude@work" }?.arguments == "--chrome"
+        }
+    }
+
+    /** Asked first: the profile's own arguments stand, each with no control, and a start says none of its own: the computer
+     * starts the profile with them, with the model and effort chosen, which the profile keeps; back to Default starts it with
+     * neither, and the profile names neither. */
     @Test fun profilesOptions() {
         val host = profiles()
         options("claude@work")
         ui.onNodeWithText(context.getString(R.string.new_tab_signed_out)).assertExists()
-        // Arguments that pick a conversation: refused beside the field, nothing started, and it can be pressed again.
-        ui.onNodeWithTag("new-tab-arguments").performTextInput("--resume x")
-        tap("new-tab-start")
-        ui.waitUntil(15_000) { ui.onAllNodesWithTag("new-tab-refusal").fetchSemanticsNodes().isNotEmpty() }
-        val refusal = ui.onNodeWithTag("new-tab-refusal").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString().orEmpty()
-        assertTrue(refusal, "picks the conversation" in refusal)
-        assertTrue(ui.runOnUiThread { fleet.panel is NewTab })
-        ui.onNodeWithTag("new-tab-start").assertIsEnabled()
-        Thread.sleep(400)
-        capture("new-tab-refused-$theme")
-        // Another model and effort, in a Terminal, and arguments with a space in a quote.
-        ui.onNodeWithTag("new-tab-arguments").performTextReplacement("--add-dir '/a b'")
+        ui.onNodeWithTag("new-tab-arguments").assertDoesNotExist()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-options-claude@work").fetchSemanticsNodes().isNotEmpty() }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("the sheet put away") { fleet.panel !is NewTab }
+        plans27(host)
+        options("claude@work")
+        ui.onNodeWithTag("new-tab-arguments").assertExists()
+        assertEquals("--chrome", told("new-tab-arguments"))
+        ui.onNodeWithText(context.getString(R.string.arguments_note)).assertExists()
+        // Another model and effort, in a Terminal.
         val haiku = model(host, "claude", "Haiku 5.5")
         click("new-tab-model")
         click("new-tab-model-$haiku")
         click("new-tab-effort")
         click("new-tab-effort-low")
-        click("new-tab-open-as-terminal")
+        tap("new-tab-open-as-terminal")
         Thread.sleep(400)
         capture("new-tab-options-chosen-$theme")
         tap("new-tab-start")
         waitFor("the sheet closed", 15_000) { fleet.panel !is NewTab }
-        val started = computer(host, "echo said=$(grep 'home .*work-home' ~/started | grep -c -e \"--add-dir /a b.*--model $haiku --effort low\") resumed=$(grep -c resume ~/started)")
-        assertTrue(started, "said=1 resumed=0" in started)
-        // The profile's own from now on.
+        val started = computer(host, "echo said=$(grep 'home .*work-home' ~/started | grep -c -e \"--chrome.*--model $haiku --effort low\" -e \"--model $haiku --effort low.*--chrome\") " +
+            "twice=$(grep 'home .*work-home' ~/started | tail -1 | grep -o -e --chrome | wc -l | tr -d ' ')")
+        assertTrue(started, "said=1 twice=1" in started)
+        // The profile's own from now on: what a press starts says it.
+        waitFor("the profile's own model", 20_000) { host.agentProfiles?.first { it.id == "claude@work" }?.model == haiku }
         press("workspace-new-tab")
         ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Haiku 5.5 · Low") }
-        // Under the name: what the plan has left first, then what it starts with.
-        val name = part("new-tab-name-claude@work")
-        val plan = part("new-tab-plan-claude@work")
-        val starts = part("new-tab-starts-claude@work")
-        assertTrue("$name $plan", abs(plan.left - name.left) < 1.5f && plan.top >= name.bottom - 1.5f)
-        assertTrue("$plan $starts", starts.left >= plan.right - 1.5f && abs(starts.top - plan.top) < 1.5f)
         Thread.sleep(400)
         capture("new-tab-model-plan-$theme")
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        waitFor("the sheet put away") { fleet.panel !is NewTab }
-        // Back to the agent's own choice, refused for its arguments: the profile keeps its model.
-        options("claude@work")
+        // Back to the agent's own choice: the start takes it back.
+        click("new-tab-options-claude@work")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
         click("new-tab-model")
         click("new-tab-model-default")
         ui.onNodeWithTag("new-tab-effort").assertDoesNotExist()
-        ui.onNodeWithTag("new-tab-arguments").performTextInput("--resume x")
-        tap("new-tab-start")
-        ui.waitUntil(15_000) { ui.onAllNodesWithTag("new-tab-refusal").fetchSemanticsNodes().isNotEmpty() }
-        tap("new-tab-back")
-        ui.waitUntil(5_000) { told("new-tab-profile-claude@work").endsWith("Haiku 5.5 · Low") }
-        // And then said alone: the start takes it back.
-        click("new-tab-options-claude@work")
-        click("new-tab-model")
-        click("new-tab-model-default")
-        click("new-tab-open-as-terminal")
+        tap("new-tab-open-as-terminal")
         tap("new-tab-start")
         waitFor("the sheet closed", 15_000) { fleet.panel !is NewTab }
-        val plain = computer(host, "echo named=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --model -e --effort) kept=$(grep -c -e model -e effort ~/config/profiles)")
-        assertTrue(plain, "named=0 kept=0" in plain)
+        val plain = computer(host, "echo named=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --model -e --effort) kept=$(grep -c -e model -e effort ~/config/profiles) chrome=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --chrome)")
+        assertTrue(plain, "named=0 kept=0 chrome=1" in plain)
         press("workspace-new-tab")
-        ui.waitUntil(15_000) { told("new-tab-profile-claude@work") == "signed out" }
+        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Default") }
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 
@@ -2072,12 +2102,37 @@ internal class ShotsTest : ProjectClient() {
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(800)
         capture("look-signed-out-$theme")
-        click("new-tab-open-as-chat")
+        tap("new-tab-open-as-chat")
         tap("new-tab-back")
         click("new-tab-options-codex")
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(800)
         capture("look-codex-$theme")
+    }
+
+    /** "+" and the forms that ask first with the plans of 0.27, for the pictures: a ring for each plan, one used up, one on its
+     * own key; four windows, arguments of the profile's own; Open always in sight. */
+    @Test fun plusLook() {
+        val host = profiles()
+        plans27(host)
+        press("workspace-new-tab")
+        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex", "pi")) }
+        Thread.sleep(800)
+        capture("plus-sheet-$theme")
+        for (id in listOf("claude@work", "codex", "pi")) {
+            click("new-tab-options-$id")
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
+            if (id == "claude@work") model(host, "claude", "Haiku 5.5")
+            Thread.sleep(800)
+            // Open in sight, whole, on the screen.
+            val open = ui.onNodeWithTag("new-tab-start").fetchSemanticsNode()
+            val bottom = open.positionOnScreen.y + open.size.height
+            val screen = context.resources.displayMetrics.heightPixels
+            assertTrue("$bottom $screen", bottom <= screen + 1f && open.size.height > 40)
+            capture("plus-asked-${id.replace('@', '-')}-$theme")
+            tap("new-tab-back")
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-options-$id").fetchSemanticsNodes().isNotEmpty() }
+        }
     }
 }
 

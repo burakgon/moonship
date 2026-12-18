@@ -276,9 +276,8 @@ internal fun LimitRows(lines: List<LimitLine>, modifier: Modifier = Modifier) {
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (line in lines) Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(line.name, Modifier.weight(1f, fill = false).padding(end = 10.dp), color = ink.muted, fontSize = 14.5.sp)
-                    Spacer(Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(line.name, Modifier.weight(1f).padding(end = 10.dp), color = ink.muted, fontSize = 14.5.sp)
                     Text(line.left, color = leftInk(line), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, style = FIGURES)
                 }
                 LimitBar(line, Modifier.fillMaxWidth())

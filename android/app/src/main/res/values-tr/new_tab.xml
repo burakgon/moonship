@@ -36,4 +36,7 @@
     <string name="age_minutes">%1$d dk önce</string>
     <string name="age_hours">%1$d sa önce</string>
     <string name="age_days">%1$d gün önce</string>
+    <string name="not_signed_in">Giriş yapılmadı</string>
+    <string name="starts_with">Başlangıçta</string>
+    <string name="arguments_note">Argümanlar profilindir. Bir bilgisayarda Ajanlar\'da değiştirin.</string>
 </resources>

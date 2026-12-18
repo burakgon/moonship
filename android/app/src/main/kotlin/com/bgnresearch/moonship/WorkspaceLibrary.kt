@@ -40,8 +40,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
     /** The computer's profiles as it told them anew (`profiles`, tag 62); only where its list has them. */
     fun profilesRead(profiles: List<AgentProfile>) {
         val saved = snapshot ?: return
-        if (saved.profiles != null && saved.profiles != profiles) snapshot = ProjectListing(saved.workspaces, saved.agents,
-            saved.sharedWorkspaces, saved.workspaceTasks, saved.taskAgents, saved.chatAgents, saved.conversations, profiles)
+        if (saved.profiles != null && saved.profiles != profiles) snapshot = saved.with(profiles = profiles)
     }
 
     fun clear() {
@@ -109,12 +108,10 @@ internal class WorkspaceLibrary(private val host: Computer) {
             if (terminals == it.terminals) it else it.copy(terminals = terminals)
         }
         if (saved != null && pending.isEmpty() && saved.workspaces == rows) return@derivedStateOf saved
-        ProjectListing(rows + pending.map { (folder, ids) ->
+        (saved ?: ProjectListing(emptyList())).with(rows + pending.map { (folder, ids) ->
             val label = folder.substringAfterLast('/').ifBlank { folder.ifBlank { host.profile.name } }
             WorkspaceInfo("", label, folder, label, folder, "", ids)
-        }, saved?.agents.orEmpty(), saved?.sharedWorkspaces == true,
-            saved?.workspaceTasks == true, saved?.taskAgents.orEmpty(), saved?.chatAgents.orEmpty(), saved?.conversations == true,
-            saved?.profiles)
+        })
     }
     val active get() = host.selected?.let(listing::workspace)
     val tabs get() = if (host.profile.isBridge) active?.terminals ?: listOfNotNull(host.selected) else host.sidebar.ordered
