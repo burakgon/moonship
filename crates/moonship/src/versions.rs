@@ -416,7 +416,7 @@ pub fn read(profile: &str, runs: &crate::usage::Runs, places: &Places, fresh: bo
     let state = compare(installed_version.as_deref(), newest_version.as_deref());
     let said = match (&installed, &newest) {
         (Err(why), _) => Some(why.clone()),
-        (Ok(_), None) => Some("Moonship looks for no newer versions: agent-updates is off in the settings.".to_owned()),
+        (Ok(_), None) => Some("Moonship looks for no newer versions: agent-updates is off in the settings of the computer the agent is on.".to_owned()),
         (Ok(_), Some(Newest { version: None, missed, .. })) => missed.clone(),
         (Ok(installed), Some(Newest { version: Some(newest), .. })) if state == State::Unknown => Some(format!("Moonship cannot compare {installed} with {newest}.")),
         _ => None,

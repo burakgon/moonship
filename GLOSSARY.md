@@ -179,7 +179,7 @@ A newer version of Moonship that BGN Research signed, fetched from the feed of i
 _Avoid_: upgrade, patch, OTA
 
 **Agent update**:
-A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings say `agent-updates = off`.
+A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings of the computer that runs the agent say `agent-updates = off`: each computer's setting governs what that computer asks of the network, whichever window shows its agents.
 _Avoid_: upgrade; auto-update (Moonship never updates an agent by itself); **Update** (Moonship's own)
 
 **Restore**:

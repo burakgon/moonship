@@ -292,7 +292,7 @@ fn with_agent_updates_off_no_address_is_asked() {
     let dir = ms.dir.display().to_string();
     assert_eq!(
         unread(&versions(&ms, &["--json", "codex"])),
-        [format!(r#"{{"profile":"codex","program":"{dir}/bin/codex","installed":"0.178.0","state":"unknown","method":"own","command":"{dir}/bin/codex update","runs":true,"said":"Moonship looks for no newer versions: agent-updates is off in the settings.","busy":0}}"#)]
+        [format!(r#"{{"profile":"codex","program":"{dir}/bin/codex","installed":"0.178.0","state":"unknown","method":"own","command":"{dir}/bin/codex update","runs":true,"said":"Moonship looks for no newer versions: agent-updates is off in the settings of the computer the agent is on.","busy":0}}"#)]
     );
     assert!(!std::fs::read_dir(ms.dir.join("run/versions")).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with('n')));
     assert!(ms.ok(&["settings"]).contains("agent-updates = off"), "{}", ms.ok(&["settings"]));
