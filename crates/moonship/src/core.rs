@@ -809,8 +809,9 @@ impl Core {
             let folder = saved.folder(old).filter(|folder| Path::new(folder).is_dir()).unwrap_or(cwd).to_owned();
             // What is resumed goes on as it was set up, in its profile's
             // home; the shell that follows it is none of the profile's.
-            let profile = profiles.of(saved.profile(old));
-            let theirs: Vec<String> = profile.map(|profile| profile.environment_with(saved.extras(old)).into_iter().map(|(name, _)| name).collect()).unwrap_or_default();
+            let through = crate::profiles::Through { profile: saved.profile(old), extras: saved.extras(old) };
+            let profile = profiles.kept(through);
+            let theirs: Vec<String> = profile.iter().flat_map(|profile| profile.environment_with(through.extras)).map(|(name, _)| name).collect();
             // A program that told how to resume it comes back resumed, the
             // nearest to the Terminal's own of those that can: what they told
             // is a command Moonship trusts, heard by this user, and the
@@ -829,14 +830,13 @@ impl Core {
                 })
                 .min_by(|a, b| a.0.cmp(&b.0))
                 .map(|(_, program, place)| (program, place));
-            let through = profile.filter(|_| resumed.is_some()).map(crate::profiles::Profile::id);
+            let through = profile.filter(|_| resumed.is_some()).map(|_| through);
             let (program, folder) = resumed.unwrap_or_else(|| (argv.to_vec(), folder));
             // Older layouts have no workspace IDs. Parents are restored
             // first, so a Helper can inherit its opener's new association.
             let parent = saved.opener(old).and_then(|p| opened.get(&p));
             let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
                 .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
-            let through = through.as_deref().map(|profile| crate::profiles::Through { profile, extras: saved.extras(old) });
             if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
                 // Keep the name of the lasting program, not the sh that
                 // waits for Resume and then execs it.

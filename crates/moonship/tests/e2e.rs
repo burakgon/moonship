@@ -9630,6 +9630,14 @@ fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_the_profile_an
     assert!(ran()[3].starts_with(&format!("ran {dir}/bin/codex <--search> <--model> <gpt-6> <-c> <model_reasoning_effort=\"xhigh\"> ")), "{:#?}", ran());
     assert!(std::fs::read_to_string(&file).unwrap().ends_with("\n[codex]\nmodel = gpt-6\neffort = xhigh\n"));
 
+    // An agent's own profile, of which the file says nothing, takes the
+    // arguments of a start as any other does.
+    let e = ms.open(&["agent:claude", "--", "--add-dir", "/x y"]);
+    reported(&e);
+    let own = |words: &str| format!("ran {dir}/bin/claude {words} home=none note=none proxy=none profile=claude told=nonenone");
+    assert_eq!(ran()[4], own("<--add-dir> </x y>"));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("[claude]"));
+
     // Which profile each runs in is told to who lists them: the agent's
     // own is no news.
     let layout = ms.ok(&["layout"]);
@@ -9647,22 +9655,22 @@ fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_the_profile_an
         let refused = ms.run(&args);
         assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains(why), "{words:?}: {refused:?}");
     }
-    assert_eq!(ran().len(), 4);
+    assert_eq!(ran().len(), 5);
 
     // After a reboot each conversation goes on with the arguments its own
     // start was given, and with the model it has.
     ms.reboot();
-    assert_eq!(ms.ok(&["restore"]).lines().count(), 4);
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 5);
     let deadline = Instant::now() + Duration::from_secs(20);
-    while ran().len() < 8 {
+    while ran().len() < 10 {
         assert!(Instant::now() < deadline, "not all came back resumed: {:#?}", ran());
         std::thread::sleep(Duration::from_millis(20));
     }
-    let mut again: Vec<String> = ran()[4..].iter().filter(|line| line.contains("/bin/claude ")).cloned().collect();
+    let mut again: Vec<String> = ran()[5..].iter().filter(|line| line.contains("/bin/claude ")).cloned().collect();
     again.sort();
     let resumed = format!("<--resume> <{CONVERSATION}>");
-    assert_eq!(again, [work(&format!("<--chrome> <--add-dir> </a b> {resumed}")), work(&format!("<--chrome> {resumed}")), work(&format!("<--chrome> {resumed}"))]);
-    assert!(ran()[4..].iter().any(|line| line.starts_with(&format!("ran {dir}/bin/codex <--search> <resume> <{CONVERSATION}> "))), "{:#?}", ran());
+    assert_eq!(again, [own(&format!("<--add-dir> </x y> {resumed}")), work(&format!("<--chrome> <--add-dir> </a b> {resumed}")), work(&format!("<--chrome> {resumed}")), work(&format!("<--chrome> {resumed}"))]);
+    assert!(ran()[5..].iter().any(|line| line.starts_with(&format!("ran {dir}/bin/codex <--search> <resume> <{CONVERSATION}> "))), "{:#?}", ran());
 }
 
 #[test]

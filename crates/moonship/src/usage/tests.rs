@@ -327,7 +327,8 @@ fn the_window_shown_beside_a_start_is_the_fullest_of_those_that_count_its_model(
     // A scope of several counts each of them; where none counts the model
     // by its name, as with none named.
     let agy = Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, None, false), window(Kind::FiveHours, "Gemini Models", 0.0, None, false), window(Kind::Week, "Claude and GPT models", 61.0, None, false)] };
-    assert_eq!((agy.shown("gemini-3-pro"), agy.shown("claude-sonnet-5"), agy.shown("gpt-6"), agy.shown("pro")), (Some(0), Some(2), Some(2), Some(2)));
+    // As Antigravity names its models, with and without their level.
+    assert_eq!((agy.shown("gemini-neon"), agy.shown("gemini-4-neon-xhigh"), agy.shown("claude-sonnet-5"), agy.shown("gpt-6"), agy.shown("pro")), (Some(0), Some(0), Some(2), Some(2), Some(2)));
     assert_eq!(Usage::default().shown("fable"), None);
 
     // As it is told: when it was read first, and which to show last.

@@ -1025,6 +1025,15 @@ mod tests {
     }
 
     #[test]
+    fn what_runs_a_profile_is_told_to_this_computers_own_clients_alone() {
+        // It carries what a profile adds to the environment, which may be a key.
+        let request = Request::Runs { profile: "claude@work".into() };
+        let frame = request.encode();
+        assert_eq!(Request::decode(&frame[4..]), Some(request));
+        assert!(host_request(&frame[4..]).is_err());
+    }
+
+    #[test]
     fn previews_are_never_reinterpreted_by_the_core() {
         for request in [Request::DevelopmentServers, Request::Preview { service: [7;16] }] {
             let frame = request.encode();

@@ -47,6 +47,34 @@ fn going_on_as_a_terminal_and_back_keeps_one_conversation_with_one_agent_at_a_ti
 }
 
 #[test]
+fn the_arguments_a_start_was_given_go_with_its_conversation_into_each_of_its_forms() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    // No profile is written: the agent's own, as it is installed.
+    assert!(!ms.dir.join("config/profiles").exists());
+    let id = ms.open(&["agent:claude", "--", "--add-dir", "/shared", "--chrome"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    assert_eq!(argvs(&ms).pop().unwrap(), "--add-dir /shared --chrome");
+    ms.ok(&["write", &id, "begun in a terminal\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    // As a chat, in a new tab in its place: the same words before the chat's own.
+    let chat = ms.ok(&["chat", "continue", &id]).trim().to_owned();
+    let (mut client, _) = Client::hello(&ms, &chat, r#"{"hello":1,"app":"test","last":40}"#);
+    send(&mut client, "and on in the chat");
+    let turn = quiet(&mut client);
+    assert!(turn.contains("You said: and on in the chat"), "{turn}");
+    let words = argvs(&ms).pop().unwrap();
+    assert!(words.starts_with("--add-dir /shared --chrome -p ") && words.contains("--resume "), "{words}");
+    // And back as the agent's own program.
+    ms.ok(&["chat", "form", &chat, "terminal"]);
+    client.until(|l| l.contains(r#""form":"terminal""#));
+    ms.wait_for_screen(&chat, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    let words = argvs(&ms).pop().unwrap();
+    assert!(words.starts_with("--add-dir /shared --chrome --resume ") && !words.contains("-p "), "{words}");
+    assert!(!ms.dir.join("config/profiles").exists());
+}
+
+#[test]
 fn a_terminal_that_was_not_a_chat_goes_on_as_one_in_a_new_tab_in_its_place() {
     let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());

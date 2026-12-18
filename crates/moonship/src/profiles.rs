@@ -390,6 +390,16 @@ impl Profiles {
         }).collect()
     }
 
+    /// The profile a Terminal that was started through one goes on through:
+    /// the one the file has; or the agent's own, of which the file need say
+    /// nothing, where that start was given arguments, which are all it adds.
+    pub fn kept(&self, through: Through) -> Option<Profile> {
+        self.of(through.profile).cloned().or_else(|| {
+            let (agent, slug) = named(through.profile)?;
+            (slug.is_empty() && !through.extras.is_empty()).then(|| Profile::new(agent, ""))
+        })
+    }
+
     /// What runs the agent of profile `id` on this computer, a line each:
     /// the agent, its program (empty where it is not installed), the model
     /// the profile starts with, then each variable its environment adds.
@@ -430,7 +440,7 @@ impl Profiles {
         };
         if let Some(through) = through {
             // One that is gone since leaves the agent as it is installed.
-            return Ok(self.of(through.profile).map(|profile| started(profile, argv.to_vec(), through.extras, Vec::new())));
+            return Ok(self.kept(through).map(|profile| started(&profile, argv.to_vec(), through.extras, Vec::new())));
         }
         let Some(first) = argv.first() else { return Ok(None) };
         // `agent:` says that the words after it are Moonship's, as a chat's are.
@@ -481,6 +491,9 @@ impl Profiles {
             told.model = spoken(agent, model, &told.effort);
         } else if let Some(effort) = said.effort {
             told.effort.clone_from(effort);
+        }
+        if chat && said.effort.is_some() && told.model.is_empty() {
+            return Err("A chat is told an effort only with a model: choose a model too.".into());
         }
         // What it says of them is the profile's from then on: "as last
         // time" is one thing, whoever started it last. A conversation taken
@@ -603,8 +616,8 @@ impl Profile {
         let kept = spoken(self.agent, &self.model, &self.effort);
         let level = if self.agent == Agent::Antigravity && !kept.is_empty() && !self.effort.is_empty() { format!("{kept}-{}", self.effort) } else { kept };
         match (level.as_str(), self.effort.as_str(), chat) {
-            ("", "", _) => Vec::new(),
-            ("", effort, true) => vec!["--effort".into(), effort.into()],
+            // A chat is told an effort only with a model.
+            ("", "", _) | ("", _, true) => Vec::new(),
             (model, "", true) => vec!["--model".into(), model.into()],
             (model, effort, true) => vec!["--model".into(), model.into(), "--effort".into(), effort.into()],
             // The agent's own word for an effort alone: what follows the model's.
@@ -1087,6 +1100,22 @@ mod tests {
             let refused = start(words).unwrap_err();
             assert!(refused.contains(why), "{words:?}: {refused}");
         }
+        // An effort alone: the agent's own program takes it in its own word,
+        // a chat is told one only with a model.
+        let none = Profiles::parse("");
+        assert_eq!(none.start(&argv(&["agent:claude", "--effort", "high"]), None, "").unwrap().unwrap().argv, ["claude", "--effort", "high"]);
+        assert!(none.start(&argv(&["chat:claude", "--effort", "high"]), None, "").unwrap_err().contains("only with a model"));
+        let effort = Profiles::parse("[claude]\neffort = high\n");
+        assert_eq!(effort.start(&argv(&["chat:claude"]), None, "").unwrap().unwrap().argv, ["chat:claude"]);
+        assert_eq!(effort.start(&argv(&["claude"]), None, "").unwrap().unwrap().argv, ["claude", "--effort", "high"]);
+        // An agent's own profile, of which the file says nothing, keeps the
+        // arguments its start was given as any other does; with none, and
+        // for a profile that is gone, the agent is as it is installed.
+        let again = none.start(&argv(&["/bin/sh", "-c", "…"]), Some(Through { profile: "claude", extras: "--add-dir /x" }), "").unwrap().unwrap();
+        assert_eq!((again.id.as_str(), again.extras.as_str()), ("claude", "--add-dir /x"));
+        assert!(again.env.contains(&(ARGUMENTS.to_owned(), "--add-dir /x".to_owned())), "{:?}", again.env);
+        assert_eq!(none.start(&argv(&["/bin/sh"]), Some(Through::plain("claude")), ""), Ok(None));
+        assert_eq!(none.start(&argv(&["/bin/sh"]), Some(Through { profile: "claude@gone", extras: "--add-dir /x" }), ""), Ok(None));
         // What stands in for a Terminal gets that Terminal's arguments again.
         let again = profiles.start(&argv(&["/bin/sh", "-c", "…"]), Some(Through { profile: "claude@work", extras: "--add-dir '/a b'" }), "").unwrap().unwrap();
         assert!(again.env.contains(&(ARGUMENTS.to_owned(), "--chrome --add-dir '/a b'".to_owned())), "{:?}", again.env);
