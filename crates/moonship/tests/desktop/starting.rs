@@ -1340,13 +1340,15 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = app.scene();
     assert!(!scene.contains("\npane ") && !scene.contains("\nbutton start-folder "), "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(" ⌘T opens a Terminal in your home folder")), "{scene}");
+    // The key as the menus have it on this computer.
+    let (says, key) = if cfg!(target_os = "macos") { ("⌘T", "11 100000 74 74 54") } else { ("Ctrl+Shift+T", "11 60000 14 74 54") };
+    assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(&format!(" {says} opens a Terminal in your home folder"))), "{scene}");
     assert_eq!(host.ok(&["layout"]), "");
     assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
-    // ⌘T, as the keyboard sends it: the shell in the home folder, which is
-    // a project from then on.
+    // That key, as the keyboard sends it: the shell in the home folder,
+    // which is a project from then on.
     for kind in ["down", "up"] {
-        app.ask(&format!("key {kind} 11 100000 74 74 54"));
+        app.ask(&format!("key {kind} {key}"));
     }
     until(|| app.scene().contains("\npane ") && !app.scene().contains("new-workspace page "));
     let terminal = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("tab ")).map(str::to_owned).unwrap();
@@ -1574,6 +1576,48 @@ fn without_an_agent_the_page_with_no_project_starts_a_terminal_in_the_folder_cho
     let row = app.row("local.Atlas").unwrap();
     assert!(!app.scene().contains("new-workspace page "), "{}", app.scene());
     assert_terminal_folder(&host, &row.terminal, "Atlas");
+}
+
+#[test]
+fn a_terminal_asked_for_while_its_folder_is_made_a_project_is_a_tab_of_the_projects_row_and_not_a_workspace_beside_it() {
+    let host = Client::new();
+    atlas(&host, false);
+    let mut app = first_run(&host);
+    app.click("chip project");
+    see(&mut app, "picker card ");
+    app.ask("commit atlas");
+    see(&mut app, " chosen Atlas");
+    // Return while the computer makes it a project: the Terminal is asked
+    // for the moment it is one, when the list may not have its row yet.
+    app.ask(RETURN);
+    until(|| app.scene().contains("/Atlas\n"));
+    let held = HeldCore::hold(&host);
+    app.click("button pick-done");
+    until(|| chip(&mut app, "place") == "Reading the folder…");
+    until(|| {
+        app.ask(ESCAPE);
+        !app.scene().contains("\nfolders local ")
+    });
+    app.ask(RETURN);
+    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return page ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
+    until(|| says(&mut app).as_deref() == Some("It starts once the folder is read"));
+    // The computer makes it a project while the window is stopped, and is
+    // slow again as the window goes on: the window has the answer to its
+    // folder at once, and its list only once the computer answers again.
+    app.hold(true);
+    drop(held);
+    until(|| host.ok(&["projects", "list"]).contains("/Atlas\""));
+    let held = HeldCore::hold(&host);
+    app.hold(false);
+    until(|| !app.scene().contains("new-workspace page ") || chip(&mut app, "project") == "Atlas");
+    drop(held);
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front && row.terminal != "0") || app.scene().contains("\nworkspace local.Workspace_1 "));
+    assert!(!app.scene().contains("\nworkspace local.Workspace_1 "), "{}", app.scene());
+    let row = app.row("local.Atlas").unwrap();
+    assert_terminal_folder(&host, &row.terminal, "Atlas");
+    // It stays the one row of the folder.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(app.scene().matches("\nworkspace local.").count(), 1, "{}", app.scene());
 }
 
 /// The files another computer took, by their names there.

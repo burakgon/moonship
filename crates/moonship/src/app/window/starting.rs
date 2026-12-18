@@ -249,6 +249,7 @@ impl Viewer {
                 match (&mut self.starting.card, wanted, source) {
                     (Some(card), Wanted::Card, Some(source)) => {
                         card.change(view, Change::Project(source));
+                        card.just_added();
                         // Return was pressed while it was read: it starts now.
                         if card.take_waiting() {
                             self.start_card(view);
@@ -511,6 +512,15 @@ impl Viewer {
             }
             return self.want_folder(view, Wanted::Card);
         }
+        // Its folder made a project a moment ago: Return waits for the
+        // list to have its row, and starts once it does.
+        if let (Some(card), Some(bar)) = (self.starting.card.as_mut(), &self.bar)
+            && card.unlisted(bar)
+        {
+            card.wait_for_folder();
+            view.request_frame();
+            return;
+        }
         let (Some(card), Some(_)) = (self.starting.card.take(), &self.bar) else { return };
         let mut order = card.order();
         // As a chat where the card says so and the computer can; a profile
@@ -670,6 +680,14 @@ impl Viewer {
         {
             view.request_frame();
         }
+        let listed = match (self.starting.card.as_mut(), &self.bar) {
+            (Some(card), Some(bar)) => card.take_listed(bar),
+            _ => false,
+        };
+        if listed {
+            self.start_card(view);
+        }
+        let Some(bar) = &self.bar else { return };
         let nothing = bar.nothing();
         if !nothing {
             self.starting.declined = false;

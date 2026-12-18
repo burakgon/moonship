@@ -14,6 +14,7 @@ impl Client {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(dir.join("system-bin")).unwrap();
         Self(dir)
     }
     fn command(&self, args: &[&str]) -> Command {
@@ -31,12 +32,21 @@ impl Client {
             .env_remove("MOONSHIP_TERMINAL")
             .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin")
+            // Where a test gives it the Finder's PATH, the system-wide
+            // folders it adds are this one of the test's own, empty unless
+            // the test puts a stand-in there.
+            .env("MOONSHIP_TEST_SYSTEM_BIN", self.0.join("system-bin"))
             // The addresses that tell the newest version of each agent:
             // files here, never the network.
             .env("MOONSHIP_AGENT_RELEASES", self.0.join("releases"));
         // The agents' own folders are the made-up home's, never those of
-        // whoever runs the tests; and they are no commands of an agent's.
-        for folder in ["CODEX_THREAD_ID", "CLAUDE_JOB_DIR", "CLAUDE_CODE_SESSION_KIND", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX"] {
+        // whoever runs the tests, nor the folders their installers name;
+        // and they are no commands of an agent's.
+        for folder in [
+            "CODEX_THREAD_ID", "CLAUDE_JOB_DIR", "CLAUDE_CODE_SESSION_KIND", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
+            "HOMEBREW_PREFIX", "NVM_BIN", "NVM_DIR", "FNM_MULTISHELL_PATH", "FNM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR", "PNPM_HOME", "NPM_CONFIG_PREFIX", "npm_config_prefix", "YARN_PREFIX",
+            "BUN_INSTALL", "DENO_INSTALL", "CARGO_HOME",
+        ] {
             c.env_remove(folder);
         }
         c
@@ -84,6 +94,74 @@ impl Drop for Client {
         let _ = self.run(&["shutdown"]);
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// What the agents leave in a home they ran in.
+const AGENTS_OWN: [&str; 10] =
+    [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH or this one: those `agents --json` names, and those
+/// `profiles --json` sets up.
+fn agents_found(host: &Client, path: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = host.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).map(|entry| (entry.split('"').next().unwrap_or_default().to_owned(), entry.to_owned())).filter(|(_, entry)| !entry.contains(r#""availability":"missing""#)).map(|(name, _)| name).collect()
+    };
+    let live = programs.split(r#""live":"#).next().unwrap_or_default();
+    let mut found = named(live, "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
+    for path in [None, Some(FINDER_PATH)] {
+        let host = Client::new();
+        assert_eq!(agents_found(&host, path), Vec::<String>::new(), "with PATH {path:?}");
+        // A window that shows the page of a new library asks each agent
+        // it finds for its models: none of this computer's, which would
+        // leave their folders in the test's home.
+        let mut command = host.command(&["app", "--control"]);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        let mut app = App::launch(&mut command);
+        see(&mut app, "\nnew-workspace page ");
+        let frames = |app: &mut App| app.ask("stats").split(' ').nth(2).unwrap_or_default().split(',').filter(|time| !time.is_empty()).count();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let before = frames(&mut app);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if frames(&mut app) == before {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the window never stopped drawing");
+        }
+        let left: Vec<&str> = AGENTS_OWN.into_iter().filter(|own| host.0.join(own).exists()).collect();
+        assert!(left.is_empty(), "with PATH {path:?}: {left:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    let host = Client::new();
+    let codex = host.0.join("system-bin/codex");
+    std::fs::write(&codex, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!(agents_found(&host, Some("/usr/bin:/bin")), Vec::<String>::new());
+    assert_eq!(agents_found(&host, Some(FINDER_PATH)), ["codex", "profile codex"]);
 }
 
 #[test]
@@ -211,7 +289,7 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
         here.ok(&["bridge", "add", "studio", "dev@studio"]);

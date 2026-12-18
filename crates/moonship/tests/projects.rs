@@ -13,6 +13,7 @@ impl Host {
             std::env::temp_dir().join(format!("mp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        std::fs::create_dir(dir.join("system-bin")).unwrap();
         Self(dir.canonicalize().unwrap())
     }
 
@@ -28,6 +29,9 @@ impl Host {
             // Nothing keeps the computer awake for a test.
             .env("MOONSHIP_AWAKE_TOOL", "")
             .env("PATH", format!("{}/bin:/usr/bin:/bin", self.0.display()))
+            // Where a test gives it the Finder's PATH, the system-wide
+            // folders it adds are this one of the test's own.
+            .env("MOONSHIP_TEST_SYSTEM_BIN", self.0.join("system-bin"))
             .env("SHELL", "/bin/sh");
         cmd
     }
@@ -61,7 +65,7 @@ impl Host {
         self.install("bin/ssh", &format!(r#"#!/bin/sh
 set -eu
 cd '{dir}'
-exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= '{bin}' bridge serve
+exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='{dir}/system-bin' '{bin}' bridge serve
 "#, dir = host.0.display(), bin = env!("CARGO_BIN_EXE_moonship")));
         self.ok(&["bridge", "add", "studio", "dev@studio"]);
         self.ok(&["bridge", "connect", "studio"]);
@@ -217,6 +221,45 @@ fn revision_of(frame: &[u8]) -> u64 {
     let (told, clock) = frame.split_at(frame.len() - 8);
     assert!(told.ends_with(&[0; 12]) && clock != [0; 8], "more in the Sidebar than expected");
     u64::from_le_bytes(*told[..told.len() - 12].last_chunk().unwrap())
+}
+
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH or this one: those `agents --json` names, and those
+/// `profiles --json` sets up.
+fn agents_found(host: &Host, path: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = host.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).filter(|entry| !entry.contains(r#""availability":"missing""#)).map(|entry| entry.split('"').next().unwrap_or_default().to_owned()).collect()
+    };
+    let mut found = named(programs.split(r#""live":"#).next().unwrap_or_default(), "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders() {
+    let host = Host::new();
+    for path in [None, Some(FINDER_PATH)] {
+        assert_eq!(agents_found(&host, path), Vec::<String>::new(), "with PATH {path:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    host.install("system-bin/codex", "#!/bin/sh\nexit 1\n");
+    assert_eq!(agents_found(&host, Some("/usr/bin:/bin")), Vec::<String>::new());
+    assert_eq!(agents_found(&host, Some(FINDER_PATH)), ["codex", "profile codex"]);
 }
 
 #[path = "projects/bridge.rs"]
