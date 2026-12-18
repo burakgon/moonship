@@ -27,9 +27,11 @@ const HEAD: f64 = 16.;
 const HEAD_GAP: f64 = 6.;
 const RECENT: f64 = 36.;
 const RECENT_MOST: usize = 3;
+/// What parts the key of a Terminal from the row over it.
+const SHELL_GAP: f64 = 6.;
 /// What the heading's link says.
 const ALL: &str = "All conversations ⌘Y";
-/// What the foot of the page says where the computer has no project yet:
+/// What the page says under its row where the computer has no project yet:
 /// the key that opens a Terminal, as the menus give it on this computer.
 fn shell_says() -> String {
     let key = crate::app::menus::APP.iter().flat_map(|menu| menu.items.iter()).find_map(|item| match *item {
@@ -304,8 +306,9 @@ impl NewWorkspace {
         });
         let mut chips = vec![(Part::Project, project), (Part::Agent, hit(Press::Model))];
         chips.extend(placed.then_some((Part::Place, branch)));
-        let shell = Rect { x: column.x, y: area.y + area.height - px(MARGIN + ROW), width: column.width, height: px(ROW) };
-        let shell = (self.source.is_none() && bar.projects.workspaces.is_empty() && most == 0 && y + px(total + MARGIN) <= shell.y).then_some(shell);
+        // Without a project, under the row, the key of a Terminal.
+        let shell = Rect { x: column.x, y: row_y + px(row + below + SHELL_GAP), width: column.width, height: px(ROW) };
+        let shell = (self.source.is_none() && bar.projects.workspaces.is_empty() && shell.y + shell.height + px(MARGIN) <= area.y + area.height).then_some(shell);
         Form {
             area,
             column,

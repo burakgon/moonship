@@ -1464,14 +1464,18 @@ fn first_run(host: &Client) -> App {
 fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which_is_a_project_then() {
     let host = Client::new();
     let mut app = first_run(&host);
-    // Nothing was started, nothing was made a project; the page's foot
-    // says where a shell is.
+    // Nothing was started, nothing was made a project; under the row of
+    // the composer, in the middle of its column, the page says where a
+    // shell is.
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = app.scene();
     assert!(!scene.contains("\npane ") && !scene.contains("\nbutton start-folder "), "{scene}");
     // The key as the menus have it on this computer.
     let (says, key) = if cfg!(target_os = "macos") { ("⌘T", "11 100000 74 74 54") } else { ("Ctrl+Shift+T", "11 60000 14 74 54") };
     assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(&format!(" {says} opens a Terminal in your home folder"))), "{scene}");
+    let ([x, y, w, _], [cx, cy, cw, ch]) = (rect_of(&scene, "new-shell page "), rect_of(&scene, "new-composer page "));
+    // Nearer the composer's foot than half of its height.
+    assert!((x, w) == (cx, cw) && y > cy + ch && y - (cy + ch) < ch / 2, "{scene}");
     assert_eq!(host.ok(&["layout"]), "");
     assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
     // That key, as the keyboard sends it: the shell in the home folder,
