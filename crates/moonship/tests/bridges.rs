@@ -122,15 +122,18 @@ my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks 
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
 if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
 if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversations) }
-if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions profileSetup signIn usageOf) }
-if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions profileSetup signIn usageOf) }
+# From 0.24 on, each version hides all that the later ones added too.
+if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions) }
+if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions) }
+if ($version eq "0.26") { @asks = (); @tells = () }
 # Before 0.27 a new workspace takes no arguments of its start: the option is
 # one its worker does not know, as is the word that says it in a list. And a
 # profile is made of a name alone, and is given no sign-in by another's name
 # nor one variable alone: those words are refused, and the answer tells not
 # that they are known, nor whose sign-in or reading each profile shares.
 # Nor does it note what each project was last started with.
-if ($version eq "0.26") { @asks = (); @tells = qw(startArguments profileSetup signIn usageOf lastStart) }
+my $before27 = $version eq "0.24" || $version eq "0.25" || $version eq "0.26";
+push @tells, qw(startArguments profileSetup signIn usageOf lastStart) if $before27;
 # Before 0.26 a Core tells not whether it keeps its computer awake: the
 # flag that ends its Sidebar while it does, 4 bytes before the end of a
 # reply 13, is told as not, in each channel's stream of replies.
@@ -161,10 +164,10 @@ while (1) {
         my ($kind, $c) = unpack "CV", $head;
         if ($held && $kind == 2) { $data = unheld($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
     }
-    elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } $data =~ s/--arguments/--argumentz/g if $version eq "0.26" }
+    elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } $data =~ s/--arguments/--argumentz/g if $before27 }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
     elsif ($version eq "0.24" && $data =~ /^.{4}([\x3e-\x41])/s || $version eq "0.25" && $data =~ /^.{4}(\x41)/s) { if (open(my $log, ">>", "$ENV{HOME}/asked-of-earlier")) { print $log ord($1), "\n" } substr($data, 4, 1) = "\xff" }
-    elsif ($version eq "0.26" && $data =~ /^.{4}\x3e/s) {
+    elsif ($before27 && $data =~ /^.{4}\x3e/s) {
         substr($data, 13, 1) = "-" if unpack("V", substr($data, 5, 4)) > 3 && substr($data, 9, 7) eq pack("V", 3) . "add";
         $data =~ s/(\x07\0\0\0)sign-in/$1-ign-in/; $data =~ s/(\x08\0\0\0)variable/$1-ariable/;
     }
