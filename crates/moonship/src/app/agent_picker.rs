@@ -961,6 +961,9 @@ impl AgentPicker {
         self.at_set_up();
         if !matches!(row, Row::Account(_)) {
             self.column = Column::Agent;
+        } else if !self.columns_in_use().contains(&self.column) {
+            // The keys do not stay in a column this profile has nothing in.
+            self.column = if self.column == Column::Effort && !self.model_choices().is_empty() { Column::Model } else { Column::Agent };
         }
     }
 
@@ -1526,7 +1529,7 @@ impl AgentPicker {
             let at = usize::from(self.column == Column::Effort);
             let choices = self.held_choices(at);
             let now = choices.iter().position(|choice| choice.holds).unwrap_or(0) as isize;
-            let Some(choice) = choices.get((now + by).clamp(0, choices.len() as isize - 1) as usize) else { return Outcome::Stay };
+            let Some(choice) = choices.get((now + by).clamp(0, choices.len().max(1) as isize - 1) as usize) else { return Outcome::Stay };
             return self.talk(at, choice.value.clone(), false);
         }
         // On a door, ↑ goes back to the last row of the column it is under.
@@ -1556,7 +1559,7 @@ impl AgentPicker {
                     self.door = Some(Door::Edit);
                     return Outcome::Stay;
                 }
-                let Some(choice) = choices.get((at + by).clamp(0, choices.len() as isize - 1) as usize) else { return Outcome::Stay };
+                let Some(choice) = choices.get((at + by).clamp(0, choices.len().max(1) as isize - 1) as usize) else { return Outcome::Stay };
                 if self.column == Column::Model {
                     self.set_model(choice.value.clone());
                 } else {
@@ -2571,6 +2574,20 @@ mod tests {
         // A chat's chip is under the card it opens: over it first.
         assert_eq!(place(Use::Fixed, 420, 610), (70, 342));
         assert_eq!(place(Use::Fixed, 100, 610), (146, 342));
+    }
+
+    #[test]
+    fn an_arrow_in_a_column_with_nothing_in_it_stays_where_it_is() {
+        // A profile that starts with its agent's own model has no efforts,
+        // and a chat may tell none: the keys can be in that column still,
+        // from the row or the answer before.
+        for by in [-1, 1] {
+            for use_ in [Use::Choose, Use::Open { wide: true }, Use::Fixed] {
+                let mut picker = AgentPicker::new(Connection::default(), Offers::default(), use_, Rect { x: 300, y: 100, width: 600, height: 40 });
+                picker.column = Column::Effort;
+                assert!(matches!(picker.step(by), Outcome::Stay));
+            }
+        }
     }
 
     #[test]

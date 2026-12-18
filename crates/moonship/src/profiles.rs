@@ -319,7 +319,9 @@ pub fn check(agent: Agent, key: &str, value: &str) -> Result<(), String> {
                 Some((name, _)) if name.starts_with("MOONSHIP_") => Err(format!("{name} is Moonship's own")),
                 Some((name, _)) if crate::core::foreign(name) || ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"].contains(&name) => Err(format!("{name} is the Terminal's own")),
                 Some((name, _)) if !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') => Ok(()),
-                _ => Err(format!("environment is words as NAME=value, not {word:?}")),
+                // Never the value, which may be a key.
+                Some((name, _)) => Err(format!("environment is words as NAME=value: {name:?} is not a name")),
+                None => Err("environment is words as NAME=value".into()),
             }),
         },
         "model" | "effort" if value.contains(char::is_whitespace) => Err(format!("{key} is one word")),
@@ -875,11 +877,31 @@ fn varied(environment: &str, variable: &str) -> Result<String, String> {
 /// that runs is there. Said when it is set, not at the profile's first
 /// start; the file itself may say what it likes.
 pub fn runnable(value: &str) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
     let Some(path) = folder(value).filter(|_| !value.is_empty()) else { return Ok(()) };
-    match std::fs::metadata(&path) {
-        Ok(file) if file.is_file() && file.permissions().mode() & 0o111 != 0 => Ok(()),
-        _ => Err(format!("nothing to run at {value}")),
+    looked(value, LOOK, move || {
+        use std::os::unix::fs::PermissionsExt;
+        matches!(std::fs::metadata(&path), Ok(file) if file.is_file() && file.permissions().mode() & 0o111 != 0)
+    })
+}
+
+/// How long a look at a program's path is waited for.
+const LOOK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// What `look` found at the path `value`, waited for no longer than
+/// `limit`: the look is made apart, so that a path on a disk that is away
+/// holds nobody who asked, the Core among them.
+fn looked(value: &str, limit: std::time::Duration, look: impl FnOnce() -> bool + Send + 'static) -> Result<(), String> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let apart = move || {
+        let _ = tell.send(look());
+    };
+    if std::thread::Builder::new().name("profile-program".into()).spawn(apart).is_err() {
+        return Err(format!("{value} could not be looked at"));
+    }
+    match told.recv_timeout(limit) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!("nothing to run at {value}")),
+        Err(_) => Err(format!("{value} did not answer in time: is its disk there?")),
     }
 }
 
@@ -1547,6 +1569,21 @@ mod tests {
     }
 
     #[test]
+    fn a_program_on_a_disk_that_does_not_answer_is_refused_after_a_moment_and_holds_nobody() {
+        use std::time::{Duration, Instant};
+        let began = Instant::now();
+        let away = looked("/away/claude", Duration::from_millis(20), || {
+            std::thread::sleep(Duration::from_secs(3));
+            true
+        });
+        assert_eq!(away, Err("/away/claude did not answer in time: is its disk there?".to_owned()));
+        assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+        // One that answers is said as it is.
+        assert_eq!(looked("/here/claude", Duration::from_secs(5), || true), Ok(()));
+        assert_eq!(looked("/here/none", Duration::from_secs(5), || false), Err("nothing to run at /here/none".to_owned()));
+    }
+
+    #[test]
     fn a_program_that_is_not_there_is_refused_when_it_is_set_and_the_file_is_left_as_it_was() {
         let lab = Lab::new("program");
         let (runs, still) = (lab.file("claude-next", true), lab.file("notes", false));
@@ -1582,7 +1619,7 @@ mod tests {
         // To a profile the file says nothing of, and to the agent's own.
         assert_eq!(changed("", "claude", "variable", "KEY=1").unwrap(), "[claude]\nenvironment = KEY=1\n");
         // What the environment refuses, in its words, and nothing changes.
-        for (variable, why) in [("TERM=dumb", "TERM is the Terminal's own"), ("TMUX=x", "TMUX is the Terminal's own"), ("MOONSHIP_X=1", "MOONSHIP_X is Moonship's own"), ("1A=x", "environment is words as NAME=value, not \"1A=x\"")] {
+        for (variable, why) in [("TERM=dumb", "TERM is the Terminal's own"), ("TMUX=x", "TMUX is the Terminal's own"), ("MOONSHIP_X=1", "MOONSHIP_X is Moonship's own"), ("1A=x", "environment is words as NAME=value: \"1A\" is not a name"), ("open-key=sk-secret", "environment is words as NAME=value: \"open-key\" is not a name")] {
             assert_eq!(changed(text, "claude@work", "variable", variable), Err(why.to_owned()), "{variable}");
         }
         assert!(changed(text, "claude@work", "variable", "").is_err_and(|why| why.starts_with("variable is NAME=value")));

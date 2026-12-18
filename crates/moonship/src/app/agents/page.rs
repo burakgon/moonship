@@ -1507,6 +1507,9 @@ impl Agents {
                         (None, Some(spot)) => return self.press(view, spot, &layout, &waker),
                         (None, None) => {}
                     },
+                    // In the form the arrows change nothing: only Esc puts
+                    // it away, and asks first where something was typed.
+                    (0x7e | 0x7d, 0) if field.is_none() && self.adding.is_some() => {}
                     (0x7e | 0x7d, 0) if field.is_none() => {
                         let rows = self.rows();
                         if !rows.is_empty() {

@@ -1307,6 +1307,13 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     assert_eq!(order, drawn, "{}", app.scene());
     send_key(&mut app, TAB, 0x20000);
     assert_eq!(focus_of(&mut app), "agents-form-cancel local.claude@work", "{}", app.scene());
+    // An arrow with the keys on a button leaves the form as it stands:
+    // only Esc puts it away, and asks first.
+    for arrow in [DOWN, UP] {
+        send_key(&mut app, arrow, 0);
+        assert!(app.scene().contains("\nagents-form add "), "{}", app.scene());
+        assert_eq!(focus_of(&mut app), "agents-form-cancel local.claude@work", "{}", app.scene());
+    }
     // Before the name, the agents.
     app.click("agents-field add");
     send_key(&mut app, TAB, 0x20000);
