@@ -377,6 +377,8 @@ const FIXED: f64 = 404.;
 /// How high the columns of *fixed* are at the least.
 const HELD_HIGH: f64 = 182.;
 const RADIUS: f64 = 13.;
+/// How high the fade is at an edge the list goes on past, in points.
+const MORE: f64 = 36.;
 /// The air between the card and the edges it keeps to.
 const AIR: f64 = 8.;
 /// A value with what is said of it under its name: the name's line with
@@ -496,6 +498,8 @@ struct Layout {
     band: Option<Rect>,
     scrolled: i32,
     most: i32,
+    /// Where what typing found shows, while it is typed.
+    found_area: Rect,
 }
 
 impl Layout {
@@ -1297,6 +1301,7 @@ impl AgentPicker {
         }
         // What typing found takes the place of the columns.
         let area = Rect { x: card.x, y: top, width: card.width, height: card.height - px(FIND + FOOT) };
+        layout.found_area = area;
         let fits = ((area.height - px(2. * PAD) + px(GAP)) / px(ROW + GAP)).max(1) as usize;
         layout.found_room = fits;
         layout.found = (self.found_top..self.found.len()).take(fits).enumerate().map(|(n, at)| (at, Rect { x: area.x + px(PAD), y: area.y + px(PAD) + px(ROW + GAP) * n as i32, width: area.width - px(2. * PAD), height: px(ROW) })).collect();
@@ -1919,11 +1924,34 @@ impl AgentPicker {
                 p.marks.push(Mark::Clip(None));
             }
         }
+        draw_more(&mut p, theme, &self.more(&layout, scale));
         if layout.foot.height > 0 {
             p.fill(Rect { height: rule, ..layout.foot }, 0., c.rule);
             self.draw_foot(&mut p, theme, &layout);
         }
         caret
+    }
+
+    /// The edges the list goes on past: the top once it is scrolled, the
+    /// bottom while more is under it; what typing found as well.
+    fn more(&self, layout: &Layout, scale: f64) -> Vec<(&'static str, Rect)> {
+        let (area, above, below) = if self.finding() {
+            let shown = layout.found.len();
+            (layout.found_area, self.found_top > 0, self.found_top + shown < self.found.len())
+        } else if let Some(band) = layout.band {
+            (band, layout.scrolled > 0, layout.scrolled < layout.most)
+        } else {
+            return vec![];
+        };
+        let high = ((MORE * scale).round() as i32).min(area.height / 3);
+        let mut edges = Vec::new();
+        if above {
+            edges.push(("above", Rect { height: high, ..area }));
+        }
+        if below {
+            edges.push(("below", Rect { y: area.y + area.height - high, height: high, ..area }));
+        }
+        edges
     }
 
     fn draw_columns(&self, p: &mut Paint<'_, '_>, theme: &Theme, layout: &Layout) {
@@ -2074,6 +2102,7 @@ impl AgentPicker {
         if layout.band.is_some() {
             p.marks.push(Mark::Clip(None));
         }
+        draw_more(p, theme, &self.more(layout, p.scale));
         if layout.foot.height > 0 {
             p.fill(Rect { height: rule, ..layout.foot }, 0., c.rule);
             let x = layout.foot.x + p.px(14.);
@@ -2258,7 +2287,7 @@ impl AgentPicker {
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
         let layout = self.lay_out(size, scale);
         if self.use_ == Use::Fixed {
-            return self.describe_held(&layout);
+            return self.describe_held(&layout, scale);
         }
         let use_ = match self.use_ {
             Use::Choose => "choose",
@@ -2293,10 +2322,13 @@ impl AgentPicker {
             if let Some(r) = layout.note {
                 out += &format!("picker-note {r} Nothing called “{}”\n", self.find.value.trim());
             }
-        } else {
-            if let Some(band) = layout.band {
-                out += &format!("picker-scroll {} {band} of {}\n", layout.scrolled, layout.most);
-            }
+        } else if let Some(band) = layout.band {
+            out += &format!("picker-scroll {} {band} of {}\n", layout.scrolled, layout.most);
+        }
+        for (edge, r) in self.more(&layout, scale) {
+            out += &format!("picker-more {edge} {r}\n");
+        }
+        if !self.finding() {
             for (at, &(row, r)) in layout.rows.iter().enumerate() {
                 if !layout.seen(r) {
                     continue;
@@ -2353,7 +2385,7 @@ impl AgentPicker {
 
     /// *fixed* in words: whose chat, its model and effort, its plan's
     /// meters.
-    fn describe_held(&self, layout: &Layout) -> String {
+    fn describe_held(&self, layout: &Layout, scale: f64) -> String {
         let held = self.held.borrow();
         let (terminal, agent, account) = held.as_ref().map(|held| (held.terminal, held.agent, held.account.as_str())).unwrap_or_default();
         let mut out = format!("agent-picker fixed {} {}\n", layout.card, self.connection.name());
@@ -2361,6 +2393,9 @@ impl AgentPicker {
         out += &format!("picker-keys {}\n", if self.column == Column::Effort { "effort" } else { "model" });
         if let Some(band) = layout.band {
             out += &format!("picker-scroll {} {band} of {}\n", layout.scrolled, layout.most);
+        }
+        for (edge, r) in self.more(layout, scale) {
+            out += &format!("picker-more {edge} {r}\n");
         }
         out += &describe_options(layout);
         if let Some(Told::Left(usage, _)) = self.held_reading().filter(|_| layout.foot.height > 0) {
@@ -2490,6 +2525,21 @@ fn blend(ink: Rgb, ground: Rgb, share: f64) -> Rgb {
     std::array::from_fn(|i| (f64::from(ground[i]) + share * (f64::from(ink[i]) - f64::from(ground[i]))).round() as u8)
 }
 
+/// Where a list goes on past an edge: the card's ground fades in over
+/// its last points there, so that the row it cuts reads as going on
+/// under it. No arrow: one over the rows lies on their words.
+fn draw_more(p: &mut Paint<'_, '_>, theme: &Theme, more: &[(&str, Rect)]) {
+    let ground = theme.chrome.card;
+    for &(edge, r) in more {
+        let steps = r.height.max(1);
+        for i in 0..steps {
+            let from_edge = if edge == "below" { steps - 1 - i } else { i };
+            let share = 1. - f64::from(from_edge) / f64::from(steps);
+            p.fill(Rect { y: r.y + i, height: 1, ..r }, 0., tint(ground, (f64::from(0xf4) * share.powf(0.7)).round() as u8));
+        }
+    }
+}
+
 /// The key that does what a row does, at its end in a hairline box, on
 /// the row's own ground: where the words before it end.
 fn draw_key(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, end: i32, key: &str, ground: Option<[u8; 4]>) -> i32 {
@@ -2609,6 +2659,44 @@ mod tests {
         // A chat's chip is under the card it opens: over it first.
         assert_eq!(place(Use::Fixed, 420, 610), (70, 342));
         assert_eq!(place(Use::Fixed, 100, 610), (146, 342));
+    }
+
+    #[test]
+    fn a_list_longer_than_its_room_fades_at_the_edge_it_goes_on_past() {
+        let profile = |n: usize| Profile { id: format!("claude@{n}"), agent: Agent::Claude, title: format!("Claude Code · {n}"), name: format!("{n}"), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() };
+        let offers = Offers { profiles: Some((0..14).map(profile).collect()), ..Offers::default() };
+        let picker = AgentPicker::new(Connection::default(), offers, Use::Choose, Rect { x: 300, y: 60, width: 600, height: 40 });
+        let size = (1280, 460);
+        let edges = |picker: &AgentPicker| {
+            let layout = picker.lay_out(size, 1.);
+            (layout.band.unwrap(), picker.more(&layout, 1.))
+        };
+        // At its top: the bottom fades, the top does not.
+        let (band, more) = edges(&picker);
+        assert_eq!(more, [("below", Rect { y: band.y + band.height - 36, height: 36, ..band })]);
+        // Scrolled a little: both; to its end: the top alone.
+        let most = picker.lay_out(size, 1.).most;
+        picker.scroll.set(most / 2);
+        assert_eq!(edges(&picker).1.iter().map(|(edge, _)| *edge).collect::<Vec<_>>(), ["above", "below"]);
+        picker.scroll.set(most);
+        assert_eq!(edges(&picker).1, [("above", Rect { height: 36, ..band })]);
+        // Drawn: the card's ground over the edge's points, thickest at the
+        // edge, over the rows; in the scene as `picker-more`.
+        let theme = Theme::named("dark").unwrap();
+        let mut marks = Vec::new();
+        picker.draw(size, 1., &theme, &mut marks);
+        let fade: Vec<(i32, u8)> = marks.iter().filter_map(|mark| match *mark {
+            Mark::Rect { x, y, width, height: 1, color, .. } if x == band.x && i32::from(width) == band.width && color[..3] == theme.chrome.card => Some((y, color[3])),
+            _ => None,
+        }).collect();
+        assert_eq!(fade.iter().map(|(y, _)| *y).collect::<Vec<_>>(), (band.y..band.y + 36).collect::<Vec<_>>());
+        assert!(fade.windows(2).all(|two| two[0].1 > two[1].1) && fade[0].1 > 0xe0, "{fade:?}");
+        let rows = marks.iter().position(|mark| matches!(mark, Mark::Label { .. })).unwrap();
+        assert!(marks.iter().position(|mark| matches!(mark, Mark::Rect { height: 1, .. })).unwrap() > rows);
+        assert!(picker.describe(size, 1.).contains(&format!("\npicker-more above {}\n", Rect { height: 36, ..band })));
+        // Room for all of it: no mark.
+        picker.scroll.set(0);
+        assert!(picker.more(&picker.lay_out((1280, 1600), 1.), 1.).is_empty());
     }
 
     #[test]

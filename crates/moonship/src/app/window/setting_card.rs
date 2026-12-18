@@ -17,6 +17,7 @@ impl Viewer {
         }
         let mut card = SettingsScreen::new();
         card.problems(&self.problems);
+        card.read_skill(view.waker());
         self.screen = Some(card);
         self.forget_pointer(view);
         view.request_frame();
@@ -41,6 +42,13 @@ impl Viewer {
 
     /// Every event for what is in front, while the card shows.
     pub(super) fn settings_input(&mut self, view: View, event: &Event) -> bool {
+        // What was read beside it, and Saved once its moment is over.
+        if let (Event::Wake, Some(card)) = (event, &mut self.screen) {
+            if card.wake() {
+                view.request_frame();
+            }
+            return false;
+        }
         // A question asked over it comes first.
         let Some(card) = self.screen.as_mut().filter(|_| self.hooking.is_none()) else { return false };
         match event {
@@ -84,6 +92,11 @@ impl Viewer {
         for (name, value) in writes {
             if self.write_setting(view, name, &value).is_err() {
                 return true;
+            }
+            // A field typed in says a moment that it was kept.
+            if let ("command" | "folder", Some(card)) = (name, &mut self.screen) {
+                card.saved(name);
+                view.waker().wake_after(crate::app::card::SAVED_FOR + std::time::Duration::from_millis(5));
             }
         }
         match then {

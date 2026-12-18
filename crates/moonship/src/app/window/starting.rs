@@ -418,6 +418,12 @@ impl Viewer {
         };
         if !page {
             if let Event::Mouse(mouse) = event {
+                // A press beside the page puts its menu of the place away.
+                if mouse.kind == MouseKind::Down
+                    && let Some(card) = &mut self.starting.card
+                {
+                    card.put_places_away();
+                }
                 let room = self.page_room();
                 if mouse.kind == MouseKind::Moved
                     && let (Some(card), Some(room), Some(bar)) = (&mut self.starting.card, room, &self.bar)

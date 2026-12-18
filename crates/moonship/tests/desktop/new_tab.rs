@@ -521,6 +521,7 @@ fn a_computer_of_before_profiles_starts_its_agents_as_it_always_did() {
     until(|| started(&pair.there.0).lines().any(|line| line.starts_with("codex ") && line.ends_with(&format!(" in {}", orbit.display()))));
     // The Agents page names it and says why it shows nothing more.
     app.ask("settings");
+    app.settings_to_end();
     until(|| app.scene().contains("setting agent-profiles "));
     app.click("setting agent-profiles");
     see(&mut app, "\nagents page ");
@@ -629,6 +630,7 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagents page "));
     app.ask("settings");
+    app.settings_to_end();
     until(|| app.scene().contains("setting agent-profiles "));
     app.click("setting agent-profiles");
     see(&mut app, "\nagents page ");

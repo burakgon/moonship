@@ -17,9 +17,12 @@ use super::{
     theme::{self, Theme},
     updater::Mode,
 };
+use crate::agents;
 use crate::settings::{self, Problem, Settings};
-use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, modifiers};
+use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, Waker, modifiers};
 use std::fmt::Write as _;
+use std::sync::mpsc;
+use std::time::Instant;
 
 /// How the App looks: as macOS does, or always light, or always dark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,8 +55,9 @@ pub enum Part {
     Awake,
     Updates,
     OpenAs,
-    /// The Agents card, where each computer's profiles are set up.
+    /// The Agents page, where each computer's profiles are set up.
     Profiles,
+    /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
 }
@@ -110,13 +114,16 @@ enum Row {
     Awake,
     Updates,
     OpenAs,
-    Agents,
+    Profiles,
+    /// Moonship's skill and hook in the agents.
+    Skill,
 }
 
-const GROUPS: [(&str, &[Row]); 3] = [
+const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Agents]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
+    ("Agents", &[Row::Profiles, Row::Skill]),
 ];
 
 impl Row {
@@ -128,16 +135,40 @@ impl Row {
             Row::Font => "Font",
             Row::Size => "Text size",
             Row::Bar => "Bar at the bottom",
-            Row::Command => "Runs",
-            Row::Folder => "Opens in",
+            Row::Command => "New Terminals run",
+            Row::Folder => "New Terminals open in",
             Row::Option if cfg!(target_os = "linux") => "Alt key",
             Row::Option => "Option key",
             Row::Sounds => "Sounds",
             Row::Awake => "Keep awake while agents work",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
-            Row::Agents => "Agents",
+            Row::Profiles => "Profiles",
+            Row::Skill => "Moonship's skill and hook",
         }
+    }
+
+    /// How the seam names it: its title, in small letters with hyphens.
+    fn word(self) -> String {
+        self.label().to_lowercase().replace('\'', "").replace(' ', "-")
+    }
+
+    /// The quiet line under its title, where the title cannot say it all:
+    /// what the setting does, as it is chosen now.
+    fn line(self, settings: &Settings) -> Option<String> {
+        Some(match self {
+            Row::Theme | Row::Light | Row::Dark | Row::Font | Row::Size => return None,
+            Row::Bar => "What each plan has left, running servers and agent updates, under the window.".into(),
+            Row::Command => "A program with its arguments, such as /bin/zsh -l. Empty runs your login shell.".into(),
+            Row::Folder => "The folder of a Terminal that belongs to no workspace.".into(),
+            Row::Option => option_line(settings.option),
+            Row::Sounds => "A tone when an agent is done, runs into an error or waits for you.".into(),
+            Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
+            Row::Updates => updates_line(settings.updates).into(),
+            Row::OpenAs => open_as_line(settings.chat).into(),
+            Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
+            Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+        })
     }
 
     /// The row a setting of the file is shown in.
@@ -173,7 +204,8 @@ impl Row {
             Part::Awake => Row::Awake,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
-            Part::Agents | Part::Profiles => Row::Agents,
+            Part::Profiles => Row::Profiles,
+            Part::Agents => Row::Skill,
             Part::Close | Part::File => return None,
         })
     }
@@ -187,6 +219,57 @@ fn option_label(option: OptionKey) -> &'static str {
         OptionKey::Alt => "Works as Alt",
         OptionKey::LeftAlt => "Left is Alt, right types",
         OptionKey::RightAlt => "Right is Alt, left types",
+    }
+}
+
+/// What Option does by the choice, in a sentence; Alt, on Linux.
+fn option_line(option: OptionKey) -> String {
+    let line = match option {
+        OptionKey::AltOnUsLayouts => "Option is Alt on a U.S. layout. On every other layout it types its characters, such as { } and @.",
+        OptionKey::Types => "Option types its characters on every layout.",
+        OptionKey::Alt => "Option is Alt on every layout.",
+        OptionKey::LeftAlt => "The left Option is Alt; the right one types its characters.",
+        OptionKey::RightAlt => "The right Option is Alt; the left one types its characters.",
+    };
+    if cfg!(target_os = "linux") { line.replace("Option is Alt", "The Alt key is Alt").replace("Option types", "The Alt key types").replace("Option", "Alt") } else { line.to_owned() }
+}
+
+/// What a choice of updates does, in a sentence.
+fn updates_line(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Download => "A new version comes down by itself and installs when you quit or click it. Open work is kept.",
+        Mode::Check => "Moonship asks before it installs a new version. Open work is kept.",
+        Mode::Off => "Moonship looks for a new version only when you choose Check for Updates.",
+    }
+}
+
+/// What an agent opens as, in a sentence.
+fn open_as_line(chat: bool) -> &'static str {
+    if chat {
+        "A chat: the conversation as messages, where the agent can be one. Its own screen shows the same conversation; either switches to the other."
+    } else {
+        "The agent's own screen. A chat shows the same conversation as messages; either switches to the other."
+    }
+}
+
+/// What the row of the skill says at its right, and its button: nothing
+/// but the button until the state is read.
+fn skill_says(state: Option<&agents::SetUp>) -> (Option<(String, bool)>, &'static str) {
+    let Some(state) = state else { return (None, "Set Up…") };
+    match (state.done.is_empty(), state.left.is_empty()) {
+        (false, true) => (Some(("✓ Set up".into(), true)), "Set Up Again…"),
+        (true, _) => (Some(("Not set up".into(), false)), "Set Up…"),
+        (false, false) => {
+            let names: Vec<&str> = state.done.iter().map(|agent| agent.title()).collect();
+            let named = match names.as_slice() {
+                [one] => (*one).to_owned(),
+                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+                [] => String::new(),
+            };
+            // Not all of it: in the second ink, as "Not set up"; the
+            // green and the tick are for all of it.
+            (Some((format!("Set up for {named}"), false)), "Set Up…")
+        }
     }
 }
 
@@ -216,6 +299,12 @@ fn theme_value(look: Look, (light, dark): (Theme, Theme)) -> String {
     }
 }
 
+/// A quiet line in the lines it takes in `room` points.
+fn wrapped(text: &str, room: f64) -> Vec<String> {
+    let ranges = Style::Message.face(|font| multiline::lines_in(text, room, font, |s| font.and_then(|f| f.line(s)).map_or(0., |l| l.bounds().0)));
+    ranges.into_iter().map(|range| text[range].trim_end().to_owned()).collect()
+}
+
 /// Why a setting was not kept, from a capital.
 fn capitalized(why: &str) -> String {
     why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
@@ -233,6 +322,11 @@ enum Leave {
 /// Sizes, in points.
 const TOP: f64 = 42.;
 const ROW: f64 = 40.;
+/// A row with a line under its title: the air over the title, the title,
+/// a line, and the air under the last.
+const AIR: f64 = 9.;
+const TITLE: f64 = 18.;
+const QUIET: f64 = 16.;
 const LINE: f64 = 16.;
 const CONTROL: f64 = 28.;
 const FIELD: f64 = 250.;
@@ -259,11 +353,21 @@ pub struct SettingsScreen {
     read: Vec<Problem>,
     /// How far the rows are scrolled, in points.
     top: f64,
+    /// How far Moonship's skill and hook are set up, once read beside the
+    /// window; and the reading.
+    skill: Option<agents::SetUp>,
+    reading: Option<mpsc::Receiver<agents::SetUp>>,
+    /// The field kept last, for Saved beside it, and when.
+    saved: Option<(Part, Instant)>,
 }
 
 struct Laid {
     row: Row,
     label: Rect,
+    /// The quiet line under the title, a rectangle a line.
+    lines: Vec<(String, Rect)>,
+    /// What the row of the skill says is so, left of its button.
+    state: Option<Rect>,
     controls: Vec<(Part, Rect)>,
     /// The text size, between its buttons.
     value: Option<Rect>,
@@ -299,7 +403,49 @@ impl Form {
 
 impl SettingsScreen {
     pub fn new() -> Self {
-        Self { fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0. }
+        Self { fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
+    }
+
+    /// Reads how far Moonship is set up in the agents, beside the window:
+    /// the row shows its button alone until that is known.
+    pub fn read_skill(&mut self, waker: Waker) {
+        let (tx, rx) = mpsc::channel();
+        let reading = std::thread::Builder::new().name("skill-state".into()).spawn(move || {
+            if let Ok(state) = agents::set_up()
+                && tx.send(state).is_ok()
+            {
+                waker.wake();
+            }
+        });
+        self.reading = reading.is_ok().then_some(rx);
+    }
+
+    /// Takes what was read, and lets Saved go once its moment is over:
+    /// whether the card changed.
+    pub fn wake(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(reading) = &self.reading {
+            match reading.try_recv() {
+                Ok(state) => (self.skill, self.reading, changed) = (Some(state), None, true),
+                Err(mpsc::TryRecvError::Disconnected) => self.reading = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if self.saved.is_some_and(|(_, at)| at.elapsed() >= card::SAVED_FOR) {
+            (self.saved, changed) = (None, true);
+        }
+        changed
+    }
+
+    /// A field's value was written: Saved stands beside it a moment.
+    pub fn saved(&mut self, name: &str) {
+        let part = if name == "command" { Part::Command } else { Part::Folder };
+        self.saved = Some((part, Instant::now()));
+    }
+
+    /// The field Saved stands beside now.
+    fn saved_now(&self) -> Option<Part> {
+        self.saved.filter(|(part, at)| at.elapsed() < card::SAVED_FOR && self.typing.as_ref().is_none_or(|(open, _)| open != part)).map(|(part, _)| part)
     }
 
     /// The light and dark themes chosen last, `before` these `settings`.
@@ -354,6 +500,7 @@ impl SettingsScreen {
             self.focus = Some(part);
         }
         self.refused = Some((Row::named(name), capitalized(&why)));
+        self.saved = None;
     }
 
     /// What a menu of the card offers: each choice, whether it holds, and
@@ -420,11 +567,19 @@ impl SettingsScreen {
             Part::Updates => updates_label(settings.updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::Agents => "Set Up…".into(),
-            Part::Profiles => "Profiles…".into(),
+            Part::Profiles => "Open Agents".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
             Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::Close | Part::File => String::new(),
+        }
+    }
+
+    /// What a control says: the skill's button by what is set up.
+    fn button(&self, part: Part, now: &Now) -> String {
+        match part {
+            Part::Agents => skill_says(self.skill.as_ref()).1.to_owned(),
+            _ => Self::shows(part, now),
         }
     }
 
@@ -467,9 +622,10 @@ impl SettingsScreen {
             heads.push((name, Rect { x: pad, y, width: inner, height: px(16.) }));
             y += px(20.);
             for &row in group {
-                let mid = y + px(ROW / 2.);
                 let room = (inner - wide(Style::Title, row.label()) - px(12.)).max(px(40.));
-                let at = |end: i32, width: i32, height: f64| Rect { x: end - width, y: mid - px(height) / 2, width, height: px(height) };
+                // Laid out on a middle at 0 first: the row's height follows
+                // from how many lines its words take beside its controls.
+                let at = |end: i32, width: i32, height: f64| Rect { x: end - width, y: -px(height) / 2, width, height: px(height) };
                 let pop = |part: Part| (part, at(right, (wide(Style::Tab, &Self::shows(part, now)) + px(37.)).min(room), CONTROL));
                 let (mut controls, mut value) = (Vec::new(), None);
                 match row {
@@ -478,7 +634,7 @@ impl SettingsScreen {
                         let mut x = right - px(2.) - looks.iter().map(|(_, word)| wide(Style::Tab, word) + px(28.)).sum::<i32>();
                         for (look, word) in looks {
                             let width = wide(Style::Tab, word) + px(28.);
-                            controls.push((Part::Look(look), Rect { x, y: mid - px(12.), width, height: px(24.) }));
+                            controls.push((Part::Look(look), Rect { x, y: -px(12.), width, height: px(24.) }));
                             x += width;
                         }
                     }
@@ -493,10 +649,8 @@ impl SettingsScreen {
                     Row::Bar => controls.push((Part::Bar, at(right, px(34.), 20.))),
                     Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
-                    Row::Agents => {
-                        let set_up = at(right, wide(Style::Tab, "Set Up…") + px(24.), CONTROL);
-                        controls.extend([(Part::Profiles, at(set_up.x - px(8.), wide(Style::Tab, "Profiles…") + px(24.), CONTROL)), (Part::Agents, set_up)]);
-                    }
+                    Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
+                    Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
                     Row::Font => controls.push(pop(Part::Font)),
@@ -504,14 +658,34 @@ impl SettingsScreen {
                     Row::Updates => controls.push(pop(Part::Updates)),
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
                 }
-                let first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
-                let label = Rect { x: pad, y, width: first - pad - px(12.), height: px(ROW) };
-                let lines = wrap(self.says(Some(row)));
-                let says: Vec<_> = lines.into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + px(ROW - 4. + LINE * i as f64), width: inner, height: px(LINE) })).collect();
-                let high = px(ROW) + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(2.) };
-                said += high - px(ROW);
+                let mut first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
+                let mut state = None;
+                if row == Row::Skill
+                    && let (Some((words, _)), _) = skill_says(self.skill.as_ref())
+                {
+                    let w = wide(Style::Message, &words) + px(2.);
+                    let r = Rect { x: first - px(10.) - w, y: -px(9.), width: w, height: px(18.) };
+                    first = r.x;
+                    state = Some(r);
+                }
+                let room = f64::from(first - pad - px(16.)).max(40. * scale) / scale;
+                let words = row.line(now.settings).map(|line| wrapped(&line, room)).unwrap_or_default();
+                let tall = if words.is_empty() { px(ROW) } else { px(AIR + TITLE + AIR) + px(QUIET) * words.len() as i32 };
+                let mid = y + tall / 2;
+                for (_, r) in &mut controls {
+                    r.y += mid;
+                }
+                value = value.map(|r| Rect { y: r.y + mid, ..r });
+                let state = state.map(|r| Rect { y: r.y + mid, ..r });
+                let width = first - pad - px(12.);
+                let label = if words.is_empty() { Rect { x: pad, y, width, height: px(ROW) } } else { Rect { x: pad, y: y + px(AIR), width, height: px(TITLE) } };
+                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + px(AIR + TITLE) + px(QUIET) * i as i32, width: first - pad - px(16.), height: px(QUIET) })).collect();
+                let said_lines = wrap(self.says(Some(row)));
+                let says: Vec<_> = said_lines.into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + tall - px(4.) + px(LINE) * i as i32, width: inner, height: px(LINE) })).collect();
+                let high = tall + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(2.) };
+                said += high - tall;
                 let rule = Rect { x: pad, y: y + high - px(1.), width: inner, height: px(1.) };
-                rows.push(Laid { row, label, controls, value, says, rule });
+                rows.push(Laid { row, label, lines, state, controls, value, says, rule });
                 y += high;
             }
         }
@@ -532,6 +706,8 @@ impl SettingsScreen {
         for laid in &mut rows {
             laid.label = place(laid.label);
             laid.rule = place(laid.rule);
+            laid.state = laid.state.map(place);
+            laid.lines.iter_mut().for_each(|(_, r)| *r = place(*r));
             laid.value = laid.value.map(place);
             laid.controls.iter_mut().for_each(|(_, r)| *r = place(*r));
             laid.says.iter_mut().for_each(|(_, r)| *r = place(*r));
@@ -883,6 +1059,12 @@ impl SettingsScreen {
         for laid in &form.rows {
             let usable = laid.controls.iter().all(|(part, _)| Self::usable(*part, now));
             p.text(laid.label, laid.row.label(), Style::Title, Align::Start, if usable { c.label } else { c.tertiary });
+            for (text, r) in &laid.lines {
+                p.text(*r, text, Style::Message, Align::Start, c.secondary);
+            }
+            if let (Some(r), (Some((words, set)), _)) = (laid.state, skill_says(self.skill.as_ref())) {
+                p.text(r, &words, Style::Message, Align::End, if set { theme.status_label("done") } else { c.secondary });
+            }
             p.fill(laid.rule, 0., c.rule);
             for (text, r) in &laid.says {
                 p.text(*r, text, Style::Entry, Align::Start, red);
@@ -957,7 +1139,13 @@ impl SettingsScreen {
             }
             Part::Command | Part::Folder => {
                 p.fill(r, 8., face);
-                let text = Self::text_rect(r, p.scale);
+                let mut text = Self::text_rect(r, p.scale);
+                // Kept a moment ago: Saved at its end, inside it.
+                if self.saved_now() == Some(part) {
+                    let w = card::saved_wide(p.scale);
+                    p.saved(Rect { x: r.x + r.width - w - p.px(8.), width: w, ..r }, theme);
+                    text.width -= w + p.px(6.);
+                }
                 let empty = if part == Part::Command { "Login shell" } else { "~" };
                 if let Some((_, field)) = self.typing.as_ref().filter(|(open, _)| *open == part) {
                     return field.paint_in(Style::Entry, p, theme, text, true, empty);
@@ -983,7 +1171,7 @@ impl SettingsScreen {
             }
             Part::Agents | Part::Profiles => {
                 p.fill(r, 8., face);
-                p.text(r, if part == Part::Agents { "Set Up…" } else { "Profiles…" }, Style::Tab, Align::Center, c.label);
+                p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
             Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => {
                 p.fill(r, 8., face);
@@ -1033,14 +1221,35 @@ impl SettingsScreen {
                 // The text size is said once, beside the larger.
                 Part::Smaller => String::new(),
                 _ if !Self::usable(part, now) => format!("off {}", Self::shows(part, now)),
-                _ => Self::shows(part, now),
+                _ => self.button(part, now),
             };
             let focus = if self.focus == Some(part) { " focus" } else { "" };
             let _ = writeln!(out, "setting {name} {r}{focus} {shown}");
         }
-        let says = form.rows.iter().flat_map(|laid| laid.says.iter().map(move |(text, r)| (laid.row.label(), text, r)));
-        for (row, text, r) in says.chain(form.end.iter().map(|(text, r)| ("end", text, r))) {
-            let _ = writeln!(out, "setting-says {} {r} {text}", row.to_lowercase().replace(' ', "-"));
+        // What a row says under its title, the lines of it as one, where
+        // they are in sight.
+        for laid in &form.rows {
+            let shown: Vec<_> = laid.lines.iter().filter(|(_, r)| r.y >= form.view.y && r.y + r.height <= form.view.y + form.view.height).collect();
+            if let (Some((_, first)), Some((_, last))) = (shown.first(), shown.last()) {
+                let r = Rect { height: last.y + last.height - first.y, width: shown.iter().map(|(_, r)| r.width).max().unwrap_or(0), ..*first };
+                let text: Vec<&str> = shown.iter().map(|(text, _)| text.as_str()).collect();
+                let _ = writeln!(out, "setting-line {} {r} {}", laid.row.word(), text.join(" "));
+            }
+            if let (Some(r), (Some((words, _)), _)) = (laid.state, skill_says(self.skill.as_ref()))
+                && r.y >= form.view.y
+                && r.y + r.height <= form.view.y + form.view.height
+            {
+                let _ = writeln!(out, "setting-skill state {r} {words}");
+            }
+        }
+        if let Some(part) = self.saved_now()
+            && let Some(r) = form.rect(part)
+        {
+            let _ = writeln!(out, "setting-saved {} {r} {}", if part == Part::Command { "command" } else { "folder" }, card::SAVED);
+        }
+        let says = form.rows.iter().flat_map(|laid| laid.says.iter().map(move |(text, r)| (laid.row.word(), text, r)));
+        for (row, text, r) in says.chain(form.end.iter().map(|(text, r)| ("end".to_owned(), text, r))) {
+            let _ = writeln!(out, "setting-says {row} {r} {text}");
         }
         if let Some((part, field)) = &self.typing
             && let Some(r) = form.rect(*part)
@@ -1078,25 +1287,26 @@ mod tests {
         let settings = Settings { theme: (LIGHT, OLED), ..Settings::default() };
         let (card, now) = (SettingsScreen::new(), now(&settings));
         let form = card.form(&now, (1280, 800), 1.);
-        // `rest.html`: 620 wide, 18 and 14 points at its ends, three groups
-        // of 40-point rows, and the row of how agents open; nothing to
-        // scroll in a window 800 high.
-        assert_eq!(form.card, Rect { x: 330, y: 16, width: 620, height: 752 });
-        assert_eq!(form.most, 0);
-        assert_eq!((form.title.x, form.title.y), (352, 16 + 18));
+        // `rest.html`: 620 wide, 18 and 14 points at its ends; `menus.html`:
+        // four groups, a row with a line under its title taller than a bare
+        // one. In a window 800 high it reaches down and scrolls.
+        assert_eq!(form.card, Rect { x: 330, y: 8, width: 620, height: 784 });
+        assert!(form.most > 0);
+        assert_eq!((form.title.x, form.title.y), (352, 8 + 18));
         let first = &form.rows[0];
-        assert_eq!((first.label.x, first.label.y, first.label.height), (352, 16 + 78, 40));
-        let runs = form.rect(Part::Command).unwrap();
-        assert_eq!(runs, Rect { x: 928 - 250, y: 16 + 354 + 6, width: 250, height: 28 });
+        assert_eq!((first.label.x, first.label.y, first.label.height), (352, 8 + 78, 40));
+        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship", "Agents"]));
+        // Five bare rows of the look, then the bar's with its line: 9 over
+        // the title, 18 for it, 16 for the line, 9 under.
+        let bar = form.rect(Part::Bar).unwrap();
+        assert_eq!(bar, Rect { x: 928 - 34, y: 8 + 278 + 26 - 10, width: 34, height: 20 });
+        assert_eq!(form.heads[1].1.y, 8 + 278 + 52 + 16);
+        // What a new Terminal runs: two lines under its title, the field in
+        // the row's middle.
+        let runs = form.rows.iter().find(|laid| laid.row == Row::Command).unwrap();
+        assert_eq!((runs.label.y, runs.lines.len()), (8 + 366 + 9, 2));
+        assert_eq!(form.rect(Part::Command).unwrap(), Rect { x: 928 - 250, y: 8 + 366 + 34 - 14, width: 250, height: 28 });
         assert_eq!(form.rect(Part::Larger).unwrap().x + 28, 928);
-        assert_eq!(form.rect(Part::Sounds).unwrap(), Rect { x: 928 - 34, y: 16 + 510 + 10, width: 34, height: 20 });
-        // Agents keep the computer awake, a switch after Sounds.
-        assert_eq!(form.rect(Part::Awake).unwrap(), Rect { x: 928 - 34, y: 16 + 550 + 10, width: 34, height: 20 });
-        // The bar at the bottom is a look of the window, last of them.
-        assert_eq!(form.rect(Part::Bar).unwrap(), Rect { x: 928 - 34, y: 16 + 278 + 10, width: 34, height: 20 });
-        assert_eq!(form.file.y, 16 + 680 + 40);
-        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship"]));
-        assert_eq!(form.heads[1].1.y, 16 + 334);
     }
 
     #[test]
@@ -1202,6 +1412,83 @@ mod tests {
     }
 
     #[test]
+    fn every_choice_says_in_a_line_what_it_does() {
+        // A choice of each table, each with a line of its own.
+        let options: Vec<String> = settings::OPTION_KEYS.iter().map(|(key, _)| option_line(*key)).collect();
+        let updates: Vec<&str> = [Mode::Download, Mode::Check, Mode::Off].into_iter().map(updates_line).collect();
+        let open_as: Vec<&str> = [true, false].into_iter().map(open_as_line).collect();
+        for lines in [options.iter().map(String::as_str).collect::<Vec<_>>(), updates, open_as] {
+            assert!(lines.iter().all(|line| line.ends_with('.') && line.len() > 20), "{lines:?}");
+            let mut seen = lines.clone();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), lines.len(), "{lines:?}");
+        }
+        // The rows whose titles say it all have none; every other row one,
+        // which follows the choice.
+        let mut settings = Settings::default();
+        let bare = [Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size];
+        for (_, rows) in GROUPS {
+            for &row in rows {
+                assert_eq!(row.line(&settings).is_none(), bare.contains(&row), "{row:?}");
+            }
+        }
+        assert_eq!(Row::Updates.line(&settings).as_deref(), Some(updates_line(settings.updates)));
+        settings.updates = Mode::Off;
+        assert_eq!(Row::Updates.line(&settings).as_deref(), Some("Moonship looks for a new version only when you choose Check for Updates."));
+        settings.option = OptionKey::LeftAlt;
+        assert_eq!(Row::Option.line(&settings), Some(option_line(OptionKey::LeftAlt)));
+        settings.chat = true;
+        assert!(Row::OpenAs.line(&settings).unwrap().starts_with("A chat:"));
+    }
+
+    #[test]
+    fn the_row_of_the_skill_says_what_is_set_up_once_that_is_read() {
+        use crate::agents::{Agent, SetUp};
+        assert_eq!(skill_says(None), (None, "Set Up…"));
+        let state = |done: &[Agent], left: &[Agent]| SetUp { done: done.to_vec(), left: left.to_vec() };
+        assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[]))), (Some(("✓ Set up".into(), true)), "Set Up Again…"));
+        assert_eq!(skill_says(Some(&state(&[], &[Agent::Claude]))), (Some(("Not set up".into(), false)), "Set Up…"));
+        assert_eq!(skill_says(Some(&state(&[Agent::Claude], &[Agent::Codex]))), (Some(("Set up for Claude Code".into(), false)), "Set Up…"));
+        assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[Agent::Pi]))).0.unwrap().0, "Set up for Claude Code and Codex");
+        // Read, it stands left of the button, which says what it does then.
+        let settings = Settings::default();
+        let mut card = SettingsScreen::new();
+        let form = card.form(&now(&settings), (1280, 800), 1.);
+        assert!(form.rows.iter().find(|laid| laid.row == Row::Skill).unwrap().state.is_none());
+        card.skill = Some(state(&[Agent::Claude], &[]));
+        let form = card.form(&now(&settings), (1280, 800), 1.);
+        let row = form.rows.iter().find(|laid| laid.row == Row::Skill).unwrap();
+        let (state, button) = (row.state.unwrap(), row.controls[0].1);
+        assert!(state.x + state.width <= button.x && state.y + state.height / 2 == button.y + button.height / 2, "{state:?} {button:?}");
+        assert!(row.lines.iter().all(|(_, r)| r.x + r.width <= state.x));
+        let said = card.describe(&now(&settings), (1280, 1400), 1.);
+        assert!(said.contains(" Set Up Again…\n") && said.contains("\nsetting-skill ") && said.contains(" ✓ Set up\n"), "{said}");
+    }
+
+    #[test]
+    fn a_line_stands_under_its_title_and_the_control_in_the_rows_middle() {
+        let settings = Settings::default();
+        let card = SettingsScreen::new();
+        let form = card.form(&now(&settings), (1280, 800), 1.);
+        for laid in &form.rows {
+            let row = Rect { y: laid.label.y - if laid.lines.is_empty() { 0 } else { 9 }, height: laid.rule.y + 1 - (laid.label.y - if laid.lines.is_empty() { 0 } else { 9 }), ..laid.label };
+            // At most two lines at the card's width, under the title and left
+            // of the controls.
+            assert!(laid.lines.len() <= 2, "{:?} {:?}", laid.row, laid.lines);
+            for (n, (_, r)) in laid.lines.iter().enumerate() {
+                assert_eq!(r.y, laid.label.y + laid.label.height + 16 * n as i32, "{:?}", laid.row);
+                assert!(laid.controls.iter().all(|(_, c)| r.x + r.width < c.x), "{:?}", laid.row);
+            }
+            for (_, c) in &laid.controls {
+                assert!((c.y + c.height / 2 - (row.y + row.height / 2)).abs() <= 1, "{:?} {c:?} {row:?}", laid.row);
+            }
+        }
+        let lines = |row: Row| form.rows.iter().find(|laid| laid.row == row).unwrap().lines.len();
+        assert_eq!((lines(Row::Theme), lines(Row::Command), lines(Row::Awake)), (0, 2, 1));
+    }
+
+    #[test]
     fn the_files_problems_are_said_under_their_rows_and_the_rest_at_the_end() {
         let mut card = SettingsScreen::new();
         card.problems = vec![
@@ -1216,7 +1503,8 @@ mod tests {
         let size = form.rows.iter().find(|laid| laid.row == Row::Size).unwrap();
         assert_eq!(size.says.len(), 1);
         assert!(size.rule.y > size.says[0].1.y && form.end.len() == 1 && form.end[0].1.y > size.rule.y);
-        // Too high for the window: it scrolls.
-        assert_eq!((form.card.height, form.most), (800 - 16 - 8, 752 + (16 + 2) + (8 + 16) - (800 - 16 - 8)));
+        // Too high for the window: it scrolls, as far further as they take.
+        let plain = SettingsScreen::new().form(&now(&settings), (1280, 800), 1.);
+        assert_eq!((form.card.height, form.most - plain.most), (800 - 8 - 8, (16 + 2) + (8 + 16)));
     }
 }

@@ -695,6 +695,39 @@ fn close_use(app: &mut App, use_: &str) {
     }
 }
 
+/// The edges the picker says its list goes on past, each with its
+/// rectangle.
+fn more_edges(app: &mut App) -> Vec<(String, [i32; 4])> {
+    let scene = app.scene();
+    scene.lines().filter(|l| l.starts_with("picker-more ")).map(|l| (l.split(' ').nth(1).unwrap().to_owned(), rect_after_words(l, 2))).collect()
+}
+
+#[test]
+fn a_list_too_long_for_the_picker_says_at_its_edge_that_it_goes_on() {
+    let host = Client::new();
+    let mut app = work_chat(&host);
+    app.ask("resize 1280 340");
+    open_use(&mut app, "choose");
+    // At its top: a mark at the bottom of what scrolls, none at its top.
+    let band = rect_after_words(&line(&mut app, "picker-scroll "), 2);
+    let edges = more_edges(&mut app);
+    assert!(edges.len() == 1 && edges[0].0 == "below", "{edges:?}");
+    let below = edges[0].1;
+    assert!(below[0] == band[0] && below[2] == band[2] && below[1] + below[3] == band[1] + band[3] && below[3] > 0, "{below:?} {band:?}");
+    // A line of the wheel down: at both edges.
+    app.ask(&format!("wheel {} {} -1", band[0] + band[2] / 2, band[1] + band[3] / 2));
+    until(|| more_edges(&mut app).len() == 2);
+    assert_eq!(more_edges(&mut app)[0], ("above".to_owned(), [band[0], band[1], band[2], below[3]]));
+    // At its end: at its top alone.
+    app.ask(&format!("wheel {} {} -50", band[0] + band[2] / 2, band[1] + band[3] / 2));
+    until(|| more_edges(&mut app).iter().map(|(edge, _)| edge.as_str()).collect::<Vec<_>>() == ["above"]);
+    close_use(&mut app, "choose");
+    // With room for all of it, no mark.
+    app.ask("resize 1280 800");
+    open_use(&mut app, "choose");
+    assert!(more_edges(&mut app).is_empty(), "{}", app.scene());
+}
+
 #[test]
 fn in_a_window_700_wide_or_500_high_or_lower_the_picker_lies_inside_it_in_each_use_and_scrolls_to_all_it_holds() {
     let host = Client::new();

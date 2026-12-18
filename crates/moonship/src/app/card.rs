@@ -73,6 +73,16 @@ pub fn ring(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
     p.fill(r, radius, tint(theme.chrome.card, 0xff));
 }
 
+/// What a field says a moment once what was typed in it is kept, and how
+/// long: a tick and Saved, in the ink of what is done.
+pub const SAVED: &str = "Saved";
+pub const SAVED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How wide Saved and its tick are, in pixels.
+pub fn saved_wide(scale: f64) -> i32 {
+    (super::glyphs::Style::Note.wide(SAVED) * scale).ceil() as i32 + (16. * scale).round() as i32
+}
+
 /// Shared geometry for controls in the agent composer and connection list.
 pub struct Paint<'m, 'a> {
     pub marks: &'m mut Vec<Mark<'a>>,
@@ -124,6 +134,15 @@ impl Paint<'_, '_> {
                 ink,
             );
         }
+    }
+
+    /// Saved with its tick, from the start of `r`, as wide as
+    /// `saved_wide`.
+    pub fn saved(&mut self, r: Rect, theme: &Theme) {
+        use super::{glyphs::Style, icons::Icon, renderer::Align};
+        let ink = theme.status_label("done");
+        self.sized(Rect { x: r.x, width: self.px(11.), ..r }, Icon::Check, 10., ink);
+        self.text(Rect { x: r.x + self.px(14.), width: r.width - self.px(14.), ..r }, SAVED, Style::Note, Align::Start, ink);
     }
 
     /// An icon in the middle of `rect`, as large as most are drawn.

@@ -7629,8 +7629,11 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     let path = ms.dir.join("config").join("settings");
     assert!(!path.parent().unwrap().exists());
     let mut app = AppWindow::open_app(&ms);
+    // High enough for the whole card, the line under each row with it:
+    // its link at the end, its themes at the top.
+    assert_eq!(app.ask("resize 1280 1100"), "ok");
     assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "open-file").is_some());
+    let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
     app.click_at(shown.center("setting", "open-file"));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -7868,7 +7871,7 @@ fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_
     assert_eq!(app.ask("commit /nowhere/at/all -l"), "ok");
     for (code, text) in [(0x24, RETURN), (0x30, ["\t"; 3]), (0x24, RETURN)] {
         key(&mut app, "down", code, 0, text);
-        assert_eq!(settings_says(&mut app, "runs").as_deref(), Some("/nowhere/at/all is not executable on this computer"));
+        assert_eq!(settings_says(&mut app, "new-terminals-run").as_deref(), Some("/nowhere/at/all is not executable on this computer"));
         assert_eq!(settings_field(&mut app), Some(("command".into(), false, "/nowhere/at/all -l".into())));
     }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\n");
@@ -7878,7 +7881,7 @@ fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_
     // What is typed next takes back what was said; Escape leaves the field
     // as its setting was.
     assert_eq!(app.ask("commit x"), "ok");
-    settings_says_until(&mut app, "runs", false);
+    settings_says_until(&mut app, "new-terminals-run", false);
     key(&mut app, "down", 0x35, 0, ESCAPE);
     settings_field_until(&mut app, None);
     assert!(app.describe().find("setting", "card").is_some());
@@ -7895,8 +7898,8 @@ fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_
     settings_field_until(&mut app, Some(("command", false, "")));
     assert_eq!(app.ask("commit cat -u"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
-    settings_says_until(&mut app, "runs", true);
-    unwritten(settings_says(&mut app, "runs"));
+    settings_says_until(&mut app, "new-terminals-run", true);
+    unwritten(settings_says(&mut app, "new-terminals-run"));
     assert_eq!(settings_field(&mut app), Some(("command".into(), false, "cat -u".into())));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = on\n");
     // Once the file can be written, return keeps it, and says no more.
@@ -7904,7 +7907,7 @@ fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_
     key(&mut app, "down", 0x24, 0, RETURN);
     file_until(&path, |text| text == "sounds = on\ncommand = cat -u\n");
     settings_field_until(&mut app, None);
-    settings_says_until(&mut app, "runs", false);
+    settings_says_until(&mut app, "new-terminals-run", false);
     // What a control chose is said the same way, and changes nothing; the
     // next click takes it back, or says it again.
     folder.set(false);
@@ -7927,14 +7930,14 @@ fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_
     settings_field_until(&mut app, Some(("folder", true, "~")));
     assert_eq!(app.ask("commit nowhere"), "ok");
     key(&mut app, "down", 0x24, 0, RETURN);
-    settings_says_until(&mut app, "opens-in", true);
+    settings_says_until(&mut app, "new-terminals-open-in", true);
     let told = app.describe();
     let (apart, lower) = (shown.find("setting", "sounds").unwrap(), told.find("setting", "sounds").unwrap());
     assert!(lower[1] > apart[1] && lower[1] + lower[3] - 2 > apart[1] + apart[3], "{apart:?} then {lower:?}");
     app.click_at((lower[0] + lower[2] / 2, lower[1] + lower[3] - 2));
     file_until(&path, |text| text == "sounds = on\ncommand = cat -u\n");
     settings_field_until(&mut app, None);
-    settings_says_until(&mut app, "opens-in", false);
+    settings_says_until(&mut app, "new-terminals-open-in", false);
     assert_eq!(app.describe().find("setting", "sounds").unwrap(), apart);
     // And one that begins on a control and ends off it uses none.
     let (from, to) = (apart, shown.find("setting", "updates").unwrap());

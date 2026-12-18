@@ -1125,6 +1125,36 @@ fn carry_out_in(named: &[Agent], setup: bool, dry: bool, force: bool, homes: &[(
     Ok(Report { rows, notes, found })
 }
 
+/// How far Moonship's skill and hook are set up in the agents on this
+/// computer, as the card of setting them up would find it: those it would
+/// leave as they are, and those it would change something in. With no
+/// agent found, the skill alone, as setting up would put it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SetUp {
+    pub done: Vec<Agent>,
+    pub left: Vec<Agent>,
+}
+
+/// Reads it: files only, nothing changed. It reads the agents' files, so
+/// a window asks it beside itself.
+pub fn set_up() -> Result<SetUp, String> {
+    set_up_in(&AGENTS.into_iter().filter(|agent| agent.found()).collect::<Vec<_>>(), &crate::profiles::homes())
+}
+
+fn set_up_in(found: &[Agent], homes: &[(String, Agent, PathBuf)]) -> Result<SetUp, String> {
+    let agents = if found.is_empty() { vec![Agent::Codex, Agent::OpenCode, Agent::Pi] } else { found.to_vec() };
+    let mut steps = plan(&agents, true, false, homes)?;
+    if found.is_empty() {
+        steps.retain(|step| !step.hook);
+    }
+    let mut state = SetUp::default();
+    for agent in agents {
+        let left = steps.iter().any(|step| step.agents.contains(&agent) && (step.action.changes() || step.problem.is_some()));
+        if left { state.left.push(agent) } else { state.done.push(agent) }
+    }
+    Ok(state)
+}
+
 /// `moonship skill status`: for each agent Moonship knows, whether it is
 /// on this Mac, then its skill and its hook: current, outdated, missing,
 /// foreign, unreadable, or unsupported where it has no hook Moonship can
