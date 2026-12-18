@@ -5,6 +5,24 @@ use super::qr::Code;
 use crate::{json::quoted, resume, sys};
 use std::net::{IpAddr, Ipv4Addr};
 
+/// The ways a phone can reach this computer, as the card names them: a
+/// local network, Tailscale, a VPN, another private network, and the first
+/// with Tailscale behind it.
+pub const WAYS: [&str; 5] = ["Local network", "Tailscale", "VPN", "Private network", "Local network and Tailscale"];
+
+/// What a way of `WAYS` takes of the phone, in a sentence.
+pub fn line(way: &str) -> Option<String> {
+    let here = if cfg!(target_os = "linux") { "this computer" } else { "this Mac" };
+    Some(match way {
+        "Local network" => format!("Works while the phone is on the same network as {here}."),
+        "Tailscale" => "Works from anywhere both are signed in to Tailscale.".to_owned(),
+        "VPN" => format!("Works while the phone is on the same VPN as {here}."),
+        "Private network" => format!("Works while the phone is on the private network {here} is on."),
+        "Local network and Tailscale" => format!("Works on the same network as {here}, and from anywhere both are signed in to Tailscale."),
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Network {
     Local,
@@ -133,7 +151,7 @@ impl Card {
             if test == "missing" {
                 return Err(Problem::NoKey);
             }
-            if test == "example" {
+            if test == "example" || test == "one" {
                 // Hold the refresh worker while a window test operates the card.
                 if let Some(path) = std::env::var_os("MOONSHIP_TEST_PHONE_GATE") {
                     let gate = std::path::Path::new(&path);
@@ -152,7 +170,9 @@ impl Card {
                 };
                 let keys = [17, 21]
                     .map(|b| format!("SHA256:{}", resume::encoded(&[b; 32]).trim_end_matches('=')));
-                return Self::new("Studio", "alex".into(), vec![local, tail], keys.into());
+                // One way alone, where the test asks for that.
+                let addresses = if test == "one" { vec![local] } else { vec![local, tail] };
+                return Self::new("Studio", "alex".into(), addresses, keys.into());
             }
         }
         let addresses = Address::assigned(&sys::local_addresses());
@@ -211,10 +231,10 @@ impl Card {
                 primary: address.ip,
                 alternate: None,
                 label: match address.network {
-                    Network::Local => "Local network",
-                    Network::Tailnet => "Tailscale",
-                    Network::Vpn => "VPN",
-                    Network::Private => "Private network",
+                    Network::Local => WAYS[0],
+                    Network::Tailnet => WAYS[1],
+                    Network::Vpn => WAYS[2],
+                    Network::Private => WAYS[3],
                 },
             })
             .collect();
@@ -226,7 +246,7 @@ impl Card {
                 routes.push(Route {
                     primary: lan.ip,
                     alternate: Some(tail.ip),
-                    label: "Local network and Tailscale",
+                    label: WAYS[4],
                 });
             }
         }
@@ -342,6 +362,23 @@ fn field<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_way_a_phone_can_reach_this_computer_says_what_it_takes() {
+        // Each way the card can offer, with a line of its own.
+        let lines: Vec<String> = WAYS.iter().map(|way| line(way).unwrap_or_else(|| panic!("{way} has no line"))).collect();
+        let mut seen = lines.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), WAYS.len());
+        assert!(line("Bluetooth").is_none());
+        // And the card offers no other.
+        let at = |network, last| Address { network, ip: Ipv4Addr::new(10, 0, 0, last) };
+        let addresses = vec![at(Network::Local, 1), at(Network::Tailnet, 2), at(Network::Vpn, 3), at(Network::Private, 4)];
+        let card = Card::new("Studio", "alex".into(), addresses, keys()).unwrap();
+        let offered: Vec<&str> = (0..card.count()).map(|at| card.network(at)).collect();
+        assert!(offered.iter().all(|way| WAYS.contains(way)) && offered.len() == WAYS.len(), "{offered:?}");
+    }
 
     fn keys() -> Vec<String> {
         let mut ed = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20".to_vec();

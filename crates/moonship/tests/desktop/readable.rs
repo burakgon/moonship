@@ -149,3 +149,84 @@ fn a_typed_setting_says_saved_a_moment_once_it_is_kept() {
     see(&mut app, "setting-says new-terminals-run ");
     assert!(!app.scene().contains("\nsetting-saved "));
 }
+
+#[test]
+fn the_fields_of_a_computer_keep_their_captions_while_they_are_typed_in_when_added_and_when_edited() {
+    let host = Client::new();
+    host.ok(&["bridge", "add", "build", "dev@build.example"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("computers");
+    see(&mut app, "\ncomputers-add ");
+    app.click("computers-add");
+    see(&mut app, "\ncomputers-caption address ");
+    let scene = app.scene();
+    assert_eq!(says(&scene, "computers-caption address ").as_deref(), Some("SSH ADDRESS"));
+    assert_eq!(says(&scene, "computers-caption name ").as_deref(), Some("NAME IN THE LIST"));
+    assert_eq!(says(&scene, "computers-example address ").as_deref(), Some("dev@studio.local, or a name from ~/.ssh/config"));
+    assert_eq!(says(&scene, "computers-hint plain ").as_deref(), Some("Moonship signs in with your own SSH; your keys stay where they are. If Moonship is not on that computer yet, it asks before it installs it there."));
+    // Typed in, each caption stays over its field; the example goes.
+    app.ask("commit dev@studio.local");
+    see(&mut app, "text dev@studio.local");
+    let scene = app.scene();
+    for (caption, field) in [("computers-caption address ", "computers-field address "), ("computers-caption name ", "computers-field name ")] {
+        let (over, under) = (rect_of(&scene, caption), rect_of(&scene, field));
+        assert!(over[1] + over[3] <= under[1] && over[0] >= under[0], "{scene}");
+    }
+    assert!(!scene.contains("\ncomputers-example ") && scene.contains(" follows text studio"), "{scene}");
+    // What it refuses is said as it was, under the captions and fields.
+    app.ask("command 21");
+    app.ask("paste ssh dev@studio.local");
+    app.click("computers-main");
+    see(&mut app, "\ncomputers-hint wrong ");
+    let scene = app.scene();
+    assert_eq!(says(&scene, "computers-hint wrong ").as_deref(), Some("Leave out “ssh”: dev@studio.local is enough."));
+    assert!(scene.contains("\ncomputers-caption address ") && scene.contains("\ncomputers-caption name "), "{scene}");
+    // Edit has them too, its name fixed.
+    send_key(&mut app, 0x35, 0);
+    see(&mut app, "\ncomputers-more build ");
+    app.click("computers-more build");
+    app.choose("Edit…");
+    see(&mut app, " edit\n");
+    let scene = app.scene();
+    assert_eq!(says(&scene, "computers-caption address ").as_deref(), Some("SSH ADDRESS"));
+    assert_eq!(says(&scene, "computers-caption name ").as_deref(), Some("NAME IN THE LIST"));
+    assert!(scene.contains(" fixed text build"), "{scene}");
+    assert_eq!(says(&scene, "computers-hint plain ").as_deref(), Some("Moonship signs in with your own SSH; your keys stay where they are."));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_phones_card_says_over_which_network_the_phone_reaches_this_computer_and_what_that_takes() {
+    let here = if cfg!(target_os = "linux") { "THIS COMPUTER" } else { "THIS MAC" };
+    let near = if cfg!(target_os = "linux") { "this computer" } else { "this Mac" };
+    for sample in ["example", "one"] {
+        let host = Client::new();
+        let mut app = App::launch(host.command(&["app", "--control"]).env("MOONSHIP_TEST_PHONE_CARD", sample));
+        app.ask("computers");
+        see(&mut app, "\ncomputers-phone ");
+        app.click("computers-phone");
+        see(&mut app, "\ncomputers-code ");
+        let scene = app.scene();
+        assert_eq!(says(&scene, "computers-way-caption ").as_deref(), Some(format!("THE PHONE REACHES {here} OVER").as_str()));
+        assert_eq!(says(&scene, "computers-way-line ").as_deref(), Some(format!("Works while the phone is on the same network as {near}.").as_str()));
+        let (caption, line) = (rect_of(&scene, "computers-way-caption "), rect_of(&scene, "computers-way-line "));
+        if sample == "one" {
+            // One way: its name in plain words, between the caption and the
+            // line.
+            assert!(!scene.contains("\ncomputers-network "), "{scene}");
+            assert_eq!(says(&scene, "computers-way ").as_deref(), Some("Local network"));
+            let way = rect_of(&scene, "computers-way ");
+            assert!(caption[1] + caption[3] <= way[1] && way[1] + way[3] <= line[1], "{scene}");
+            continue;
+        }
+        let choice = rect_of(&scene, "computers-network ");
+        assert!(caption[1] + caption[3] <= choice[1] && choice[1] + choice[3] <= line[1], "{scene}");
+        // The line follows the choice.
+        app.click("computers-network");
+        app.choose("Tailscale");
+        until(|| says(&app.scene(), "computers-way-line ").as_deref() == Some("Works from anywhere both are signed in to Tailscale."));
+        app.click("computers-network");
+        app.choose("Local network and Tailscale");
+        until(|| says(&app.scene(), "computers-way-line ").is_some_and(|line| line.ends_with(", and from anywhere both are signed in to Tailscale.")));
+    }
+}

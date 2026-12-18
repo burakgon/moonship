@@ -271,9 +271,9 @@ impl Form {
             return (trouble.says.clone(), !trouble.absent);
         }
         let hint = match (&self.editing, self.reconnect) {
-            (None, _) => "An SSH address or a name from ~/.ssh/config. Your keys stay where they are.",
-            (Some(_), true) => "An SSH address or a name from ~/.ssh/config. Saving connects it again.",
-            (Some(_), false) => "An SSH address or a name from ~/.ssh/config.",
+            (None, _) => "Moonship signs in with your own SSH; your keys stay where they are. If Moonship is not on that computer yet, it asks before it installs it there.",
+            (Some(_), true) => "Moonship signs in with your own SSH; your keys stay where they are. Saving connects it again.",
+            (Some(_), false) => "Moonship signs in with your own SSH; your keys stay where they are.",
         };
         (hint.into(), false)
     }
@@ -431,6 +431,14 @@ const PAD: f64 = 22.;
 const ROW: f64 = 54.;
 const FIELD: f64 = 40.;
 const LINE: f64 = 17.;
+/// The caption over a field, with what parts it from the field.
+const CAPTION: f64 = 18.;
+
+/// The captions over the fields of the form, and what an empty address
+/// shows.
+const ADDRESS: &str = "SSH address";
+const NAME: &str = "Name in the list";
+const ADDRESS_EXAMPLE: &str = "dev@studio.local, or a name from ~/.ssh/config";
 
 struct Layout {
     card: Rect,
@@ -447,6 +455,23 @@ struct Layout {
     /// What is said under the fields ends in an ellipsis.
     cut: bool,
     scale: f64,
+    /// The fields of the form have their captions over them.
+    captions: bool,
+    /// Of a phone: the caption over the way it reaches this computer, the
+    /// way's name where there is no choice of it, and what it takes.
+    way: Option<Way>,
+}
+
+/// How a phone's card says the way the phone reaches this computer.
+struct Way {
+    caption: Rect,
+    name: Option<Rect>,
+    lines: Vec<(String, Rect)>,
+}
+
+/// What stands over the way a phone reaches this computer.
+fn way_caption() -> String {
+    format!("The phone reaches {} over", if cfg!(target_os = "linux") { "this computer" } else { "this Mac" }).to_uppercase()
 }
 
 impl Layout {
@@ -693,7 +718,7 @@ impl Computers {
             spots.push((spot, Rect { x: left, y: foot + px(5.), width, height: px(30.) }));
             left += width + px(8.);
         }
-        Layout { card, title: Some(title), list, rows: layout_rows, spots, lines, code: None, full, cut: false, scale }
+        Layout { card, title: Some(title), list, rows: layout_rows, spots, lines, code: None, full, cut: false, scale, captions: false, way: None }
     }
 
     fn form_layout(&self, form: &Form, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
@@ -707,17 +732,22 @@ impl Computers {
         let most = size.1 as i32 - 2 * px(8.);
         let all = lines.len();
         let (mut title, mut gap) = (px(38.), px(16.));
-        let room = |title: i32, gap: i32, lines: usize| px(18. + 40. + 8. + 40. + 44. + 18.) + gap + title + if lines > 0 { px(10.) + px(LINE) * lines as i32 } else { 0 };
-        if room(title, gap, all) > most {
+        // The captions over the fields give way last.
+        let mut caption = px(CAPTION);
+        let room = |title: i32, gap: i32, lines: usize, caption: i32| px(18. + 40. + 10. + 40. + 44. + 18.) + 2 * caption + gap + title + if lines > 0 { px(10.) + px(LINE) * lines as i32 } else { 0 };
+        if room(title, gap, all, caption) > most {
             gap = px(10.);
         }
-        while room(title, gap, lines.len()) > most && lines.len() > usize::from(form.says.is_some()) {
+        while room(title, gap, lines.len(), caption) > most && lines.len() > usize::from(form.says.is_some()) {
             lines.pop();
         }
-        if room(title, gap, lines.len()) > most {
+        if room(title, gap, lines.len(), caption) > most {
             title = 0;
             lines = wrap(&hint, Style::Message, f64::from(inner - px(4.)) / scale);
-            while room(title, gap, lines.len()) > most && !lines.is_empty() {
+            if room(title, gap, usize::from(form.says.is_some()), caption) > most {
+                caption = 0;
+            }
+            while room(title, gap, lines.len(), caption) > most && !lines.is_empty() {
                 lines.pop();
             }
         }
@@ -728,13 +758,13 @@ impl Computers {
             let rest: Vec<_> = hint.split_whitespace().skip(before).collect();
             *lines.last_mut().unwrap() = rest.join(" ");
         }
-        let height = room(title, gap, lines.len()).min(most);
+        let height = room(title, gap, lines.len(), caption).min(most);
         let card = picker::place(size, scale, height);
         let mut y = card.y + px(18.);
         let title = (title > 0).then(|| Rect { x, y, width: inner, height: px(24.) });
         y += if title.is_some() { px(38.) } else { 0 };
-        let address = Rect { x, y, width: inner, height: px(FIELD) };
-        let name = Rect { y: y + px(FIELD + 8.), ..address };
+        let address = Rect { x, y: y + caption, width: inner, height: px(FIELD) };
+        let name = Rect { y: address.y + px(FIELD + 10.) + caption, ..address };
         y = name.y + name.height;
         let mut said = vec![];
         if !lines.is_empty() {
@@ -755,7 +785,7 @@ impl Computers {
         let main = Rect { x: x + inner - main, y: buttons, width: main, height: px(30.) };
         let back = Rect { x: main.x - px(8.) - width(Style::Tab, "Cancel"), width: width(Style::Tab, "Cancel"), ..main };
         let spots = vec![(Spot::Address, address), (Spot::Name, name), (Spot::Back, back), (Spot::Main, main)];
-        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale }
+        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale, captions: caption > 0, way: None }
     }
 
     fn phone_layout(&self, phone: &Phone, size: (usize, usize), scale: f64) -> Layout {
@@ -773,7 +803,12 @@ impl Computers {
         let fixed = px(18. + 38.) + px(16. + 44. + 18.);
         let networks = self.networks().len() > 1;
         let column = if beside { inner - px(220.) } else { inner };
-        let text = |words: usize| px(18.) * words as i32 + if networks { px(12. + 30.) } else { 0 };
+        // The way it reaches this computer: a caption, the choice or its one
+        // name, and a line of what it takes.
+        let way = self.networks().into_iter().find(|(_, on)| *on).map(|(name, _)| name);
+        let way_lines = way.and_then(phone::line).map(|line| wrap(&line, Style::Message, f64::from(column) / scale)).unwrap_or_default();
+        let control = if networks { 28. } else { 18. };
+        let text = |words: usize| px(18.) * words as i32 + if way.is_some() { px(14. + 14. + 4. + control + 6.) + px(16.) * way_lines.len() as i32 } else { 0 };
         let shown = |code: bool| wrap(&self.phone_words(phone, code).1, Style::Entry, f64::from(column) / scale);
         let room = most - fixed - if beside { 0 } else { text(shown(true).len()) + px(16.) };
         let code = modules.and_then(|side| {
@@ -803,16 +838,32 @@ impl Computers {
             y += px(18.);
         }
         let mut spots = vec![];
-        if networks {
-            let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
-            let room = wide(Style::Tab, label, scale) + px(11. + 6. + 12. + 8.);
-            spots.push((Spot::Network, Rect { x: left, y: y + px(12.), width: room.min(width), height: px(28.) }));
-        }
+        let way = way.map(|label| {
+            let caption = Rect { x: left, y: y + px(14.), width, height: px(14.) };
+            y = caption.y + px(18.);
+            let mut name = None;
+            if networks {
+                let room = wide(Style::Tab, label, scale) + px(11. + 6. + 12. + 8.);
+                spots.push((Spot::Network, Rect { x: left, y, width: room.min(width), height: px(28.) }));
+            } else {
+                name = Some(Rect { x: left, y, width, height: px(18.) });
+            }
+            y += px(control + 6.);
+            let lines = way_lines
+                .into_iter()
+                .map(|line| {
+                    let r = Rect { x: left, y, width, height: px(16.) };
+                    y += px(16.);
+                    (line, r)
+                })
+                .collect();
+            Way { caption, name, lines }
+        });
         let label = if matches!(phone.card, Some(Err(_))) { "Try Again" } else { "Done" };
         let main = (wide(Style::Heading, label, scale) + px(28.)).max(px(76.));
         let main = Rect { x: x + inner - main, y: card.y + card.height - px(18. + 44. - 5.), width: main, height: px(30.) };
         spots.push((Spot::Main, main));
-        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, cut: false, scale }
+        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, cut: false, scale, captions: false, way }
     }
 
     /// The phone face's title and its one sentence, with the code shown or
@@ -1207,8 +1258,8 @@ impl Computers {
     /// Where a field's text goes: the name leaves room for what it is.
     fn text_room(&self, field: &Spot, r: Rect, scale: f64) -> Rect {
         let px = |n: f64| (n * scale).round() as i32;
-        let label = if *field == Spot::Name { wide(Style::Message, "Name in the list", scale) + px(10.) } else { 0 };
-        Rect { x: r.x + px(13.), width: (r.width - px(26.) - label).max(0), ..r }
+        let _ = field;
+        Rect { x: r.x + px(13.), width: (r.width - px(26.)).max(0), ..r }
     }
 
     /// Draws it over the window, and tells where the caret is.
@@ -1358,16 +1409,16 @@ impl Computers {
             p.fill(r, 10., tint(c.label, if fixed { 0x0a } else { 0x12 }));
             let room = self.text_room(&field, r, scale);
             let text = if field == Spot::Address { &form.address } else { &form.name };
-            if field == Spot::Name {
-                let label = Rect { x: r.x, width: r.width - p.px(13.), ..r };
-                p.text(label, "Name in the list", Style::Message, Align::End, c.tertiary);
+            // Its caption over it, which stays while it is typed in.
+            if layout.captions {
+                p.text(caption_of(r, scale), &if field == Spot::Address { ADDRESS } else { NAME }.to_uppercase(), Style::Caption, Align::Start, c.tertiary);
             }
             if fixed {
                 p.text(room, &visible(&text.value), Style::Body, Align::Start, c.secondary);
                 continue;
             }
             let focused = self.focus.as_ref() == Some(&field);
-            let hint = if field == Spot::Address { "SSH address" } else { "" };
+            let hint = if field == Spot::Address { ADDRESS_EXAMPLE } else { "" };
             if let Some(at) = text.paint_in(Style::Body, p, theme, room, focused, hint) {
                 caret = Some(at);
             }
@@ -1392,6 +1443,16 @@ impl Computers {
         }
         for (line, r) in &layout.lines {
             p.text(*r, line, Style::Entry, Align::Start, c.secondary);
+        }
+        let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
+        if let Some(way) = &layout.way {
+            p.text(way.caption, &way_caption(), Style::Caption, Align::Start, c.tertiary);
+            if let Some(r) = way.name {
+                p.text(r, label, Style::Tab, Align::Start, c.label);
+            }
+            for (line, r) in &way.lines {
+                p.text(*r, line, Style::Message, Align::Start, c.secondary);
+            }
         }
         if let Some(r) = layout.rect(&Spot::Network) {
             if self.focus.as_ref() == Some(&Spot::Network) {
@@ -1457,7 +1518,13 @@ impl Computers {
                         Spot::Name => " follows",
                         _ => "",
                     };
+                    if layout.captions {
+                        let _ = writeln!(out, "computers-caption {word} {} {}", caption_of(r, scale), if spot == Spot::Address { ADDRESS } else { NAME }.to_uppercase());
+                    }
                     let _ = writeln!(out, "computers-field {word} {r}{how}{}{} text {}", focus(&spot), field.describe(), visible(&field.value));
+                    if spot == Spot::Address && field.value.is_empty() && field.composing.is_empty() {
+                        let _ = writeln!(out, "computers-example address {} {ADDRESS_EXAMPLE}", self.text_room(&spot, r, scale));
+                    }
                 }
                 // Where its lines are drawn, if any, and all it says.
                 let (said, wrong) = form.hint();
@@ -1480,9 +1547,20 @@ impl Computers {
                 if let Some((r, _)) = layout.code {
                     let _ = writeln!(out, "computers-code {r}");
                 }
+                let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
                 if let Some(r) = layout.rect(&Spot::Network) {
-                    let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
                     let _ = writeln!(out, "computers-network {r}{} {label}", focus(&Spot::Network));
+                }
+                if let Some(way) = &layout.way {
+                    let _ = writeln!(out, "computers-way-caption {} {}", way.caption, way_caption());
+                    if let Some(r) = way.name {
+                        let _ = writeln!(out, "computers-way {r} {label}");
+                    }
+                    if let (Some((_, first)), Some((_, last))) = (way.lines.first(), way.lines.last()) {
+                        let r = Rect { height: last.y + last.height - first.y, ..*first };
+                        let said: Vec<&str> = way.lines.iter().map(|(line, _)| line.as_str()).collect();
+                        let _ = writeln!(out, "computers-way-line {r} {}", said.join(" "));
+                    }
                 }
                 if let Some(r) = layout.rect(&Spot::Main) {
                     let _ = writeln!(out, "computers-main {r}{}", focus(&Spot::Main));
@@ -1491,6 +1569,12 @@ impl Computers {
         }
         out
     }
+}
+
+/// Where the caption of a field stands: over it, from its text's start.
+fn caption_of(field: Rect, scale: f64) -> Rect {
+    let px = |n: f64| (n * scale).round() as i32;
+    Rect { x: field.x + px(2.), y: field.y - px(CAPTION), width: field.width - px(4.), height: px(14.) }
 }
 
 /// The ring of the part the keyboard is on: a larger shape behind it, and
@@ -1616,6 +1700,30 @@ mod tests {
         // An IPv6 address is not a port.
         form.address = TextField::new("dev@2001:db8::7".into(), false);
         assert!(check(&form).is_ok());
+    }
+
+    #[test]
+    fn each_field_has_its_caption_over_it_and_the_line_says_what_connect_does() {
+        let machines = [machine("studio", Link::Online)];
+        let mut card = Computers::open(None, None);
+        card.add();
+        let layout = card.lay_out(&machines, (1280, 800), 1.);
+        let (address, name) = (layout.rect(&Spot::Address).unwrap(), layout.rect(&Spot::Name).unwrap());
+        // Over each field, its caption, clear of the field over it.
+        let (over_address, over_name) = (caption_of(address, 1.), caption_of(name, 1.));
+        assert!(over_address.y + over_address.height <= address.y && over_name.y + over_name.height <= name.y && address.y + address.height < over_name.y);
+        assert!(layout.title.is_some_and(|title| title.y + title.height <= over_address.y));
+        let said: Vec<&str> = layout.lines.iter().map(|(line, _)| line.as_str()).collect();
+        assert_eq!(said.join(" "), "Moonship signs in with your own SSH; your keys stay where they are. If Moonship is not on that computer yet, it asks before it installs it there.");
+        let described = card.describe(&machines, (1280, 800), 1.);
+        assert!(described.contains(&format!("\ncomputers-caption address {over_address} SSH ADDRESS\n")) && described.contains(&format!("\ncomputers-caption name {over_name} NAME IN THE LIST\n")), "{described}");
+        assert!(described.contains(" dev@studio.local, or a name from ~/.ssh/config\n"), "{described}");
+        // Edit keeps that saving connects it again.
+        card.edit(&machines[0]);
+        let described = card.describe(&machines, (1280, 800), 1.);
+        let hint = described.lines().find(|line| line.starts_with("computers-hint plain ")).unwrap();
+        assert!(hint.ends_with(" 17 Moonship signs in with your own SSH; your keys stay where they are. Saving connects it again."), "{hint}");
+        assert!(described.contains("\ncomputers-caption name ") && described.contains(" fixed "), "{described}");
     }
 
     #[test]
