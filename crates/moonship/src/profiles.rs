@@ -880,9 +880,54 @@ pub fn runnable(value: &str) -> Result<(), String> {
 pub fn set(id: &str, key: &str, value: &str) -> Result<(), String> {
     let old = text();
     let new = changed(&old, id, key, value)?;
-    write(&if old.is_empty() && !new.trim().is_empty() { format!("{HEADER}\n{new}") } else { new.clone() })?;
-    left(&old, &new);
+    put(&old, &new)
+}
+
+/// Writes `new` in place of `old`, with the word Moonship begins the file
+/// with where it makes it.
+fn put(old: &str, new: &str) -> Result<(), String> {
+    write(&if old.is_empty() && !new.trim().is_empty() { format!("{HEADER}\n{new}") } else { new.to_owned() })?;
+    left(old, new);
     Ok(())
+}
+
+/// A refusal of what `key` said, beginning with that key, so that whoever
+/// asked knows which of its values it is about.
+fn about(key: &str, why: &str) -> String {
+    if why.starts_with(&format!("{key} ")) { why.to_owned() } else { format!("{key}: {why}") }
+}
+
+/// `text` with another profile of `agent` called `name`, made whole as
+/// `said` says: each a key `set` takes and its value, or `like` and a
+/// profile of that agent, whose all but its name it then has first, the
+/// values of its environment and its sign-in too. Its id, and the text;
+/// where one value is refused, nothing, and why, beginning with its key.
+pub fn made(text: &str, agent: &str, name: &str, said: &[(&str, &str)]) -> Result<(String, String), String> {
+    let agent = OFFERED.into_iter().find(|offered| offered.name() == agent).ok_or_else(|| format!("{agent} is no agent: one is {}.", OFFERED.map(Agent::name).join(", ")))?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(about("name", "A profile needs a name, as Work."));
+    }
+    let profiles = Profiles::parse(text);
+    let taken: Vec<&str> = profiles.list.iter().filter(|profile| profile.agent == agent).map(|profile| profile.slug.as_str()).collect();
+    let id = format!("{}@{}", agent.name(), slug_for(name, &taken));
+    let mut new = changed(text, &id, "name", name).map_err(|why| about("name", &why))?;
+    for (key, value) in said.iter().filter(|(key, _)| *key == "like").take(1) {
+        let like = profiles.known(value).ok_or_else(|| about(key, &format!("There is no profile called {value} on this computer.")))?;
+        if like.agent != agent {
+            return Err(about(key, &format!("{value} is a profile of {}, not of {}", like.agent.title(), agent.title())));
+        }
+        for (key, value) in [("program", &like.program), ("home", &like.home), ("arguments", &like.arguments), ("environment", &like.environment), ("model", &like.model), ("effort", &like.effort)] {
+            new = changed(&new, &id, key, value).map_err(|why| about(key, &why))?;
+        }
+    }
+    for (key, value) in said.iter().filter(|(key, _)| *key != "like") {
+        if *key == "name" {
+            return Err(about(key, "it is said once, after the agent"));
+        }
+        new = changed(&new, &id, key, value.trim()).map_err(|why| about(key, &why))?;
+    }
+    Ok((id, new))
 }
 
 /// Takes a profile out of the file.
@@ -932,6 +977,12 @@ pub fn installed() -> Vec<Agent> {
 /// does not know and ends the talk at.
 pub const VERSIONS: &str = "agentVersions";
 
+/// What a computer tells with its profiles since 0.27: that it makes one
+/// whole in one request and like another, signs one in as another by its
+/// name, changes one variable alone, refuses a program that is not there,
+/// and tells whose sign-in each uses. An earlier one refuses those words.
+pub const SETUP: &str = "profileSetup";
+
 impl Profiles {
     /// What a window or a phone is told of the profiles of `installed`: all
     /// but the values of their environments, which may be keys.
@@ -947,34 +998,33 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true}}"#, profiles.join(","), problems.join(","))
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true}}"#, profiles.join(","), problems.join(","))
     }
 }
 
-const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name>\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles remove <id>\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.";
+const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name> [like <id>] [<key> <value>]...\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles remove <id>\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.\nlike <id> gives a profile all of that one's but its name, then what follows.";
 
-/// Makes another profile of `agent`, called `name`, and tells its id.
-pub fn add(agent: &str, name: &str) -> Result<String, String> {
-    let agent = OFFERED.into_iter().find(|offered| offered.name() == agent).ok_or_else(|| format!("{agent} is no agent: one is {}.", OFFERED.map(Agent::name).join(", ")))?;
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("A profile needs a name, as Work.".into());
+/// Makes another profile of `agent`, called `name`, whole as `said` says
+/// (see `made`), in one write or not at all, and tells its id.
+pub fn add(agent: &str, name: &str, said: &[String]) -> Result<String, String> {
+    if said.len() % 2 == 1 {
+        return Err("After its name a profile is said by a key and its value each, as program ~/bin/claude or like claude@work.".into());
     }
-    let profiles = read();
-    let taken: Vec<&str> = profiles.list.iter().filter(|profile| profile.agent == agent).map(|profile| profile.slug.as_str()).collect();
-    let id = format!("{}@{}", agent.name(), slug_for(name, &taken));
-    set(&id, "name", name).map(|()| id)
+    let said: Vec<(&str, &str)> = said.chunks(2).map(|pair| (pair[0].as_str(), pair[1].as_str())).collect();
+    let old = text();
+    let (id, new) = made(&old, agent, name, &said)?;
+    put(&old, &new).map(|()| id)
 }
 
 /// What a window or a phone asks of this computer's profiles, in the words
-/// of the command: none to be told them, or `add AGENT NAME`, `set ID KEY
-/// [VALUE]`, `remove ID` to change one first. The profiles after it, as
+/// of the command: none to be told them, or `add AGENT NAME [KEY VALUE]…`,
+/// `set ID KEY [VALUE]`, `remove ID` to change one first. The profiles after it, as
 /// JSON; of a profile added, its id as well.
 pub fn asked(words: &[String]) -> Result<String, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let added = match words.as_slice() {
         [] => None,
-        ["add", agent, name] => Some(add(agent, name)?),
+        ["add", agent, name, said @ ..] => Some(add(agent, name, &said.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>())?),
         ["set", id, key] => set(id, key, "").map(|()| None)?,
         ["set", id, key, value] => set(id, key, value.trim()).map(|()| None)?,
         ["remove", id] => remove(id).map(|()| None)?,
@@ -1078,7 +1128,7 @@ fn here(args: &[&str], path: Option<PathBuf>) -> Result<bool, String> {
             println!("{}", read().json(&installed()));
             Ok(true)
         }
-        ["add", agent, name] => add(agent, name).map(|id| {
+        ["add", agent, name, said @ ..] => add(agent, name, &said.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()).map(|id| {
             println!("{id}");
             true
         }),
@@ -1560,6 +1610,59 @@ mod tests {
         assert_eq!(set("claude@work", "claude@nobody"), Err("There is no profile called claude@nobody on this computer.".into()));
         assert!(changed("", "agy@a", "sign-in", "own").is_err_and(|why| why.starts_with("a home of its own is for Claude Code and Codex")));
         assert!(changed("", "agy@a", "sign-in", "agy").is_ok_and(|text| text.trim().is_empty()));
+    }
+
+    #[test]
+    fn a_profile_is_made_whole_at_once_or_not_at_all_and_a_refusal_begins_with_the_key_it_is_about() {
+        let lab = Lab::new("made");
+        let runs = lab.file("claude-nightly", true);
+        let text = "[claude@nightly]\nname = Nightly\n";
+        let (id, whole) = made(text, "claude", "Nightly", &[("program", &runs), ("sign-in", "own"), ("model", "opus"), ("effort", "high"), ("arguments", "--chrome"), ("environment", "A=1"), ("variable", "B=two words")]).unwrap();
+        // Its id by the same file, and every line said under its heading.
+        assert_eq!(id, "claude@nightly-2");
+        assert_eq!(whole, format!("{text}\n[claude@nightly-2]\nname = Nightly\nprogram = {runs}\nhome = ~/.config/moonship/homes/claude-nightly-2\nmodel = opus\neffort = high\narguments = --chrome\nenvironment = A=1 'B=two words'\n"));
+        // One value refused: nothing, and why, by its key first.
+        let refused = |said: &[(&str, &str)]| made(text, "claude", "Work", said).unwrap_err();
+        assert_eq!(refused(&[("model", "opus"), ("arguments", "--resume x")]), "arguments: --resume picks the conversation, which Moonship does: leave it out");
+        assert_eq!(refused(&[("program", "/nowhere/claude")]), "program: nothing to run at /nowhere/claude");
+        assert_eq!(refused(&[("program", "bin/claude")]), "program is a full path, or one from ~, not \"bin/claude\"");
+        assert_eq!(refused(&[("variable", "TERM=x")]), "variable: TERM is the Terminal's own");
+        assert_eq!(refused(&[("environment", "MOONSHIP_X=1")]), "environment: MOONSHIP_X is Moonship's own");
+        assert_eq!(refused(&[("sign-in", "codex")]), "sign-in: codex is a profile of Codex, not of Claude Code");
+        assert_eq!(refused(&[("speed", "fast")]), "speed: a profile has name, program, home, arguments, environment, model, effort, not \"speed\"");
+        assert_eq!(refused(&[("name", "Other")]), "name: it is said once, after the agent");
+        assert_eq!(made(text, "claude", " ", &[]).unwrap_err(), "name: A profile needs a name, as Work.");
+        assert!(made(text, "agy", "Key", &[("sign-in", "own")]).unwrap_err().starts_with("sign-in: a home of its own is for Claude Code and Codex"));
+        assert!(made(text, "nobody", "X", &[]).unwrap_err().starts_with("nobody is no agent"));
+    }
+
+    #[test]
+    fn a_profile_made_like_another_has_all_of_it_but_its_name_its_sign_in_and_the_values_of_its_variables_too() {
+        let lab = Lab::new("like");
+        let runs = lab.file("claude-next", true);
+        let text = format!("[claude@work]\nname = Work\nprogram = {runs}\nhome = ~/w\narguments = --chrome\nenvironment = KEY=secret NOTE=x\nmodel = fable\neffort = high\n");
+        let like = |said: &[(&str, &str)]| {
+            let (id, text) = made(&text, "claude", "Work 2", said).unwrap();
+            Profiles::parse(&text).of(&id).unwrap().clone()
+        };
+        let copy = like(&[("like", "claude@work")]);
+        assert_eq!((copy.id().as_str(), copy.name.as_str(), copy.program.as_str(), copy.home.as_str(), copy.arguments.as_str()), ("claude@work-2", "Work 2", runs.as_str(), "~/w", "--chrome"));
+        assert_eq!((copy.environment.as_str(), copy.model.as_str(), copy.effort.as_str()), ("KEY=secret NOTE=x", "fable", "high"));
+        // It signs in as the one it is like, which the answer says.
+        let (_, both) = made(&text, "claude", "Work 2", &[("like", "claude@work")]).unwrap();
+        assert!(Profiles::parse(&both).json(&[Agent::Claude]).contains(r#""effort":"high","signIn":"claude@work"}"#));
+        // Unless the request says otherwise; what it says comes after.
+        let own = like(&[("sign-in", "own"), ("like", "claude@work"), ("variable", "NOTE"), ("model", "opus"), ("program", "")]);
+        assert_eq!((own.home.as_str(), own.environment.as_str(), own.model.as_str(), own.program.as_str(), own.effort.as_str()), ("~/.config/moonship/homes/claude-work-2", "KEY=secret", "opus", "", "high"));
+        // Like the agent's own, of which the file says nothing.
+        let plain = like(&[("like", "claude")]);
+        assert!(plain.home.is_empty() && plain.environment.is_empty() && plain.model.is_empty());
+        // Never another agent's, nor one that is not there; and a program
+        // that has gone since is refused for the copy as for any.
+        assert_eq!(made(&text, "codex", "X", &[("like", "claude@work")]).unwrap_err(), "like: claude@work is a profile of Claude Code, not of Codex");
+        assert_eq!(made(&text, "claude", "X", &[("like", "claude@gone")]).unwrap_err(), "like: There is no profile called claude@gone on this computer.");
+        drop(lab);
+        assert_eq!(made(&text, "claude", "X", &[("like", "claude@work")]).unwrap_err(), format!("program: nothing to run at {runs}"));
     }
 
     #[test]
