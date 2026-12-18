@@ -83,12 +83,18 @@ impl Plan {
     }
 }
 
-/// The chips of a computer's profiles, in their order: each one with a
-/// reading that has a window to show. One that is signed out, or whose
-/// reading is a problem, has none.
+/// The profiles each first of a reading, in their order: one that shares
+/// the reading of a profile before it, as its computer tells, has none of
+/// its own. Of a computer of before 0.27 each is its own.
+pub fn readings(profiles: &[Profile]) -> impl Iterator<Item = &Profile> {
+    profiles.iter().filter(|profile| profile.usage_of.is_empty() || profile.usage_of == profile.id || !profiles.iter().any(|first| first.id == profile.usage_of))
+}
+
+/// The chips of a computer's profiles, in their order: one for each
+/// reading that has a window to show, named by the profile it is first
+/// of. One that is signed out, or whose reading is a problem, has none.
 pub fn plans(profiles: &[Profile], reading: impl Fn(&str) -> Option<Told>) -> Vec<Plan> {
-    profiles
-        .iter()
+    readings(profiles)
         .filter_map(|profile| {
             let told = reading(&profile.id)?;
             let (left, tone) = new_tab::left_of(new_tab::shown_window(&told)?);
@@ -676,6 +682,19 @@ mod tests {
         // A whole window used is red, and a moment before it not yet.
         let almost = plans_of(left(&[(Kind::Week, "", 99.5)], Some(0)));
         assert_eq!((almost.number(), almost.tone), ("0%".into(), Tone::Warning));
+    }
+
+    #[test]
+    fn a_reading_two_profiles_share_is_one_chip_named_by_the_profile_it_is_first_of() {
+        let of = |id: &str, name: &str, usage_of: &str| Profile { usage_of: usage_of.into(), ..profile(id, Agent::Claude, name) };
+        let profiles = [of("claude", "", "claude"), of("claude@work", "Work", "claude@work"), of("claude@nightly", "Nightly", "claude@work"), of("claude@spare", "Spare", "claude")];
+        let reading = |_: &str| Some(left(&[(Kind::Week, "", 40.)], Some(0)));
+        let ids = |plans: Vec<Plan>| plans.into_iter().map(|plan| (plan.words(), plan.id)).map(|(words, id)| (id, words)).collect::<Vec<_>>();
+        assert_eq!(ids(plans(&profiles, reading)), [("claude".into(), "60%".into()), ("claude@work".into(), "Work 60%".into())]);
+        // A computer of before tells no reading's first: each is its own,
+        // as is one whose first is not among those told.
+        let before = [of("claude", "", ""), of("claude@work", "Work", ""), of("claude@nightly", "Nightly", "claude@gone")];
+        assert_eq!(ids(plans(&before, reading)).len(), 3);
     }
 
     fn plans_of(told: Told) -> Plan {

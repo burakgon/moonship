@@ -367,6 +367,33 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
 }
 
 #[test]
+fn a_reading_two_profiles_share_is_one_chip_and_one_block_and_each_keeps_its_row() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    // Nightly signs in as Work does, with Work's variables: one reading of
+    // one plan, whatever program it runs.
+    let mut profiles = profiles_file(&host.0);
+    profiles.push_str("\n[claude@nightly]\nname = Nightly\nhome = ~/.config/moonship/homes/claude-work\nenvironment = USED=19\n");
+    std::fs::write(host.0.join("config/profiles"), profiles).unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    let chips: Vec<String> = lines(&mut app, "foot-plan ").into_iter().map(|line| line.split(' ').nth(1).unwrap_or_default().to_owned()).collect();
+    assert_eq!(chips, ["local.claude", "local.claude@work", "local.codex"], "{}", app.scene());
+    reads(&mut app, "foot-plan local.claude@work ", " Work 81%");
+    app.click("foot-plan local.claude@work");
+    see(&mut app, "\nusage popover ");
+    let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| line.split(' ').nth(1).unwrap_or_default().to_owned()).collect();
+    assert_eq!(blocks, ["local.claude", "local.claude@work", "local.codex"], "{}", app.scene());
+    assert!(line(&mut app, "usage-block local.claude@work ").ends_with(" | Claude Code · Work | Max"), "{}", app.scene());
+    // The list keeps a row for each, with the plan it reads.
+    app.click("button usage-agents");
+    see(&mut app, "\nagents page ");
+    holds(&mut app, "agents-account local.claude@nightly ", " | Claude Code · Nightly | ");
+    holds(&mut app, "agents-account local.claude@work ", " | Claude Code · Work | ");
+}
+
+#[test]
 fn a_window_that_tells_no_reset_shows_no_pace_and_one_that_does_shows_it_by_the_clock() {
     let host = Client::new();
     let now = clock();

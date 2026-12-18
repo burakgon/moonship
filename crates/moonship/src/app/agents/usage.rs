@@ -13,7 +13,7 @@ use super::super::{
     theme::Theme,
 };
 use super::limits;
-use crate::app::marks;
+use crate::app::{foot, marks};
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View};
 
@@ -84,10 +84,10 @@ impl Popover {
         self.reveal(size, scale);
     }
 
-    /// The accounts it has a block for: each with windows read.
+    /// The readings it has a block for, each named by the profile it is
+    /// first of: each with windows read.
     fn shown(&self) -> Vec<(&Profile, crate::usage::Usage)> {
-        self.profiles
-            .iter()
+        foot::readings(&self.profiles)
             .filter_map(|profile| match self.connection.reading(&profile.id) {
                 Some(Told::Left(usage, _)) if !usage.windows.is_empty() => Some((profile, usage)),
                 _ => None,
@@ -99,7 +99,7 @@ impl Popover {
     /// in. Pi runs on its own key.`
     pub fn left_out(&self) -> String {
         let (mut out, mut keyed) = (Vec::new(), Vec::new());
-        for profile in &self.profiles {
+        for profile in foot::readings(&self.profiles) {
             match self.connection.reading(&profile.id) {
                 Some(Told::Problem(Problem::SignedOut)) => out.push(profile.title.clone()),
                 Some(Told::Problem(Problem::Unsupported)) => keyed.push(profile.title.clone()),
