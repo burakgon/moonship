@@ -167,6 +167,65 @@ fn agents_found(host: &Client, path: Option<&str>, shell: Option<&str>) -> Vec<S
     found
 }
 
+/// The folders of a PATH that are neither the base system's four nor the
+/// test's own (nor the folder of the Moonship it runs). A real login shell
+/// reads the system's startup files, which add those where this
+/// computer's own agents are: on a Mac /etc/paths.d with Homebrew's, on
+/// Linux /etc/profile with /usr/local/bin.
+fn foreign_folders(path: &str, own: &[&std::path::Path]) -> Vec<String> {
+    let moonship = std::path::Path::new(env!("CARGO_BIN_EXE_moonship")).parent().unwrap();
+    path.split(':')
+        .filter(|dir| !dir.is_empty() && !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(dir))
+        .filter(|dir| !own.iter().copied().chain([moonship]).any(|own| std::path::Path::new(dir).starts_with(own)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits for a file a program writes whole, by a rename, and reads it.
+fn written(file: &std::path::Path) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            return text;
+        }
+        assert!(std::time::Instant::now() < deadline, "{} was never written", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// What a shell typed into writes of its PATH, to `terminal-path` in its home.
+const TELL_PATH: &str = "printf %s \"$PATH\" > \"$HOME/.terminal-path\" && mv \"$HOME/.terminal-path\" \"$HOME/terminal-path\"\r";
+
+/// What the agent launcher's stand-in writes: the PATH it was given.
+const LAUNCHED: &str = "#!/bin/sh\nprintf %s \"$PATH\" > \"$HOME/.launched-path\" && mv \"$HOME/.launched-path\" \"$HOME/launched-path\"\n";
+
+#[test]
+fn a_login_shell_of_the_tests_leaves_the_system_wide_folders_off_the_path_a_bare_agent_word_and_a_terminal_look_in() {
+    let host = Client::new();
+    // The route a bare word takes: a profile with no program of its own,
+    // and a resumed agent, start `exec-agent <word>`, which looks for the
+    // word in the PATH the user's login shell ends with before any other,
+    // and gives the agent that PATH first. The harness's shell reads no
+    // startup file, so that PATH is the test's own. A stand-in of the
+    // test's, started by its absolute path, tells it; a word is never
+    // looked for here.
+    let launched = host.lab().join("launched/codex");
+    std::fs::create_dir_all(launched.parent().unwrap()).unwrap();
+    write_lab_program(&launched, LAUNCHED);
+    let out = host.command(&["exec-agent", launched.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let own = [host.0.as_path(), &host.lab()];
+    let path = written(&host.0.join("launched-path"));
+    assert_eq!(foreign_folders(&path, &own), Vec::<String>::new(), "the launcher's PATH {path}");
+    // And a Terminal's shell, where a word typed is looked for.
+    let mut app = App::launch(&mut host.command(&["app", "--control"]));
+    app.ask("new-terminal");
+    until(|| app.scene().contains("pane 1 "));
+    host.ok(&["write", "1", TELL_PATH]);
+    let path = written(&host.0.join("terminal-path"));
+    assert_eq!(foreign_folders(&path, &own), Vec::<String>::new(), "the Terminal's PATH {path}");
+}
+
 #[test]
 fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
     // The harness's own; the Finder's PATH; and the widest, the Finder's
