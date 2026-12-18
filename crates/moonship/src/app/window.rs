@@ -1396,7 +1396,16 @@ impl Viewer {
         let mut section = agents_card::section(&self.connection, bar);
         let ids = section.ids();
         let connection = &self.connection;
-        if self.updates.tell(connection.name(), std::mem::take(&mut section.updating), self.key, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
+        // Those this window opened, followed by their numbers, however
+        // soon they ended.
+        let mut running = std::mem::take(&mut section.updating);
+        let ended = |id: u32| bar.terminal_facts(id).map(|facts| facts.exited.is_some() || facts.title == crate::versions::ENDED);
+        for name in self.updates.following(connection.name(), ended, now) {
+            if !running.contains(&name) {
+                running.push(name);
+            }
+        }
+        if self.updates.tell(connection.name(), running, self.key, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
             connection.ask_versions(&ids, &view.waker(), false);
         }
         section.updating = self.updates.updating();

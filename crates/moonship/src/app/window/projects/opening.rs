@@ -67,6 +67,9 @@ pub(in super::super) struct Opening {
     /// The profile it starts, which is the one started last once its
     /// computer said yes.
     profile: Option<String>,
+    /// It updates agents: what its name says after "Update ", for the
+    /// window to follow it by its number to its end.
+    update: Option<String>,
     /// It starts a chat: what is typed for it waits until its program said
     /// it is one, for the chat's field.
     chat: bool,
@@ -222,6 +225,7 @@ impl Viewer {
             bytes: 0,
             words: None,
             profile: None,
+            update: None,
             chat: false,
             into: None,
         });
@@ -261,6 +265,16 @@ impl Viewer {
         let tx = self.begin_opening(view, label, false);
         if let Some(job) = &mut self.project_actions.opening {
             job.profile = Some(profile);
+        }
+        tx
+    }
+
+    /// The same for a Terminal that updates agents, which the window
+    /// follows by its number once its computer opened it.
+    pub(in super::super) fn begin_opening_update(&mut self, view: View, label: String, updates: String) -> mpsc::Sender<Result<u32, String>> {
+        let tx = self.begin_opening(view, label, false);
+        if let Some(job) = &mut self.project_actions.opening {
+            job.update = Some(updates);
         }
         tx
     }
@@ -561,6 +575,9 @@ impl Viewer {
             Launch::Opened(id) => *id,
             Launch::Sent { result, .. } => match result.try_recv() {
                 Ok(Ok(id)) => {
+                    if let Some(updates) = job.update.take() {
+                        self.updates.follow(job.route.name(), id, updates, Instant::now());
+                    }
                     let started = job.profile.take();
                     if let Some(profile) = &started {
                         self.started_last.insert(job.route.name().to_owned(), profile.clone());

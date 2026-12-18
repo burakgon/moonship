@@ -213,7 +213,9 @@ impl Viewer {
             {
                 late.push((section.computer.clone(), bar.projects.profiles.clone(), bar.projects.versions));
             }
-            let Some(now) = bar.map(updates_in) else { continue };
+            let Some(mut now) = bar.map(updates_in) else { continue };
+            // And those this window opened that it follows to their end.
+            now.extend(self.updates.followed(&section.computer).into_iter().filter(|name| !now.contains(name)).collect::<Vec<_>>());
             if section.updating.iter().any(|name| !now.contains(name)) {
                 ended.push(at);
             }
@@ -285,7 +287,8 @@ impl Viewer {
         let (_, start, env) = self.connection.shell(&self.settings);
         let argv = vec![format!("{}{}", crate::versions::UPDATE, ids.join(","))];
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
-        let answer = self.begin_opening(view, label, false);
+        let updates = label.strip_prefix("Update ").unwrap_or_default().to_owned();
+        let answer = self.begin_opening_update(view, label, updates);
         self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");

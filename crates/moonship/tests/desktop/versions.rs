@@ -604,8 +604,8 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
     see(&mut app, "\nagents page ");
     row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     // Codex updated from there: while its Terminal runs, one is left. It
-    // asks first, so that the window sees it run: one that goes at once is
-    // over before the window has seen its Terminal.
+    // asks first, so that the bar is read while it runs; one that goes at
+    // once is followed to its end all the same (the test after this one).
     std::fs::write(host.0.join("update-asks"), "").unwrap();
     let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
     shows(&host, &id, "Update now? [y/N]");
@@ -641,8 +641,7 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
     host.run(&["wait", &id]);
     bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
     // Once more, as it goes: none is left, and the bar says nothing. It
-    // asks first here too, so that the window sees it run: one that goes
-    // at once is over before the window has seen its Terminal.
+    // asks first here too, so that the bar is read while it runs.
     std::fs::remove_file(host.0.join("update-fails")).unwrap();
     app.click("foot-updates updates");
     see(&mut app, "\nagents page ");
@@ -725,4 +724,32 @@ fn another_computer_in_front_counts_its_own_updates_and_one_of_before_none() {
         bar_says(&mut app, None);
         answered(&pair.there);
     }
+}
+
+#[test]
+fn an_update_that_ends_at_once_is_followed_by_its_terminal_to_its_end_and_the_bar_and_the_page_count_what_it_brought() {
+    let host = Client::new();
+    claude(&host.0, "2.1.352", "2.1.360");
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    app.ask("focus in");
+    bar_says(&mut app, Some((2, "Claude Code 2.1.352 → 2.1.360, Codex 0.178.0 → 0.179.0")));
+    app.click("foot-updates updates");
+    see(&mut app, "\nagents page ");
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
+    // It asks nothing and goes at once: over before a list has it run.
+    let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
+    shows(&host, &id, "Press Return to close.");
+    bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
+    // The page says so too, its Terminal still waiting for Return.
+    app.click("foot-updates updates");
+    see(&mut app, "\nagents page ");
+    row_ends(&mut app, "local.codex", "0.179.0");
+    see(&mut app, "\nbutton agents-update-all local ");
+    assert!(line(&mut app, "button agents-update-all local ").ends_with(" | Update 1 agent"), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    host.ok(&["write", &id, "\r"]);
+    host.run(&["wait", &id]);
+    assert_eq!(updates(&host.0).len(), 1);
+    answered(&host);
 }
