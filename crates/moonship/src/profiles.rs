@@ -770,11 +770,32 @@ pub fn write(text: &str) -> Result<(), String> {
     crate::hooks::write(&path, Some(text.to_owned()), true)
 }
 
+/// `text` with what `key` of the profile `id` says changed to `value`, as
+/// `set` changes it: a program is one that runs on this computer.
+pub fn changed(text: &str, id: &str, key: &str, value: &str) -> Result<String, String> {
+    if key == "program" {
+        runnable(value)?;
+    }
+    with(text, id, key, value)
+}
+
+/// Why a profile cannot be set to run `value` on this computer: no file
+/// that runs is there. Said when it is set, not at the profile's first
+/// start; the file itself may say what it likes.
+pub fn runnable(value: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(path) = folder(value).filter(|_| !value.is_empty()) else { return Ok(()) };
+    match std::fs::metadata(&path) {
+        Ok(file) if file.is_file() && file.permissions().mode() & 0o111 != 0 => Ok(()),
+        _ => Err(format!("nothing to run at {value}")),
+    }
+}
+
 /// Changes one line of one profile in the file, which begins with a word on
 /// what it is where Moonship makes it.
 pub fn set(id: &str, key: &str, value: &str) -> Result<(), String> {
     let old = text();
-    let new = with(&old, id, key, value)?;
+    let new = changed(&old, id, key, value)?;
     write(&if old.is_empty() && !new.trim().is_empty() { format!("{HEADER}\n{new}") } else { new.clone() })?;
     left(&old, &new);
     Ok(())
@@ -1350,6 +1371,49 @@ mod tests {
         // A start through one says where, so that Moonship is set up there.
         let start = profiles.start(&argv(&["agent:claude@lab"]), None, "").unwrap().unwrap();
         assert_eq!((start.home, start.keeps), (None, Some(PathBuf::from("/lab/.claude"))));
+    }
+
+    /// A folder of its own for a test, gone with it.
+    struct Lab(PathBuf);
+
+    impl Lab {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ms-profiles-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Lab(dir)
+        }
+
+        /// A file at `name` in it, which runs where `runs`.
+        fn file(&self, name: &str, runs: bool) -> String {
+            use std::os::unix::fs::PermissionsExt;
+            let path = self.0.join(name);
+            std::fs::write(&path, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(if runs { 0o755 } else { 0o644 })).unwrap();
+            path.display().to_string()
+        }
+    }
+
+    impl Drop for Lab {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_refused_when_it_is_set_and_the_file_is_left_as_it_was() {
+        let lab = Lab::new("program");
+        let (runs, still) = (lab.file("claude-next", true), lab.file("notes", false));
+        let text = "[claude@work]\nname = Work\n";
+        assert_eq!(changed(text, "claude@work", "program", &runs).unwrap(), format!("[claude@work]\nname = Work\nprogram = {runs}\n"));
+        let gone = format!("{}/gone", lab.0.display());
+        for value in [gone.as_str(), still.as_str(), &lab.0.display().to_string()] {
+            assert_eq!(changed(text, "claude@work", "program", value), Err(format!("nothing to run at {value}")));
+        }
+        // Emptied, it runs the one installed again; a file says what it likes.
+        assert_eq!(changed(&format!("{text}program = {gone}\n"), "claude@work", "program", "").unwrap(), text);
+        assert_eq!(Profiles::parse(&format!("{text}program = {gone}\n")).problems, []);
+        assert!(changed(text, "claude@work", "program", "bin/claude").is_err_and(|why| why.contains("full path")));
     }
 
     #[test]

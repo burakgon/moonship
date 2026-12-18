@@ -440,6 +440,14 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     assert!(why.contains("--resume"), "{why}");
     let why = refused(&pair, &["--on", "studio", "profiles", "remove", "claude@nobody"]);
     assert!(why.contains("There is no profile called claude@nobody"), "{why}");
+    // A program is one that runs on that computer: the same words name
+    // one there and nothing here.
+    let why = refused(&pair, &["profiles", "set", "claude", "program", "~/.local/bin/claude"]);
+    assert!(why.contains("nothing to run at ~/.local/bin/claude"), "{why}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "program", "~/.local/bin/claude"]);
+    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""program":"~/.local/bin/claude""#));
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "program"]);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     // An agent started from here goes through it there: one that is not there is refused there.
     let why = refused(&pair, &["--on", "studio", "open", "--", "claude@nobody"]);
