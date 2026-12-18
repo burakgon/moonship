@@ -146,7 +146,9 @@ fn the_options_start_one_with_its_own_model_effort_and_arguments_and_say_what_wa
     send_key(&mut app, TAB, 0);
     see(&mut app, "\nnew-tab options ");
     see(&mut app, "\nnew-tab-head back ");
-    assert!(line(&mut app, "new-tab-head back ").ends_with(" Claude Code | "), "{}", app.scene());
+    // What its plan has left, once read: it is signed out here.
+    let head = line(&mut app, "new-tab-head back ");
+    assert!(head.ends_with(" Claude Code | ") || head.ends_with(" Claude Code | signed out"), "{}", app.scene());
     // A profile that names no model leaves it to the agent: so does the effort.
     reads(&mut app, "new-tab-line model ", "focused | Default");
     reads(&mut app, "new-tab-line effort ", " off | Default");
