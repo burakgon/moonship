@@ -19,6 +19,9 @@ pub const NOTE: &str = "Set for every start of this profile. Paste NAME=value or
 const NO_NAME: &str = "A variable needs a name, as HTTPS_PROXY.";
 /// The most lines of a paste made rows at once.
 pub const MOST_PASTED: usize = 200;
+/// How long a profile's values are not asked again after its computer did
+/// not tell them.
+const ASK_AGAIN: Duration = Duration::from_secs(5);
 
 /// The number of a row's field, for a row past the 65,536th none.
 pub fn field_at(at: usize) -> u16 {
@@ -85,6 +88,9 @@ pub struct Values {
     pub earlier: bool,
     /// The names whose eye is pressed.
     pub shown: Vec<String>,
+    /// Its computer did not answer: when to ask again, and whether the
+    /// window is woken for it.
+    again: Option<(Instant, bool)>,
 }
 
 #[cfg(test)]
@@ -92,7 +98,7 @@ impl Values {
     /// Values told of the profile `id` of the section `section`, as its
     /// computer's answer gives them.
     pub(super) fn told(section: usize, id: &str, told: Vec<(String, Option<String>)>) -> Self {
-        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, one: Vec::new(), earlier: false, shown: Vec::new() }
+        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, one: Vec::new(), earlier: false, shown: Vec::new(), again: None }
     }
 }
 
@@ -332,6 +338,19 @@ impl Agents {
             && values.section == self.tab
             && values.id == profile.id
         {
+            // One that did not answer is asked again after a while.
+            if let Some((at, woken)) = &mut values.again {
+                let now = Instant::now();
+                if now < *at {
+                    if !*woken {
+                        *woken = true;
+                        waker.wake_after(at.saturating_duration_since(now) + Duration::from_millis(5));
+                    }
+                    return;
+                }
+                values.again = None;
+                values.asked.clear();
+            }
             // Asked with these names, or one that cannot tell.
             if values.earlier || values.asking.is_some() || values.asked == names {
                 return;
@@ -341,7 +360,7 @@ impl Agents {
             return;
         }
         let asking = Some(ask(connection, vec!["values".to_owned(), profile.id.clone()], waker));
-        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, one: Vec::new(), earlier: false, shown: Vec::new() });
+        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, one: Vec::new(), earlier: false, shown: Vec::new(), again: None });
     }
 
     /// Takes what came of the values asked; whether anything did.
@@ -351,7 +370,12 @@ impl Agents {
         if let Some(answer) = values.asking.as_ref().and_then(|rx| rx.try_recv().ok()) {
             values.asking = None;
             came = true;
+            let unknown = answer.as_ref().is_err_and(|why| why == crate::profiles::UNKNOWN);
+            let failed = answer.is_err() && !unknown;
             match answer.ok().as_deref().and_then(told_values) {
+                // It did not answer: asked again after a while, as one that
+                // tells.
+                None if failed => values.again = Some((Instant::now() + ASK_AGAIN, false)),
                 Some(told) => {
                     // What was asked alone and told since stays.
                     let mut told = told;
@@ -928,6 +952,26 @@ mod tests {
         page.sections[0].told(&list(""));
         page.refill_env();
         assert!(page.focus.is_none());
+    }
+
+    #[test]
+    fn a_computer_that_did_not_answer_the_values_is_asked_again_and_one_that_does_not_know_them_is_of_before() {
+        use crate::app::{agents::Section, connection::Connection};
+        for (answer, earlier) in [("This computer did not answer.", false), ("Cannot reach this computer.", false), (crate::profiles::UNKNOWN, true)] {
+            // A computer that is never reached: nothing is asked of a Core.
+            let connection = Connection::default();
+            connection.retire();
+            let mut page = Agents::new(vec![Section::new("local".into(), "This Mac".into(), connection, Some(Vec::new()))], crate::app::agents::Show::First);
+            let (tx, rx) = mpsc::channel();
+            tx.send(Err(answer.to_owned())).unwrap();
+            let mut values = Values::told(0, "claude@work", Vec::new());
+            values.asking = Some(rx);
+            page.values = Some(values);
+            assert!(page.poll_values());
+            let values = page.values.as_ref().unwrap();
+            assert_eq!(values.earlier, earlier, "{answer}");
+            assert_eq!(values.again.is_some(), !earlier, "{answer}");
+        }
     }
 
     #[test]
