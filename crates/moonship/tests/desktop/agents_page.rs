@@ -2042,3 +2042,31 @@ fn pictures_of_a_profiles_environment_its_ways_to_sign_in_and_saved() {
     to_variables(&mut app);
     picture(&mut app, &dir, &named("env-earlier"));
 }
+
+#[test]
+fn a_value_that_looks_like_an_issued_key_is_dotted_once_it_is_kept_and_so_is_one_a_name_like_a_keys_holds() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let file = profiles_file(&host.0).replace("environment = USED=19\n", "environment = USED=19 HTTPS_PROXY=http://proxy:3128 NPM_AUTHTOKEN=npm-1\n");
+    std::fs::write(host.0.join("config/profiles"), file).unwrap();
+    let mut app = on_work(&host, now);
+    // A name with a key's word in a part of it.
+    holds(&mut app, "agents-field env-value NPM_AUTHTOKEN ", " dotted | ");
+    see(&mut app, "\nbutton agents-eye local.claude@work NPM_AUTHTOKEN ");
+    // A value typed as an issued key begins is shown while it is typed,
+    // and dotted behind an eye once it is kept, whatever its name.
+    app.click("agents-field env-name +");
+    app.ask("commit SERVICE_URL");
+    send_key(&mut app, TAB, 0);
+    app.ask("commit sk-live-123");
+    holds(&mut app, "agents-field env-value +SERVICE_URL ", " | sk-live-123");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains(" SERVICE_URL=sk-live-123\n"));
+    holds(&mut app, "agents-field env-value SERVICE_URL ", " dotted | ");
+    see(&mut app, "\nbutton agents-eye local.claude@work SERVICE_URL ");
+    assert!(!app.scene().contains("sk-live-123") && !app.scene().contains("npm-1"), "{}", app.scene());
+    // Its eye shows it.
+    app.click("button agents-eye local.claude@work SERVICE_URL");
+    holds(&mut app, "agents-field env-value SERVICE_URL ", " | sk-live-123");
+}

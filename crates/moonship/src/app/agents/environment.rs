@@ -7,7 +7,7 @@
 //! dotted, has no eye, and its name is no field.
 use super::{Agents, Control, flag, page::Spot};
 use crate::app::{connection::Connection, projects::{array, text}, text_field::TextField};
-use crate::profiles::looks_secret;
+use crate::profiles::{hidden, looks_secret};
 use desktop::window::Waker;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -191,23 +191,31 @@ impl Agents {
         }
     }
 
-    /// Whether the value of the row `at` is drawn as dots: its name looks
-    /// like a key's and its eye is not pressed, or its value is not known.
-    /// What is typed is shown while it is typed.
+    /// Whether the value of `name` is hidden behind an eye: its name looks
+    /// like a key's, its value as it is known begins as an issued key's, or
+    /// its computer told it as hidden.
+    pub(super) fn secret(&self, name: &str) -> bool {
+        let told_hidden = self.adding.is_none() && self.values_of_chosen().is_some_and(|values| !values.earlier && values.told.iter().any(|(known, value)| known == name && value.is_none()));
+        looks_secret(name) || told_hidden || self.known_value(name).is_some_and(|value| hidden(name, &value))
+    }
+
+    /// Whether the value of the row `at` is drawn as dots: it is a key's
+    /// and its eye is not pressed, or its value is not known. What is typed
+    /// is shown while it is typed; once kept it follows the rule.
     pub(super) fn dotted(&self, at: usize) -> bool {
         let Some(row) = self.env.get(at) else { return false };
         let Some(name) = &row.held else { return false };
         if self.focus == Some(Spot::Field(Control::EnvValue(at as u16))) || row.refused.is_some() {
             return false;
         }
-        self.known_value(name).is_none() || (looks_secret(name) && !self.eye_open(name))
+        self.known_value(name).is_none() || (self.secret(name) && !self.eye_open(name))
     }
 
     /// Whether the row `at` has an eye: its name looks like a key's, and its
     /// value can be told. With it, whether it is pressed.
     pub(super) fn eye(&self, at: usize) -> Option<bool> {
         let name = self.env.get(at)?.held.as_ref()?;
-        let can = looks_secret(name) && self.tells_values() && (self.adding.is_none() || self.known_value(name).is_some());
+        let can = self.secret(name) && self.tells_values() && (self.adding.is_none() || self.known_value(name).is_some());
         can.then(|| self.eye_open(name))
     }
 
@@ -238,7 +246,7 @@ impl Agents {
         let Some(row) = self.env.get(at).filter(|_| self.adding.is_none()) else { return false };
         match &row.held {
             Some(name) => {
-                let shown = self.known_value(name).filter(|_| !looks_secret(name) || self.eye_open(name));
+                let shown = self.known_value(name).filter(|_| !self.secret(name) || self.eye_open(name));
                 match shown {
                     Some(shown) => row.value.value != shown,
                     None => !row.value.value.is_empty(),
@@ -343,7 +351,7 @@ impl Agents {
                             Some(known) => known.1 = Some(value),
                             None => values.told.push((name.clone(), Some(value))),
                         }
-                        if show && looks_secret(&name) && !values.shown.contains(&name) {
+                        if show && !values.shown.contains(&name) {
                             values.shown.push(name);
                         }
                     }
@@ -430,7 +438,7 @@ impl Agents {
                 self.env[at].name = TextField::new(name.clone(), false);
             }
             if self.focus != Some(Spot::Field(Control::EnvValue(at as u16))) {
-                let shown = self.known_value(&name).filter(|_| !looks_secret(&name) || self.eye_open(&name)).unwrap_or_default();
+                let shown = self.known_value(&name).filter(|_| !self.secret(&name) || self.eye_open(&name)).unwrap_or_default();
                 if self.env[at].value.value != shown {
                     self.env[at].value = TextField::new(shown, false);
                 }
@@ -493,7 +501,7 @@ impl Agents {
             (Some(held), Half::Value) => {
                 let known = self.known_value(held);
                 let unchanged = match &known {
-                    Some(known) if !looks_secret(held) || self.eye_open(held) => value == *known,
+                    Some(known) if !self.secret(held) || self.eye_open(held) => value == *known,
                     _ => value.is_empty(),
                 };
                 if unchanged {
@@ -627,7 +635,7 @@ impl Agents {
             self.refill_env();
             return;
         };
-        if looks_secret(&name) && self.env_removing != Some(at) {
+        if self.secret(&name) && self.env_removing != Some(at) {
             self.env_removing = Some(at);
             self.focus = Some(Spot::KeyKeep(at));
             return;

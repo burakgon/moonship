@@ -339,11 +339,27 @@ pub fn variable_name(name: &str) -> Result<(), String> {
 
 /// Whether the value of a variable called `name` may be a key, and is told
 /// only when it is asked for alone: one of the parts of its name between
-/// `_` is one of the words keys are named with, in any case.
-/// `ANTHROPIC_API_KEY` is, `KEYBOARD_LAYOUT` is not.
+/// `_` has in it, in any case, a word keys are named with, or is `AUTH` or
+/// `PAT`. More is hidden than is a key (`KEYBOARD_LAYOUT`): a value shown by
+/// mistake on a screen others see costs more than a press on its eye.
 pub fn looks_secret(name: &str) -> bool {
-    const WORDS: [&str; 9] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PWD", "AUTH", "CREDENTIAL", "CREDENTIALS"];
-    name.split('_').any(|part| WORDS.iter().any(|word| part.eq_ignore_ascii_case(word)))
+    const IN: [&str; 6] = ["KEY", "TOKEN", "SECRET", "PASSW", "PWD", "CREDENTIAL"];
+    const IS: [&str; 2] = ["AUTH", "PAT"];
+    name.split('_').any(|part| {
+        let part = part.to_ascii_uppercase();
+        IN.iter().any(|word| part.contains(word)) || IS.contains(&part.as_str())
+    })
+}
+
+/// The beginnings of the keys services issue, by which a value is a key
+/// whatever its variable is called.
+const ISSUED: [&str; 11] = ["sk-", "ghp_", "gho_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "AKIA", "AIza", "hf_"];
+
+/// Whether the variable `name` holding `value` is hidden until it is asked
+/// for alone: its name looks like a key's, or its value begins as keys that
+/// services issue do.
+pub fn hidden(name: &str, value: &str) -> bool {
+    looks_secret(name) || ISSUED.iter().any(|start| value.starts_with(start))
 }
 
 /// The options by which each agent is told which conversation to go on
@@ -906,14 +922,14 @@ fn named_values(text: &str, id: &str) -> Result<Vec<(String, String)>, String> {
 }
 
 /// What a window that shows the profile `id` of `text` is told of its
-/// variables, as JSON: each by its name with its value, or, where the name
-/// looks like a secret's, as hidden. The list every client gets names them
+/// variables, as JSON: each by its name with its value, or, where it may be
+/// a key (`hidden`), as hidden. The list every client gets names them
 /// alone; this is asked for one profile at a time.
 pub fn values(text: &str, id: &str) -> Result<String, String> {
     use crate::json::quoted;
     let told: Vec<String> = named_values(text, id)?
         .iter()
-        .map(|(name, value)| match looks_secret(name) {
+        .map(|(name, value)| match hidden(name, value) {
             true => format!(r#"{{"name":{},"hidden":true}}"#, quoted(name)),
             false => format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)),
         })
@@ -1729,12 +1745,23 @@ mod tests {
 
     #[test]
     fn a_name_looks_like_a_secrets_where_one_of_its_parts_is_a_word_keys_are_named_with() {
-        for secret in ["ANTHROPIC_API_KEY", "GITHUB_TOKEN", "token", "Db_Password", "MY_PASSWD", "PWD", "OPENAI_AUTH", "AWS_CREDENTIALS", "CREDENTIAL", "CLIENT_SECRET", "KEY"] {
+        // A part that has such a word in it, or is AUTH or PAT: more than
+        // keys are hidden, and that is accepted.
+        for secret in ["ANTHROPIC_API_KEY", "GITHUB_TOKEN", "token", "Db_Password", "MY_PASSWD", "PWD", "OPENAI_AUTH", "AWS_CREDENTIALS", "CREDENTIAL", "CLIENT_SECRET", "KEY", "NPM_AUTHTOKEN", "OPENAI_APIKEY", "GH_PAT", "KEYBOARD_LAYOUT", "MONKEY", "TOKENS", "SECRETARY", "PASSWORDS_FILE"] {
             assert!(looks_secret(secret), "{secret}");
         }
-        for plain in ["KEYBOARD_LAYOUT", "HTTPS_PROXY", "MONKEY", "AUTHOR", "TOKENS", "SECRETARY", "PASSWORDS_FILE", "USED", "", "_"] {
+        for plain in ["HTTPS_PROXY", "AUTHOR", "PATH", "PATCH_LEVEL", "USED", "", "_"] {
             assert!(!looks_secret(plain), "{plain}");
         }
+        // A value that begins as an issued key's is hidden whatever its name.
+        for value in ["sk-ant-1", "ghp_x", "gho_x", "ghs_x", "github_pat_x", "glpat-x", "xoxb-1", "xoxp-1", "AKIAXX", "AIzaXX", "hf_x"] {
+            assert!(hidden("SERVICE_URL", value), "{value}");
+        }
+        for value in ["http://proxy:3128", "sk", "skip-me", "akia", "", "1"] {
+            assert!(!hidden("SERVICE_URL", value), "{value}");
+        }
+        let text = "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x OPENAI_BASE=sk-1 GH_PAT=y\n";
+        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"x"},{"name":"OPENAI_BASE","hidden":true},{"name":"GH_PAT","hidden":true}]}"#);
     }
 
     #[test]
