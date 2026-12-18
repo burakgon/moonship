@@ -5069,6 +5069,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(element("picker-account-claude"), "Week 24% left"), app.debugDescription)
         XCTAssertTrue(holds(work, "Week 81% left"), work.debugDescription)
         XCTAssertTrue(holds(element("picker-account-pi"), "own key"), app.debugDescription)
+        // A profile of Work's sign-in has a row, and Work's reading.
+        XCTAssertTrue(holds(element("picker-account-claude@second"), "Week 81% left"), app.debugDescription)
         // Terminal only starts with nothing of an agent's.
         button("picker-terminal").tap()
         XCTAssertFalse(element("new-tab-arguments").exists || element("new-tab-model").exists, app.debugDescription)
@@ -5228,6 +5230,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(rings, "Claude Code · Work, Week 81% left"), rings.debugDescription)
         XCTAssertTrue(holds(rings, "Claude Code, Week 24% left"), rings.debugDescription)
         XCTAssertTrue(holds(rings, "Codex, Week used up"), rings.debugDescription)
+        // Second signs in as Work does: one reading, one ring (0.27).
+        XCTAssertFalse((rings.value as? String ?? "").contains("Second"), rings.debugDescription)
         capture("The list's rings", fold: false)
         rings.tap()
         XCTAssertTrue(element("usage-claude@work").waitForExistence(timeout: 5), app.debugDescription)
@@ -5235,6 +5239,7 @@ final class Flows: XCTestCase {
             XCTAssertTrue(said(words).exists, words)
         }
         XCTAssertTrue(element("usage-codex").exists && element("usage-claude").exists)
+        XCTAssertFalse(element("usage-claude@second").exists, app.debugDescription)
         XCTAssertEqual(element("usage-left-out").label, "Pi runs on its own key.")
         let age = element("usage-age")
         XCTAssertTrue(age.label.hasPrefix("Usage, ") && age.label.contains(" · "), age.label)

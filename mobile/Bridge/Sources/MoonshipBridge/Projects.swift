@@ -158,10 +158,14 @@ public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
     /// What people read: "Claude Code", "Claude Code · Work".
     public let title: String
     public let name, arguments, model, effort: String
+    /// The profile whose plan reading this one's is (0.27): the first of
+    /// those that sign in with one folder and the same variables. Its own
+    /// id where it is alone, or where the computer does not say.
+    public let usageOf: String
 
     public init(
         id: String, agent: String, title: String = "", name: String = "", arguments: String = "", model: String = "",
-        effort: String = ""
+        effort: String = "", usageOf: String = ""
     ) {
         self.id = id
         self.agent = agent
@@ -170,12 +174,13 @@ public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
         self.arguments = arguments
         self.model = model
         self.effort = effort
+        self.usageOf = usageOf.isEmpty ? id : usageOf
     }
 
     /// What follows the `@` of its id: none for the agent as it is.
     public var slug: String { id.firstIndex(of: "@").map { String(id[id.index(after: $0)...]) } ?? "" }
 
-    private enum Key: String, CodingKey { case id, agent, title, name, arguments, model, effort }
+    private enum Key: String, CodingKey { case id, agent, title, name, arguments, model, effort, usageOf }
 
     /// One of an agent this app does not know, or without an id of that
     /// agent's, is not read; members it does not know are left unread.
@@ -187,9 +192,12 @@ public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
         guard AgentName.interactive.contains(agent), id == agent || id.hasPrefix(agent + "@") && id.count > agent.count + 1,
             id.utf8.count <= 256, !id.contains(where: { $0.isWhitespace || $0.isNewline })
         else { throw BridgeFailure.malformed }
+        // Another of the same agent, or none.
+        let usageOf = text(.usageOf)
         self.init(
             id: id, agent: agent, title: text(.title), name: text(.name), arguments: text(.arguments),
-            model: text(.model), effort: text(.effort))
+            model: text(.model), effort: text(.effort),
+            usageOf: usageOf == agent || usageOf.hasPrefix(agent + "@") && usageOf.utf8.count <= 256 ? usageOf : "")
     }
 
     /// The profiles of an answer to `profiles` (tag 62); nil where it has none.

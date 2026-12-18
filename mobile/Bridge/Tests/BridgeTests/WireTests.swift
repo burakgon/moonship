@@ -232,6 +232,16 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
         id: "claude@work", agent: "claude", title: "Claude Code · Work", name: "Work", arguments: "--chrome",
         model: "claude-haiku-5-5", effort: "high"))
     #expect(list[1].slug == "work" && list[0].slug == "" && list[2].title == "Codex")
+    #expect(list.map(\.usageOf) == ["claude", "claude@work", "codex"])
+    // Whose plan reading each one's is (0.27); one of another agent's is its own.
+    let reading = #"""
+        {"version":1,"workspaces":[],"agents":["claude"],"profiles":[
+        {"id":"claude@work","agent":"claude","signIn":"claude@work","usageOf":"claude@work"},
+        {"id":"claude@two","agent":"claude","signIn":"claude@work","usageOf":"claude@work"},
+        {"id":"claude@odd","agent":"claude","usageOf":"codex"}]}
+        """#
+    let shared = try #require(try ProjectCatalog(reading: Data(reading.utf8)).profiles)
+    #expect(shared.map(\.usageOf) == ["claude@work", "claude@work", "claude@odd"])
     // Inside the whole list, where workspaces share a folder.
     let whole = #"{"version":1,"workspaces":[],"agents":[],"workspaceCatalog":{"version":1,"workspaces":[],"agents":[],"profiles":[]}}"#
     #expect(try ProjectCatalog(reading: Data(whole.utf8)).profiles == [])

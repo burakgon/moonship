@@ -193,6 +193,19 @@ private final class StartPickerMarker {}
         let many = (1...6).map { AgentProfile(id: "claude@\($0)", agent: "claude", title: "C \($0)", name: "\($0)") }
         for profile in many { plans[profile.id] = plans["claude"] }
         #expect(UsageList.rings(many, plans: plans).map(\.id) == ["claude@1", "claude@2", "claude@3", "claude@4"])
+        // Two profiles of one sign-in are one reading, named by the first (0.27).
+        let shared = [
+            AgentProfile(id: "claude", agent: "claude", title: "Claude Code"),
+            AgentProfile(id: "claude@two", agent: "claude", title: "Claude Code · Two", name: "Two", usageOf: "claude@work"),
+            AgentProfile(id: "claude@work", agent: "claude", title: "Claude Code · Work", name: "Work"),
+            AgentProfile(id: "agy@two", agent: "agy", title: "Antigravity · Two", name: "Two", usageOf: "agy"),
+            AgentProfile(id: "agy", agent: "agy", title: "Antigravity"),
+        ]
+        plans["claude@two"] = plans["claude@work"]
+        plans["agy@two"] = plans["agy"]
+        #expect(UsageList.readings(shared).map(\.id) == ["claude", "claude@work", "agy"])
+        #expect(UsageList.rings(shared, plans: plans).map(\.id) == ["claude", "claude@work"])
+        #expect(UsageList.leftOut(shared, plans: plans, bundle: english) == "Antigravity is not signed in.")
         // No reading anywhere: no rings, nothing to say.
         #expect(UsageList.rings(profiles, plans: [:]).isEmpty && UsageList.leftOut(profiles, plans: [:]).isEmpty)
         let tr = try #require(Bundle.main.path(forResource: "tr", ofType: "lproj").flatMap(Bundle.init(path:)))

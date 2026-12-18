@@ -3,9 +3,19 @@ import SwiftUI
 
 /// What a computer's heading and its Usage sheet show of its accounts.
 enum UsageList {
-    /// The accounts whose plan has windows to show, in the computer's order.
+    /// One profile for each plan reading (0.27): two that sign in with one
+    /// folder are one reading, named by the profile the other reads as.
+    static func readings(_ profiles: [AgentProfile]) -> [AgentProfile] {
+        var seen = Set<String>()
+        return profiles.filter { seen.insert($0.usageOf).inserted }.map { first in
+            profiles.first { $0.id == first.usageOf } ?? first
+        }
+    }
+
+    /// The profiles whose plan has windows to show, one for each reading,
+    /// in the computer's order.
     static func shown(_ profiles: [AgentProfile], plans: [String: PlanReading]) -> [AgentProfile] {
-        profiles.filter { plans[$0.id].map { $0.problem == nil && !$0.windows.isEmpty } == true }
+        readings(profiles).filter { plans[$0.id].map { $0.problem == nil && !$0.windows.isEmpty } == true }
     }
 
     /// The heading's rings: of the accounts shown, the first four.
@@ -16,7 +26,7 @@ enum UsageList {
     /// One quiet sentence for the accounts left out that can say why: one
     /// signed out, one on its own key.
     static func leftOut(_ profiles: [AgentProfile], plans: [String: PlanReading], bundle: Bundle = .main) -> String {
-        profiles.compactMap { profile -> String? in
+        readings(profiles).compactMap { profile -> String? in
             switch plans[profile.id]?.problem {
             case .signedOut?: String(localized: "\(profile.title) is not signed in.", bundle: bundle)
             case .unsupported? where ["pi", "opencode"].contains(profile.agent):
