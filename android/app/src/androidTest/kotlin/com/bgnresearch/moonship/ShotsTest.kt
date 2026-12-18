@@ -1571,7 +1571,8 @@ internal class ShotsTest : ProjectClient() {
     }
 
     /** The window's scene (scene.py of road-0240's phones, run with `sample` in its place): orbit with four agents and two
-     * tasks, one with two Helpers; atlas; notes without an agent; a second computer that is away. */
+     * tasks, one with two Helpers; atlas; ledger with names that begin alike, agents silent as yet and one that ended; notes
+     * without an agent; a second computer that is away. */
     private fun scene(): Computer {
         fixture()
         ui.runOnUiThread { fleet.settings.selectTheme(theme) }
@@ -1580,8 +1581,9 @@ internal class ShotsTest : ProjectClient() {
             waitFor("the scene", 60_000) {
                 val host = fleet.saved.first()
                 val all = host.projects.listing.workspaces
-                (all.map { it.project } + all.map { it.name }).containsAll(listOf("orbit", "Skip idle frames", "Flaky test", "atlas", "notes")) &&
-                    host.sessions.values.count { it.facts.app.isNotEmpty() && it.facts.status.isNotEmpty() } >= 9
+                (all.map { it.project } + all.map { it.name }).containsAll(listOf("orbit", "Skip idle frames", "Flaky test", "atlas", "ledger", "notes")) &&
+                    host.sessions.values.count { it.facts.app.isNotEmpty() && it.facts.status.isNotEmpty() } >= 11 &&
+                    host.sessions.values.any { it.facts.exitStatus != null }
             }
         } catch (missing: AssertionError) {
             capture("scene-missing")
@@ -1612,6 +1614,22 @@ internal class ShotsTest : ProjectClient() {
         }))
         Thread.sleep(800)
         capture("list-$theme")
+        // Further down: ledger, notes, and the computer that is away.
+        val away = ui.runOnUiThread { fleet.saved.last().id }
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("computer-$away"))
+        Thread.sleep(800)
+        capture("list-down-$theme")
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-" + ui.runOnUiThread {
+            host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
+        }))
+        // Beside the work, the row of what is open there has its soft face.
+        if (ui.onAllNodesWithTag("wide").fetchSemanticsNodes().isEmpty()) return
+        val fix = host.terminal("Fix the list of projects")
+        ui.onNodeWithTag("agent-row-$fix").performClick()
+        waitFor("its Terminal beside") { fleet.selected === host && host.selected == fix }
+        ui.onNodeWithTag("agent-row-$fix").assertIsSelected()
+        Thread.sleep(1_200)
+        capture("list-open-$theme")
     }
 
     /** Folded, a project stays so when the app is ended and started again; an agent's row opens its Terminal. */
