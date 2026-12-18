@@ -52,9 +52,12 @@ public struct ProjectCatalog: ProjectResponse {
     /// The computer lists its agents' conversations and resumes one
     /// (`projects conversations`, `projects resume`).
     public private(set) var conversations = false
+    /// The agents as they are set up there (0.25), in its order; nil from a
+    /// computer of before profiles, where agents start as they always did.
+    public private(set) var profiles: [AgentProfile]?
 
     private enum Key: String, CodingKey {
-        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations
+        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -75,6 +78,9 @@ public struct ProjectCatalog: ProjectResponse {
         agents = try list.decode([String].self, forKey: .agents)
         named = try list.decodeIfPresent(Bool.self, forKey: .named) ?? false
         conversations = try list.decodeIfPresent(Bool.self, forKey: .conversations) == true
+        if list.contains(.profiles) {
+            profiles = (try? list.decode(Lossy<AgentProfile>.self, forKey: .profiles))?.items ?? []
+        }
     }
 
     /// A catalog as a computer writes it, read for a connection of its own:
@@ -102,6 +108,80 @@ public struct ProjectCatalog: ProjectResponse {
                 item.terminals.allSatisfy({ $0 != 0 && terminals.insert($0).inserted })
             else { throw BridgeFailure.malformed }
         }
+    }
+}
+
+/// An agent as it is set up on a computer (0.25): `claude`, Claude Code as
+/// it is installed, or `claude@work`, with a home, arguments, a model and
+/// an effort of its own. Where its program and home are is the computer's
+/// alone: they are not kept here.
+public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
+    public let id: String
+    /// The agent's program as the app knows it: claude, codex, agy, pi, opencode.
+    public let agent: String
+    /// What people read: "Claude Code", "Claude Code · Work".
+    public let title: String
+    public let name, arguments, model, effort: String
+
+    public init(
+        id: String, agent: String, title: String = "", name: String = "", arguments: String = "", model: String = "",
+        effort: String = ""
+    ) {
+        self.id = id
+        self.agent = agent
+        self.title = title.isEmpty ? AgentName.title(agent) : title
+        self.name = name
+        self.arguments = arguments
+        self.model = model
+        self.effort = effort
+    }
+
+    /// What follows the `@` of its id: none for the agent as it is.
+    public var slug: String { id.firstIndex(of: "@").map { String(id[id.index(after: $0)...]) } ?? "" }
+
+    private enum Key: String, CodingKey { case id, agent, title, name, arguments, model, effort }
+
+    /// One of an agent this app does not know, or without an id of that
+    /// agent's, is not read; members it does not know are left unread.
+    public init(from decoder: any Decoder) throws {
+        let list = try decoder.container(keyedBy: Key.self)
+        func text(_ key: Key) -> String { (try? list.decodeIfPresent(String.self, forKey: key)) ?? "" }
+        let agent = text(.agent)
+        let id = text(.id)
+        guard AgentName.interactive.contains(agent), id == agent || id.hasPrefix(agent + "@") && id.count > agent.count + 1,
+            id.utf8.count <= 256, !id.contains(where: { $0.isWhitespace || $0.isNewline })
+        else { throw BridgeFailure.malformed }
+        self.init(
+            id: id, agent: agent, title: text(.title), name: text(.name), arguments: text(.arguments),
+            model: text(.model), effort: text(.effort))
+    }
+
+    /// The profiles of an answer to `profiles` (tag 62); nil where it has none.
+    public static func list(reading text: String) -> [AgentProfile]? {
+        struct Answer: Decodable { let profiles: Lossy<AgentProfile> }
+        return (try? JSONDecoder().decode(Answer.self, from: Data(text.utf8)))?.profiles.items
+    }
+}
+
+/// A list read member by member: one that cannot be read is left out.
+struct Lossy<Element: Decodable & Sendable>: Decodable, Sendable {
+    let items: [Element]
+    /// Whatever stands there, read past.
+    private struct Skip: Decodable {
+        init(from decoder: any Decoder) throws {}
+    }
+
+    init(from decoder: any Decoder) throws {
+        var list = try decoder.unkeyedContainer()
+        var items = [Element]()
+        while !list.isAtEnd {
+            if let item = try? list.decode(Element.self) {
+                items.append(item)
+            } else if (try? list.decode(Skip.self)) == nil {
+                break
+            }
+        }
+        self.items = items
     }
 }
 
@@ -261,10 +341,12 @@ public struct StartedWorkspace: ProjectResponse, Equatable {
 extension Bridge {
     /// Starts a workspace with `projects create` (a branch and folder of its
     /// own, from the base `key`) or `projects share` (the same folder, `key`
-    /// nil). An empty `name` with a task lets the computer name it. Never
-    /// sent again by itself: only a taken name is worth another try.
+    /// nil). An empty `name` with a task lets the computer name it; `choice`
+    /// is what is said with the agent: `--model M --effort E`. Never sent
+    /// again by itself: only a taken name is worth another try.
     public func start(
-        from item: ProjectWorkspace, name: String, base key: Data?, latest: Bool, agent: String?, task: String?
+        from item: ProjectWorkspace, name: String, base key: Data?, latest: Bool, agent: String?, task: String?,
+        choice: [String] = []
     ) async throws -> StartedWorkspace {
         var args: [String]
         if let key {
@@ -273,7 +355,7 @@ extension Bridge {
         } else {
             args = [name]
         }
-        if let agent, !agent.isEmpty { args += ["--agent", agent] }
+        if let agent, !agent.isEmpty { args += ["--agent", agent] + choice }
         if let task, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard task.utf8.count <= 16_384, !task.utf8.contains(0), agent?.isEmpty == false else {
                 throw WorkspaceIssue.invalid

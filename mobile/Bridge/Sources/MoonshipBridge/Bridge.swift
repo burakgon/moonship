@@ -185,7 +185,7 @@ public final class Bridge {
             case .document(let call) where call.update == nil:
                 blocksRecovery = false
                 blocksUpgrade = single
-            case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat:
+            case .scroll, .programs, .agentOverview, .agentTurn, .history, .inbox, .chat, .usage:
                 blocksRecovery = false
                 blocksUpgrade = single
             default:

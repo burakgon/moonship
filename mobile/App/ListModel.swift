@@ -30,6 +30,10 @@ enum WorkspaceState: Int, Comparable {
     var user = ""
     /// What a computer without Moonship's projects calls its one row.
     var plain: (name: String, aside: String)?
+    /// The Terminals started through another profile than their agent's
+    /// own, with that profile's title (0.25): said where the maker's name
+    /// would be.
+    var profiles: [TerminalID: String] = [:]
     var words = ChatWords.shared
 
     private static let shells: Set<String> = [
@@ -130,7 +134,16 @@ enum WorkspaceState: Int, Comparable {
 
     private func mark(_ id: TerminalID) -> String? { facts[id].flatMap(AgentName.maker)?.program }
 
-    private func name(_ id: TerminalID) -> String { ReviewSource.visible(facts[id]?.displayName ?? "Terminal \(id)") }
+    /// The maker's name, or the title of the profile it was started through.
+    private func maker(_ id: TerminalID) -> String? {
+        facts[id].flatMap(AgentName.maker).map { profiles[id] ?? $0.title }
+    }
+
+    private func name(_ id: TerminalID) -> String {
+        let name = facts[id]?.displayName ?? "Terminal \(id)"
+        let maker = facts[id].flatMap(AgentName.maker)?.title
+        return ReviewSource.visible(name == maker ? self.maker(id) ?? name : name)
+    }
 
     private func agent(_ id: TerminalID, now: UInt64?) -> ListAgent {
         let name = name(id)
@@ -138,12 +151,12 @@ enum WorkspaceState: Int, Comparable {
         if facts[id]?.exitStatus != nil { line = String(localized: "Ended") }
         // One that said nothing is told of by its maker's name, if the row
         // does not say that already.
+        let maker = maker(id)
         if line == name || line.isEmpty {
-            let maker = facts[id].flatMap(AgentName.maker)?.title
             line = maker.flatMap { $0 == name ? nil : $0 } ?? ""
         }
         return ListAgent(
-            id: id, mark: mark(id), name: name, line: ReviewSource.visible(line), ago: ago(id, now: now),
+            id: id, mark: mark(id), maker: maker, name: name, line: ReviewSource.visible(line), ago: ago(id, now: now),
             state: state(of: id), inferred: facts[id]?.inferred == true)
     }
 
@@ -284,6 +297,9 @@ struct ListAgent: Identifiable {
     let id: TerminalID
     /// The program its maker's mark goes by; none for any other.
     let mark: String?
+    /// Its maker's name, or its profile's title where it was started
+    /// through another profile than its agent's own.
+    var maker: String?
     let name: String
     /// How much of its name it shares with another one's in its project.
     var shared = 0

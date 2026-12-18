@@ -18,9 +18,12 @@ extension Computer {
     var tabOrder: [TerminalID] { projects.row(for: selected)?.terminals ?? layout.ordered }
 
     /// Opens an agent as a new tab in the workspace of the tab in front.
-    func openAgent(_ program: String) {
+    func openAgent(_ program: String) { openAgent(words: [program]) }
+
+    /// Opens an agent by the words of `open`: `agent:claude@work --model …`.
+    func openAgent(words: [String]) {
         let folder = selectedTerminal?.workspaceFolder ?? ""
-        open(.open([program], folder))
+        open(.open(words, folder))
     }
 }
 
@@ -30,6 +33,12 @@ struct TabStrip: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @State private var choosing = false
+    @State private var after: (() -> Void)?
+    /// How wide the column of the tabs is: the popover is no wider.
+    @State private var column: CGFloat = 400
+    private var wide: Bool { widthClass == .regular }
 
     private struct Tab: Identifiable {
         let id: TerminalID
@@ -105,6 +114,7 @@ struct TabStrip: View {
             if host.online { newTab.padding(.trailing, 4) }
         }
         .frame(height: 44)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
     }
 
     @ViewBuilder private func tab(_ item: Tab) -> some View {
@@ -167,56 +177,36 @@ struct TabStrip: View {
         }
     }
 
-    @ViewBuilder private var newTab: some View {
-        if host.selectedTerminal?.pendingOpen != nil || host.workspaceOpening != nil {
-            ProgressView().controlSize(.small).frame(width: 40, height: 44)
-                .accessibilityLabel("Opening workspace").accessibilityIdentifier("terminal-opening")
-        } else {
-            Menu {
-                Button("Terminal", systemImage: "apple.terminal") { fleet.newTerminal(on: host) }
-                if host.profile.mode == .moonship {
-                    ForEach(host.installedAgents, id: \.self) { agent in
-                        // Where the computer can talk with it, as a chat first.
-                        if host.canChat(agent) {
-                            Button {
-                                host.openAgent("chat:" + AgentName.chatName(agent))
-                            } label: {
-                                Text(verbatim: AgentName.title(agent))
-                                Text("Chat")
-                                Image(systemName: ConversationForm.chat.symbol)
-                            }
-                            Button {
-                                host.openAgent(agent)
-                            } label: {
-                                Text(verbatim: AgentName.title(agent))
-                                Text("Terminal")
-                                Image(systemName: "sparkle")
-                            }
-                        } else {
-                            Button(AgentName.title(agent), systemImage: "sparkle") { host.openAgent(agent) }
-                        }
-                    }
-                    Divider()
-                    if host.resumes {
-                        Button {
-                            fleet.panel = .resume(host.id)
-                        } label: {
-                            // In two lines, as the agents above: this menu
-                            // breaks a longer one inside a word.
-                            Text("Resume…")
-                            Text("An earlier conversation")
-                            Image(systemName: "clock.arrow.circlepath")
-                        }
-                    }
-                    Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
+    /// "+": a Terminal at once where the computer has no Moonship, else the
+    /// sheet New tab (a popover on a wide screen).
+    private var newTab: some View {
+        ZStack {
+            if host.selectedTerminal?.pendingOpen != nil || host.workspaceOpening != nil {
+                ProgressView().controlSize(.small).frame(width: 40, height: 44)
+                    .accessibilityLabel("Opening workspace").accessibilityIdentifier("terminal-opening")
+            } else {
+                Button {
+                    if host.profile.mode == .moonship { choosing = true } else { fleet.newTerminal(on: host) }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 17, weight: .regular)).foregroundStyle(Ink.secondary)
+                        .frame(width: 40, height: 44).contentShape(.rect)
                 }
-            } label: {
-                Image(systemName: "plus").font(.system(size: 17, weight: .regular)).foregroundStyle(Ink.secondary)
-                    .frame(width: 40, height: 44).contentShape(.rect)
+                .buttonStyle(.plain)
+                .disabled(!host.canInteract)
+                .accessibilityLabel("New tab").accessibilityIdentifier("workspace-new-tab")
             }
-            .menuIndicator(.hidden)
-            .disabled(!host.canInteract)
-            .accessibilityLabel("New tab").accessibilityIdentifier("workspace-new-tab")
+        }
+        .popover(isPresented: $choosing, arrowEdge: .top) {
+            NewTabSheet(host: host, popover: wide ? min(400, max(280, column - 16)) : nil) { next in
+                after = next
+                choosing = false
+            }
+            .onDisappear {
+                // What was chosen opens once the sheet is away.
+                let next = after
+                after = nil
+                next?()
+            }
         }
     }
 }

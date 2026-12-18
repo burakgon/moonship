@@ -118,6 +118,10 @@ struct Theme: Codable, Hashable, Identifiable {
 
     @MainActor private static var tints = [UInt64: Color]()
     var sheet: Color { Color(rgb: background) }
+    /// A sheet over part of the terminal: the theme's own ground, but in
+    /// OLED, where that is the terminal's black, the cards' surface, so
+    /// that the sheet has an edge.
+    var raisedSheet: Color { background == 0 ? Ink.card : sheet }
     /// What lies on the terminal's ground (the tab in front, keys, hairlines):
     /// its text colour mixed into that ground, so it fits every theme.
     var onGround: Color { Color(rgb: foreground).opacity(0.09) }

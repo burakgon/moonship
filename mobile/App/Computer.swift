@@ -125,6 +125,11 @@ final class Computer: Identifiable {
     var expanded = false
     var providers = [String]()
     @ObservationIgnored var lastModels = [String: ModelSelection]()
+    /// What the plan behind each profile had left when last read, by the
+    /// profile's id: shown at once the next time, while it is asked again.
+    var plans = [String: PlanReading]()
+    /// Each agent's models as this computer last listed them, by agent.
+    var modelLists = [String: [ModelChoice]]()
     var errorCount = 0
     var health = ConnectionHealth()
     var firstScreenMs: Int?
@@ -1435,6 +1440,7 @@ final class Computer: Identifiable {
             errorCount = 0
             health = ConnectionHealth()
             lastModels = [:]
+            modelLists = [:]
             temporaryCredential = nil
             pendingStorage = nil
             for terminal in terminals.values { terminal.keyboard = false }

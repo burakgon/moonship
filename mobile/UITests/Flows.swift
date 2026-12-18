@@ -3546,6 +3546,15 @@ final class Flows: XCTestCase {
         app.descendants(matching: .any)[identifier].firstMatch
     }
 
+    /// How agents open from "+": the sheet's control, remembered on the
+    /// phone from one flow to the next, so always said.
+    private func openAgents(as form: String) {
+        let control = element("new-tab-form")
+        XCTAssertTrue(control.waitForExistence(timeout: 4), app.debugDescription)
+        let segment = control.buttons[form].firstMatch
+        if !segment.isSelected { segment.tap() }
+    }
+
     /// The window's scene of 0.24 (MS_TEST_SCENE=list): orbit with four
     /// agents in its own folder, a task with two Helpers and one that failed,
     /// atlas with one done, notes with a shell only.
@@ -3875,7 +3884,8 @@ final class Flows: XCTestCase {
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         button("new-workspace-agent").tap()
-        button("Claude Code").tap()
+        // With profiles the item carries what the plan has left under the name.
+        app.buttons.matching(NSPredicate(format: "label == 'Claude Code' OR label BEGINSWITH 'Claude Code,'")).firstMatch.tap()
         // A chat, until the person chooses the Terminal.
         let form = element("new-workspace-form")
         XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
@@ -3992,7 +4002,7 @@ final class Flows: XCTestCase {
         }
         try startProjectFixture()
         button("workspace-new-tab").tap()
-        app.buttons["Terminal"].firstMatch.tap()
+        button("new-tab-terminal").tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -4115,7 +4125,7 @@ final class Flows: XCTestCase {
         }
         try startProjectFixture()
         button("workspace-new-tab").tap()
-        app.buttons["Terminal"].firstMatch.tap()
+        button("new-tab-terminal").tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -4171,7 +4181,7 @@ final class Flows: XCTestCase {
         try startProjectFixture()
         for (program, name) in [("codex", "Codex"), ("agy", "Antigravity")] {
             button("workspace-new-tab").tap()
-            app.buttons["Terminal"].firstMatch.tap()
+            button("new-tab-terminal").tap()
             let grid = app.descendants(matching: .any).matching(
                 NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
             ).firstMatch
@@ -4224,8 +4234,10 @@ final class Flows: XCTestCase {
         try startProjectFixture()
         func plus(_ agent: String, _ form: String, picture: String? = nil) {
             button("workspace-new-tab").tap()
+            // How agents open from the sheet, then the agent's row.
+            openAgents(as: form)
             let item = app.buttons.matching(
-                NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", agent, form)
+                NSPredicate(format: "identifier BEGINSWITH 'new-tab-' AND label BEGINSWITH %@", agent)
             ).firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
             if let picture { capture(picture, fold: false) }
@@ -4305,7 +4317,7 @@ final class Flows: XCTestCase {
         capture("New tab with chats", fold: false)
         // Typed in a shell, as most people start it: the tab's program is the
         // shell, and only the agent's own word names it.
-        app.buttons["Terminal"].firstMatch.tap()
+        button("new-tab-terminal").tap()
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
@@ -4414,7 +4426,8 @@ final class Flows: XCTestCase {
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         button("new-workspace-agent").tap()
-        button("Claude Code").tap()
+        // With profiles the item carries what the plan has left under the name.
+        app.buttons.matching(NSPredicate(format: "label == 'Claude Code' OR label BEGINSWITH 'Claude Code,'")).firstMatch.tap()
         let form = element("new-workspace-form")
         XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
         form.buttons["Chat"].tap()
@@ -4754,6 +4767,276 @@ final class Flows: XCTestCase {
         capture(large ? "Long chat held, largest type" : "Long chat held", fold: false)
     }
 
+    // MARK: "+" of 0.25: profiles (MS_TEST_PROFILES=1)
+
+    private func startProfiles(turkish: Bool = false, large: Bool = false) throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROFILES"] == "1" else {
+            throw XCTSkip("Use the profiles' stand-ins (MS_TEST_PROFILES=1).")
+        }
+        try start(turkish: turkish, large: large)
+    }
+
+    /// Waits until an element's value holds these words.
+    @discardableResult private func holds(_ element: XCUIElement, _ words: String, timeout: TimeInterval = 20) -> Bool {
+        XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", words), object: element)],
+            timeout: timeout) == .completed
+    }
+
+    /// Runs a line in a new Terminal of the computer, and waits for words on
+    /// its screen: what the stand-ins wrote down is read there. The line is
+    /// typed as `found''=`, so that its own echo never holds the words.
+    private func computer(_ line: String, shows words: String) -> Bool {
+        let line = line.replacingOccurrences(of: "found=", with: "found''=")
+        button("workspace-new-tab").tap()
+        button("new-tab-terminal").tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20), app.debugDescription)
+        button("keyboard").tap()
+        app.typeText(line + "\n")
+        let seen = holds(grid, words)
+        if !seen { XCTFail("\(line): \(grid.value ?? "")") }
+        return seen
+    }
+
+    /// A chat's agent starts with its first message: one, with the folder
+    /// trusted where it asks.
+    private func firstMessage() {
+        let field = element("chat-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        write("Hello", in: field)
+        let allow = element("ask-allow")
+        if allow.waitForExistence(timeout: 15) { press(allow) }
+        XCTAssertTrue(said("You said: Hello").waitForExistence(timeout: 30), app.debugDescription)
+    }
+
+    /// The control "Open as" of the options.
+    private func openAs(_ form: String) {
+        let control = element("new-tab-open-as")
+        XCTAssertTrue(control.waitForExistence(timeout: 4), app.debugDescription)
+        let segment = control.buttons[form].firstMatch
+        if !segment.isSelected { segment.tap() }
+    }
+
+    /// The options of a profile, from "+".
+    private func options(_ id: String) {
+        button("workspace-new-tab").tap()
+        button("new-tab-options-" + id).tap()
+        XCTAssertTrue(element("new-tab-start").waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// Chooses in one of the options' menus.
+    private func choose(_ menu: String, _ item: String) {
+        button(menu).tap()
+        button(item).tap()
+    }
+
+    /// "+" shows each profile with what its plan has left; a press starts
+    /// it in its own home, in a Terminal or as a chat as the control says.
+    func testThePlusShowsEachProfileWithItsPlanAndAPressStartsIt() throws {
+        try startProfiles()
+        button("workspace-new-tab").tap()
+        let work = element("new-tab-profile-claude@work")
+        XCTAssertTrue(work.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(work.label, "Claude Code · Work")
+        XCTAssertTrue(holds(element("new-tab-profile-claude"), "Week 24% left"), app.debugDescription)
+        XCTAssertTrue(holds(work, "signed out"), work.debugDescription)
+        XCTAssertTrue(holds(element("new-tab-profile-codex"), "Week used up"), app.debugDescription)
+        XCTAssertTrue(button("new-tab-options-claude@work").exists && button("new-tab-resume").exists)
+        XCTAssertTrue(button("new-tab-browser").exists && button("new-tab-terminal").exists)
+        capture("New tab", fold: false)
+        openAgents(as: "Terminal")
+        work.tap()
+        XCTAssertTrue(work.waitForNonExistence(timeout: 5), app.debugDescription)
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(holds(grid, "Stand-in Claude Code in a terminal"), app.debugDescription)
+        XCTAssertTrue(computer("[ $(grep -c work-home ~/started) = 1 ] && echo found=one", shows: "found=one"))
+        // As a chat now: the control is remembered.
+        button("workspace-new-tab").tap()
+        openAgents(as: "Chat")
+        element("new-tab-profile-claude@work").tap()
+        firstMessage()
+        XCTAssertTrue(computer("grep work-home ~/started | grep -q stream-json && echo found=chat", shows: "found=chat"))
+    }
+
+    /// The options start one with its own model, effort and arguments, which
+    /// the profile keeps; a refused start leaves the sheet with the reason;
+    /// back to Default starts it with neither, and the profile names neither.
+    func testTheOptionsStartOneWithAModelEffortAndArgumentsAndGoBackToDefault() throws {
+        try startProfiles()
+        options("claude@work")
+        XCTAssertTrue(app.staticTexts["Signed out on this computer. Start it in a Terminal to sign in."].exists)
+        let field = element("new-tab-arguments")
+        field.tap()
+        field.typeText("--resume x")
+        button("new-tab-start").tap()
+        let refusal = element("new-tab-refusal")
+        XCTAssertTrue(refusal.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(refusal.label.contains("picks the conversation"), refusal.label)
+        capture("Refused", fold: false)
+        XCTAssertTrue(button("new-tab-start").isEnabled)
+        // Another model and effort, and arguments with a space in a quote.
+        field.tap()
+        field.buttons.firstMatch.tap()
+        field.typeText("--add-dir '/a b'")
+        XCTAssertEqual(field.value as? String, "--add-dir '/a b'")
+        choose("new-tab-model", "Haiku 5.5")
+        choose("new-tab-effort", "Low")
+        openAs("Chat")
+        capture("Options", fold: false)
+        button("new-tab-start").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 15), app.debugDescription)
+        firstMessage()
+        XCTAssertTrue(
+            computer(
+                "grep work-home ~/started | grep -q -e \"--add-dir /a b.*--model claude-haiku-5-5 --effort low\" && echo found=all",
+                shows: "found=all"))
+        XCTAssertTrue(computer("grep -q resume ~/started || echo found=none", shows: "found=none"))
+        // The profile's own from now on.
+        button("workspace-new-tab").tap()
+        XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "Haiku 5.5 · Low"), app.debugDescription)
+        // Back to the agent's own choice, refused for its arguments: the
+        // profile keeps its model.
+        button("new-tab-options-claude@work").tap()
+        choose("new-tab-model", "Default")
+        XCTAssertFalse(element("new-tab-effort").exists)
+        let again = element("new-tab-arguments")
+        again.tap()
+        again.typeText("--resume x")
+        button("new-tab-start").tap()
+        XCTAssertTrue(element("new-tab-refusal").waitForExistence(timeout: 15), app.debugDescription)
+        app.navigationBars["Claude Code · Work"].buttons.firstMatch.tap()
+        XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "Haiku 5.5 · Low"), app.debugDescription)
+        // And then said: the start alone takes it back, in a Terminal.
+        button("new-tab-options-claude@work").tap()
+        choose("new-tab-model", "Default")
+        openAs("Terminal")
+        button("new-tab-start").tap()
+        XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(computer("grep work-home ~/started | tail -1 | grep -q -e --model -e --effort || echo found=neither", shows: "found=neither"))
+        XCTAssertTrue(computer("grep -q -e model -e effort ~/config/profiles || echo found=unnamed", shows: "found=unnamed"))
+        button("workspace-new-tab").tap()
+        let work = element("new-tab-profile-claude@work")
+        XCTAssertTrue(holds(work, "signed out"), work.debugDescription)
+        XCTAssertFalse((work.value as? String ?? "").contains("Haiku"), work.debugDescription)
+    }
+
+    /// A workspace made with a profile and a model starts through that
+    /// profile, and its row in the list says the profile's title
+    /// (MS_TEST_PROFILES=1 MS_TEST_PROJECTS=1).
+    func testAWorkspaceStartsThroughAProfileAndItsRowSaysSo() throws {
+        try startProfiles()
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECTS"] == "1" else {
+            throw XCTSkip("Use the projects fixture too (MS_TEST_PROJECTS=1).")
+        }
+        showList()
+        button("new-workspace").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        button("new-workspace-agent").tap()
+        let work = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Claude Code · Work'")).firstMatch
+        XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
+        work.tap()
+        let form = element("new-workspace-form")
+        XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
+        form.buttons["Terminal"].tap()
+        XCTAssertTrue(element("new-workspace-model").waitForExistence(timeout: 20), app.debugDescription)
+        choose("new-workspace-model", "Haiku 5.5")
+        choose("new-workspace-effort", "High")
+        field.tap()
+        field.typeText("Profile task")
+        capture("New workspace with a profile", fold: false)
+        button("start-workspace").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertTrue(
+            computer(
+                "grep work-home ~/started | grep -q -e '--model claude-haiku-5-5 --effort high' && echo found=made",
+                shows: "found=made"))
+        XCTAssertTrue(computer("grep -q 'model = claude-haiku-5-5' ~/config/profiles && echo found=named", shows: "found=named"))
+        showList()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Claude Code · Work'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+        capture("The list names the profile", fold: false)
+        // Another, back at Default: the profile named Haiku 5.5 since the first.
+        showList()
+        button("new-workspace").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        let model = element("new-workspace-model")
+        XCTAssertTrue(model.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(model.label.contains("Haiku 5.5"), model.label)
+        choose("new-workspace-model", "Default")
+        XCTAssertFalse(element("new-workspace-effort").exists)
+        field.tap()
+        field.typeText("Default task")
+        capture("New workspace back at Default", fold: false)
+        button("start-workspace").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Default task"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertTrue(
+            computer(
+                "sleep 2; grep work-home ~/started | tail -1 | grep -q -e --model -e --effort || echo found=neither",
+                shows: "found=neither"))
+        XCTAssertTrue(computer("grep -q -e model -e effort ~/config/profiles || echo found=unnamed", shows: "found=unnamed"))
+    }
+
+    /// The sheet and the options, for the pictures: the plans read, a
+    /// profile signed in and one signed out.
+    private func lookAtTheNewTabSheet(_ name: String) {
+        button("workspace-new-tab").tap()
+        XCTAssertTrue(holds(element("new-tab-profile-claude"), "24"), app.debugDescription)
+        holds(element("new-tab-profile-codex"), "Week")
+        capture(name, fold: false)
+        button("new-tab-options-claude").tap()
+        XCTAssertTrue(element("new-tab-plan").waitForExistence(timeout: 10), app.debugDescription)
+        capture(name + ", options", fold: false)
+        // The way back of the sheet's own bar, named by the page's title.
+        app.navigationBars["Claude Code"].buttons.firstMatch.tap()
+        button("new-tab-options-claude@work").tap()
+        XCTAssertTrue(element("new-tab-start").waitForExistence(timeout: 5), app.debugDescription)
+        capture(name + ", options signed out", fold: false)
+    }
+
+    func testTheNewTabSheetLooks() throws {
+        try startProfiles()
+        lookAtTheNewTabSheet("New tab")
+    }
+
+    func testTheNewTabSheetAtTheLargestType() throws {
+        try startProfiles(large: true)
+        lookAtTheNewTabSheet("New tab, largest type")
+    }
+
+    func testTheNewTabSheetInTurkish() throws {
+        try startProfiles(turkish: true)
+        lookAtTheNewTabSheet("New tab in Turkish")
+    }
+
+    /// A computer of before profiles (MS_TEST_BIN of 0.24): a row for each
+    /// agent, no options, nothing of a plan, started as 0.24 did.
+    func testAComputerOfBeforeProfilesStartsItsAgentsAsBefore() throws {
+        try startProfiles()
+        button("workspace-new-tab").tap()
+        let codex = element("new-tab-agent-codex")
+        XCTAssertTrue(codex.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(element("new-tab-agent-claude").exists)
+        let more = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'new-tab-options-' OR identifier BEGINSWITH 'new-tab-profile-'"))
+        XCTAssertEqual(more.count, 0, app.debugDescription)
+        capture("New tab of before", fold: false)
+        openAgents(as: "Terminal")
+        codex.tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(holds(grid, "Stand-in Codex in a terminal"), app.debugDescription)
+        XCTAssertTrue(computer("grep -q '^codex ' ~/started && echo found=codex", shows: "found=codex"))
+    }
+
     /// Text in view whose words contain these.
     private func said(_ words: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
@@ -4825,7 +5108,7 @@ final class Flows: XCTestCase {
     /// "Resume…, An earlier conversation" in the + at the end of the tabs.
     private func openResumeSheet(picture: String? = nil) {
         button("workspace-new-tab").tap()
-        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume…'")).firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "identifier == 'new-tab-resume'")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
         if let picture { capture(picture, fold: false) }
         item.tap()
@@ -4996,7 +5279,7 @@ final class Flows: XCTestCase {
         try XCTSkipIf(ProcessInfo.processInfo.environment["MS_TEST_CONVERSATIONS"] == "1", "Without conversations.")
         try startProjectFixture()
         button("workspace-new-tab").tap()
-        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume…'")).firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "identifier == 'new-tab-resume'")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 4), app.debugDescription)
         item.tap()
         XCTAssertTrue(

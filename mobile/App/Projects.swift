@@ -37,7 +37,10 @@ final class Projects {
     private(set) var groups: [Group] = []
     private var labels = [Data: String]()
     private(set) var ungrouped: [TerminalID] = []
-    private(set) var catalog: ProjectCatalog?
+    private(set) var catalog: ProjectCatalog? { didSet { profiles = catalog?.profiles } }
+    /// The computer's profiles (0.25), as its list has them or as it told
+    /// them since; nil for a computer of before them.
+    var profiles: [AgentProfile]?
     private(set) var failure: String?
     private(set) var saving = false
     /// What comes next for each workspace, as last read in this connection.
