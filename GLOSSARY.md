@@ -14,7 +14,7 @@ _Avoid_: session, block, space, workspace, process
 A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Disconnecting keeps the Terminals on that computer running.
 
 **Computers**
-The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the foot of the Sidebar, Go ▸ Computers… or a computer's heading.
+The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the bar at the bottom, Go ▸ Computers… or a computer's heading.
 
 **Project**
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
@@ -52,6 +52,10 @@ The card between the Sidebar and the optional right panel. It shows the tabs and
 **Right panel**:
 Changes or Files of the workspace in front, beside the Main area.
 _Avoid_: inspector, drawer
+
+**Bar at the bottom**:
+One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers and Settings at its start, then what each plan of that computer's Profiles has left. A setting turns it off; Computers and Settings then stand at the Sidebar's foot.
+_Avoid_: status bar, footer
 
 **Search**:
 The one field that finds workspaces, tabs, files, commands and development servers on every connected computer.

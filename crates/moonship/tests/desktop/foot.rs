@@ -111,7 +111,10 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_the_agents
     assert_eq!(card[1] + card[3], foot[1] - 12, "{scene}");
     // Under the pointer, the row of the start card in words.
     assert_eq!(tip_of(&mut app, chips[0].1), "Claude Code · Work: Week 81% left · Opus week 59% left");
-    assert!(tip_of(&mut app, chips[2].1).starts_with("Claude Code · Out: Week used up"));
+    // Where the row says when it resets, so does the tip: under a quarter.
+    let tip = tip_of(&mut app, chips[1].1);
+    assert!(tip.starts_with("Claude Code · Low: Week 12% left · resets ") && tip.ends_with(" · Opus week 59% left"), "{tip}");
+    assert!(tip_of(&mut app, chips[2].1).starts_with("Claude Code · Out: Week used up · resets "));
     assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
     // A press opens the Agents card.
     app.click("foot-plan local.claude@low");
@@ -192,6 +195,25 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     app.ask("resize 500 560");
     until(|| !app.scene().contains("\nfoot-plan ") && !app.scene().contains("\nfoot-more "));
     assert!(app.scene().contains("\nbutton settings "));
+}
+
+#[test]
+fn a_computer_brought_in_front_shows_its_plans_in_place_of_those_of_the_one_before() {
+    let pair = Pair::new();
+    computer(&pair.here, &plan(&pair.here, "work", "Work", 19));
+    computer(&pair.there, &plan(&pair.there, "lab", "Lab", 88));
+    let mut app = window(&pair.here, true);
+    until(|| app.row("studio.Orbit").is_some());
+    let shown = |app: &mut App| chips(app).into_iter().map(|(id, _, words)| format!("{id} {words}")).collect::<Vec<_>>();
+    until(|| shown(&mut app) == ["local.claude@work plain Work 81%"]);
+    app.click("workspace studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    until(|| shown(&mut app) == ["studio.claude@lab waiting Lab 12%"]);
+    app.click("workspace local.Orbit");
+    see(&mut app, "active-computer local ");
+    until(|| shown(&mut app) == ["local.claude@work plain Work 81%"]);
+    // Each was asked once: back within five minutes, what was read stands.
+    assert_eq!((asked(&pair.here), asked(&pair.there)), (1, 1));
 }
 
 #[test]
