@@ -254,12 +254,29 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents-refused local.claude@work ");
     picture(&mut app, &dir, &named("agents-refused"));
-    // The form that adds an account.
+    // The form that makes a profile: empty, filled as the mock-up draws
+    // it, with a sign-in of its own, and after Duplicate….
     app.click("button agents-add local");
     see(&mut app, "\nagents-form add ");
-    app.ask("commit Office");
-    picture(&mut app, &dir, &named("agents-add"));
-    send_key(&mut app, ESCAPE, 0);
+    see(&mut app, "\nagents-new ");
+    picture(&mut app, &dir, &named("agents-form-empty"));
+    app.ask("commit Nightly");
+    app.click("agents-field new-program");
+    app.ask("commit ~/bin/claude-nightly");
+    app.click("agents-field new-arguments");
+    app.ask("commit --verbose");
+    app.click("agents-field add");
+    picture(&mut app, &dir, &named("agents-form-filled"));
+    app.click("button agents-new-sign-in local.own");
+    holds(&mut app, "button agents-form-add ", " | Add and sign in…");
+    picture(&mut app, &dir, &named("agents-form-own"));
+    leave_form(&mut app);
+    app.click("agents-account local.claude@work");
+    settled(&mut app);
+    app.click("button agents-duplicate local.claude@work");
+    see(&mut app, "\nagents-form add ");
+    picture(&mut app, &dir, &named("agents-form-duplicate"));
+    leave_form(&mut app);
     // Another computer's tab.
     if app.scene().contains("\nagents-tab studio ") {
         app.click("agents-tab studio");
@@ -274,10 +291,45 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     open_page(&mut app);
     app.click("agents-account local.claude@work");
     picture(&mut app, &dir, &named("agents-700"));
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    app.ask("commit Nightly");
+    picture(&mut app, &dir, &named("agents-form-700"));
+    leave_form(&mut app);
     send_key(&mut app, ESCAPE, 0);
     app.ask("resize 1360 850");
     until(|| !app.scene().contains("\nagents page "));
     picture(&mut app, &dir, &named("bar"));
+    drop(app);
+    // The form on a computer of before 0.27.
+    let pair = Pair::earlier("0.26");
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    terminal_in(&pair.there, "Ingest", "Shell");
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    std::fs::write(pair.here.0.join("config/settings"), format!("theme = {theme}\n")).unwrap();
+    let mut app = window(&pair.here, now, (1360, 850));
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    open_page(&mut app);
+    holds(&mut app, "agents-account studio.claude ", " | Claude Code | ");
+    app.click("button agents-add studio");
+    see(&mut app, "\nagents-form add studio ");
+    app.ask("commit Remote");
+    picture(&mut app, &dir, &named("agents-form-earlier"));
+}
+
+/// Leaves the form: Esc asks once where something was typed.
+#[track_caller]
+fn leave_form(app: &mut App) {
+    for _ in 0..3 {
+        if !app.scene().contains("\nagents-form add ") {
+            return;
+        }
+        send_key(app, ESCAPE, 0);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    until(|| !app.scene().contains("\nagents-form add "));
 }
 
 /// Waits until no change of the page is on its way, so that the next is
@@ -968,7 +1020,8 @@ fn a_profiles_program_and_each_of_its_variables_are_changed_alone_on_its_compute
     app.click("agents-account local.claude@work");
     see(&mut app, "\nagents-detail local.claude@work ");
     holds(&mut app, "agents-caption local.claude@work ", " | Profile");
-    holds(&mut app, "agents-says local.claude@work ", "/.local/bin/claude");
+    // Its path, its start left out where it is too long, as a lab's is.
+    holds(&mut app, "agents-says local.claude@work ", "/bin/claude");
     holds(&mut app, "agents-version local.claude@work ", " | 2.1.352 | ");
     // A program that is not there is refused under its field, in the
     // computer's words, and nothing is written.
@@ -1116,7 +1169,8 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     holds(&mut app, "button agents-new-sign-in local.claude ", " chosen | Personal's");
     holds(&mut app, "agents-says local.claude@work ", " | Uses the plan Personal is signed in to.");
     holds(&mut app, "button agents-form-add local", " | Add profile");
-    holds(&mut app, "agents-says local.claude@work ", " | Kept on this Mac: every window and phone starts it the same.");
+    let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    holds(&mut app, "agents-says local.claude@work ", &format!(" | Kept on {place}: every window and phone starts it the same."));
     app.click("button agents-new-sign-in local.own");
     holds(&mut app, "agents-says local.claude@work ", " | Signs in apart, in ~/.config/moonship/homes/claude-nightly.");
     holds(&mut app, "button agents-form-add local", " | Add and sign in…");

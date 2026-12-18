@@ -756,7 +756,7 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     until(|| {
         let file = profiles_file(&host);
         let work = file.split("\n\n").find(|part| part.starts_with("[claude@work]")).unwrap_or_default().to_owned();
-        work.starts_with("[claude@work]\nname = Work\nprogram = ") && !work.contains("model") && !work.contains("effort")
+        work.starts_with("[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nprogram = ") && !work.contains("model") && !work.contains("effort")
     });
     until(|| app.new_tab().len() > 3);
     widen_on(&mut app, "Claude Code · Work");
