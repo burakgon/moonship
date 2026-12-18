@@ -542,6 +542,9 @@ pub struct AgentPicker {
     door: Option<Door>,
     /// The profile it opened on: "New profile…" is for its agent.
     opened_on: Option<String>,
+    /// The profile it was opened on where its computer had not listed it
+    /// yet: its row is taken once it is listed, unless another was gone to.
+    wanted: Option<String>,
     /// Agents open as chats, where they can be.
     chat: bool,
     hover: Option<Part>,
@@ -578,6 +581,7 @@ impl AgentPicker {
         };
         (this.model, this.effort) = (chosen.model.clone(), chosen.effort.clone());
         this.opened_on = chosen.profile.clone();
+        this.wanted = chosen.profile.clone().filter(|id| this.row_of(id).is_none());
         this.ask_profiles(view);
         this.ask(view);
         this
@@ -619,6 +623,7 @@ impl AgentPicker {
             found_top: 0,
             door: None,
             opened_on: None,
+            wanted: None,
             chat: false,
             hover: None,
             asked: None,
@@ -778,6 +783,11 @@ impl AgentPicker {
         };
         if untouched {
             self.at_set_up();
+        }
+        // The profile it was opened on, listed only now: what is chosen of
+        // it stays the page's.
+        if let Some(row) = self.wanted.as_deref().and_then(|id| self.row_of(id)) {
+            (self.at, self.wanted) = (row, None);
         }
         self.keep_column();
         self.refind();
@@ -955,6 +965,7 @@ impl AgentPicker {
 
     /// Highlights another row: an account starts as it is set up.
     fn go_to(&mut self, row: Row) {
+        self.wanted = None;
         if self.at == row {
             return;
         }
@@ -2640,6 +2651,20 @@ mod tests {
         assert_eq!(picker.model, "claude-opus-5-5");
         picker.follow_chosen(&chosen("claude@other", "claude-sonnet-5"));
         assert_eq!(picker.model, "claude-opus-5-5");
+        // Opened on a profile before its computer had listed any: its row
+        // is taken once it is listed, with what the page chose of it.
+        let mut picker = AgentPicker::new(Connection::default(), Offers::default(), Use::Choose, Rect::default());
+        (picker.wanted, picker.model) = (Some("claude@work".into()), "claude-opus-5-5".into());
+        assert!(picker.at == Row::Shell);
+        picker.take_listed(offers(vec![work("claude-haiku-5-5")]));
+        assert!(picker.at == Row::Account(0) && picker.wanted.is_none());
+        assert_eq!(picker.model, "claude-opus-5-5");
+        // Unless another row was gone to meanwhile.
+        let mut picker = AgentPicker::new(Connection::default(), Offers::default(), Use::Choose, Rect::default());
+        picker.wanted = Some("claude@work".into());
+        picker.go_to(Row::Shell);
+        picker.take_listed(offers(vec![work("claude-haiku-5-5")]));
+        assert!(picker.at == Row::Shell);
     }
 
     #[test]
