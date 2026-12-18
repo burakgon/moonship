@@ -635,7 +635,7 @@ fn return_with_a_profile_signed_out_opens_its_sign_in_keeps_the_words_and_starts
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
-    let signing = "Signing in, in a Terminal: Return starts once it is";
+    let signing = "Finish the sign-in in its Terminal, then press Return";
     for (n, form) in ["As a Chat", "In a Terminal"].into_iter().enumerate() {
         new_card(&mut app);
         pick(&mut app, "agent", form);
@@ -2442,7 +2442,7 @@ fn pictures_of_the_page() {
     app.ask(RETURN);
     until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
     app.ask("command 81");
-    see(&mut app, " Signing in, in a Terminal: Return starts once it is\n");
+    see(&mut app, " Finish the sign-in in its Terminal, then press Return\n");
     std::thread::sleep(std::time::Duration::from_millis(300));
     shoot(&mut app, "signing-in");
 }

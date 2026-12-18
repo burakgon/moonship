@@ -1033,7 +1033,7 @@ impl NewWorkspace {
         }
         if self.signed_out().is_some() {
             // The chip names it; the words wait on the page for it.
-            let says = if self.signing { "Signing in, in a Terminal: Return starts once it is" } else { "Not signed in: Return opens its sign-in" };
+            let says = if self.signing { "Finish the sign-in in its Terminal, then press Return" } else { "Not signed in: Return opens its sign-in" };
             return Some((says.into(), false));
         }
         if let Some(source) = self.source.as_ref().filter(|_| !self.names && (!self.branching() || self.place == Place::Folder)) {
@@ -1899,7 +1899,7 @@ mod tests {
         // Once a Return opened its sign-in, the page says that it did; of
         // another profile it says nothing of the kind.
         let card = card.signing_in(Some("claude"));
-        assert_eq!(card.note(), Some(("Signing in, in a Terminal: Return starts once it is".into(), false)));
+        assert_eq!(card.note(), Some(("Finish the sign-in in its Terminal, then press Return".into(), false)));
         let card = card.signing_in(Some("claude@work"));
         assert_eq!(card.note().map(|(says, _)| says).as_deref(), Some("Not signed in: Return opens its sign-in"));
         // Signed in, it is the profile as ever.
