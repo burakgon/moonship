@@ -418,12 +418,7 @@ private fun Form(fleet: Fleet, form: StartForm) {
         color = if (note.second) ink.danger else ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
     Spacer(Modifier.height(14.dp))
     val start = t(R.string.start)
-    Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(17.dp))
-        .background(if (form.ready) ink.text else ink.text.copy(alpha = .2f))
-        .clickable(enabled = form.ready, role = Role.Button) { fleet.start(form) }
-        .semantics { contentDescription = start }.testTag("new-start"), contentAlignment = Alignment.Center) {
-        Text(start, color = ink.base, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-    }
+    MainButton(start, "new-start", form.ready) { fleet.start(form) }
 }
 
 @Composable

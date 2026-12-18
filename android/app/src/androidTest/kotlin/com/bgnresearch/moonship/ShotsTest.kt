@@ -1965,7 +1965,8 @@ internal class ShotsTest : ProjectClient() {
         // The profile's own from now on: what a press starts says it.
         waitFor("the profile's own model", 20_000) { host.agentProfiles?.first { it.id == "claude@work" }?.model == haiku }
         press("workspace-new-tab")
-        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Haiku 5.5 · Low") }
+        // Its arguments go with every start, and its row says them after the model.
+        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Haiku 5.5 · Low · --chrome") }
         Thread.sleep(400)
         capture("new-tab-model-plan-$theme")
         // Back to the agent's own choice: the start takes it back.
@@ -1980,7 +1981,7 @@ internal class ShotsTest : ProjectClient() {
         val plain = computer(host, "echo named=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --model -e --effort) kept=$(grep -c -e model -e effort ~/config/profiles) chrome=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --chrome)")
         assertTrue(plain, "named=0 kept=0 chrome=1" in plain)
         press("workspace-new-tab")
-        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Default") }
+        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Default · --chrome") }
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 
@@ -2124,6 +2125,9 @@ internal class ShotsTest : ProjectClient() {
         plans27(host)
         press("workspace-new-tab")
         waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex", "pi")) }
+        // A profile with arguments says them after what a press starts; one without says no more.
+        ui.waitUntil(10_000) { told("new-tab-profile-claude@work").endsWith("Default · --chrome") }
+        assertTrue(told("new-tab-profile-claude"), told("new-tab-profile-claude").endsWith("Default"))
         Thread.sleep(800)
         capture("plus-sheet-$theme")
         for (id in listOf("claude@work", "codex", "pi")) {
@@ -2235,6 +2239,9 @@ internal class ShotsTest : ProjectClient() {
         waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
         press("new-agent")
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("picker-claude@work").fetchSemanticsNodes().isNotEmpty() }
+        // Its own arguments under its name; none under one without.
+        ui.onNodeWithTag("picker-arguments-claude@work", useUnmergedTree = true).assertExists()
+        ui.onNodeWithTag("picker-arguments-claude", useUnmergedTree = true).assertDoesNotExist()
         click("picker-claude@work")
         val haiku = model(host, "claude", "Haiku 5.5")
         click("new-model")
@@ -2260,6 +2267,8 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(800)
         capture("picker-new-$theme")
     }
+
+
 }
 
 /** The titles of the made-up archive (sample.py's ARCHIVED). */

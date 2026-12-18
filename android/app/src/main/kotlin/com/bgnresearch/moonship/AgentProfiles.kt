@@ -177,6 +177,13 @@ internal object AgentStarts {
         else -> startsWith(profile, models)
     }
 
+    /** A row's second line: what a press starts, then the profile's own arguments, which go with every start; nothing more
+     * where it has none. */
+    fun withArguments(starts: String, profile: AgentProfile): String {
+        val arguments = profile.arguments.trim()
+        return if (arguments.isEmpty()) starts else if (starts.isEmpty()) arguments else "$starts · $arguments"
+    }
+
     /** What TalkBack hears of a profile's row after its title: the plan in 0.25's words or the short ones, then what a press
      * starts. */
     fun spoken(plan: String?, left: PlanLeft, starts: String) =

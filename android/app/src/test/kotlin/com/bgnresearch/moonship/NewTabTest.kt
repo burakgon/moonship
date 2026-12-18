@@ -112,6 +112,14 @@ class NewTabTest {
 
     /** Under a profile's name, what a press starts: its model and effort, the model as its id until the models list names it,
      * "Default" where it names none, and "Not signed in" where it cannot start. */
+    @Test fun aRowSaysTheProfilesArgumentsAfterWhatAPressStarts() {
+        val plain = AgentProfile("claude@work", "claude", "Claude Code · Work", "Work")
+        assertEquals("Default", AgentStarts.withArguments("Default", plain))
+        val chrome = AgentProfile("claude@work", "claude", "Claude Code · Work", "Work", arguments = " --chrome ")
+        assertEquals("Default · --chrome", AgentStarts.withArguments("Default", chrome))
+        assertEquals("Haiku 5.5 · Low · --chrome", AgentStarts.withArguments("Haiku 5.5 · Low", chrome))
+    }
+
     @Test fun aRowSaysWhatAPressStarts() {
         assertEquals("opus · High", AgentStarts.startsWith(work, null))
         assertEquals("Opus · High", AgentStarts.startsWith(work, models))

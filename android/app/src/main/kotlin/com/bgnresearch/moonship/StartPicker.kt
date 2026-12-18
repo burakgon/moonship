@@ -132,7 +132,10 @@ private fun PickerRow(host: Computer, profile: AgentProfile, chosen: Boolean, sa
     val left = host.planLeft(profile, say)
     val faint = if (reading?.problem == PlanReading.Problem.SignedOut) .5f else 1f
     val tall = largeText
-    val value = PlanWords.row(reading, say)?.first ?: (left as? PlanLeft.Said)?.words.orEmpty()
+    val value = listOf(PlanWords.row(reading, say)?.first ?: (left as? PlanLeft.Said)?.words.orEmpty(), profile.arguments.trim())
+        .filter { it.isNotEmpty() }.joinToString(", ")
+    // The profile's own arguments, which go with every start; what the one chosen starts with is under the list.
+    val arguments = profile.arguments.trim()
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = choose)
         .semantics(mergeDescendants = true) {
             contentDescription = profile.title
@@ -147,6 +150,8 @@ private fun PickerRow(host: Computer, profile: AgentProfile, chosen: Boolean, sa
                 if (profile.account.isNotEmpty()) Text(profile.account, color = ink.muted, fontSize = 17.sp, lineHeight = 22.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
+            if (arguments.isNotEmpty()) Text(codeAfter(arguments, 0), Modifier.testTag("picker-arguments-" + profile.id), color = ink.muted,
+                fontSize = 14.sp, lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (tall) PlanShare(left)
         }
         if (!tall) {

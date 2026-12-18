@@ -120,8 +120,8 @@ private fun NewTabList(fleet: Fleet, sheet: NewTab, chat: Boolean, form: (Boolea
 /** A row of one line: a sign in the list's column of signs, and its name. */
 @Composable
 private fun Plain(tag: String, name: String, sign: @Composable () -> Unit, modifier: Modifier = Modifier, press: () -> Unit) {
-    Row(modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = press).testTag(tag)
-        .padding(start = 20.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp))
+        .clickable(role = Role.Button, onClick = press).testTag(tag).padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { sign() }
         Spacer(Modifier.width(14.dp))
         Text(name, fontSize = 17.sp, lineHeight = 22.sp, color = ink.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -173,18 +173,20 @@ private fun ProfileRow(host: Computer, profile: AgentProfile, say: Words, first:
     val reading = host.reading(profile)
     val left = host.planLeft(profile, say)
     val starts = AgentStarts.pressStarts(profile, reading, host.modelLists[profile.agent], say)
-    val value = AgentStarts.spoken(PlanWords.row(reading, say)?.first, left, starts)
+    val line = AgentStarts.withArguments(starts, profile)
+    val value = AgentStarts.spoken(PlanWords.row(reading, say)?.first, left, line)
     val faint = if (reading?.problem == PlanReading.Problem.SignedOut) .5f else 1f
     val tall = largeText
     val label = t(R.string.new_tab_options, profile.title)
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+    // A press, and the keyboard's band, cover a rounded part set in from the sheet's edges, the sliders one of their own.
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         // Said as one: its name, then what its plan has left and what it starts. Each part has a tag for the flows alone.
         Row(Modifier.weight(1f).heightIn(min = 60.dp).then(if (first != null) Modifier.focusRequester(first) else Modifier)
-            .clickable(role = Role.Button, onClick = press).testTag("new-tab-profile-" + profile.id)
+            .clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = press).testTag("new-tab-profile-" + profile.id)
             .semantics(mergeDescendants = true) {
                 contentDescription = profile.title
                 stateDescription = value
-            }.padding(start = 20.dp, end = 6.dp, top = if (tall) 8.dp else 6.dp, bottom = if (tall) 8.dp else 6.dp),
+            }.padding(start = 12.dp, end = 12.dp, top = if (tall) 8.dp else 6.dp, bottom = if (tall) 8.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             AgentTile(profile.program, 30.dp, Modifier.alpha(faint))
             Spacer(Modifier.width(14.dp))
@@ -194,8 +196,8 @@ private fun ProfileRow(host: Computer, profile: AgentProfile, say: Words, first:
                     if (profile.account.isNotEmpty()) Text(profile.account, color = ink.muted, fontSize = 17.sp, lineHeight = 22.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                 }
-                Text(starts, Modifier.testTag("new-tab-starts-" + profile.id), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp,
-                    maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
+                Text(codeAfter(line, line.length - profile.arguments.trim().length), Modifier.testTag("new-tab-starts-" + profile.id), color = ink.muted, fontSize = 14.sp,
+                    lineHeight = 19.sp, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
                 if (tall) PlanShare(left, Modifier.padding(top = 4.dp).testTag("new-tab-plan-" + profile.id))
             }
             if (!tall) {
@@ -203,11 +205,10 @@ private fun ProfileRow(host: Computer, profile: AgentProfile, say: Words, first:
                 PlanShare(left, Modifier.testTag("new-tab-plan-" + profile.id).clearAndSetSemantics {})
             }
         }
-        Box(Modifier.width(44.dp).fillMaxHeight().clickable(role = Role.Button, onClick = options)
+        Box(Modifier.width(44.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = options)
             .semantics { contentDescription = label }.testTag("new-tab-options-" + profile.id), contentAlignment = Alignment.Center) {
             Glyph(G.SlidersHorizontal, tint = ink.muted, size = 21.dp)
         }
-        Spacer(Modifier.width(10.dp))
     }
 }
 
@@ -250,13 +251,7 @@ private fun AskedFirst(fleet: Fleet, sheet: NewTab, page: StartOptions) {
             }
             val open = t(R.string.open)
             val ready = host.interactive && !page.sending
-            Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(18.dp))
-                .background(if (ready) ink.text else ink.text.copy(alpha = .2f))
-                .clickable(enabled = ready, role = Role.Button) { begin(fleet, sheet, page, AgentStarts.options(profile, chat, chosen, choices.hasModels)) }
-                .semantics { contentDescription = open }.testTag("new-tab-start"), contentAlignment = Alignment.Center) {
-                if (page.sending) CircularProgressIndicator(Modifier.size(20.dp), color = ink.base, strokeWidth = 2.dp)
-                else Text(open, color = ink.base, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            }
+            MainButton(open, "new-tab-start", ready, page.sending) { begin(fleet, sheet, page, AgentStarts.options(profile, chat, chosen, choices.hasModels)) }
         }
     }
 }

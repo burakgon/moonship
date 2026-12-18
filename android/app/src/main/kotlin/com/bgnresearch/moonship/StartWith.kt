@@ -14,11 +14,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
@@ -143,3 +147,23 @@ internal fun ProfileHead(program: AgentProgram, profile: String, modifier: Modif
 /** The profile, as people read it after the agent's name: its name, else what follows the `@` of its id; none for the agent
  * as it is. */
 internal val AgentProfile.account get() = name.ifEmpty { slug }
+
+/** [line] with the profile's arguments, which stand after [lead] characters, in the code font, a little smaller so that
+ * both sit as one line. */
+internal fun codeAfter(line: String, lead: Int): AnnotatedString = buildAnnotatedString {
+    append(line)
+    if (lead in 0 until line.length) addStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.94.em), lead, line.length)
+}
+
+/** The main button of a sheet: white on the dark inks, dark on the light, its words bold; faint while it cannot be pressed,
+ * turning while what it asked is on its way. One for every start, as 0.25's sheet drew it. */
+@Composable
+internal fun MainButton(label: String, tag: String, ready: Boolean, busy: Boolean = false, modifier: Modifier = Modifier, press: () -> Unit) {
+    Box(modifier.fillMaxWidth().heightIn(min = 50.dp).clip(RoundedCornerShape(17.dp))
+        .background(if (ready) ink.text else ink.text.copy(alpha = .2f))
+        .clickable(enabled = ready, role = Role.Button, onClick = press)
+        .semantics { contentDescription = label }.testTag(tag), contentAlignment = Alignment.Center) {
+        if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = ink.base, strokeWidth = 2.dp)
+        else Text(label, color = ink.base, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+    }
+}
