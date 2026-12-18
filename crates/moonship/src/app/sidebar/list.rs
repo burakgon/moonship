@@ -1039,7 +1039,7 @@ impl Bar {
             return match piece {
                 Piece::Computers => Some(Action::Computers),
                 Piece::Settings => Some(Action::Settings),
-                Piece::Plan(_) | Piece::More => Some(Action::Agents),
+                Piece::Plan(_) | Piece::More | Piece::Updates => Some(Action::Agents),
                 Piece::Servers => Some(Action::Servers),
                 // Another computer's is a sign: its setting is its own.
                 Piece::Awake => self.foot.awake_here().then_some(Action::Awake),

@@ -6,8 +6,9 @@ use crate::made_up::{agent, claude};
 
 /// Claude Code as the window asks it what its plan has left: `USED` of its
 /// week, as the profile's environment says, and a line in `plans-asked`
-/// each time it is asked.
+/// each time it is asked. Asked its version, it says it.
 const PLAN: &str = r#"#!/bin/sh
+[ "$1" = --version ] && { echo '2.1.352 (Claude Code)'; exit 0; }
 echo "${USED-none}" >> "$HOME/plans-asked"
 resets=$(/bin/date -u -v+2d '+%Y-%m-%dT06:00:00+00:00')
 while IFS= read -r line; do

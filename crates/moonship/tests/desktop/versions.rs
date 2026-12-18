@@ -500,3 +500,157 @@ fn the_plans_words_give_way_to_the_version_and_nothing_overlaps_in_the_narrowest
     }
     answered(&host);
 }
+
+/// What the bar at the window's bottom says of the updates of the computer
+/// in front: how many, and what each would change; none where it says none.
+fn bar_updates(app: &mut App) -> Option<(usize, String)> {
+    let line = line(app, "foot-updates updates ");
+    let said = line.strip_prefix("foot-updates updates ")?.splitn(5, ' ').nth(4)?.to_owned();
+    let (count, tip) = said.split_once(' ')?;
+    Some((count.parse().ok()?, tip.to_owned()))
+}
+
+/// Waits until the bar says that of the updates.
+#[track_caller]
+fn bar_says(app: &mut App, said: Option<(usize, &str)>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while bar_updates(app).as_ref().map(|(count, tip)| (*count, tip.as_str())) != said {
+        assert!(std::time::Instant::now() < deadline, "the bar never says {said:?}: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// How often the stand-ins in `home` were asked their version.
+fn asked_versions(home: &Path) -> usize {
+    std::fs::read_to_string(home.join("versions.log")).unwrap_or_default().lines().filter(|line| line.split(' ').nth(1) == Some("--version")).count()
+}
+
+#[test]
+fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_an_update_to_its_end() {
+    let host = Client::new();
+    claude(&host.0, "2.1.352", "2.1.360");
+    codex(&host.0, "0.178.0", "0.179.0");
+    // A second profile of Claude Code runs the same program: one update.
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), "[claude@work]\nname = Work\n").unwrap();
+    let mut app = window(&host);
+    app.ask("focus in");
+    bar_says(&mut app, Some((2, "Claude Code 2.1.352 → 2.1.360, Codex 0.178.0 → 0.179.0")));
+    // All three profiles read, still two.
+    until(|| asked_versions(&host.0) >= 2);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    bar_says(&mut app, Some((2, "Claude Code 2.1.352 → 2.1.360, Codex 0.178.0 → 0.179.0")));
+    // As "2 servers" says it, with the same ink, and the same tip.
+    let rect = rect_of(&app.scene(), "foot-updates updates ");
+    assert_eq!((rect[1], rect[3]), (1544, 52));
+    app.ask(&format!("mouse move 0 {} {}", rect[0] + rect[2] / 2, rect[1] + rect[3] / 2));
+    assert_eq!(app.ask("tip").trim(), "ok Claude Code 2.1.352 → 2.1.360, Codex 0.178.0 → 0.179.0");
+    // A press opens the Agents card.
+    app.click("foot-updates updates");
+    see(&mut app, "\nagents card ");
+    row_ends(&mut app, "local.codex", " | 0.178.0 → 0.179.0");
+    // Codex updated from there: while its Terminal runs, one is left.
+    let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
+    bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
+    shows(&host, &id, "Press Return to close.");
+    // Once it ended, the bar follows what it brought by itself, and never
+    // counts it again meanwhile.
+    host.ok(&["write", &id, "\r"]);
+    assert!(host.run(&["wait", &id]).status.success());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        assert_eq!(bar_updates(&mut app).map(|(count, _)| count), Some(1), "{}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // The other's update fails: none is left while it runs, and once it
+    // ended, the bar counts it again as it is still behind, by itself.
+    std::fs::write(host.0.join("update-fails"), "").unwrap();
+    app.click("foot-updates updates");
+    see(&mut app, "\nagents card ");
+    let id = opened(&mut app, &host, "button agents-update local.claude", "Update Claude Code");
+    bar_says(&mut app, None);
+    shows(&host, &id, "Press Return to close.");
+    host.ok(&["write", &id, "\r"]);
+    host.run(&["wait", &id]);
+    bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
+    // Once more, as it goes: none is left, and the bar says nothing.
+    std::fs::remove_file(host.0.join("update-fails")).unwrap();
+    app.click("foot-updates updates");
+    see(&mut app, "\nagents card ");
+    let id = opened(&mut app, &host, "button agents-update local.claude", "Update Claude Code");
+    bar_says(&mut app, None);
+    shows(&host, &id, "Press Return to close.");
+    host.ok(&["write", &id, "\r"]);
+    assert!(host.run(&["wait", &id]).status.success());
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    bar_says(&mut app, None);
+    assert_eq!(updates(&host.0).len(), 3);
+    answered(&host);
+}
+
+#[test]
+fn the_bar_asks_nothing_while_the_window_is_not_key_and_counts_nothing_with_agent_updates_off() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    // Not the key window: nothing is asked, and nothing said.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(bar_updates(&mut app).is_none() && asked_versions(&host.0) == 0, "{}", app.scene());
+    assert!(!host.0.join("r/versions").exists() || std::fs::read_dir(host.0.join("r/versions")).unwrap().next().is_none());
+    // The key window: asked as kept, and said.
+    app.ask("focus in");
+    bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
+    // Off in the settings: gone at once.
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "agent-updates = off\n").unwrap();
+    bar_says(&mut app, None);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(bar_updates(&mut app).is_none(), "{}", app.scene());
+    // On again: asked again, and back.
+    std::fs::write(host.0.join("config/settings"), "agent-updates = check\n").unwrap();
+    bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
+    // The window put away: no more is asked.
+    app.ask("focus out");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let asked = asked_versions(&host.0);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(asked_versions(&host.0), asked);
+    answered(&host);
+}
+
+#[test]
+fn another_computer_in_front_counts_its_own_updates_and_one_of_before_none() {
+    for version in [None, Some("0.25")] {
+        let pair = version.map_or_else(Pair::new, Pair::earlier);
+        codex(&pair.there.0, "0.178.0", "0.179.0");
+        terminal_in(&pair.there, "Orbit", "Shell");
+        terminal_in(&pair.here, "Orbit", "Shell");
+        let mut app = App::launch(guarded(&mut pair.here.command(&["app", "--control"])).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())));
+        app.ask("resize 1280 800");
+        app.ask("focus in");
+        until(|| app.row("studio.Orbit").is_some());
+        // This computer has no agent behind.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(bar_updates(&mut app).is_none(), "{}", app.scene());
+        app.click("workspace studio.Orbit");
+        see(&mut app, "active-computer studio ");
+        if version.is_some() {
+            // It tells no versions, and is asked none.
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            assert!(bar_updates(&mut app).is_none(), "{}", app.scene());
+            assert!(!pair.here.0.join("asked-of-earlier").exists(), "{:?}", std::fs::read_to_string(pair.here.0.join("asked-of-earlier")));
+            continue;
+        }
+        bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
+        app.click("foot-updates updates");
+        see(&mut app, "\nagents card ");
+        row_ends(&mut app, "studio.codex", " | 0.178.0 → 0.179.0");
+        send_key(&mut app, ESCAPE, 0);
+        until(|| !app.scene().contains("\nagents card "));
+        // This computer in front again: its own, which is none.
+        app.click("workspace local.Orbit");
+        see(&mut app, "active-computer local ");
+        bar_says(&mut app, None);
+        answered(&pair.there);
+    }
+}

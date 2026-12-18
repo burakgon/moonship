@@ -541,6 +541,7 @@ fn open(
         asking: Default::default(),
         looking: Default::default(),
         look: None,
+        updates: Default::default(),
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
@@ -1171,6 +1172,8 @@ struct Viewer {
     /// the look under way.
     looking: super::foot::Looking,
     look: Option<super::servers::Servers>,
+    /// The Terminals that update agents on the computer in front.
+    updates: super::foot::Updates,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -1307,6 +1310,8 @@ impl Viewer {
     /// bar is off.
     fn tend_foot(&mut self, view: View, became_key: bool) {
         self.tend_foot_end(view, became_key);
+        let now = Instant::now();
+        let section = self.updatable_section(view, now);
         let Some(bar) = &mut self.bar else { return };
         let computer = self.connection.name();
         let (plans, ids) = {
@@ -1314,17 +1319,43 @@ impl Viewer {
             let ids: Vec<String> = profiles.iter().map(|profile| profile.id.clone()).collect();
             (super::foot::plans(profiles, |id| self.connection.reading(id)), ids)
         };
-        if bar.tell_foot(computer, plans) {
+        let changed = bar.tell_foot(computer, plans);
+        if bar.tell_foot_updates(section.as_ref().map(crate::app::agents::Section::updates).unwrap_or_default()) || changed {
             view.request_frame();
         }
-        let now = Instant::now();
+        // The versions with the plans, as kept: the network is asked only
+        // where what was kept is an hour old.
         if self.asking.due(self.key, became_key, computer, &ids, now) {
             self.connection.ask_usage(&ids, &view.waker(), false);
+            if section.is_some() {
+                self.connection.ask_versions(&ids, &view.waker(), false);
+            }
             self.asking.asked(computer, &ids, now);
         }
         if let Some(wait) = self.asking.wake_in(self.key && !ids.is_empty(), now) {
             view.waker().wake_after(wait);
         }
+    }
+
+    /// The part of the Agents card of the computer in front, for the bar to
+    /// count what Update All would bring there: none where the bar is off,
+    /// where that computer tells no versions, or where this one's settings
+    /// turn its updates off. Where an update there ended, its versions are
+    /// asked anew, as the card asks them, once the window is the key
+    /// window; the agents it updated count as updating until they are told.
+    fn updatable_section(&mut self, view: View, now: Instant) -> Option<crate::app::agents::Section> {
+        let bar = self.bar.as_ref().filter(|bar| bar.foot.on && bar.projects.ready && bar.projects.versions)?;
+        if !self.connection.remote() && !self.settings.agent_updates {
+            return None;
+        }
+        let mut section = agents_card::section(&self.connection, bar);
+        let ids = section.ids();
+        let connection = &self.connection;
+        if self.updates.tell(connection.name(), std::mem::take(&mut section.updating), self.key, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
+            connection.ask_versions(&ids, &view.waker(), false);
+        }
+        section.updating = self.updates.updating();
+        Some(section)
     }
 
     /// Tells the bar's end how many development servers the computer in
@@ -2293,7 +2324,17 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.foot.on = settings.bar;
         }
+        let updates = settings.agent_updates != self.settings.agent_updates;
         self.settings = settings;
+        // The bar's count of this computer's updates goes at once where
+        // they are turned off, and is asked for where they are turned on.
+        if updates {
+            let ids = self.bar.as_ref().filter(|bar| bar.projects.ready && bar.projects.versions).and_then(|bar| bar.projects.profiles.as_ref()).map(|profiles| profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>());
+            if let Some(ids) = ids.filter(|_| self.key && self.settings.agent_updates && !self.connection.remote()) {
+                self.connection.ask_versions(&ids, &view.waker(), false);
+            }
+            self.tend_foot(view, false);
+        }
         let repaint = self.theme.background != theme.background && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty());
         self.theme = theme;
         if repaint {

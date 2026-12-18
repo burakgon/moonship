@@ -17,6 +17,8 @@ use POSIX;
 use Time::HiRes;
 $| = 1;
 $SIG{PIPE} = 'IGNORE';
+# Asked its version, as the Agents card and the bar ask it, it says it and is gone.
+if ("@ARGV" eq '--version') { print "codex-cli 0.178.0\n"; exit 0 }
 my $json = JSON::PP->new->canonical->utf8;
 my ($yes, $no) = (JSON::PP::true, JSON::PP::false);
 sub logged { open my $log, '>>', "$ENV{HOME}/codex.log" or return; print $log "@_\n"; close $log }

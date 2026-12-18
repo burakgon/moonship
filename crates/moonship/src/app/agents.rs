@@ -84,7 +84,7 @@ impl Section {
     }
 
     /// The ids of its profiles.
-    fn ids(&self) -> Vec<String> {
+    pub fn ids(&self) -> Vec<String> {
         self.profiles.iter().flatten().map(|profile| profile.id.clone()).collect()
     }
 
@@ -131,6 +131,14 @@ impl Section {
             ids.push(profile.id.clone());
         }
         ids
+    }
+
+    /// What Update All would bring there, each program by its first
+    /// profile's title and its versions as its row says them: `Codex
+    /// 0.178.0 → 0.179.0`.
+    pub fn updates(&self) -> Vec<String> {
+        let title = |id: &String| self.profiles.iter().flatten().find(|profile| profile.id == *id).map(|profile| profile.title.clone());
+        self.updatable().iter().filter_map(|id| Some(format!("{} {}", title(id)?, end_of(self.connection.version(id).as_ref(), false).version()))).collect()
     }
 }
 

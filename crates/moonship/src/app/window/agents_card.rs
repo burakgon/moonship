@@ -12,16 +12,6 @@ impl Viewer {
         if self.agents_card.take().is_some() {
             return;
         }
-        // As the list calls it.
-        let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
-        let title = |name: &str| if name == "local" { here.to_owned() } else { name.to_owned() };
-        let section = |connection: &Connection, bar: &Bar| {
-            let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
-            let mut section = Section::new(connection.name().to_owned(), title(connection.name()), connection.clone(), profiles);
-            section.versions = bar.projects.ready && bar.projects.versions;
-            section.updating = updates_in(bar);
-            section
-        };
         let mut sections = Vec::new();
         if let Some(bar) = &self.bar {
             sections.push(section(&self.connection, bar));
@@ -274,6 +264,19 @@ impl Viewer {
     pub(super) fn describe_agents_card(&self) -> String {
         self.agents_card.as_ref().map(|card| card.describe(self.size, self.glyphs.scale)).unwrap_or_default()
     }
+}
+
+/// The part of the Agents card of the computer of `connection`, whose list
+/// is `bar`.
+pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
+    // As the list calls it.
+    let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+    let title = if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() };
+    let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
+    let mut section = Section::new(connection.name().to_owned(), title, connection.clone(), profiles);
+    section.versions = bar.projects.ready && bar.projects.versions;
+    section.updating = updates_in(bar);
+    section
 }
 
 /// What the Terminals that update agents on a computer are called after

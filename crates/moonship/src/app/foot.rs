@@ -2,9 +2,9 @@
 //! window, on its own ground, that says what is about the whole computer in
 //! front and has no row in the list. At its start Computers and Settings,
 //! as the Sidebar's foot had them; after the Sidebar's edge what each plan
-//! of that computer has left; at its end how many development servers it
-//! runs, and a cup while it is kept awake. A piece with nothing to say is
-//! not there.
+//! of that computer has left; at its end how many of its agents can be
+//! updated, how many development servers it runs, and a cup while it is
+//! kept awake. A piece with nothing to say is not there.
 use super::{
     card::Paint,
     glyphs::Style,
@@ -140,6 +140,9 @@ pub struct Foot {
     /// The computer in front, and what its plans have left.
     computer: String,
     plans: Vec<Plan>,
+    /// What Update All would bring there, each program as the tip says
+    /// it: `Codex 0.178.0 → 0.179.0`.
+    updates: Vec<String>,
     /// Its development servers, each its tool and port, as last looked.
     servers: Vec<(&'static str, u16)>,
     /// While it is kept awake: whether it is this computer, whose cup has a
@@ -150,7 +153,7 @@ pub struct Foot {
 
 impl Default for Foot {
     fn default() -> Self {
-        Foot { on: true, computer: String::new(), plans: Vec::new(), servers: Vec::new(), awake: None, laid: Laid::default() }
+        Foot { on: true, computer: String::new(), plans: Vec::new(), updates: Vec::new(), servers: Vec::new(), awake: None, laid: Laid::default() }
     }
 }
 
@@ -167,7 +170,8 @@ pub struct Laid {
     /// one, with those that do not.
     pub chips: Vec<(usize, Rect)>,
     pub more: Option<(Rect, Vec<usize>)>,
-    /// At its end: how many servers, and the cup.
+    /// At its end: how many updates, how many servers, and the cup.
+    pub updates: Option<Rect>,
     pub servers: Option<Rect>,
     pub awake: Option<Rect>,
 }
@@ -179,6 +183,7 @@ pub enum Piece {
     Settings,
     Plan(usize),
     More,
+    Updates,
     Servers,
     Awake,
 }
@@ -207,6 +212,34 @@ impl Foot {
         }
         (self.servers, self.awake) = (servers, awake);
         true
+    }
+
+    /// What Update All would bring on the computer in front, as the Agents
+    /// card counts it: whether that changes what it shows.
+    pub fn tell_updates(&mut self, updates: Vec<String>) -> bool {
+        if self.updates == updates {
+            return false;
+        }
+        self.updates = updates;
+        true
+    }
+
+    /// What its end says of the updates: `2 updates`.
+    fn updates_word(&self) -> String {
+        match self.updates.len() {
+            1 => "1 update".into(),
+            n => format!("{n} updates"),
+        }
+    }
+
+    /// What each update would change, the first three: `Codex 0.178.0 →
+    /// 0.179.0, Pi 1.9.0 → 1.10.0`.
+    fn updates_tip(&self) -> String {
+        let mut said: Vec<&str> = self.updates.iter().take(3).map(String::as_str).collect();
+        if self.updates.len() > 3 {
+            said.push("…");
+        }
+        said.join(", ")
     }
 
     /// What its end says of the servers: `3 servers`.
@@ -245,10 +278,11 @@ impl Foot {
                 (computers, settings, settings.x + square + px(AIR))
             }
         };
-        let mut laid = Laid { bar, computers, words: side.is_some(), settings, chips: Vec::new(), more: None, servers: None, awake: None };
+        let mut laid = Laid { bar, computers, words: side.is_some(), settings, chips: Vec::new(), more: None, updates: None, servers: None, awake: None };
         let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
-        // From the window's edge back: the cup, then the servers, each where
-        // it fits after the buttons; the chips end the gap before them.
+        // From the window's edge back: the cup, the servers, then the
+        // updates, each where it fits after the buttons; the chips end the
+        // gap before them.
         let mut end = width - px(AIR);
         if self.awake.is_some() && end - square + px(INSIDE) >= start {
             let cup = Rect { x: end + px(INSIDE) - square, y, width: square, height: square };
@@ -260,6 +294,12 @@ impl Foot {
             let servers = Rect { x: end - words - px(PAD), y, width: words + px(2. * PAD), height: square };
             laid.servers = Some(servers);
             end = servers.x + px(PAD) - px(GAP);
+        }
+        if !self.updates.is_empty() && end - wide(&self.updates_word()) >= start {
+            let words = wide(&self.updates_word());
+            let updates = Rect { x: end - words - px(PAD), y, width: words + px(2. * PAD), height: square };
+            laid.updates = Some(updates);
+            end = updates.x + px(PAD) - px(GAP);
         }
         if f64::from(width) >= LEAST * scale && !self.plans.is_empty() {
             let chip = |plan: &Plan| {
@@ -304,6 +344,7 @@ impl Foot {
         let pieces = [(laid.computers, Piece::Computers), (laid.settings, Piece::Settings)]
             .into_iter()
             .chain(laid.more.as_ref().map(|(r, _)| (*r, Piece::More)))
+            .chain(laid.updates.map(|r| (r, Piece::Updates)))
             .chain(laid.servers.map(|r| (r, Piece::Servers)))
             .chain(laid.awake.map(|r| (r, Piece::Awake)));
         chip.or_else(|| pieces.into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, piece)| piece))
@@ -319,6 +360,7 @@ impl Foot {
                 let (_, folded) = self.laid.more.as_ref()?;
                 Some(folded.iter().filter_map(|&at| self.plans.get(at)).map(|plan| plan.tip(now, offset)).collect::<Vec<_>>().join("\n"))
             }
+            Piece::Updates => Some(self.updates_tip()),
             Piece::Servers => Some(self.servers.iter().map(|(tool, port)| format!("{tool} on {port}")).collect::<Vec<_>>().join(", ")),
             Piece::Awake if self.awake_here() => Some("Kept awake while agents work".into()),
             Piece::Awake => Some(format!("{} is kept awake while its agents work", self.computer)),
@@ -373,11 +415,12 @@ impl Foot {
             }
             p.text(*r, &format!("+{}", folded.len()), Style::Note, Align::Center, quiet(Piece::More));
         }
-        if let Some(r) = laid.servers {
-            if over == Some(Piece::Servers) {
+        for (r, piece, words) in [(laid.updates, Piece::Updates, self.updates_word()), (laid.servers, Piece::Servers, self.servers_word())] {
+            let Some(r) = r else { continue };
+            if over == Some(piece) {
                 p.fill(r, 8., c.hover);
             }
-            p.text(r, &self.servers_word(), Style::Note, Align::Center, quiet(Piece::Servers));
+            p.text(r, &words, Style::Note, Align::Center, quiet(piece));
         }
         if let Some(r) = laid.awake {
             // Another computer's is a sign, which lights for nothing.
@@ -407,6 +450,9 @@ impl Foot {
         }
         if let Some((r, folded)) = &laid.more {
             let _ = writeln!(out, "foot-more more {r} +{}", folded.len());
+        }
+        if let Some(r) = laid.updates {
+            let _ = writeln!(out, "foot-updates updates {r} {} {}", self.updates.len(), self.updates_tip());
         }
         if let Some(r) = laid.servers {
             let _ = writeln!(out, "foot-servers servers {r} {}", self.servers_word());
@@ -463,6 +509,45 @@ impl Asking {
         let due = *at + EVERY;
         self.woken = Some(due);
         Some(due.saturating_duration_since(now))
+    }
+}
+
+/// The Terminals that update agents on the computer in front, as the
+/// window last saw them, and those that ended since: each counts as still
+/// updating until the versions there were asked anew and have come, so
+/// that the bar never counts again what the update just brought. They are
+/// asked only while the window is the key window.
+#[derive(Debug, Default)]
+pub struct Updates {
+    computer: String,
+    running: Vec<String>,
+    /// Each that ended, and since when what was asked for it is asked.
+    ended: Vec<(String, Option<Instant>)>,
+}
+
+impl Updates {
+    /// Takes the names of the update Terminals that run on `computer` now:
+    /// whether the versions there are to be asked anew, which is then
+    /// taken to be done. `read_since` tells whether what was asked from
+    /// then on has come.
+    pub fn tell(&mut self, computer: &str, running: Vec<String>, key: bool, now: Instant, read_since: impl Fn(Instant) -> bool) -> bool {
+        if self.computer != computer {
+            *self = Updates { computer: computer.to_owned(), ..Updates::default() };
+        }
+        self.ended.retain(|&(_, since)| !since.is_some_and(&read_since));
+        let ended: Vec<String> = self.running.iter().filter(|name| !running.contains(name)).cloned().collect();
+        self.ended.extend(ended.into_iter().map(|name| (name, None)));
+        self.running = running;
+        let due = key && self.ended.iter().any(|(_, since)| since.is_none());
+        if due {
+            self.ended.iter_mut().filter(|(_, since)| since.is_none()).for_each(|(_, since)| *since = Some(now));
+        }
+        due
+    }
+
+    /// The names it counts as updating.
+    pub fn updating(&self) -> Vec<String> {
+        self.running.iter().cloned().chain(self.ended.iter().map(|(name, _)| name.clone())).collect()
     }
 }
 
@@ -681,6 +766,82 @@ mod tests {
         foot.tell_end(None, Some(false));
         foot.lay_out((60, 800), 1., None);
         assert!(foot.laid().servers.is_none() && foot.laid().awake.is_none());
+    }
+
+    #[test]
+    fn the_updates_stand_before_the_servers_and_go_before_them_as_the_window_narrows() {
+        let mut foot = Foot::default();
+        let profiles: Vec<_> = (0..3).map(|n| profile(&format!("claude@{n}"), Agent::Claude, &format!("Account {n}"))).collect();
+        foot.tell("local", plans(&profiles, |_| Some(left(&[(Kind::Week, "", 40.)], Some(0)))));
+        foot.tell_end(Some(vec![("Vite", 5173), ("Python", 8000)]), Some(true));
+        assert!(foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]));
+        assert!(!foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]));
+        foot.lay_out((1400, 800), 1., Some(284));
+        let laid = foot.laid().clone();
+        let (updates, servers) = (laid.updates.unwrap(), laid.servers.unwrap());
+        // As far before the servers' words as those are before the cup, and
+        // the chips all standing before them.
+        assert_eq!(updates.x + updates.width - 7, servers.x + 7 - 14);
+        assert!(laid.more.is_none() && laid.chips.len() == 3);
+        let (_, chip) = laid.chips[2];
+        assert!(chip.x + chip.width - 7 <= updates.x + 7 - 14, "{laid:?}");
+        assert_eq!(foot.at(f64::from(updates.x + 2), 785.), Some(Piece::Updates));
+        assert_eq!(foot.tip(Piece::Updates).unwrap(), "Codex 0.178.0 → 0.179.0, Pi 1.9.0 → 1.10.0");
+        let mut said = String::new();
+        foot.describe(&mut said);
+        assert!(said.contains(&format!("\nfoot-updates updates {updates} 2 Codex 0.178.0 → 0.179.0, Pi 1.9.0 → 1.10.0\nfoot-servers servers ")), "{said}");
+        // One says so, and more than three are cut.
+        foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into()]);
+        foot.lay_out((1400, 800), 1., Some(284));
+        assert!(said_of(&foot).contains(" 1 Codex 0.178.0 → 0.179.0\n"));
+        let four: Vec<String> = ["A 1.0.0 → 1.0.1", "B 1.0.0 → 1.0.1", "C 1.0.0 → 1.0.1", "D 1.0.0 → 1.0.1"].map(String::from).to_vec();
+        foot.tell_updates(four);
+        assert_eq!(foot.tip(Piece::Updates).unwrap(), "A 1.0.0 → 1.0.1, B 1.0.0 → 1.0.1, C 1.0.0 → 1.0.1, …");
+        foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]);
+        // Narrower: the chips fold first, then the updates go, then the
+        // servers; the buttons and the cup stay last.
+        let widths = |foot: &mut Foot, width: usize| {
+            foot.lay_out((width, 800), 1., None);
+            let laid = foot.laid();
+            (laid.chips.len() + laid.more.as_ref().map_or(0, |_| 1), laid.updates.is_some(), laid.servers.is_some(), laid.awake.is_some())
+        };
+        let seen: Vec<_> = (60..1400).rev().step_by(10).map(|width| widths(&mut foot, width)).collect();
+        let (chips_gone, updates_gone, servers_gone) = (seen.iter().position(|s| s.0 == 0).unwrap(), seen.iter().position(|s| !s.1).unwrap(), seen.iter().position(|s| !s.2).unwrap());
+        assert!(chips_gone < updates_gone && updates_gone < servers_gone, "{seen:?}");
+        assert!(seen[..servers_gone].iter().all(|s| s.3), "{seen:?}");
+        assert!(seen[updates_gone..].iter().all(|s| !s.1) && seen[chips_gone..].iter().all(|s| s.0 == 0), "{seen:?}");
+        // None: nothing stands for it.
+        assert!(foot.tell_updates(Vec::new()));
+        foot.lay_out((1400, 800), 1., Some(284));
+        assert!(foot.laid().updates.is_none() && !said_of(&foot).contains("foot-updates"));
+    }
+
+    #[test]
+    fn an_update_that_ended_counts_as_updating_until_its_versions_asked_anew_have_come() {
+        let (start, mut updates) = (Instant::now(), Updates::default());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert!(!updates.tell("local", vec!["Codex".into()], true, at(0), |_| false));
+        assert_eq!(updates.updating(), ["Codex"]);
+        // Ended while the window is not the key window: nothing is asked
+        // until it is, and it counts as updating meanwhile.
+        assert!(!updates.tell("local", Vec::new(), false, at(10), |_| true));
+        assert_eq!(updates.updating(), ["Codex"]);
+        assert!(updates.tell("local", Vec::new(), true, at(20), |_| false));
+        assert!(!updates.tell("local", Vec::new(), true, at(30), |_| false));
+        assert_eq!(updates.updating(), ["Codex"]);
+        // What was asked from then on has come: no longer.
+        assert!(!updates.tell("local", Vec::new(), true, at(40), |since| since == at(20)));
+        assert!(updates.updating().is_empty());
+        // Another computer in front starts anew.
+        updates.tell("local", vec!["Pi".into()], true, at(50), |_| false);
+        assert!(!updates.tell("studio", Vec::new(), true, at(60), |_| false));
+        assert!(updates.updating().is_empty());
+    }
+
+    fn said_of(foot: &Foot) -> String {
+        let mut said = String::new();
+        foot.describe(&mut said);
+        said
     }
 
     #[test]

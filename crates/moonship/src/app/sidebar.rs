@@ -1704,6 +1704,16 @@ impl Bar {
         true
     }
 
+    /// Tells the bar's end what Update All would bring on the computer in
+    /// front, each program in a few words.
+    pub fn tell_foot_updates(&mut self, updates: Vec<String>) -> bool {
+        if !self.foot.tell_updates(updates) {
+            return false;
+        }
+        self.lay_out_foot();
+        true
+    }
+
     /// Tells the bar's end the servers looked for, if a look ended, and
     /// whether the computer is kept awake.
     pub fn tell_foot_end(&mut self, servers: Option<Vec<(&'static str, u16)>>, awake: Option<bool>) -> bool {

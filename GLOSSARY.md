@@ -54,7 +54,7 @@ Changes or Files of the workspace in front, beside the Main area.
 _Avoid_: inspector, drawer
 
 **Bar at the bottom**:
-One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; Computers and Settings then stand at the Sidebar's foot.
+One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates Update All would bring there, how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; Computers and Settings then stand at the Sidebar's foot.
 _Avoid_: status bar, footer
 
 **Kept awake**:
