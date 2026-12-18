@@ -647,7 +647,8 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     let top = |app: &mut App, start: &str, at: usize| line(app, start).split(' ').nth(at).and_then(|y| y.parse::<i32>().ok()).unwrap();
     assert!(line(&mut app, "agents-field add ").contains(" focused"), "{}", app.scene());
     assert!(top(&mut app, "button agents-new-agent local.claude ", 4) < top(&mut app, "agents-field add ", 3) && top(&mut app, "agents-field add ", 3) < top(&mut app, "button agents-new-sign-in local.claude ", 4), "{}", app.scene());
-    holds_line(&mut app, "button agents-new-sign-in local.claude ", " chosen | Claude Code's");
+    // Each way to sign in is said in words since 0.28.
+    holds_line(&mut app, "button agents-new-sign-in local.claude ", " chosen | Share Claude Code's sign-in | ");
     app.ask("commit Office");
     maybe_save_frame(&mut app, &host.0, "agents-add");
     // Return goes on through its fields, and adds from the last.
@@ -671,10 +672,11 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     assert!(profiles_file(&host).contains("\n[claude@office]\nname = Ofis\n"), "{}", profiles_file(&host));
 
     // Arguments: what its computer refuses stands under the field, in its
-    // words, nothing is written, and the field has what it had.
+    // words, nothing is written, and (since 0.28) the field keeps what was
+    // typed, to be put right.
     keep(&mut app, "arguments", "--resume abc");
     until(|| line(&mut app, "agents-refused local.claude@office ").contains("--resume"));
-    reads(&mut app, "agents-field arguments ", " | ");
+    reads(&mut app, "agents-field arguments ", " | --resume abc");
     assert!(!profiles_file(&host).contains("--resume"));
     maybe_save_frame(&mut app, &host.0, "agents-refused");
     keep(&mut app, "arguments", "--add-dir '~/x y'");
@@ -696,7 +698,8 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     app.click("button agents-own-login local.claude@work");
     until(|| profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/claude-work\n"));
     see(&mut app, "\nbutton agents-shared-login local.claude@work ");
-    holds_line(&mut app, "agents-says local.claude@work ", " | ~/.config/moonship/homes/claude-work");
+    // Beside the longer words of its button since 0.28, cut at its front.
+    holds_line(&mut app, "agents-says local.claude@work ", "/moonship/homes/claude-work");
 
     // Remove asks first.
     choose(&mut app, "local.claude@office");

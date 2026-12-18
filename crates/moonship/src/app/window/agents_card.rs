@@ -99,6 +99,12 @@ impl Viewer {
                 view.request_frame();
                 return true;
             }
+            // A program, where the page asked for one.
+            Event::Files(paths) if card.asked_program => {
+                card.program_chosen(paths.first().cloned(), &view.waker());
+                view.request_frame();
+                return true;
+            }
             Event::Wake => {
                 // Versions and plans come with a wake too: drawn as they do.
                 card.poll(&view.waker());
@@ -175,6 +181,15 @@ impl Viewer {
                 {
                     card.asked_folder = false;
                     eprintln!("moonship: cannot ask for a folder: {reason}");
+                }
+            }
+            // The same for a program, whose `agents-program` answers.
+            Outcome::ChooseProgram => {
+                if !self.control
+                    && let Err(reason) = view.choose_files("Choose the program the profile runs", "Choose")
+                {
+                    card.asked_program = false;
+                    eprintln!("moonship: cannot ask for a program: {reason}");
                 }
             }
         }

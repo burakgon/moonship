@@ -3865,6 +3865,8 @@ impl Viewer {
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
+            // Lines pasted at once, each `\n` a line's end.
+            ["paste-lines", ..] => reply(view.paste(&line.split_once(' ').map_or("", |(_, text)| text).replace("\\n", "\n"))),
             // A picture on the pasteboard, alone, from a PNG file, and Paste.
             ["paste-picture", ..] => reply(std::fs::read(line.split_once(' ').map_or("", |(_, path)| path)).map_err(|e| e.to_string()).and_then(|png| view.paste_picture(&png))),
             ["paste-file", ..] => reply(view.paste_file(line.split_once(' ').map_or("", |(_, path)| path))),
@@ -3954,6 +3956,11 @@ impl Viewer {
             // As the system's panel answers a folder the Agents page asked for.
             ["agents-folder", path] => {
                 self.handle(view, Event::Folder(Some((*path).to_owned())));
+                reply(Ok(()));
+            }
+            // As the system's panel answers a program the page asked for.
+            ["agents-program", path] => {
+                self.handle(view, Event::Files(vec![(*path).to_owned()]));
                 reply(Ok(()));
             }
             ["agents-arguments", id] => {
