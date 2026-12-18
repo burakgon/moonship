@@ -19,7 +19,22 @@ import org.junit.Test
  * conversation resumed from the sheet does: its Terminal comes to the front, and the computer then tells it is a chat
  * while the sheet's keyboard leaves. Run with the sample host and `talks=yes`. */
 internal class FocusedTerminalTest : ProjectClient() {
-    @Test fun aTerminalHoldingTheFocusBecomesAChatInTheFrameTheSheetsKeyboardGoes() {
+    @Test fun aTerminalHoldingTheFocusBecomesAChatInTheFrameTheSheetsKeyboardGoes() =
+        inTheFrameTheSheetsKeyboardGoes({ host, terminal -> host.sidebar.copy(chats = host.sidebar.chats + (terminal to host.sidebar.chats.values.first())) }) { host, terminal ->
+            waitFor("the chat in place of the Terminal", 15_000) { ui.onAllNodesWithTag("chat").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(terminal, ui.runOnUiThread { host.selected })
+        }
+
+    /** The computer no longer has the Terminal on screen, as when it is closed there. */
+    @Test fun aTerminalHoldingTheFocusLeavesTheComputerInTheFrameTheSheetsKeyboardGoes() =
+        inTheFrameTheSheetsKeyboardGoes({ host, terminal -> host.sidebar.copy(rows = host.sidebar.rows.filterNot { terminal in it.ids }) }) { host, terminal ->
+            waitFor("another tab or none", 15_000) { host.selected != terminal }
+            ui.waitForIdle()
+            Thread.sleep(1_000)
+            ui.waitForIdle()
+        }
+
+    private fun inTheFrameTheSheetsKeyboardGoes(change: (Computer, Int) -> Sidebar, then: (Computer, Int) -> Unit) {
         assumeTrue(options.getString("talks") == "yes")
         loginDirect()
         waitFor("sample workspaces", 40_000) {
@@ -32,7 +47,6 @@ internal class FocusedTerminalTest : ProjectClient() {
         waitFor("its Terminal", 20_000) { host.selectedSession?.screen?.text?.isNotBlank() == true }
         waitFor("the Terminal holds the focus", 10_000) { host.selectedSession?.view?.hasFocus() == true }
         val terminal = ui.runOnUiThread { host.selected!! }
-        val chat = ui.runOnUiThread { host.sidebar.chats.values.first() }
 
         // A sheet over it with its keyboard up: the window under it is told of the keyboard too.
         waitFor("the computer tells of conversations", 20_000) { host.conversations.able }
@@ -48,7 +62,7 @@ internal class FocusedTerminalTest : ProjectClient() {
         waitFor("the Terminal still holds the focus", 5_000) { host.selectedSession?.view?.hasFocus() == true }
 
         // The sheet goes; as the window is told that the keyboard has left it, before it lays itself out anew, the
-        // computer tells that the Terminal is a chat.
+        // computer tells the change.
         val told = Sidebar::class.java.let { Computer::class.java.getDeclaredMethod("accept", it) }.apply { isAccessible = true }
         ui.runOnUiThread {
             val content = ui.activity.findViewById<ViewGroup>(android.R.id.content)
@@ -56,14 +70,13 @@ internal class FocusedTerminalTest : ProjectClient() {
             probe.setOnApplyWindowInsetsListener { view, insets ->
                 if (!WindowInsetsCompat.toWindowInsetsCompat(insets, view).isVisible(WindowInsetsCompat.Type.ime())) {
                     view.setOnApplyWindowInsetsListener(null)
-                    told.invoke(host, host.sidebar.copy(chats = host.sidebar.chats + (terminal to chat)))
+                    told.invoke(host, change(host, terminal))
                 }
                 insets
             }
             content.addView(probe, 0, ViewGroup.LayoutParams(0, 0))
             fleet.back()
         }
-        waitFor("the chat in place of the Terminal", 15_000) { ui.onAllNodesWithTag("chat").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(terminal, ui.runOnUiThread { host.selected })
+        then(host, terminal)
     }
 }
