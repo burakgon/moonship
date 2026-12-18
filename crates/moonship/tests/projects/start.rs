@@ -108,11 +108,17 @@ fn a_new_workspace_starts_a_profile_with_its_model_and_first_words_and_keeps_no_
         &["--agent", "agent:codex", "--task", "test"],
         &["--agent", "chat:claude@gone", "--task", "test"],
         &["--agent", "agent:claude@work", "--model", "a b", "--task", "test"],
+        // No model is said of an agent, with no effort beside it, and once.
+        &["--model", "", "--task", "test"],
+        &["--agent", "agent:claude@work", "--model", "", "--effort", "high", "--task", "test"],
+        &["--agent", "agent:claude@work", "--model", "", "--model", "fable", "--task", "test"],
+        &["--agent", "agent:claude@work", "--model", "fable", "--effort", "", "--task", "test"],
     ] {
         for command in ["create", "share"] {
             host.fails(&[&["projects", command, &id, "Review"][..], args].concat());
         }
     }
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[claude@work]\narguments = --chrome\n");
     assert!(!host.0.join("Moonship Workspaces").exists());
     // The profile as it is set up, the model and effort of this start, and
     // the first words in the agent's own.
@@ -125,6 +131,24 @@ fn a_new_workspace_starts_a_profile_with_its_model_and_first_words_and_keeps_no_
     assert_eq!(fs::read_to_string(&file).unwrap(), "[claude@work]\narguments = --chrome\nmodel = fable\neffort = high\n");
     let layout = host.ok(&["layout"]);
     assert_eq!(layout.lines().filter(|line| line.starts_with("profile ") && line.ends_with(" claude@work")).count(), 2, "{layout}");
+    // A start that says none goes on with them.
+    let reply = host.ok(&["projects", "share", &id, "Go on", "--agent", "agent:claude@work", "--task", "go on"]);
+    assert_eq!(recorded(&host, integer(&reply, "terminal")), "--chrome\0--model\0fable\0--effort\0high\0--\0go on\0");
+    // No model, said on purpose, is the agent's own choice again: it is
+    // told neither, and the profile forgets both once the Terminal is
+    // there. One that cannot start leaves the profile as it was.
+    host.fails(&["projects", "create", &id, "Review", "--agent", "agent:claude@work", "--model", "", "--task", &"x".repeat(16385)]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[claude@work]\narguments = --chrome\nmodel = fable\neffort = high\n");
+    for (n, command) in ["create", "share"].into_iter().enumerate() {
+        let reply = host.ok(&["projects", command, &id, &format!("As it is {n}"), "--agent", "agent:claude@work", "--model", "", "--task", "--as it is"]);
+        assert_eq!(recorded(&host, integer(&reply, "terminal")), "--chrome\0--\0--as it is\0");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[claude@work]\narguments = --chrome\n");
+        host.ok(&["profiles", "set", "claude@work", "model", "fable"]);
+    }
+    host.ok(&["profiles", "set", "claude@work", "model"]);
+    // An agent named as it is installed has nothing to forget.
+    let reply = host.ok(&["projects", "share", &id, "Plain", "--agent", "claude", "--model", "", "--task", "plain"]);
+    assert_eq!(recorded(&host, integer(&reply, "terminal")), "--\0plain\0");
     // The first words are not kept for a restore.
     host.ok(&["shutdown"]);
     for entry in fs::read_dir(host.0.join("state")).unwrap().flatten() {

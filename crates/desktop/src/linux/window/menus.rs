@@ -285,6 +285,9 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         ("b", COMMAND) => ("b", CS | OPTION),
         ("b", COMMAND_OPTION) => return None,
         ("f", CONTROL_COMMAND) => (F11, 0),
+        // The card that starts an agent: Ctrl+Shift+T is a plain new tab,
+        // and with Alt it changes a conversation's form.
+        ("t", CONTROL_COMMAND) => ("n", CS | OPTION),
         // Konsole goes from pane to pane with Ctrl+Shift and an arrow.
         (_, COMMAND_OPTION) if arrow => (key, CS),
         (_, CONTROL_COMMAND) if arrow => (key, OPTION | SHIFT),

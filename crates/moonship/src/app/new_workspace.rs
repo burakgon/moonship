@@ -375,7 +375,7 @@ impl NewWorkspace {
         let Some(profiles) = &self.profiles else { return };
         let found = profiles.iter().find(|profile| profile.id == id);
         self.agent = found.map(|profile| profile.agent.name().to_owned()).unwrap_or_default();
-        self.choice = found.map(|profile| Choice { model: profile.model.clone(), effort: profile.effort.clone() }).unwrap_or_default();
+        self.choice = found.map(|profile| Choice { model: profile.model.clone(), effort: profile.effort.clone(), ..Default::default() }).unwrap_or_default();
         self.profile = if found.is_some() { id } else { String::new() };
     }
 
@@ -1049,16 +1049,16 @@ impl NewWorkspace {
             Change::Model(model) if self.profiles.is_some() => {
                 let levels = self.connection.models(&self.agent).and_then(|models| models.iter().find(|m| m.id == model).map(|m| (m.efforts.clone(), m.default.clone()))).unwrap_or_default();
                 let effort = if levels.0.contains(&self.choice.effort) { self.choice.effort.clone() } else { levels.1 };
-                self.choice = Choice { model, effort };
+                self.choice = Choice { model, effort, ..Default::default() };
             }
             Change::Effort(effort) if self.profiles.is_some() => self.choice.effort = effort,
             Change::Model(model) => {
                 let effort = self.connection.chosen(&self.agent).effort;
-                self.connection.choose(&self.agent, Choice { model, effort });
+                self.connection.choose(&self.agent, Choice { model, effort, ..Default::default() });
             }
             Change::Effort(effort) => {
                 let model = self.connection.chosen(&self.agent).model;
-                self.connection.choose(&self.agent, Choice { model, effort });
+                self.connection.choose(&self.agent, Choice { model, effort, ..Default::default() });
             }
         }
     }
@@ -1932,10 +1932,10 @@ mod tests {
         card.connection.listed("codex", vec![]);
         assert_eq!(says(&card)[7..], ["—", "# Model", "✓ Default", "Haiku 5.5", "Opus 5.5"]);
         assert_eq!(card.label(Part::Agent), "Claude Code");
-        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: String::new() });
+        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: String::new(), ..Default::default() });
         assert_eq!(says(&card)[10..], ["✓ Haiku 5.5", "Opus 5.5", "—", "# Effort", "✓ Default", "Low", "High"]);
         assert_eq!(card.label(Part::Agent), "Haiku 5.5");
-        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: "high".into() });
+        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: "high".into(), ..Default::default() });
         assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");
         // As a chat it says no more; the tip tells the form.
         card.chat = true;
@@ -1955,9 +1955,9 @@ mod tests {
         // Antigravity names a model with its level, as it lists them.
         card.agent = "agy".into();
         card.connection.listed("agy", vec![Model { default: "low".into(), ..model("gemini-4-neon", "Gemini 4 Neon", &["low", "xhigh"]) }]);
-        card.connection.choose("agy", Choice { model: "gemini-4-neon".into(), effort: String::new() });
+        card.connection.choose("agy", Choice { model: "gemini-4-neon".into(), effort: String::new(), ..Default::default() });
         assert_eq!((card.order().choice.model, card.order().choice.effort), ("gemini-4-neon-low".to_owned(), "low".to_owned()));
-        card.connection.choose("agy", Choice { model: "gemini-4-neon".into(), effort: "xhigh".into() });
+        card.connection.choose("agy", Choice { model: "gemini-4-neon".into(), effort: "xhigh".into(), ..Default::default() });
         assert_eq!((card.label(Part::Agent), card.order().choice.model), ("Gemini 4 Neon · XHigh".to_owned(), "gemini-4-neon-xhigh".to_owned()));
         // A computer before 0.19 is told none.
         card.models = false;

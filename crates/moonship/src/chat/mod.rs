@@ -67,7 +67,8 @@ pub fn refused(agent: &str) -> String {
 /// `moonship chat` takes them.
 pub fn told(choice: &crate::models::Choice) -> Vec<String> {
     let mut told = Vec::new();
-    if !choice.model.is_empty() {
+    // No model said on purpose is said as an empty word.
+    if choice.none || !choice.model.is_empty() {
         told.extend(["--model".to_owned(), choice.model.clone()]);
         if !choice.effort.is_empty() {
             told.extend(["--effort".to_owned(), choice.effort.clone()]);

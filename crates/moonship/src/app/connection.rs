@@ -234,7 +234,7 @@ impl Connection {
         let kept = self.0.chosen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(agent).cloned().unwrap_or_default();
         let Some(model) = self.models(agent).and_then(|models| models.iter().find(|m| m.id == kept.model).cloned()) else { return Choice::default() };
         let effort = if model.efforts.contains(&kept.effort) { kept.effort } else { String::new() };
-        Choice { model: model.id, effort }
+        Choice { model: model.id, effort, ..Default::default() }
     }
     /// What the agent is told at its start: Antigravity names each level
     /// of a model as a model of its own, as its list has them.
@@ -246,8 +246,8 @@ impl Connection {
         let Some(model) = self.models(agent).and_then(|models| models.iter().find(|m| m.id == chosen.model).cloned()) else { return chosen };
         let level = [chosen.effort, model.default].into_iter().chain(model.efforts.first().cloned()).find(|level| !level.is_empty());
         match level {
-            Some(level) => Choice { model: format!("{}-{level}", model.id), effort: level },
-            None => Choice { model: model.id, effort: String::new() },
+            Some(level) => Choice { model: format!("{}-{level}", model.id), effort: level, ..Default::default() },
+            None => Choice { model: model.id, effort: String::new(), ..Default::default() },
         }
     }
     /// Asks this computer what the plans of these profiles have left, of

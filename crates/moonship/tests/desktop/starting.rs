@@ -919,12 +919,10 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     assert!(std::fs::read_to_string(&file).unwrap().ends_with("arguments = --chrome\nmodel = claude-haiku-5-5\neffort = low\n"));
 
     // Default, though the profile names a model: the start says so itself,
-    // and nothing of the profile is changed before. A workspace of its
-    // own: this computer's `projects create` takes no `--model ""` yet and
-    // refuses it before anything is made, so the profile is byte for byte
-    // as it was and the card comes back as it was left.
+    // and nothing of the profile is changed before it. In a workspace of
+    // its own the agent starts with neither, and the profile forgets both
+    // once it is there.
     std::fs::remove_file(host.0.join("claude.args")).unwrap();
-    let before = std::fs::read_to_string(&file).unwrap();
     new_card(&mut app);
     until(|| {
         app.click("chip agent");
@@ -939,13 +937,14 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
     app.ask("commit --fix it again");
     app.ask(RETURN);
-    see(&mut app, "\nnew-note wrong ");
-    assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
-    assert!(!host.0.join("claude.args").exists());
-    app.ask("key down 35 0 1b 1b 1b");
-    until(|| !app.scene().contains("new-workspace card "));
+    until(|| args().trim() == "--chrome -- --fix it again");
     let set_up = format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
+    until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
+    until(|| !app.scene().contains("new-workspace card "));
+    // It names a model again, for the same in the project's folder.
+    host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
+    host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
+    assert!(std::fs::read_to_string(&file).unwrap().ends_with("arguments = --chrome\nmodel = claude-haiku-5-5\neffort = low\n"));
 
     // The same in the project's folder, with no words: a tab of its row.
     let mut folder = |model: &str, effort: Option<&str>, args_then: &str| {

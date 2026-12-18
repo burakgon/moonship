@@ -76,7 +76,8 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     let mut result = Options::default();
     let (pairs, rest) = args.as_chunks::<2>();
     for &[flag, value] in pairs {
-        if value.is_empty() {
+        // No model is something to say: the agent's own choice again.
+        if value.is_empty() && flag != "--model" {
             return Err(usage.into());
         }
         match flag {
@@ -86,7 +87,10 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
             }
             "--agent" if result.agent.is_empty() => result.agent = value,
             "--task" if result.task.is_none() => result.task = Some(value),
-            "--model" if result.choice.model.is_empty() => result.choice.model = value.into(),
+            "--model" if result.choice.model.is_empty() && !result.choice.none => {
+                result.choice.none = value.is_empty();
+                result.choice.model = value.into();
+            }
             "--effort" if result.choice.effort.is_empty() => result.choice.effort = value.into(),
             _ => return Err(usage.into()),
         }
@@ -97,7 +101,8 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     // A model of the agent's list, told at its start: never a flag, and
     // never to a shell.
     let chose = result.choice != crate::models::Choice::default();
-    if chose && (result.agent.is_empty() || !crate::models::told(&result.choice.model, &result.choice.effort)) {
+    let told = if result.choice.none { result.choice.effort.is_empty() } else { crate::models::told(&result.choice.model, &result.choice.effort) };
+    if chose && (result.agent.is_empty() || !told) {
         return Err(usage.into());
     }
     // A chat not offered here is refused in plain words, before anything
@@ -184,9 +189,11 @@ pub(crate) struct First<'a> {
 impl First<'_> {
     /// What follows the title for the Core: the first words, and the
     /// model and effort after them, an empty word where there are none.
-    /// A worker before 0.19 sent the words alone.
+    /// A worker before 0.19 sent the words alone. No model said on purpose
+    /// is an empty model after the words, which a Core before 0.25 takes
+    /// for none said.
     fn told(&self) -> Vec<&str> {
-        if self.choice.model.is_empty() {
+        if self.choice.model.is_empty() && !self.choice.none {
             return self.task.into_iter().collect();
         }
         vec![self.task.unwrap_or(""), &self.choice.model, &self.choice.effort]
@@ -199,7 +206,7 @@ pub(crate) fn first_after<'a>(after: &[&'a str]) -> Option<(Option<&'a str>, cra
     match after {
         [] => Some((None, Default::default())),
         [task] => Some((Some(task), Default::default())),
-        [task, model, effort] => Some(((!task.is_empty()).then_some(*task), crate::models::Choice { model: (*model).into(), effort: (*effort).into() })),
+        [task, model, effort] => Some(((!task.is_empty()).then_some(*task), crate::models::Choice { model: (*model).into(), effort: (*effort).into(), none: model.is_empty() })),
         _ => None,
     }
 }

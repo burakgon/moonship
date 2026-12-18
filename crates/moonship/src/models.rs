@@ -34,6 +34,10 @@ pub struct Catalog {
 pub struct Choice {
     pub model: String,
     pub effort: String,
+    /// No model, said on purpose: the agent's own choice again, where a
+    /// profile would start it with the one chosen last. The profile forgets
+    /// that one with this start.
+    pub none: bool,
 }
 
 /// Whether a model and an effort can be told: a name as a list has it,
