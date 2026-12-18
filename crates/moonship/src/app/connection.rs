@@ -46,6 +46,9 @@ struct Inner {
     /// What each profile's plan has left, as read last, by its id; and
     /// whether it is being asked now.
     readings: Mutex<HashMap<String, (Option<Told>, bool)>>,
+    /// When each reading was made, as its computer told it, in seconds
+    /// since 1970: none where it did not say.
+    read: Mutex<HashMap<String, u64>>,
     /// The same of each profile's version.
     versions: Mutex<HashMap<String, Versioned>>,
     reader: Mutex<Option<UnixStream>>,
@@ -281,12 +284,19 @@ impl Connection {
             let (route, asked_of, waker) = (self.clone(), profile.clone(), waker.clone());
             let asked = std::thread::Builder::new().name("usage".into()).spawn(move || {
                 super::new_tab::learn_offset();
-                let told = route.usage_of(&asked_of, fresh).as_deref().and_then(super::new_tab::told);
+                let answer = route.usage_of(&asked_of, fresh);
+                let told = answer.as_deref().and_then(super::new_tab::told);
+                let read = answer.as_deref().and_then(crate::chat::js::J::parse).and_then(|answer| answer.num("read")).filter(|read| read.is_finite() && *read > 0.0);
                 let mut readings = route.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let reading = readings.entry(asked_of).or_default();
+                let reading = readings.entry(asked_of.clone()).or_default();
                 // What could not be read leaves what was.
                 if told.is_some() {
                     reading.0 = told;
+                    let mut kept = route.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match read {
+                        Some(read) => drop(kept.insert(asked_of, read as u64)),
+                        None => drop(kept.remove(&asked_of)),
+                    }
                 }
                 reading.1 = false;
                 drop(readings);
@@ -315,6 +325,11 @@ impl Connection {
     /// What the profile's plan has left, as read last.
     pub fn reading(&self, profile: &str) -> Option<Told> {
         self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|reading| reading.0.clone())
+    }
+    /// When what the profile's plan has left was read, as its computer
+    /// told it, in seconds since 1970: none where it did not say.
+    pub fn read_at(&self, profile: &str) -> Option<u64> {
+        self.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).copied()
     }
     /// Whether what the profile's plan has left is being asked now.
     pub fn asking_usage(&self, profile: &str) -> bool {
@@ -394,7 +409,14 @@ impl Connection {
     #[cfg(test)]
     pub fn keep(&self, profile: &str, reading: Option<Told>, version: Option<crate::versions::Told>) {
         self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), (reading, false));
+        self.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(profile);
         self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), Versioned { told: version, ..Versioned::default() });
+    }
+    /// Keeps when a profile's reading was made, as its computer would tell
+    /// it: for the page's tests.
+    #[cfg(test)]
+    pub fn keep_read(&self, profile: &str, read: u64) {
+        self.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), read);
     }
     /// Whether its version is being asked now.
     pub fn asking_version(&self, profile: &str) -> bool {

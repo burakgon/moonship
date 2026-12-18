@@ -206,6 +206,8 @@ pub enum Outcome {
     OpenAs(bool),
     /// The Agents card, where accounts are set up.
     Agents,
+    /// Its form that adds an account.
+    AddAccount,
     /// The chat's option of that id takes that value; and whether that
     /// was the last step, which closes it.
     Talk(String, String, bool),
@@ -526,6 +528,12 @@ impl AgentPicker {
         this.ask_profiles(view);
         this.ask(view);
         this
+    }
+
+    /// Wide over `offers`, as tests of other parts draw it.
+    #[cfg(test)]
+    pub fn lab(connection: Connection, offers: Offers) -> Self {
+        Self::new(connection, offers, Use::Open { wide: true }, Rect::default())
     }
 
     fn new(connection: Connection, offers: Offers, use_: Use, under: Rect) -> Self {
@@ -1611,7 +1619,8 @@ impl AgentPicker {
                         self.column = Column::Effort;
                         self.changed()
                     }
-                    Some(Part::Add | Part::Agents) => Outcome::Agents,
+                    Some(Part::Add) => Outcome::AddAccount,
+                    Some(Part::Agents) => Outcome::Agents,
                     Some(Part::OpenAs(chat)) => {
                         self.chat = chat;
                         Outcome::OpenAs(chat)

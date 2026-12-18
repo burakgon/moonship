@@ -152,6 +152,9 @@ pub struct Told {
     pub runs: bool,
     /// How many agents of the program were at work there when it was read.
     pub busy: usize,
+    /// How it was installed, as `Method::word` says it: empty where that
+    /// is not known.
+    pub method: String,
 }
 
 impl Told {
@@ -167,6 +170,7 @@ impl Told {
             command: said("command"),
             runs: told.flag("runs"),
             busy: told.num("busy").filter(|busy| *busy >= 0.).map_or(0, |busy| busy as usize),
+            method: said("method"),
         })
     }
 

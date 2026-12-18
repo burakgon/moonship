@@ -454,13 +454,13 @@ fn a_computer_of_before_profiles_starts_its_agents_as_it_always_did() {
     app.pick("Codex");
     let orbit = pair.there.0.join("Orbit").canonicalize().unwrap();
     until(|| started(&pair.there.0).lines().any(|line| line.starts_with("codex ") && line.ends_with(&format!(" in {}", orbit.display()))));
-    // The Agents card names it and says why it shows nothing more.
+    // The Agents page names it and says why it shows nothing more.
     app.ask("settings");
     until(|| app.scene().contains("setting agent-profiles "));
     app.click("setting agent-profiles");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nagents page ");
     reads(&mut app, "agents-earlier studio ", " | An earlier Moonship: update it to set up agents there");
-    assert!(!app.scene().contains("agents-row studio.") && !app.scene().contains("button agents-add studio"), "{}", app.scene());
+    assert!(!app.scene().contains("agents-account studio.") && !app.scene().contains("button agents-add studio"), "{}", app.scene());
     // It was asked nothing of profiles or plans.
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(!pair.here.0.join("asked-of-earlier").exists(), "{:?}", std::fs::read_to_string(pair.here.0.join("asked-of-earlier")));
@@ -505,150 +505,198 @@ fn asked(host: &Client) -> usize {
     std::fs::read_to_string(host.0.join("claude.homes")).unwrap_or_default().lines().count()
 }
 
-/// Chooses an item of a row's ⋯ and waits for its form.
+/// Chooses the row of `profile` on the page, and waits for its detail.
 #[track_caller]
-fn change(app: &mut App, row: &str, item: &str, form: &str) {
-    app.click(&format!("button agents-more {row}"));
-    app.choose(item);
-    see(app, &format!("\nagents form {form} "));
+fn choose(app: &mut App, profile: &str) {
+    app.click(&format!("agents-account {profile}"));
+    see(app, &format!("\nagents-detail {profile} "));
+    settled(app);
+}
+
+/// Waits until no change of the page is on its way: while one is, its
+/// account's controls take none.
+#[track_caller]
+fn settled(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let busy = |line: &str| (line.starts_with("agents-") || line.starts_with("button agents-")) && (line.contains(" sending") || line.contains(" held"));
+    while app.scene().lines().any(busy) {
+        assert!(std::time::Instant::now() < deadline, "a change never arrives: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Writes `value` in place of what the page's field `field` has, and keeps
+/// it with Return.
+#[track_caller]
+fn keep(app: &mut App, field: &str, value: &str) {
+    settled(app);
+    app.click(&format!("agents-field {field}"));
+    app.ask("command 21");
+    app.ask(&format!("commit {value}"));
+    send_key(app, RETURN, 0);
 }
 
 #[test]
-fn the_agents_card_lists_each_profile_with_its_plan_and_changes_them_on_their_computer() {
+fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_computer() {
     let host = Client::new();
     let mut app = window(&host);
     // From the foot of the picker "+" opens.
     until(|| app.new_tab().len() > 3);
     app.click("button picker-agents");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nagents page ");
     assert!(!app.scene().contains("\nagent-picker "));
-    reads(&mut app, "agents-section local ", if cfg!(target_os = "macos") { " | This Mac" } else { " | This computer" });
+    // One computer: no tabs.
+    assert!(!app.scene().contains("\nagents-tab "), "{}", app.scene());
     // The plan and every window, in the same words as the start card's.
-    until(|| line(&mut app, "agents-row local.claude@work ").contains(" | Claude Code · Work | Max · Week 24% left · Fable week 14% left · resets "));
-    reads(&mut app, "agents-row local.claude ", " | Claude Code | signed out");
-    see(&mut app, "\nbutton agents-sign-in local.claude ");
-    assert!(line(&mut app, "agents-row local.codex ").ends_with(" | Codex | "), "{}", app.scene());
-    assert!(!app.scene().contains("agents-sign-in local.claude@work"), "{}", app.scene());
+    until(|| line(&mut app, "agents-account local.claude@work ").contains(" | Claude Code · Work | Max"));
+    choose(&mut app, "local.claude@work");
+    until(|| line(&mut app, "agents-window local.claude@work ").contains(" | Week | 24% left | resets "));
+    assert!(app.scene().lines().any(|line| line.starts_with("agents-window local.claude@work ") && line.contains(" | Fable week | 14% left | resets ")), "{}", app.scene());
+    assert!(line(&mut app, "agents-account local.claude@work ").ends_with(" 24%"), "{}", app.scene());
+    reads(&mut app, "agents-account local.claude ", " | sign-in");
+    see(&mut app, "\nbutton agents-row-sign-in local.claude ");
+    assert!(line(&mut app, "agents-account local.codex ").ends_with(" | "), "{}", app.scene());
+    assert!(!app.scene().contains("agents-row-sign-in local.claude@work"), "{}", app.scene());
     maybe_save_frame(&mut app, &host.0, "agents");
 
     // Opened again, it asks what was read lately no more; Refresh asks anew.
     let before = asked(&host);
     send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nagents card "));
+    until(|| !app.scene().contains("\nagents page "));
     app.ask("settings");
     until(|| app.scene().contains("setting agent-profiles "));
     app.click("setting agent-profiles");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nagents page ");
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(asked(&host), before);
     app.click("button agents-refresh");
     until(|| asked(&host) == before + 1);
 
-    // Add a Profile: the agents there, a name, and a login of its own.
+    // Add an account: the agents there, a name, and a sign-in of its own.
     app.click("button agents-add local");
-    see(&mut app, "\nagents form add ");
-    reads(&mut app, "agents-agent ", " | Claude Code");
-    reads(&mut app, "agents-check ", " on");
+    see(&mut app, "\nagents-form add ");
+    reads(&mut app, "agents-select add ", " | Claude Code");
+    until(|| line(&mut app, "agents-form-own ").contains(" on"));
     // The agent, its name in the field that has the focus, then its own
-    // login: one under the other.
-    let top = |app: &mut App, start: &str| line(app, start).split(' ').nth(2).and_then(|y| y.parse::<i32>().ok()).unwrap();
-    assert!(line(&mut app, "agents-field ").contains(" focused "), "{}", app.scene());
-    assert!(top(&mut app, "agents-agent ") < top(&mut app, "agents-field ") && top(&mut app, "agents-field ") < top(&mut app, "agents-check "), "{}", app.scene());
-    app.click("agents-agent");
+    // sign-in: one under the other.
+    let top = |app: &mut App, start: &str| line(app, start).split(' ').nth(3).and_then(|y| y.parse::<i32>().ok()).unwrap();
+    assert!(line(&mut app, "agents-field add ").contains(" focused"), "{}", app.scene());
+    assert!(top(&mut app, "agents-select add ") < top(&mut app, "agents-field add ") && top(&mut app, "agents-field add ") < line(&mut app, "agents-form-own ").split(' ').nth(2).and_then(|y| y.parse::<i32>().ok()).unwrap(), "{}", app.scene());
+    app.click("agents-select add");
     assert_eq!(app.menu(), ["Claude Code", "Codex"]);
     app.choose("Claude Code");
     app.ask("commit Office");
     maybe_save_frame(&mut app, &host.0, "agents-add");
     send_key(&mut app, RETURN, 0);
-    until(|| line(&mut app, "agents-row local.claude@office ").contains(" | Claude Code · Office | "));
+    until(|| line(&mut app, "agents-account local.claude@office ").contains(" chosen") && line(&mut app, "agents-account local.claude@office ").contains(" | Claude Code · Office | "));
     assert!(profiles_file(&host).ends_with("\n[claude@office]\nname = Office\nhome = ~/.config/moonship/homes/claude-office\n"), "{}", profiles_file(&host));
+    // Its own sign-in is to be made: the page says so, with the button.
+    holds_line(&mut app, "agents-says local.claude@office ", "Sign in to finish.");
+    see(&mut app, "\nbutton agents-sign-in local.claude@office ");
 
-    // Rename: not for an agent's own profile.
-    app.click("button agents-more local.claude");
-    assert_eq!(app.menu(), ["Arguments…", "Its Own Login…", "Open to Sign In"]);
-    app.choose("Arguments…");
-    see(&mut app, "\nagents form arguments ");
-    send_key(&mut app, ESCAPE, 0);
-    see(&mut app, "\nagents card ");
-    change(&mut app, "local.claude@office", "Rename…", "rename");
-    reads(&mut app, "agents-field ", " | Office");
-    app.ask("commit Ofis");
-    send_key(&mut app, RETURN, 0);
-    until(|| line(&mut app, "agents-row local.claude@office ").contains(" | Claude Code · Ofis | "));
+    // A name: not for an agent's own profile, which keeps its arguments,
+    // its own sign-in and Sign In.
+    choose(&mut app, "local.claude");
+    assert!(!app.scene().contains("\nagents-field name "), "{}", app.scene());
+    for part in ["\nagents-field arguments ", "\nbutton agents-own-login local.claude ", "\nbutton agents-sign-in local.claude "] {
+        assert!(app.scene().contains(part), "{part} {}", app.scene());
+    }
+    choose(&mut app, "local.claude@office");
+    reads(&mut app, "agents-field name ", " | Office");
+    keep(&mut app, "name", "Ofis");
+    until(|| line(&mut app, "agents-account local.claude@office ").contains(" | Claude Code · Ofis | "));
     assert!(profiles_file(&host).contains("\n[claude@office]\nname = Ofis\n"), "{}", profiles_file(&host));
 
     // Arguments: what its computer refuses stands under the field, in its
-    // words, and nothing is written.
-    change(&mut app, "local.claude@office", "Arguments…", "arguments");
-    app.ask("commit --resume abc");
-    send_key(&mut app, RETURN, 0);
-    until(|| line(&mut app, "agents-says ").starts_with("agents-says problem "));
-    assert!(line(&mut app, "agents-says ").contains("--resume"), "{}", app.scene());
+    // words, nothing is written, and the field has what it had.
+    keep(&mut app, "arguments", "--resume abc");
+    until(|| line(&mut app, "agents-refused local.claude@office ").contains("--resume"));
+    reads(&mut app, "agents-field arguments ", " | ");
     assert!(!profiles_file(&host).contains("--resume"));
     maybe_save_frame(&mut app, &host.0, "agents-refused");
-    erase(&mut app, "--resume abc".len());
-    app.ask("commit --add-dir '~/x y'");
-    maybe_save_frame(&mut app, &host.0, "agents-arguments");
-    send_key(&mut app, RETURN, 0);
-    see(&mut app, "\nagents card ");
-    assert!(profiles_file(&host).contains("\narguments = --add-dir '~/x y'\n"), "{}", profiles_file(&host));
+    keep(&mut app, "arguments", "--add-dir '~/x y'");
+    until(|| profiles_file(&host).contains("\narguments = --add-dir '~/x y'\n"));
+    reads(&mut app, "agents-field arguments ", " | --add-dir '~/x y'");
+    assert!(!app.scene().contains("\nagents-refused "), "{}", app.scene());
 
-    // Its own login, then the agent's usual home again.
-    change(&mut app, "local.claude@work", "Its Own Login…", "login");
-    reads(&mut app, "agents-check ", " off");
-    assert!(line(&mut app, "agents-field ").ends_with(" off | ~/.config/moonship/homes/claude-work"), "{}", app.scene());
-    app.click("agents-check");
-    send_key(&mut app, RETURN, 0);
-    see(&mut app, "\nagents card ");
-    assert!(profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/claude-work\n"), "{}", profiles_file(&host));
-    change(&mut app, "local.claude@work", "Its Own Login…", "login");
-    reads(&mut app, "agents-check ", " on");
-    app.click("agents-check");
-    send_key(&mut app, RETURN, 0);
-    see(&mut app, "\nagents card ");
-    assert!(!profiles_file(&host).contains("homes/claude-work"), "{}", profiles_file(&host));
+    // Its own sign-in, then the agent's usual one again. Its folder shows
+    // while it has one.
+    choose(&mut app, "local.claude@work");
+    assert!(!app.scene().contains("homes/claude-work"), "{}", app.scene());
+    app.click("button agents-own-login local.claude@work");
+    until(|| profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/claude-work\n"));
+    see(&mut app, "\nbutton agents-shared-login local.claude@work ");
+    holds_line(&mut app, "agents-says local.claude@work ", " | ~/.config/moonship/homes/claude-work");
+    settled(&mut app);
+    app.click("button agents-shared-login local.claude@work");
+    until(|| !profiles_file(&host).contains("homes/claude-work"));
+    see(&mut app, "\nbutton agents-own-login local.claude@work ");
 
     // Remove asks first.
-    change(&mut app, "local.claude@office", "Remove…", "remove");
-    reads(&mut app, "agents form remove ", " | Remove Claude Code · Ofis?");
-    app.click("button agents-save");
-    see(&mut app, "\nagents card ");
-    until(|| !app.scene().contains("agents-row local.claude@office "));
+    choose(&mut app, "local.claude@office");
+    app.click("button agents-remove local.claude@office");
+    reads(&mut app, "agents-question remove local.claude@office ", " | Remove Claude Code · Ofis?");
+    assert!(profiles_file(&host).contains("[claude@office]"));
+    app.click("button agents-remove-yes local.claude@office");
+    until(|| !app.scene().contains("agents-account local.claude@office "));
     assert!(!profiles_file(&host).contains("[claude@office]"), "{}", profiles_file(&host));
 
     // The file, in the editor the system has for text.
-    app.click("button agents-file");
+    app.click("button agents-more local");
+    assert_eq!(app.menu(), ["Open Profiles File"]);
+    app.choose("Open Profiles File");
     assert_eq!(app.ask("opened").trim(), format!("ok {}", host.0.join("config/profiles").display()));
 
-    // Open to Sign In starts it in a Terminal of its own, and the card goes.
+    // Sign In starts it in a Terminal of its own, and the page goes.
     let before = tabs(&host);
-    app.click("button agents-sign-in local.claude");
-    until(|| !app.scene().contains("\nagents card ") && tabs(&host) == before + 1);
+    app.click("button agents-row-sign-in local.claude");
+    until(|| !app.scene().contains("\nagents page ") && tabs(&host) == before + 1);
+}
+
+/// Waits for a line that begins so and has `has` in it.
+#[track_caller]
+fn holds_line(app: &mut App, start: &str, has: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !app.scene().lines().any(|line| line.starts_with(start) && line.contains(has)) {
+        assert!(std::time::Instant::now() < deadline, "{start}… never holds {has:?}: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 #[test]
-fn the_agents_card_has_a_section_for_another_computer_whose_changes_go_there() {
+fn the_agents_page_has_a_tab_for_another_computer_whose_changes_go_there() {
     let pair = Pair::new();
     install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
     terminal_in(&pair.there, "Orbit", "Shell");
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    terminal_in(&pair.here, "Orbit", "Shell");
+    let mut app = App::start(&pair.here, &["app", "--control"]);
     app.ask("resize 1280 800");
-    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    until(|| app.row("studio.Orbit").is_some());
+    app.click("workspace studio.Orbit");
+    see(&mut app, "active-computer studio ");
     until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
     app.click("button picker-agents");
-    see(&mut app, "\nagents card ");
-    reads(&mut app, "agents-section studio ", " | studio");
-    until(|| line(&mut app, "agents-row studio.claude ").contains(" | Claude Code | Max · Week 24% left · "));
+    see(&mut app, "\nagents page ");
+    // A tab for each computer, the one in front first, and chosen.
+    holds_line(&mut app, "agents-tab studio ", " chosen | studio");
+    let tabs: Vec<String> = app.scene().lines().filter_map(|line| line.strip_prefix("agents-tab ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect();
+    assert_eq!(tabs, ["studio", "local"], "{}", app.scene());
+    until(|| line(&mut app, "agents-account studio.claude ").contains(" | Claude Code | Max"));
     // No file of another computer is opened here.
-    assert!(!app.scene().contains("\nbutton agents-file "), "{}", app.scene());
+    assert!(!app.scene().contains("\nbutton agents-more "), "{}", app.scene());
     app.click("button agents-add studio");
-    see(&mut app, "\nagents form add ");
+    see(&mut app, "\nagents-form add studio ");
     app.ask("commit Remote");
     send_key(&mut app, RETURN, 0);
-    until(|| line(&mut app, "agents-row studio.claude@remote ").contains(" | Claude Code · Remote | "));
+    until(|| line(&mut app, "agents-account studio.claude@remote ").contains(" | Claude Code · Remote | "));
     let there = std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap();
     assert!(there.contains("[claude@remote]\nname = Remote\nhome = ~/.config/moonship/homes/claude-remote\n"), "{there}");
     assert!(!pair.here.0.join("config/profiles").exists());
+    // This computer's tab shows its own, and its file.
+    app.click("agents-tab local");
+    holds_line(&mut app, "agents-tab local ", " chosen | ");
+    see(&mut app, "\nbutton agents-more local ");
+    assert!(!app.scene().contains("\nagents-account studio."), "{}", app.scene());
 }
 
 /// Antigravity, which lists a model at each of its levels, tells nothing of

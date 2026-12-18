@@ -79,7 +79,7 @@ fn tip_of(app: &mut App, [x, y, w, h]: [i32; 4]) -> String {
 }
 
 #[test]
-fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_the_agents_card() {
+fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_what_they_have_left_over_it() {
     let host = Client::new();
     computer(&host, &four(&host));
     let mut app = window(&host, true);
@@ -111,12 +111,16 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_the_agents
     assert!(tip.starts_with("Claude Code · Low: Week 12% left · Opus week 59% left · resets "), "{tip}");
     assert!(tip_of(&mut app, chips[2].1).starts_with("Claude Code · Out: Week used up · Opus week 59% left · resets "));
     assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
-    // A press opens the Agents card, and another does not put it away.
+    // A press opens what each has left over the bar, the one pressed shown
+    // apart, and another does not put it away: it shows that one apart.
     app.click("foot-plan local.claude@low");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nusage popover ");
+    until(|| app.scene().lines().any(|line| line.starts_with("usage-block local.claude@low ") && line.contains(" pressed")));
     app.click("foot-plan local.claude@work");
+    until(|| app.scene().lines().any(|line| line.starts_with("usage-block local.claude@work ") && line.contains(" pressed")));
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(app.scene().contains("\nagents card "), "{}", app.scene());
+    assert!(app.scene().contains("\nusage popover "), "{}", app.scene());
+    assert!(!app.scene().lines().any(|line| line.starts_with("usage-block local.claude@low ") && line.contains(" pressed")), "{}", app.scene());
 }
 
 #[test]
@@ -181,7 +185,7 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
     assert_eq!(chips(&mut app)[0].1[0] + 14, settings[0] + settings[2] + 24);
     // Too narrow for all: those with most left go into the last chip
-    // first, which tells of each, and opens the Agents card.
+    // first, which tells of each, and opens what each has left over it.
     app.click("button sidebar");
     see(&mut app, "\nedge sidebar ");
     app.ask("resize 640 560");
@@ -195,7 +199,10 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     let tip = tip_of(&mut app, more);
     assert!(tip.lines().count() == 5 - standing.len() && tip.lines().any(|line| line.starts_with("Claude Code · Work: Week 81% left")), "{tip}");
     app.click("foot-more more");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nusage popover ");
+    assert!(!app.scene().lines().any(|line| line.starts_with("usage-block ") && line.contains(" pressed")), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nusage popover "));
     // Under 520 points, none at all; the buttons stay.
     app.ask("resize 500 560");
     until(|| !app.scene().contains("\nfoot-plan ") && !app.scene().contains("\nfoot-more "));
