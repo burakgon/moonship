@@ -136,8 +136,24 @@ struct ChatComposer: View {
     }
 
     /// What the chat names of an option of its own: "Opus 5.5", "High".
-    private func shown(_ id: String) -> String? {
-        ChatStart.option(feed.state, id).flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
+    private func shown(_ id: String) -> String? { said(id).map(ChatWords.local) }
+
+    /// The same, in the engine's own words.
+    private func said(_ id: String) -> String? {
+        ChatStart.option(feed.state, id).flatMap { $0["shown"]?.string ?? $0["value"]?.string }
+    }
+
+    /// The mode in these words, which open every option of the chat;
+    /// VoiceOver says the mode whole.
+    private func modeButton(_ words: String, mode: String) -> some View {
+        Button {
+            options = true
+        } label: {
+            Text(verbatim: words).chatFont(size: 14.5).foregroundStyle(Ink.secondary).lineLimit(1).fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: ChatWords.local(mode)))
+        .accessibilityIdentifier("chat-options")
     }
 
     /// The agent of the chat, as its marks go by: claude, codex, agy.
@@ -294,17 +310,13 @@ struct ChatComposer: View {
         HStack(spacing: 10) {
             plus
             if let model = shown("model") { modelChip(model) }
-            if let mode = shown("mode"), !mode.isEmpty {
-                // Whole or not at all beside the chip: "+" has it too.
+            if let mode = said("mode"), !mode.isEmpty {
+                // In the room there is: whole, else its short word whole,
+                // else not at all beside the chip ("+" has it too). Never
+                // cut inside a word.
                 ViewThatFits(in: .horizontal) {
-                    Button {
-                        options = true
-                    } label: {
-                        Text(verbatim: mode).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
-                            .lineLimit(1).fixedSize()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-options")
+                    modeButton(ChatWords.local(mode), mode: mode)
+                    if let short = ChatModeWord.short(mode) { modeButton(short, mode: mode) }
                     Color.clear.frame(width: 0, height: 0)
                 }
             }

@@ -206,9 +206,13 @@ struct NewTabRow: Equatable {
     /// Under the name: what a press starts, the model and effort or the
     /// agent's own choice, "Default"; "Not signed in" where it cannot start.
     let starts: String
+    /// After it, in the code font: the profile's own arguments, which go
+    /// with every start (0.27); empty where it has none.
+    let arguments: String
 
     static func == (a: Self, b: Self) -> Bool {
         a.plan?.words == b.plan?.words && a.plan?.ink == b.plan?.ink && a.model == b.model && a.starts == b.starts
+            && a.arguments == b.arguments
     }
 
     init(_ profile: AgentProfile, plan: PlanReading?, models: [ModelChoice]?, bundle: Bundle = .main) {
@@ -218,6 +222,17 @@ struct NewTabRow: Equatable {
             plan?.problem == .signedOut
             ? String(localized: "Not signed in", bundle: bundle)
             : model.isEmpty ? String(localized: "Default", bundle: bundle) : model
+        // Only where it can start.
+        arguments = plan?.problem == .signedOut ? "" : profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The second line: "Default · --chrome", the arguments in the code
+    /// font; cut at its end where it is too long.
+    var line: AttributedString {
+        guard !arguments.isEmpty else { return AttributedString(starts) }
+        var code = AttributedString(arguments)
+        code.inlinePresentationIntent = .code
+        return AttributedString(starts + " · ") + code
     }
 
     /// `Model · Effort` as the models list calls them; the model's own id
@@ -230,7 +245,7 @@ struct NewTabRow: Equatable {
 
     /// What VoiceOver says after the title: the plan, then what a press
     /// starts.
-    var words: String { [plan?.words ?? "", starts].filter { !$0.isEmpty }.joined(separator: ", ") }
+    var words: String { [plan?.words ?? "", starts, arguments].filter { !$0.isEmpty }.joined(separator: ", ") }
 }
 
 /// The efforts as the window's card names them.

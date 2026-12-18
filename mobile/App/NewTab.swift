@@ -174,8 +174,8 @@ struct NewTabSheet: View {
                             VStack(alignment: .leading, spacing: 0) { names(profile) }
                         }
                         .opacity(off ? 0.5 : 1)
-                        Text(verbatim: words.starts).font(.system(size: size.line)).foregroundStyle(Ink.secondary)
-                            .lineLimit(tall ? 2 : 1)
+                        Text(words.line).font(.system(size: size.line)).foregroundStyle(Ink.secondary)
+                            .lineLimit(tall ? 2 : 1).accessibilityIdentifier("new-tab-starts-" + profile.id)
                         if tall { PlanShare(left: left, ring: 18 * size.signs).padding(.top, 4) }
                     }
                     Spacer(minLength: 8)

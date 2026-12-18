@@ -1120,3 +1120,9 @@
 "Usage" = "Kullanım";
 "%@ is not signed in." = "%@ için giriş yapılmadı.";
 "Arguments are the profile's. Change them in Agents, on a computer." = "Argümanlar profilindir. Bir bilgisayarda Ajanlar'da değiştirin.";
+
+/* A chat's mode in one word, where its whole words do not fit (0.27). */
+"Ask" = "Sor";
+"Edit" = "Düzenle";
+"Auto" = "Otomatik";
+"Bypass" = "Atla";

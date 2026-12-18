@@ -5068,6 +5068,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(holds(element("picker-account-claude"), "Week 24% left"), app.debugDescription)
         XCTAssertTrue(holds(work, "Week 81% left"), work.debugDescription)
+        // The profile's own arguments, on its row (0.27).
+        XCTAssertTrue(holds(work, "--chrome"), work.debugDescription)
         XCTAssertTrue(holds(element("picker-account-pi"), "own key"), app.debugDescription)
         // A profile of Work's sign-in has a row, and Work's reading.
         XCTAssertTrue(holds(element("picker-account-claude@second"), "Week 81% left"), app.debugDescription)
@@ -5268,6 +5270,7 @@ final class Flows: XCTestCase {
         // "+" in a workspace, and accounts asked first.
         button("workspace-new-tab").tap()
         XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "81"), app.debugDescription)
+        XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "--chrome"), app.debugDescription)
         holds(element("new-tab-profile-codex"), "Week")
         capture(name + ", plus", fold: false)
         button("new-tab-options-claude@work").tap()

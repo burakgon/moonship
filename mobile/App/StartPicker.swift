@@ -115,6 +115,8 @@ struct StartPicker: View {
         let left = computer.planLeft(profile)
         let off = computer.plans[profile.id]?.problem == .signedOut
         let tall = type.isAccessibilitySize
+        // Only where it can start, as under "+".
+        let arguments = off ? "" : profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
         return Button {
             // Another profile starts at its own model; the same keeps what was chosen.
             if !chosen { draft.model = nil }
@@ -128,6 +130,12 @@ struct StartPicker: View {
                         VStack(alignment: .leading, spacing: 0) { names(profile) }
                     }
                     .opacity(off ? 0.5 : 1)
+                    // The profile's own arguments, which go with every start;
+                    // what the one chosen starts with is under the list.
+                    if !arguments.isEmpty {
+                        Text(verbatim: arguments).font(.system(size: 14 * min(scale, 1.5), design: .monospaced))
+                            .foregroundStyle(Ink.secondary).lineLimit(1)
+                    }
                     if tall { PlanShare(left: left) }
                 }
                 Spacer(minLength: 8)
@@ -140,7 +148,10 @@ struct StartPicker: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: profile.title))
-        .accessibilityValue(Text(verbatim: PlanWords.row(computer.plans[profile.id])?.words ?? left.spoken ?? ""))
+        .accessibilityValue(
+            Text(
+                verbatim: [PlanWords.row(computer.plans[profile.id])?.words ?? left.spoken, arguments]
+                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("picker-account-" + profile.id)
     }

@@ -160,18 +160,32 @@ import Testing
         // A model and a plan: under the name the model; to VoiceOver the plan first, in 0.25's words.
         let row = NewTabRow(work, plan: reading, models: models, bundle: english)
         #expect(row.plan?.words == "Week 24% left" && row.plan?.ink == .waiting)
-        #expect(row.starts == "Haiku 5.5 · High" && row.words == "Week 24% left, Haiku 5.5 · High")
+        // Then the profile's own arguments, which go with every start (0.27).
+        #expect(row.starts == "Haiku 5.5 · High" && row.arguments == "--chrome")
+        #expect(row.words == "Week 24% left, Haiku 5.5 · High, --chrome")
         // Until the models list is here, the model's own id: nothing moves when it comes.
         #expect(NewTabRow(work, plan: reading, models: nil, bundle: english).starts == "claude-haiku-5-5 · High")
         // A profile that names no model starts the agent's own choice.
         let codex = NewTabRow(AgentProfile(id: "codex", agent: "codex"), plan: nil, models: nil, bundle: english)
-        #expect(codex.starts == "Default" && codex.model.isEmpty && codex.words == "Default")
+        #expect(codex.starts == "Default" && codex.model.isEmpty && codex.arguments.isEmpty && codex.words == "Default")
         let tr = try? turkish
         #expect(NewTabRow(AgentProfile(id: "pi", agent: "pi"), plan: nil, models: nil, bundle: tr ?? english).starts == "Varsayılan")
         // One signed out cannot start: it says so in place of the model.
         let out = PlanReading(json: #"{"read":1,"problem":"signed out","why":""}"#)
         #expect(NewTabRow(work, plan: out, models: models, bundle: english).starts == "Not signed in")
+        #expect(NewTabRow(work, plan: out, models: models, bundle: english).arguments.isEmpty)
         #expect(NewTabRow(work, plan: out, models: models, bundle: tr ?? english).starts == "Giriş yapılmadı")
+    }
+
+    @Test func aChatsModeHasAShortWordWhereItIsTheEnginesOwn() throws {
+        #expect(ChatModeWord.short("Ask before edits", bundle: english) == "Ask")
+        #expect(ChatModeWord.short("Edit without asking", bundle: english) == "Edit")
+        #expect(ChatModeWord.short("Plan first", bundle: english) == "Plan")
+        #expect(ChatModeWord.short("Bypass permissions", bundle: try turkish) == "Atla")
+        #expect(ChatModeWord.short("Ask before edits", bundle: try turkish) == "Sor")
+        // An agent's own words, or short already: none.
+        #expect(ChatModeWord.short("Full access", bundle: english) == nil)
+        #expect(ChatModeWord.short("Default", bundle: english) == nil)
     }
 
     @Test func antigravityAlwaysSaysALevelAndTheOthersMayLeaveItToTheirModel() {
