@@ -1501,9 +1501,155 @@ fn as_designed(host: &Client) {
     let orbit = host.0.join("Orbit").canonicalize().unwrap().to_str().unwrap().to_owned();
     const MINUTE: u64 = 60_000;
     let now = now();
-    claude_conversation(&host.0, &orbit, "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d", "Make the retry test wait for the upload to end", "Make the retry test wait for the upload to end", now - 120 * MINUTE);
+    // Work's, in its own home: written as Claude Code's own, then moved.
+    let elsewhere = host.0.join("made-up");
+    claude_conversation(&elsewhere, &orbit, "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d", "Make the retry test wait for the upload to end", "Make the retry test wait for the upload to end", now - 120 * MINUTE);
+    std::fs::rename(elsewhere.join(".claude/projects"), host.0.join(".claude-work/projects")).unwrap();
     codex_conversation(&host.0, &orbit, "Why does the resize redraw twice?", now - 1500 * MINUTE, 1);
     claude_conversation(&host.0, &orbit, "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e", "Notes for the next release", "Notes for the next release", now - 4 * 1440 * MINUTE);
+}
+
+/// The page in the window that `as_designed` made up, `width` by
+/// `height`, with its recent conversations listed.
+fn designed_page(host: &Client, width: u32, height: u32) -> App {
+    as_designed(host);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask(&format!("resize {width} {height}"));
+    see(&mut app, "\nworkspace local.Orbit ");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    until(|| app.scene().contains("\nnew-recent 2 "));
+    app
+}
+
+/// The rectangle of a line of the scene, after `words` words.
+fn rect_after(line: &str, words: usize) -> [i32; 4] {
+    let v: Vec<i32> = line.split(' ').skip(words).take(4).map(|n| n.parse().unwrap_or_else(|_| panic!("no place in {line:?}"))).collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+#[test]
+fn the_page_takes_the_main_area_and_esc_gives_the_workspace_back() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let pane = rect_of(&app.scene(), "pane 1 ");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    let scene = app.scene();
+    // Over the whole of the workspace's place: one tab of its own without
+    // ×, no Split; its row behind and New workspace lit in the list.
+    let page = rect_of(&scene, "new-workspace page ");
+    assert!(page[0] <= pane[0] && page[1] <= pane[1] && page[0] + page[2] >= pane[0] + pane[2] && page[1] + page[3] >= pane[1] + pane[3], "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New workspace")), "{scene}");
+    assert!(!scene.contains("\nbutton split ") && !scene.contains("\nbutton 1.close ") && !scene.contains("\ntab 1 "), "{scene}");
+    assert!(scene.contains("\nnew-workspace-lit ") && !app.row("local.Orbit").unwrap().front, "{scene}");
+    // The panel beside it tells what comes, and its button puts it away.
+    see(&mut app, "\nbutton panel ");
+    if !app.scene().contains("\nnew-panel ") {
+        app.click("button panel");
+    }
+    see(&mut app, "\nnew-panel ");
+    assert!(app.scene().lines().any(|l| l.starts_with("new-panel ") && l.ends_with(" Changes show once the workspace is made.")), "{}", app.scene());
+    app.click("button panel");
+    until(|| !app.scene().contains("\nnew-panel "));
+    assert!(app.scene().contains("new-workspace page "));
+    // Esc gives the workspace back.
+    app.ask(ESCAPE);
+    until(|| !app.scene().contains("new-workspace page "));
+    see(&mut app, "\ntab 1 ");
+    assert!(app.row("local.Orbit").unwrap().front && !app.scene().contains("\ntab-new ") && !app.scene().contains("\nnew-workspace-lit "), "{}", app.scene());
+}
+
+#[test]
+fn choosing_in_the_list_leaves_the_page_and_keeps_what_was_written() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    app.ask("commit Half a thought");
+    app.click("workspace local.Orbit");
+    until(|| !app.scene().contains("new-workspace page "));
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front));
+    // Back where it was, with what was written; ⌘N puts the caret back in
+    // the field from wherever the keys were on the page.
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    assert_eq!(words(&mut app), "Half a thought");
+    app.ask("key down 30 0 09 09 09");
+    until(|| app.scene().lines().any(|l| l.starts_with("chip project ") && l.contains(" focus ")));
+    app.ask("command 81");
+    until(|| !app.scene().lines().any(|l| l.starts_with("chip ") && l.contains(" focus ")));
+    app.ask("commit , and the rest");
+    assert_eq!(words(&mut app), "Half a thought, and the rest");
+}
+
+#[test]
+fn the_page_lists_the_recent_conversations_of_its_project_and_resumes_one() {
+    let host = Client::new();
+    let mut app = designed_page(&host, 1360, 850);
+    let scene = app.scene();
+    // Newest first, each with its agent and when; Work's says whose.
+    let rows: Vec<String> = scene.lines().filter_map(|l| l.strip_prefix("new-recent ")).filter(|l| !l.starts_with("heading ") && !l.starts_with("all ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect();
+    assert_eq!(rows, ["claude | Make the retry test wait for the upload to end | Work · 2h", "codex | Why does the resize redraw twice? | 1d", "claude | Notes for the next release | 4d"], "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-recent-heading ") && l.ends_with(" Recent in Orbit")), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-recent-all ") && l.ends_with(" All conversations ⌘Y")), "{scene}");
+    // The first one, and the one under the pointer, can be resumed.
+    assert!(scene.contains("\nnew-resume 0 ") && !scene.contains("\nnew-resume 2 "), "{scene}");
+    let [x, y, w, h] = rect_after(scene.lines().find(|l| l.starts_with("new-recent 2 ")).unwrap(), 2);
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    see(&mut app, "\nnew-resume 2 ");
+    // All conversations is the Resume card.
+    app.click("new-recent-all");
+    until(|| !app.scene().contains("new-workspace page "));
+    see(&mut app, "Make the retry test wait for the upload to end");
+    app.ask(ESCAPE);
+    // Resume puts the page away, its words kept, and goes on with the
+    // conversation in a Terminal of its own.
+    app.ask("command 81");
+    see(&mut app, "\nnew-resume 0 ");
+    app.ask("commit For later");
+    let tabs = host.ok(&["layout"]).lines().filter(|l| l.starts_with("tab ")).count();
+    app.click("new-resume 0");
+    until(|| !app.scene().contains("new-workspace page "));
+    until(|| host.ok(&["layout"]).lines().filter(|l| l.starts_with("tab ")).count() == tabs + 1);
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    assert_eq!(words(&mut app), "For later");
+}
+
+#[test]
+fn a_project_without_conversations_has_no_recent_ones_on_the_page() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    until(|| chip(&mut app, "place") == "New branch from main");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(!scene.contains("\nnew-recent") && scene.contains("\nnew-return "), "{scene}");
+}
+
+#[test]
+fn a_low_or_narrow_window_cuts_nothing_of_the_page() {
+    // What a line of the page says it covers, after how many words.
+    const PARTS: [(&str, usize); 12] = [("new-lead ", 1), ("new-composer ", 1), ("new-dock plus ", 2), ("chip project ", 2), ("chip agent ", 2), ("chip place ", 2), ("button start ", 2), ("new-return ", 1), ("new-arguments ", 1), ("new-recent-heading ", 1), ("new-recent ", 2), ("setup-line ", 1)];
+    for (width, height) in [(700, 850), (1360, 500), (700, 500)] {
+        let host = Client::new();
+        let mut app = designed_page(&host, width, height);
+        app.ask(&format!("resize {width} {height}"));
+        let scene = app.scene();
+        let [x, y, w, h] = rect_of(&scene, "new-workspace page ");
+        let strip = rect_after(scene.lines().find(|l| l.starts_with("tab-new ")).unwrap(), 1);
+        // What is under the page's foot is as far as the page scrolls.
+        let most: i32 = scene.lines().find_map(|l| l.strip_prefix("new-scroll ")).map_or(0, |l| l.rsplit(' ').next().unwrap().parse().unwrap());
+        for line in scene.lines() {
+            let Some(&(_, words)) = PARTS.iter().find(|(start, _)| line.starts_with(start)) else { continue };
+            let [a, b, c, d] = rect_after(line, words);
+            assert!(a >= x && b >= y.max(strip[1] + strip[3]) && a + c <= x + w && b + d <= y + h + most, "{width}×{height}: {line} is cut: {scene}");
+        }
+        // The composer and Start are always there.
+        assert!(scene.contains("\nnew-composer ") && scene.contains("\nbutton start "), "{scene}");
+    }
 }
 
 /// Pictures of the page in the three themes, as the design shows it and
@@ -1514,24 +1660,89 @@ fn pictures_of_the_page() {
     let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") else { return };
     let folder = std::path::PathBuf::from(folder);
     std::fs::create_dir_all(&folder).unwrap();
-    let host = Client::new();
-    as_designed(&host);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1360 850");
-    see(&mut app, "\nworkspace local.Orbit ");
     let shoot = |app: &mut App, name: &str| {
         for theme in ["oled", "dark", "light"] {
-            app.ask(&format!("theme {theme}"));
             app.ask(if theme == "light" { "appearance light" } else { "appearance dark" });
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            app.ask(&format!("theme {theme}"));
+            std::thread::sleep(std::time::Duration::from_millis(200));
             let path = folder.join(format!("{theme}-{name}.png"));
             app.ask(&format!("frame {}", path.display()));
             std::fs::write(folder.join(format!("{theme}-{name}.txt")), app.scene()).unwrap();
         }
     };
+    let ready = |app: &mut App| {
+        until(|| app.scene().contains("\nnew-recent 2 "));
+        until(|| chip(app, "place") == "New branch from main");
+    };
+    // As the design shows it; then with a task and two files; the
+    // picker open on it; the shell chosen; a start refused.
+    let host = Client::new();
+    as_designed(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1360 850");
+    see(&mut app, "\nworkspace local.Orbit ");
     app.click("button new-workspace");
     see(&mut app, "new-workspace page ");
-    until(|| app.scene().contains("\nnew-recent 2 "));
-    until(|| chip(&mut app, "place") == "New branch from main");
+    ready(&mut app);
+    // Work, with a model and an effort, as the design has it.
+    pick(&mut app, "agent", "Claude Code · Work");
+    pick(&mut app, "agent", "Haiku 5.5");
+    pick(&mut app, "agent", "High");
+    until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · High");
     shoot(&mut app, "new");
+    let [first, _, notes] = three_files(&host);
+    app.ask("commit Make the retry test wait for the upload to end, as the log says");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
+    app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
+    until(|| card_files(&mut app).len() == 2);
+    shoot(&mut app, "task-and-files");
+    picker(&mut app);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    shoot(&mut app, "picker");
+    app.pick("Terminal only");
+    close_picker(&mut app);
+    shoot(&mut app, "shell");
+    pick(&mut app, "agent", "Codex");
+    std::fs::write(host.0.join("Moonship Workspaces"), "").unwrap();
+    app.ask(RETURN);
+    see(&mut app, "\nnew-note wrong ");
+    shoot(&mut app, "refused");
+    std::fs::remove_file(host.0.join("Moonship Workspaces")).unwrap();
+    // Narrow, low, and both.
+    app.ask(ESCAPE);
+    for (name, width, height) in [("narrow", 700, 850), ("low", 1360, 500)] {
+        app.ask(&format!("resize {width} {height}"));
+        app.ask("command 81");
+        see(&mut app, "new-workspace page ");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        shoot(&mut app, name);
+        app.ask(ESCAPE);
+    }
+    drop(app);
+    // A project with no conversation yet.
+    let host = Client::new();
+    as_designed(&host);
+    for home in [".claude", ".claude-work", ".codex"] {
+        let _ = std::fs::remove_dir_all(host.0.join(home).join(if home == ".codex" { "sessions" } else { "projects" }));
+    }
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1360 850");
+    see(&mut app, "\nworkspace local.Orbit ");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    until(|| chip(&mut app, "place") == "New branch from main");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    shoot(&mut app, "no-recent");
+    drop(app);
+    // A project of another computer.
+    let pair = Pair::new();
+    as_designed(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1360 850");
+    until(|| app.row("studio.Orbit").is_some());
+    app.click("workspace studio.Orbit");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    shoot(&mut app, "other-computer");
 }

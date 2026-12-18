@@ -448,7 +448,11 @@ impl Composer {
         let held = (account.is_some() || left.is_some()).then(|| text::wide(Style::Quiet, "·") + account.map_or(0., |a| 7. + text::wide(Style::Quiet, a)) + if left.is_some() { 7. + 14. } else { 0. });
         let model_chip_w = |name: &str, effort: Option<&str>, with_held: bool| {
             let arrow = if model_arrow > 0. { 7. + 10. } else { 0. };
-            8. + if who.is_some() { 16. + 7. } else { 0. } + text::wide(Style::Quiet, name) + effort.map_or(0., |e| 7. + text::wide(Style::Quiet, e)) + held.filter(|_| with_held).map_or(0., |w| 7. + w) + arrow + 8.
+            // Each word is drawn a pixel and a half wider at most than it
+            // measures, as it is rounded: room for that, or a short name
+            // such as "Codex" is cut.
+            let words = 1. + f64::from(u8::from(effort.is_some())) + if with_held && held.is_some() { 1. + f64::from(u8::from(account.is_some())) } else { 0. };
+            8. + if who.is_some() { 16. + 7. } else { 0. } + text::wide(Style::Quiet, name) + effort.map_or(0., |e| 7. + text::wide(Style::Quiet, e)) + held.filter(|_| with_held).map_or(0., |w| 7. + w) + arrow + 8. + words * 1.5 / scale
         };
         let model_name = model_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
         let mode_name = mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
