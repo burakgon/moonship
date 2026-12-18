@@ -904,6 +904,20 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     until(|| host.ok(&["layout"]).lines().filter(|line| line.ends_with(" claude@work")).count() == started_before + 1);
     until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low");
 
+    // A start that leaves the model as it is changes nothing of the profile.
+    std::fs::remove_file(host.0.join("claude.args")).unwrap();
+    new_card(&mut app);
+    until(|| {
+        app.click("chip agent");
+        app.menu().iter().any(|item| item.starts_with("Claude Code · Work"))
+    });
+    let item = work(&mut app).unwrap();
+    app.choose(&item);
+    app.ask("commit --as it is");
+    app.ask(RETURN);
+    until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low -- --as it is");
+    assert!(std::fs::read_to_string(&file).unwrap().ends_with("arguments = --chrome\nmodel = claude-haiku-5-5\neffort = low\n"));
+
     // Default, though the profile names a model: its model and effort go
     // first, then it starts with neither.
     std::fs::remove_file(host.0.join("claude.args")).unwrap();
@@ -922,8 +936,38 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     app.ask("commit --fix it again");
     app.ask(RETURN);
     until(|| args().trim() == "--chrome -- --fix it again");
+    let set_up = format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
     let profiles = std::fs::read_to_string(&file).unwrap();
-    assert!(profiles.ends_with(&format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())), "{profiles}");
+    assert!(profiles.ends_with(&set_up), "{profiles}");
+
+    // The same in the project's folder, with no words: a tab of its row.
+    let mut folder = |model: &str, effort: Option<&str>, args_then: &str| {
+        std::fs::remove_file(host.0.join("claude.args")).unwrap();
+        let tabs = host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+        let rows = app.scene().lines().filter(|line| line.starts_with("workspace local.")).count();
+        new_card(&mut app);
+        until(|| {
+            app.click("chip agent");
+            app.menu().iter().any(|item| item.starts_with("Claude Code · Work"))
+        });
+        let item = work(&mut app).unwrap();
+        app.choose(&item);
+        app.click("chip agent");
+        app.choose(model);
+        if let Some(effort) = effort {
+            pick(&mut app, "agent", effort);
+        }
+        pick(&mut app, "place", "Work in the Project Folder");
+        app.ask(RETURN);
+        until(|| args().trim() == args_then);
+        until(|| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count() == tabs + 1);
+        assert_eq!(app.scene().lines().filter(|line| line.starts_with("workspace local.")).count(), rows, "{}", app.scene());
+    };
+    folder("Haiku 5.5", Some("Low"), "--chrome --model claude-haiku-5-5 --effort low");
+    until(|| std::fs::read_to_string(&file).unwrap().ends_with("arguments = --chrome\nmodel = claude-haiku-5-5\neffort = low\n"));
+    folder("Default", None, "--chrome");
+    let profiles = std::fs::read_to_string(&file).unwrap();
+    assert!(profiles.ends_with(&set_up), "{profiles}");
 }
 
 /// The names of the files over the card's field, from the left.
