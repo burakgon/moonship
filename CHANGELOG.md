@@ -16,8 +16,8 @@
 
 - A profile’s variables are rows now: a name and its value, each changed where it stands, and an empty row at the end for the next one. Tab goes from the name to the value and Return saves.
 - Values are shown, so that one can be read and corrected. One that may be a key shows as dots with an eye that shows it, and taking a key away asks first. A value counts as a key’s by its name, where a part of it has KEY, TOKEN, SECRET, PASSW, PWD or CREDENTIAL in it or is AUTH or PAT, or by how it begins, as sk- or ghp_. This changes what 0.27 said: there a variable showed by its name alone.
-- No value goes to a phone, and the list every window and phone reads still names variables alone. A window asks for the values of the one profile it shows, and for a key’s only when its eye is pressed.
-- Paste NAME=value into a name, or a whole .env file: each line becomes a row.
+- The list every window and phone reads still names variables alone, and the phone apps ask for no value. A window asks for the values of the one profile it shows, and for a key’s only when its eye is pressed.
+- Paste NAME=value into a name, or a whole .env file: each line becomes a row, up to 200 at once, and a name said twice is one variable with the value said last. NAME=value pasted over the name of a variable calls it anew with that value.
 - What a name or a value is refused for stands under its own row.
 - Whose sign-in a new profile uses is chosen in words: Share Personal’s sign-in, Sign in separately, or Use a folder that is signed in already, each with a line that says what it means.
 - Every field of a profile is kept when you leave it or press Return and says Saved for a moment. Esc gives back what it held. Choose beside a program finds it in the system’s panel.
