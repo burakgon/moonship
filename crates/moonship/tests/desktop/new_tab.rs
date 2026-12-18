@@ -146,7 +146,9 @@ fn the_options_start_one_with_its_own_model_effort_and_arguments_and_say_what_wa
     send_key(&mut app, TAB, 0);
     see(&mut app, "\nnew-tab options ");
     see(&mut app, "\nnew-tab-head back ");
-    assert!(line(&mut app, "new-tab-head back ").ends_with(" Claude Code | "), "{}", app.scene());
+    // What its plan has left, once read: it is signed out here.
+    let head = line(&mut app, "new-tab-head back ");
+    assert!(head.ends_with(" Claude Code | ") || head.ends_with(" Claude Code | signed out"), "{}", app.scene());
     // A profile that names no model leaves it to the agent: so does the effort.
     reads(&mut app, "new-tab-line model ", "focused | Default");
     reads(&mut app, "new-tab-line effort ", " off | Default");
@@ -402,7 +404,7 @@ fn the_agents_card_lists_each_profile_with_its_plan_and_changes_them_on_their_co
     maybe_save_frame(&mut app, &host.0, "agents-add");
     send_key(&mut app, RETURN, 0);
     until(|| line(&mut app, "agents-row local.claude@office ").contains(" | Claude Code · Office | "));
-    assert!(profiles_file(&host).ends_with("\n[claude@office]\nname = Office\nhome = ~/.config/moonship/homes/office\n"), "{}", profiles_file(&host));
+    assert!(profiles_file(&host).ends_with("\n[claude@office]\nname = Office\nhome = ~/.config/moonship/homes/claude-office\n"), "{}", profiles_file(&host));
 
     // Rename: not for an agent's own profile.
     app.click("button agents-more local.claude");
@@ -437,17 +439,17 @@ fn the_agents_card_lists_each_profile_with_its_plan_and_changes_them_on_their_co
     // Its own login, then the agent's usual home again.
     change(&mut app, "local.claude@work", "Its Own Login…", "login");
     reads(&mut app, "agents-check ", " off");
-    assert!(line(&mut app, "agents-field ").ends_with(" off | ~/.config/moonship/homes/work"), "{}", app.scene());
+    assert!(line(&mut app, "agents-field ").ends_with(" off | ~/.config/moonship/homes/claude-work"), "{}", app.scene());
     app.click("agents-check");
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents card ");
-    assert!(profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/work\n"), "{}", profiles_file(&host));
+    assert!(profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/claude-work\n"), "{}", profiles_file(&host));
     change(&mut app, "local.claude@work", "Its Own Login…", "login");
     reads(&mut app, "agents-check ", " on");
     app.click("agents-check");
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents card ");
-    assert!(!profiles_file(&host).contains("homes/work"), "{}", profiles_file(&host));
+    assert!(!profiles_file(&host).contains("homes/claude-work"), "{}", profiles_file(&host));
 
     // Remove asks first.
     change(&mut app, "local.claude@office", "Remove…", "remove");
@@ -488,7 +490,7 @@ fn the_agents_card_has_a_section_for_another_computer_whose_changes_go_there() {
     send_key(&mut app, RETURN, 0);
     until(|| line(&mut app, "agents-row studio.claude@remote ").contains(" | Claude Code · Remote | "));
     let there = std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap();
-    assert!(there.contains("[claude@remote]\nname = Remote\nhome = ~/.config/moonship/homes/remote\n"), "{there}");
+    assert!(there.contains("[claude@remote]\nname = Remote\nhome = ~/.config/moonship/homes/claude-remote\n"), "{there}");
     assert!(!pair.here.0.join("config/profiles").exists());
 }
 
@@ -591,4 +593,88 @@ fn the_options_start_antigravity_at_a_level_a_chat_and_a_profile_back_at_default
     until(|| app.new_tab().len() > 3);
     until(|| line(&mut app, "pick 1 ").contains(" Claude Code · Work | Week "));
     assert!(!line(&mut app, "pick 1 ").contains("Haiku"), "{}", app.scene());
+}
+
+/// On the way to the computer over there: what it is asked of its
+/// profiles, written down here; and, once `refuse-start` is here, one start
+/// of Work made one of a profile it does not have.
+const LOGGED: &str = r#"
+use strict; binmode STDIN; binmode STDOUT; $| = 1;
+sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
+while (1) {
+    my $head = take(9); my $data = take(unpack "x5V", $head);
+    if ($data =~ /^.{4}\x3e/s) { (my $text = substr($data, 5)) =~ s/[^\x20-\x7e]+/ /g; if (open(my $log, ">>", "$ENV{HOME}/profiles-asked")) { print $log "$text\n" } }
+    elsif (-e "$ENV{HOME}/refuse-start" && $data =~ s/agent:claude\@work/agent:claude\@wurk/) { unlink "$ENV{HOME}/refuse-start" }
+    print $head, $data;
+}
+"#;
+
+#[test]
+fn a_start_from_the_options_changes_nothing_of_its_profile_before_it_is_there_and_keeps_a_line_once() {
+    let pair = Pair::through(&format!("/usr/bin/perl -e '{}' | ", LOGGED.replace('\'', r"'\''")), "");
+    let (here, there) = (&pair.here, &pair.there);
+    claude(&there.0);
+    install_in(there, "usage-claude", include_str!("../usage/claude.sh"));
+    let file = there.0.join("config/profiles");
+    std::fs::create_dir_all(there.0.join("config")).unwrap();
+    std::fs::write(&file, format!("[claude@work]\nname = Work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", there.0.join("usage-claude").display())).unwrap();
+    terminal_in(there, "Orbit", "Shell");
+    let mut app = App::start(here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    let open = |app: &mut App| {
+        until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+        app.ask("commit work");
+        until(|| rows(app) == ["*Claude Code · Work"]);
+        send_key(app, TAB, 0);
+        see(app, "\nnew-tab options ");
+    };
+    let args = || std::fs::read_to_string(there.0.join("claude.args")).unwrap_or_default();
+
+    // Default with a line its computer would refuse: said at once, and
+    // nothing is asked, changed or started.
+    open(&mut app);
+    reads(&mut app, "new-tab-line model ", "| Haiku 5.5");
+    app.click("new-tab-line model");
+    app.choose("Default");
+    let before = (std::fs::read(&file).unwrap(), tabs(there));
+    app.ask("commit fix it");
+    reads(&mut app, "new-tab-says ", "\"fix\" would be said to the agent on every start");
+    assert!(line(&mut app, "button new-tab-start ").ends_with(" off"), "{}", app.scene());
+    send_key(&mut app, RETURN, 0);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!((std::fs::read(&file).unwrap(), tabs(there)), before);
+    // (Its plan's reading writes there too, not a start.)
+    assert!(!args().contains("fix"), "{}", args());
+
+    // Default with a good line: it starts with neither, and the profile
+    // names neither once it is there.
+    erase(&mut app, "fix it".len());
+    app.ask("commit --verbose");
+    send_key(&mut app, RETURN, 0);
+    until(|| args().trim() == "--verbose");
+    until(|| !std::fs::read_to_string(&file).unwrap().contains("model"));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("effort"));
+
+    // Always, refused only at the start: the line is the profile's own
+    // then, and a second Start does not add it again.
+    open(&mut app);
+    app.click("new-tab-arguments field");
+    app.ask("commit --add-dir ~/x");
+    app.click("new-tab-always check");
+    std::fs::write(here.0.join("refuse-start"), "").unwrap();
+    send_key(&mut app, RETURN, 0);
+    reads(&mut app, "new-tab-says ", "There is no profile called claude@wurk on this computer.");
+    reads(&mut app, "new-tab-arguments field ", "| ");
+    reads(&mut app, "new-tab-always check ", " off");
+    send_key(&mut app, RETURN, 0);
+    until(|| args().trim() == format!("--add-dir {}/x", there.0.canonicalize().unwrap().display()) || args().trim() == format!("--add-dir {}/x", there.0.display()));
+    assert_eq!(std::fs::read_to_string(&file).unwrap().matches("--add-dir ~/x").count(), 1, "{}", std::fs::read_to_string(&file).unwrap());
+
+    // Of the profile, the window asked its list and the line kept, once:
+    // never a model or an effort.
+    let asked = std::fs::read_to_string(here.0.join("profiles-asked")).unwrap_or_default();
+    let sets: Vec<&str> = asked.lines().filter(|line| line.split(' ').any(|word| word == "set")).collect();
+    assert_eq!(sets.len(), 1, "{asked}");
+    assert!(sets[0].contains(" arguments ") && !asked.split(' ').any(|word| word == "model" || word == "effort"), "{asked}");
 }

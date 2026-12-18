@@ -223,12 +223,20 @@ pub fn starts_with(model: &str, effort: &str, models: Option<&[Model]>) -> Strin
 /// agent's own program, the model and effort chosen where they are not the
 /// profile's (both, or the model alone where it takes no effort), and the
 /// arguments of this start as one line as it was typed, which the
-/// computer that runs the agent splits.
+/// computer that runs the agent splits. A model of none where the profile
+/// names one is the agent's default, said as `--model ""`: its computer
+/// forgets the profile's once the Terminal is there, and never before.
 pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, line: &str) -> Vec<String> {
     // A chat is named by the agent's chat name: `chat:antigravity@x`.
     let slug = profile.id.find('@').map_or("", |at| &profile.id[at..]);
     let mut argv = vec![if chat { format!("chat:{}{slug}", profile.agent.chat_name()) } else { format!("agent:{}", profile.id) }];
-    if !model.is_empty() && (model != profile.model || effort != profile.effort) {
+    if model.is_empty() && !profile.model.is_empty() {
+        argv.extend(["--model".to_owned(), String::new()]);
+        // The agent's own model at an effort: a Terminal's alone.
+        if !effort.is_empty() && !chat {
+            argv.extend(["--effort".to_owned(), effort.to_owned()]);
+        }
+    } else if !model.is_empty() && (model != profile.model || effort != profile.effort) {
         argv.extend(["--model".to_owned(), model.to_owned()]);
         if !effort.is_empty() {
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
@@ -241,25 +249,16 @@ pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, lin
 }
 
 /// What is changed in the profile before such a start, in the words of
-/// `moonship profiles`: a model it named that the start leaves to the
-/// agent, which the words of a start cannot say; and its arguments, where
-/// those of this start are added to them for good.
-pub fn changes_first(profile: &Profile, model: &str, always: Option<&str>) -> Vec<Vec<String>> {
-    let set = |key: &str, value: String| vec!["set".to_owned(), profile.id.clone(), key.to_owned(), value];
-    let mut first = Vec::new();
-    // What may be refused goes first: then nothing is changed where it is.
-    if let Some(line) = always.map(str::trim).filter(|line| !line.is_empty()) {
+/// `moonship profiles`: its arguments, where those of this start are added
+/// to them for good. Nothing else is changed before a start.
+pub fn changes_first(profile: &Profile, always: Option<&str>) -> Vec<Vec<String>> {
+    let line = always.map(str::trim).filter(|line| !line.is_empty());
+    line.map(|line| {
         let own = profile.arguments.trim();
-        first.push(set("arguments", if own.is_empty() { line.to_owned() } else { format!("{own} {line}") }));
-    }
-    // An effort needs a model: it goes first.
-    if model.is_empty() && !profile.model.is_empty() {
-        if !profile.effort.is_empty() {
-            first.push(set("effort", String::new()));
-        }
-        first.push(set("model", String::new()));
-    }
-    first
+        vec!["set".to_owned(), profile.id.clone(), "arguments".to_owned(), if own.is_empty() { line.to_owned() } else { format!("{own} {line}") }]
+    })
+    .into_iter()
+    .collect()
 }
 
 /// A row of the list.
@@ -559,7 +558,10 @@ impl NewTab {
                 answer => {
                     let Some((_, start)) = self.changing.take() else { return Came::Nothing };
                     match answer {
-                        Ok(Ok(())) => return Came::Send(start),
+                        Ok(Ok(())) => {
+                            self.changed(&start.first);
+                            return Came::Send(start);
+                        }
                         Ok(Err(reason)) => self.failed(reason),
                         Err(_) => self.failed("This computer did not answer.".into()),
                     }
@@ -598,6 +600,25 @@ impl NewTab {
         match asked {
             Ok(_) => self.changing = Some((rx, start)),
             Err(_) => self.failed("Could not change the profile.".into()),
+        }
+    }
+
+    /// What its computer said yes to is the profile's own from now on: the
+    /// line kept for good is no longer this start's, and is never sent twice.
+    fn changed(&mut self, first: &[Vec<String>]) {
+        for words in first {
+            let [_, id, key, value] = words.as_slice() else { continue };
+            if let Some(profile) = self.offers.profiles.iter_mut().flatten().find(|profile| &profile.id == id)
+                && key == "arguments"
+            {
+                profile.arguments.clone_from(value);
+            }
+            if key == "arguments"
+                && let Some(options) = &mut self.options
+            {
+                options.words = TextField::default();
+                options.always = false;
+            }
         }
     }
 
@@ -645,7 +666,7 @@ impl NewTab {
     fn as_last_time(&self, at: usize, chat: bool) -> Option<Start> {
         let profile = self.offers.profile(at)?;
         let chat = chat && self.offers.chats(profile.agent);
-        Some(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, "", "", ""), first: vec![], stays: false })
+        Some(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &profile.model, &profile.effort, ""), first: vec![], stays: false })
     }
 
     /// The layout of the list, with room at its foot for how agents open.
@@ -857,9 +878,14 @@ impl NewTab {
         if crate::settings::words(typed).is_none() {
             return Err("A quote is left open.".to_owned());
         }
+        // What its computer would refuse is refused here, before anything
+        // of the profile is changed.
+        if !typed.is_empty() {
+            crate::profiles::check(profile.agent, "arguments", typed)?;
+        }
         let always = (options.always && !typed.is_empty()).then_some(typed);
         let argv = start_words(profile, options.chat, &options.model, &options.effort, if always.is_some() { "" } else { typed });
-        Ok(Start { profile: profile.id.clone(), title: profile.title.clone(), argv, first: changes_first(profile, &options.model, always), stays: true })
+        Ok(Start { profile: profile.id.clone(), title: profile.title.clone(), argv, first: changes_first(profile, always), stays: true })
     }
 
     fn part_at(&self, page: &Page, x: f64, y: f64) -> Option<Part> {
@@ -1193,10 +1219,13 @@ impl NewTab {
     /// the profile adds already; and how it stands out.
     fn says(&self, options: &Options) -> (String, Tone) {
         let Some(profile) = self.offers.profile(options.at) else { return (String::new(), Tone::Dim) };
+        let typed = options.words.value.trim();
+        let refused = if typed.is_empty() { None } else { crate::profiles::check(profile.agent, "arguments", typed).err() };
         match &options.problem {
             Some(problem) => (problem.clone(), Tone::Error),
             None if options.chat && profile.agent != Agent::Claude => (format!("A chat with {} takes no arguments", profile.agent.title()), Tone::Plain),
-            None if crate::settings::words(options.words.value.trim()).is_none() => ("A quote is left open.".to_owned(), Tone::Error),
+            None if crate::settings::words(typed).is_none() => ("A quote is left open.".to_owned(), Tone::Error),
+            None if let Some(refused) = refused => (refused, Tone::Error),
             None if !profile.arguments.trim().is_empty() => (format!("After the profile's own: {}", profile.arguments.trim()), Tone::Dim),
             None => (String::new(), Tone::Dim),
         }
@@ -1456,7 +1485,12 @@ mod tests {
     #[test]
     fn a_start_says_the_model_and_effort_only_where_they_are_not_the_profiles_and_its_arguments_after_dashes() {
         let [own, work] = [profile("claude", "Claude Code", "claude-fable-5-2", "high"), profile("claude@work", "Claude Code · Work", "", "")];
-        assert_eq!(start_words(&own, true, "", "", ""), ["chat:claude"]);
+        assert_eq!(start_words(&own, true, "claude-fable-5-2", "high", ""), ["chat:claude"]);
+        // Default where the profile names a model: the start says so.
+        assert_eq!(start_words(&own, false, "", "", ""), ["agent:claude", "--model", ""]);
+        assert_eq!(start_words(&own, false, "", "low", ""), ["agent:claude", "--model", "", "--effort", "low"]);
+        assert_eq!(start_words(&own, true, "", "low", ""), ["chat:claude", "--model", ""]);
+        assert_eq!(start_words(&work, false, "", "", ""), ["agent:claude@work"]);
         // A chat is named by the agent's chat name, a profile's name after it.
         let [agy, fast] = [profile("agy", "Antigravity", "", ""), profile("agy@fast", "Antigravity · Fast", "", "")];
         assert_eq!(start_words(&agy, true, "flash", "low", ""), ["chat:antigravity", "--model", "flash", "--effort", "low"]);
@@ -1469,13 +1503,11 @@ mod tests {
         // The arguments go as typed, ~ and quotes too: the computer that
         // runs the agent splits them.
         assert_eq!(start_words(&work, false, "claude-haiku-5-5", "high", " --add-dir '~/my shared' "), ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "high", "--arguments", "--add-dir '~/my shared'"]);
-        // A model taken away is changed in the profile first.
+        // Arguments kept for good are the only change before a start.
         let set = |key: &str, value: &str| vec!["set".to_owned(), "claude".into(), key.into(), value.into()];
-        assert_eq!(changes_first(&own, "", None), [set("effort", ""), set("model", "")]);
-        assert_eq!(changes_first(&own, "", Some("--verbose")), [set("arguments", "--verbose"), set("effort", ""), set("model", "")]);
-        assert_eq!(changes_first(&own, "claude-fable-5-2", None), Vec::<Vec<String>>::new());
+        assert_eq!(changes_first(&own, None), Vec::<Vec<String>>::new());
         let chrome = Profile { arguments: "--chrome".into(), ..own.clone() };
-        assert_eq!(changes_first(&chrome, "claude-fable-5-2", Some(" --add-dir ../x ")), [set("arguments", "--chrome --add-dir ../x")]);
-        assert_eq!(changes_first(&own, "claude-fable-5-2", Some("--verbose")), [set("arguments", "--verbose")]);
+        assert_eq!(changes_first(&chrome, Some(" --add-dir ../x ")), [set("arguments", "--chrome --add-dir ../x")]);
+        assert_eq!(changes_first(&own, Some("--verbose")), [set("arguments", "--verbose")]);
     }
 }
