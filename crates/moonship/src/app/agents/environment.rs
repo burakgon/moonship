@@ -679,6 +679,8 @@ impl Agents {
                     name.clone_into(known);
                 }
             }
+            // Not copied by its old name as well.
+            adding.copied.retain(|known| known != held);
             adding.asked = false;
         }
         if let Some(shown) = self.form_shown.iter_mut().find(|shown| *shown == held) {
@@ -972,6 +974,25 @@ mod tests {
             assert_eq!(values.earlier, earlier, "{answer}");
             assert_eq!(values.again.is_some(), !earlier, "{answer}");
         }
+    }
+
+    #[test]
+    fn a_variable_of_the_profile_like_it_called_anew_in_the_form_is_not_copied_by_its_old_name() {
+        use crate::app::{agents::{Adding, Section, Show}, connection::Connection};
+        let connection = Connection::default();
+        connection.retire();
+        let mut page = Agents::new(vec![Section::new("local".into(), "This Mac".into(), connection, Some(Vec::new()))], Show::First);
+        let mut adding = Adding::new(crate::agents::Agent::Claude, true);
+        adding.like = Some("claude@work".into());
+        adding.copied = vec!["HTTPS_PROXY".into(), "USED".into()];
+        adding.added = vec![("HTTPS_PROXY".into(), "http://proxy:3128".into())];
+        page.adding = Some(adding);
+        page.refill_env();
+        let at = page.env.iter().position(|row| row.held.as_deref() == Some("HTTPS_PROXY")).unwrap();
+        assert!(page.rename_in_form(at, "HTTPS_PROXY", "ALL_PROXY"));
+        let adding = page.adding.as_ref().unwrap();
+        assert_eq!(adding.copied, ["USED"]);
+        assert_eq!(adding.added, [("ALL_PROXY".to_owned(), "http://proxy:3128".to_owned())]);
     }
 
     #[test]
