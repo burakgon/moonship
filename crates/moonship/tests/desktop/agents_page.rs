@@ -2104,3 +2104,40 @@ fn a_profile_that_signs_in_separately_is_given_a_folder_that_is_not_on_the_disk_
     app.click("button agents-own-login local.claude@nightly");
     until(|| profiles_file(&host.0).contains("\n[claude@nightly]\nname = Nightly\nhome = ~/.config/moonship/homes/claude-nightly-2\n"));
 }
+
+#[test]
+fn a_sign_in_a_variable_of_the_environment_moves_says_so_with_its_folder_and_offers_no_way_that_would_not_change_it() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let more = "\n[claude@moved]\nname = Moved\nenvironment = CLAUDE_CONFIG_DIR=/srv/moved\n\n[claude@shell]\nname = Shell\nenvironment = HOME=/srv/shell\n\n[claude@both]\nname = Both\nhome = ~/.config/moonship/homes/claude-both\nenvironment = HOME=/srv/both\n";
+    std::fs::write(host.0.join("config/profiles"), format!("{}{more}", profiles_file(&host.0))).unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@both ");
+    let ways = |app: &mut App, id: &str| lines(app, &format!("button agents-own-login local.{id} ")).len() + lines(app, &format!("button agents-shared-login local.{id} ")).len();
+    // Its agent's variable comes after the home: it signs in where that
+    // says, apart, and a home would change nothing.
+    app.click("agents-account local.claude@moved");
+    holds(&mut app, "agents-says local.claude@moved ", " | Signs in separately");
+    holds(&mut app, "agents-says local.claude@moved ", " | Set by CLAUDE_CONFIG_DIR in its environment ·");
+    holds(&mut app, "agents-says local.claude@moved ", " | /srv/moved");
+    see(&mut app, "\nbutton agents-sign-in local.claude@moved ");
+    assert_eq!(ways(&mut app, "claude@moved"), 0, "{}", app.scene());
+    // HOME moves it where it has no home of its own.
+    app.click("agents-account local.claude@shell");
+    holds(&mut app, "agents-says local.claude@shell ", " | Signs in separately");
+    holds(&mut app, "agents-says local.claude@shell ", " | Set by HOME in its environment ·");
+    holds(&mut app, "agents-says local.claude@shell ", " | /srv/shell/.claude");
+    assert_eq!(ways(&mut app, "claude@shell"), 0, "{}", app.scene());
+    // Where it has one, the home is where it signs in; back to the usual
+    // one it would not go, as HOME would move it then.
+    app.click("agents-account local.claude@both");
+    holds(&mut app, "agents-says local.claude@both ", " | Signs in separately");
+    holds(&mut app, "agents-says local.claude@both ", "/claude-both");
+    assert!(!app.scene().contains("Set by HOME"), "{}", app.scene());
+    assert_eq!(ways(&mut app, "claude@both"), 0, "{}", app.scene());
+    // One that only shares keeps its way to its own sign-in.
+    app.click("agents-account local.claude");
+    see(&mut app, "\nbutton agents-own-login local.claude ");
+}

@@ -1162,14 +1162,26 @@ impl Agents {
         let whose = section.profile(&profile.sign_in).filter(|first| first.id != profile.id).map(|first| if first.name.is_empty() { first.agent.title() } else { first.name.as_str() });
         // Who is signed in, as the agent's program told it with its reading.
         let who = section.connection.account(&profile.id).filter(|who| !who.is_empty());
-        let separate = has_login(profile.agent) && !profile.home.is_empty() && whose.is_none();
-        let (words, short) = match (has_login(profile.agent), profile.home.is_empty(), own) {
-            (true, false, _) if let Some(whose) = whose => (format!("Shares {whose}'s sign-in"), "Shared"),
-            (true, false, _) => match &who {
+        // A variable of its environment that moves where it signs in: its
+        // agent's own, which comes after its home, or HOME where it has none.
+        let named = |name: &str| profile.environment.iter().any(|known| known == name);
+        let variable = crate::profiles::home_variable(profile.agent).filter(|_| has_login(profile.agent));
+        let moved_by = variable.filter(|name| named(name)).or_else(|| (variable.is_some() && profile.home.is_empty() && named("HOME")).then_some("HOME"));
+        // Whether it signs in apart from every other, as its computer tells
+        // it; by its home where the computer is of before and does not.
+        let alone = match profile.sign_in.as_str() {
+            "" => !profile.home.is_empty(),
+            first => first == profile.id && !(own && profile.home.is_empty() && moved_by.is_none()),
+        };
+        let separate = has_login(profile.agent) && alone;
+        let (words, short) = match () {
+            _ if !has_login(profile.agent) => (format!("As {title} signs in by itself"), "By itself"),
+            _ if separate => match &who {
                 Some(who) => (format!("Signs in separately · {who}"), "Separately"),
                 None => ("Signs in separately".to_owned(), "Separately"),
             },
-            (true, true, false) => (format!("Shares {usual}'s sign-in"), "Shared"),
+            _ if let Some(whose) = whose => (format!("Shares {whose}'s sign-in"), "Shared"),
+            _ if !own => (format!("Shares {usual}'s sign-in"), "Shared"),
             _ => (format!("As {title} signs in by itself"), "By itself"),
         };
         // The sentence, and under it the folder of its own sign-in; at the
@@ -1182,10 +1194,23 @@ impl Agents {
         // As the computer holds it: a change on its way shows when it is
         // answered.
         let home = profile.home.clone();
-        let second = has_login(profile.agent).then(|| match home.is_empty() {
-            true => (Spot::OwnLogin(profile.id.clone()), "Sign in separately…".to_owned()),
-            false => (Spot::SharedLogin(profile.id.clone()), format!("Share {usual}'s sign-in")),
-        });
+        // Only a way that would change where it signs in: none where its
+        // agent's variable moves it, as that comes after the home; back to
+        // the usual one not where HOME would move it then.
+        let second = match () {
+            _ if !has_login(profile.agent) || moved_by.is_some_and(|name| name != "HOME") => None,
+            _ if home.is_empty() => (!alone).then(|| (Spot::OwnLogin(profile.id.clone()), "Sign in separately…".to_owned())),
+            _ => (!named("HOME")).then(|| (Spot::SharedLogin(profile.id.clone()), format!("Share {usual}'s sign-in"))),
+        };
+        // The folder it signs in at: its home's, or what the variable that
+        // moves it says, where its computer told that.
+        let home = match moved_by {
+            Some(name) => self.known_value(name).filter(|value| value.starts_with('/') || value.starts_with('~')).map(|value| match name {
+                "HOME" => format!("{}/{}", value.trim_end_matches('/'), if profile.agent == crate::agents::Agent::Claude { ".claude" } else { ".codex" }),
+                _ => value,
+            }).unwrap_or_default(),
+            None => home,
+        };
         let column = again.map_or(0, button_w).max(second.as_ref().map_or(0, |(_, words)| button_w(words))).min((r.width - label_w - px(12.)).max(0));
         let right = r.x + r.width - column;
         let button_at = |row: Rect| Rect { x: right, y: row.y + (row.height - px(CONTROL)) / 2, width: column, height: px(CONTROL) };
@@ -1204,13 +1229,18 @@ impl Agents {
             _ => (short.to_owned(), false),
         };
         parts.push((Part::Words(words, Ink::Label, Style::Quiet), Rect { width: room, ..row }));
-        if let Some((spot, button)) = second {
+        if second.is_some() || moved_by.is_some() || !home.is_empty() {
             let row = set(&mut parts, &mut y, "");
-            parts.push((Part::Button(spot, button, Look::Plain), button_at(row)));
+            let end = match second {
+                Some((spot, button)) => {
+                    parts.push((Part::Button(spot, button, Look::Plain), button_at(row)));
+                    right - px(12.)
+                }
+                None => r.x + r.width,
+            };
             // Quietly, who is signed in, as the agent's program told it
-            // with its reading, then the folder.
+            // with its reading, what moves it there, then the folder.
             let mut x = row.x;
-            let end = right - px(12.);
             // The folder's own name stays: the address is cut first.
             let folder = section.shown(&home);
             let least = match folder.rsplit('/').next().filter(|_| !home.is_empty()) {
@@ -1222,8 +1252,16 @@ impl Agents {
             if let Some(who) = who.clone().filter(|_| !separate || !who_said)
                 && end - x - least > px(40.)
             {
-                let words = if home.is_empty() { who } else { format!("{who} ·") };
+                let words = if home.is_empty() && moved_by.is_none() { who } else { format!("{who} ·") };
                 let w = wide(Style::Message, &words, scale).min(end - x - least);
+                parts.push((Part::Words(words, Ink::Tertiary, Style::Message), Rect { x, width: w, ..row }));
+                x += w + px(6.);
+            }
+            if let Some(name) = moved_by {
+                let dot = if home.is_empty() { "" } else { " ·" };
+                let long = format!("Set by {name} in its environment{dot}");
+                let words = if end - x - least >= wide(Style::Message, &long, scale) { long } else { format!("Set by {name}{dot}") };
+                let w = wide(Style::Message, &words, scale).min((end - x).max(0));
                 parts.push((Part::Words(words, Ink::Tertiary, Style::Message), Rect { x, width: w, ..row }));
                 x += w + px(6.);
             }
