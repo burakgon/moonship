@@ -1320,6 +1320,16 @@ impl Viewer {
         }
     }
 
+    /// Whether the event is a press, or its release, on a plan of the bar at
+    /// the bottom or on its last chip.
+    fn presses_a_plan(&self, event: &Event) -> bool {
+        use super::foot::Piece;
+        let Event::Mouse(mouse) = event else { return false };
+        matches!(mouse.kind, MouseKind::Down | MouseKind::Up)
+            && mouse.button == 0
+            && self.bar.as_ref().and_then(|bar| bar.foot.at(mouse.x, mouse.y)).is_some_and(|piece| matches!(piece, Piece::Plan(_) | Piece::More))
+    }
+
     fn claim_size(&mut self) {
         for pane in &mut self.panes {
             pane.reclaim_size();
@@ -1487,6 +1497,11 @@ impl Viewer {
         // still take the keys: what is written by now is the name.
         if matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Mouse(_)) && self.renaming.is_some() && self.name_field().is_none() {
             self.keep_name(view);
+        }
+        // A press on a plan of the bar at the bottom opens the Agents card,
+        // and never puts it away as a press outside a card does.
+        if self.agents_card.is_some() && self.presses_a_plan(&event) {
+            return;
         }
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;

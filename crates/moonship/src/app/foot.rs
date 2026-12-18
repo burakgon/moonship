@@ -67,9 +67,9 @@ impl Plan {
     }
 
     /// What is told of it under the pointer: the start card's row in words,
-    /// and every further window after it.
+    /// and every further window after it, each with when it starts anew.
     pub fn tip(&self, now: u64, offset: i64) -> String {
-        format!("{}: {}", self.title, new_tab::head_words(&self.told, now, offset))
+        format!("{}: {}", self.title, new_tab::tip_words(&self.told, now, offset))
     }
 }
 
@@ -312,7 +312,7 @@ impl Foot {
             return;
         }
         let laid = &self.laid;
-        let _ = writeln!(out, "foot {}", laid.bar);
+        let _ = writeln!(out, "foot bar {}", laid.bar);
         let _ = writeln!(out, "button computers {} Computers", laid.computers);
         let _ = writeln!(out, "button settings {} Settings", laid.settings);
         for &(at, r) in &laid.chips {
@@ -321,7 +321,7 @@ impl Foot {
             }
         }
         if let Some((r, folded)) = &laid.more {
-            let _ = writeln!(out, "foot-more {r} +{}", folded.len());
+            let _ = writeln!(out, "foot-more more {r} +{}", folded.len());
         }
     }
 }
@@ -417,6 +417,16 @@ mod tests {
         // As its row on the start card says it, every window after it.
         assert_eq!(plans[1].tip(0, 0), "Claude Code · Work: Week 81% left · Opus week 59% left");
         assert_eq!(plans[2].tip(0, 0), "Codex: Week used up");
+        // When a window starts anew is told however much is left: once for
+        // windows that start anew together, each where they do not.
+        // Thursday 2026-12-17 12:00 UTC, in a zone three hours east.
+        let (now, east) = (1_797_508_800, 3 * 3600);
+        let window = |scope: &str, used: f32, resets: u64| Window { kind: Kind::Week, scope: scope.into(), used, resets: Some(now + resets * 3600), binds: false };
+        let told = |windows: Vec<Window>| Told::Left(Usage { plan: "Max".into(), windows }, Some(0));
+        let work = super::plans(&profiles[1..2], |_| Some(told(vec![window("", 19., 30), window("Opus", 41., 30)]))).remove(0);
+        assert_eq!(work.tip(now, east), "Claude Code · Work: Week 81% left · Opus week 59% left · resets Fri 21:00");
+        let apart = super::plans(&profiles[1..2], |_| Some(told(vec![window("", 19., 30), window("Opus", 41., 54)]))).remove(0);
+        assert_eq!(apart.tip(now, east), "Claude Code · Work: Week 81% left · resets Fri 21:00 · Opus week 59% left · resets Sat 21:00");
         // At 25 left it is plain, under it the warning's.
         let quarter = plans_of(left(&[(Kind::Week, "", 75.)], Some(0)));
         let under = plans_of(left(&[(Kind::Week, "", 75.5)], Some(0)));

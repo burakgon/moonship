@@ -65,14 +65,6 @@ fn chips(app: &mut App) -> Vec<(String, [i32; 4], String)> {
         .collect()
 }
 
-/// The rect of the bar, `foot`, or of its last chip, `foot-more`: lines
-/// that name no one thing.
-fn rect(scene: &str, kind: &str) -> [i32; 4] {
-    let line = scene.lines().find_map(|line| line.strip_prefix(kind)?.strip_prefix(' ')).unwrap_or_else(|| panic!("no {kind} in:\n{scene}"));
-    let words: Vec<i32> = line.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
-    [words[0], words[1], words[2], words[3]]
-}
-
 /// How often a plan was asked what it has left.
 fn asked(home: &Client) -> usize {
     std::fs::read_to_string(home.0.join("plans-asked")).unwrap_or_default().lines().count()
@@ -98,7 +90,7 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_the_agents
     let scene = app.scene();
     // One line along the bottom, 30 points high; the buttons on it where
     // the Sidebar's foot had them, the chips 12 points after its edge.
-    let foot = rect(&scene, "foot");
+    let foot = rect_of(&scene, "foot bar ");
     assert_eq!(foot, [0, 1600 - 60, 2560, 60]);
     let (computers, settings) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "));
     assert!(scene.contains(" Computers\n") && scene.contains(" Settings\n"), "{scene}");
@@ -110,15 +102,19 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_the_agents
     assert_eq!(chips[0].1[0] + 14, card[0] + 24, "{scene}");
     assert_eq!(card[1] + card[3], foot[1] - 12, "{scene}");
     // Under the pointer, the row of the start card in words.
-    assert_eq!(tip_of(&mut app, chips[0].1), "Claude Code · Work: Week 81% left · Opus week 59% left");
-    // Where the row says when it resets, so does the tip: under a quarter.
+    // Each window, and when they start anew, however much is left.
+    let tip = tip_of(&mut app, chips[0].1);
+    assert!(tip.starts_with("Claude Code · Work: Week 81% left · Opus week 59% left · resets ") && !tip.ends_with(" resets "), "{tip}");
     let tip = tip_of(&mut app, chips[1].1);
-    assert!(tip.starts_with("Claude Code · Low: Week 12% left · resets ") && tip.ends_with(" · Opus week 59% left"), "{tip}");
-    assert!(tip_of(&mut app, chips[2].1).starts_with("Claude Code · Out: Week used up · resets "));
+    assert!(tip.starts_with("Claude Code · Low: Week 12% left · Opus week 59% left · resets "), "{tip}");
+    assert!(tip_of(&mut app, chips[2].1).starts_with("Claude Code · Out: Week used up · Opus week 59% left · resets "));
     assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
-    // A press opens the Agents card.
+    // A press opens the Agents card, and another does not put it away.
     app.click("foot-plan local.claude@low");
     see(&mut app, "\nagents card ");
+    app.click("foot-plan local.claude@work");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(app.scene().contains("\nagents card "), "{}", app.scene());
 }
 
 #[test]
@@ -183,13 +179,13 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     see(&mut app, "\nfoot-more ");
     let standing: Vec<String> = chips(&mut app).into_iter().map(|(id, ..)| id).collect();
     assert!(["out", "low"].iter().all(|id| standing.contains(&format!("local.claude@{id}"))) && !standing.contains(&"local.claude@work".to_owned()), "{standing:?}");
-    let more = rect(&app.scene(), "foot-more");
+    let more = rect_of(&app.scene(), "foot-more more ");
     assert!(more[0] + more[2] - 14 <= 1280 - 24, "{}", app.scene());
-    let folded = app.scene().lines().find_map(|line| line.strip_prefix("foot-more ")).unwrap().rsplit(' ').next().unwrap().to_owned();
+    let folded = app.scene().lines().find_map(|line| line.strip_prefix("foot-more more ")).unwrap().rsplit(' ').next().unwrap().to_owned();
     assert_eq!(folded, format!("+{}", 5 - standing.len()));
     let tip = tip_of(&mut app, more);
     assert!(tip.lines().count() == 5 - standing.len() && tip.lines().any(|line| line.starts_with("Claude Code · Work: Week 81% left")), "{tip}");
-    app.click("foot-more");
+    app.click("foot-more more");
     see(&mut app, "\nagents card ");
     // Under 520 points, none at all; the buttons stay.
     app.ask("resize 500 560");
@@ -238,6 +234,6 @@ fn another_computer_in_front_shows_its_own_plans_and_one_of_before_none() {
     std::thread::sleep(std::time::Duration::from_millis(800));
     // Its bar, with no chips; it was asked nothing of profiles or plans.
     let scene = app.scene();
-    assert!(scene.contains("\nfoot ") && !scene.contains("\nfoot-plan ") && !scene.contains("\nfoot-more "), "{scene}");
+    assert!(scene.contains("\nfoot bar ") && !scene.contains("\nfoot-plan ") && !scene.contains("\nfoot-more "), "{scene}");
     assert!(!pair.here.0.join("asked-of-earlier").exists() && asked(&pair.there) == 0);
 }

@@ -108,6 +108,11 @@ fn low(window: &crate::usage::Window) -> bool {
 /// kind, what is left, and where little is and `resets`, when it starts
 /// anew: `Week 24% left · resets Sat 00:00`, `5 hours 97% left`.
 pub fn window_words(window: &crate::usage::Window, resets: bool, now: u64, offset: i64) -> (String, Tone) {
+    words_of(window, resets && low(window), now, offset)
+}
+
+/// A window in words, saying when it starts anew where `resets`.
+fn words_of(window: &crate::usage::Window, resets: bool, now: u64, offset: i64) -> (String, Tone) {
     let kind = match window.kind {
         Kind::FiveHours => "5 hours",
         Kind::Week => "week",
@@ -118,7 +123,7 @@ pub fn window_words(window: &crate::usage::Window, resets: bool, now: u64, offse
         "" => format!("{}{}", kind[..1].to_uppercase(), &kind[1..]),
         scope => format!("{scope} {kind}"),
     };
-    let when = window.resets.filter(|_| resets && low(window)).map(|at| format!(" · resets {}", crate::usage::when(at, now, offset))).unwrap_or_default();
+    let when = window.resets.filter(|_| resets).map(|at| format!(" · resets {}", crate::usage::when(at, now, offset))).unwrap_or_default();
     match left_of(window) {
         (_, Tone::Error) => (format!("{name} used up{when}"), Tone::Error),
         (left, tone) => (format!("{name} {left}% left{when}"), tone),
@@ -161,14 +166,19 @@ pub fn row_end(told: &Told, now: u64, offset: i64) -> Option<(String, Tone)> {
 /// they stand together, it is said once, after the last of them:
 /// `Fable week 14% left · Week 24% left · resets Sat 00:00`.
 pub fn reading(usage: &Usage, show: Option<usize>, now: u64, offset: i64) -> Vec<(String, Tone)> {
+    reading_as(usage, show, now, offset, low)
+}
+
+/// The same, saying when a window starts anew wherever `resets` says.
+fn reading_as(usage: &Usage, show: Option<usize>, now: u64, offset: i64, resets: fn(&crate::usage::Window) -> bool) -> Vec<(String, Tone)> {
     let first = show.and_then(|at| usage.windows.get(at));
     let rest = usage.windows.iter().enumerate().filter(|(at, _)| Some(*at) != show.filter(|_| first.is_some())).map(|(_, window)| window);
     let order: Vec<_> = first.into_iter().chain(rest).collect();
-    let resetting: Vec<usize> = (0..order.len()).filter(|&at| low(order[at]) && order[at].resets.is_some()).collect();
+    let resetting: Vec<usize> = (0..order.len()).filter(|&at| resets(order[at]) && order[at].resets.is_some()).collect();
     let once = resetting.len() > 1 && resetting.windows(2).all(|pair| pair[1] == pair[0] + 1 && order[pair[1]].resets == order[pair[0]].resets);
     let mut parts = Vec::new();
     for (at, window) in order.iter().enumerate() {
-        parts.push(window_words(window, !once, now, offset));
+        parts.push(words_of(window, !once && resets(window), now, offset));
         if let Some(when) = window.resets.filter(|_| once && resetting.last() == Some(&at)) {
             let tone = if resetting.iter().any(|&at| order[at].used >= 100.0) { Tone::Error } else { Tone::Warning };
             parts.push((format!("resets {}", crate::usage::when(when, now, offset)), tone));
@@ -216,6 +226,16 @@ pub fn head_parts(told: &Told, now: u64, offset: i64) -> Vec<(String, Tone)> {
         Told::Problem(Problem::SignedOut) => vec![("signed out".into(), Tone::Plain)],
         Told::Problem(_) => Vec::new(),
         Told::Left(usage, show) => reading(usage, *show, now, offset),
+    }
+}
+
+/// Every window of a plan in words, the shown one first, each saying when
+/// it starts anew, however much is left: what a chip of the bar at the
+/// bottom tells under the pointer.
+pub fn tip_words(told: &Told, now: u64, offset: i64) -> String {
+    match told {
+        Told::Left(usage, show) => reading_as(usage, *show, now, offset, |_| true).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · "),
+        told => head_words(told, now, offset),
     }
 }
 

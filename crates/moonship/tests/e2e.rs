@@ -333,11 +333,7 @@ impl AppWindow {
                 // What a question says has no place of its own.
                 .filter(|line| !line.is_empty() && !line.split(' ').next().unwrap().ends_with("-says"))
                 .filter_map(|line| {
-                    let mut words: Vec<&str> = line.split(' ').collect();
-                    // The bar at the bottom is one of a kind: `foot RECT`.
-                    if words.len() == 5 {
-                        words.insert(1, "");
-                    }
+                    let words: Vec<&str> = line.split(' ').collect();
                     let rect = [2, 3, 4, 5].map(|i| words[i].parse::<i64>().unwrap_or_else(|_| panic!("bad rectangle in {line:?}")));
                     // A row scrolled away above is nowhere in the window.
                     let rect = rect.iter().all(|n| *n >= 0).then(|| rect.map(|n| n as usize))?;
