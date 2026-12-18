@@ -67,6 +67,9 @@ pub(in super::super) struct Opening {
     /// The profile it starts, which is the one started last once its
     /// computer said yes.
     profile: Option<String>,
+    /// It starts a chat: what is typed for it waits until its program said
+    /// it is one, for the chat's field.
+    chat: bool,
 }
 
 impl Opening {
@@ -216,6 +219,7 @@ impl Viewer {
             bytes: 0,
             words: None,
             profile: None,
+            chat: false,
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
         view.waker().wake_after(SHOW_AFTER + Duration::from_millis(1));
@@ -265,6 +269,7 @@ impl Viewer {
         });
         let selects = matches!(request, Request::Beside { .. } | Request::Helper { focus: true, .. });
         let answer = self.begin_opening(view, label.into(), selects);
+        self.opening_chat(starts_chat(&request));
         if self
             .requests
             .send((request, Some(Asker::Opened(answer))))
@@ -294,6 +299,13 @@ impl Viewer {
             view.waker().wake_after(START_WAIT + Duration::from_millis(1));
         }
         answer
+    }
+
+    /// Whether the launch on its way starts a chat.
+    pub(in super::super) fn opening_chat(&mut self, chat: bool) {
+        if let Some(job) = &mut self.project_actions.opening {
+            job.chat = chat;
+        }
     }
 
     /// Whether the window waits for a start to go there.
@@ -478,6 +490,13 @@ impl Viewer {
             return;
         }
         if Instant::now() >= job.deadline {
+            // A chat whose program never said it is one has its Terminal in
+            // front, and nothing was typed for it.
+            let there = matches!(job.launch, Launch::Opened(id) if self.panes.get(self.focused).is_some_and(|p| p.id == id && lock(&p.live).accepting().is_some()));
+            if job.chat && job.held.is_empty() && there {
+                view.request_frame();
+                return;
+            }
             self.opening_failed(view, "Timed out · check terminal before retrying");
             return;
         }
@@ -553,6 +572,33 @@ impl Viewer {
             #[cfg(target_os = "linux")]
             if view.pending_paste().is_some_and(|ticket| Some(ticket) != job.previous_paste) {
                 self.project_actions.opening = Some(job);
+                return;
+            }
+            // A chat takes what was typed for it as it takes what is typed
+            // now, in its field: the program in its Terminal reads none of
+            // it, and Return there sends what was written.
+            // One started here waits until its program said it is a chat;
+            // one shown as its Terminal gets it as a Terminal does.
+            let form = self.bar.as_ref().and_then(|bar| self.talks.shows(&self.connection, bar, target));
+            let shows = form == Some(true);
+            if job.words.is_none() && (shows || job.chat && form.is_none()) {
+                // Its view is made at the end of the turn it shows in.
+                if !shows || !self.talks.made(&self.connection, target) {
+                    self.project_actions.opening = Some(job);
+                    if shows {
+                        view.waker().wake();
+                    }
+                    return;
+                }
+                for input in job.held {
+                    let event = match input {
+                        Input::Keys(bytes) => Event::Text(String::from_utf8_lossy(&bytes).into_owned()),
+                        Input::Paste(text) => Event::Paste(text),
+                        Input::Physical(key) => Event::Key(key),
+                    };
+                    self.chat_input(view, &event);
+                }
+                view.request_frame();
                 return;
             }
             if job.awaiting_prompt(view, &self.panes[self.focused], self.bar.as_ref()) {
@@ -638,6 +684,11 @@ impl Viewer {
         p.text(Rect { x: end - p.px(30.), width: p.px(30.), ..area }, "Esc", Style::Note, Align::End, chrome.tertiary);
         p.text(Rect { x, width: end - p.px(34.) - x, ..area }, &says, Style::Tab, Align::Start, chrome.label);
     }
+}
+
+/// Whether a request starts a chat: its program is `chat:` and the agent.
+pub(in super::super) fn starts_chat(request: &Request) -> bool {
+    matches!(request, Request::Open { argv, .. } | Request::WorkspaceProgram { argv, .. } if argv.first().is_some_and(|word| word.starts_with("chat:")))
 }
 
 /// As many of its sentences as there is room for, the first in any case.

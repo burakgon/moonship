@@ -367,12 +367,14 @@ impl Viewer {
                 None => self.open_workspace_tab(view, ws.id),
             };
         }
+        let chat = program.starts_with("chat:");
         order.agent = program;
         self.starting.count += 1;
         let start = Start::new(view, self.starting.count, card.connection.clone(), &bar.projects, order);
         let name = start.name();
         self.starting.starts.push(start);
         self.await_start(view, self.starting.count, name);
+        self.opening_chat(chat);
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
         self.list_starts(view);

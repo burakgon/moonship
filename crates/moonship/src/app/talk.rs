@@ -89,6 +89,11 @@ impl Talks {
         bar.talk_of(id).map(|_| self.forms.chat(route, bar, id))
     }
 
+    /// Whether the chat of Terminal `id` was made, to take what is typed.
+    pub fn made(&self, route: &Connection, id: u32) -> bool {
+        self.talks.borrow().iter().any(|t| t.terminal == id && t.route.same(route))
+    }
+
     /// Shows the conversation that goes on in Terminal `id` as a chat, or
     /// its Terminal: nothing of it is stopped or told.
     pub fn show(&mut self, view: View, route: &Connection, bar: &Bar, id: u32, chat: bool) {

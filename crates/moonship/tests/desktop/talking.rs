@@ -233,10 +233,16 @@ const RUNNING: &str = r#"{"agent":"claude","name":"Claude Code"}
 /// A key as a keyboard sends it: its code, what is held, and what it types
 /// with them, alone and with Shift.
 fn press(app: &mut App, code: u16, held: usize, typed: [&str; 3]) {
+    for line in pressed(code, held, typed) {
+        app.ask(&line);
+    }
+}
+
+/// The lines of such a key, down and up.
+fn pressed(code: u16, held: usize, typed: [&str; 3]) -> [String; 2] {
     let hex = |s: &str| if s.is_empty() { "-".to_owned() } else { s.bytes().map(|b| format!("{b:02x}")).collect() };
     let [a, b, c] = typed.map(hex);
-    app.ask(&format!("key down {code:x} {held:x} {a} {b} {c}"));
-    app.ask(&format!("key up {code:x} {held:x} {a} {b} {c}"));
+    ["down", "up"].map(|kind| format!("key {kind} {code:x} {held:x} {a} {b} {c}"))
 }
 
 const COMMAND: usize = 1 << 20;
@@ -245,9 +251,14 @@ const OPTION: usize = 1 << 19;
 
 fn composer(app: &mut App) -> String {
     let scene = app.scene();
-    let line = scene.lines().find(|l| l.starts_with("talk-composer ")).unwrap_or_else(|| panic!("no composer: {scene}")).to_owned();
+    written(&scene).unwrap_or_else(|| panic!("no composer: {scene}"))
+}
+
+/// What the field of the chat in front holds, where one is drawn.
+fn written(scene: &str) -> Option<String> {
+    let line = scene.lines().find(|l| l.starts_with("talk-composer "))?;
     // The control channel writes a backslash twice.
-    line.splitn(7, ' ').nth(6).unwrap_or_default().replace("\\\\", "\\")
+    Some(line.splitn(7, ' ').nth(6).unwrap_or_default().replace("\\\\", "\\"))
 }
 
 #[test]
@@ -1185,6 +1196,68 @@ fn codex_starts_as_a_chat_of_its_own_from_the_window() {
     app.click(&format!("button {id}.close"));
     see(&mut app, "\nclose card ");
     assert!(app.scene().contains(" Close “approve cargo bench”?") && app.scene().contains("\nclose-says Busy Codex is still running."), "{}", app.scene());
+}
+
+/// What is typed while a chat is on its way is written in its field, as if
+/// typed there, and Return with it sends it once: none of it goes to the
+/// Terminal under the chat.
+#[test]
+fn what_is_typed_while_a_chat_is_on_its_way_is_written_in_it() {
+    let host = Client::new();
+    install_in(&host, "codex", include_str!("../chat/shared.pl"));
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let out = host.command(&["open", "--", "cat"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).current_dir(&folder).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\nbutton new-tab ");
+    until(|| {
+        app.new_tab();
+        app.scene().contains("\nnew-tab-open-as chat ")
+    });
+    app.click("new-tab-open-as chat");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    let chats = || host.ok(&["layout"]).lines().filter_map(|l| Some(l.strip_prefix("chat ")?.split(' ').next()?.to_owned())).collect::<Vec<_>>();
+    // Codex picked and typed to in one turn, before the computer can answer:
+    // the window holds what is typed until its tab is there. The id of the
+    // chat that comes.
+    let typed_ahead = |app: &mut App, typed: &[String]| {
+        app.new_tab();
+        let before = chats();
+        let mut lines = vec![app.press_on_pick("Codex")];
+        lines.extend_from_slice(typed);
+        app.at_once(&lines);
+        let mut id = String::new();
+        until(|| {
+            id = chats().into_iter().find(|chat| !before.contains(chat)).unwrap_or_default();
+            !id.is_empty()
+        });
+        id
+    };
+    let id = typed_ahead(&mut app, &["commit typed while it came".to_owned()]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let scene = app.scene();
+        if written(&scene).as_deref() == Some("typed while it came") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "not in the field: {scene}\nthe chat's Terminal: {}", host.ok(&["read", &id]));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let [down, up] = pressed(0x24, 0, ["\r"; 3]);
+    let id = typed_ahead(&mut app, &["commit sent while it came".to_owned(), down, up]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !app.scene().contains("You said: sent while it came") {
+        assert!(std::time::Instant::now() < deadline, "not sent: {}\nthe chat's Terminal: {}", app.scene(), host.ok(&["read", &id]));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(composer(&mut app), "");
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    assert_eq!(read.matches(r#""text":"sent while it came""#).count(), 1, "{read}");
+    // Sent by the window: what the Terminal's own line sends is signed.
+    let sent = read.lines().find(|l| l.contains(r#""text":"sent while it came""#)).unwrap();
+    assert!(!sent.contains(r#""by":"#), "{sent}\nthe chat's Terminal: {}", host.ok(&["read", &id]));
 }
 
 #[test]
