@@ -155,7 +155,7 @@ internal fun SignalMark(signal: Signal, size: Dp = 20.dp, quiet: Boolean = false
 
 /** An agent's mark, its maker's in one ink; any other program has the app's spark. */
 @Composable
-private fun MakerMark(maker: AgentProgram?, size: Dp, tint: Color) {
+internal fun MakerMark(maker: AgentProgram?, size: Dp, tint: Color) {
     val drawable = when (maker) {
         AgentProgram.Claude -> R.drawable.agent_claude
         AgentProgram.Codex -> R.drawable.agent_codex

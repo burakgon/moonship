@@ -41,6 +41,8 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import androidx.compose.ui.test.assertIsEnabled
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,6 +69,19 @@ internal class ShotsTest : ProjectClient() {
         }
         waitFor("second computer") { fleet.saved.size == 2 }
         Thread.sleep(2_500)
+    }
+
+    /** "+" and then [agent] as a chat or in a Terminal: the sheet's control, said each time as it is remembered on the phone,
+     * and the agent's row: its own profile's, or its row on a computer of before profiles. */
+    private fun plusAgent(agent: String, chat: Boolean, picture: String? = null) {
+        press("workspace-new-tab")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("launch-shell").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(500)
+        if (picture != null) capture(picture)
+        val form = "new-tab-form-" + if (chat) "chat" else "terminal"
+        if (ui.onAllNodesWithTag(form).fetchSemanticsNodes().isNotEmpty()) click(form)
+        val own = "new-tab-profile-$agent"
+        click(if (ui.onAllNodesWithTag(own).fetchSemanticsNodes().isNotEmpty()) own else "new-tab-agent-$agent")
     }
 
     @Test fun workspaces() {
@@ -496,10 +511,7 @@ internal class ShotsTest : ProjectClient() {
         ui.onNodeWithTag("act-${note!!.id}").performClick()
         waitFor("signing in in the Terminal", 30_000) { room.state?.form == "terminal" }
         // Claude Code as a chat behind "+".
-        press("workspace-new-tab")
-        Thread.sleep(600)
-        capture("chat-plus-$theme")
-        click("launch-chat-claude")
+        plusAgent("claude", chat = true, picture = "chat-plus-$theme")
         waitFor("a second chat", 30_000) {
             host.projects.listing.workspace(room.terminal)?.terminals?.count { host.sidebar.chats[it] != null } == 2
         }
@@ -699,9 +711,7 @@ internal class ShotsTest : ProjectClient() {
         openMain()
         val host = ui.runOnUiThread { fleet.saved.first() }
         val workspace = ui.runOnUiThread { host.projects.active!!.id }
-        press("workspace-new-tab")
-        Thread.sleep(400)
-        click("launch-claude")
+        plusAgent("claude", chat = false)
         var terminal = 0
         waitFor("its conversation is named", 30_000) { terminal = host.selected ?: 0; terminal in host.sidebar.talks }
         val session = ui.runOnUiThread { host.sessions[terminal]!! }
@@ -856,13 +866,11 @@ internal class ShotsTest : ProjectClient() {
         home()
         openMain()
         val host = ui.runOnUiThread { fleet.saved.first() }
-        fun plus(item: String): Int {
+        fun plus(agent: String, chat: Boolean): Int {
             val before = ui.runOnUiThread { host.selected }
-            press("workspace-new-tab")
-            Thread.sleep(500)
-            click(item)
+            plusAgent(agent, chat)
             var terminal = 0
-            waitFor("$item opened", 30_000) { terminal = host.selected ?: 0; terminal != before && host.sessions[terminal] != null }
+            waitFor("$agent opened", 30_000) { terminal = host.selected ?: 0; terminal != before && host.sessions[terminal] != null }
             return terminal
         }
         fun called(terminal: Int, name: String) {
@@ -870,7 +878,7 @@ internal class ShotsTest : ProjectClient() {
             assertTrue("\"$name\" is called \"${ui.runOnUiThread { host.sessions[terminal]?.tabTitle }}\"", there.isSuccess)
         }
         waitFor("the computer holds chats with Codex", 20_000) { "codex" in host.projects.listing.chatAgents }
-        val codex = plus("launch-chat-codex")
+        val codex = plus("codex", chat = true)
         waitFor("its chat", 30_000) { host.chat(codex)?.state != null }
         val room = ui.runOnUiThread { host.chat(codex)!! }
         called(codex, "Codex")
@@ -915,7 +923,7 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(800)
         capture("every-codex-back-$theme")
         // Antigravity in a Terminal.
-        val agy = plus("launch-agy")
+        val agy = plus("agy", chat = false)
         val other = ui.runOnUiThread { host.sessions[agy]!! }
         waitFor("Antigravity", 30_000) { other.screen?.text?.contains("Stand-in Antigravity in a terminal") == true }
         called(agy, "Antigravity")
@@ -932,9 +940,7 @@ internal class ShotsTest : ProjectClient() {
         home()
         openMain()
         val host = ui.runOnUiThread { fleet.saved.first() }
-        press("workspace-new-tab")
-        Thread.sleep(400)
-        click("launch-claude")
+        plusAgent("claude", chat = false)
         var terminal = 0
         waitFor("its conversation is named", 30_000) { terminal = host.selected ?: 0; terminal in host.sidebar.talks }
         val session = ui.runOnUiThread { host.sessions[terminal]!! }
@@ -1042,9 +1048,7 @@ internal class ShotsTest : ProjectClient() {
         home()
         openMain()
         val host = ui.runOnUiThread { fleet.saved.first() }
-        press("workspace-new-tab")
-        Thread.sleep(400)
-        click("launch-claude")
+        plusAgent("claude", chat = false)
         var terminal = 0
         waitFor("Claude Code in a Terminal", 30_000) {
             terminal = host.selected?.takeIf { host.chat(it) == null } ?: 0
@@ -1760,6 +1764,201 @@ internal class ShotsTest : ProjectClient() {
         capture("list-undo-$theme")
         ui.onNodeWithTag("undo-close-$review").performClick()
         waitFor("kept") { host.sessions[review]?.closing == false }
+    }
+
+    // "+" of 0.25: profiles (run with profiles=yes): `claude`, `claude@work` signed out in a home of its own, and `codex`.
+
+    /** The computer, its profiles read. */
+    private fun profiles(): Computer {
+        home()
+        openMain()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        waitFor("its profiles", 20_000) {
+            host.agentProfiles?.map { it.id }?.toSet() == setOf("claude", "claude@work", "codex")
+        }
+        return host
+    }
+
+    /** What TalkBack is told of a node, beyond its name. */
+    private fun told(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription).orEmpty()
+
+    /** Runs [line] in a new Terminal of the computer and gives back what its screen shows once it said `end=done`: what the
+     * stand-ins wrote down is read there. The words looked for are never those typed (`d''one`). */
+    private fun computer(host: Computer, line: String): String {
+        val before = ui.runOnUiThread { host.selected }
+        press("workspace-new-tab")
+        click("launch-shell")
+        var terminal = 0
+        waitFor("a shell", 20_000) { terminal = host.selected ?: 0; terminal != before && host.sessions[terminal]?.screen != null }
+        val session = ui.runOnUiThread { host.sessions[terminal]!! }
+        Thread.sleep(800)
+        ui.runOnUiThread { session.write("$line; echo end=d''one\r".toByteArray()) }
+        waitFor("$line answered", 20_000) { session.screen?.text?.contains("end=done") == true }
+        return ui.runOnUiThread { session.screen?.text.orEmpty() }
+    }
+
+    /** "+" shows each profile with what its plan has left; a press starts it in its own home, in a Terminal or as a chat as
+     * the control says. */
+    @Test fun profilesPlus() {
+        val host = profiles()
+        press("workspace-new-tab")
+        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex")) }
+        ui.waitUntil(5_000) { told("new-tab-profile-claude").contains("Week 24% left") }
+        assertEquals("signed out", told("new-tab-profile-claude@work"))
+        assertEquals("Week used up", told("new-tab-profile-codex"))
+        for (tag in listOf("launch-shell", "new-tab-form", "new-tab-options-claude@work", "launch-resume", "launch-browser"))
+            ui.onNodeWithTag(tag).assertExists()
+        ui.onNodeWithTag("new-tab-profile-claude@work").assert(hasContentDescription("Claude Code · Work"))
+        ui.onNodeWithTag("new-tab-options-claude@work").assert(hasContentDescription(context.getString(R.string.new_tab_options, "Claude Code · Work")))
+        Thread.sleep(500)
+        capture("new-tab-$theme")
+        // In a Terminal: the stand-in in its own home.
+        val before = ui.runOnUiThread { host.selected }
+        click("new-tab-form-terminal")
+        click("new-tab-profile-claude@work")
+        waitFor("the sheet closed") { fleet.panel !is NewTab }
+        var terminal = 0
+        waitFor("Claude Code · Work in a Terminal", 30_000) {
+            terminal = host.selected ?: 0
+            terminal != before && host.sessions[terminal]?.screen?.text?.contains("Stand-in Claude Code in a terminal") == true
+        }
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+        val once = computer(host, "echo work=$(grep -c 'home .*work-home' ~/started) chats=$(grep 'home .*work-home' ~/started | grep -c stream-json)")
+        assertTrue(once, "work=1 chats=0" in once)
+        // As a chat now: the control is remembered.
+        val shell = ui.runOnUiThread { host.selected }
+        press("workspace-new-tab")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-profile-claude@work").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("new-tab-form-terminal").assertIsSelected()
+        click("new-tab-form-chat")
+        click("new-tab-profile-claude@work")
+        waitFor("its chat", 30_000) { host.selected != shell && host.selected?.let(host::chat) != null }
+        val twice = computer(host, "echo work=$(grep -c 'home .*work-home' ~/started) chats=$(grep 'home .*work-home' ~/started | grep -c stream-json)")
+        assertTrue(twice, "work=2 chats=1" in twice)
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** The options page of a profile, from "+". */
+    private fun options(id: String) {
+        press("workspace-new-tab")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-options-$id").fetchSemanticsNodes().isNotEmpty() }
+        click("new-tab-options-$id")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** A model of the agent's list by what it is called. */
+    private fun model(host: Computer, agent: String, title: String): String {
+        waitFor("$agent's models", 30_000) { host.modelLists[agent]?.any { it.title == title } == true }
+        return ui.runOnUiThread { host.modelLists[agent]!!.first { it.title == title }.id }
+    }
+
+    /** The options start one with its own model, effort and arguments, which the profile keeps; a refused start leaves the
+     * sheet with the reason; back to Default starts it with neither, and the profile names neither. */
+    @Test fun profilesOptions() {
+        val host = profiles()
+        options("claude@work")
+        ui.onNodeWithText(context.getString(R.string.new_tab_signed_out)).assertExists()
+        // Arguments that pick a conversation: refused beside the field, nothing started, and it can be pressed again.
+        ui.onNodeWithTag("new-tab-arguments").performTextInput("--resume x")
+        click("new-tab-start")
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag("new-tab-refusal").fetchSemanticsNodes().isNotEmpty() }
+        val refusal = ui.onNodeWithTag("new-tab-refusal").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString().orEmpty()
+        assertTrue(refusal, "picks the conversation" in refusal)
+        assertTrue(ui.runOnUiThread { fleet.panel is NewTab })
+        ui.onNodeWithTag("new-tab-start").assertIsEnabled()
+        Thread.sleep(400)
+        capture("new-tab-refused-$theme")
+        // Another model and effort, in a Terminal, and arguments with a space in a quote.
+        ui.onNodeWithTag("new-tab-arguments").performTextReplacement("--add-dir '/a b'")
+        val haiku = model(host, "claude", "Haiku 5.5")
+        click("new-tab-model")
+        click("new-tab-model-$haiku")
+        click("new-tab-effort")
+        click("new-tab-effort-low")
+        click("new-tab-open-as-terminal")
+        Thread.sleep(400)
+        capture("new-tab-options-chosen-$theme")
+        click("new-tab-start")
+        waitFor("the sheet closed", 15_000) { fleet.panel !is NewTab }
+        val started = computer(host, "echo said=$(grep 'home .*work-home' ~/started | grep -c -e \"--add-dir /a b.*--model $haiku --effort low\") resumed=$(grep -c resume ~/started)")
+        assertTrue(started, "said=1 resumed=0" in started)
+        // The profile's own from now on.
+        press("workspace-new-tab")
+        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").startsWith("Haiku 5.5 · Low") }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("the sheet put away") { fleet.panel !is NewTab }
+        // Back to the agent's own choice, refused for its arguments: the profile keeps its model.
+        options("claude@work")
+        click("new-tab-model")
+        click("new-tab-model-default")
+        ui.onNodeWithTag("new-tab-effort").assertDoesNotExist()
+        ui.onNodeWithTag("new-tab-arguments").performTextInput("--resume x")
+        click("new-tab-start")
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag("new-tab-refusal").fetchSemanticsNodes().isNotEmpty() }
+        click("new-tab-back")
+        ui.waitUntil(5_000) { told("new-tab-profile-claude@work").startsWith("Haiku 5.5 · Low") }
+        // And then said alone: the start takes it back.
+        click("new-tab-options-claude@work")
+        click("new-tab-model")
+        click("new-tab-model-default")
+        click("new-tab-open-as-terminal")
+        click("new-tab-start")
+        waitFor("the sheet closed", 15_000) { fleet.panel !is NewTab }
+        val plain = computer(host, "echo named=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --model -e --effort) kept=$(grep -c -e model -e effort ~/config/profiles)")
+        assertTrue(plain, "named=0 kept=0" in plain)
+        press("workspace-new-tab")
+        ui.waitUntil(15_000) { told("new-tab-profile-claude@work") == "signed out" }
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** A computer of before profiles (run with bin-0240): a row for each agent, no options, nothing of a plan, started as 0.24
+     * did. */
+    @Test fun profilesEarlier() {
+        home()
+        openMain()
+        val host = ui.runOnUiThread { fleet.saved.first() }
+        press("workspace-new-tab")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-agent-claude").fetchSemanticsNodes().isNotEmpty() }
+        assertNull(ui.runOnUiThread { host.agentProfiles })
+        ui.onNodeWithTag("new-tab-agent-codex").assertExists()
+        assertEquals(0, ui.onAllNodes(hasTestTag("new-tab-options-claude")).fetchSemanticsNodes().size)
+        assertEquals(0, ui.onAllNodes(hasTestTag("new-tab-profile-claude")).fetchSemanticsNodes().size)
+        Thread.sleep(500)
+        capture("new-tab-earlier-$theme")
+        val before = ui.runOnUiThread { host.selected }
+        click("new-tab-form-terminal")
+        click("new-tab-agent-claude")
+        waitFor("Claude Code in a Terminal", 30_000) {
+            val terminal = host.selected ?: 0
+            terminal != before && host.sessions[terminal]?.screen?.text?.contains("Stand-in Claude Code in a terminal") == true
+        }
+        assertTrue(ui.runOnUiThread { host.plans.isEmpty() })
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+    /** The sheet and the options, for the pictures: the plans read, a profile signed in and one signed out. */
+    @Test fun profilesLook() {
+        val host = profiles()
+        press("workspace-new-tab")
+        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex")) }
+        Thread.sleep(800)
+        capture("look-sheet-$theme")
+        click("new-tab-options-claude")
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("new-tab-plan").fetchSemanticsNodes().isNotEmpty() }
+        model(host, "claude", "Haiku 5.5")
+        Thread.sleep(800)
+        capture("look-options-$theme")
+        click("new-tab-back")
+        click("new-tab-options-claude@work")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(800)
+        capture("look-signed-out-$theme")
+        click("new-tab-open-as-chat")
+        click("new-tab-back")
+        click("new-tab-options-codex")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(800)
+        capture("look-codex-$theme")
     }
 }
 

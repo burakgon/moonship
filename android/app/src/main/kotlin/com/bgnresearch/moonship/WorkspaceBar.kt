@@ -172,7 +172,6 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
     val current = host.selected
     val documents = host.projects.documents
     val document = host.selectedSession?.document
-    var adding by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(current, ids, documents, document, host.selectedSession?.tabTitle) {
         val at = if (document == null) ids.indexOf(current) else ids.size + documents.indexOf(document)
@@ -237,11 +236,13 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
     }
     Box(Modifier.padding(top = 4.dp, bottom = 6.dp, end = 8.dp)) {
         val label = t(R.string.new_tab_here)
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).clickable(enabled = host.interactive, role = Role.Button) { adding = true }
-            .semantics { contentDescription = label }.testTag("workspace-new-tab"), contentAlignment = Alignment.Center) {
+        // A computer reached by plain SSH has nothing to choose: a Terminal at once.
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).clickable(enabled = host.interactive, role = Role.Button) {
+            focus.clearFocus()
+            if (host.profile.isBridge) state.fleet.open(NewTab(host)) else state.stateNewTab()
+        }.semantics { contentDescription = label }.testTag("workspace-new-tab"), contentAlignment = Alignment.Center) {
             Sign(S.Plus, tint = ink.muted, size = 18.dp)
         }
-        NewTabMenu(state, adding) { adding = false }
     }
     }
     if (wide) WideTools(state)
@@ -286,33 +287,6 @@ internal fun Choice(icon: G, text: Int, tag: String = "", danger: Boolean = fals
         leadingIcon = { Glyph(icon, tint = if (danger) ink.danger else ink.muted, size = 20.dp) },
         modifier = if (tag.isBlank()) Modifier else Modifier.testTag(tag), enabled = enabled, onClick = choose,
     )
-}
-
-/** "+" at the end of the tabs: a shell, the installed agents by name, a browser. */
-@Composable
-private fun NewTabMenu(state: WorkspaceState, open: Boolean, dismiss: () -> Unit) {
-    val host = state.host
-    Menu(open, dismiss) {
-        Choice(G.SquareTerminal, R.string.terminal, "launch-shell") { dismiss(); state.stateNewTab() }
-        val session = host.selectedSession
-        if (host.profile.isBridge && session != null) {
-            val names = (host.projects.listing.agents + host.projects.listing.taskAgents).ifEmpty { host.programs }.distinct()
-            val chats = host.projects.listing.chatAgents
-            for (command in names) {
-                val program = AgentProgram.named(command) ?: continue
-                // Chat or Terminal, where this computer offers the agent as a chat.
-                val chat = program.chatName in chats
-                if (chat) DropdownMenuItem(text = { Text(t(R.string.chat_as, program.label)) },
-                    leadingIcon = { Glyph(G.MessagesSquare, tint = ink.muted, size = 18.dp) },
-                    modifier = Modifier.testTag("launch-chat-$command"), onClick = { dismiss(); state.launchChat(program) })
-                DropdownMenuItem(text = { Text(if (chat) t(R.string.terminal_as, program.label) else program.label) },
-                    leadingIcon = { Sign(S.Star, tint = ink.muted, size = 18.dp) },
-                    modifier = Modifier.testTag("launch-$command"), onClick = { dismiss(); state.launch(program) })
-            }
-        }
-        if (host.conversations.able) Choice(G.RotateCcwClock, R.string.resume_menu, "launch-resume") { dismiss(); state.fleet.resume(host) }
-        Choice(G.Globe, R.string.browser, "launch-browser") { dismiss(); state.fleet.open(BrowserPage(host)) }
-    }
 }
 
 /** "…": Find, Files, Browser, Screens, Full screen, then the tab's own two. */
@@ -368,32 +342,34 @@ internal fun WorkspaceState.showForm(target: Target, asChat: Boolean) {
     }
 }
 
-internal fun WorkspaceState.launch(program: AgentProgram) = newTab { session ->
-    if (program.tab) AgentTab(session.id, session.workspaceFolder, program).attempt().open(host::request)
-    else openNamed(program.command, session)
+/** An agent of a computer of before profiles in a Terminal, as it always was started there. */
+internal fun Computer.launch(program: AgentProgram) = newTab { session ->
+    if (program.tab) AgentTab(session.id, session.workspaceFolder, program).attempt().open(::request)
+    else openWords(listOf(program.command), session)
 }
 
-/** A new tab of the workspace whose program is the agent as a chat: an argv of one word, `chat:claude`. */
-internal fun WorkspaceState.launchChat(program: AgentProgram) = newTab { session -> openNamed(program.chat, session) }
+/** A new tab of the workspace in front whose program is [words], as the computer knows them: `chat:claude` for a chat,
+ * `agent:claude@work` for a profile in a Terminal. */
+internal fun Computer.launchWords(words: List<String>) = newTab { session -> openWords(words, session) }
 
-/** Opens [program] in the workspace of [session], as the computer knows it by that name. */
-private suspend fun WorkspaceState.openNamed(program: String, session: Session): Int {
-    val workspace = host.projects.listing.workspace(session.id)?.takeIf { it.id.isNotEmpty() }
-    val reply = host.request(workspace?.let { Request.workspaceProgram(it.id, listOf(program), it.folder) }
-        ?: Request.open(listOf(program), session.workspaceFolder))
-    return (reply as Reply.Opened).id
+/** Opens [words] in the workspace of [session]: one of its tabs where the computer lists the workspace, else in its folder. */
+internal suspend fun Computer.openWords(words: List<String>, session: Session): Int {
+    val workspace = projects.listing.workspace(session.id)?.takeIf { it.id.isNotEmpty() }
+    val reply = request(workspace?.let { Request.workspaceProgram(it.id, words, it.folder) }
+        ?: Request.open(words, session.workspaceFolder))
+    return (reply as? Reply.Opened)?.id ?: throw LinkException(Failure.Invalid)
 }
 
 /** Goes to the tab [open] gives, or tells why there is none. */
-private fun WorkspaceState.newTab(open: suspend (Session) -> Int) {
-    val session = host.selectedSession ?: return
-    val opening = host.beginOpening() ?: return
-    host.scope.launch {
+private fun Computer.newTab(open: suspend (Session) -> Int) {
+    val session = selectedSession ?: return
+    val opening = beginOpening() ?: return
+    scope.launch {
         try {
-            host.selectOpened(open(session), opening)
+            selectOpened(open(session), opening)
         } catch (error: Exception) {
             opening.finish()
-            host.notice = error.projectMessage()
+            notice = error.projectMessage()
         }
     }
 }
