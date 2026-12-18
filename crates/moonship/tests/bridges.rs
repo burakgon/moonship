@@ -122,12 +122,14 @@ my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks 
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
 if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
 if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversations) }
-if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions profileSetup signIn) }
-if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions profileSetup signIn) }
-# Before 0.27 a profile is made of a name alone, and is given no sign-in by
-# another's name nor one variable alone: those words are refused, and the
-# answer tells not that they are known, nor whose sign-in each uses.
-if ($version eq "0.26") { @asks = (); @tells = qw(profileSetup signIn) }
+if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions profileSetup signIn usageOf) }
+if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions profileSetup signIn usageOf) }
+# Before 0.27 a new workspace takes no arguments of its start: the option is
+# one its worker does not know, as is the word that says it in a list. And a
+# profile is made of a name alone, and is given no sign-in by another's name
+# nor one variable alone: those words are refused, and the answer tells not
+# that they are known, nor whose sign-in or reading each profile shares.
+if ($version eq "0.26") { @asks = (); @tells = qw(startArguments profileSetup signIn usageOf) }
 # Before 0.26 a Core tells not whether it keeps its computer awake: the
 # flag that ends its Sidebar while it does, 4 bytes before the end of a
 # reply 13, is told as not, in each channel's stream of replies.
@@ -158,7 +160,7 @@ while (1) {
         my ($kind, $c) = unpack "CV", $head;
         if ($held && $kind == 2) { $data = unheld($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
     }
-    elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
+    elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } $data =~ s/--arguments/--argumentz/g if $version eq "0.26" }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
     elsif ($version eq "0.24" && $data =~ /^.{4}([\x3e-\x41])/s || $version eq "0.25" && $data =~ /^.{4}(\x41)/s) { if (open(my $log, ">>", "$ENV{HOME}/asked-of-earlier")) { print $log ord($1), "\n" } substr($data, 4, 1) = "\xff" }
     elsif ($version eq "0.26" && $data =~ /^.{4}\x3e/s) {
@@ -550,7 +552,7 @@ fn a_profile_is_made_whole_over_there_in_one_request_like_another_and_an_earlier
     let earlier = Pair::earlier("0.26");
     install(&earlier.there, "claude");
     let told = earlier.run(&["--on", "studio", "profiles", "--json"]);
-    assert!(told.contains(r#""agentVersions":true"#) && !told.contains("profileSetup") && !told.contains("signIn"), "{told}");
+    assert!(told.contains(r#""agentVersions":true"#) && !told.contains("profileSetup") && !told.contains("signIn") && !told.contains("usageOf"), "{told}");
     let why = refused(&earlier, &[&["--on", "studio", "profiles"][..], &whole].concat());
     assert!(why.contains("does not know that of profiles"), "{why}");
     for said in [["variable", "A=1"], ["sign-in", "own"]] {

@@ -39,6 +39,8 @@ pub struct Room {
     pub size: (usize, usize),
     pub area: Rect,
     pub scale: f64,
+    /// Whether the page has the keys: not while a picker stands over it.
+    pub keys: bool,
 }
 
 /// Where each part of the page is, in pixels.
@@ -136,12 +138,16 @@ impl NewWorkspace {
         }
     }
 
-    /// What Return does with nothing written, at the row's end.
-    fn opens_says(&self) -> String {
-        if self.agent.is_empty() {
-            return "Return with nothing typed just opens a Terminal".into();
+    /// What Return does with nothing written, at the row's end: nothing
+    /// is said there once words are typed or a file is added.
+    fn opens_says(&self) -> Option<String> {
+        if !self.composer.editor.field.value.trim().is_empty() || !self.composer.files.is_empty() {
+            return None;
         }
-        format!("Return with nothing typed just opens {}", title(&self.agent))
+        if self.agent.is_empty() {
+            return Some("Return with nothing typed just opens a Terminal".into());
+        }
+        Some(format!("Return with nothing typed just opens {}", title(&self.agent)))
     }
 
     /// The account's own arguments and this start's after them, where
@@ -176,9 +182,9 @@ impl NewWorkspace {
         let edit = Style::Note.wide("Edit…") + 8.;
         let args = self.arguments().map(|args| Style::Code.wide(&args) + 16.);
         let end = match self.note() {
-            Some((says, _)) => Style::Message.wide(&says),
-            None => Style::Message.wide(&self.opens_says()),
-        } + 8.;
+            Some((says, _)) => Style::Message.wide(&says) + 8.,
+            None => self.opens_says().map_or(0., |says| Style::Message.wide(&says) + 8.),
+        };
         let left = place + setup.map_or(0., |w| 4. + w + edit) + args.map_or(0., |w| 4. + w);
         let wraps = left + 12. + end > wide - 12.;
         let row = if wraps { 2. * ROW } else { ROW };
@@ -369,7 +375,7 @@ impl NewWorkspace {
         // The composer, as a chat draws it.
         let options = self.options();
         let hint = self.hint();
-        let writing = self.focus == Part::Words;
+        let writing = self.focus == Part::Words && room.keys;
         let foot = form.dock.card.y + form.dock.card.height;
         // Round the composer while it has the keys, as round a field.
         if writing {
@@ -449,7 +455,11 @@ impl NewWorkspace {
         let align = if form.note.x + form.note.width < form.column.x + form.column.width - p.px(8.) || form.note.y == place.y { Align::End } else { Align::Start };
         match self.note() {
             Some((says, wrong)) => p.text(form.note, &says, Style::Message, align, if wrong { c.status[2] } else { c.secondary }),
-            None => p.text(form.note, &self.opens_says(), Style::Message, align, c.tertiary),
+            None => {
+                if let Some(says) = self.opens_says() {
+                    p.text(form.note, &says, Style::Message, align, c.tertiary);
+                }
+            }
         }
         // The conversations to go on with: the first one and the one under
         // the pointer can be resumed.
@@ -507,6 +517,8 @@ impl NewWorkspace {
         let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.composer.editor.field.describe(), visible(&words.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}", form.words, self.hint());
         let _ = writeln!(out, "new-composer {}", form.dock.card);
+        // The accent round it, and its caret, while it has the keys.
+        let _ = writeln!(out, "new-ring {} {}", if self.focus == Part::Words && room.keys { "accent" } else { "quiet" }, form.dock.card);
         let _ = writeln!(out, "new-dock plus {}", form.plus);
         if let (Some(menu), Some((r, rows))) = (&self.composer.menu, &form.menu) {
             for (n, ((name, aside, _), row)) in menu.items.iter().zip(rows).enumerate() {
@@ -554,7 +566,9 @@ impl NewWorkspace {
                 let _ = writeln!(out, "new-note {} {} {says}", if wrong { "wrong" } else { "plain" }, form.note);
             }
             None => {
-                let _ = writeln!(out, "new-return {} {}", form.note, self.opens_says());
+                if let Some(says) = self.opens_says() {
+                    let _ = writeln!(out, "new-return {} {says}", form.note);
+                }
             }
         }
         if let Some(recent) = &form.recent {

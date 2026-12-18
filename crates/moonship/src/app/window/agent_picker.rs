@@ -6,7 +6,7 @@ use crate::app::agent_picker::{AgentPicker, Chosen, Held, Offers, Outcome, Start
 
 impl Viewer {
     /// Opens the picker in *choose*, as the composer of new work does:
-    /// under `under`, flush with its left edge, on what is chosen now, for
+    /// under the composer `under`, as wide, on what is chosen now, for
     /// the computer `connection` is. Each change comes back through
     /// `agent_chosen`; Return, Esc or a press outside closes it.
     pub(super) fn choose_agent(&mut self, view: View, connection: &Connection, under: Rect, chosen: &Chosen) {
@@ -62,17 +62,24 @@ impl Viewer {
     }
 
     /// Reads the chat *fixed* shows anew: whether it is still the chat in
-    /// front, on the same computer, offering something.
+    /// front, on the same computer, offering something. Once it is not, it
+    /// is gone for good. It keeps to the main area as it is now.
     fn hold_still(&self) -> bool {
         let Some(picker) = &self.agent_picker else { return false };
+        if let Some(bar) = &self.bar {
+            picker.keep_within(bar.main_area());
+        }
         let Some(id) = picker.held_terminal() else { return true };
         let front = picker.connection.same(&self.connection) && self.bar.as_ref().and_then(Bar::selection) == Some(id);
-        match self.held_of(id).filter(|_| front) {
+        match self.held_of(id).filter(|_| front && !picker.gone()) {
             Some(held) => {
                 picker.held_now(held);
                 true
             }
-            None => false,
+            None => {
+                picker.go();
+                false
+            }
         }
     }
 
@@ -92,6 +99,7 @@ impl Viewer {
 
     pub(super) fn close_agent_picker(&mut self, view: View) {
         self.agent_picker = None;
+        view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
     }
@@ -152,7 +160,16 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        match picker.input(view, event, self.size, self.glyphs.scale) {
+        let outcome = picker.input(view, event, self.size, self.glyphs.scale);
+        // What the line of what a profile starts with says short, its tip
+        // says whole.
+        if let Event::Mouse(mouse) = event
+            && mouse.kind == MouseKind::Moved
+        {
+            view.tool_tip(picker.tip(mouse.x, mouse.y, self.size, self.glyphs.scale).as_deref());
+            self.pointer = picker.pointer(mouse.x, mouse.y, self.size, self.glyphs.scale);
+        }
+        match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_agent_picker(view),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
@@ -169,6 +186,7 @@ impl Viewer {
             Outcome::OpenAs(chat) => self.set_open_as(view, chat),
             Outcome::Agents => self.agents_from_picker(view, super::agents_card::Door::Agents),
             Outcome::AddAccount => self.agents_from_picker(view, super::agents_card::Door::Add),
+            Outcome::Arguments => self.agents_from_picker(view, super::agents_card::Door::Arguments),
             Outcome::Talk(option, value, last) => {
                 if let Some(id) = self.agent_picker.as_ref().and_then(AgentPicker::held_terminal) {
                     self.talks.choose(&self.connection, id, &option, &value);

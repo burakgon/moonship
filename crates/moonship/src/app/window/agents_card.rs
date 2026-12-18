@@ -8,11 +8,10 @@ use crate::app::agents::{Agents, Change, Outcome, Section, Show};
 pub(super) enum Door {
     /// "Agents…": the page on the account.
     Agents,
-    /// "Add an account…": its form, for that account's agent.
+    /// "New profile…": its form, for the agent of the row highlighted.
     Add,
-    /// The token of what the account always starts with: the page on it,
-    /// the caret in its Arguments field.
-    #[allow(dead_code)]
+    /// "Edit profile…", at the end of the line of what the profile starts
+    /// with: the page on it, the caret in its Arguments field.
     Arguments,
 }
 

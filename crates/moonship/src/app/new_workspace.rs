@@ -236,6 +236,9 @@ pub struct NewWorkspace {
     focus: Part,
     /// Whether the computer tells an agent a model at its start.
     models: bool,
+    /// A new workspace on its computer takes arguments of this start: since
+    /// 0.27.
+    start_arguments: bool,
     /// Whether the computer runs a project's setup in a new workspace, and
     /// each project's as it was told; what is shown of this one, and what
     /// the computer said of it last, to go back to where a change fails.
@@ -298,6 +301,18 @@ pub fn agent_title(name: &str) -> Option<&'static str> {
     }
 }
 
+/// What is said of computer `name` that starts no new workspace with
+/// arguments of a start, in their place: its version where the window knows
+/// it. The window's own computer is that of before an update, still
+/// running.
+fn untaken(name: &str, version: Option<crate::update::Version>) -> String {
+    match (name, version) {
+        ("local", _) => "Quit Moonship and open it again to add arguments to a start".into(),
+        (name, Some(version)) => format!("{name} runs Moonship {version} · update it to add arguments to a start"),
+        (name, None) => format!("Update Moonship on {name} to add arguments to a start"),
+    }
+}
+
 /// A project's id and the key of a branch of it, or "" for its folder.
 type Naming = (String, String);
 
@@ -351,6 +366,7 @@ impl NewWorkspace {
             setups: bar.projects.setups,
             uploads: bar.projects.uploads,
             models: bar.projects.agent_models,
+            start_arguments: bar.projects.start_arguments,
             known_setups,
             told: setup.clone(),
             setup,
@@ -410,6 +426,18 @@ impl NewWorkspace {
         }
         card.arguments = order.arguments;
         card
+    }
+
+    /// What is said in place of this start's arguments where the computer
+    /// in front starts no new workspace with them, a Moonship of before
+    /// 0.27: its version where the window knows it, else what it takes.
+    /// Here that is the Moonship of before an update, still running. None
+    /// where it takes them.
+    pub fn arguments_untaken(&self, version: Option<crate::update::Version>) -> Option<String> {
+        if self.start_arguments {
+            return None;
+        }
+        Some(untaken(self.connection.name(), version))
     }
 
     /// What stands in the way of a start, in the card.
@@ -1309,7 +1337,7 @@ impl NewWorkspace {
             Part::Resume(_) => Outcome::Stay,
             part => {
                 self.held = None;
-                let rect = form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect);
+                let rect = if part == Part::Agent { form.dock.card } else { form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect) };
                 if self.opens(part) { Outcome::Menu(part, rect) } else { Outcome::Stay }
             }
         }
@@ -1540,6 +1568,7 @@ mod tests {
             setups: true,
             uploads: true,
             models: false,
+            start_arguments: true,
             known_setups: HashMap::new(),
             setup: None,
             told: None,
@@ -1559,7 +1588,18 @@ mod tests {
     /// A window of 1360 by 850 points on a screen of twice as many pixels,
     /// its main area beside the Sidebar.
     fn room() -> Room {
-        Room { size: (2720, 1700), area: Rect { x: 600, y: 100, width: 1500, height: 1500 }, scale: 2. }
+        Room { size: (2720, 1700), area: Rect { x: 600, y: 100, width: 1500, height: 1500 }, scale: 2., keys: true }
+    }
+
+    #[test]
+    fn a_computer_of_before_is_said_in_place_of_the_arguments_of_a_start() {
+        let mut card = card(true, true);
+        assert_eq!(card.arguments_untaken(None), None);
+        card.start_arguments = false;
+        assert_eq!(card.arguments_untaken(None).as_deref(), Some("Quit Moonship and open it again to add arguments to a start"));
+        let version = crate::update::Version::parse("0.26.0");
+        assert_eq!(untaken("studio", version), "studio runs Moonship 0.26.0 · update it to add arguments to a start");
+        assert_eq!(untaken("studio", None), "Update Moonship on studio to add arguments to a start");
     }
 
     #[test]

@@ -274,7 +274,7 @@ impl Viewer {
     /// Where the page is, and how large: the Main area of the window.
     fn page_room(&self) -> Option<Room> {
         let bar = self.bar.as_ref()?;
-        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale })
+        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale, keys: self.agent_picker.is_none() })
     }
 
     /// Whether a point is on the page rather than on what lies beside it or
@@ -492,12 +492,15 @@ impl Viewer {
         let tab = (order.place == Place::Folder && order.files.is_empty() && (order.words.trim().is_empty() || !bar.projects.named_workspaces))
             .then(|| bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned())
             .flatten();
-        // A new workspace's computer is told no arguments for one start, nor
-        // is an agent of before profiles: they are never dropped unsaid. A
-        // tab of an account in the project's folder takes them.
-        if !order.arguments.is_empty() && !(tab.is_some() && profile.is_some()) {
+        // A computer of before 0.27 is told no arguments for a new
+        // workspace, nor is an agent of before profiles: they are never
+        // dropped unsaid. A tab of an account in the project's folder takes
+        // them there too.
+        let untaken = card.arguments_untaken(self.fleet.older(card.connection.name()));
+        if !order.arguments.is_empty() && (profile.is_none() || untaken.is_some() && tab.is_none()) {
             let mut card = card;
-            card.refused("Arguments for one start go with a tab in the project folder only: choose Work in the Project Folder, or take them out in the picker.".into());
+            let says = untaken.map_or_else(|| "Arguments for one start go with an account of an agent: choose one in the picker, or take them out there.".into(), |untaken| format!("{untaken}: take them out in the picker, or start a tab in the project folder."));
+            card.refused(says);
             self.starting.card = Some(card);
             view.request_frame();
             return;

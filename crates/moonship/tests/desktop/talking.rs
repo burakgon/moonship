@@ -617,6 +617,53 @@ fn told(host: &Client, id: &str, status: &str) {
 }
 
 #[test]
+fn chat_and_terminal_stand_in_one_control_over_a_conversation_and_on_the_page_alike() {
+    let host = Client::new();
+    let (id, say) = typed_claude(&host);
+    say("status working", "told");
+    told(&host, &id, "working");
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\nbutton show-terminal ");
+    let forms = |scene: &str| (rect_of(scene, "button show-chat "), rect_of(scene, "button show-terminal "), scene.lines().find_map(|l| l.strip_prefix("forms ")).map(|l| l.split(' ').map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>()));
+    let over = forms(&app.scene());
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    see(&mut app, "\nbutton show-chat ");
+    let page = forms(&app.scene());
+    // One control: Chat against Terminal, each a segment two points in
+    // from its edge; the same over the conversation and on the page.
+    for (chat, terminal, control) in [&over, &page] {
+        let control = control.as_ref().unwrap_or_else(|| panic!("no control: {}", app.scene()));
+        assert_eq!((chat[0] + chat[2], chat[1], chat[3]), (terminal[0], terminal[1], terminal[3]));
+        assert_eq!(control[..], [chat[0] - 4, chat[1] - 4, chat[2] + terminal[2] + 8, chat[3] + 8]);
+    }
+    assert_eq!((over.0[2], over.0[3], over.1[2]), (page.0[2], page.0[3], page.1[2]));
+    // Pictures of it over the conversation, each form chosen, for one who
+    // asks for them.
+    if let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        app.ask("key down 35 0 1b 1b 1b");
+        until(|| !app.scene().contains("new-workspace page "));
+        for form in ["terminal", "chat"] {
+            until(|| {
+                app.click(&format!("button show-{form}"));
+                app.scene().lines().any(|l| l.starts_with(&format!("button show-{form} ")) && l.ends_with(" shown"))
+            });
+            for theme in ["oled", "dark", "light"] {
+                app.ask(if theme == "light" { "appearance light" } else { "appearance dark" });
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                app.ask(&format!("theme {theme}"));
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let path = std::path::Path::new(&folder).join(format!("{theme}-conversation-{form}"));
+                app.ask(&format!("frame {}.png", path.display()));
+                std::fs::write(path.with_extension("txt"), app.scene()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn a_conversation_in_a_terminal_shows_as_a_chat_and_back_while_its_agent_works_on() {
     let host = Client::new();
     let (id, say) = typed_claude(&host);
@@ -1412,16 +1459,21 @@ fn the_new_work_pages_chip_opens_the_agent_picker() {
     see(&mut app, "\nbutton new-tab ");
     app.ask("command 81");
     see(&mut app, "\nchip agent ");
-    let chip = rect_of(&app.scene(), "chip agent ");
+    see(&mut app, "\nnew-ring accent ");
+    let composer: Vec<i32> = app.scene().lines().find_map(|l| l.strip_prefix("new-composer ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
     app.click("chip agent");
     see(&mut app, "\nagent-picker choose ");
-    // Under the chip, flush with its left edge.
+    // Flush with the composer, as wide, its top six points under it; the
+    // caret in its field alone, the composer's ring the quiet one.
     let card = rect_of(&app.scene(), "agent-picker choose ");
-    assert!(card[0] == chip[0] && card[1] > chip[1] + chip[3], "{}", app.scene());
+    assert!(card[0] == composer[0] && card[2] == composer[2] && card[1] == composer[1] + composer[3] + 12, "{card:?} {composer:?}: {}", app.scene());
+    see(&mut app, "\nnew-ring quiet ");
+    assert!(app.scene().contains("\npicker-find field ") && app.scene().lines().any(|l| l.starts_with("picker-find field ") && l.contains(" focused")), "{}", app.scene());
     assert!(app.picks().iter().any(|row| row.starts_with("*Claude Code")), "{:?}", app.picks());
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
+    see(&mut app, "\nnew-ring accent ");
 }
 
 #[test]
