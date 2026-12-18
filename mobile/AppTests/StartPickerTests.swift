@@ -66,6 +66,29 @@ import Testing
         #expect(ProfileChoices(profile: agy, list: gemini).effortItems(ModelSelection(id: "gemini-neon", effort: "high")).map(\.id) == ["low", "high"])
     }
 
+    @Test func aChatsChipShowsTheProfileItsTerminalRunsIn() {
+        // The profile the Sidebar names for the Terminal, else the agent's own.
+        #expect(ChatStart.account("claude@work", agent: "claude") == "claude@work")
+        #expect(ChatStart.account(nil, agent: "claude") == "claude")
+        #expect(ChatStart.account("", agent: "codex") == "codex")
+        #expect(ChatStart.account("agy@work", agent: "agy") == "agy@work")
+        // A chat goes by its own name; Antigravity's program is agy.
+        #expect(ChatStart.agent("antigravity") == "agy" && ChatStart.agent("claude") == "claude")
+    }
+
+    @Test func aChatsOwnOptionsAreReadByTheirIds() throws {
+        let told = #"""
+            {"phase":"quiet","options":[{"id":"model","name":"Model","value":"default","shown":"Opus 5.5","choices":[{"id":"default","name":"Default (recommended)"},{"id":"haiku","name":"Haiku 5.5"}]},{"id":"effort","value":"","shown":"","choices":[{"id":"","name":"Default"},{"id":"high","name":"High"}]},{"id":"mode","value":"default","shown":"Ask before edits","locked":true}]}
+            """#
+        let state = ChatState(json: try #require(try JSONSerialization.jsonObject(with: Data(told.utf8)) as? [String: Any]))
+        #expect(ChatStart.option(state, "model")?["shown"]?.string == "Opus 5.5")
+        #expect(ChatStart.option(state, "mode")?["locked"]?.bool == true)
+        #expect(ChatStart.option(state, "nothing") == nil && ChatStart.option(nil, "model") == nil)
+        #expect(ChatStart.choices(ChatStart.option(state, "model")).map(\.id) == ["default", "haiku"])
+        #expect(ChatStart.choices(ChatStart.option(state, "effort")).map(\.id) == ["", "high"])
+        #expect(ChatStart.choices(ChatStart.option(state, "mode")).isEmpty)
+    }
+
     /// The three forms start with 0.25's words: a press in "+", Open where
     /// a start is asked first, and the chip's picker for a new workspace.
     @Test func everyFormStartsWithTheWordsOf025() {

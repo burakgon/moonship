@@ -5173,6 +5173,30 @@ final class Flows: XCTestCase {
             timeout: timeout) == .completed
     }
 
+    /// A chat's chip names the profile it runs in, with what its plan has
+    /// left; its sheet changes the model, and the chat says the new one
+    /// (MS_TEST_PROFILES=2).
+    func testAChatsChipShowsItsProfileAndChangesItsModel() throws {
+        try startProfiles(plans: "2")
+        button("workspace-new-tab").tap()
+        openAgents(as: "Chat")
+        element("new-tab-profile-claude@work").tap()
+        firstMessage()
+        let chip = element("chat-model")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(chip.label, "Claude Code · Work")
+        XCTAssertTrue(holds(chip, "Week 81% left"), chip.debugDescription)
+        capture("A chat's chip", fold: false)
+        chip.tap()
+        XCTAssertTrue(element("chat-start-model").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Pro plan"].waitForExistence(timeout: 10), app.debugDescription)
+        capture("A chat's starts with", fold: false)
+        choose("chat-start-model", "Haiku 5.5")
+        XCTAssertTrue(holds(element("chat-start-model"), "Haiku 5.5"), app.debugDescription)
+        button("chat-start-done").tap()
+        XCTAssertTrue(holds(chip, "Haiku 5.5"), chip.debugDescription)
+    }
+
     /// Text in view whose words contain these.
     private func said(_ words: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
