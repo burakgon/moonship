@@ -486,6 +486,7 @@ impl Bar {
                 let words = match button {
                     Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(),
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
+                    _ if self.lit.get() == Some(*button) => " open".into(),
                     _ => String::new(),
                 };
                 let _ = writeln!(out, "button {} {rect}{words}", button.name());

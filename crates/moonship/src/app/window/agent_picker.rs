@@ -200,6 +200,11 @@ impl Viewer {
         }
     }
 
+    /// The "+" stays lit while the picker it opens stands under it.
+    pub(super) fn agent_picker_lit(&self) -> Option<Button> {
+        self.agent_picker.as_ref().filter(|picker| matches!(picker.use_, Use::Open { .. })).map(|_| Button::Add)
+    }
+
     pub(super) fn draw_agent_picker(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if !self.hold_still() {
             return;

@@ -465,6 +465,8 @@ pub struct Bar {
     /// Whether a card such as New Workspace stands over the window: the
     /// empty page then says nothing of its own.
     pub covered: Cell<bool>,
+    /// The button whose card stands open under it, lit as while pressed.
+    pub lit: Cell<Option<Button>>,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -522,6 +524,7 @@ impl Bar {
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
             covered: Cell::new(false),
+            lit: Cell::new(None),
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -2234,7 +2237,7 @@ impl Bar {
     /// A button, under the pointer or not.
     fn button_mark(&self, button: Button, at: Rect, points: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
-        let over = self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+        let over = self.lit.get() == Some(button) || self.pointer.is_some_and(|(x, y)| at.contains(x, y));
         let mut p = Paint { marks, scale: self.scale };
         if over {
             p.fill(at, 7., c.tab);

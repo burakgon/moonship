@@ -164,7 +164,9 @@ fn the_plus_opens_the_picker_on_the_account_started_last_and_a_press_opens_one_a
     reads(&mut app, &format!("pick {work} "), " Claude Code · Work | 24%");
     see(&mut app, &format!("\npicker-left {work} warning\n"));
     assert!(line(&mut app, &format!("pick {codex} ")).ends_with(" Codex"), "{}", app.scene());
-    // Slim, 316 points wide, under the "+" and flush with it.
+    // Slim, 316 points wide, under the "+" and flush with it; the "+" lit
+    // while it stands.
+    assert!(line(&mut app, "button new-tab ").ends_with(" open"), "{}", app.scene());
     let card: Vec<i32> = line(&mut app, "agent-picker open ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     let plus: Vec<i32> = line(&mut app, "button new-tab ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     assert_eq!((card[0], card[1], card[2]), (plus[0], plus[1] + plus[3] + 12, 632), "{card:?} {plus:?}");
@@ -181,6 +183,7 @@ fn the_plus_opens_the_picker_on_the_account_started_last_and_a_press_opens_one_a
     // Return opens it as it is set up, in the workspace in front.
     send_key(&mut app, RETURN, 0);
     until(|| tabs(&host) == 2 && !app.scene().contains("\nagent-picker "));
+    assert!(!line(&mut app, "button new-tab ").ends_with(" open"), "{}", app.scene());
     until(|| profiles_of(&host).iter().any(|profile| profile.ends_with(" claude@work")));
     // The picker opens on it next time: "+" and Return opens it again.
     until(|| app.new_tab().len() > 3);

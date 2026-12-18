@@ -3194,6 +3194,7 @@ impl Viewer {
         // As the next frame will have it: a card may have closed since the last.
         if let Some(bar) = &self.bar {
             bar.covered.set(self.starting.in_front());
+            bar.lit.set(self.agent_picker_lit());
         }
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
@@ -3414,10 +3415,12 @@ impl Viewer {
             view.set_text_cursor(x, y, cw, ch);
         }
         let step = if self.turning { self.step_at(started) } else { self.stilled };
+        let lit = self.agent_picker_lit();
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
             bar.covered.set(self.starting.in_front());
+            bar.lit.set(lit);
         }
         let page = self.review_area();
         let reads = !self.writing_message();
