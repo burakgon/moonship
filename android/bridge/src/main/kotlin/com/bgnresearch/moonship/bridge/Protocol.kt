@@ -161,6 +161,8 @@ data class Sidebar(
     val since: Map<Int, Long> = emptyMap(),
     /** The clock [since] is told by: the computer's own as it wrote this; none once [byClock] told it by another. */
     val clock: Long = 0,
+    /** The Terminals started through a profile that is not their agent's own (0.25), with the profile's id: `claude@work`. */
+    val profiles: Map<Int, String> = emptyMap(),
 ) {
     /** The same, with [since] told by the clock that says [now], as this phone's does, and not by the computer's: another
      * computer's clock may be hours off. It keeps no clock then, so that the same message again is the same Sidebar. */
@@ -263,6 +265,7 @@ class Request private constructor(
         45 -> 35_000L
         46 -> 125_000L
         47 -> 40_000L
+        64 -> 45_000L
         57 -> 90_000L
         // Allow the host to finish the confirmed operation and send its receipt.
         56 -> when (directoryOperation) {
@@ -274,7 +277,7 @@ class Request private constructor(
         else -> 20_000L
     }
     internal val blocksRecovery get() = when (tag) {
-        8, 11, 21, 39, 42 -> false
+        8, 11, 21, 39, 42, 64 -> false
         40 -> variant != 2 && variant != 11 && variant != 14
         56 -> directoryOperation !in setOf("list", "ship", "bases", "conversations")
         else -> true
@@ -410,6 +413,18 @@ class Request private constructor(
         fun inbox(parent: Int) = command(40, 11, parent)
         fun collected(receipt: String) = command(40, 12) { string(receipt) }
         fun models(agent: String) = command(41) { string(agent) }
+        /** The computer's profiles anew (0.25), answered with the same JSON its list has; [words] as `moonship profiles`
+         * takes them, none to only read them. */
+        fun profiles(words: List<String> = emptyList()) = command(62) {
+            int(words.size)
+            words.forEach(::string)
+        }
+        /** What the plan behind a profile has left (0.25): asked of its own program on the computer, which may take
+         * seconds; [fresh] where a reading of the last minutes will not do. */
+        fun usage(profile: String, fresh: Boolean = false) = command(64) {
+            string(profile)
+            flag(fresh)
+        }
         internal fun present(id: Int, size: GridSize?, claim: Boolean) = command(42, id) {
             if (size != null) { flag(claim); grid(size) }
         }

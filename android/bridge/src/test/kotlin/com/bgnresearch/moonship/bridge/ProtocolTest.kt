@@ -178,8 +178,9 @@ class ProtocolTest {
             assertEquals(listOf(1, 2), it.ordered)
         }
         read(frame + told() + clock).let { assertEquals(emptyMap<Int, Long>() to 5060L, it.since to it.clock) }
-        // What comes after the clock one day is left unread.
-        assertEquals(read(frame + told(1 to 5000) + clock), read(frame + told(1 to 5000) + clock + Writer().apply { int(3); long(1) }.data()))
+        // What comes after the clock is 0.25's profiles; after those, what comes one day is left unread.
+        val none = Writer().apply { int(0) }.data()
+        assertEquals(read(frame + told(1 to 5000) + clock), read(frame + told(1 to 5000) + clock + none + Writer().apply { int(3); long(1) }.data()))
         // Cut in the middle: a count the bytes cannot hold, a pair without its second, no clock, half a clock.
         val whole = frame + told(1 to 5000, 2 to 4400) + clock
         for (cut in listOf(frame + Writer().apply { int(3); int(1); long(5000) }.data(), whole.copyOf(whole.size - 8 - 4),
@@ -193,6 +194,40 @@ class ProtocolTest {
         // Ahead of it: a second not yet come is now.
         assertEquals(mapOf(1 to 100L, 2 to 100L), read(whole).copy(clock = 4000).byClock(100).since)
         assertEquals(read(frame), read(frame).byClock(100))
+    }
+
+    @Test fun theProfileEachTerminalWasStartedThroughComesAfterTheClock() {
+        val frame = Writer().apply { tag(13, 2, 0, 1, 0, 2, 0, 0, 0, 0); long(7); long(0); int(0); int(0) }.data()
+        val timed = Writer().apply { int(1); int(1); long(5000); long(5060) }.data()
+        fun named(vararg pairs: Pair<Int, String>) = Writer().apply { int(pairs.size); for ((id, profile) in pairs) { int(id); string(profile) } }.data()
+        fun read(bytes: ByteArray) = (Reply.decode(bytes) as Reply.Layout).sidebar
+        // A computer before 0.25 sends nothing after the clock; one with no such Terminal sends nothing either.
+        assertEquals(emptyMap<Int, String>(), read(frame + timed).profiles)
+        assertEquals(mapOf(2 to "claude@work"), read(frame + timed + named(2 to "claude@work")).profiles)
+        // A Terminal that is not in the list is left out, and the rest is read.
+        assertEquals(mapOf(1 to "codex@home"), read(frame + timed + named(9 to "claude@work", 1 to "codex@home")).profiles)
+        // What may come after them one day is left unread.
+        assertEquals(read(frame + timed + named(2 to "claude@work")),
+            read(frame + timed + named(2 to "claude@work") + Writer().apply { int(4); long(9) }.data()))
+        // The clock goes on to be told by this phone's.
+        assertEquals(mapOf(2 to "claude@work"), read(frame + timed + named(2 to "claude@work")).byClock(9000).profiles)
+        // Cut in the middle, an empty profile, or one Terminal twice: malformed, as the rest.
+        val whole = frame + timed + named(1 to "claude@work", 2 to "codex@home")
+        for (wrong in listOf(whole.copyOf(whole.size - 3), whole.copyOf(whole.size - 14), frame + timed + named(1 to ""),
+            frame + timed + named(1 to "claude@work", 1 to "codex@home"), frame + timed + Writer().apply { int(5); int(1) }.data())) {
+            assertThrows(LinkException::class.java) { Reply.decode(wrong) }
+        }
+    }
+
+    @Test fun profilesAndAPlanAreAskedInTheComputersWords() {
+        // `profiles` with its words as `open` has them, none to only read.
+        assertArrayEquals(Writer().apply { tag(62); int(0) }.frame(), Request.profiles().frame)
+        assertArrayEquals(Writer().apply { tag(62); int(2); string("show"); string("claude@work") }.frame(),
+            Request.profiles(listOf("show", "claude@work")).frame)
+        assertArrayEquals(Writer().apply { tag(64); string("claude@work"); int(0) }.frame(), Request.usage("claude@work").frame)
+        assertArrayEquals(Writer().apply { tag(64); string("codex"); int(1) }.frame(), Request.usage("codex", fresh = true).frame)
+        // A plan is only read: it never holds a connection that should be replaced.
+        assertFalse(Request.usage("codex").blocksRecovery)
     }
 
     @Test fun rejectInvalidGridsRangesAndDuplicateDestinations() {

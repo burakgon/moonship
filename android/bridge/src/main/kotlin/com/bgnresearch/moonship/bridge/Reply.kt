@@ -120,9 +120,10 @@ private fun Reader.sidebar(): Sidebar {
     // 0.19 names the conversations that go on in their Terminals after the chats, and counts them also when there are none.
     val follows = both && remaining >= 4
     val talks = if (follows) talks(ids - chats.keys) else emptyMap()
-    // 0.24 tells since when each agent is as it is, and then its own clock. What comes after that is left unread.
+    // 0.24 tells since when each agent is as it is, and then its own clock.
     val since = HashMap<Int, Long>()
-    val clock = if (follows && remaining > 0) {
+    val timed = follows && remaining > 0
+    val clock = if (timed) {
         repeat(count(stride = 12)) {
             val terminal = int()
             val second = long()
@@ -131,6 +132,14 @@ private fun Reader.sidebar(): Sidebar {
         }
         long()
     } else 0L
+    // 0.25 names the Terminals started through another profile than their agent's own. What comes after that is left
+    // unread.
+    val profiles = HashMap<Int, String>()
+    if (timed && remaining > 0) repeat(count(stride = 8)) {
+        val terminal = int()
+        val profile = string(256)
+        if (terminal in ids) verify(profile.isNotEmpty() && profiles.put(terminal, profile) == null)
+    }
     val sidebar = Sidebar(
         rows, pins, unseen, parents, if (focused > 0) focused - 1 else null,
         inboxRevision = inbox,
@@ -140,6 +149,7 @@ private fun Reader.sidebar(): Sidebar {
         follows = follows,
         since = since,
         clock = clock,
+        profiles = profiles,
     )
     verify(sidebar.ordered.size == ids.size)
     return sidebar

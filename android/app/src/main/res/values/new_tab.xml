@@ -1,0 +1,30 @@
+<resources>
+    <!-- The sheet of "+" (0.25): a Terminal, each agent as it is set up on the computer, Resume and the Browser. -->
+    <string name="new_tab_agents">Agents</string>
+    <string name="new_tab_chat">Chat</string>
+    <string name="new_tab_open_agents_as">Open agents as</string>
+    <string name="new_tab_open_as">Open as</string>
+    <string name="new_tab_options">Options for %1$s</string>
+    <string name="new_tab_model">Model</string>
+    <string name="new_tab_effort">Effort</string>
+    <string name="new_tab_default">Default</string>
+    <string name="new_tab_arguments">Arguments</string>
+    <string name="new_tab_after_own">After the profile\'s own: %1$s</string>
+    <string name="new_tab_no_arguments">A chat with %1$s takes no arguments.</string>
+    <string name="new_tab_signed_out">Signed out on this computer. Start it in a Terminal to sign in.</string>
+    <!-- What a plan has left: a window's name, then what is left of it. -->
+    <string name="plan_week">Week</string>
+    <string name="plan_week_of">%1$s week</string>
+    <string name="plan_five_hours">5 hours</string>
+    <string name="plan_five_hours_of">%1$s 5 hours</string>
+    <string name="plan_month">Month</string>
+    <string name="plan_month_of">%1$s month</string>
+    <string name="plan_other">Plan</string>
+    <string name="plan_left">%1$s %2$d%% left</string>
+    <string name="plan_used_up">%1$s used up</string>
+    <string name="plan_signed_out">signed out</string>
+    <string name="plan_left_alone">%1$d%% left</string>
+    <string name="plan_left_resets">%1$d%% left · resets %2$s</string>
+    <string name="plan_gone">used up</string>
+    <string name="plan_gone_resets">used up · resets %1$s</string>
+</resources>

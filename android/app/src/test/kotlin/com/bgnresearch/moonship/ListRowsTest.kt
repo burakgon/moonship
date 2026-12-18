@@ -92,4 +92,31 @@ class ListRowsTest {
         assertEquals("$long (Branch)", middleCut("$long (Branch)", 4, 30))
         assertEquals("$long (Branch)", middleCut("$long (Branch)", 0, 30))
     }
+
+    /** 0.25: a Terminal that the Sidebar names with a profile says that profile's title where its maker's name would be;
+     * nothing else in the row changes (`docs/cases/list.txt` stays as it is). */
+    @Test fun aTerminalOfAnotherProfileSaysItsTitleWhereItsMakersNameWouldBe() {
+        val quiet = Facts(1, title = "Claude Code", program = "claude", app = "claude-code")
+        val named = Facts(3, title = "Review", program = "codex", app = "codex", status = "idle")
+        val all = mapOf(1 to Tab.of(quiet), 2 to tabs.getValue(2), 3 to Tab.of(named))
+        val sidebar = Sidebar((1..3).map { Pane.Terminal(it) }, profiles = mapOf(1 to "claude@work", 3 to "codex@home"))
+        fun agents(titles: Map<Int, String>) =
+            listRows(listOf(orbit), sidebar, all, titles = titles).filterIsInstance<AgentRow>().map { it.agent }
+        val titles = profileTitles(sidebar.profiles, listOf(com.bgnresearch.moonship.bridge.AgentProfile("claude@work", "claude", "Claude Code · Work")))
+        val (work, home) = agents(titles)
+        // One that has no name of its own is called by the profile, and says nothing more.
+        assertEquals("Claude Code · Work" to "", work.name to work.line.text)
+        assertEquals("Claude Code · Work", work.made)
+        // One with a name of its own keeps it: its profile is said where its maker's name was, the id's name part where the
+        // list has no such profile.
+        assertEquals("Review" to "home", home.name to home.line.text)
+        assertEquals(com.bgnresearch.moonship.bridge.AgentProgram.Codex, home.maker)
+        // Without profiles, as before.
+        val (plainWork, plainHome) = agents(emptyMap())
+        assertEquals("Claude Code" to "", plainWork.name to plainWork.line.text)
+        assertEquals("Review" to "Codex", plainHome.name to plainHome.line.text)
+        // A search finds it by its profile's title.
+        assertEquals(listOf("Review"), listRows(listOf(orbit), sidebar, all, query = "home", titles = titles)
+            .filterIsInstance<AgentRow>().map { it.agent.name })
+    }
 }

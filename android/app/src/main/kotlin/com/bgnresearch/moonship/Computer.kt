@@ -85,6 +85,12 @@ internal class Computer(
         private set
     var programs by mutableStateOf<List<String>>(emptyList())
         private set
+    /** What each profile's plan had left when it was last read (0.25), by the profile's id: shown at once while it is asked
+     * again. */
+    val plans = mutableStateMapOf<String, com.bgnresearch.moonship.bridge.PlanReading>()
+    /** The models of each agent, by its program, asked once a connection ([modelsOf]). */
+    val modelLists = mutableStateMapOf<String, List<com.bgnresearch.moonship.bridge.AgentModel>>()
+    var modelsOf = -1L
     var notice by mutableStateOf<Int?>(null)
     var visible by mutableStateOf(false)
         private set

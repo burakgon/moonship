@@ -99,12 +99,15 @@ internal class Agent(
     /** Since which second (of this phone's clock) it is as it is; null where the computer did not tell. */
     val since: Long?,
     val signal: Signal,
+    /** Its maker's name, or the title of the profile it was started through where that is not its agent's own (0.25). */
+    val made: String? = maker?.label,
 ) {
     val says get() = !line.isEmpty || since != null
 }
 
 /** A Helper at work, under the agent that opened it. */
-internal class Helper(val terminal: Int, val maker: AgentProgram?, val under: Int?, val name: String, val line: Said, val signal: Signal)
+internal class Helper(val terminal: Int, val maker: AgentProgram?, val under: Int?, val name: String, val line: Said, val signal: Signal,
+    val made: String? = maker?.label)
 
 /** A workspace as the list shows it. */
 internal class Entry(
@@ -169,6 +172,8 @@ internal fun listRows(
     last: Map<String, Int> = emptyMap(),
     starts: List<Starting> = emptyList(),
     hues: Map<String, Int> = hues(workspaces),
+    /** The title of the profile each Terminal was started through, where the Sidebar names one (0.25). */
+    titles: Map<Int, String> = emptyMap(),
     holds: (WorkspaceInfo) -> Boolean = { false },
 ): List<Row> {
     val order = sidebar.ordered.withIndex().associate { (at, id) -> id to at }
@@ -183,7 +188,7 @@ internal fun listRows(
         if (ws.id.isEmpty() && mine.isEmpty()) continue
         // One folder stands for its project: any other is a row under it.
         val own = own(ws) && entries.lastOrNull()?.workspace?.root != ws.root
-        entries += entry(ws, hues[ws.root] ?: 0, own, mine, tabs, sidebar, front, last[ws.id])
+        entries += entry(ws, hues[ws.root] ?: 0, own, mine, tabs, sidebar, front, last[ws.id], titles)
     }
     val rows = mutableListOf<Row>()
     var at = 0
@@ -222,7 +227,11 @@ private fun groups(workspaces: List<WorkspaceInfo>, sidebar: Sidebar, order: Map
 /** Whether a workspace is its project's own folder. */
 private fun own(ws: WorkspaceInfo) = ws.folder == ws.root || ws.name == ws.project
 
-private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, tabs: Map<Int, Tab>, sidebar: Sidebar, front: Int?, used: Int?): Entry {
+private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, tabs: Map<Int, Tab>, sidebar: Sidebar, front: Int?, used: Int?,
+    titles: Map<Int, String>): Entry {
+    // Where its maker's name would be, a Terminal started through another profile says that profile's title.
+    fun made(tab: Tab) = tab.maker?.let { titles[tab.id] ?: it.label }
+    fun name(tab: Tab) = if (tab.name == tab.maker?.label) made(tab) ?: tab.name else tab.name
     val all = ws.terminals.filter { it in tabs }
     val last = used?.takeIf { it in all } ?: all.firstOrNull()
     // The one that asks most of the person speaks for the workspace; of two that ask the same, the last used does, else
@@ -234,17 +243,18 @@ private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, ta
         if (best == null || compareValuesBy(tab, best, { it.signal }, { it.id == last }) >= 0) speaker = tab
     }
     val agents = open.map(tabs::getValue).filter { it.followed }.map { tab ->
+        val name = name(tab)
         var line = tab.says
         if (tab.ended) line = Said(word = R.string.space_ended)
         // One that said nothing is told of by its maker's name, if the row does not say that already.
-        if (line.isEmpty || line.word == 0 && line.text == tab.name) line = Said(tab.maker?.label?.takeIf { it != tab.name }.orEmpty())
-        Agent(tab.id, tab.maker, tab.name, 0, line, sidebar.since[tab.id], tab.signal)
+        if (line.isEmpty || line.word == 0 && (line.text == tab.name || line.text == name)) line = Said(made(tab)?.takeIf { it != name }.orEmpty())
+        Agent(tab.id, tab.maker, name, 0, line, sidebar.since[tab.id], tab.signal, made(tab))
     }
     val rows = agents.map { it.terminal }.toSet()
     val helpers = open.flatMap { sidebar.helpers(it) }.distinct().mapNotNull(tabs::get).filter { it.shows(front) }.map { tab ->
         val line = tab.says.takeUnless { it.word == 0 && it.text == tab.name } ?: Said()
         val under = generateSequence(sidebar.parents[tab.id]) { sidebar.parents[it] }.firstOrNull { it in rows }
-        Helper(tab.id, tab.maker, under, tab.name, line, tab.signal)
+        Helper(tab.id, tab.maker, under, name(tab), line, tab.signal, made(tab))
     }
     return Entry(ws, hue, own, agents, helpers, speaker?.id, speaker?.signal ?: Signal.None,
         speaker?.says?.takeUnless { it.isEmpty } ?: Said(abbreviate(ws.folder)),
@@ -259,7 +269,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
     val block = entries.map { entry ->
         val agents = entry.agents.map { agent ->
             val shared = all.filter { it !== agent }.maxOfOrNull { alike(agent.name, it.name) } ?: 0
-            Agent(agent.terminal, agent.maker, agent.name, shared, agent.line, agent.since, agent.signal)
+            Agent(agent.terminal, agent.maker, agent.name, shared, agent.line, agent.since, agent.signal, agent.made)
         }
         Entry(entry.workspace, entry.hue, entry.own, agents, entry.helpers, entry.speaker, entry.signal, entry.line, entry.since)
     }
@@ -286,7 +296,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
             is TaskRow -> found(row.entry.workspace)
             is AgentRow -> found(row.entry.workspace) && !row.entry.own || row.agent.found(query)
             is HelperRow -> found(row.entry.workspace) && !row.entry.own || row.helper.name.contains(query, true) ||
-                row.helper.line.text.contains(query, true) || row.helper.maker?.label?.contains(query, true) == true
+                row.helper.line.text.contains(query, true) || row.helper.made?.contains(query, true) == true
             is StartRow -> row.start.name.contains(query, true)
             is ProjectRow -> false
         }
@@ -308,7 +318,7 @@ private fun WorkspaceInfo.found(query: String) = name.contains(query, true) || f
     branch.contains(query, true) || project.contains(query, true)
 
 private fun Agent.found(query: String) = name.contains(query, true) || line.text.contains(query, true) ||
-    maker?.label?.contains(query, true) == true
+    made?.contains(query, true) == true
 
 /** The rows a workspace has under its project's heading. */
 private fun rowsOf(entry: Entry): List<Row> {

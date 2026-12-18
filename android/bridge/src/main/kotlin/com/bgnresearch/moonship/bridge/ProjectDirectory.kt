@@ -27,6 +27,9 @@ class ProjectListing(
     val chatAgents: List<String> = emptyList(),
     /** It tells of the conversations its agents keep, and resumes them (0.23 on). */
     val conversations: Boolean = false,
+    /** The agents as they are set up there (0.25), in its order; none from a computer of before profiles, where agents
+     * start as they always did. */
+    val profiles: List<AgentProfile>? = null,
 ) {
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -84,6 +87,8 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
      * in the project's folder (`road-0170/start/CONTRACT.md`). */
     suspend fun start(
         workspace: String, name: String, base: String?, latest: Boolean, agent: String?, task: String?,
+        /** What is said with the agent (0.25): `--model M --effort E`. */
+        choice: List<String> = emptyList(),
     ): Started {
         verify(name.isEmpty() && task != null || name.safeLabel(512) && '\n' !in name)
         verify(task == null || agent != null && task.isNotBlank() && '\u0000' !in task &&
@@ -91,7 +96,7 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         val args = buildList {
             if (base != null) addAll(listOf("create", workspace, name, if (latest) "--latest" else "--base", base))
             else addAll(listOf("share", workspace, name))
-            if (agent != null) addAll(listOf("--agent", agent))
+            if (agent != null) addAll(listOf("--agent", agent) + choice)
             if (task != null) addAll(listOf("--task", task))
         }
         return call(*args.toTypedArray()) {
@@ -176,7 +181,7 @@ private fun JSONObject.listing(): ProjectListing {
     val tasks = enabled("workspaceTasks")
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
         if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
-        enabled("conversations"))
+        enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null)
 }
 
 private fun JSONObject.programs(field: String): List<String> {

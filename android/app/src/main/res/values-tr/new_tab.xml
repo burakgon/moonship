@@ -1,0 +1,28 @@
+<resources>
+    <string name="new_tab_agents">Ajanlar</string>
+    <string name="new_tab_chat">Sohbet</string>
+    <string name="new_tab_open_agents_as">Ajanların açılış biçimi</string>
+    <string name="new_tab_open_as">Açılış biçimi</string>
+    <string name="new_tab_options">%1$s seçenekleri</string>
+    <string name="new_tab_model">Model</string>
+    <string name="new_tab_effort">Çaba</string>
+    <string name="new_tab_default">Varsayılan</string>
+    <string name="new_tab_arguments">Argümanlar</string>
+    <string name="new_tab_after_own">Profilin kendi argümanlarından sonra: %1$s</string>
+    <string name="new_tab_no_arguments">%1$s ile sohbet argüman almaz.</string>
+    <string name="new_tab_signed_out">Bu bilgisayarda oturum kapalı. Oturum açmak için Terminalde başlatın.</string>
+    <string name="plan_week">Haftalık</string>
+    <string name="plan_week_of">%1$s haftalık</string>
+    <string name="plan_five_hours">5 saatlik</string>
+    <string name="plan_five_hours_of">%1$s 5 saatlik</string>
+    <string name="plan_month">Aylık</string>
+    <string name="plan_month_of">%1$s aylık</string>
+    <string name="plan_other">Plan</string>
+    <string name="plan_left">%1$s %%%2$d kaldı</string>
+    <string name="plan_used_up">%1$s bitti</string>
+    <string name="plan_signed_out">oturum kapalı</string>
+    <string name="plan_left_alone">%%%1$d kaldı</string>
+    <string name="plan_left_resets">%%%1$d kaldı · %2$s sıfırlanır</string>
+    <string name="plan_gone">bitti</string>
+    <string name="plan_gone_resets">bitti · %1$s sıfırlanır</string>
+</resources>

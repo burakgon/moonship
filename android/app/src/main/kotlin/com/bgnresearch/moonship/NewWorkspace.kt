@@ -55,7 +55,14 @@ internal data class Order(
     val host: Computer, val source: WorkspaceInfo, val words: String, val agent: String, val place: Place, val task: Boolean,
     /** The agent as a chat drawn by the app, in place of its own program in a Terminal. */
     val chat: Boolean = false,
-)
+    /** The profile [agent] names, on a computer of profiles (0.25), and what its start says of the model and effort. */
+    val profile: AgentProfile? = null,
+    val choice: List<String> = emptyList(),
+) {
+    /** What the computer is told to start: `chat:claude`, `agent:claude@work`; none for a Terminal. */
+    val program: String? get() = profile?.let { AgentStarts.program(it, chat) }
+        ?: agent.ifEmpty { null }?.let { if (chat) AgentProgram.named(it)?.chat ?: it else it }
+}
 
 /** The default branch goes by its own name, wherever its newest commit is. */
 private fun plain(name: String) = name.removePrefix("origin/")
@@ -113,11 +120,18 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
     val words get() = fleet.startWords
     val listing get() = host.projects.listing
     val tasks get() = listing.workspaceTasks
-    val agents get() = (if (tasks) listing.taskAgents else listing.agents).filter { AgentProgram.named(it) != null }
+    /** The agents it offers: by their profiles' ids where the computer has profiles. */
+    val agents get() = startAgents(host)
+    /** The profile chosen, on a computer of profiles. */
+    val profile get() = host.agentProfiles?.firstOrNull { it.id == agent }
+    /** The agent's program, chosen by itself or through a profile. */
+    val program get() = profile?.program ?: AgentProgram.named(agent)
+    /** The model and effort chosen for a profile's start; none: its own. The app keeps none of its own for such a computer. */
+    var model by mutableStateOf<ModelPick?>(null)
     /** Chat or Terminal, for an agent this computer holds chats of: on a phone a chat, until its Terminal is chosen here. */
     var chosen by mutableStateOf<Boolean?>(null)
     val chat get() = chosen ?: fleet.settings.file.getBoolean("starts-chats." + host.id, true)
-    val chats get() = AgentProgram.named(agent)?.chatName?.let { it in listing.chatAgents } == true
+    val chats get() = program?.let { host.canChat(it) } == true
     val asChat get() = chat && chats
     val takesTask get() = tasks && agent.isNotEmpty()
     val branching get() = source.git && bases?.bases?.isEmpty() != true
@@ -153,6 +167,7 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
         fromRow = false
         place = Place.Fresh
         if (agent.isNotEmpty() && agent !in agents) agent = fleet.lastAgent(computer)
+        model = null
         read()
     }
 
@@ -167,8 +182,16 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
         }
     }
 
-    fun order() = Order(host, source, words.text.toString().trim(), agent,
-        if (branching) place else Place.Folder, takesTask && words.text.isNotBlank(), asChat)
+    /** The model and effort a profile starts with here: its own, until one is chosen. */
+    val choice get() = model ?: profile?.let { AgentStarts.own(it, host.modelLists[it.agent]?.isNotEmpty() ?: true) } ?: ModelPick()
+
+    fun order(): Order {
+        val profile = profile
+        // Through the profile: the model and effort only where they were changed here, as the options of "+" say them.
+        val choice = profile?.let { AgentStarts.choice(it, choice, host.modelLists[it.agent]?.isNotEmpty() ?: true) }.orEmpty()
+        return Order(host, source, words.text.toString().trim(), agent,
+            if (branching) place else Place.Folder, takesTask && words.text.isNotBlank(), asChat, profile, choice)
+    }
 
     val ready get() = host.interactive && host.projects.available && words.text.toString().toByteArray().size <= TASK_LIMIT
 }
@@ -176,9 +199,15 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
 /** A sheet drawn over the screen it was opened from. */
 internal interface Overlay : Panel
 
-internal fun Fleet.lastAgent(host: Computer): String {
+/** The agents a new workspace can start on [host]: by their profiles' ids where it has profiles. */
+internal fun startAgents(host: Computer): List<String> {
     val listing = host.projects.listing
     val known = (if (listing.workspaceTasks) listing.taskAgents else listing.agents).filter { AgentProgram.named(it) != null }
+    return host.agentProfiles?.filter { it.agent in known }?.map { it.id } ?: known
+}
+
+internal fun Fleet.lastAgent(host: Computer): String {
+    val known = startAgents(host)
     val saved = settings.file.getString("agent." + host.id, null)
     return saved?.takeIf { it.isEmpty() || it in known } ?: known.firstOrNull().orEmpty()
 }
@@ -254,9 +283,8 @@ internal fun Fleet.start(form: StartForm) {
                     made = if (!order.source.git && !host.projects.listing.sharedWorkspaces) {
                         Started(api.open(order.source.id), "", "")
                     } else api.start(order.source.id, name, base?.key, tasks,
-                        // As a chat: `chat:claude`, its first words the chat's first message.
-                        order.agent.ifEmpty { null }?.let { if (order.chat) AgentProgram.named(it)?.chat ?: it else it },
-                        order.words.takeIf { order.task })
+                        // As a chat: `chat:claude`, its first words the chat's first message; a profile's with what was chosen.
+                        order.program, order.words.takeIf { order.task }, order.choice)
                     break
                 } catch (error: LinkException) {
                     val detail = error.detail
@@ -297,6 +325,12 @@ internal fun Fleet.again(item: Starting) {
     val form = StartForm(this, host, order.source, order.place == Place.Here)
     form.agent = order.agent
     if (form.chats) form.chosen = order.chat
+    order.profile?.let { profile ->
+        val models = host.modelLists[profile.agent]
+        fun said(word: String) = order.choice.indexOf(word).takeIf { it >= 0 }?.let { order.choice.getOrNull(it + 1) }
+        if (order.choice.isNotEmpty()) form.model = ModelPick(said("--model") ?: profile.model, said("--effort").orEmpty())
+            .let { if (models != null && it.id.isNotEmpty()) it.validate(models).takeIf { pick -> pick.id.isNotEmpty() } ?: it else it }
+    }
     form.place = order.place
     form.says = (item.state as? Starting.State.Failed)?.reason
     if (startWords.text.isBlank()) startWords.setTextAndPlaceCursorAtEnd(order.words)
@@ -321,7 +355,14 @@ private fun Form(fleet: Fleet, form: StartForm) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(form) { focus.requestFocus() }
     val host = form.host
-    val hint = if (form.takesTask) t(R.string.start_hint, AgentProgram.named(form.agent)?.label ?: form.agent) else t(R.string.start_name)
+    val hint = if (form.takesTask) t(R.string.start_hint, form.profile?.title ?: AgentProgram.named(form.agent)?.label ?: form.agent)
+        else t(R.string.start_name)
+    // Asked while it is seen: what each plan has left, and the chosen agent's models.
+    if (host.agentProfiles != null) {
+        LaunchedEffect(host) { host.readPlans() }
+        val program = form.program
+        LaunchedEffect(host, program) { if (program != null) host.readModels(program) }
+    }
     BasicTextField(form.words, Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 320.dp).focusRequester(focus)
         .testTag("new-words").semantics { contentDescription = hint }.padding(horizontal = 4.dp),
         textStyle = TextStyle(color = ink.text, fontSize = 19.sp, lineHeight = 26.sp), cursorBrush = SolidColor(ink.tint),
@@ -336,6 +377,7 @@ private fun Form(fleet: Fleet, form: StartForm) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ProjectChip(fleet, form)
         AgentChip(form)
+        ModelChips(form)
         PlaceChip(form)
     }
     val note = form.says?.let { it to true }
@@ -396,18 +438,29 @@ private fun ProjectChip(fleet: Fleet, form: StartForm) {
 
 @Composable
 private fun AgentChip(form: StartForm) {
-    @Composable fun name(program: String) = if (program.isEmpty()) t(R.string.terminal) else AgentProgram.named(program)?.label ?: program
+    val profiles = form.host.agentProfiles
+    @Composable fun name(program: String) = if (program.isEmpty()) t(R.string.terminal)
+        else profiles?.firstOrNull { it.id == program }?.title ?: AgentProgram.named(program)?.label ?: program
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val words: Words = { id, values -> context.getString(id, *values) }
     Chip(if (form.asChat) t(R.string.chat_as, name(form.agent)) else name(form.agent), "new-agent", true, {
         if (form.agent.isEmpty()) Sign(S.Prompt, tint = ink.muted, size = 15.dp) else Sign(S.Star, tint = ink.muted, size = 15.dp)
     }) { close ->
-        for (program in form.agents) DropdownMenuItem(text = { Text(name(program)) },
+        for (program in form.agents) DropdownMenuItem(text = {
+            // A profile with what its plan has left under its name.
+            val plan = PlanWords.row(form.host.plans[program].takeIf { profiles != null }, words)
+            Column {
+                Text(name(program))
+                if (plan != null) Text(plan.first, color = ink.muted, fontSize = 13.sp, lineHeight = 17.sp)
+            }
+        },
             leadingIcon = { Sign(S.Star, tint = ink.muted, size = 18.dp) },
             trailingIcon = { if (form.agent == program) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
-            modifier = Modifier.testTag("agent-$program"), onClick = { close(); form.says = null; form.agent = program })
+            modifier = Modifier.testTag("agent-$program"), onClick = { close(); form.says = null; form.agent = program; form.model = null })
         if (form.agents.isNotEmpty()) HorizontalDivider(color = ink.hairline)
         DropdownMenuItem(text = { Text(t(R.string.terminal)) }, leadingIcon = { Sign(S.Prompt, tint = ink.muted, size = 18.dp) },
             trailingIcon = { if (form.agent.isEmpty()) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
-            modifier = Modifier.testTag("agent-terminal"), onClick = { close(); form.says = null; form.agent = "" })
+            modifier = Modifier.testTag("agent-terminal"), onClick = { close(); form.says = null; form.agent = ""; form.model = null })
         // How the agent is shown: a chat drawn here, or its own program in a Terminal.
         if (form.chats) {
             HorizontalDivider(color = ink.hairline)
@@ -417,6 +470,35 @@ private fun AgentChip(form: StartForm) {
                     trailingIcon = { if (form.chat == chat) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
                     modifier = Modifier.testTag(if (chat) "agent-as-chat" else "agent-as-terminal"), onClick = { close(); form.chosen = chat })
         }
+    }
+}
+
+/** A profile's model and effort, beginning at its own; Default takes it back to the agent's own choice (`--model ""`). */
+@Composable
+private fun ModelChips(form: StartForm) {
+    val profile = form.profile ?: return
+    val models = form.host.modelLists[profile.agent].orEmpty()
+    if (models.isEmpty()) return
+    val chosen = form.choice
+    val default = t(R.string.new_tab_default)
+    Chip(models.firstOrNull { it.id == chosen.id }?.title ?: chosen.id.ifEmpty { default }, "new-model", true,
+        { Glyph(G.Bot, tint = ink.muted, size = 15.dp) }) { close ->
+        @Composable fun item(name: String, id: String, tag: String) = DropdownMenuItem(text = { Text(name) },
+            trailingIcon = { if (chosen.id == id) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
+            modifier = Modifier.testTag(tag), onClick = { close(); form.says = null; form.model = AgentStarts.pick(models, chosen, id, profile.program) })
+        item(default, "", "new-model-default")
+        for (model in models) item(model.title, model.id, "new-model-" + model.id)
+        if (profile.model.isNotEmpty() && models.none { it.id == profile.model }) item(profile.model, profile.model, "new-model-" + profile.model)
+    }
+    val model = models.firstOrNull { it.id == chosen.id }
+    val levels = model?.efforts.orEmpty()
+    val none = if (AgentStarts.effortDefault(profile.program, model)) listOf("" to "default") else emptyList()
+    if (levels.isNotEmpty()) Chip(if (chosen.effort.isEmpty()) default else effortName(chosen.effort), "new-effort", true,
+        { Glyph(G.Activity, tint = ink.muted, size = 15.dp) }) { close ->
+        for ((level, tag) in none + levels.map { it to it }) DropdownMenuItem(
+            text = { Text(if (level.isEmpty()) default else effortName(level)) },
+            trailingIcon = { if (chosen.effort == level) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
+            modifier = Modifier.testTag("new-effort-$tag"), onClick = { close(); form.says = null; form.model = chosen.copy(effort = level) })
     }
 }
 
