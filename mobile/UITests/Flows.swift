@@ -5352,8 +5352,13 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("usage-claude@work").waitForExistence(timeout: 5), app.debugDescription)
         capture(name + ", usage", fold: false)
         // By its grabber: at the largest type it goes to the lower detent
-        // first, and on a small phone a swipe in it scrolls.
-        putAway(above: element("usage-age"), until: element("usage-claude@work"))
+        // first, and on a small phone a swipe in it scrolls. On the tablet
+        // it is a popover: a tap beside it.
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.45)).tap()
+        } else {
+            putAway(above: element("usage-age"), until: element("usage-claude@work"))
+        }
         XCTAssertTrue(element("usage-claude@work").waitForNonExistence(timeout: 5), app.debugDescription)
         // A new workspace: the chip, and its picker.
         button("new-workspace").tap()
