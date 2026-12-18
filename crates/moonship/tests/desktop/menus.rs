@@ -82,11 +82,14 @@ fn a_tab_behind_the_dots_comes_in_front_of_the_file() {
     let [left, right] = ["Left", "Right"].map(|title| another(&host, title));
     host.ok(&["join", &right, &left, "right"]);
     host.ok(&["move", &left, "1"]);
+    // The Split shows while either Pane is in front: with 1 in front
+    // between, the window has had each there once it shows the Split again.
     for id in [&left, &right] {
         host.ok(&["focus", id]);
         see(&mut app, &format!("\npane {id} "));
+        host.ok(&["focus", "1"]);
+        until(|| !app.scene().contains(&format!("\npane {id} ")));
     }
-    host.ok(&["focus", "1"]);
     app.click("file-tab notes.txt");
     app.ask("resize 640 620");
     see(&mut app, "button more-tabs ");
