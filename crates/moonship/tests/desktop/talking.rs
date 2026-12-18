@@ -1222,18 +1222,35 @@ fn what_is_typed_while_a_chat_is_on_its_way_is_written_in_it() {
     let out = host.command(&["open", "--", "cat"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).current_dir(&folder).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let mut app = open(&host);
+    typed_while_on_its_way(&mut app, &host);
+}
+
+/// The same for a chat of another computer, whose way here is longer.
+#[test]
+fn what_is_typed_while_a_chat_of_another_computer_is_on_its_way_is_written_in_it() {
+    let pair = Pair::new();
+    install_in(&pair.there, ".local/bin/codex", include_str!("../chat/shared.pl"));
+    terminal_in(&pair.there, "Orbit", "Shell");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    typed_while_on_its_way(&mut app, &pair.there);
+}
+
+/// Codex, of `host`, picked as a chat in the card "+" opens and typed to in
+/// one turn, before its computer can answer: the window holds what is typed
+/// until the tab is there. Once words alone, then words and Return.
+fn typed_while_on_its_way(app: &mut App, host: &Client) {
     app.ask("focus in");
-    see(&mut app, "\nbutton new-tab ");
+    see(app, "\nbutton new-tab ");
     until(|| {
         app.new_tab();
         app.scene().contains("\nnew-tab-open-as chat ")
     });
     app.click("new-tab-open-as chat");
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    until(|| app.scene().lines().any(|l| l.starts_with("new-tab-open-as chat ") && l.ends_with(" chosen")));
     let chats = || host.ok(&["layout"]).lines().filter_map(|l| Some(l.strip_prefix("chat ")?.split(' ').next()?.to_owned())).collect::<Vec<_>>();
-    // Codex picked and typed to in one turn, before the computer can answer:
-    // the window holds what is typed until its tab is there. The id of the
-    // chat that comes.
+    // The id of the chat that comes.
     let typed_ahead = |app: &mut App, typed: &[String]| {
         app.new_tab();
         let before = chats();
@@ -1247,7 +1264,7 @@ fn what_is_typed_while_a_chat_is_on_its_way_is_written_in_it() {
         });
         id
     };
-    let id = typed_ahead(&mut app, &["commit typed while it came".to_owned()]);
+    let id = typed_ahead(app, &["commit typed while it came".to_owned()]);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
     loop {
         let scene = app.scene();
@@ -1258,13 +1275,13 @@ fn what_is_typed_while_a_chat_is_on_its_way_is_written_in_it() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let [down, up] = pressed(0x24, 0, ["\r"; 3]);
-    let id = typed_ahead(&mut app, &["commit sent while it came".to_owned(), down, up]);
+    let id = typed_ahead(app, &["commit sent while it came".to_owned(), down, up]);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
     while !app.scene().contains("You said: sent while it came") {
         assert!(std::time::Instant::now() < deadline, "not sent: {}\nthe chat's Terminal: {}", app.scene(), host.ok(&["read", &id]));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(composer(&mut app), "");
+    assert_eq!(composer(app), "");
     let read = host.ok(&["chat", "read", &id, "--json"]);
     assert_eq!(read.matches(r#""text":"sent while it came""#).count(), 1, "{read}");
     // Sent by the window: what the Terminal's own line sends is signed.
