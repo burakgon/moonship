@@ -45,8 +45,10 @@ const GAP: f64 = 4.0;
 /// words; with less room an icon leads to the other.
 const NAMED: f64 = 320.0;
 const FORMS: [(bool, &str); 2] = [(true, "Chat"), (false, "Terminal")];
-/// The room around the segments of Chat | Terminal, inside its control.
+/// The room around the segments of Chat | Terminal, inside its control,
+/// and their names: smaller than a tab's, as a segmented control's are.
 const FORM_PAD: f64 = 2.0;
+const FORM_STYLE: Style = Style::Message;
 
 /// Distribute the remaining space equally among labels still truncated.
 /// A short shell name gives its unused width to a longer file name.
@@ -148,7 +150,7 @@ impl Bar {
 
     /// How wide Chat | Terminal is, as one control.
     fn forms_wide(&self) -> i32 {
-        FORMS.map(|(_, name)| self.wide(Style::Tab, name) + self.px(20.)).iter().sum::<i32>() + 2 * self.px(FORM_PAD)
+        FORMS.map(|(_, name)| self.wide(FORM_STYLE, name) + self.px(20.)).iter().sum::<i32>() + 2 * self.px(FORM_PAD)
     }
 
     /// Chat | Terminal as one control whose right edge is `end`, a segment
@@ -158,7 +160,7 @@ impl Bar {
         let (pad, side) = (self.px(FORM_PAD), self.px(size::TAB));
         let mut end = end - pad;
         for (form, name) in FORMS.into_iter().rev() {
-            let width = self.wide(Style::Tab, name) + self.px(20.);
+            let width = self.wide(FORM_STYLE, name) + self.px(20.);
             end -= width;
             strip.actions.push((Button::Form(form), Rect { x: end, y: y + pad, width, height: side - 2 * pad }));
         }
@@ -531,13 +533,13 @@ impl Bar {
                 // The one shown is lifted from the control, as AppKit
                 // draws a chosen segment.
                 if chosen {
-                    p.fill(Rect { y: r.y + p.px(1.), ..r }, 6., tint([0; 3], 0x40));
+                    p.fill(Rect { y: r.y + p.px(1.), ..r }, 6., tint([0; 3], 0x20));
                     p.fill(r, 6., tint(c.chosen, 0xff));
                 } else if over {
                     p.fill(r, 6., c.hover);
                 }
                 let name = FORMS.iter().find(|(f, _)| *f == form).map_or("", |(_, name)| name);
-                p.text(r, name, Style::Tab, Align::Center, if chosen || over { c.label } else { c.secondary });
+                p.text(r, name, FORM_STYLE, Align::Center, if chosen || over { c.label } else { c.secondary });
                 continue;
             }
             self.button_mark(button, r, 16., theme, marks);

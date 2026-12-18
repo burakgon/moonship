@@ -639,6 +639,28 @@ fn chat_and_terminal_stand_in_one_control_over_a_conversation_and_on_the_page_al
         assert_eq!(control[..], [chat[0] - 4, chat[1] - 4, chat[2] + terminal[2] + 8, chat[3] + 8]);
     }
     assert_eq!((over.0[2], over.0[3], over.1[2]), (page.0[2], page.0[3], page.1[2]));
+    // Pictures of it over the conversation, each form chosen, for one who
+    // asks for them.
+    if let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        app.ask("key down 35 0 1b 1b 1b");
+        until(|| !app.scene().contains("new-workspace page "));
+        for form in ["terminal", "chat"] {
+            until(|| {
+                app.click(&format!("button show-{form}"));
+                app.scene().lines().any(|l| l.starts_with(&format!("button show-{form} ")) && l.ends_with(" shown"))
+            });
+            for theme in ["oled", "dark", "light"] {
+                app.ask(if theme == "light" { "appearance light" } else { "appearance dark" });
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                app.ask(&format!("theme {theme}"));
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let path = std::path::Path::new(&folder).join(format!("{theme}-conversation-{form}"));
+                app.ask(&format!("frame {}.png", path.display()));
+                std::fs::write(path.with_extension("txt"), app.scene()).unwrap();
+            }
+        }
+    }
 }
 
 #[test]

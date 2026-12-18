@@ -913,9 +913,11 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     assert!(std::fs::read_to_string(host.0.join("config/profiles")).unwrap().contains("[claude]\nmodel = claude-haiku-5-5\neffort = high\n"));
     pick(&mut app, "agent", "As a Chat");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
-    // Codex can be a chat too: the form stays. Its list here has no
-    // models, and the picker offers it none, Default neither, as the
-    // menu offered none.
+    // Codex can be a chat too: the form stays. Its stand-in's app-server
+    // ends at once, so its list of models is empty, and the picker offers
+    // it no model column, Default neither, as the menu offered none for an
+    // agent whose list is empty. (An agent whose list has not come yet
+    // looks the same.)
     pick(&mut app, "agent", "Codex");
     assert_eq!(chip(&mut app, "agent"), "Codex as a Chat");
     picker(&mut app);
@@ -1813,9 +1815,12 @@ fn pictures_of_the_page() {
     std::fs::create_dir_all(&folder).unwrap();
     let shoot = |app: &mut App, name: &str| {
         for theme in ["oled", "dark", "light"] {
+            // The look of the computer comes back a moment later and
+            // chooses its own theme: the theme is chosen after it.
             app.ask(if theme == "light" { "appearance light" } else { "appearance dark" });
+            std::thread::sleep(std::time::Duration::from_millis(500));
             app.ask(&format!("theme {theme}"));
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            std::thread::sleep(std::time::Duration::from_millis(300));
             let path = folder.join(format!("{theme}-{name}.png"));
             app.ask(&format!("frame {}", path.display()));
             std::fs::write(folder.join(format!("{theme}-{name}.txt")), app.scene()).unwrap();
@@ -1841,6 +1846,12 @@ fn pictures_of_the_page() {
     pick(&mut app, "agent", "High");
     until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · High");
     shoot(&mut app, "new");
+    // As a chat, as the design has it chosen.
+    app.click("button show-chat");
+    until(|| app.scene().lines().any(|l| l.starts_with("button show-chat ") && l.ends_with(" shown")));
+    shoot(&mut app, "new-chat");
+    app.click("button show-terminal");
+    until(|| app.scene().lines().any(|l| l.starts_with("button show-terminal ") && l.ends_with(" shown")));
     let [first, _, notes] = three_files(&host);
     app.ask("commit Make the retry test wait for the upload to end, as the log says");
     let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
