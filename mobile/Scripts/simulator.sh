@@ -167,9 +167,10 @@ fi
 # MS_TEST_SCENE=list: the scene of the window's pictures of 0.24, in place of
 # the three tabs: orbit with four agents in its tabs and a shell, a task with
 # two Helpers and one that failed; atlas with a task done; notes, a folder
-# without Git and without an agent.
+# without Git and without an agent. MS_TEST_SCENE=more adds ledger: two
+# agents typed in a shell whose long names differ only at their ends.
 scene_focus=
-if [[ "${MS_TEST_SCENE:-}" == list ]]; then
+if [[ "${MS_TEST_SCENE:-}" == list || "${MS_TEST_SCENE:-}" == more ]]; then
     talk() {
         local folder=$1 app=$2 state=$3 title=$4 message=$5 kind=$6 parent=$7
         local msg
@@ -221,6 +222,23 @@ for line in sys.stdin:
     talk "$(listed name "Flaky test" folder)" codex error "Retry test sleeps" "The sandbox refused the network" "" "" >/dev/null
     talk "$dev/atlas" claude-code done "Limits for four routes" "All 14 tests pass. Want me to open the pull request?" "" "" >/dev/null
     (cd "$dev/notes" && "$MS_TEST_BIN" open --tab -- /bin/sh -i >/dev/null)
+    if [[ "$MS_TEST_SCENE" == more ]]; then
+        git init -q -b main "$dev/ledger"
+        printf '# ledger\n' >"$dev/ledger/README.md"
+        git -C "$dev/ledger" add README.md
+        git -C "$dev/ledger" -c user.name=Test -c user.email=fixture@example.invalid commit -qm "Start ledger"
+        # As the person types the agent in a shell: it tells what it is.
+        typed() {
+            local msg at text
+            msg=$(printf %s "$3" | base64)
+            at=$(cd "$dev/ledger" && "$MS_TEST_BIN" open --tab -- /bin/sh -i)
+            printf -v text "printf '\\\\033]2;%%s\\\\007\\\\033]7501;state=%s:app=claude-code:msg=%s\\\\007' '%s'; clear; cat >/dev/null\r" \
+                "$2" "$msg" "$1"
+            fixture write "$at" "$text"
+        }
+        typed "Rework how old invoices are brought in from the bank (Branch)" idle "The import is done. 214 rows, none twice."
+        typed "Rework how old invoices are brought in from the bank (Branch 2)" working "Reading statements/2019.csv"
+    fi
 fi
 fixture focus "${scene_focus:-$first}"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then

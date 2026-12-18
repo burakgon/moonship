@@ -222,7 +222,7 @@ struct ListMark: View {
                 Image(systemName: "arrow.triangle.branch").font(.system(size: size * 0.8))
             } else if let program {
                 Image("agent-" + (program == "agy" ? "antigravity" : program)).renderingMode(.template).resizable()
-                    .scaledToFit().frame(width: size * 0.9, height: size * 0.9)
+                    .scaledToFit()
             } else {
                 Image(systemName: "sparkle").font(.system(size: size * 0.75))
             }
@@ -804,7 +804,7 @@ struct WorkspaceList: View {
                 }
                 .font(.system(size: size.helperWords)).lineLimit(1).padding(.leading, size.gap)
                 Spacer(minLength: 8)
-                if host.online { WorkspaceSignal(state: helper.state, size: size.helperSign) }
+                if host.online { WorkspaceSignal(state: helper.state, size: size.helperSign).frame(width: size.sign) }
             }
             .padding(.leading, size.inside + deep * size.step).padding(.trailing, size.inside)
             .frame(minHeight: size.helper)

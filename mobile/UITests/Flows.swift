@@ -3550,7 +3550,7 @@ final class Flows: XCTestCase {
     /// agents in its own folder, a task with two Helpers and one that failed,
     /// atlas with one done, notes with a shell only.
     private func startScene(large: Bool = false) throws -> XCUIElement {
-        guard ProcessInfo.processInfo.environment["MS_TEST_SCENE"] == "list" else {
+        guard ["list", "more"].contains(ProcessInfo.processInfo.environment["MS_TEST_SCENE"]) else {
             throw XCTSkip("Use the window's scene (MS_TEST_SCENE=list).")
         }
         try start(large: large, list: true)
@@ -3594,6 +3594,22 @@ final class Flows: XCTestCase {
         capture("The list at the largest type", fold: false)
     }
 
+    /// Agents typed in a shell, with long names alike to near their ends
+    /// (MS_TEST_SCENE=more).
+    func testTheListKeepsTheEndsOfNamesAlike() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_SCENE"] == "more" else {
+            throw XCTSkip("Use the scene with ledger (MS_TEST_SCENE=more).")
+        }
+        _ = try startScene()
+        button("fold-orbit").tap()
+        let ledger = app.buttons["workspace-row-ledger"].firstMatch
+        XCTAssertTrue(ledger.waitForExistence(timeout: 10), app.debugDescription)
+        let alike = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Rework how old invoices'"))
+        counted(alike, 2)
+        capture("Names alike", fold: false)
+        button("fold-orbit").tap()
+    }
+
     func testAFoldedProjectStaysFoldedAndAnAgentOpensItsTerminal() throws {
         var orbit = try startScene()
         counted(agentRows, 5)
@@ -3611,9 +3627,44 @@ final class Flows: XCTestCase {
         orbit = try startScene()
         counted(agentRows, 1)
         XCTAssertEqual(button("fold-orbit").label, "Show")
+        // Its name opens the one that wants the person most: the one that failed.
+        orbit.tap()
+        let failed = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'terminal-canvas-' AND value CONTAINS %@",
+                "The sandbox refused the network")
+        ).firstMatch
+        XCTAssertTrue(failed.waitForExistence(timeout: 10), app.debugDescription)
+        showList()
         button("fold-orbit").tap()
         counted(agentRows, 5)
         capture("Shown again", fold: false)
+        // A long press on the heading offers what it did, and folding.
+        orbit.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Fold project"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["New tab"].exists, app.debugDescription)
+        capture("The project's menu", fold: false)
+        app.buttons["Fold project"].tap()
+        counted(agentRows, 1)
+        button("fold-orbit").tap()
+        counted(agentRows, 5)
+        // An agent's, never opened on this phone: its tab's own menu.
+        let resting = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Why do frames drop'")).firstMatch
+        let restingID = resting.identifier
+        resting.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Rename tab…"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Close tab"].exists, app.debugDescription)
+        capture("An agent's menu", fold: false)
+        // Renamed from there, the row is called so.
+        app.buttons["Rename tab…"].tap()
+        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Tab name'")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.tap()
+        field.typeText("Frames on resize")
+        button("Save").tap()
+        let renamed = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Frames on resize'")).firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(renamed.identifier, restingID)
         // An agent's row opens its Terminal.
         let review = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Review of render.rs'")).firstMatch
         XCTAssertTrue(review.exists, app.debugDescription)
