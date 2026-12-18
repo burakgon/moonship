@@ -100,6 +100,31 @@ fn an_agent_that_waits_for_the_person_or_whose_program_ended_works_no_more() {
     gone_within(&hold, Duration::from_secs(5));
 }
 
+/// What holds ends by itself at once, as systemd-inhibit does where no
+/// logind answers it, or as a caffeinate killed: it holds nothing, is not
+/// left a zombie, and the next word of the agents tries again.
+#[test]
+fn a_hold_whose_program_ended_by_itself_holds_nothing_and_is_tried_again() {
+    let (ms, held) = holding(60_000);
+    write_program(&ms.dir.join("awake"), b"#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\n");
+    let a = ms.open(&["sh", "-c", AGENT]);
+    wait_for_status(&ms, &a, "working");
+    let first = holds(&held, 1).remove(0);
+    // Ended, and not yet collected by the Core, which has nothing to say.
+    let state = |pid: &str| String::from_utf8(Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap().stdout).unwrap().trim().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !matches!(state(&first).chars().next(), None | Some('Z')) {
+        assert!(Instant::now() < deadline, "the stand-in never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The agent stops: the computer is still to be kept awake a minute
+    // more, by a hold that lives.
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "done");
+    holds(&held, 2);
+    assert_eq!(state(&first), "", "the first stand-in is left a zombie");
+}
+
 #[test]
 fn nothing_is_kept_awake_where_the_settings_say_off_and_turning_it_off_ends_the_hold_at_once() {
     let (ms, held) = holding(60_000);

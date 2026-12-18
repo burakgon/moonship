@@ -81,7 +81,17 @@ impl Hold {
         }
     }
 
-    pub fn held(&self) -> bool {
+    /// Whether it holds: while its program lives. One that ended by itself,
+    /// as systemd-inhibit does at once where no logind answers it, or a
+    /// caffeinate killed, holds nothing: it is collected, and the next
+    /// start tries again.
+    pub fn held(&mut self) -> bool {
+        if let Some(child) = &mut self.child
+            && !matches!(child.try_wait(), Ok(None))
+        {
+            // What it started reads the pipe, and ends with it.
+            (self.child, self.pipe) = (None, None);
+        }
         self.child.is_some()
     }
 
