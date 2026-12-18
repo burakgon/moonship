@@ -267,11 +267,18 @@ impl Viewer {
     fn sign_in(&mut self, view: View, section: usize, profile: crate::app::new_tab::Profile) {
         let Some(computer) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)).map(|section| section.computer.clone()) else { return };
         self.close_agents_card(view);
-        if computer != self.connection.name() && !self.go_to(view, &computer) {
+        self.sign_in_on(view, &computer, &profile);
+    }
+
+    /// Starts the profile in a Terminal on `computer`, where it signs in as
+    /// it does by itself: as Sign in… does, and Return on the new work page
+    /// with a profile that is signed out.
+    pub(super) fn sign_in_on(&mut self, view: View, computer: &str, profile: &crate::app::new_tab::Profile) {
+        if computer != self.connection.name() && !self.go_to(view, computer) {
             return;
         }
         self.set_aside();
-        self.open_profile_in(view, None, &profile, false, (&profile.model, &profile.effort));
+        self.open_profile_in(view, None, profile, false, (&profile.model, &profile.effort));
     }
 
     /// Opens this computer's file of profiles in the editor the system has

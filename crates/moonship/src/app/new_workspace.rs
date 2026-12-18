@@ -12,7 +12,7 @@ use super::{
     glyphs::Style,
     icons::Icon,
     multiline::Editor,
-    new_tab::Profile,
+    new_tab::{Profile, Told},
     picker::{self, Face, Item, Pick, Picker},
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
@@ -29,6 +29,7 @@ use crate::{
     chat::js::J,
     models::{Choice, effort_label},
     review::workspaces::{self, Answer, Base, Call, DEFAULT, Issue, Project},
+    usage::Problem,
 };
 
 mod page;
@@ -232,6 +233,8 @@ pub struct NewWorkspace {
     /// Its folder was made a project here a moment ago, and the list does
     /// not have its row yet.
     added: bool,
+    /// Its profile is signed out, and a Return here opened its sign-in.
+    signing: bool,
     /// The chat's own composer: the words, and the pictures and files that
     /// go with them.
     pub composer: Composer,
@@ -397,6 +400,7 @@ impl NewWorkspace {
             waiting: false,
             listed: false,
             added: false,
+            signing: false,
             composer: {
                 let mut composer = Composer::new(None);
                 composer.set(&words);
@@ -450,10 +454,28 @@ impl NewWorkspace {
             card.connection.ask_models(&card.agents, &view.waker());
         }
         if let Some(profiles) = &card.profiles {
-            card.connection.ask_usage(&profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>(), &view.waker(), false);
+            // One read as signed out is read anew: it may be signed in since.
+            let (out, read): (Vec<String>, Vec<String>) =
+                profiles.iter().map(|profile| profile.id.clone()).partition(|id| matches!(card.connection.reading(id), Some(Told::Problem(Problem::SignedOut))));
+            card.connection.ask_usage(&out, &view.waker(), true);
+            card.connection.ask_usage(&read, &view.waker(), false);
             card.take_profile(profile);
         }
         card
+    }
+
+    /// The profile chosen, where its computer read it as signed out: a
+    /// start with it could only fail, and Return opens its sign-in instead.
+    /// A computer that cannot tell it says nothing, and it starts as ever.
+    pub fn signed_out(&self) -> Option<&Profile> {
+        self.chosen_profile().filter(|profile| matches!(self.connection.reading(&profile.id), Some(Told::Problem(Problem::SignedOut))))
+    }
+
+    /// A Return here opened the sign-in of the profile `id`: while it is
+    /// read as signed out, the page says so.
+    pub fn signing_in(mut self, id: Option<&str>) -> Self {
+        self.signing = id.is_some_and(|id| id == self.profile);
+        self
     }
 
     /// Chooses a profile, or the shell: the agent is its, and what it starts
@@ -1009,6 +1031,14 @@ impl NewWorkspace {
         if self.connection.disconnected() {
             return Some((format!("{} is not connected.", self.computer()), true));
         }
+        if let Some(profile) = self.signed_out() {
+            let says = if self.signing {
+                format!("{} is signing in, in a Terminal: Return starts here once it is", profile.title)
+            } else {
+                format!("Not signed in: Return opens {} to sign in, and keeps what is written", profile.title)
+            };
+            return Some((says, false));
+        }
         if let Some(source) = self.source.as_ref().filter(|_| !self.names && (!self.branching() || self.place == Place::Folder)) {
             return Some((format!("It opens as a tab of {}. Update Moonship on {} to keep it apart.", visible(&source.project), self.computer()), false));
         }
@@ -1197,6 +1227,7 @@ impl NewWorkspace {
             // The model chosen says enough: the form is in its menu and
             // its tip.
             // A profile of a name of its own says it.
+            Part::Agent if let Some(profile) = self.signed_out() => format!("{} · Sign in", profile.title),
             Part::Agent if self.profiles.is_some() => {
                 let name = self.chosen_profile().map(|profile| profile.name.clone()).unwrap_or_default();
                 match (name.is_empty(), self.model_says()) {
@@ -1704,6 +1735,7 @@ mod tests {
             waiting: false,
             listed: false,
             added: false,
+            signing: false,
             composer: Composer::new(None),
             agent: String::new(),
             place: Place::Fresh,
@@ -1824,6 +1856,43 @@ mod tests {
         card.arguments = "--verbose".into();
         assert!(!card.order().chat && card.order().arguments.is_empty());
         assert_eq!((card.label(Part::Agent), card.chosen().profile), ("Terminal only".to_owned(), None));
+    }
+
+    #[test]
+    fn a_profile_its_computer_read_as_signed_out_says_so_and_return_is_to_sign_it_in() {
+        let mut card = card(true, true);
+        let profile = Profile {
+            id: "claude".into(),
+            agent: Agent::Claude,
+            title: "Claude Code".into(),
+            name: String::new(),
+            arguments: String::new(),
+            home: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            environment: vec![],
+            program: String::new(),
+            sign_in: String::new(),
+            usage_of: String::new(),
+        };
+        (card.agents, card.agent, card.profile, card.profiles) = (vec!["claude".into()], "claude".into(), "claude".into(), Some(vec![profile]));
+        // A computer that told nothing of it: it starts as ever.
+        assert!(card.signed_out().is_none() && card.note().is_none_or(|(says, _)| !says.contains("sign")));
+        assert_eq!(card.label(Part::Agent), "Claude Code");
+        card.connection.keep("claude", Some(Told::Problem(Problem::SignedOut)), None);
+        assert_eq!(card.signed_out().map(|profile| profile.id.as_str()), Some("claude"));
+        assert_eq!(card.label(Part::Agent), "Claude Code · Sign in");
+        assert_eq!(card.note(), Some(("Not signed in: Return opens Claude Code to sign in, and keeps what is written".into(), false)));
+        // Once a Return opened its sign-in, the page says that it did; of
+        // another profile it says nothing of the kind.
+        let card = card.signing_in(Some("claude"));
+        assert_eq!(card.note(), Some(("Claude Code is signing in, in a Terminal: Return starts here once it is".into(), false)));
+        let card = card.signing_in(Some("claude@work"));
+        assert_eq!(card.note().map(|(says, _)| says).as_deref(), Some("Not signed in: Return opens Claude Code to sign in, and keeps what is written"));
+        // Signed in, it is the profile as ever.
+        card.connection.keep("claude", Some(Told::Left(crate::usage::Usage { plan: "Max".into(), windows: vec![] }, None)), None);
+        assert!(card.signed_out().is_none());
+        assert_eq!(card.label(Part::Agent), "Claude Code");
     }
 
     #[test]

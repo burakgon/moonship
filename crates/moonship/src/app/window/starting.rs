@@ -33,6 +33,8 @@ pub(super) struct Starting {
     files: Vec<String>,
     /// The profile chosen on it by hand, the same: it comes back with them.
     chosen: Option<String>,
+    /// The profile whose sign-in a Return on it opened, signed out then.
+    signing: Option<String>,
     starts: Vec<Start>,
     count: u64,
     /// Tells the window the Terminal of the one it waits for.
@@ -176,7 +178,8 @@ impl Viewer {
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
         let chosen = self.starting.chosen.take();
-        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen));
+        let card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen);
+        self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
         self.pressed = None;
         view.request_frame();
@@ -502,6 +505,16 @@ impl Viewer {
         if self.starting.card.is_some() {
             self.close_page_picker(view);
         }
+        // A profile its computer read as signed out could only fail: its
+        // sign-in opens as the Agents page opens it, and what is written
+        // waits on the page for it.
+        if let Some((computer, profile)) = self.starting.card.as_ref().and_then(|card| Some((card.connection.name().to_owned(), card.signed_out()?.clone()))) {
+            self.starting.signing = Some(profile.id.clone());
+            self.put_card_away(view);
+            self.sign_in_on(view, &computer, &profile);
+            return;
+        }
+        self.starting.signing = None;
         // Without a project, Return asks for its folder first; while that
         // is read, it waits, and starts once it is.
         if let Some(card) = self.starting.card.as_mut().filter(|card| card.source.is_none()) {

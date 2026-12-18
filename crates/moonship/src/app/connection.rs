@@ -25,6 +25,11 @@ use std::{
 #[derive(Clone, Default)]
 pub struct Connection(Arc<Inner>);
 
+/// What a profile's plan has left, as read last; whether it is being asked
+/// now; and whether it is to be asked anew once that ends, since a fresh
+/// reading was asked for meanwhile.
+type Reading = (Option<Told>, bool, bool);
+
 #[derive(Default)]
 struct Inner {
     host: Option<bridge::Destination>,
@@ -43,9 +48,8 @@ struct Inner {
     /// its effort.
     models: Mutex<HashMap<String, Option<Arc<Vec<Model>>>>>,
     chosen: Mutex<HashMap<String, Choice>>,
-    /// What each profile's plan has left, as read last, by its id; and
-    /// whether it is being asked now.
-    readings: Mutex<HashMap<String, (Option<Told>, bool)>>,
+    /// What each profile's plan has left, as read last, by its id.
+    readings: Mutex<HashMap<String, Reading>>,
     /// When each reading was made, as its computer told it, in seconds
     /// since 1970: none where it did not say.
     read: Mutex<HashMap<String, u64>>,
@@ -276,7 +280,9 @@ impl Connection {
             {
                 let mut readings = self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let reading = readings.entry(profile.clone()).or_default();
+                // One asked fresh is never told what began before it.
                 if reading.1 {
+                    reading.2 |= fresh;
                     continue;
                 }
                 reading.1 = true;
@@ -284,26 +290,36 @@ impl Connection {
             let (route, asked_of, waker) = (self.clone(), profile.clone(), waker.clone());
             let asked = std::thread::Builder::new().name("usage".into()).spawn(move || {
                 super::new_tab::learn_offset();
-                let answer = route.usage_of(&asked_of, fresh);
-                let told = answer.as_deref().and_then(super::new_tab::told);
-                let read = answer.as_deref().and_then(crate::chat::js::J::parse).and_then(|answer| answer.num("read")).filter(|read| read.is_finite() && *read > 0.0);
-                let mut readings = route.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let reading = readings.entry(asked_of.clone()).or_default();
-                // What could not be read leaves what was.
-                if told.is_some() {
-                    reading.0 = told;
-                    let mut kept = route.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    match read {
-                        Some(read) => drop(kept.insert(asked_of, read as u64)),
-                        None => drop(kept.remove(&asked_of)),
+                let mut fresh = fresh;
+                loop {
+                    let answer = route.usage_of(&asked_of, fresh);
+                    let told = answer.as_deref().and_then(super::new_tab::told);
+                    let read = answer.as_deref().and_then(crate::chat::js::J::parse).and_then(|answer| answer.num("read")).filter(|read| read.is_finite() && *read > 0.0);
+                    let mut readings = route.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let reading = readings.entry(asked_of.clone()).or_default();
+                    // What could not be read leaves what was.
+                    if told.is_some() {
+                        reading.0 = told;
+                        let mut kept = route.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        match read {
+                            Some(read) => drop(kept.insert(asked_of.clone(), read as u64)),
+                            None => drop(kept.remove(&asked_of)),
+                        }
                     }
+                    let again = std::mem::take(&mut reading.2);
+                    reading.1 = again;
+                    drop(readings);
+                    waker.wake();
+                    if !again {
+                        break;
+                    }
+                    fresh = true;
                 }
-                reading.1 = false;
-                drop(readings);
-                waker.wake();
             });
             if asked.is_err() {
-                self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(profile.clone()).or_default().1 = false;
+                let mut readings = self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let reading = readings.entry(profile.clone()).or_default();
+                (reading.1, reading.2) = (false, false);
             }
         }
     }
@@ -408,7 +424,7 @@ impl Connection {
     /// were read: for the card's tests.
     #[cfg(test)]
     pub fn keep(&self, profile: &str, reading: Option<Told>, version: Option<crate::versions::Told>) {
-        self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), (reading, false));
+        self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), (reading, false, false));
         self.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(profile);
         self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), Versioned { told: version, ..Versioned::default() });
     }

@@ -113,6 +113,10 @@ impl NewWorkspace {
         if self.agent.is_empty() {
             return J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", "Terminal only")]));
         }
+        // Signed out, it names the profile: no model of it can be used.
+        if let Some(profile) = self.signed_out() {
+            return J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", profile.title.as_str())]));
+        }
         let chosen = self.chosen();
         let models = self.connection.models(&self.agent).filter(|_| self.models);
         let model = models.and_then(|models| models.iter().find(|m| !chosen.model.is_empty() && m.id == chosen.model).map(|m| m.label.clone()));
@@ -125,6 +129,9 @@ impl NewWorkspace {
     /// Who the start is held by, as a chat's chip says it: the agent, the
     /// account's own name and what its plan has left, where known.
     fn who(&self) -> Option<Who<'_>> {
+        if let Some(profile) = self.signed_out() {
+            return Some(Who { agent: profile.agent, account: "Sign in", left: None });
+        }
         if let Some(profile) = self.chosen_profile() {
             let told = self.connection.reading(&profile.id);
             let left = told.as_ref().and_then(crate::app::new_tab::shown_window).map(crate::app::new_tab::left_of);
