@@ -47,6 +47,9 @@ impl Row {
     }
 }
 
+/// An answer of the profile's computer on its way.
+type Answer = mpsc::Receiver<Result<String, String>>;
+
 /// What the computer of the profile shown told of its variables' values.
 pub struct Values {
     pub section: usize,
@@ -55,10 +58,10 @@ pub struct Values {
     pub told: Vec<(String, Option<String>)>,
     /// The names it was asked with last; and the answer on its way.
     asked: Vec<String>,
-    asking: Option<mpsc::Receiver<Result<String, String>>>,
+    asking: Option<Answer>,
     /// Values asked alone, by name; whether its eye shows it once told,
     /// as one asked by its eye is.
-    one: Vec<(String, mpsc::Receiver<Result<String, String>>, bool)>,
+    one: Vec<(String, Answer, bool)>,
     /// Its computer tells none: one of before 0.28.
     pub earlier: bool,
     /// The names whose eye is pressed.
@@ -81,7 +84,7 @@ pub enum Kept {
 
 /// Asks `connection` for what `words` of profiles answer, on a thread of
 /// its own; the waker wakes the window once it is told.
-fn ask(connection: Connection, words: Vec<String>, waker: &Waker) -> mpsc::Receiver<Result<String, String>> {
+fn ask(connection: Connection, words: Vec<String>, waker: &Waker) -> Answer {
     let (tx, rx) = mpsc::channel();
     let waker = waker.clone();
     let asked = std::thread::Builder::new().name("profile-values".into()).spawn(move || {

@@ -667,7 +667,10 @@ impl Agents {
         let px = |n: f64| (n * scale).round() as i32;
         let gap = px(6.);
         let cross_w = if editable { px(26.) } else { 0 };
-        let name_w = px(130.).max(value_w * 34 / 100).min(value_w / 2);
+        // As the mock-up's, a third, or as wide as its longest name where
+        // that is more, to near half.
+        let widest = self.env.iter().map(|row| wide(Style::Mono, row.name.value.trim(), scale) + px(24.)).max().unwrap_or(0);
+        let name_w = px(130.).max(value_w * 34 / 100).max(widest.min(value_w * 45 / 100)).min(value_w / 2);
         let field_w = (value_w - name_w - gap - if editable { gap + cross_w } else { 0 }).max(0);
         let value_left = value_x + name_w + gap;
         parts.push((Part::Column("Name".to_owned()), Rect { x: value_x + px(10.), y: *y, width: name_w, height: px(14.) }));
@@ -1601,13 +1604,11 @@ impl Agents {
                                 self.focus = Some(Spot::Field(Control::EnvValue(at)));
                             }
                         }
-                        Some(control) => {
-                            if self.keep(control, &waker) {
-                                self.refill_env();
-                                self.focus = Some(Spot::Field(Control::EnvName(self.empty_row() as u16)));
-                            }
+                        Some(control) if self.keep(control, &waker) => {
+                            self.refill_env();
+                            self.focus = Some(Spot::Field(Control::EnvName(self.empty_row() as u16)));
                         }
-                        None => {}
+                        _ => {}
                     },
                     (0x24 | 0x4c, 0) => match (field, self.focus.clone()) {
                         (Some(Control::Add), _) => self.add(&waker),
@@ -2024,11 +2025,25 @@ impl Agents {
                             continue;
                         }
                     }
+                    // A row's field not in use shows its beginning, cut at
+                    // its end where it is long, as a name is read.
+                    if row.is_some()
+                        && !has
+                        && let Some(field) = self.field_of(*control).filter(|field| !field.value.is_empty())
+                    {
+                        p.text(inner, &visible(&field.value), Style::Mono, Align::Start, c.label);
+                        continue;
+                    }
                     let field = self.field_of(*control);
                     if let Some(field) = field
                         && let Some(at) = field.paint_in(face(*control), &mut p, theme, inner, has, hint)
                     {
                         caret = at;
+                    }
+                    // A field ends its own clip: what follows it in the
+                    // detail stays in the detail's view.
+                    if !layout.foot.iter().any(|(_, at)| at == r) {
+                        p.marks.push(Mark::Clip(Some(view)));
                     }
                     if self.on_its_way(*control).is_some() || (*control == Control::Add && self.adding_sent()) {
                         p.sized(Rect { x: r.x + r.width - p.px(24.), width: p.px(16.), ..*r }, Icon::Spinner(0), 12., c.tertiary);
