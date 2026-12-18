@@ -24,6 +24,7 @@ mod dropping;
 mod finding;
 mod new_tab;
 mod agents_card;
+mod usage_popover;
 mod resuming;
 mod upkeep;
 mod link;
@@ -489,6 +490,7 @@ fn open(
         finding: None,
         new_tab_card: None,
         agents_card: None,
+        usage_popover: None,
         started_last: HashMap::new(),
         linked: None,
         secure_previews: false,
@@ -1119,6 +1121,7 @@ struct Viewer {
     new_tab_card: Option<super::new_tab::NewTab>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
+    usage_popover: Option<super::agents::usage::Popover>,
     started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
     secure_previews: bool,
@@ -1339,6 +1342,7 @@ impl Viewer {
     /// bar is off.
     fn tend_foot(&mut self, view: View, became_key: bool) {
         self.tend_foot_end(view, became_key);
+        self.tend_usage();
         let now = Instant::now();
         let section = self.updatable_section(view, now);
         let Some(bar) = &mut self.bar else { return };
@@ -1601,7 +1605,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -2565,6 +2569,7 @@ impl Viewer {
             self.finding = None;
             self.new_tab_card = None;
             self.agents_card = None;
+            self.usage_popover = None;
             self.computers = None;
             self.notes = None;
             self.set_aside();
@@ -3252,6 +3257,7 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_new_tab_card());
         rows.push_str(&self.describe_agents_card());
+        rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
@@ -3441,6 +3447,7 @@ impl Viewer {
                 }
             }
             over.extend(bar.over(&self.theme));
+            bar.foot.rings(&self.theme, &mut over, self.glyphs.scale);
             if !waiting {
                 self.talks.draw_cards_over(&self.connection, bar, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
             }
@@ -3512,6 +3519,7 @@ impl Viewer {
         }
         self.draw_new_tab_card(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
@@ -3749,6 +3757,16 @@ impl Viewer {
                 self.capture = Some(PathBuf::from(path));
                 view.request_frame();
             }
+            // The clock the Agents page reads, in seconds since 1970: 0 gives
+            // it back to the computer.
+            ["clock", at] => match at.parse() {
+                Ok(at) => {
+                    super::agents::limits::set_clock(at);
+                    view.request_frame();
+                    reply(Ok(()));
+                }
+                Err(_) => reply(Err(format!("not a time: {at}"))),
+            },
             ["resize", width, height] => match (width.parse(), height.parse()) {
                 (Ok(width), Ok(height)) => {
                     view.set_size(width, height);

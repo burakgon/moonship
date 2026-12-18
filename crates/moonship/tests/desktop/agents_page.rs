@@ -1,0 +1,503 @@
+//! The Agents page and the usage popover over the bar: a sheet with a tab
+//! for each computer, the accounts of the chosen one, and what the chosen
+//! account has left, how it signs in, what it starts with and its version;
+//! every change goes to its own computer. Stand-ins take the agents'
+//! places, a folder the addresses' that tell the newest versions, and a
+//! clock the test sets the page's.
+use super::*;
+use crate::stand_ins::{link, program, release, updatable};
+use std::path::Path;
+
+const TAB: u16 = 0x30;
+const RETURN: u16 = 0x24;
+const ESCAPE: u16 = 0x35;
+const DOWN: u16 = 0x7d;
+const UP: u16 = 0x7e;
+const SHIFT: usize = 0x20000;
+const FIVE: &str = " | 5 hours | ";
+
+/// Claude Code's plan as its stand-in tells it, with Opus 5.5 and Sonnet 5
+/// as the models it lists: five hours with 90% left
+/// that start anew at `five`, a week with `USED` of it used and an Opus
+/// week with 94% left that start anew at `week`.
+fn plan(five: u64, week: u64) -> String {
+    let at = |seconds: u64| format!("@{seconds}");
+    let iso = |seconds: u64| format!("$(/bin/date -u -r {seconds} '+%Y-%m-%dT%H:%M:%S+00:00' 2>/dev/null || /bin/date -u -d {} '+%Y-%m-%dT%H:%M:%S+00:00')", at(seconds));
+    format!(
+        r#"#!/bin/sh
+echo "${{USED-none}}" >> "$HOME/plans-asked"
+five={}; week={}
+# Its Opus week tells when it starts anew unless NO_RESET says not.
+if [ -n "$NO_RESET" ]; then opus=null; else opus="\"$week\""; fi
+while IFS= read -r line; do
+  case $line in
+    *'"initialize"'*) echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"init","response":{{"account":{{"email":"someone@example.com","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}},"models":[{{"value":"default","resolvedModel":"claude-opus-5-5"}},{{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","supportedEffortLevels":["low","medium","high","xhigh","max"]}},{{"value":"sonnet","resolvedModel":"claude-sonnet-5","displayName":"Sonnet 5","supportedEffortLevels":["low","medium","high"]}}]}}}}}}' ;;
+    *'"get_usage"'*) echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"usage","response":{{"subscription_type":"max","rate_limits_available":true,"rate_limits":{{"five_hour":null,"limits":[{{"kind":"five_hour","group":"session","percent":10,"resets_at":"'"$five"'","scope":null,"is_active":false}},{{"kind":"weekly_all","group":"weekly","percent":'"$USED"',"resets_at":"'"$week"'","scope":null,"is_active":true}},{{"kind":"weekly_scoped","group":"weekly","percent":6,"resets_at":'"$opus"',"scope":{{"model":{{"display_name":"Opus"}}}},"is_active":false}}]}}}}}}}}' ;;
+  esac
+done
+"#,
+        iso(five),
+        iso(week)
+    )
+}
+
+/// Codex's `app-server`: a plan with five hours all left and a week with
+/// 59% left.
+fn codex_server(five: u64, week: u64) -> String {
+    format!(
+        r#"#!/bin/sh
+[ "$1" = app-server ] || exit 3
+while IFS= read -r line; do
+  case $line in
+    *'"initialize"'*) echo '{{"id":1,"result":{{"userAgent":"stand-in"}}}}' ;;
+    *'"account/rateLimits/read"'*) echo '{{"id":2,"result":{{"rateLimits":{{"limitId":"codex","planType":"plus","primary":{{"usedPercent":0,"windowDurationMins":300,"resetsAt":{five}}},"secondary":{{"usedPercent":41,"windowDurationMins":10080,"resetsAt":{week}}}}}}}}}' ;;
+    *'"getAuthStatus"'*) echo '{{"id":3,"result":{{"authMethod":null,"authToken":null,"requiresOpenaiAuth":true}}}}' ;;
+  esac
+done
+"#
+    )
+}
+
+/// Antigravity, signed out: it lists no model and tells no plan.
+const AGY: &str = "#!/bin/sh\ncase \"$1\" in --version) echo 1.6.0; exit 0;; models) exit 1;; usage) echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1;; esac\nexec cat\n";
+
+/// The lab on `home`, as the clock says `now`: Claude Code 12% left and
+/// Work 81%, both current; Codex 59% and behind, which Moonship updates;
+/// Pi on its own key and behind, whose command is the person's; Antigravity
+/// signed out; OpenCode not installed.
+fn lab(home: &Path, now: u64) {
+    // In 2 h 48 m, and the Sunday after at 06:00 UTC.
+    let five = now + 2 * 3600 + 48 * 60;
+    let days = now / 86_400;
+    let sunday = (days + 7 - (days + 4) % 7) * 86_400 + 6 * 3600;
+    program(&home.join("plan.sh"), &plan(five, sunday));
+    let claude = home.join(".local/share/claude/versions/2.1.352");
+    updatable(&claude, "2.1.352 (Claude Code)", "2.1.352", "2.1.352", &format!("exec /bin/sh '{}' \"$@\"", home.join("plan.sh").display()));
+    link(&home.join(".local/bin/claude"), &claude);
+    release(&home.join("releases"), "downloads.claude.ai/claude-code-releases/latest", "2.1.352\n");
+    program(&home.join("codex-server.sh"), &codex_server(now + 4 * 3600 + 24 * 60, sunday + 4 * 86_400 + 16 * 3600));
+    let folder = "0.178.0-aarch64-apple-darwin";
+    let codex = home.join(format!(".codex/packages/standalone/releases/{folder}/bin/codex"));
+    updatable(&codex, "codex-cli 0.178.0", "0.178.0", "0.179.0", &format!("exec /bin/sh '{}' \"$@\"", home.join("codex-server.sh").display()));
+    link(&home.join(".codex/packages/standalone/current"), Path::new(&format!("releases/{folder}")));
+    link(&home.join(".local/bin/codex"), &home.join(".codex/packages/standalone/current/bin/codex"));
+    release(&home.join("releases"), "releases.openai.com/codex/channels/latest", r#"{"tag_name":"rust-v0.179.0","name":"0.179.0","assets":[]}"#);
+    let pi = home.join("npm/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+    program(&pi, "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.9.0\n");
+    link(&home.join(".local/bin/pi"), &pi);
+    release(&home.join("releases"), "registry.npmjs.org/@earendil-works/pi-coding-agent/latest", r#"{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}"#);
+    program(&home.join(".local/bin/agy"), AGY);
+    std::fs::create_dir_all(home.join(".config/moonship/homes/claude-work")).unwrap();
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    let profiles = "[claude]\nenvironment = USED=88\n\n[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nenvironment = USED=19\nmodel = claude-opus-5-5\neffort = high\narguments = --chrome\n";
+    std::fs::write(home.join("config/profiles"), profiles).unwrap();
+}
+
+/// `command`, which reaches no network: any address it asks fails.
+fn guarded(command: &mut std::process::Command) -> &mut std::process::Command {
+    for proxy in ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] {
+        command.env(proxy, "http://127.0.0.1:9");
+    }
+    command.env_remove("no_proxy").env_remove("NO_PROXY")
+}
+
+/// A window on this computer, the key window, its page's clock at `now`,
+/// with a Terminal in Orbit in front.
+fn window(host: &Client, now: u64, size: (u32, u32)) -> App {
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    let out = guarded(&mut host.command(&["open", "--", "cat"])).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut app = App::launch(guarded(&mut host.command(&["app", "--control"])).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())));
+    app.ask(&format!("resize {} {}", size.0, size.1));
+    app.ask(&format!("clock {now}"));
+    until(|| app.scene().contains("\npane 1 "));
+    app.ask("focus in");
+    app
+}
+
+/// Now, as the page's clock is set: a few minutes on, so that what was read
+/// is a few minutes old.
+fn clock() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 4 * 60 + 10
+}
+
+/// The line of the window's scene that begins so.
+fn line(app: &mut App, start: &str) -> String {
+    app.scene().lines().find(|line| line.starts_with(start)).unwrap_or_default().to_owned()
+}
+
+/// Waits for the line that begins so to end so.
+#[track_caller]
+fn reads(app: &mut App, start: &str, end: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !line(app, start).ends_with(end) {
+        assert!(std::time::Instant::now() < deadline, "{start}… never ends with {end:?}: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Waits for a line that begins so and has `has` in it.
+#[track_caller]
+fn holds(app: &mut App, start: &str, has: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !lines(app, start).iter().any(|line| line.contains(has)) {
+        assert!(std::time::Instant::now() < deadline, "{start}… never holds {has:?}: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The lines of the scene that begin so.
+fn lines(app: &mut App, start: &str) -> Vec<String> {
+    app.scene().lines().filter(|line| line.starts_with(start)).map(str::to_owned).collect()
+}
+
+/// The profiles file of a computer.
+fn profiles_file(home: &Path) -> String {
+    std::fs::read_to_string(home.join("config/profiles")).unwrap_or_default()
+}
+
+/// Opens the page from the settings, as Set Up Agents does.
+#[track_caller]
+fn open_page(app: &mut App) {
+    app.ask("settings");
+    until(|| app.scene().contains("setting agent-profiles "));
+    app.click("setting agent-profiles");
+    see(app, "\nagents page ");
+}
+
+/// Waits for the lab to be read: its three chips on the bar.
+#[track_caller]
+fn read_lab(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while lines(app, "foot-plan ").len() < 3 {
+        assert!(std::time::Instant::now() < deadline, "{}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Saves a frame and what the seam said of it, as `name`.
+fn picture(app: &mut App, dir: &Path, name: &str) {
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let frame = dir.join(format!("{name}.png"));
+    app.ask(&format!("frame {}", frame.display()));
+    std::fs::write(dir.join(format!("{name}.txt")), app.scene()).unwrap();
+}
+
+/// The pictures of the page in the lab, in the theme `AGENTS_THEME` names,
+/// into the folder `AGENTS_PICTURES` names: none in a suite.
+#[test]
+#[ignore]
+fn pictures_of_the_agents_page_and_the_usage_popover() {
+    let dir = std::path::PathBuf::from(std::env::var("AGENTS_PICTURES").expect("AGENTS_PICTURES"));
+    let theme = std::env::var("AGENTS_THEME").unwrap_or_else(|_| "oled".into());
+    std::fs::create_dir_all(&dir).unwrap();
+    let pair = Pair::new();
+    let now = clock();
+    lab(&pair.here.0, now);
+    // Another computer, studio, with Claude Code.
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    terminal_in(&pair.there, "Ingest", "Shell");
+    std::fs::write(pair.here.0.join("config/settings"), format!("theme = {theme}\n")).unwrap();
+    let mut app = window(&pair.here, now, (1360, 850));
+    read_lab(&mut app);
+    let named = |name: &str| format!("{theme}-{name}");
+    // The popover over the bar, from Claude Code's chip.
+    app.click("foot-plan local.claude");
+    see(&mut app, "\nusage popover ");
+    holds(&mut app, "usage-foot ", "Pi runs on its own key.");
+    picture(&mut app, &dir, &named("usage"));
+    // The page, from Work's block.
+    app.click("usage-block local.claude@work");
+    see(&mut app, "\nagents page ");
+    holds(&mut app, "agents-version local.claude@work ", "Up to date");
+    picture(&mut app, &dir, &named("agents-reading"));
+    app.click("agents-account local.codex");
+    holds(&mut app, "agents-version local.codex ", "0.179.0 is out");
+    picture(&mut app, &dir, &named("agents-update"));
+    app.click("agents-account local.agy");
+    see(&mut app, "\nbutton agents-sign-in local.agy ");
+    picture(&mut app, &dir, &named("agents-signed-out"));
+    app.click("agents-account local.pi");
+    holds(&mut app, "agents-says local.pi ", "own key");
+    picture(&mut app, &dir, &named("agents-own-key"));
+    app.click("agents-missing local.opencode");
+    picture(&mut app, &dir, &named("agents-not-installed"));
+    // What a computer refuses, under its field.
+    app.click("agents-account local.claude@work");
+    app.click("agents-field arguments");
+    app.ask("command 21");
+    app.ask("commit --resume x");
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents-refused local.claude@work ");
+    picture(&mut app, &dir, &named("agents-refused"));
+    // The form that adds an account.
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    app.ask("commit Office");
+    picture(&mut app, &dir, &named("agents-add"));
+    send_key(&mut app, ESCAPE, 0);
+    // Another computer's tab.
+    if app.scene().contains("\nagents-tab studio ") {
+        app.click("agents-tab studio");
+        holds(&mut app, "agents-tab studio ", " chosen ");
+        holds(&mut app, "agents-account studio.claude ", "Max");
+        picture(&mut app, &dir, &named("agents-studio"));
+    }
+    // A window 700 points wide.
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+    app.ask("resize 700 850");
+    open_page(&mut app);
+    app.click("agents-account local.claude@work");
+    picture(&mut app, &dir, &named("agents-700"));
+    send_key(&mut app, ESCAPE, 0);
+    app.ask("resize 1360 850");
+    until(|| !app.scene().contains("\nagents page "));
+    picture(&mut app, &dir, &named("bar"));
+}
+
+/// The windows of `profile` the page shows, as the seam tells them: what
+/// each has left, its pace where it has one, and when it starts anew.
+fn windows(app: &mut App, start: &str) -> Vec<String> {
+    // The page's have a place; the popover's not.
+    let skip = if start.starts_with("agents-") { 6 } else { 2 };
+    lines(app, start).into_iter().map(|line| line.splitn(skip + 1, ' ').nth(skip).unwrap_or_default().to_owned()).collect()
+}
+
+#[test]
+fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_that_account() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    // From Work's chip: a block for each account that tells what is left,
+    // Work's apart; the others in a sentence under them.
+    app.click("foot-plan local.claude@work");
+    see(&mut app, "\nusage popover ");
+    holds(&mut app, "usage-foot ", " | Antigravity is not signed in. Pi runs on its own key.");
+    let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| {
+        let words: Vec<&str> = line.split(' ').collect();
+        format!("{}{}", words[1], if line.contains(" pressed") { " pressed" } else { "" })
+    }).collect();
+    assert_eq!(blocks, ["local.claude", "local.claude@work pressed", "local.codex"], "{}", app.scene());
+    assert!(line(&mut app, "usage-block local.claude ").ends_with(" | Claude Code | Max"), "{}", app.scene());
+    assert!(line(&mut app, "usage-block local.codex ").ends_with(" | Codex | Plus"), "{}", app.scene());
+    // Each window as the page says it, with its pace by the clock.
+    let work = windows(&mut app, "usage-window local.claude@work ");
+    assert_eq!(work.len(), 3, "{work:?}");
+    assert!(work[0].starts_with("plain pace 0.56 | 5 hours | 90% left | resets in 2 h 48 m"), "{work:?}");
+    assert!(work[1].contains(" | Week | 81% left | resets ") && work[2].contains(" | Opus week | 94% left | resets "), "{work:?}");
+    let personal = windows(&mut app, "usage-window local.claude ");
+    assert!(personal[1].starts_with("low pace ") && personal[1].contains(" | Week | 12% left | "), "{personal:?}");
+    // A press on a block opens the page on that account, and the popover
+    // goes.
+    app.click("usage-block local.codex");
+    see(&mut app, "\nagents page ");
+    assert!(!app.scene().contains("\nusage popover "), "{}", app.scene());
+    holds(&mut app, "agents-account local.codex ", " chosen update | Codex | Plus · 0.178.0 → 0.179.0 | plain 59%");
+    // Its windows, by the clock the test sets: an hour on, an hour less
+    // of the five is left to come.
+    until(|| windows(&mut app, "agents-window local.codex ").first().is_some_and(|five| five.starts_with("plain pace 0.88") && five.contains(FIVE)));
+    app.ask(&format!("clock {}", now + 3600));
+    until(|| windows(&mut app, "agents-window local.codex ").first().is_some_and(|five| five.starts_with("plain pace 0.68") && five.contains(" | resets in 3 h 24 m")));
+    // Esc closes it.
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+    // Esc closes the popover, and so does a press outside it.
+    app.click("foot-plan local.claude");
+    see(&mut app, "\nusage popover ");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nusage popover "));
+    app.click("foot-plan local.claude");
+    see(&mut app, "\nusage popover ");
+    app.ask("click 40 40");
+    until(|| !app.scene().contains("\nusage popover "));
+    // Agents… opens the page.
+    app.click("foot-plan local.codex");
+    see(&mut app, "\nusage popover ");
+    app.click("button usage-agents");
+    see(&mut app, "\nagents page ");
+}
+
+#[test]
+fn a_window_that_tells_no_reset_shows_no_pace_and_one_that_does_shows_it_by_the_clock() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    std::fs::write(host.0.join("config/profiles"), "[claude]\nenvironment = USED=50 NO_RESET=1\n").unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    until(|| windows(&mut app, "agents-window local.claude ").len() == 3);
+    let shown = windows(&mut app, "agents-window local.claude ");
+    assert!(shown[0].starts_with("plain pace 0.56 | 5 hours | 90% left | resets in 2 h 48 m"), "{shown:?}");
+    assert!(shown[1].starts_with("plain pace ") && shown[1].contains(" | Week | 50% left | resets "), "{shown:?}");
+    assert_eq!(shown[2], "plain | Opus week | 94% left", "{shown:?}");
+    // When its five hours are past, they show none left to come.
+    app.ask(&format!("clock {}", now + 6 * 3600));
+    until(|| windows(&mut app, "agents-window local.claude ").first().is_some_and(|five| five.starts_with("plain pace 0.00 | 5 hours")));
+}
+
+#[test]
+fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_its_answer() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    // Its model by the name the agent lists, and its effort.
+    holds(&mut app, "agents-select model ", " | Opus 5.5");
+    holds(&mut app, "agents-select effort ", " | High");
+    app.click("agents-select model");
+    assert_eq!(app.menu(), ["Default", "Opus 5.5", "Sonnet 5"], "{}", app.scene());
+    app.choose("Sonnet 5");
+    until(|| profiles_file(&host.0).contains("\nmodel = claude-sonnet-5\n"));
+    holds(&mut app, "agents-select model ", " | Sonnet 5");
+    assert!(profiles_file(&host.0).contains("\neffort = high\n"), "{}", profiles_file(&host.0));
+    // Sonnet 5 has no Max: its efforts are its own.
+    app.click("agents-select effort");
+    assert!(app.menu().ends_with(&["Low".to_owned(), "Medium".to_owned(), "High".to_owned()]), "{:?}", app.menu());
+    app.choose("Low");
+    until(|| profiles_file(&host.0).contains("\neffort = low\n"));
+    holds(&mut app, "agents-select effort ", " | Low");
+    // Back to Opus, whose efforts have Low too: it stays.
+    app.click("agents-select model");
+    app.choose("Opus 5.5");
+    until(|| profiles_file(&host.0).contains("\nmodel = claude-opus-5-5\n"));
+    assert!(profiles_file(&host.0).contains("\neffort = low\n"), "{}", profiles_file(&host.0));
+    // A name the computer keeps; one it refuses stands under the field in
+    // its words, and the field has what it had.
+    app.click("agents-field name");
+    app.ask("command 21");
+    app.ask("commit Çalışma");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\nname = Çalışma\n"));
+    holds(&mut app, "agents-account local.claude@work ", " | Claude Code · Çalışma | ");
+    app.click("agents-field name");
+    app.ask("command 21");
+    app.ask(&format!("commit {}", "x".repeat(41)));
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-refused local.claude@work ", "name is at most 40 characters");
+    holds(&mut app, "agents-field name ", " | Çalışma");
+    assert!(profiles_file(&host.0).contains("\nname = Çalışma\n"), "{}", profiles_file(&host.0));
+    // Arguments are kept as the field is left, too.
+    app.click("agents-field arguments");
+    app.ask("command 21");
+    app.ask("commit --chrome --verbose");
+    app.click("agents-account local.claude@work");
+    until(|| profiles_file(&host.0).contains("\narguments = --chrome --verbose\n"));
+    // Esc puts back what the field had, and leaves it, before the page.
+    app.click("agents-field arguments");
+    app.ask("commit  --typo");
+    send_key(&mut app, ESCAPE, 0);
+    holds(&mut app, "agents-field arguments ", " | --chrome --verbose");
+    assert!(app.scene().contains("\nagents page "), "{}", app.scene());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!profiles_file(&host.0).contains("typo"), "{}", profiles_file(&host.0));
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+}
+
+#[test]
+fn the_keys_go_through_the_list_and_the_detail_and_return_presses() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    holds(&mut app, "agents-account local.claude ", " chosen");
+    // Down and up through the list, the missing ones too.
+    send_key(&mut app, DOWN, 0);
+    holds(&mut app, "agents-account local.claude@work ", " chosen");
+    for _ in 0..5 {
+        send_key(&mut app, DOWN, 0);
+    }
+    holds(&mut app, "agents-missing local.opencode ", " chosen");
+    send_key(&mut app, DOWN, 0);
+    holds(&mut app, "agents-missing local.opencode ", " chosen");
+    for _ in 0..4 {
+        send_key(&mut app, UP, 0);
+    }
+    holds(&mut app, "agents-account local.claude@work ", " chosen");
+    // Tab goes through the detail; its first is the name, whose words are
+    // chosen, so that what is typed takes their place.
+    send_key(&mut app, TAB, 0);
+    holds(&mut app, "agents-focus ", "field");
+    holds(&mut app, "agents-field name ", " focused");
+    app.ask("commit Ofis");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\nname = Ofis\n"));
+    // Shift-Tab from the first goes round to the last.
+    send_key(&mut app, TAB, SHIFT);
+    holds(&mut app, "button agents-remove local.claude@work ", " focused");
+    // Return presses what has the focus: Remove asks first, Cancel first.
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents-question remove local.claude@work ");
+    holds(&mut app, "button agents-remove-no ", " focused");
+    send_key(&mut app, RETURN, 0);
+    until(|| !app.scene().contains("\nagents-question "));
+    assert!(profiles_file(&host.0).contains("[claude@work]"), "{}", profiles_file(&host.0));
+    // To its own sign-in and back, by Tab and Return.
+    let mut pressed = false;
+    for _ in 0..12 {
+        send_key(&mut app, TAB, 0);
+        if line(&mut app, "button agents-shared-login ").contains(" focused") {
+            send_key(&mut app, RETURN, 0);
+            pressed = true;
+            break;
+        }
+    }
+    assert!(pressed, "{}", app.scene());
+    until(|| !profiles_file(&host.0).contains("homes/claude-work"));
+    // Esc closes the page, and the keys go back to the Terminal.
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+}
+
+#[test]
+fn update_all_asks_first_while_an_agent_is_at_work_and_each_version_says_its_state() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    // Each state of a version, at the top of the detail.
+    let state = |app: &mut App, pick: &str, start: &str| {
+        app.click(&format!("{start} {pick}"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let said = line(app, &format!("agents-version {pick} "));
+            if !said.is_empty() || std::time::Instant::now() > deadline {
+                break said.split_once(" | ").map(|(_, said)| said.to_owned()).unwrap_or_default();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    until(|| line(&mut app, "agents-account local.codex ").contains(" update "));
+    assert_eq!(state(&mut app, "local.claude", "agents-account"), "2.1.352 | Up to date");
+    assert_eq!(state(&mut app, "local.codex", "agents-account"), "0.178.0 | 0.179.0 is out");
+    see(&mut app, "\nbutton agents-update local.codex ");
+    assert_eq!(state(&mut app, "local.pi", "agents-account"), "1.9.0 | 1.10.0 is out");
+    see(&mut app, "\nbutton agents-copy local.pi ");
+    assert!(!app.scene().contains("\nbutton agents-update local.pi "), "{}", app.scene());
+    app.click("agents-missing local.opencode");
+    see(&mut app, "\nagents-says local.opencode | OpenCode is not installed on this Mac.");
+    // Update 1 agent: Codex alone, for Pi's command is the person's.
+    reads(&mut app, "button agents-update-all local ", " | Update 1 agent");
+    // A Codex at work: asked first.
+    let script = "printf '\\033]7501;state=working:app=codex\\007'; exec cat";
+    let out = guarded(&mut host.command(&["open", "--", "/bin/sh", "-c", script])).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    until(|| host.ok(&["status"]).lines().any(|line| line.contains("\tworking\t-\tcodex\t")));
+    let before = host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    app.click("button agents-update-all local");
+    see(&mut app, "\nupdate card ");
+    assert!(line(&mut app, "update card ").ends_with(" Update Codex now?"), "{}", app.scene());
+    app.click("update cancel");
+    until(|| !app.scene().contains("\nupdate card "));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), before);
+    see(&mut app, "\nagents page ");
+}

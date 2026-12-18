@@ -1,6 +1,8 @@
 //! Drive the native window through the same pointer and keyboard path as a user.
 use super::*;
 
+#[path = "agents_page.rs"]
+mod agents_page;
 #[path = "attention.rs"]
 mod attention;
 #[path = "computers.rs"]

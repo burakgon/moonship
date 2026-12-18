@@ -29,10 +29,13 @@ const GAP: f64 = 14.;
 /// Round a chip's words, where the pointer lights it: half the gap, so
 /// that the next one is lit as soon as this one is not.
 const PAD: f64 = 7.;
-/// An agent's mark, and the air after it and before the number.
-const MARK: f64 = 14.;
-const AFTER_MARK: f64 = 5.;
-const BEFORE_NUMBER: f64 = 4.;
+/// An agent's tile, and the air after it; the ring, and the air after the
+/// name and the ring.
+const MARK: f64 = 16.;
+const AFTER_MARK: f64 = 8.;
+const RING: f64 = 14.;
+const AFTER_NAME: f64 = 8.;
+const AFTER_RING: f64 = 6.;
 /// A window narrower than this, in points, has no chips at all.
 const LEAST: f64 = 520.;
 
@@ -280,6 +283,7 @@ impl Foot {
         };
         let mut laid = Laid { bar, computers, words: side.is_some(), settings, chips: Vec::new(), more: None, updates: None, servers: None, awake: None };
         let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+        let number = |text: &str| (Style::Figure.wide(text) * scale).ceil() as i32;
         // From the window's edge back: the cup, the servers, then the
         // updates, each where it fits after the buttons; the chips end the
         // gap before them.
@@ -303,8 +307,8 @@ impl Foot {
         }
         if f64::from(width) >= LEAST * scale && !self.plans.is_empty() {
             let chip = |plan: &Plan| {
-                let name = if plan.name.is_empty() { 0 } else { wide(&plan.name) + px(BEFORE_NUMBER) };
-                px(PAD + MARK + AFTER_MARK + PAD) + name + wide(&plan.number())
+                let name = if plan.name.is_empty() { 0 } else { wide(&plan.name) + px(AFTER_NAME) };
+                px(PAD + MARK + AFTER_MARK + RING + AFTER_RING + PAD) + name + number(&plan.number())
             };
             let more = |folded: usize| px(2. * PAD) + wide(&format!("+{folded}"));
             let widths: Vec<i32> = self.plans.iter().map(chip).collect();
@@ -399,15 +403,18 @@ impl Foot {
             }
             let ink = quiet(piece);
             let mut x = r.x + p.px(PAD);
-            p.sized(Rect { x, width: p.px(MARK), ..r }, Icon::agent(plan.agent.name()), MARK, ink);
+            let tile = Rect { x, y: r.y + (r.height - p.px(MARK)) / 2, width: p.px(MARK), height: p.px(MARK) };
+            super::agents::marks::tile(&mut p, tile, Some(plan.agent), theme);
             x += p.px(MARK + AFTER_MARK);
             if !plan.name.is_empty() {
                 let wide = (Style::Note.wide(&plan.name) * scale).ceil() as i32;
                 p.text(Rect { x, width: wide + 1, ..r }, &plan.name, Style::Note, Align::Start, ink);
-                x += wide + p.px(BEFORE_NUMBER);
+                x += wide + p.px(AFTER_NAME);
             }
+            // The ring is drawn over the views, as a picture: `rings`.
+            x += p.px(RING + AFTER_RING);
             let number = if plan.tone == Tone::Plain { ink } else { new_tab::ink(plan.tone, theme) };
-            p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Note, Align::Start, number);
+            p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Figure, Align::Start, number);
         }
         if let Some((r, folded)) = &laid.more {
             if over == Some(Piece::More) {
@@ -430,6 +437,42 @@ impl Foot {
             }
             p.icon(r, Icon::Cup, if lit { c.label } else { c.secondary });
         }
+    }
+
+    /// The rings of the chips, among the marks over the views: the
+    /// renderer draws a ring as a picture there alone.
+    pub fn rings(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>, scale: f64) {
+        if !self.on {
+            return;
+        }
+        let mut p = Paint { marks, scale };
+        for &(at, r) in &self.laid.chips {
+            let Some(plan) = self.plans.get(at) else { continue };
+            let name = if plan.name.is_empty() { 0 } else { (Style::Note.wide(&plan.name) * scale).ceil() as i32 + p.px(AFTER_NAME) };
+            let x = r.x + p.px(PAD + MARK + AFTER_MARK) + name;
+            let ring = Rect { x, y: r.y + (r.height - p.px(RING)) / 2, width: p.px(RING), height: p.px(RING) };
+            super::agents::marks::ring(&mut p, ring, plan.left / 100., plan.tone, theme);
+        }
+    }
+
+    /// Where the chip of the plan at `at` stands, and `+N`.
+    pub fn chip(&self, at: usize) -> Option<Rect> {
+        self.laid.chips.iter().find(|(plan, _)| *plan == at).map(|(_, r)| *r)
+    }
+    pub fn more_chip(&self) -> Option<Rect> {
+        self.laid.more.as_ref().map(|(r, _)| *r)
+    }
+    /// Every chip, `+N` too.
+    pub fn chips(&self) -> Vec<Rect> {
+        self.laid.chips.iter().map(|(_, r)| *r).chain(self.more_chip()).collect()
+    }
+    /// The id of the profile of the plan at `at`.
+    pub fn plan_id(&self, at: usize) -> Option<String> {
+        self.plans.get(at).map(|plan| plan.id.clone())
+    }
+    /// The bar's top, in pixels.
+    pub fn top(&self) -> i32 {
+        self.laid.bar.y
     }
 
     /// Where it is and what it says, a line each, as the window's tests

@@ -1,4 +1,4 @@
-//! The Agents card tells which version of its agent each profile runs and
+//! The Agents page tells which version of its agent each profile runs and
 //! the newest, and brings it up to date in a Terminal the person sees, on
 //! the profile's own computer. Stand-ins take the agents' places, a folder
 //! the addresses' (`MOONSHIP_AGENT_RELEASES`), and a proxy that is not
@@ -60,12 +60,12 @@ fn window(host: &Client) -> App {
     app
 }
 
-/// Opens the Agents card from the start card's foot.
+/// Opens the Agents page from the start card's foot.
 #[track_caller]
-fn open_card(app: &mut App) {
+fn open_page(app: &mut App) {
     until(|| !app.new_tab().is_empty());
     app.click("button new-tab-agents");
-    see(app, "\nagents card ");
+    see(app, "\nagents page ");
 }
 
 /// The line of the window's scene that begins so.
@@ -73,14 +73,27 @@ fn line(app: &mut App, start: &str) -> String {
     app.scene().lines().find(|line| line.starts_with(start)).unwrap_or_default().to_owned()
 }
 
-/// Waits until the row of `profile` (`local.codex`) ends so.
+/// Waits until the row of `profile` (`local.codex`) says its version so,
+/// after its plan where it tells one, and chooses it: its version and what
+/// can be done with it stand at the top of the page's detail.
 #[track_caller]
-fn row_ends(app: &mut App, profile: &str, end: &str) {
+fn row_ends(app: &mut App, profile: &str, version: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while !line(app, &format!("agents-row {profile} ")).ends_with(end) {
-        assert!(std::time::Instant::now() < deadline, "{profile} never ends with {end:?}: {}", app.scene());
+    let says = |line: &str| line.split(" | ").nth(2).is_some_and(|second| second == version || second.ends_with(&format!(" · {version}")));
+    while !says(&line(app, &format!("agents-account {profile} "))) {
+        assert!(std::time::Instant::now() < deadline, "{profile} never says {version:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    if !line(app, &format!("agents-account {profile} ")).contains(" chosen") {
+        app.click(&format!("agents-account {profile}"));
+        until(|| line(app, &format!("agents-account {profile} ")).contains(" chosen"));
+    }
+}
+
+/// What the top of the detail says of the version of the chosen `profile`
+/// and its state, as `0.178.0 | 0.179.0 is out`.
+fn version_of(app: &mut App, profile: &str) -> String {
+    line(app, &format!("agents-version {profile} ")).split_once(" | ").map(|(_, said)| said.to_owned()).unwrap_or_default()
 }
 
 /// The ids of the tabs, from the left.
@@ -114,7 +127,7 @@ fn shows(host: &Client, id: &str, words: &str) {
     }
 }
 
-/// The new tab that pressing `button` opened, once the card went and the
+/// The new tab that pressing `button` opened, once the page went and the
 /// tab is in front with `name`.
 #[track_caller]
 fn opened(app: &mut App, host: &Client, button: &str, name: &str) -> String {
@@ -122,7 +135,7 @@ fn opened(app: &mut App, host: &Client, button: &str, name: &str) -> String {
     app.click(button);
     until(|| tabs(host).len() == before.len() + 1);
     let id = tabs(host).into_iter().find(|id| !before.contains(id)).unwrap();
-    until(|| !app.scene().contains("\nagents card ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(&format!(" front {name}"))));
+    until(|| !app.scene().contains("\nagents page ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(&format!(" front {name}"))));
     assert!(host.ok(&["layout"]).lines().any(|line| line == format!("focus {id}")), "{}", host.ok(&["layout"]));
     id
 }
@@ -137,27 +150,27 @@ fn a_row_that_is_behind_is_updated_in_a_terminal_in_front_and_then_tells_the_new
     let host = Client::new();
     codex(&host.0, "0.178.0", "0.179.0");
     let mut app = window(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
-    assert!(line(&mut app, "agents-version local.codex ").ends_with(" | 0.178.0 → 0.179.0"), "{}", app.scene());
-    // Pressed, it does what Open to Sign In does: the card goes, and the
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
+    assert_eq!(version_of(&mut app, "local.codex"), "0.178.0 | 0.179.0 is out", "{}", app.scene());
+    // Pressed, it does what Open to Sign In does: the page goes, and the
     // Terminal that updates it opens in front, named for it.
     // Its updater asks before it updates.
     std::fs::write(host.0.join("update-asks"), "").unwrap();
     let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
     shows(&host, &id, "Update now? [y/N]");
-    // While it runs, the card says so in the button's place.
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 · Updating…");
-    see(&mut app, "\nagents-updating local.codex ");
+    // While it runs, the page says so in the button's place.
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0 · Updating…");
+    until(|| version_of(&mut app, "local.codex") == "0.178.0 | Updating…");
     assert!(!app.scene().contains("\nbutton agents-update local.codex "), "{}", app.scene());
-    // Once the update ended, the card that stayed open tells what it
+    // Once the update ended, the page that stayed open tells what it
     // brought, though its Terminal still waits for Return.
     host.ok(&["write", &id, "y\r"]);
     shows(&host, &id, "Press Return to close.");
     assert!(screen(&host, &id).contains("Codex is now 0.179.0."), "{}", screen(&host, &id));
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0");
-    assert!(!app.scene().contains("agents-updating local.codex") && !app.scene().contains("button agents-update local.codex"), "{}", app.scene());
+    row_ends(&mut app, "local.codex", "0.179.0");
+    assert!(!version_of(&mut app, "local.codex").contains("Updating…") && !app.scene().contains("button agents-update local.codex"), "{}", app.scene());
     // Asked again while it is open, it is told what was kept: the agent is
     // not asked its version again and again.
     let asked = || std::fs::read_to_string(host.0.join("versions.log")).unwrap_or_default().lines().filter(|line| line.split(' ').nth(1) == Some("--version")).count();
@@ -166,19 +179,19 @@ fn a_row_that_is_behind_is_updated_in_a_terminal_in_front_and_then_tells_the_new
     assert_eq!(asked(), before);
     // Opened again, the Terminal still waiting: the same.
     send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nagents card "));
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0");
-    assert!(!app.scene().contains("agents-updating local.codex"), "{}", app.scene());
-    // Ended, and the card opened again: the same.
+    until(|| !app.scene().contains("\nagents page "));
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.179.0");
+    assert!(!version_of(&mut app, "local.codex").contains("Updating…"), "{}", app.scene());
+    // Ended, and the page opened again: the same.
     host.ok(&["write", &id, "\r"]);
     host.run(&["wait", &id]);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0");
+    row_ends(&mut app, "local.codex", "0.179.0");
     send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nagents card "));
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0");
-    assert!(!app.scene().contains("agents-updating local.codex"), "{}", app.scene());
+    until(|| !app.scene().contains("\nagents page "));
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.179.0");
+    assert!(!version_of(&mut app, "local.codex").contains("Updating…"), "{}", app.scene());
     assert_eq!(updates(&host.0), [format!("codex update codex={}/.codex note=none", host.0.display())]);
     answered(&host);
 }
@@ -188,18 +201,18 @@ fn a_command_that_is_the_persons_is_copied_as_it_is_told() {
     let host = Client::new();
     pi(&host.0);
     let mut app = window(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.pi", " | Pi |  | 1.9.0 → 1.10.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.pi", "1.9.0 → 1.10.0");
     see(&mut app, "\nbutton agents-copy local.pi ");
     assert!(!app.scene().contains("button agents-update local.pi"), "{}", app.scene());
     let told = host.ok(&["agents", "versions", "--json", "pi"]);
     let command = told.split("\"command\":\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
     assert!(command.starts_with("npm install -g --prefix "), "{told}");
     app.click("button agents-copy local.pi");
-    assert!(line(&mut app, "button agents-copy local.pi ").ends_with(" copied"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-copy local.pi ").contains(" copied "), "{}", app.scene());
     assert_eq!(app.ask("pasteboard").trim(), format!("ok {command}"));
     // A moment later it reads as it did, and nothing was run.
-    until(|| !line(&mut app, "button agents-copy local.pi ").ends_with(" copied"));
+    until(|| !line(&mut app, "button agents-copy local.pi ").contains(" copied "));
     assert!(tabs(&host).len() == 1 && updates(&host.0).is_empty());
     answered(&host);
 }
@@ -213,10 +226,10 @@ fn update_all_brings_each_program_up_to_date_once_in_one_tab() {
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/profiles"), "[claude@work]\nname = Work\n").unwrap();
     let mut app = window(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.claude", " | 2.1.352 → 2.1.360");
-    row_ends(&mut app, "local.claude@work", " | 2.1.352 → 2.1.360");
-    row_ends(&mut app, "local.codex", " | 0.178.0 → 0.179.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.claude", "2.1.352 → 2.1.360");
+    row_ends(&mut app, "local.claude@work", "2.1.352 → 2.1.360");
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     let id = opened(&mut app, &host, "button agents-update-all local", "Update Claude Code and Codex");
     shows(&host, &id, "Press Return to close.");
     let shown = screen(&host, &id);
@@ -224,10 +237,10 @@ fn update_all_brings_each_program_up_to_date_once_in_one_tab() {
     assert_eq!(updates(&host.0), ["claude update codex=none note=none".to_owned(), format!("codex update codex={}/.codex note=none", host.0.display())]);
     host.ok(&["write", &id, "\r"]);
     assert!(host.run(&["wait", &id]).status.success());
-    open_card(&mut app);
-    row_ends(&mut app, "local.claude", " | 2.1.360");
-    row_ends(&mut app, "local.claude@work", " | 2.1.360");
-    row_ends(&mut app, "local.codex", " | 0.179.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.claude", "2.1.360");
+    row_ends(&mut app, "local.claude@work", "2.1.360");
+    row_ends(&mut app, "local.codex", "0.179.0");
     assert!(!app.scene().contains("button agents-update"), "{}", app.scene());
     answered(&host);
 }
@@ -244,19 +257,19 @@ fn agents_at_work_are_told_of_and_an_update_starts_only_when_the_person_says_so(
     }
     until(|| host.ok(&["status"]).lines().filter(|line| line.contains("\tworking\t-\tcodex\t")).count() == 2);
     let before = tabs(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | 0.178.0 → 0.179.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     app.click("button agents-update local.codex");
     see(&mut app, "\nupdate card ");
     assert!(line(&mut app, "update card ").ends_with(" Update Codex now?"), "{}", app.scene());
     let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     see(&mut app, &format!("\nupdate-says Busy 2 Codex agents are at work on {place}.\n"));
-    // Cancel starts nothing, and the card stays.
+    // Cancel starts nothing, and the page stays.
     app.click("update cancel");
     until(|| !app.scene().contains("\nupdate card "));
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(tabs(&host), before);
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nagents page ");
     // Update starts it.
     app.click("button agents-update local.codex");
     see(&mut app, "\nupdate card ");
@@ -282,25 +295,25 @@ fn working(host: &Client, app: &str) -> usize {
 }
 
 #[test]
-fn an_agent_that_began_to_work_since_the_card_opened_is_told_of_when_update_is_pressed() {
+fn an_agent_that_began_to_work_since_the_page_opened_is_told_of_when_update_is_pressed() {
     let host = Client::new();
     codex(&host.0, "0.178.0", "0.179.0");
     let mut app = window(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     // Read with none at work; one begins after.
     at_work(&host, "codex");
     until(|| working(&host, "codex") == 1);
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nagents page ");
     let before = tabs(&host);
     // Pressed, it waits for that reading, here held a moment while the
     // window wakes for other things.
     std::fs::write(host.0.join("version-waits"), "").unwrap();
     read_anew(&host.0.join(".codex/packages/standalone/releases/0.178.0-aarch64-apple-darwin/bin/codex"));
     app.click("button agents-update local.codex");
-    assert!(line(&mut app, "button agents-update local.codex ").ends_with(" pressed"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-update local.codex ").contains(" pressed"), "{}", app.scene());
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert!(line(&mut app, "button agents-update local.codex ").ends_with(" pressed"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-update local.codex ").contains(" pressed"), "{}", app.scene());
     std::fs::remove_file(host.0.join("version-waits")).unwrap();
     let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     see(&mut app, &format!("\nupdate-says Busy 1 Codex agent is at work on {place}.\n"));
@@ -326,19 +339,19 @@ fn update_waits_two_seconds_at_most_for_who_is_at_work_and_is_pressed_once() {
     let host = Client::new();
     codex(&host.0, "0.178.0", "0.179.0");
     let mut app = window(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     // The reading Update asks as it is pressed does not end.
     std::fs::write(host.0.join("version-waits"), "").unwrap();
     read_anew(&host.0.join(".codex/packages/standalone/releases/0.178.0-aarch64-apple-darwin/bin/codex"));
     let before = tabs(&host);
     app.click("button agents-update local.codex");
     // Meanwhile it looks pressed, and pressed again it does nothing more.
-    assert!(line(&mut app, "button agents-update local.codex ").ends_with(" pressed"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-update local.codex ").contains(" pressed"), "{}", app.scene());
     app.click("button agents-update local.codex");
     // After two seconds it goes on with what was read last: none at work.
     until(|| tabs(&host).len() == before.len() + 1);
-    until(|| !app.scene().contains("\nagents card ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));
+    until(|| !app.scene().contains("\nagents page ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));
     assert!(host.0.join("version-waits").exists());
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert_eq!(tabs(&host).len(), before.len() + 1);
@@ -346,19 +359,19 @@ fn update_waits_two_seconds_at_most_for_who_is_at_work_and_is_pressed_once() {
 }
 
 #[test]
-fn an_update_pressed_goes_with_the_card() {
+fn an_update_pressed_goes_with_the_page() {
     let host = Client::new();
     codex(&host.0, "0.178.0", "0.179.0");
     let mut app = window(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     std::fs::write(host.0.join("version-waits"), "").unwrap();
     read_anew(&host.0.join(".codex/packages/standalone/releases/0.178.0-aarch64-apple-darwin/bin/codex"));
     let before = tabs(&host);
     app.click("button agents-update local.codex");
-    assert!(line(&mut app, "button agents-update local.codex ").ends_with(" pressed"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-update local.codex ").contains(" pressed"), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nagents card "));
+    until(|| !app.scene().contains("\nagents page "));
     // Its two seconds pass: nothing opens, nothing asks.
     std::thread::sleep(std::time::Duration::from_millis(2600));
     assert_eq!(tabs(&host), before);
@@ -375,22 +388,22 @@ fn a_terminal_the_person_named_for_an_update_updates_nothing() {
     let shell = tabs(&host)[0].clone();
     host.ok(&["rename", &shell, "Update Codex"]);
     until(|| app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" Update Codex")));
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     see(&mut app, "\nbutton agents-update local.codex ");
-    assert!(!app.scene().contains("agents-updating"), "{}", app.scene());
+    assert!(!version_of(&mut app, "local.codex").contains("Updating…"), "{}", app.scene());
 }
 
 #[test]
 fn a_computer_with_no_agent_says_so_and_offers_no_profile_to_add() {
     let host = Client::new();
     let mut app = window(&host);
-    open_card(&mut app);
+    open_page(&mut app);
     let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     see(&mut app, &format!("\nagents-none local | No agent was found on {place}.\n"));
-    assert!(!app.scene().contains("button agents-add") && !app.scene().contains("\nagents-row "), "{}", app.scene());
+    assert!(!app.scene().contains("button agents-add") && !app.scene().contains("\nagents-account "), "{}", app.scene());
     // Its file of profiles is there to be opened still.
-    see(&mut app, "\nbutton agents-file ");
+    see(&mut app, "\nbutton agents-more ");
 }
 
 #[test]
@@ -401,9 +414,9 @@ fn another_computer_tells_its_versions_and_updates_there_and_an_earlier_one_is_a
     let mut app = App::launch(guarded(&mut pair.here.command(&["--on", "studio", "app", "--control"])).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())));
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
-    open_card(&mut app);
-    row_ends(&mut app, "studio.codex", " | Codex |  | 0.178.0 → 0.179.0");
-    // An agent there begins to work after the card read none: pressed,
+    open_page(&mut app);
+    row_ends(&mut app, "studio.codex", "0.178.0 → 0.179.0");
+    // An agent there begins to work after the page read none: pressed,
     // Update asks, in that computer's name.
     at_work(&pair.there, "codex");
     until(|| working(&pair.there, "codex") == 1);
@@ -417,7 +430,7 @@ fn another_computer_tells_its_versions_and_updates_there_and_an_earlier_one_is_a
     app.click("update confirm");
     until(|| tabs(&pair.there).len() == before.len() + 1);
     let id = tabs(&pair.there).into_iter().find(|id| !before.contains(id)).unwrap();
-    until(|| !app.scene().contains("\nagents card ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));
+    until(|| !app.scene().contains("\nagents page ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));
     shows(&pair.there, &id, "Press Return to close.");
     assert!(screen(&pair.there, &id).contains("Codex is now 0.179.0."), "{}", screen(&pair.there, &id));
     assert_eq!(updates(&pair.there.0), [format!("codex update codex={}/.codex note=none", pair.there.0.display())]);
@@ -432,10 +445,10 @@ fn another_computer_tells_its_versions_and_updates_there_and_an_earlier_one_is_a
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
-    open_card(&mut app);
-    row_ends(&mut app, "studio.codex", " | Codex | ");
+    open_page(&mut app);
+    row_ends(&mut app, "studio.codex", "");
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert!(line(&mut app, "agents-row studio.codex ").ends_with(" | Codex | ") && !app.scene().contains("agents-version studio."), "{}", app.scene());
+    assert!(line(&mut app, "agents-account studio.codex ").ends_with(" | Codex |  | ") && !app.scene().contains("agents-version studio."), "{}", app.scene());
     assert!(!pair.here.0.join("asked-of-earlier").exists(), "{:?}", std::fs::read_to_string(pair.here.0.join("asked-of-earlier")));
 }
 
@@ -446,8 +459,8 @@ fn with_agent_updates_off_a_row_tells_its_version_alone_and_no_address_is_asked(
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/settings"), "agent-updates = off\n").unwrap();
     let mut app = window(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0");
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0");
     assert!(!app.scene().contains("button agents-update"), "{}", app.scene());
     let kept = std::fs::read_dir(host.0.join("r/versions")).map(|dir| dir.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with('n')).count()).unwrap_or(0);
     assert_eq!(kept, 0);
@@ -460,19 +473,19 @@ fn place(scene: &str, start: &str) -> Option<[i32; 4]> {
     Some([numbers[0], numbers[1], numbers[2], numbers[3]])
 }
 
-/// Whether the parts of the row of `profile` lie apart from each other and
-/// within the card.
+/// Whether the row of `profile` and the parts of its detail that have a
+/// place lie apart from each other and within the page.
 #[track_caller]
 fn apart(scene: &str, profile: &str) {
-    let card = place(scene, "agents card ").unwrap();
-    let parts: Vec<(&str, [i32; 4])> = ["agents-title", "agents-plan", "agents-version", "agents-updating", "button agents-sign-in", "button agents-update", "button agents-copy", "button agents-more"]
+    let page = place(scene, "agents page ").unwrap();
+    let parts: Vec<(&str, [i32; 4])> = ["agents-account", "button agents-sign-in", "button agents-update", "button agents-copy", "agents-field name", "agents-select model"]
         .into_iter()
-        .filter_map(|kind| Some((kind, place(scene, &format!("{kind} {profile} "))?)))
+        .filter_map(|kind| Some((kind, place(scene, &format!("{kind} {profile} ")).or_else(|| place(scene, &format!("{kind} ")))?)))
         .filter(|(_, r)| r[2] > 0)
         .collect();
-    assert!(parts.len() >= 5, "{scene}");
+    assert!(parts.len() >= 3, "{scene}");
     for (at, (kind, r)) in parts.iter().enumerate() {
-        assert!(r[0] >= card[0] && r[1] >= card[1] && r[0] + r[2] <= card[0] + card[2] && r[1] + r[3] <= card[1] + card[3], "{kind} out of the card: {scene}");
+        assert!(r[0] >= page[0] && r[1] >= page[1] && r[0] + r[2] <= page[0] + page[2] && r[1] + r[3] <= page[1] + page[3], "{kind} out of the page: {scene}");
         for (other, o) in &parts[at + 1..] {
             let clear = r[0] + r[2] <= o[0] || o[0] + o[2] <= r[0] || r[1] + r[3] <= o[1] || o[1] + o[3] <= r[1];
             assert!(clear, "{kind} {r:?} and {other} {o:?} overlap: {scene}");
@@ -481,21 +494,22 @@ fn apart(scene: &str, profile: &str) {
 }
 
 #[test]
-fn the_plans_words_give_way_to_the_version_and_nothing_overlaps_in_the_narrowest_card() {
+fn the_version_and_its_button_stay_whole_and_nothing_overlaps_on_the_narrowest_page() {
     let host = Client::new();
     claude(&host.0, "2.1.352", "2.1.360");
     let mut app = window(&host);
-    open_card(&mut app);
-    row_ends(&mut app, "local.claude", " | 2.1.352 → 2.1.360");
-    until(|| line(&mut app, "agents-row local.claude ").contains(" | Claude Code | Max · Week 24% left · "));
+    open_page(&mut app);
+    row_ends(&mut app, "local.claude", "2.1.352 → 2.1.360");
+    until(|| line(&mut app, "agents-account local.claude ").contains(" | Claude Code | Max · 2.1.352 → 2.1.360 | "));
     apart(&app.scene(), "local.claude");
     for size in ["480 700", "320 700"] {
         app.ask(&format!("resize {size}"));
-        until(|| line(&mut app, "agents-plan local.claude ").ends_with('…'));
+        let width: i32 = size.split(' ').next().unwrap().parse().unwrap();
+        until(|| place(&app.scene(), "agents page ").is_some_and(|page| page[2] <= 2 * width));
         let scene = app.scene();
         apart(&scene, "local.claude");
         // The version and its button, whole.
-        assert!(line(&mut app, "agents-version local.claude ").ends_with(" | 2.1.352 → 2.1.360"), "{scene}");
+        assert_eq!(version_of(&mut app, "local.claude"), "2.1.352 | 2.1.360 is out", "{scene}");
         see(&mut app, "\nbutton agents-update local.claude ");
     }
     answered(&host);
@@ -548,10 +562,10 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
     assert_eq!((rect[1], rect[3]), (1544, 52));
     app.ask(&format!("mouse move 0 {} {}", rect[0] + rect[2] / 2, rect[1] + rect[3] / 2));
     assert_eq!(app.ask("tip").trim(), "ok Claude Code 2.1.352 → 2.1.360, Codex 0.178.0 → 0.179.0");
-    // A press opens the Agents card.
+    // A press opens the Agents page.
     app.click("foot-updates updates");
-    see(&mut app, "\nagents card ");
-    row_ends(&mut app, "local.codex", " | 0.178.0 → 0.179.0");
+    see(&mut app, "\nagents page ");
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
     // Codex updated from there: while its Terminal runs, one is left.
     let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
     bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
@@ -569,7 +583,7 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
     // ended, the bar counts it again as it is still behind, by itself.
     std::fs::write(host.0.join("update-fails"), "").unwrap();
     app.click("foot-updates updates");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nagents page ");
     let id = opened(&mut app, &host, "button agents-update local.claude", "Update Claude Code");
     bar_says(&mut app, None);
     shows(&host, &id, "Press Return to close.");
@@ -579,7 +593,7 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
     // Once more, as it goes: none is left, and the bar says nothing.
     std::fs::remove_file(host.0.join("update-fails")).unwrap();
     app.click("foot-updates updates");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nagents page ");
     let id = opened(&mut app, &host, "button agents-update local.claude", "Update Claude Code");
     bar_says(&mut app, None);
     shows(&host, &id, "Press Return to close.");
@@ -646,10 +660,10 @@ fn another_computer_in_front_counts_its_own_updates_and_one_of_before_none() {
         }
         bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
         app.click("foot-updates updates");
-        see(&mut app, "\nagents card ");
-        row_ends(&mut app, "studio.codex", " | 0.178.0 → 0.179.0");
+        see(&mut app, "\nagents page ");
+        row_ends(&mut app, "studio.codex", "0.178.0 → 0.179.0");
         send_key(&mut app, ESCAPE, 0);
-        until(|| !app.scene().contains("\nagents card "));
+        until(|| !app.scene().contains("\nagents page "));
         // This computer in front again: its own, which is none.
         app.click("workspace local.Orbit");
         see(&mut app, "active-computer local ");
