@@ -5036,6 +5036,15 @@ final class Flows: XCTestCase {
         ).firstMatch
         XCTAssertTrue(holds(grid, "Stand-in Codex in a terminal"), app.debugDescription)
         XCTAssertTrue(computer("grep -q '^codex ' ~/started && echo found=codex", shows: "found=codex"))
+        // No rings in its heading, and a new workspace's agent is chosen in its menu as before.
+        showList()
+        XCTAssertFalse(element("usage-rings").waitForExistence(timeout: 4), app.debugDescription)
+        button("new-workspace").tap()
+        button("new-workspace-agent").tap()
+        XCTAssertFalse(element("picker-done").waitForExistence(timeout: 2), app.debugDescription)
+        XCTAssertTrue(app.buttons["Codex"].firstMatch.exists, app.debugDescription)
+        capture("New workspace of before", fold: false)
+        app.buttons["Codex"].firstMatch.tap()
     }
 
     // MARK: One chip, one picker (0.27)
@@ -5166,6 +5175,17 @@ final class Flows: XCTestCase {
         XCTAssertTrue(computer("sleep 1; last-start claude branch", shows: "found=noted"))
     }
 
+    /// Back from a start asked first to the list of "+": the back button
+    /// over Open, in a sheet or in a popover beside the window's own.
+    private func backInPlus() {
+        let open = element("new-tab-start").frame
+        let mine = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.first {
+            $0.frame.minX >= open.minX - 40 && $0.frame.maxX <= open.maxX + 40 && $0.frame.maxY < open.minY
+        }
+        (mine ?? app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
     /// Waits until an element's name holds these words.
     @discardableResult private func labelled(_ element: XCUIElement, _ words: String, timeout: TimeInterval = 20) -> Bool {
         XCTWaiter().wait(
@@ -5196,6 +5216,118 @@ final class Flows: XCTestCase {
         button("chat-start-done").tap()
         XCTAssertTrue(holds(chip, "Haiku 5.5"), chip.debugDescription)
     }
+
+    /// The list's heading rings each profile with a reading; Usage shows
+    /// both Claude profiles' windows and why the others are left out; Refresh asks
+    /// anew, past what the computer keeps (MS_TEST_PROFILES=2).
+    func testTheHeadingRingsOpenUsageAndRefreshAsksAnew() throws {
+        try startProfiles(plans: "2")
+        showList()
+        let rings = element("usage-rings")
+        XCTAssertTrue(rings.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(holds(rings, "Claude Code · Work, Week 81% left"), rings.debugDescription)
+        XCTAssertTrue(holds(rings, "Claude Code, Week 24% left"), rings.debugDescription)
+        XCTAssertTrue(holds(rings, "Codex, Week used up"), rings.debugDescription)
+        capture("The list's rings", fold: false)
+        rings.tap()
+        XCTAssertTrue(element("usage-claude@work").waitForExistence(timeout: 5), app.debugDescription)
+        for words in ["5 hours", "90% left", "Opus week", "94% left", "Month", "29% left", "Fable week"] {
+            XCTAssertTrue(said(words).exists, words)
+        }
+        XCTAssertTrue(element("usage-codex").exists && element("usage-claude").exists)
+        XCTAssertEqual(element("usage-left-out").label, "Pi runs on its own key.")
+        let age = element("usage-age")
+        XCTAssertTrue(age.label.hasPrefix("Usage, ") && age.label.contains(" · "), age.label)
+        capture("Usage", fold: false)
+        // Use is changed behind the computer's back: what it keeps is told
+        // until Refresh reads it anew.
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(element("usage-claude").waitForNonExistence(timeout: 5), app.debugDescription)
+        openShellWorkspace()
+        XCTAssertTrue(computer("echo 60 >~/.claude/used && echo found=used", shows: "found=used"))
+        showList()
+        rings.tap()
+        XCTAssertTrue(element("usage-claude").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(said("40% left").exists, app.debugDescription)
+        button("usage-refresh").tap()
+        XCTAssertTrue(said("40% left").waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(age.label.contains("just now"), age.label)
+        capture("Usage, asked anew", fold: false)
+    }
+
+    /// Every screen of 0.27, for the pictures: the list's rings and Usage,
+    /// "+" and Asked first, the New workspace chip and its picker, a chat's
+    /// chip and its sheet (MS_TEST_PROFILES=2 MS_TEST_PROJECTS=1).
+    private func lookAtThePickers(_ name: String, turkish: Bool = false, large: Bool = false) throws {
+        try startProfiles(turkish: turkish, large: large, plans: "2")
+        // "+" in a workspace, and accounts asked first.
+        button("workspace-new-tab").tap()
+        XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "81"), app.debugDescription)
+        holds(element("new-tab-profile-codex"), "Week")
+        capture(name + ", plus", fold: false)
+        button("new-tab-options-claude@work").tap()
+        XCTAssertTrue(element("new-tab-plan").waitForExistence(timeout: 10), app.debugDescription)
+        enabled(element("new-tab-model"))
+        capture(name + ", asked first", fold: false)
+        XCTAssertTrue(element("new-tab-start").isHittable, "Open is in sight")
+        backInPlus()
+        button("new-tab-options-pi").tap()
+        XCTAssertTrue(element("new-tab-start").waitForExistence(timeout: 5), app.debugDescription)
+        capture(name + ", asked first, own key", fold: false)
+        backInPlus()
+        // A chat of the profile: its chip and its sheet.
+        openAgents(as: turkish ? "Sohbet" : "Chat")
+        element("new-tab-profile-claude@work").tap()
+        firstMessage()
+        let model = element("chat-model")
+        XCTAssertTrue(holds(model, "81"), model.debugDescription)
+        capture(name + ", chat", fold: false)
+        model.tap()
+        XCTAssertTrue(element("chat-start-model").waitForExistence(timeout: 5), app.debugDescription)
+        _ = app.staticTexts[turkish ? "Pro planı" : "Pro plan"].waitForExistence(timeout: 10)
+        capture(name + ", chat starts with", fold: false)
+        button("chat-start-done").tap()
+        // The list: the rings, Usage.
+        showList()
+        let rings = element("usage-rings")
+        XCTAssertTrue(rings.waitForExistence(timeout: 20), app.debugDescription)
+        holds(rings, "Codex")
+        capture(name + ", list", fold: false)
+        rings.tap()
+        XCTAssertTrue(element("usage-claude@work").waitForExistence(timeout: 5), app.debugDescription)
+        capture(name + ", usage", fold: false)
+        // By its title: at the largest type a swipe goes to the lower detent first.
+        for _ in 0..<3 where element("usage-claude@work").exists {
+            element("usage-age").swipeDown(velocity: .fast)
+            _ = element("usage-claude@work").waitForNonExistence(timeout: 2)
+        }
+        XCTAssertTrue(element("usage-claude@work").waitForNonExistence(timeout: 5), app.debugDescription)
+        // A new workspace: the chip, and its picker.
+        button("new-workspace").tap()
+        let task = element("new-workspace-task")
+        XCTAssertTrue(task.waitForExistence(timeout: 5), app.debugDescription)
+        task.tap()
+        task.typeText(turkish ? "Yeni sekme açılınca sekmeler yanıp sönmesin" : "Stop the tabs blinking when a new one opens")
+        let chip = element("new-workspace-agent")
+        chip.tap()
+        let work = element("picker-account-claude@work")
+        XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
+        work.tap()
+        enabled(element("new-tab-model"))
+        capture(name + ", picker", fold: false)
+        element("picker-account-pi").tap()
+        capture(name + ", picker, own key", fold: false)
+        work.tap()
+        button("picker-done").tap()
+        XCTAssertTrue(holds(chip, "Work"), chip.debugDescription)
+        capture(name + ", new workspace", fold: false)
+    }
+
+    func testThePickersLook() throws { try lookAtThePickers("Pickers") }
+
+    func testThePickersAtTheLargestType() throws { try lookAtThePickers("Pickers, largest type", large: true) }
+
+    func testThePickersInTurkish() throws { try lookAtThePickers("Pickers in Turkish", turkish: true) }
 
     /// Text in view whose words contain these.
     private func said(_ words: String) -> XCUIElement {

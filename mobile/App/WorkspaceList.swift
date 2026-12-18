@@ -281,6 +281,10 @@ struct WorkspaceList: View {
     @State private var width: CGFloat = 0
 
     private var size: ListMetrics { ListMetrics(beside: beside, scale: scale) }
+    /// The computers whose plans can be asked now.
+    private var plannable: Set<UUID> {
+        Set(fleet.computers.filter { $0.canInteract && $0.agentProfiles != nil }.map(\.id))
+    }
 
     /// Run by the UI tests: the arrows that fold are elements of their own
     /// there, and only actions of their headings for VoiceOver.
@@ -346,6 +350,20 @@ struct WorkspaceList: View {
                 minute = .now
                 let rest = 60 - Date.now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
                 try? await Task.sleep(for: .seconds(rest))
+            }
+        }
+        // What each connected computer's plans have left: when the list comes
+        // into sight, when the app comes to the front, when a computer
+        // connects, and every five minutes while it is seen; never behind.
+        .task(id: PlanAsking(seen: seen && phase == .active, computers: plannable)) {
+            guard seen && phase == .active else { return }
+            while !Task.isCancelled {
+                await withDiscardingTaskGroup { group in
+                    for host in fleet.computers where host.canInteract && host.agentProfiles != nil {
+                        group.addTask { await host.readPlans() }
+                    }
+                }
+                try? await Task.sleep(for: .seconds(300))
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -479,7 +497,18 @@ struct WorkspaceList: View {
         .background(theme.backdrop)
     }
 
+    /// A computer's name and whether it is connected; at its end, the rings
+    /// of what its accounts have left, a button of their own.
     private func heading(_ host: Computer, name: String) -> some View {
+        HStack(spacing: 8) {
+            title(host, name: name)
+            HeadingRings(host: host, name: name)
+        }
+        .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
+        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 34).padding(.top, 10)
+    }
+
+    private func title(_ host: Computer, name: String) -> some View {
         HStack(spacing: 8) {
             Text(verbatim: name).lineLimit(1).truncationMode(.middle)
             if host.online {
@@ -494,8 +523,7 @@ struct WorkspaceList: View {
                 }
             }
         }
-        .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
-        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 34).padding(.top, 10).contentShape(.rect)
+        .frame(minHeight: 34).contentShape(.rect)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         .contextMenu {
             if host.online, host.profile.mode == .moonship {
@@ -863,4 +891,11 @@ struct WorkspaceList: View {
             Button("New tab", systemImage: "plus") { fleet.newTerminal(on: host) }
         }
     }
+}
+
+/// When the list asks what plans have left: anew each time it comes into
+/// sight or a computer can be asked.
+private struct PlanAsking: Equatable {
+    let seen: Bool
+    let computers: Set<UUID>
 }

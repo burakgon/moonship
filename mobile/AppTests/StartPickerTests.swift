@@ -163,3 +163,41 @@ private final class StartPickerMarker {}
     }
 }
 
+/// The Usage sheet and the heading's rings (0.27).
+@MainActor @Suite struct UsageRules {
+    private let english = Bundle(for: UsageMarker.self)
+
+    @Test func theHeadingRingsTheProfilesWithAReadingAndTheSheetSaysWhyOthersAreLeftOut() throws {
+        let profiles = [
+            AgentProfile(id: "claude", agent: "claude", title: "Claude Code"),
+            AgentProfile(id: "claude@work", agent: "claude", title: "Claude Code · Work", name: "Work"),
+            AgentProfile(id: "codex", agent: "codex", title: "Codex"),
+            AgentProfile(id: "pi", agent: "pi", title: "Pi"),
+            AgentProfile(id: "agy", agent: "agy", title: "Antigravity"),
+            AgentProfile(id: "opencode", agent: "opencode", title: "OpenCode"),
+        ]
+        func reading(_ json: String) throws -> PlanReading { try #require(PlanReading(json: json)) }
+        var plans = [
+            "claude": try reading(#"{"read":100,"plan":"Max","windows":[{"kind":"week","used":19}],"show":0}"#),
+            "claude@work": try reading(#"{"read":160,"plan":"Pro","windows":[{"kind":"five_hours","used":3},{"kind":"week","used":88}],"show":1}"#),
+            "codex": try reading(#"{"read":100,"problem":"failed","why":"no answer"}"#),
+            "pi": try reading(#"{"read":100,"problem":"unsupported","why":""}"#),
+            "agy": try reading(#"{"read":100,"problem":"signed out","why":""}"#),
+        ]
+        #expect(UsageList.shown(profiles, plans: plans).map(\.id) == ["claude", "claude@work"])
+        #expect(UsageList.rings(profiles, plans: plans).map(\.id) == ["claude", "claude@work"])
+        #expect(UsageList.leftOut(profiles, plans: plans, bundle: english) == "Pi runs on its own key. Antigravity is not signed in.")
+        // The age is of the oldest reading shown.
+        #expect(UsageList.read(UsageList.shown(profiles, plans: plans), plans: plans) == 100)
+        // Four rings at most, in the computer's order.
+        let many = (1...6).map { AgentProfile(id: "claude@\($0)", agent: "claude", title: "C \($0)", name: "\($0)") }
+        for profile in many { plans[profile.id] = plans["claude"] }
+        #expect(UsageList.rings(many, plans: plans).map(\.id) == ["claude@1", "claude@2", "claude@3", "claude@4"])
+        // No reading anywhere: no rings, nothing to say.
+        #expect(UsageList.rings(profiles, plans: [:]).isEmpty && UsageList.leftOut(profiles, plans: [:]).isEmpty)
+        let tr = try #require(Bundle.main.path(forResource: "tr", ofType: "lproj").flatMap(Bundle.init(path:)))
+        #expect(UsageList.leftOut(profiles, plans: plans, bundle: tr) == "Pi kendi anahtarıyla çalışır. Antigravity için giriş yapılmadı.")
+    }
+}
+
+private final class UsageMarker {}

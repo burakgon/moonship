@@ -1117,4 +1117,6 @@
 "Agent" = "Ajan";
 "Terminal only" = "Yalnızca Terminal";
 "Not signed in" = "Giriş yapılmadı";
+"Usage" = "Kullanım";
+"%@ is not signed in." = "%@ için giriş yapılmadı.";
 "Arguments are the profile's. Change them in Agents, on a computer." = "Argümanlar profilindir. Bir bilgisayarda Ajanlar'da değiştirin.";
