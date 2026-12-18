@@ -33,11 +33,21 @@ struct StartChipLabel: View {
     let agent: String?
     let left: PlanLeft
 
+    /// Whole where there is room; else the profile's own words beside the
+    /// agent's tile, else the agent's: a word is left out, never cut.
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            line(main: true, dim: true)
+            line(main: words.dim.isEmpty, dim: true)
+            line(main: true, dim: false)
+        }
+    }
+
+    private func line(main: Bool, dim: Bool) -> some View {
         HStack(spacing: 7) {
             AgentTile(agent: agent, size: 22)
-            Text(verbatim: words.main).foregroundStyle(.primary)
-            if !words.dim.isEmpty { Text(verbatim: words.dim).foregroundStyle(Ink.secondary) }
+            if main { Text(verbatim: words.main).foregroundStyle(.primary) }
+            if dim && !words.dim.isEmpty { Text(verbatim: words.dim).foregroundStyle(Ink.secondary) }
             PlanRing(left: left, size: 18)
         }
     }
@@ -175,10 +185,12 @@ struct StartPicker: View {
     }
 
     @ViewBuilder private func names(_ profile: AgentProfile) -> some View {
+        // Whole at the largest sizes, on two lines where one is not enough.
+        let lines = type.isAccessibilitySize ? 2 : 1
         Text(verbatim: AgentName.title(profile.agent)).font(.system(size: 17 * scale, weight: .medium))
-            .foregroundStyle(.primary).lineLimit(1)
+            .foregroundStyle(.primary).lineLimit(lines)
         if !profile.account.isEmpty {
-            Text(verbatim: profile.account).font(.system(size: 17 * scale)).foregroundStyle(Ink.secondary).lineLimit(1)
+            Text(verbatim: profile.account).font(.system(size: 17 * scale)).foregroundStyle(Ink.secondary).lineLimit(lines)
         }
     }
 

@@ -209,10 +209,12 @@ struct UsageSheet: View {
     }
 
     @ViewBuilder private func names(_ profile: AgentProfile) -> some View {
+        // Whole at the largest sizes, on two lines where one is not enough.
+        let lines = type.isAccessibilitySize ? 2 : 1
         Text(verbatim: AgentName.title(profile.agent)).font(.body.weight(.medium)).foregroundStyle(.primary)
-            .lineLimit(1)
+            .lineLimit(lines)
         if !profile.account.isEmpty {
-            Text(verbatim: profile.account).foregroundStyle(Ink.secondary).lineLimit(1)
+            Text(verbatim: profile.account).foregroundStyle(Ink.secondary).lineLimit(lines)
         }
     }
 }

@@ -204,10 +204,12 @@ struct NewTabSheet: View {
 
     /// The agent's name, and the account's after it in the second ink.
     @ViewBuilder private func names(_ profile: AgentProfile) -> some View {
+        // Whole at the largest sizes, on two lines where one is not enough.
+        let lines = type.isAccessibilitySize ? 2 : 1
         Text(verbatim: AgentName.title(profile.agent)).font(.system(size: 17 * scale, weight: .medium))
-            .foregroundStyle(.primary).lineLimit(1)
+            .foregroundStyle(.primary).lineLimit(lines)
         if !profile.account.isEmpty {
-            Text(verbatim: profile.account).font(.system(size: 17 * scale)).foregroundStyle(Ink.secondary).lineLimit(1)
+            Text(verbatim: profile.account).font(.system(size: 17 * scale)).foregroundStyle(Ink.secondary).lineLimit(lines)
         }
     }
 }
