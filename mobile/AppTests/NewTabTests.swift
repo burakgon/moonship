@@ -152,9 +152,52 @@ import Testing
         #expect(words(work, own, " --add-dir '/a b' ") == ["agent:claude@work", "--arguments", "--add-dir '/a b'"])
         #expect(words(work, chat: true, own, "--add-dir x") == ["chat:claude@work", "--arguments", "--add-dir x"])
         #expect(words(agyWork, chat: true, ModelSelection(), "--x") == ["chat:antigravity@work"])
-        // Where a workspace is made: the same words after the agent.
+        // Where a workspace is made: the same words after the agent, Default too.
         #expect(AgentStarts.choice(work, chosen: ModelSelection(id: "claude-opus-5-5"), models: true) == ["--model", "claude-opus-5-5"])
         #expect(AgentStarts.choice(work, chosen: own, models: true) == [])
+        #expect(AgentStarts.choice(work, chosen: ModelSelection(), models: true) == ["--model", ""])
+    }
+
+    @Test func aRowSaysThePlanFirstThenTheModelAndOneWithoutEitherHasNoSecondLine() {
+        let models = [ModelChoice(id: "claude-haiku-5-5", title: "Haiku 5.5", standard: "high", efforts: ["low", "high"])]
+        let reading = PlanReading(json: #"{"read":1,"windows":[{"kind":"week","used":76}],"show":0}"#)
+        // A model and a plan: the plan first, in its ink, then the model.
+        let row = NewTabRow(work, plan: reading, models: models, bundle: english)
+        #expect(row.second && row.plan?.words == "Week 24% left" && row.plan?.ink == .waiting)
+        #expect(row.model == "Haiku 5.5 · High" && row.words == "Week 24% left · Haiku 5.5 · High")
+        // Until the models list is here, the model's own id: nothing moves when it comes.
+        #expect(NewTabRow(work, plan: reading, models: nil, bundle: english).words == "Week 24% left · claude-haiku-5-5 · High")
+        // A plan that is asked keeps its line, blank until it is read.
+        let codex = NewTabRow(AgentProfile(id: "codex", agent: "codex"), plan: nil, models: nil, bundle: english)
+        #expect(codex.second && codex.words.isEmpty)
+        // A plan never asked and no model: no second line, the name in the middle.
+        let pi = NewTabRow(AgentProfile(id: "pi", agent: "pi"), plan: nil, models: nil, bundle: english)
+        #expect(!pi.second && pi.words.isEmpty)
+        #expect(NewTabRow(AgentProfile(id: "pi", agent: "pi", model: "a/b"), plan: nil, models: nil).second)
+    }
+
+    @Test func antigravityAlwaysSaysALevelAndTheOthersMayLeaveItToTheirModel() {
+        let agy = [
+            ModelChoice(id: "gemini-neon", title: "Gemini Neon", standard: "high", efforts: ["low", "high"]),
+            ModelChoice(id: "gemini-carbon", title: "Gemini Carbon", standard: "", efforts: ["medium"]),
+            ModelChoice(id: "gemini-flat", title: "Gemini Flat", standard: "", efforts: []),
+        ]
+        #expect(!ModelSelection.offersDefaultEffort("agy") && ModelSelection.offersDefaultEffort("claude"))
+        // A model with levels takes its own level, or its first.
+        #expect(ModelSelection().choosing("gemini-neon", in: agy, agent: "agy") == ModelSelection(id: "gemini-neon", effort: "high"))
+        #expect(ModelSelection().choosing("gemini-carbon", in: agy, agent: "agy") == ModelSelection(id: "gemini-carbon", effort: "medium"))
+        // A level already chosen stays where the model has it.
+        #expect(
+            ModelSelection(id: "gemini-neon", effort: "low").choosing("gemini-neon", in: agy, agent: "agy")
+                == ModelSelection(id: "gemini-neon", effort: "low"))
+        #expect(ModelSelection().choosing("gemini-flat", in: agy, agent: "agy") == ModelSelection(id: "gemini-flat"))
+        #expect(ModelSelection(id: "gemini-neon", effort: "low").choosing("", in: agy, agent: "agy") == ModelSelection())
+        // Every other agent keeps Default.
+        #expect(ModelSelection().choosing("gemini-neon", in: agy, agent: "claude") == ModelSelection(id: "gemini-neon"))
+        // So a start of Antigravity says the model and its level.
+        #expect(
+            AgentStarts.options(agyWork, chat: true, chosen: ModelSelection().choosing("gemini-neon", in: agy, agent: "agy"), models: true, arguments: "")
+                == ["chat:antigravity@work", "--model", "gemini-neon", "--effort", "high"])
     }
 
     @Test func aTerminalOfAnotherProfileIsCalledByItsTitleWhereItsMakersNameWouldBe() {

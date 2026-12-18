@@ -36,6 +36,8 @@ struct TabStrip: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var choosing = false
     @State private var after: (() -> Void)?
+    /// How wide the column of the tabs is: the popover is no wider.
+    @State private var column: CGFloat = 400
     private var wide: Bool { widthClass == .regular }
 
     private struct Tab: Identifiable {
@@ -112,6 +114,7 @@ struct TabStrip: View {
             if host.online { newTab.padding(.trailing, 4) }
         }
         .frame(height: 44)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { column = $0 }
     }
 
     @ViewBuilder private func tab(_ item: Tab) -> some View {
@@ -194,7 +197,7 @@ struct TabStrip: View {
             }
         }
         .popover(isPresented: $choosing, arrowEdge: .top) {
-            NewTabSheet(host: host, popover: wide) { next in
+            NewTabSheet(host: host, popover: wide ? min(400, max(280, column - 16)) : nil) { next in
                 after = next
                 choosing = false
             }

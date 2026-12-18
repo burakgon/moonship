@@ -4937,6 +4937,27 @@ final class Flows: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Claude Code · Work'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
         capture("The list names the profile", fold: false)
+        // Another, back at Default: the profile named Haiku 5.5 since the first.
+        XCTAssertTrue(computer("grep -q 'model = claude-haiku-5-5' ~/config/profiles && echo found=named", shows: "found=named"))
+        showList()
+        button("new-workspace").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        let model = element("new-workspace-model")
+        XCTAssertTrue(model.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(model.label.contains("Haiku 5.5"), model.label)
+        choose("new-workspace-model", "Default")
+        XCTAssertFalse(element("new-workspace-effort").exists)
+        field.tap()
+        field.typeText("Default task")
+        capture("New workspace back at Default", fold: false)
+        button("start-workspace").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Default task"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertTrue(
+            computer(
+                "sleep 2; grep work-home ~/started | tail -1 | grep -q -e --model -e --effort || echo found=neither",
+                shows: "found=neither"))
+        XCTAssertTrue(computer("grep -q -e model -e effort ~/config/profiles || echo found=unnamed", shows: "found=unnamed"))
     }
 
     /// The sheet and the options, for the pictures: the plans read, a

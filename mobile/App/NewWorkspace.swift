@@ -498,13 +498,9 @@ struct NewWorkspaceSheet: View {
             let chosen = choice
             Menu {
                 Picker("Model", selection: Binding(get: { chosen.id }, set: { id in
-                    let next = ModelSelection(id: id, effort: chosen.effort)
-                    draft.model = models.contains { $0.id == id } ? next.validated(with: models) : ModelSelection(id: id)
+                    draft.model = chosen.choosing(id, in: models, agent: program)
                 })) {
-                    // A workspace's start cannot say "the agent's own" yet
-                    // (`projects create … --model ""` is refused): Default
-                    // only where the profile names no model.
-                    if profile?.model.isEmpty != false { Text("Default").tag("") }
+                    Text("Default").tag("")
                     ForEach(models) { Text(verbatim: $0.title).tag($0.id) }
                     if !chosen.id.isEmpty, !models.contains(where: { $0.id == chosen.id }) {
                         Text(verbatim: chosen.id).tag(chosen.id)
@@ -520,7 +516,7 @@ struct NewWorkspaceSheet: View {
             if let model = models.first(where: { $0.id == chosen.id }), !model.efforts.isEmpty {
                 Menu {
                     Picker("Effort", selection: Binding(get: { chosen.effort }, set: { draft.model = ModelSelection(id: chosen.id, effort: $0) })) {
-                        Text("Default").tag("")
+                        if ModelSelection.offersDefaultEffort(program) { Text("Default").tag("") }
                         ForEach(model.efforts, id: \.self) { Text(verbatim: EffortWords.name($0)).tag($0) }
                     }
                 } label: {

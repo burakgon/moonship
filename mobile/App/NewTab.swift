@@ -7,8 +7,9 @@ import UIKit
 /// press or with options of one start; then Resume… and the Browser.
 struct NewTabSheet: View {
     let host: Computer
-    /// In a popover from "+", as on an iPad: as wide as its words need.
-    let popover: Bool
+    /// In a popover from "+", as on an iPad: this wide, never wider than
+    /// the column "+" is in.
+    let popover: CGFloat?
     /// Puts it away, and then does what was chosen, if anything.
     let close: (_ after: (() -> Void)?) -> Void
     @Environment(Fleet.self) private var fleet
@@ -37,7 +38,7 @@ struct NewTabSheet: View {
             }
             .background(theme.sheet)
         }
-        .frame(width: popover ? 400 : nil, height: popover ? (path.isEmpty ? min(height, 680) : 640) : nil)
+        .frame(width: popover, height: popover != nil ? (path.isEmpty ? min(height, 680) : 640) : nil)
         .presentationDetents(path.isEmpty ? [.height(max(height + 24, 120))] : [.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(theme.sheet)
@@ -89,7 +90,7 @@ struct NewTabSheet: View {
                 }
             }
         }
-        .padding(.top, popover ? 8 : 18).padding(.bottom, 8)
+        .padding(.top, popover != nil ? 8 : 18).padding(.bottom, 8)
     }
 
     /// Agents, and how they open from here where one of them can be a chat.
@@ -143,8 +144,9 @@ struct NewTabSheet: View {
     /// has left, and its options at the end. A reading that comes later
     /// moves nothing: the row is as high with words under it as without.
     private func row(_ profile: AgentProfile) -> some View {
-        let model = host.startsWith(profile)
-        let plan = PlanWords.row(host.plans[profile.id])
+        let words = NewTabRow(profile, plan: host.plans[profile.id], models: host.modelLists[profile.agent])
+        let model = words.model
+        let plan = words.plan
         let tall = type.isAccessibilitySize
         let canChat = host.canChat(profile.agent)
         return HStack(spacing: 0) {
@@ -159,21 +161,24 @@ struct NewTabSheet: View {
                         Text(verbatim: profile.title).font(.system(size: size.name, weight: .medium))
                             .foregroundStyle(.primary).lineLimit(tall ? 2 : 1)
                         let line = Font.system(size: size.line)
-                        if tall {
+                        if words.second && tall {
                             // A line each, the plan first: it never gives way.
                             Text(verbatim: plan?.words ?? " ").font(line).foregroundStyle(plan?.ink.color ?? Ink.secondary)
                                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                            Text(verbatim: model.isEmpty ? " " : model).font(line).foregroundStyle(Ink.secondary)
-                                .lineLimit(1)
-                        } else {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(verbatim: model.isEmpty ? " " : model).foregroundStyle(Ink.secondary)
-                                    .lineLimit(1).layoutPriority(0)
-                                Spacer(minLength: 0)
+                            if !model.isEmpty {
+                                Text(verbatim: model).font(line).foregroundStyle(Ink.secondary).lineLimit(1)
+                            }
+                        } else if words.second {
+                            // Under the name: what the plan has left, then the
+                            // model, which gives way. Blank until it is read.
+                            HStack(alignment: .firstTextBaseline, spacing: 0) {
                                 if let plan {
                                     Text(verbatim: plan.words).foregroundStyle(plan.ink.color).lineLimit(1)
                                         .fixedSize().layoutPriority(1)
                                 }
+                                Text(verbatim: model.isEmpty ? " " : (plan == nil ? "" : " · ") + model)
+                                    .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.tail)
+                                Spacer(minLength: 0)
                             }
                             .font(line)
                         }
@@ -186,7 +191,7 @@ struct NewTabSheet: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: profile.title))
-            .accessibilityValue(Text(verbatim: [model, plan?.words ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")))
+            .accessibilityValue(Text(verbatim: [plan?.words ?? "", model].filter { !$0.isEmpty }.joined(separator: ", ")))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("new-tab-profile-" + profile.id)
             Button {
@@ -250,7 +255,7 @@ struct NewTabOptions: View {
                 if let model, !model.efforts.isEmpty {
                     line("Effort") {
                         Picker("Effort", selection: $chosen.effort) {
-                            Text("Default").tag("")
+                            if ModelSelection.offersDefaultEffort(profile.agent) { Text("Default").tag("") }
                             ForEach(model.efforts, id: \.self) { Text(verbatim: EffortWords.name($0)).tag($0) }
                         }
                         .accessibilityIdentifier("new-tab-effort")
@@ -285,10 +290,7 @@ struct NewTabOptions: View {
     private var modelChoice: Binding<String> {
         Binding(
             get: { chosen.id },
-            set: { id in
-                let next = ModelSelection(id: id, effort: chosen.effort)
-                chosen = models.contains { $0.id == id } ? next.validated(with: models) : ModelSelection(id: id)
-            })
+            set: { id in chosen = chosen.choosing(id, in: models, agent: profile.agent) })
     }
 
     @ViewBuilder private var plan: some View {

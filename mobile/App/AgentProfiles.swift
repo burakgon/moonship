@@ -174,6 +174,41 @@ enum ResetWords {
     }
 }
 
+/// What a profile's row says under its name.
+struct NewTabRow: Equatable {
+    /// Whether the row has a second line: where the plan is asked, or the
+    /// profile names a model. Without one the name stands in the middle.
+    let second: Bool
+    /// What the plan has left, first, in its ink; none until it is read.
+    let plan: (words: String, ink: PlanInk)?
+    /// Then the model and effort, which give way to the plan.
+    let model: String
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.second == b.second && a.plan?.words == b.plan?.words && a.plan?.ink == b.plan?.ink && a.model == b.model
+    }
+
+    /// The agents whose plans are asked.
+    static let planned: Set<String> = ["claude", "codex", "agy"]
+
+    init(_ profile: AgentProfile, plan: PlanReading?, models: [ModelChoice]?, bundle: Bundle = .main) {
+        self.plan = PlanWords.row(plan, bundle: bundle)
+        model = Self.model(profile, models: models)
+        second = Self.planned.contains(profile.agent) || !profile.model.isEmpty
+    }
+
+    /// `Model · Effort` as the models list calls them; the model's own id
+    /// until that list is here, so that nothing moves when it comes.
+    static func model(_ profile: AgentProfile, models: [ModelChoice]?) -> String {
+        guard !profile.model.isEmpty else { return "" }
+        let name = models?.first { $0.id == profile.model }?.title ?? profile.model
+        return ([name] + (profile.effort.isEmpty ? [] : [EffortWords.name(profile.effort)])).joined(separator: " · ")
+    }
+
+    /// The words of the second line, the plan first.
+    var words: String { [plan?.words ?? "", model].filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
 /// The efforts as the window's card names them.
 enum EffortWords {
     static func name(_ level: String) -> String {
@@ -283,9 +318,7 @@ extension Computer {
     /// What a profile starts with, as the models list calls them: nothing
     /// where it names no model, or until the list is here.
     func startsWith(_ profile: AgentProfile) -> String {
-        guard !profile.model.isEmpty, let model = modelLists[profile.agent]?.first(where: { $0.id == profile.model })
-        else { return "" }
-        return ([model.title] + (profile.effort.isEmpty ? [] : [EffortWords.name(profile.effort)])).joined(separator: " · ")
+        NewTabRow.model(profile, models: modelLists[profile.agent])
     }
 
     /// The title of the profile a Terminal was started through, where the
