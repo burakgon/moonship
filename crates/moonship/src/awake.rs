@@ -3,7 +3,10 @@
 //! ends; the display may sleep as it does. The Core holds while any agent
 //! of its Terminals works, and a minute after the last one stopped; a
 //! chat's own program holds while its turn runs, since a chat outlives its
-//! Core's update. Both as the settings say: `awake = agents | off`.
+//! Core's update. Both as the settings say: `awake = agents | off`. The
+//! Core tells whether it holds to the windows that follow it.
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -173,6 +176,12 @@ pub struct Keeping {
     /// Ended for the Core's Handoff: nothing holds anew until it is told
     /// again, also what was told before.
     ended: Arc<AtomicBool>,
+    /// Whether it holds now, as the thread left it.
+    holding: Arc<AtomicBool>,
+    /// What the Core watches to hear that the hold began or ended.
+    wake: Option<UnixStream>,
+    /// Whether it holds, as the Core tells it.
+    told: bool,
 }
 
 impl Keeping {
@@ -181,9 +190,11 @@ impl Keeping {
         let held = Arc::new(AtomicU32::new(0));
         let hold = Arc::new(Mutex::new(Hold::default()));
         let ended = Arc::new(AtomicBool::new(false));
+        let holding = Arc::new(AtomicBool::new(false));
+        let (wake, mut waking) = UnixStream::pair().ok().filter(|(ours, theirs)| ours.set_nonblocking(true).and(theirs.set_nonblocking(true)).is_ok()).unzip();
         let after = std::env::var(AFTER).ok().and_then(|ms| ms.parse().ok()).map_or(AFTER_DEFAULT, Duration::from_millis);
         let mut state = State::new(allowed(), after);
-        let (pid, keep, stop) = (held.clone(), hold.clone(), ended.clone());
+        let (pid, keep, stop, holds) = (held.clone(), hold.clone(), ended.clone(), holding.clone());
         let _ = std::thread::Builder::new().name("awake".into()).spawn(move || {
             loop {
                 let next = match state.wait(Instant::now()) {
@@ -202,6 +213,12 @@ impl Keeping {
                     _ => {}
                 }
                 pid.store(hold.pid(), Ordering::SeqCst);
+                // What holds, as it began or ended, and not as it was to.
+                if holds.swap(hold.held(), Ordering::SeqCst) != hold.held()
+                    && let Some(waking) = &mut waking
+                {
+                    let _ = waking.write(&[1]);
+                }
             }
             keep.lock().unwrap_or_else(PoisonError::into_inner).end();
         });
@@ -215,7 +232,27 @@ impl Keeping {
                 });
             });
         }
-        Keeping { tell, works: false, held, hold, ended }
+        Keeping { tell, works: false, held, hold, ended, holding, wake, told: false }
+    }
+
+    /// What the Core watches to hear that the hold began or ended.
+    pub fn fd(&self) -> Option<RawFd> {
+        self.wake.as_ref().map(AsRawFd::as_raw_fd)
+    }
+
+    /// Hears that the hold began or ended: whether that changed what the
+    /// Core tells.
+    pub fn heard(&mut self) -> bool {
+        if let Some(mut wake) = self.wake.as_ref() {
+            while matches!(wake.read(&mut [0; 64]), Ok(1..)) {}
+        }
+        let holds = self.holding.load(Ordering::SeqCst);
+        std::mem::replace(&mut self.told, holds) != holds
+    }
+
+    /// Whether the computer is kept awake, as the Core tells it.
+    pub fn holds(&self) -> bool {
+        self.told
     }
 
     /// Whether any agent of the Core's Terminals works now: told only when
@@ -242,7 +279,9 @@ impl Keeping {
         self.ended.store(true, Ordering::SeqCst);
         end(self.held.swap(0, Ordering::SeqCst));
         // The thread has it only while it starts or ends it.
-        self.hold.lock().unwrap_or_else(PoisonError::into_inner).end();
+        let mut hold = self.hold.lock().unwrap_or_else(PoisonError::into_inner);
+        hold.end();
+        self.holding.store(false, Ordering::SeqCst);
     }
 }
 

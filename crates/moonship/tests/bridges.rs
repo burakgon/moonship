@@ -24,8 +24,10 @@ impl Client {
             .env("MOONSHIP_RUNTIME_DIR", self.0.join("r"))
             .env("MOONSHIP_RESTORE", self.0.join("state/restore"))
             // Nothing keeps the computer awake for a test, but the
-            // stand-in one names in `awake-tool`.
+            // stand-in one names in `awake-tool`, as long as `awake-after`
+            // says after the last agent stopped.
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.0.join("awake-tool")).unwrap_or_default().trim())
+            .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.0.join("awake-after")).unwrap_or_default().trim())
             .env_remove("MOONSHIP_TERMINAL")
             .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin");
@@ -55,14 +57,20 @@ impl Client {
 /// (`systemd-inhibit … cat`).
 const AWAKE: &str = "#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\ncase \"$1\" in\n  -i) while kill -0 \"$3\" 2>/dev/null; do sleep 0.1; done ;;\n  *) shift 4; exec \"$@\" ;;\nesac\n";
 
+/// How long the stand-in holds after the last agent stopped, in
+/// milliseconds, in place of a minute.
+const AWAKE_AFTER: u64 = 3000;
+
 /// The stand-in keeps `home` awake from the Moonship started there next
-/// on: the processes it ran as, alive or not.
+/// on, `AWAKE_AFTER` after its last agent stopped: the processes it ran
+/// as, alive or not.
 fn awake(home: &Client) -> impl Fn() -> Vec<String> + use<> {
     use std::os::unix::fs::PermissionsExt;
     let tool = home.0.join("awake");
     std::fs::write(&tool, AWAKE).unwrap();
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(home.0.join("awake-tool"), tool.to_str().unwrap()).unwrap();
+    std::fs::write(home.0.join("awake-after"), AWAKE_AFTER.to_string()).unwrap();
     let pids = home.0.join("awake.pids");
     move || std::fs::read_to_string(&pids).unwrap_or_default().lines().filter_map(|line| line.split(' ').next()).map(str::to_owned).collect()
 }
@@ -111,12 +119,38 @@ my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks 
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
 if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
 if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversations) }
-if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems awake) }
-if ($version eq "0.25") { @asks = (); @tells = qw(awake) }
+if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems) }
+if ($version eq "0.25") { @asks = (); @tells = () }
+# Before 0.26 a Core tells not whether it keeps its computer awake: the
+# flag that ends its Sidebar while it does, 4 bytes before the end of a
+# reply 13, is told as not, in each channel's stream of replies.
+my $held = $version eq "0.24" || $version eq "0.25"; my (%head, %left, %size, %tag);
+sub unheld {
+    my ($c, $data) = @_; my $i = 0;
+    while ($i < length $data) {
+        my $rest = length($data) - $i;
+        if (!$left{$c}) {
+            $head{$c} //= ""; my $k = 4 - length $head{$c}; $k = $rest if $k > $rest;
+            $head{$c} .= substr($data, $i, $k); $i += $k;
+            if (length $head{$c} == 4) { $size{$c} = $left{$c} = unpack "V", $head{$c}; $head{$c} = "" }
+            next;
+        }
+        my $at = $size{$c} - $left{$c}; my $k = $left{$c}; $k = $rest if $k > $rest;
+        $tag{$c} = ord substr($data, $i, 1) if $at == 0;
+        my $flag = $size{$c} - 4 - $at;
+        if ($tag{$c} == 13 && $flag >= 0 && $flag < $k && substr($data, $i + $flag, 1) eq "\x01") { substr($data, $i + $flag, 1) = "\0" }
+        $i += $k; $left{$c} -= $k;
+    }
+    $data
+}
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
-    if ($way eq "tell") { for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge } }
+    if ($way eq "tell") {
+        for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge }
+        my ($kind, $c) = unpack "CV", $head;
+        if ($held && $kind == 2) { $data = unheld($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
+    }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
     elsif ($version eq "0.24" && $data =~ /^.{4}([\x3e-\x40])/s) { if (open(my $log, ">>", "$ENV{HOME}/asked-of-earlier")) { print $log ord($1), "\n" } substr($data, 4, 1) = "\xff" }
@@ -160,7 +194,7 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
         here.ok(&["bridge", "add", "studio", "dev@studio"]);

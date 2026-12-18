@@ -1714,9 +1714,10 @@ impl Bar {
         true
     }
 
-    /// Whether an agent of the computer in front works, as its row says.
-    pub fn any_works(&self) -> bool {
-        self.facts.keys().any(|&id| self.state(id) == State::Working)
+    /// Whether the computer in front is kept awake, as its Core tells it
+    /// holds: never one of before 0.26.
+    pub fn kept_awake(&self) -> bool {
+        self.sidebar.awake
     }
 
     /// How far what turns has turned.

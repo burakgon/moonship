@@ -278,11 +278,18 @@ fn this_computer_kept_awake_shows_a_cup_whose_menu_turns_it_off() {
     until(|| std::fs::read_to_string(host.0.join("config/settings")).unwrap_or_default().contains("awake = off\n"));
     until(|| cup(&mut app).is_none() && !alive(&hold));
     // Turned on again, in the file as on the Settings card: back while the
-    // agent works, and gone as it stops, at once.
+    // agent works.
     std::fs::write(host.0.join("config/settings"), "awake = agents\n").unwrap();
     until(|| cup(&mut app).is_some() && held().len() == 2);
+    let hold = held()[1].clone();
+    // The agent stopped: the computer is held a while more, and the cup
+    // stands while it is; then both go.
     host.ok(&["write", &agent, "\r"]);
+    let stopped = std::time::Instant::now();
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    assert!(cup(&mut app).is_some() && alive(&hold), "{}", app.scene());
     until(|| cup(&mut app).is_none());
+    assert!(!alive(&hold) && stopped.elapsed() >= std::time::Duration::from_millis(AWAKE_AFTER), "{:?}", stopped.elapsed());
 }
 
 #[test]
@@ -295,7 +302,7 @@ fn another_computer_kept_awake_shows_its_cup_as_a_sign_and_one_of_before_none() 
         until(|| app.row("studio.Orbit").is_some());
         app.click("workspace studio.Orbit");
         see(&mut app, "active-computer studio ");
-        pair.there.ok(&["open", "--", "sh", "-c", WORKS]);
+        let agent = pair.there.ok(&["open", "--", "sh", "-c", WORKS]).trim().to_owned();
         // It holds over there either way.
         until(|| held().len() == 1);
         if version.is_some() {
@@ -315,6 +322,18 @@ fn another_computer_kept_awake_shows_its_cup_as_a_sign_and_one_of_before_none() 
         app.click("workspace local.Orbit");
         see(&mut app, "active-computer local ");
         until(|| cup(&mut app).is_none());
+        // Its agent stopped: the sign stands while that computer is held,
+        // and goes as the hold ends.
+        app.click("workspace studio.Orbit");
+        see(&mut app, "active-computer studio ");
+        until(|| cup(&mut app).is_some());
+        let hold = held()[0].clone();
+        pair.there.ok(&["write", &agent, "\r"]);
+        let stopped = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        assert!(cup(&mut app).is_some() && alive(&hold), "{}", app.scene());
+        until(|| cup(&mut app).is_none());
+        assert!(!alive(&hold) && stopped.elapsed() >= std::time::Duration::from_millis(AWAKE_AFTER), "{:?}", stopped.elapsed());
     }
 }
 
