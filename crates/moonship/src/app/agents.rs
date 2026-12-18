@@ -190,12 +190,15 @@ pub fn model_offers(listed: Option<&[crate::models::Model]>, model: &str) -> Vec
     choices
 }
 
-/// The efforts its select offers, by the picker's rules; of a model the
-/// list has not, Default and the one the account names.
+/// The efforts its select offers, by the picker's rules; of Default or a
+/// model the list has not, Default and the one the account names, if any
+/// (for Antigravity, which always says a level, that one alone).
 pub fn effort_offers(agent: Agent, listed: Option<&[crate::models::Model]>, model: &str, effort: &str) -> Vec<(String, bool, String)> {
     let choices = agent_picker::effort_choices(listed.unwrap_or_default(), agent, model, effort);
-    if choices.is_empty() && !effort.is_empty() {
-        return vec![("Default".to_owned(), false, String::new()), (crate::models::effort_label(effort), true, effort.to_owned())];
+    if choices.is_empty() {
+        let named = (!effort.is_empty()).then(|| (crate::models::effort_label(effort), true, effort.to_owned()));
+        let none = (agent != Agent::Antigravity || named.is_none()).then(|| ("Default".to_owned(), effort.is_empty(), String::new()));
+        return none.into_iter().chain(named).collect();
     }
     choices.into_iter().map(|choice| (choice.name, choice.holds, choice.value)).collect()
 }
@@ -1176,6 +1179,40 @@ mod tests {
     /// A version as a computer tells it.
     pub(super) fn version(installed: &str, newest: &str, state: &str, program: &str, command: &str, runs: bool) -> Version {
         Version { installed: installed.into(), newest: newest.into(), state: state.into(), program: program.into(), command: command.into(), runs, busy: 0, method: "brew".into() }
+    }
+
+    fn listed_model(id: &str, efforts: &[&str], default: &str) -> crate::models::Model {
+        crate::models::Model { id: id.into(), label: id.to_uppercase(), efforts: efforts.iter().map(|e| (*e).to_owned()).collect(), default: default.into() }
+    }
+
+    /// The cases of the page's own rules before it took the picker's.
+    #[test]
+    fn the_selects_offer_what_the_options_of_a_start_offer_and_keep_an_effort_by_their_rules() {
+        let listed = [listed_model("opus", &["low", "high", "xhigh"], ""), listed_model("haiku", &[], "")];
+        let labels = |choices: Vec<(String, bool, String)>| choices.into_iter().map(|(label, holds, _)| format!("{}{label}", if holds { "*" } else { "" })).collect::<Vec<_>>();
+        assert_eq!(labels(model_offers(Some(&listed), "")), ["*Default", "OPUS", "HAIKU"]);
+        assert_eq!(labels(model_offers(Some(&listed), "opus")), ["Default", "*OPUS", "HAIKU"]);
+        // One it names that is not listed, or while nothing is.
+        assert_eq!(labels(model_offers(Some(&listed), "sonnet-9")), ["Default", "*sonnet-9", "OPUS", "HAIKU"]);
+        assert_eq!(labels(model_offers(None, "")), ["*Default"]);
+        assert_eq!(labels(effort_offers(Agent::Claude, Some(&listed), "opus", "high")), ["Default", "Low", "*High", "XHigh"]);
+        assert_eq!(labels(effort_offers(Agent::Claude, Some(&listed), "", "")), ["*Default"]);
+        assert_eq!(labels(effort_offers(Agent::Claude, Some(&listed), "haiku", "")), ["*Default"]);
+        assert_eq!(labels(effort_offers(Agent::Claude, Some(&listed), "sonnet-9", "")), ["*Default"]);
+        assert_eq!(labels(effort_offers(Agent::Claude, None, "opus", "high")), ["Default", "*High"]);
+        // Antigravity always says a level.
+        let agy = [listed_model("flash", &["low", "high"], "high")];
+        assert_eq!(labels(effort_offers(Agent::Antigravity, Some(&agy), "flash", "low")), ["*Low", "High"]);
+        assert_eq!(labels(effort_offers(Agent::Antigravity, None, "flash", "low")), ["*Low"]);
+        assert_eq!(agent_picker::effort_after(&agy, Agent::Antigravity, "flash", ""), "high");
+        assert_eq!(agent_picker::effort_after(&[listed_model("flash", &["low"], "")], Agent::Antigravity, "flash", ""), "low");
+        // Kept where the new model has it, else none; none while the list
+        // is not known.
+        assert_eq!(agent_picker::effort_after(&listed, Agent::Claude, "opus", "high"), "high");
+        assert_eq!(agent_picker::effort_after(&listed, Agent::Claude, "haiku", "high"), "");
+        assert_eq!(agent_picker::effort_after(&listed, Agent::Claude, "", "high"), "");
+        assert_eq!(agent_picker::effort_after(&[], Agent::Claude, "opus", "high"), "");
+        assert_eq!((model_label(Some(&listed), "opus"), model_label(None, ""), model_label(None, "x")), ("OPUS".into(), "Default".into(), "x".into()));
     }
 
     #[test]

@@ -876,3 +876,32 @@ fn the_door_of_what_an_account_starts_with_opens_its_arguments_with_the_caret_an
     settled(&mut app);
     holds(&mut app, "agents-field arguments ", " | --chrome --verbose");
 }
+
+#[test]
+fn the_pickers_doors_open_the_page_on_the_computer_its_account_is_of_where_another_has_one_of_that_id() {
+    let pair = Pair::new();
+    let now = clock();
+    lab(&pair.here.0, now);
+    // studio has a Claude Code of the same id as this Mac's.
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    terminal_in(&pair.there, "Ingest", "Shell");
+    let mut app = window(&pair.here, now, (1360, 850));
+    read_lab(&mut app);
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
+    highlight(&mut app, "Claude Code");
+    app.click("button picker-agents");
+    see(&mut app, "\nagents page ");
+    holds(&mut app, "agents-tab studio ", " chosen ");
+    holds(&mut app, "agents-account studio.claude ", " chosen");
+    assert!(!app.scene().contains("\nagents-account local."), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+    app.new_tab();
+    highlight(&mut app, "Claude Code");
+    app.click("button picker-add");
+    see(&mut app, "\nagents-form add studio ");
+    holds(&mut app, "agents-select add ", " | Claude Code");
+}
