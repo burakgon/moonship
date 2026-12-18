@@ -80,6 +80,10 @@ impl Viewer {
         if self.usage_popover.as_ref().is_some_and(|popover| popover.computer != self.connection.name()) {
             self.usage_popover = None;
         }
+        let (size, scale) = (self.size, self.glyphs.scale);
+        if let Some(popover) = &mut self.usage_popover {
+            popover.keep(size, scale);
+        }
     }
 
     pub(super) fn draw_usage(&self, over: &mut Vec<Mark<'_>>) {

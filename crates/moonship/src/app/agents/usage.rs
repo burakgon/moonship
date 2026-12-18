@@ -55,6 +55,8 @@ pub struct Popover {
     anchor: Rect,
     bar_top: i32,
     top: f64,
+    /// The person scrolled it: what they scrolled to stays.
+    scrolled: bool,
     hover: Option<Spot>,
     /// The chips of the bar, which a press passes through to.
     pub chips: Vec<Rect>,
@@ -74,14 +76,23 @@ struct Layout {
 
 impl Popover {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Vec<Profile>, pressed: Option<String>, anchor: Rect, bar_top: i32) -> Self {
-        Popover { computer, title, connection, profiles, pressed, anchor, bar_top, top: 0., hover: None, chips: Vec::new() }
+        Popover { computer, title, connection, profiles, pressed, anchor, bar_top, top: 0., scrolled: false, hover: None, chips: Vec::new() }
     }
 
     /// Points at another chip.
     pub fn point(&mut self, pressed: Option<String>, anchor: Rect, size: (usize, usize), scale: f64) {
         self.pressed = pressed;
         self.anchor = anchor;
+        self.scrolled = false;
         self.reveal(size, scale);
+    }
+
+    /// Keeps the pressed chip's block in sight as the readings above it
+    /// come in, until the person scrolls.
+    pub fn keep(&mut self, size: (usize, usize), scale: f64) {
+        if !self.scrolled {
+            self.reveal(size, scale);
+        }
     }
 
     /// The readings it has a block for, each named by the profile it is
@@ -187,6 +198,7 @@ impl Popover {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * LIMIT };
                 let room = f64::from((layout.full - layout.view.height).max(0)) / scale;
                 self.top = (self.top - by).clamp(0., room);
+                self.scrolled = true;
                 view.request_frame();
             }
             Event::Left => self.hover = None,
