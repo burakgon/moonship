@@ -995,6 +995,7 @@ fn started(host: &Client) -> String {
 fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_as_a_chat() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
     install_in(&host, ".local/bin/codex", AGENT);
     github_fixture(&host);
     git(&host, &["commit", "-qm", "First", "--allow-empty"]);
@@ -1073,6 +1074,7 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
 fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_model_chosen() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
     install_in(&host, ".local/bin/codex", AGENT);
     // Work's own program tells what its plan has left, and what it was
     // started with.
@@ -1255,6 +1257,7 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
 fn a_chat_started_from_the_card_gets_its_pictures_and_files_with_its_first_message() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
     install_in(&host, ".local/bin/codex", AGENT);
     github_fixture(&host);
     git(&host, &["commit", "-qm", "First", "--allow-empty"]);
@@ -1891,6 +1894,7 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
 fn a_chat_on_another_computer_gets_its_pictures_and_files_with_its_first_message() {
     let pair = Pair::new();
     install_in(&pair.there, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&pair.there);
     terminal_in(&pair.there, "Atlas", "There");
     let atlas = pair.there.0.join("Atlas").canonicalize().unwrap();
     std::fs::write(pair.there.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, atlas.display())).unwrap();
@@ -1963,6 +1967,16 @@ fn an_at_written_before_the_branches_are_read_names_files_once_they_are() {
     until(|| named(&mut app) == ["login.rs"]);
 }
 
+/// Claude Code as installed on `host`, signed in: the chat's stand-in tells
+/// no account, and its computer reads that as signed out. Asked what its
+/// plan has left, it answers as the plan's own stand-in does, signed in
+/// unless `signed-out` is there.
+fn signed_in(host: &Client) {
+    install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
+    std::fs::rename(host.0.join(".local/bin/claude"), host.0.join(".local/bin/claude.chat")).unwrap();
+    install_in(host, ".local/bin/claude", "#!/bin/sh\ncase \" $* \" in *\" --setting-sources \"*) exec \"$HOME/usage-claude\" \"$@\";; esac\nexec \"$HOME/.local/bin/claude.chat\" \"$@\"\n");
+}
+
 /// The computer the design shows, made up: Orbit, a repository with one
 /// commit and a Terminal in it; Claude Code as installed and as Work, an
 /// account that adds `--chrome`; Codex and Antigravity; three
@@ -1977,10 +1991,8 @@ fn as_designed(host: &Client) {
     }
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     // Work's program tells what its plan has left; and so does Claude Code
-    // as installed, signed in as the design has it, when it is asked that.
-    install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
-    let chat = std::fs::read_to_string(host.0.join(".local/bin/claude")).unwrap();
-    install_in(host, ".local/bin/claude", &chat.replacen("\n", "\ncase \" $* \" in *\" --setting-sources \"*) exec \"$HOME/usage-claude\" \"$@\";; esac\n", 1));
+    // as installed, signed in as the design has it.
+    signed_in(host);
     std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
     std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     // Asked about Claude Code's hook before, and answered.
@@ -2003,6 +2015,7 @@ fn as_designed(host: &Client) {
 fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
     install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
