@@ -634,14 +634,14 @@ fn return_with_a_profile_signed_out_opens_its_sign_in_keeps_the_words_and_starts
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
-    let signing = "Claude Code is signing in, in a Terminal: Return starts here once it is";
+    let signing = "Signing in, in a Terminal: Return starts once it is";
     for (n, form) in ["As a Chat", "In a Terminal"].into_iter().enumerate() {
         new_card(&mut app);
         pick(&mut app, "agent", form);
         // The chip names it and, quietly, that it is to sign in; the row
         // says what Return does, and once it did, that it did.
         until(|| chip(&mut app, "agent") == "Claude Code · Sign in");
-        let says = if n == 0 { "Not signed in: Return opens Claude Code to sign in, and keeps what is written" } else { signing };
+        let says = if n == 0 { "Not signed in: Return opens its sign-in" } else { signing };
         assert_eq!(note_of(&mut app), Some(("plain".into(), says.into())), "{form}");
         if words(&mut app).is_empty() {
             app.ask("commit Fix the login");
@@ -1976,8 +1976,11 @@ fn as_designed(host: &Client) {
         install_in(host, name, &format!("#!/bin/sh\nexec \"$HOME/.local/bin/{name}\" \"$@\"\n"));
     }
     std::fs::create_dir_all(host.0.join("config")).unwrap();
-    // Work's program tells what its plan has left.
+    // Work's program tells what its plan has left; and so does Claude Code
+    // as installed, signed in as the design has it, when it is asked that.
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
+    let chat = std::fs::read_to_string(host.0.join(".local/bin/claude")).unwrap();
+    install_in(host, ".local/bin/claude", &chat.replacen("\n", "\ncase \" $* \" in *\" --setting-sources \"*) exec \"$HOME/usage-claude\" \"$@\";; esac\n", 1));
     std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
     std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     // Asked about Claude Code's hook before, and answered.
@@ -2405,4 +2408,26 @@ fn pictures_of_the_page() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     shoot(&mut app, "reading");
     drop(held);
+    drop(app);
+    // A profile its computer read as signed out, with words written; and
+    // the page once more after Return opened its sign-in.
+    let host = Client::new();
+    as_designed(&host);
+    std::fs::write(host.0.join("signed-out"), "").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1360 850");
+    see(&mut app, "\nworkspace local.Orbit ");
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace page ");
+    ready(&mut app);
+    pick(&mut app, "agent", "Claude Code · Work");
+    until(|| chip(&mut app, "agent").ends_with(" · Sign in"));
+    app.ask("commit Make the retry test wait for the upload to end");
+    shoot(&mut app, "signed-out");
+    app.ask(RETURN);
+    until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
+    app.ask("command 81");
+    see(&mut app, " Signing in, in a Terminal: Return starts once it is\n");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    shoot(&mut app, "signing-in");
 }

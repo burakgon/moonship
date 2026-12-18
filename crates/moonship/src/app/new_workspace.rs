@@ -1031,13 +1031,10 @@ impl NewWorkspace {
         if self.connection.disconnected() {
             return Some((format!("{} is not connected.", self.computer()), true));
         }
-        if let Some(profile) = self.signed_out() {
-            let says = if self.signing {
-                format!("{} is signing in, in a Terminal: Return starts here once it is", profile.title)
-            } else {
-                format!("Not signed in: Return opens {} to sign in, and keeps what is written", profile.title)
-            };
-            return Some((says, false));
+        if self.signed_out().is_some() {
+            // The chip names it; the words wait on the page for it.
+            let says = if self.signing { "Signing in, in a Terminal: Return starts once it is" } else { "Not signed in: Return opens its sign-in" };
+            return Some((says.into(), false));
         }
         if let Some(source) = self.source.as_ref().filter(|_| !self.names && (!self.branching() || self.place == Place::Folder)) {
             return Some((format!("It opens as a tab of {}. Update Moonship on {} to keep it apart.", visible(&source.project), self.computer()), false));
@@ -1882,13 +1879,13 @@ mod tests {
         card.connection.keep("claude", Some(Told::Problem(Problem::SignedOut)), None);
         assert_eq!(card.signed_out().map(|profile| profile.id.as_str()), Some("claude"));
         assert_eq!(card.label(Part::Agent), "Claude Code · Sign in");
-        assert_eq!(card.note(), Some(("Not signed in: Return opens Claude Code to sign in, and keeps what is written".into(), false)));
+        assert_eq!(card.note(), Some(("Not signed in: Return opens its sign-in".into(), false)));
         // Once a Return opened its sign-in, the page says that it did; of
         // another profile it says nothing of the kind.
         let card = card.signing_in(Some("claude"));
-        assert_eq!(card.note(), Some(("Claude Code is signing in, in a Terminal: Return starts here once it is".into(), false)));
+        assert_eq!(card.note(), Some(("Signing in, in a Terminal: Return starts once it is".into(), false)));
         let card = card.signing_in(Some("claude@work"));
-        assert_eq!(card.note().map(|(says, _)| says).as_deref(), Some("Not signed in: Return opens Claude Code to sign in, and keeps what is written"));
+        assert_eq!(card.note().map(|(says, _)| says).as_deref(), Some("Not signed in: Return opens its sign-in"));
         // Signed in, it is the profile as ever.
         card.connection.keep("claude", Some(Told::Left(crate::usage::Usage { plan: "Max".into(), windows: vec![] }, None)), None);
         assert!(card.signed_out().is_none());
