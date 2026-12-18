@@ -323,6 +323,31 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents page ");
     reads(&mut app, "agents-select add ", " | Claude Code");
+    // Wide, the rows of no profile say what each is too: the Browser
+    // (its stand-in here), Resume, the Terminal.
+    until(|| {
+        send_key(&mut app, ESCAPE, 0);
+        !app.scene().contains("\nagents page ")
+    });
+    assert!(app.ask("page on").starts_with("ok"));
+    app.new_tab();
+    until(|| app.scene().contains("\nbutton picker-add "));
+    let at = rows(&mut app).iter().position(|row| row.trim_start_matches('*') == "Claude Code").unwrap();
+    app.right_click(&format!("pick {at}"));
+    see(&mut app, "\nagent-picker open wide ");
+    for (row, says) in [
+        ("Browser", "A page in the built-in browser, beside your Terminals."),
+        ("Resume a conversation…", "Go on with an earlier conversation of this project."),
+        ("Terminal", "A Terminal in the workspace. No agent starts."),
+    ] {
+        assert!(rows(&mut app).iter().any(|name| name.trim_start_matches('*') == row), "{:?}", rows(&mut app));
+        until(|| rows(&mut app).iter().any(|name| *name == format!("*{row}")) || {
+            send_key(&mut app, UP, 0);
+            false
+        });
+        reads(&mut app, "picker-pane says ", &format!(" | {says}"));
+        assert!(column(&mut app, "model").is_empty() && !app.scene().contains("\nbutton picker-edit "), "{}", app.scene());
+    }
 }
 
 #[test]

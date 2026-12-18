@@ -407,6 +407,8 @@ const NEW: &str = "New profile…";
 /// What the right side says where no profile is lit, in place of its
 /// columns.
 const TERMINAL_SAYS: &str = "A Terminal in the workspace. No agent starts.";
+const RESUME_SAYS: &str = "Go on with an earlier conversation of this project.";
+const BROWSER_SAYS: &str = "A page in the built-in browser, beside your Terminals.";
 const NEW_SAYS: &str = "Another sign-in, program or set of arguments for an agent.";
 
 /// That line, laid out: its label; the profile's arguments, and whether
@@ -961,9 +963,9 @@ impl AgentPicker {
         self.opened_on.clone()
     }
 
-    /// Wide, where no profile is lit (a Terminal, "New profile…" under the
-    /// keys): what its right side says in place of the columns, if
-    /// anything.
+    /// Wide, where no profile is lit (a Terminal, Resume, the Browser,
+    /// "New profile…" under the keys): what its right side says in place
+    /// of the columns.
     fn bare(&self) -> Option<&'static str> {
         if !self.columns() {
             return None;
@@ -971,8 +973,12 @@ impl AgentPicker {
         match self.door {
             Some(Door::New) => Some(NEW_SAYS),
             _ if self.account(self.at).is_some() => None,
-            _ if self.at == Row::Shell => Some(TERMINAL_SAYS),
-            _ => Some(""),
+            _ => Some(match self.at {
+                Row::Shell => TERMINAL_SAYS,
+                Row::Resume => RESUME_SAYS,
+                Row::Browser => BROWSER_SAYS,
+                Row::Account(_) | Row::Agent(_) => "",
+            }),
         }
     }
 
