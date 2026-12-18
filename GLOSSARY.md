@@ -128,6 +128,10 @@ _Avoid_: mode, view
 In a **Chat**, what an Agent asks the user: an approval, with the Agent's own answers, or questions with choices. The first answer counts, from wherever it comes.
 _Avoid_: prompt, dialog, popup
 
+**Profile**:
+An **Agent** as its user set it up on one computer: a name and, where they differ from the agent as it is installed, its program, a home folder of its own, what is added to its command and to its environment, and the model and effort it starts with. Every installed agent has one, and a second with a home of its own is another account of that agent. Written `claude@work`. Kept in a text file on the computer that runs the agent, which alone reads it, and remembered by each Terminal that was started through it (ADR-0025).
+_Avoid_: account (for the whole), instance, preset, configuration; profile (for a shell’s startup files)
+
 **Helper**:
 A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers.
 _Avoid_: child, subprocess, background job
@@ -171,7 +175,7 @@ An Agent coming back, at a Restore, in the conversation it left, because it told
 _Avoid_: relaunch, reattach, session restore
 
 **Hook**:
-A command an agent runs at moments of its own, as its settings say. Moonship adds one to Claude Code's settings, with the user's consent, so that Claude Code tells Moonship how to Resume it. Where Moonship's Skill is set up, that Hook, and one in Codex's settings, also tell each conversation the Terminal it runs in.
+A command an agent runs at moments of its own, as its settings say. Moonship adds one to Claude Code's settings, with the user's consent, so that Claude Code tells Moonship how to Resume it. Where Moonship's Skill is set up, that Hook, and one in Codex's settings, also tell each conversation the Terminal it runs in. A **Profile** with a home of its own has the same Hooks in that home from its first start.
 _Avoid_: plugin, integration
 
 **Skill**:

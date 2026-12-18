@@ -72,7 +72,7 @@ pub fn command(program: &Path) -> Command {
     // Make the resulting settings available to the tab's integrations.
     cmd.env_clear().envs(std::env::vars_os().filter(|(key, _)| login.is_none() || reserved(key)));
     if let Some(login) = login {
-        // A profile can unset a variable too. Only the launcher's own
+        // The shell's startup files can unset a variable too. Only the launcher's own
         // bindings survive independently of what the shell exported.
         cmd.envs(login.exports.iter().map(|(k, v)| (k, v)));
         // And what the agent's own profile gave this Terminal, the last
@@ -95,7 +95,7 @@ pub fn command(program: &Path) -> Command {
 
 fn launch_path(program: &Path, login: Option<&Login>, inherited: &OsStr) -> OsString {
     // The shell gets the original PATH, never a guess about node versions.
-    // Keep additions like Moonship's own folder if a profile replaces PATH.
+    // Keep additions like Moonship's own folder if the shell's startup files replace PATH.
     let path = login.map_or(inherited, |p| p.path.as_os_str());
     let mut dirs: Vec<_> = std::env::split_paths(path).collect();
     let outside = program.parent().filter(|p| !dirs.iter().any(|dir| dir == p));

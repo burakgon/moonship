@@ -2254,7 +2254,7 @@ impl Core {
     }
 
     /// Workspaces and interactive Helpers name the checked agent by its
-    /// absolute path. Read the profile in the new Terminal, keeping the
+    /// absolute path. Read the login shell's startup files in the new Terminal, keeping the
     /// original argv for the Sidebar and Restore. An agent started through
     /// one of the user's profiles is named by its word alone: the launcher
     /// finds the program the profile says, or the agent's own.
