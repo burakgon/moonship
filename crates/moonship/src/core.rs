@@ -2298,6 +2298,15 @@ impl Core {
             use std::os::unix::fs::DirBuilderExt;
             let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(home);
         }
+        // Moonship is set up where the agent keeps its own as it is in its
+        // usual folder: an agent of another account tells how to resume it
+        // too, and is told where it runs.
+        if let Some(start) = &profile
+            && let Some(folder) = &start.keeps
+            && let Some((agent, _)) = crate::profiles::named(&start.id)
+        {
+            crate::agents::follow(agent, folder);
+        }
         let mut start = self.launch_argv(argv, profile.is_some())?;
         // A new workspace's setup runs first, in the same Terminal; a chat
         // runs it as its first step.

@@ -65,7 +65,10 @@ impl Core {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
             ["holding"] => Ok(Reply::Text { text: self.holding() }),
-            ["resumed", agent, id, folder, how @ ..] if how.is_empty() || how == ["chat"] => self.resume_conversation(agent, id, folder, !how.is_empty()),
+            ["resumed", agent, id, folder, how @ ..] if matches!(how, [] | ["chat"] | ["through", _] | ["chat", "through", _]) => {
+                let through = how.last().filter(|_| how.len() >= 2).copied();
+                self.resume_conversation(agent, id, folder, how.first() == Some(&"chat"), through)
+            }
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 self.share_folder(source, title, agent, executable, task, &choice)
@@ -179,13 +182,22 @@ impl Core {
         held.extend(self.resuming.iter().map(|(terminal, (agent, id, _))| (*terminal, *agent, id.clone())));
         let held = held.into_iter().map(|(terminal, agent, id)| format!(r#"{{"terminal":{terminal},"agent":"{agent}","id":{}}}"#, crate::json::quoted(&id)));
         let chats = self.layout.chats().into_iter().map(|(terminal, chat)| format!(r#"{{"terminal":{terminal},"chat":{}}}"#, crate::json::quoted(&chat)));
-        format!(r#"{{"version":1,"held":[{}],"chats":[{}]}}"#, held.collect::<Vec<_>>().join(","), chats.collect::<Vec<_>>().join(","))
+        // Where the profiles have their agents keep their own: the worker
+        // that reads conversations reads them there too, by this one file.
+        let homes: Vec<String> = crate::profiles::read()
+            .homes()
+            .into_iter()
+            .map(|(profile, agent, folder)| format!(r#"{{"profile":{},"agent":"{}","home":{}}}"#, crate::json::quoted(&profile), agent.chat_name(), crate::json::quoted(&folder.to_string_lossy())))
+            .collect();
+        let homes = if homes.is_empty() { String::new() } else { format!(r#","homes":[{}]"#, homes.join(",")) };
+        format!(r#"{{"version":1,"held":[{}],"chats":[{}]{homes}}}"#, held.collect::<Vec<_>>().join(","), chats.collect::<Vec<_>>().join(","))
     }
 
     /// A conversation the worker found closed, resumed in a new Terminal in
     /// its own folder, of the workspace there or of the folder opened as a
-    /// project: by the command ADR 0006 knows, or as a chat.
-    fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, chat: bool) -> Result<Reply, String> {
+    /// project: by the command ADR 0006 knows, or as a chat. `through` is
+    /// the profile whose own folder keeps it, where one does.
+    fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, chat: bool, through: Option<&str>) -> Result<Reply, String> {
         let (Some(trusted), Some(agent)) = (crate::conversations::command(agent, id), crate::conversations::named(agent)) else {
             return Err(crate::conversations::GONE.into());
         };
@@ -194,16 +206,26 @@ impl Core {
         }
         let workspace = self.projects.remember(folder)?;
         let (shell, env) = startup("", "", None, &Default::default())?;
-        // It goes on as the agent was set up: a chat is named so by its
-        // first word, the agent's own program is behind a shell's.
-        let profile = crate::agents::Agent::offered(agent).filter(|_| !chat).and_then(|agent| crate::profiles::read().alone(agent, "").cloned());
-        let theirs: Vec<String> = profile.iter().flat_map(crate::profiles::Profile::environment).map(|(name, _)| name).collect();
+        // It goes on where it is kept: through the profile whose folder has
+        // it, and else as the agent was set up, where that leaves it in its
+        // usual folder. A chat is named so by its first word, with its
+        // profile; the agent's own program is behind a shell's.
+        let profiles = crate::profiles::read();
+        let of = crate::agents::Agent::offered(agent);
+        let profile = match through {
+            Some(named) => Some(profiles.of(named).filter(|profile| Some(profile.agent) == of).cloned().ok_or_else(|| format!("There is no profile called {named} on this computer."))?),
+            None => of.and_then(|agent| profiles.alone(agent, "")).filter(|profile| profile.keeps().is_none()).cloned(),
+        };
+        let theirs: Vec<String> = profile.iter().filter(|_| !chat).flat_map(crate::profiles::Profile::environment).map(|(name, _)| name).collect();
         let argv = match chat {
-            true if crate::chat::resumes_as_chat(agent) => vec![format!("chat:{agent}"), "--resume".into(), id.to_owned()],
+            true if crate::chat::resumes_as_chat(agent) => {
+                let slug = profile.as_ref().filter(|_| through.is_some()).map(|profile| profile.slug.as_str()).filter(|slug| !slug.is_empty());
+                vec![slug.map_or_else(|| format!("chat:{agent}"), |slug| format!("chat:{agent}@{slug}")), "--resume".into(), id.to_owned()]
+            }
             true => return Err(crate::conversations::not_as_chat(agent)),
             false => self.resumed(trusted, &shell, &env, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?,
         };
-        let through = profile.map(|profile| profile.id());
+        let through = profile.filter(|_| !chat).map(|profile| profile.id());
         let terminal = self.open_in(&argv, folder, &env, None, Some(&workspace), through.as_deref().map(crate::profiles::Through::plain)).map_err(|e| match e.kind() {
             std::io::ErrorKind::Other => e.to_string(),
             _ => "Cannot start the shell. Check the settings on this computer.".into(),

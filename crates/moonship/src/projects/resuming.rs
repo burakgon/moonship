@@ -10,8 +10,8 @@ use std::path::Path;
 /// `projects conversations`: every agent's here, newest first, each one
 /// open in a Terminal here with that Terminal.
 pub(super) fn list(mut stream: UnixStream) -> Result<String, String> {
-    let held = held(&mut stream)?;
-    let all = conversations::list();
+    let (held, others) = held(&mut stream)?;
+    let all = conversations::list(&others);
     let chats: Vec<&str> = crate::chat::agents().into_iter().filter(|agent| crate::chat::resumes_as_chat(agent)).collect();
     let told: Vec<String> = all.iter().map(|c| c.json(chats.contains(&c.agent), terminal_of(&held, c.agent, &c.id))).collect();
     Ok(format!(r#"{{"version":1,"conversations":[{}]}}"#, told.join(",")))
@@ -25,8 +25,8 @@ pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool) 
     if conversations::title(agent).is_empty() {
         return Err("Name claude, codex or antigravity, and the id of one of its conversations.".into());
     }
-    let held = held(&mut stream)?;
-    let found = conversations::find(agent, id).ok_or(conversations::GONE)?;
+    let (held, others) = held(&mut stream)?;
+    let found = conversations::find(agent, id, &others).ok_or(conversations::GONE)?;
     if let Some(terminal) = terminal_of(&held, agent, id) {
         return Ok(format!(r#"{{"version":1,"terminal":{terminal},"open":true}}"#));
     }
@@ -47,13 +47,21 @@ pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool) 
     }
     let mut args = vec!["resumed", agent, id, &found.folder];
     args.extend(chat.then_some("chat"));
+    // Kept in a profile's own folder, it goes on through that profile.
+    if !found.profile.is_empty() {
+        args.extend(["through", &found.profile]);
+    }
     exchange(&mut stream, false, &args)
 }
 
+/// A Terminal, the agent in it and the conversation it holds.
+type Held = Vec<(u32, String, String)>;
+
 /// Which conversation each Terminal here holds, with its agent: in an
 /// agent's own program, as its programs told, or in a chat, as the chat's
-/// file says.
-fn held(stream: &mut UnixStream) -> Result<Vec<(u32, String, String)>, String> {
+/// file says. And the folders the profiles of this computer have their
+/// agents keep their own in, as the Core reads them.
+fn held(stream: &mut UnixStream) -> Result<(Held, Vec<conversations::Elsewhere>), String> {
     let text = exchange(stream, false, &["holding"])?;
     let told = J::parse(&text).ok_or(super::UPDATE)?;
     let terminal = |item: &J| item.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
@@ -69,7 +77,9 @@ fn held(stream: &mut UnixStream) -> Result<Vec<(u32, String, String)>, String> {
             held.push((terminal, agent, id));
         }
     }
-    Ok(held)
+    let folder = |item: &J| item.str("home").map(Path::new).filter(|folder| folder.is_absolute()).map(Path::to_owned);
+    let others = told.arr("homes").iter().filter_map(|item| Some(conversations::Elsewhere { profile: item.str("profile")?.to_owned(), agent: item.str("agent")?.to_owned(), folder: folder(item)? }));
+    Ok((held, others.collect()))
 }
 
 fn terminal_of(held: &[(u32, String, String)], agent: &str, id: &str) -> Option<u32> {

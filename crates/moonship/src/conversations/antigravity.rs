@@ -56,7 +56,7 @@ pub(super) fn read(home: &Path, _: &mut Memo, only: Option<&str>) -> Vec<Convers
             }
             None => {
                 let Some(title) = super::titled(words) else { continue };
-                found.insert(id.to_owned(), Conversation { agent: "antigravity", id: id.to_owned(), title, folder: folder.to_owned(), used: at, running: false });
+                found.insert(id.to_owned(), Conversation { agent: "antigravity", id: id.to_owned(), title, folder: folder.to_owned(), used: at, running: false, profile: String::new() });
             }
         }
     }

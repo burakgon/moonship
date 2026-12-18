@@ -78,6 +78,9 @@ pub struct Start {
     pub env: Vec<(String, String)>,
     /// The home of its own, which is to be there.
     pub home: Option<PathBuf>,
+    /// The folder its agent keeps its own in, where that is not its usual
+    /// one: Moonship is set up there as it is in that one.
+    pub keeps: Option<PathBuf>,
 }
 
 /// The profile of the Terminal a new one stands in for, and the arguments
@@ -179,6 +182,18 @@ impl Profile {
     /// The home folder of its own.
     pub fn lives(&self) -> Option<PathBuf> {
         folder(&self.home)
+    }
+
+    /// The folder its agent keeps its own in when it is started through
+    /// it, where the profile moves that: its home, or what the variables it
+    /// names make of it, the last of a name as in the Terminal. None where
+    /// that is the agent's usual folder, and for an agent in whose folder
+    /// Moonship keeps and reads nothing.
+    pub fn keeps(&self) -> Option<PathBuf> {
+        let variable = home_variable(self.agent)?;
+        let variables = self.variables();
+        let last = |name: &str| variables.iter().rev().find(|(known, _)| known == name).map(|(_, value)| PathBuf::from(value)).filter(|folder| folder.is_absolute());
+        last(variable).or_else(|| Some(last("HOME")?.join(if self.agent == Agent::Claude { ".claude" } else { ".codex" })))
     }
 
     /// What it adds to the environment: its home, then what it names.
@@ -390,6 +405,20 @@ impl Profiles {
         }).collect()
     }
 
+    /// The folders the profiles have their agents keep their own in, each
+    /// once, with the first profile that keeps its agent there.
+    pub fn homes(&self) -> Vec<(String, Agent, PathBuf)> {
+        let mut homes: Vec<(String, Agent, PathBuf)> = Vec::new();
+        for profile in &self.list {
+            if let Some(folder) = profile.keeps()
+                && !homes.iter().any(|(_, agent, known)| *agent == profile.agent && *known == folder)
+            {
+                homes.push((profile.id(), profile.agent, folder));
+            }
+        }
+        homes
+    }
+
     /// The profile a Terminal that was started through one goes on through:
     /// the one the file has; or the agent's own, of which the file need say
     /// nothing, where that start was given arguments, which are all it adds.
@@ -437,6 +466,7 @@ impl Profiles {
             argv,
             env: profile.environment_with(extras),
             home: profile.lives(),
+            keeps: profile.keeps(),
         };
         if let Some(through) = through {
             // One that is gone since leaves the agent as it is installed.
@@ -740,7 +770,9 @@ pub fn write(text: &str) -> Result<(), String> {
 pub fn set(id: &str, key: &str, value: &str) -> Result<(), String> {
     let old = text();
     let new = with(&old, id, key, value)?;
-    write(&if old.is_empty() && !new.trim().is_empty() { format!("{HEADER}\n{new}") } else { new })
+    write(&if old.is_empty() && !new.trim().is_empty() { format!("{HEADER}\n{new}") } else { new.clone() })?;
+    left(&old, &new);
+    Ok(())
 }
 
 /// Takes a profile out of the file.
@@ -749,12 +781,34 @@ pub fn remove(id: &str) -> Result<(), String> {
     if Profiles::parse(&old).of(id).is_none() {
         return Err(format!("There is no profile called {id} on this computer."));
     }
-    write(&without(&old, id))
+    let new = without(&old, id);
+    write(&new)?;
+    left(&old, &new);
+    Ok(())
 }
 
-/// The agents installed on this computer.
+/// Takes Moonship out of the folders the profiles of `old` had their agents
+/// keep their own in and those of `new` have none in: nothing of it stays
+/// where it starts an agent no longer.
+fn left(old: &str, new: &str) {
+    let kept = Profiles::parse(new).homes();
+    for (_, agent, folder) in Profiles::parse(old).homes() {
+        if !kept.iter().any(|(_, known, still)| *known == agent && *still == folder) {
+            crate::agents::leave(agent, &folder);
+        }
+    }
+}
+
+/// What runs the agent of profile `id` on this computer, as
+/// `Profiles::runs` tells it.
 pub fn runs(id: &str) -> Result<String, String> {
     read().runs(id)
+}
+
+/// The folders this computer's profiles have their agents keep their own
+/// in.
+pub fn homes() -> Vec<(String, Agent, PathBuf)> {
+    read().homes()
 }
 
 /// The agents installed on this computer.
@@ -1077,6 +1131,15 @@ mod tests {
         // A model alone is chosen with no effort.
         let alone = start(&["agent:claude@work", "--model", "fable"]).unwrap().unwrap();
         assert_eq!((alone.argv, alone.chosen), (argv(&["claude", "--model", "fable"]), vec![("model", "fable".to_owned()), ("effort", String::new())]));
+        // No model, said as an empty word, is the agent's own choice again:
+        // it is told neither, and the profile forgets both with this start,
+        // never before it. A line that is refused beside it makes nothing.
+        for (first, told) in [("agent:claude@work", "claude"), ("chat:claude@work", "chat:claude")] {
+            let default = start(&[first, "--model", ""]).unwrap().unwrap();
+            assert_eq!((default.argv, default.chosen), (argv(&[told]), vec![("model", String::new()), ("effort", String::new())]));
+        }
+        assert!(start(&["agent:claude@work", "--model", "", "--arguments", "fix it"]).is_err());
+        assert!(start(&["agent:claude", "--model", ""]).unwrap().unwrap().chosen.is_empty());
         // An agent the file says nothing of is its own profile.
         let codex = start(&["agent:codex", "--model", "gpt-6", "--effort", "xhigh", "--", "--search"]).unwrap().unwrap();
         assert_eq!((codex.id.as_str(), codex.extras.as_str()), ("codex", "--search"));
@@ -1239,6 +1302,39 @@ mod tests {
         assert_eq!(without(FILE, "pi@quick"), FILE.replace("\n[pi@quick]\nmodel = small\n", ""));
         assert_eq!(without("[codex]\nmodel = x\n", "codex"), "");
         assert_eq!(Profiles::parse(&without(FILE, "claude")).list.len(), 3);
+    }
+
+    #[test]
+    fn where_a_profile_has_its_agent_keep_its_own_is_its_home_or_what_its_variables_make_of_it() {
+        let profiles = Profiles::parse(
+            "[claude]\narguments = --chrome\n\n[claude@work]\nhome = /homes/work\n\n[claude@fast]\nhome = /homes/work\nmodel = haiku\n\n[claude@lab]\nenvironment = HOME=/lab\n\n\
+             [claude@moved]\nhome = /homes/first\nenvironment = CLAUDE_CONFIG_DIR=/homes/last\n\n[claude@odd]\nenvironment = CLAUDE_CONFIG_DIR=relative\n\n\
+             [codex@work]\nhome = /homes/codex\n\n[codex@lab]\nenvironment = HOME=/lab\n\n[pi@lab]\nenvironment = HOME=/lab\n",
+        );
+        assert!(profiles.problems.is_empty(), "{:?}", profiles.problems);
+        let keeps = |id: &str| profiles.of(id).unwrap().keeps().map(|folder| folder.to_string_lossy().into_owned());
+        assert_eq!(keeps("claude"), None);
+        assert_eq!(keeps("claude@work").as_deref(), Some("/homes/work"));
+        assert_eq!(keeps("claude@lab").as_deref(), Some("/lab/.claude"));
+        // The last word, as in the Terminal.
+        assert_eq!(keeps("claude@moved").as_deref(), Some("/homes/last"));
+        assert_eq!(keeps("claude@odd"), None);
+        assert_eq!(keeps("codex@lab").as_deref(), Some("/lab/.codex"));
+        // An agent in whose folder Moonship keeps and reads nothing.
+        assert_eq!(keeps("pi@lab"), None);
+        // Each folder once, with the first profile that keeps its agent there.
+        let homes: Vec<(String, &str, String)> = profiles.homes().into_iter().map(|(id, agent, folder)| (id, agent.name(), folder.to_string_lossy().into_owned())).collect();
+        let named = |id: &str, agent: &'static str, folder: &str| (id.to_owned(), agent, folder.to_owned());
+        assert_eq!(homes, [
+            named("claude@work", "claude", "/homes/work"),
+            named("claude@lab", "claude", "/lab/.claude"),
+            named("claude@moved", "claude", "/homes/last"),
+            named("codex@work", "codex", "/homes/codex"),
+            named("codex@lab", "codex", "/lab/.codex"),
+        ]);
+        // A start through one says where, so that Moonship is set up there.
+        let start = profiles.start(&argv(&["agent:claude@lab"]), None, "").unwrap().unwrap();
+        assert_eq!((start.home, start.keeps), (None, Some(PathBuf::from("/lab/.claude"))));
     }
 
     #[test]

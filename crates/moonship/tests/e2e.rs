@@ -11109,6 +11109,69 @@ fn claude_code_is_told_it_runs_in_moonship_once_the_skill_is_set_up_and_still_co
 }
 
 #[test]
+fn claude_code_of_another_account_is_set_up_as_the_usual_one_is_and_comes_back_in_its_own_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::with_agents();
+    std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
+    let work = home.join("accounts/work");
+    let (usual_skill, usual_hook) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".claude/settings.json"));
+    let (skill, hook) = (work.join("skills/moonship/SKILL.md"), work.join("settings.json"));
+    // The person set Moonship up in Claude Code, and then made a profile
+    // with a login of its own: a folder that is not there yet.
+    assert!(ms.command(&["skill", "setup", "--agent", "claude"]).output().unwrap().status.success());
+    assert_eq!(ms.ok(&["profiles", "add", "claude", "Work"]), "claude@work\n");
+    ms.ok(&["profiles", "set", "claude@work", "home", work.to_str().unwrap()]);
+    assert!(!work.exists());
+    // Its first start makes the folder, its owner's alone, with Moonship
+    // in it as in the usual one: this Claude Code reads its hooks there.
+    let open = ms.command(&["open", "--", "agent:claude@work"]).current_dir(&home).output().unwrap();
+    let a = String::from_utf8(open.stdout).unwrap().trim().to_owned();
+    let reported = |id: &str| ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with(&format!("reported {CONVERSATION}"))));
+    reported(&a);
+    assert_eq!(std::fs::metadata(&work).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read_to_string(&hook).unwrap(), FRESH);
+    assert_eq!(std::fs::read(&skill).unwrap(), std::fs::read(&usual_skill).unwrap());
+    let there = home.display().to_string();
+    let log = || std::fs::read_to_string(home.join("claude-code.log")).unwrap();
+    // The hook it found there told it where it runs, and told Moonship
+    // how to resume it: after a reboot it is back, through its profile.
+    let mut logged = format!("started startup {CONVERSATION} in {there}\nthe hook said: {}\n", told_with_agents(&a, "/moonship", "claude, codex, opencode, pi"));
+    assert_eq!(log(), logged);
+    assert!(ms.ok(&["layout"]).contains(&format!("profile {a} claude@work\n")), "{}", ms.ok(&["layout"]));
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.reboot();
+    let resumed = ms.ok(&["restore"]).trim().to_owned();
+    reported(&resumed);
+    logged += &format!("started resume {CONVERSATION} in {there}\nthe hook said: {}\n", told_with_agents(&resumed, "/moonship", "claude, codex, opencode, pi"));
+    assert_eq!(log(), logged);
+    assert!(ms.ok(&["layout"]).contains(&format!("profile {resumed} claude@work\n")), "{}", ms.ok(&["layout"]));
+    // Every folder is named where Moonship says what it set up, takes it
+    // away, and sets it up again: by its profile.
+    let status = ms.ok(&["skill", "status"]);
+    for line in [format!("claude@work\tfound\tskill\tcurrent\t{}\n", skill.display()), format!("claude@work\tfound\thook\tcurrent\t{}\n", hook.display())] {
+        assert!(status.contains(&line), "{status}");
+    }
+    assert_eq!(skill_with(&ms, &["claude"], &["remove", "--agent", "claude"], &[]), steps(
+        &[("claude", "skill", "removed", &usual_skill), ("claude", "hook", "removed", &usual_hook), ("claude@work", "skill", "removed", &skill), ("claude@work", "hook", "removed", &hook)],
+        &[NOTE_CLAUDE_FORGETS],
+    ));
+    assert!(!skill.exists() && !hook.exists() && !usual_skill.exists() && !usual_hook.exists());
+    assert_eq!(skill_with(&ms, &["claude"], &["setup", "--agent", "claude"], &[]), steps(
+        &[("claude", "skill", "created", &usual_skill), ("claude", "hook", "added", &usual_hook), ("claude@work", "skill", "created", &skill), ("claude@work", "hook", "added", &hook)],
+        &[NOTE_STARTED, NOTE_CLAUDE_RESUMES],
+    ));
+    // A profile that goes takes Moonship out of the folder it kept its
+    // agent in, and leaves the usual one as it is.
+    ms.ok(&["profiles", "remove", "claude@work"]);
+    assert!(!skill.exists() && !hook.exists() && work.is_dir());
+    assert_eq!(std::fs::read_to_string(&usual_hook).unwrap(), FRESH);
+    assert!(usual_skill.exists());
+}
+
+#[test]
 fn every_command_of_the_guide_does_what_the_guide_says() {
     use std::os::unix::fs::PermissionsExt;
     let ms = Moonship::with_agents();

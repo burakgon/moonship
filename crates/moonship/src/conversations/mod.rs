@@ -33,6 +33,41 @@ pub struct Conversation {
     pub used: u64,
     /// A live process holds it: an agent's program, wherever that runs.
     pub running: bool,
+    /// The profile whose folder keeps it, where that is not its agent's
+    /// usual one: it is found, and goes on, through that profile alone.
+    pub profile: String,
+}
+
+/// A folder a profile has an agent keep its own in, conversations among it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Elsewhere {
+    /// The profile's id, as `claude@work`.
+    pub profile: String,
+    /// The agent, as `chatAgents` names it.
+    pub agent: String,
+    pub folder: PathBuf,
+}
+
+/// An agent, a folder it keeps conversations in, and the profile that
+/// folder is of: none for the agent's usual one.
+type Place = (&'static Agent, Option<PathBuf>, String);
+
+/// Every folder conversations are read from: each agent's usual one, then
+/// those of `others`, a folder once whatever it is called.
+fn places(others: &[Elsewhere]) -> Vec<Place> {
+    let usual = AGENTS.iter().map(|agent| (agent, (agent.home)(), String::new())).collect();
+    with_others(usual, others)
+}
+
+fn with_others(mut places: Vec<Place>, others: &[Elsewhere]) -> Vec<Place> {
+    for other in others {
+        let Some(agent) = agent(&other.agent) else { continue };
+        let same = |known: &Path| known == other.folder || known.canonicalize().is_ok_and(|known| other.folder.canonicalize().is_ok_and(|folder| folder == known));
+        if !places.iter().any(|(of, known, _)| of.name == agent.name && known.as_deref().is_some_and(same)) {
+            places.push((agent, Some(other.folder.clone()), other.profile.clone()));
+        }
+    }
+    places
 }
 
 /// An agent whose conversations are found: where it keeps them, how they
@@ -148,19 +183,20 @@ fn memo() -> std::sync::MutexGuard<'static, Memo> {
 }
 
 /// Every agent's conversations here, newest first, at most `MOST`: those
-/// whose folder is gone left out.
-pub fn list() -> Vec<Conversation> {
-    let homes: Vec<_> = AGENTS.iter().map(|agent| (agent, (agent.home)())).collect();
+/// whose folder is gone left out. Also those kept in `others`, the folders
+/// the profiles of this computer have their agents keep their own in.
+pub fn list(others: &[Elsewhere]) -> Vec<Conversation> {
+    let homes = places(others);
     let mut memo = memo();
     list_in(&homes, &mut memo)
 }
 
-fn list_in(homes: &[(&Agent, Option<PathBuf>)], memo: &mut Memo) -> Vec<Conversation> {
+fn list_in(homes: &[Place], memo: &mut Memo) -> Vec<Conversation> {
     let mut all = Vec::new();
-    for (agent, home) in homes {
+    for (agent, home, profile) in homes {
         let Some(home) = home else { continue };
         let read = (agent.read)(home, memo, None);
-        all.extend(read.into_iter().filter(|c| Path::new(&c.folder).is_dir()));
+        all.extend(read.into_iter().filter(|c| Path::new(&c.folder).is_dir()).map(|c| Conversation { profile: profile.clone(), ..c }));
     }
     memo.end();
     all.sort_by_key(|c| std::cmp::Reverse(c.used));
@@ -170,13 +206,15 @@ fn list_in(homes: &[(&Agent, Option<PathBuf>)], memo: &mut Memo) -> Vec<Conversa
 }
 
 /// Says of each which a live process holds.
-fn mark_running(homes: &[(&Agent, Option<PathBuf>)], all: &mut [Conversation]) {
-    let folders: Vec<PathBuf> = homes.iter().filter_map(|(agent, home)| (agent.locks)(home.as_deref()?)).collect();
+fn mark_running(homes: &[Place], all: &mut [Conversation]) {
+    let folders: Vec<PathBuf> = homes.iter().filter_map(|(agent, home, _)| (agent.locks)(home.as_deref()?)).collect();
     let held = Held::look(&folders);
-    for (agent, home) in homes {
+    for (agent, home, profile) in homes {
         let Some(home) = home else { continue };
         let running = (agent.running)(home, &held);
-        for c in all.iter_mut().filter(|c| c.agent == agent.name) {
+        // Each by what its own folder says: another account's knows nothing
+        // of this one's.
+        for c in all.iter_mut().filter(|c| c.agent == agent.name && c.profile == *profile) {
             c.running = running.contains(&c.id);
         }
     }
@@ -184,19 +222,23 @@ fn mark_running(homes: &[(&Agent, Option<PathBuf>)], all: &mut [Conversation]) {
 
 /// The conversation `id` of `agent`, looked up anew: what its agent keeps
 /// of it now, its folder whether or not it is there still.
-pub fn find(agent: &str, id: &str) -> Option<Conversation> {
+///
+/// In its agent's usual folder first, then in `others`: which of them keeps
+/// it says through which profile it goes on, whatever the asker says.
+pub fn find(agent: &str, id: &str, others: &[Elsewhere]) -> Option<Conversation> {
     let agent = self::agent(agent)?;
-    find_in(agent, &(agent.home)()?, id)
+    places(others).into_iter().filter(|(of, ..)| of.name == agent.name).find_map(|(agent, home, profile)| find_in(agent, &home?, &profile, id))
 }
 
-fn find_in(agent: &Agent, home: &Path, id: &str) -> Option<Conversation> {
+fn find_in(agent: &'static Agent, home: &Path, profile: &str, id: &str) -> Option<Conversation> {
     if !crate::resume::uuid(id) {
         return None;
     }
     let mut found = (agent.read)(home, &mut Memo::default(), Some(id));
     found.retain(|c| c.id == id);
     let mut found = found.into_iter().max_by_key(|c| c.used)?;
-    mark_running(&[(agent, Some(home.to_owned()))], std::slice::from_mut(&mut found));
+    profile.clone_into(&mut found.profile);
+    mark_running(&[(agent, Some(home.to_owned()), profile.to_owned())], std::slice::from_mut(&mut found));
     Some(found)
 }
 
@@ -264,6 +306,9 @@ impl Conversation {
         }
         if let Some(terminal) = terminal {
             text += &format!(r#","terminal":{terminal}"#);
+        }
+        if !self.profile.is_empty() {
+            text += &format!(r#","profile":{}"#, quoted(&self.profile));
         }
         text + "}"
     }

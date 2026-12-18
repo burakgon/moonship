@@ -92,6 +92,68 @@ fn conversations_are_listed_newest_first_and_resumed_in_their_own_folder_never_t
 }
 
 #[test]
+fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_through_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    claude(&host.0);
+    // The stand-in also writes down the folder it was told to keep its own in.
+    let program = host.0.join(".local/bin/claude");
+    let wrapper = "#!/bin/sh\necho \"claude $* in $(pwd -P)\" >> \"$HOME/started\"\necho \"${CLAUDE_CONFIG_DIR-usual} $*\" >> \"$HOME/kept\"\nexec /usr/bin/perl \"$HOME/claude.pl\" \"$@\"\n";
+    fs::write(&program, wrapper).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.to_str().unwrap().to_owned();
+    // One conversation of the usual account, two of another, whose
+    // profile has Claude Code keep its own in a folder of its own.
+    let work = host.0.join("work");
+    claude_conversation(&host.0, &orbit, ONE, "Mine", "Mine", 1_797_000_400_000);
+    claude_conversation(&work, &orbit, TWO, "Theirs", "Theirs", 1_797_000_300_000);
+    claude_conversation(&work, &orbit, HELD, "Theirs as a chat", "Theirs as a chat", 1_797_000_200_000);
+    fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{orbit:?}:{{"hasTrustDialogAccepted":true}}}}}}"#)).unwrap();
+    let kept = work.join(".claude");
+    assert_eq!(host.ok(&["profiles", "add", "claude", "Work"]), "claude@work");
+    host.ok(&["profiles", "set", "claude@work", "home", kept.to_str().unwrap()]);
+    // Which profile a Terminal runs in, as the layout tells it.
+    let profile = |terminal: u64| host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix(&format!("profile {terminal} ")).map(str::to_owned));
+    let through = r#","profile":"claude@work""#;
+    let all = |terminals: [&str; 3]| {
+        format!(
+            r#"{{"version":1,"conversations":[{},{},{}]}}"#,
+            listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", terminals[0])),
+            listed("claude", TWO, "Theirs", &orbit, 1_797_000_300_000, &format!("{CHAT}{}{through}", terminals[1])),
+            listed("claude", HELD, "Theirs as a chat", &orbit, 1_797_000_200_000, &format!("{CHAT}{}{through}", terminals[2])),
+        )
+    };
+    assert_eq!(host.ok(&["projects", "conversations"]), all(["", "", ""]));
+    // In a Terminal: by Claude Code's own command, through the profile
+    // that keeps it, whatever the asker knows of profiles.
+    let two = integer(&host.ok(&["projects", "resume", "claude", TWO]), "terminal");
+    until(|| started(&host.0).contains(&format!("claude --resume {TWO} in {orbit}\n")));
+    let said = || fs::read_to_string(host.0.join("kept")).unwrap_or_default();
+    until(|| said().contains(&format!("{} --resume {TWO}\n", kept.display())));
+    assert_eq!(profile(two).as_deref(), Some("claude@work"));
+    // The usual account's goes on as it did.
+    let one = integer(&host.ok(&["projects", "resume", "claude", ONE]), "terminal");
+    until(|| said().contains(&format!("usual --resume {ONE}\n")));
+    assert_eq!(profile(one), None);
+    // As a chat: what was said in the other account's folder is there.
+    let chat = integer(&host.ok(&["projects", "resume", "claude", HELD, "chat"]), "terminal");
+    let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &chat.to_string(), "--json"]).stdout).into_owned();
+    until(|| read().contains("Theirs as a chat"));
+    assert_eq!(profile(chat).as_deref(), Some("claude@work"));
+    let at = |terminal: u64| format!(r#","terminal":{terminal}"#);
+    until(|| host.ok(&["projects", "conversations"]) == all([&at(one), &at(two), &at(chat)]));
+    // Its profile gone, the folder is read no longer: what it keeps is
+    // not offered, and not found by one who still has its id.
+    host.ok(&["close", &two.to_string()]);
+    host.ok(&["close", &chat.to_string()]);
+    host.ok(&["profiles", "remove", "claude@work"]);
+    until(|| host.ok(&["projects", "conversations"]) == format!(r#"{{"version":1,"conversations":[{}]}}"#, listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", at(one)))));
+    assert_eq!(host.fails(&["projects", "resume", "claude", TWO]), "moonship: That conversation is no longer there.\n");
+}
+
+#[test]
 fn a_conversation_that_cannot_be_resumed_says_why_in_plain_words() {
     let host = Host::new();
     claude(&host.0);

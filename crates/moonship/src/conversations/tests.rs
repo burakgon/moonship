@@ -173,7 +173,7 @@ fn a_list_asked_for_again_reads_only_what_changed_and_leaves_out_what_has_no_fol
     let first = home.claude(&orbit, ONE, &[person(&orbit, "First words")]);
     home.claude(&gone, TWO, &[person(&gone, "Its folder goes")]);
     std::fs::remove_dir(&gone).unwrap();
-    let homes = [(agent("claude"), Some(claude.clone()))];
+    let homes = [(agent("claude"), Some(claude.clone()), String::new())];
     let mut memo = Memo::default();
     assert_eq!(titles(&list_in(&homes, &mut memo)), [(ONE, "First words")]);
     // Unreadable now, but as long and as old as it was: not read again.
@@ -324,8 +324,49 @@ fn a_title_is_one_line_of_at_most_120_characters_that_shows() {
 }
 
 #[test]
+fn another_accounts_conversations_are_listed_with_the_profile_that_keeps_them_and_found_through_it() {
+    let home = Home::new("accounts");
+    let orbit = home.folder("Orbit");
+    let (usual, work) = (home.0.join("claude"), home.0.join("work"));
+    home.claude(&orbit, ONE, &[person(&orbit, "Mine")]);
+    // Another account's folder, as a profile has Claude Code keep its own.
+    let theirs = home.claude(&orbit, TWO, &[person(&orbit, "Theirs")]);
+    let moved = work.join("projects").join(theirs.parent().unwrap().file_name().unwrap());
+    std::fs::create_dir_all(&moved).unwrap();
+    std::fs::rename(&theirs, moved.join(format!("{TWO}.jsonl"))).unwrap();
+    let other = |profile: &str, agent: &str, folder: &Path| Elsewhere { profile: profile.into(), agent: agent.into(), folder: folder.to_owned() };
+    // A folder is read once: not again for a second profile that keeps its
+    // agent there, nor where it is the usual one, nor for an agent that is
+    // none.
+    let others = [other("claude@work", "claude", &work), other("claude@fast", "claude", &work), other("claude@same", "claude", &usual), other("gpt@x", "gpt", &work)];
+    let places = with_others(vec![(agent("claude"), Some(usual.clone()), String::new())], &others);
+    assert_eq!(places.iter().map(|(_, folder, profile)| (folder.clone().unwrap(), profile.as_str())).collect::<Vec<_>>(), [(usual.clone(), ""), (work.clone(), "claude@work")]);
+    let listed = || {
+        let mut all = list_in(&places, &mut Memo::default());
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        all
+    };
+    assert_eq!(listed().iter().map(|c| (c.id.as_str(), c.title.as_str(), c.profile.as_str())).collect::<Vec<_>>(), [(ONE, "Mine", ""), (TWO, "Theirs", "claude@work")]);
+    // What runs is said by each account's own folder, of its own alone.
+    let own = std::process::id();
+    home.write(&format!("work/sessions/{own}.json"), &format!(r#"{{"pid":{own},"sessionId":"{TWO}","cwd":"/w","kind":"interactive","name":"x"}}"#));
+    assert_eq!(listed().iter().map(|c| c.running).collect::<Vec<_>>(), [false, true]);
+    home.write(&format!("claude/sessions/{own}.json"), &format!(r#"{{"pid":{own},"sessionId":"{TWO}","cwd":"/w","kind":"interactive","name":"x"}}"#));
+    std::fs::remove_file(work.join(format!("sessions/{own}.json"))).unwrap();
+    assert_eq!(listed().iter().map(|c| c.running).collect::<Vec<_>>(), [false, false]);
+    // Looked up anew, it is found where it is kept, with the profile it
+    // goes on through, and told so in a key a reader of before leaves.
+    let found = |id: &str| places.iter().find_map(|(agent, folder, profile)| find_in(agent, folder.as_deref()?, profile, id));
+    assert_eq!(found(ONE).map(|c| c.profile), Some(String::new()));
+    assert_eq!(found(THREE), None);
+    let theirs = found(TWO).unwrap();
+    assert_eq!(theirs.profile, "claude@work");
+    assert!(theirs.json(true, Some(7)).ends_with(r#","chat":true,"terminal":7,"profile":"claude@work"}"#), "{}", theirs.json(true, Some(7)));
+}
+
+#[test]
 fn a_conversation_is_told_with_where_it_is_open() {
-    let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, running: true };
+    let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, running: true, profile: String::new() };
     assert_eq!(c.json(true, Some(4)), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000,"chat":true,"running":true,"terminal":4}}"#));
     assert_eq!(Conversation { running: false, ..c.clone() }.json(false, None), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000}}"#));
     assert_eq!(command("claude", ONE), Some(vec!["claude".into(), "--resume".into(), ONE.into()]));

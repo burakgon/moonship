@@ -48,7 +48,7 @@ pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conv
             let record = records.get(&id)?;
             let (folder, _) = memo.of(record, |_| Some((folder(record)?, String::new())))?;
             let used = std::fs::metadata(record).ok()?.modified().ok().map_or(0, super::ms);
-            Some(Conversation { agent: "codex", title: super::titled(&name)?, id, folder, used, running: false })
+            Some(Conversation { agent: "codex", title: super::titled(&name)?, id, folder, used, running: false, profile: String::new() })
         })
         .collect()
 }
