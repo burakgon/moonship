@@ -53,7 +53,17 @@ impl Viewer {
         }
     }
 
+    /// The card hangs from the "+" it was opened under, wherever the strip
+    /// has it since: a title that changes moves it.
+    pub(super) fn follow_plus(&mut self) {
+        let plus = self.bar.as_ref().and_then(|bar| bar.place_of(Button::Add));
+        if let Some(card) = &mut self.new_tab_card {
+            card.follow(plus);
+        }
+    }
+
     pub(super) fn new_tab_input(&mut self, view: View, event: &Event) -> bool {
+        self.follow_plus();
         let Some(card) = &mut self.new_tab_card else { return false };
         // What it offers is of the computer it opened on.
         if !card.connection.same(&self.connection) {

@@ -732,3 +732,19 @@ fn a_start_from_the_options_changes_nothing_of_its_profile_before_it_is_there_an
     assert_eq!(sets.len(), 1, "{asked}");
     assert!(sets[0].contains(" arguments ") && !asked.split(' ').any(|word| word == "model" || word == "effort"), "{asked}");
 }
+
+/// The card hangs from the "+" also where the strip moves it while it is
+/// open: a title that changes makes its tab wider.
+#[test]
+fn the_card_hangs_from_the_plus_where_a_longer_title_moved_it() {
+    let host = Client::new();
+    let mut app = window(&host);
+    until(|| app.new_tab().len() > 3);
+    let plus = line(&mut app, "button new-tab ");
+    let opened = line(&mut app, "new-tab list ");
+    host.ok(&["rename", "1", "A title much longer than Shell"]);
+    until(|| line(&mut app, "button new-tab ") != plus);
+    let x = |line: &str| line.split(' ').nth(2).unwrap().parse::<i32>().unwrap();
+    let (under, moved) = (line(&mut app, "new-tab list "), line(&mut app, "button new-tab "));
+    assert_eq!(x(&under), x(&moved), "opened {opened} under {plus}; now {under} / {moved}");
+}

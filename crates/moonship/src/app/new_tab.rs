@@ -498,6 +498,13 @@ pub struct NewTab {
 }
 
 impl NewTab {
+    /// Opened under the "+", it hangs from it where the strip has it now.
+    pub fn follow(&mut self, plus: Option<Rect>) {
+        if let (Some(under), Some(plus)) = (self.list.under.as_mut(), plus) {
+            *under = plus;
+        }
+    }
+
     /// Opens on the profile started last from this window, under the "+"
     /// where it was pressed; asks the computer for its profiles as they are
     /// now, and what their plans have left.

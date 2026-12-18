@@ -3342,6 +3342,7 @@ impl Viewer {
 
     fn draw(&mut self, view: View) {
         self.sync_explorer(view);
+        self.follow_plus();
         // The window is called after the Terminal with keys, as Terminal.app's,
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
         // and VoiceOver.
@@ -3912,7 +3913,10 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::Computers as isize));
                 reply(Ok(()));
             }
-            ["describe"] => reply_text(&self.describe()),
+            ["describe"] => {
+                self.follow_plus();
+                reply_text(&self.describe())
+            }
             ["menus"] => match view.menus() {
                 Ok(menus) => reply_text(&menus),
                 Err(reason) => reply(Err(reason)),
