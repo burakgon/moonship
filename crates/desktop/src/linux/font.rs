@@ -46,6 +46,32 @@ library!(c"libpangocairo-1.0.so.0",
     g_free(p: Ptr);
 );
 
+/// One thread at a time in Pango and Cairo. Cairo keeps ten font files
+/// open, and closes one that seems to be at rest when another is wanted:
+/// it decides that without the lock of whoever is reading the file, so two
+/// threads that measure text at once can crash in it. The App measures on
+/// one thread, its tests on many.
+struct Alone {
+    _held: Option<std::sync::MutexGuard<'static, ()>>,
+}
+
+thread_local! {
+    static INSIDE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn alone() -> Alone {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Whoever is inside already goes on: a font measures as it is made.
+    let first = INSIDE.try_with(|inside| inside.replace(inside.get() + 1) == 0).unwrap_or(true);
+    Alone { _held: first.then(|| ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)) }
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        let _ = INSIDE.try_with(|inside| inside.set(inside.get().saturating_sub(1)));
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Bitmap {
     pub width: usize,
@@ -68,6 +94,7 @@ struct Face {
 
 impl Drop for Face {
     fn drop(&mut self) {
+        let _alone = alone();
         unsafe {
             g_object_unref(self.context);
             pango_font_description_free(self.desc);
@@ -82,6 +109,7 @@ fn families() -> Result<Vec<(String, bool)>, String> {
     if handle(c"libpangocairo-1.0.so.0") == 0 {
         return Err("PangoCairo is required for font selection".into());
     }
+    let _alone = alone();
     let mut list: *mut Ptr = ptr::null_mut();
     let mut count = 0;
     let mut result = Vec::new();
@@ -113,6 +141,7 @@ impl Font {
         if handle(c"libpangocairo-1.0.so.0") == 0 {
             return Err("install PangoCairo for desktop fonts".into());
         }
+        let _alone = alone();
         // SAFETY: the context and font description are owned by the face.
         let face = unsafe {
             let context = pango_font_map_create_context(pango_cairo_font_map_get_default());
@@ -227,6 +256,7 @@ impl Font {
     }
     /// Byte offsets immediately after each wrapped line of a paragraph.
     pub fn line_ends(&self, text: &str, width: f64) -> Option<Vec<usize>> {
+        let _alone = alone();
         let line = self.line(text)?;
         let mut ends = Vec::new();
         // SAFETY: this layout owns a copy of the text. Its iterator is freed
@@ -252,6 +282,7 @@ impl Font {
     }
 
     pub fn line(&self, s: &str) -> Option<Line> {
+        let _alone = alone();
         let bytes = s.len().try_into().ok()?;
         // SAFETY: layout takes a copy of the text and the font description.
         let layout = unsafe {
@@ -276,12 +307,14 @@ pub struct Line {
 
 impl Drop for Line {
     fn drop(&mut self) {
+        let _alone = alone();
         unsafe { g_object_unref(self.layout) };
     }
 }
 
 impl Line {
     pub fn bounds(&self) -> (f64, f64, f64) {
+        let _alone = alone();
         let (mut w, mut h) = (0, 0);
         // SAFETY: layout is live, and both integers are writable.
         unsafe {
@@ -292,6 +325,7 @@ impl Line {
     }
 
     pub fn truncated(self, width: f64, font: &Font) -> Option<Self> {
+        let _alone = alone();
         if width <= 0. {
             return None;
         }
@@ -319,6 +353,7 @@ impl Line {
         if width == 0 || height == 0 || width > 16384 || height > 16384 {
             return Bitmap::default();
         }
+        let _alone = alone();
         let stride = if color { width * 4 } else { width.next_multiple_of(4) };
         let mut data = vec![0u8; stride * height];
         let top = height as f64 - pen.1;
