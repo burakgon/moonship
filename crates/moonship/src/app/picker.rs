@@ -135,23 +135,27 @@ impl Picker {
         (self.at, self.top, self.hover) = (0, 0., None);
     }
 
-    /// Where everything goes for the `count` rows found of `all` there are.
+    /// Where everything goes for the `count` rows found of `all` there are:
+    /// as many as there are, up to as many of all as fit.
     pub fn lay_out(&self, size: (usize, usize), scale: f64, (count, all): (usize, usize), button: Option<&str>) -> Layout {
         let px = |n: f64| (n * scale).round() as i32;
         let foot = if button.is_some() { px(FOOT) } else { 0 };
         let full = px(FIELD) + 2 * px(PAD) + foot;
-        // The card keeps its height while something is typed and the rows
-        // get fewer, and shows no half rows.
         let high = match self.under {
             Some(under) => size.1 as i32 - (under.y + under.height + px(6.)) - px(8.),
             None => size.1 as i32 - 2 * px(8.),
         };
         let room = ((high - full) / px(ROW)).clamp(1, ROWS as i32) as usize;
-        let most = all.clamp(room.min(4), room);
-        let card = match self.under {
-            Some(under) => place_under(size, scale, full + px(ROW) * most as i32, under),
-            None => place(size, scale, full + px(ROW) * most as i32),
+        let tallest = all.clamp(room.min(4), room);
+        let tall = match self.under {
+            Some(under) => place_under(size, scale, full + px(ROW) * tallest as i32, under),
+            None => place(size, scale, full + px(ROW) * tallest as i32),
         };
+        // As tall as the rows found, up to all of them that fit, and with
+        // none the line that says so: its top stays where the tallest has
+        // it, as something is typed, and only its foot moves. No half rows.
+        let most = count.clamp(1, tallest);
+        let card = Rect { height: (full + px(ROW) * most as i32).min(tall.height), ..tall };
         let field = Rect { height: px(FIELD), ..card };
         let list = Rect { x: card.x + px(PAD), y: field.y + field.height + px(PAD), width: card.width - 2 * px(PAD), height: px(ROW) * most as i32 };
         let top = (self.top.clamp(0., count.saturating_sub(most) as f64)).round() as usize;
@@ -500,6 +504,35 @@ mod tests {
         assert_eq!(picker.chosen(&lay(&picker)), Some(11));
         picker.step(-100, &lay(&picker));
         assert_eq!(picker.chosen(&lay(&picker)), Some(1), "never the heading above it");
+    }
+
+    #[test]
+    fn a_card_is_as_tall_as_its_rows_and_its_top_stays_where_it_is() {
+        for scale in [1., 2.] {
+            for (w, h) in [(560., 380.), (1280., 800.)] {
+                let size = ((w * scale) as usize, (h * scale) as usize);
+                let px = |n: f64| (n * scale).round() as i32;
+                let picker = Picker::default();
+                let card = |found: usize, all: usize, button: Option<&str>| picker.lay_out(size, scale, (found, all), button).card;
+                let (none, two, many) = (card(0, usize::MAX, None), card(2, usize::MAX, None), card(40, usize::MAX, None));
+                // The field and the one line that says there is nothing.
+                assert_eq!(none.height, px(FIELD) + 2 * px(PAD) + px(ROW), "{w}x{h}");
+                assert_eq!(two.height, px(FIELD) + 2 * px(PAD) + 2 * px(ROW), "{w}x{h}");
+                // Never taller than all that fit, as it was.
+                let room = ((size.1 as i32 - 2 * px(8.) - px(FIELD) - 2 * px(PAD)) / px(ROW)).clamp(1, ROWS as i32);
+                assert_eq!(many.height, px(FIELD) + 2 * px(PAD) + room * px(ROW), "{w}x{h}");
+                assert!(none.y == many.y && two.y == many.y, "{w}x{h}: {none} {two} {many}");
+                // A foot goes with it; a list of a few is never as tall as
+                // more of them.
+                let (one, five) = (card(1, 5, Some("Open")), card(5, 5, Some("Open")));
+                assert_eq!((one.y, one.height), (five.y, five.height - 4 * px(ROW)), "{w}x{h}");
+                assert_eq!(card(9, 5, None).height, card(5, 5, None).height, "{w}x{h}");
+            }
+        }
+        // Hung from a button, its top is under the button whatever its rows.
+        let picker = Picker { under: Some(Rect { x: 775, y: 24, width: 56, height: 56 }), ..Picker::default() };
+        let (none, many) = (picker.lay_out((2560, 1600), 2., (0, 40), None).card, picker.lay_out((2560, 1600), 2., (40, 40), None).card);
+        assert!(none.y == many.y && none.height < many.height, "{none} {many}");
     }
 
     #[test]

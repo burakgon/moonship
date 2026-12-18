@@ -161,6 +161,37 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
 }
 
 #[test]
+fn the_list_to_resume_from_is_as_tall_as_its_conversations_and_its_top_stays() {
+    let host = Client::new();
+    claude(&host.0);
+    let orbit = folder(&host, "Orbit");
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = window(&host);
+    app.ask("command 83");
+    see(&mut app, "\nsearch-note 0 0 0 0 No conversations to resume here yet");
+    // The field and the line that says so.
+    let none = list_card(&mut app);
+    assert_eq!(none[3], list_height(none[2], 0), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    // As many rows as there are, and never more than fit: those scroll.
+    let now = now();
+    let mut made = 0;
+    for (more, rows) in [(2, 2), (10, 10)] {
+        for n in made..made + more {
+            let id = format!("6f1d3c2a-8b4e-4f5a-9c7d-{n:012x}");
+            claude_conversation(&host.0, &orbit, &id, "Draw it", &format!("Picker step {n}"), now - (n + 1) * MINUTE);
+        }
+        made += more;
+        app.ask("command 83");
+        listed(&mut app, rows);
+        let card = list_card(&mut app);
+        assert_eq!((card[1], card[3]), (none[1], list_height(card[2], rows)), "{}", app.scene());
+        send_key(&mut app, ESCAPE, 0);
+    }
+    assert_eq!(made, 12);
+}
+
+#[test]
 fn search_finds_conversations_by_their_words_a_few_among_the_rest_and_antigravity_too() {
     let host = Client::new();
     let (orbit, ..) = made_up(&host);

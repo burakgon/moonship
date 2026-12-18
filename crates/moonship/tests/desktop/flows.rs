@@ -50,6 +50,24 @@ mod talking;
 #[path = "upkeep.rs"]
 mod upkeep;
 
+/// The rectangle of the card of a list in front, as the scene tells it.
+#[track_caller]
+fn list_card(app: &mut App) -> [i32; 4] {
+    let scene = app.scene();
+    let line = scene.lines().find_map(|line| line.strip_prefix("picker card ")).unwrap_or_else(|| panic!("no list in\n{scene}"));
+    let mut numbers = line.split(' ').map(|n| n.parse().unwrap());
+    std::array::from_fn(|_| numbers.next().unwrap())
+}
+
+/// How tall a list's card `width` wide is with its field over `rows`, or
+/// over the line that says there are none: its width, 620 points, tells
+/// its scale.
+fn list_height(width: i32, rows: usize) -> i32 {
+    let scale = f64::from(width) / 620.;
+    let px = |n: f64| (n * scale).round() as i32;
+    px(54.) + 2 * px(8.) + rows.max(1) as i32 * px(36.)
+}
+
 fn first_workspace(list: &str) -> &str {
     list.split_once("\"workspaces\":[{\"id\":\"")
         .unwrap()
