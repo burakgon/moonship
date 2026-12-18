@@ -1705,24 +1705,45 @@ mod tests {
     }
 
     #[test]
-    fn the_page_and_its_popover_draw_rings_and_tiles_by_the_pickers_marks() {
-        use crate::app::theme::{DARK, LIGHT, OLED};
+    fn the_bars_chips_the_popover_the_page_and_the_picker_draw_an_accounts_ring_and_tile_by_one_function() {
+        use crate::app::{
+            agent_picker::{AgentPicker, Offers},
+            foot::{self, Foot},
+            theme::{DARK, LIGHT, OLED},
+        };
         let mut page = lab();
         page.choose(Pick::Profile("claude@work".into()));
+        let section = &page.sections[0];
+        let (connection, profiles) = (section.connection.clone(), section.profiles.clone().unwrap_or_default());
+        let mut chips = Foot::default();
+        chips.tell("local", foot::plans(&profiles, |id| connection.reading(id)));
+        chips.lay_out((2720, 1700), 2., None);
+        let popover = super::super::usage::Popover::new("local".into(), "This Mac".into(), connection.clone(), profiles.clone(), None, Rect { x: 600, y: 1640, width: 200, height: 40 }, 1630);
+        let picker = AgentPicker::lab(connection.clone(), Offers { profiles: Some(profiles.clone()), ..Offers::default() });
+        // Each account that tells what it has left: Claude Code, Work, Codex.
+        let left = vec![12, 81, 59];
         for theme in [&OLED, &DARK, &LIGHT] {
-            let mut drawn = Vec::new();
-            page.draw((2720, 1700), 2., theme, &mut drawn);
-            let (rings, tiles) = super::super::rings_and_tiles(&drawn, theme, 2.);
-            // A ring of what is left on each row that tells it.
-            assert_eq!(rings, [12, 81, 59]);
-            // A tile on each row and the chosen account's at the top.
-            assert!(tiles.iter().filter(|agent| **agent == Agent::Claude).count() >= 3 && tiles.contains(&Agent::OpenCode), "{tiles:?}");
-            // The popover's blocks: a tile each.
-            let section = &page.sections[0];
-            let popover = super::super::usage::Popover::new("local".into(), "This Mac".into(), section.connection.clone(), section.profiles.clone().unwrap_or_default(), None, Rect { x: 600, y: 1640, width: 200, height: 40 }, 1630);
-            let mut drawn = Vec::new();
-            popover.draw((2720, 1700), 2., theme, &mut drawn);
-            assert_eq!(super::super::rings_and_tiles(&drawn, theme, 2.).1, [Agent::Claude, Agent::Claude, Agent::Codex]);
+            let drawn = |draw: &dyn Fn(&mut Vec<Mark<'_>>)| {
+                let mut marks = Vec::new();
+                draw(&mut marks);
+                super::super::rings_and_tiles(&marks, theme, 2.)
+            };
+            let (rings, tiles) = drawn(&|marks| chips.marks(None, theme, marks, 2.));
+            assert_eq!((rings, tiles), (left.clone(), vec![Agent::Claude, Agent::Claude, Agent::Codex]), "the chips");
+            // The popover's blocks: a tile each; their limits are bars.
+            assert_eq!(drawn(&|marks| popover.draw((2720, 1700), 2., theme, marks)).1, [Agent::Claude, Agent::Claude, Agent::Codex], "the popover");
+            // A ring on each row of the list, a tile on each row and atop the
+            // chosen account.
+            let (rings, tiles) = drawn(&|marks| {
+                page.draw((2720, 1700), 2., theme, marks);
+            });
+            assert_eq!(rings, left, "the page");
+            assert!(tiles.iter().filter(|agent| **agent == Agent::Claude).count() >= 3 && tiles.contains(&Agent::OpenCode), "the page: {tiles:?}");
+            let (rings, tiles) = drawn(&|marks| {
+                picker.draw((2720, 1700), 2., theme, marks);
+            });
+            assert_eq!(rings, left, "the picker");
+            assert!(tiles.starts_with(&[Agent::Claude, Agent::Claude, Agent::Codex]), "the picker: {tiles:?}");
         }
     }
 

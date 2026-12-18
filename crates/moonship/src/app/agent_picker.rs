@@ -469,6 +469,12 @@ impl AgentPicker {
         this
     }
 
+    /// Wide over `offers`, as tests of other parts draw it.
+    #[cfg(test)]
+    pub fn lab(connection: Connection, offers: Offers) -> Self {
+        Self::new(connection, offers, Use::Open { wide: true }, Rect::default())
+    }
+
     fn new(connection: Connection, offers: Offers, use_: Use, under: Rect) -> Self {
         Self {
             connection,

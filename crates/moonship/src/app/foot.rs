@@ -678,25 +678,6 @@ mod tests {
         assert_eq!((almost.number(), almost.tone), ("0%".into(), Tone::Warning));
     }
 
-    #[test]
-    fn a_chip_draws_its_tile_and_ring_by_the_pickers_marks() {
-        use crate::app::theme::{DARK, LIGHT, OLED};
-        let profiles = [profile("claude", Agent::Claude, ""), profile("claude@work", Agent::Claude, "Work"), profile("codex", Agent::Codex, "")];
-        let reading = |id: &str| match id {
-            "claude" => Some(left(&[(Kind::Week, "", 88.)], Some(0))),
-            "claude@work" => Some(left(&[(Kind::Week, "", 19.)], Some(0))),
-            _ => Some(left(&[(Kind::Week, "", 41.)], Some(0))),
-        };
-        let mut foot = Foot::default();
-        foot.tell("local", plans(&profiles, reading));
-        foot.lay_out((2720, 1700), 2., None);
-        for theme in [&OLED, &DARK, &LIGHT] {
-            let mut drawn = Vec::new();
-            foot.marks(None, theme, &mut drawn, 2.);
-            assert_eq!(super::super::agents::rings_and_tiles(&drawn, theme, 2.), (vec![12, 81, 59], vec![Agent::Claude, Agent::Claude, Agent::Codex]));
-        }
-    }
-
     fn plans_of(told: Told) -> Plan {
         plans(&[profile("claude", Agent::Claude, "")], |_| Some(told.clone())).remove(0)
     }
