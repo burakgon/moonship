@@ -49,10 +49,28 @@ pub(super) fn score(word: &str, name: &str, place: &str, more: &str) -> Option<u
     }
 }
 
-/// Whether the letters of `word` come in `text` in their order.
+/// Whether the letters of `word` come in `text` in their order, each after
+/// the first right after the one before it or at the start of a word: "gst"
+/// is "git status", but "ren" is not "work in a terminal", where they only
+/// stand somewhere.
 fn in_order(word: &str, text: &str) -> bool {
-    let mut letters = text.chars();
-    word.chars().all(|wanted| letters.any(|c| c == wanted))
+    let text: Vec<char> = text.chars().collect();
+    let begins = |at: usize| text[at].is_alphanumeric() && (at == 0 || !text[at - 1].is_alphanumeric());
+    let mut letters = word.chars();
+    let Some(first) = letters.next() else { return true };
+    // Where the letters so far can end: an earlier choice may be the one
+    // that goes on, so every place is kept.
+    let mut ends: Vec<bool> = text.iter().map(|&c| c == first).collect();
+    for wanted in letters {
+        let mut before = false;
+        let mut next = vec![false; text.len()];
+        for at in 0..text.len() {
+            next[at] = text[at] == wanted && ((at > 0 && ends[at - 1]) || (before && begins(at)));
+            before |= ends[at];
+        }
+        ends = next;
+    }
+    ends.contains(&true)
 }
 
 /// Retain grapheme boundaries when matching normalized Unicode.
@@ -93,5 +111,53 @@ pub(super) fn search_line(
         {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(word: &str, name: &str) -> Option<usize> {
+        score(&fold(word), &fold(name), "", "")
+    }
+
+    #[test]
+    fn letters_in_their_order_count_only_where_they_follow_or_begin_a_word() {
+        assert_eq!(found("nw", "New workspace"), Some(5));
+        assert_eq!(found("cc", "Claude Code"), Some(5));
+        assert_eq!(found("gst", "git status"), Some(5));
+        // An earlier place of a letter can be the one that goes on.
+        assert_eq!(found("gst", "gs git status"), Some(5));
+        // Letters that only stand somewhere in it in their order.
+        assert_eq!(found("ren", "Claude Code · Work in a Terminal"), None);
+        assert_eq!(found("ren", "Work in a Terminal"), None);
+        assert_eq!(found("wrk", "New workspace"), None);
+        // Where it belongs, by the same rule.
+        assert_eq!(score("ob", "x", "orbit board", ""), Some(6));
+        assert_eq!(score("ob", "x", "orange tablet", ""), None);
+    }
+
+    #[test]
+    fn letters_of_other_scripts_are_letters_too() {
+        assert_eq!(found("yça", "Yeni Çalışma Alanı"), Some(5));
+        assert_eq!(found("yçl", "Yeni Çalışma Alanı"), None);
+        assert_eq!(found("нрп", "Новое рабочее пространство"), Some(5));
+        assert_eq!(found("нвр", "Новое рабочее пространство"), None);
+        assert_eq!(found("νχε", "Νέος χώρος εργασίας"), Some(5));
+        // Where words have no space between them, a letter follows.
+        assert_eq!(found("作業", "新しい作業スペース"), Some(2));
+        assert_eq!(found("新作", "新しい作業スペース"), None);
+    }
+
+    #[test]
+    fn a_row_found_by_an_earlier_rank_keeps_it() {
+        assert_eq!(found("ren", "Rename Tab"), Some(0));
+        assert_eq!(found("tab", "Rename Tab"), Some(1));
+        assert_eq!(found("nam", "Rename Tab"), Some(2));
+        assert_eq!(score("orb", "skip idle frames", "orbit", ""), Some(3));
+        assert_eq!(score("ren", "settings", "moonship", "preferences"), Some(4));
+        assert_eq!(score("rbit", "skip idle frames", "orbit", ""), Some(4));
+        assert_eq!(found("sif", "Skip idle frames"), Some(5));
     }
 }
