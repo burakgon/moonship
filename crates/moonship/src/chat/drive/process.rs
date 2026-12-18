@@ -396,27 +396,37 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
             Err(_) => break,
         }
     }
+    let started = |pid| sys::process(pid).map(|p| p.started);
+    // The program is gone: what carries the chat's mark of any run is read
+    // now, before a program of the chat started again may start an agent
+    // of its own, which carries the mark too and is not left by this one.
+    let gone: Vec<(sys::Pid, u64)> = match said.as_slice() {
+        b"rest" | b"end" => Vec::new(),
+        _ => marked(&format!("{chat}/")).into_iter().filter_map(|(pid, _)| Some((pid, started(pid)?))).collect(),
+    };
     // A group is the agent's only while a process in it carries the mark
     // or was seen in it: its number may name another by now.
     let marked_group = marked(run).iter().any(|&(_, g)| g == group);
-    let ours = || (marked_group && sys::process(group).is_some()) || still_ours(&seen, |pid| sys::process(pid).map(|p| p.started)).contains(&group);
-    if ours() {
+    let ours = |seen: &std::collections::HashMap<sys::Pid, u64>| (marked_group && sys::process(group).is_some()) || still_ours(seen, started).contains(&group);
+    if ours(&seen) {
         let _ = sys::signal_group(group, sys::SIGTERM);
         let until = Instant::now() + GRACE;
-        while Instant::now() < until && ours() {
+        while Instant::now() < until && ours(&seen) {
             std::thread::sleep(Duration::from_millis(50));
+            // What it starts as it leaves descends from it.
+            note(group, leader, &mut seen);
         }
-        if ours() {
+        if ours(&seen) {
             let _ = sys::signal_group(group, sys::SIGKILL);
         }
     }
-    // What carries the mark is the chat's by the mark itself, read just now;
-    // what was noted, only while it is the very process noted.
-    let started = |pid| sys::process(pid).map(|p| p.started);
+    // What carries this run's mark is the chat's by the mark itself, read
+    // just now; what was read when the program was gone, and what was
+    // noted, only while it is the very process read or noted.
     let left: Vec<sys::Pid> = match said.as_slice() {
         b"rest" => Vec::new(),
         b"end" => marked(run).into_iter().map(|(pid, _)| pid).chain(still_ours(&seen, started)).collect(),
-        _ => marked(&format!("{chat}/")).into_iter().map(|(pid, _)| pid).chain(still_ours(&seen, started)).collect(),
+        _ => gone.into_iter().filter(|&(pid, at)| started(pid) == Some(at)).map(|(pid, _)| pid).chain(still_ours(&seen, started)).collect(),
     };
     for pid in left {
         let _ = sys::signal_process(pid, sys::SIGKILL);
