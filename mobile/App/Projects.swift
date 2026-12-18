@@ -156,10 +156,8 @@ final class Projects {
                 groups.append(Group(id: root, name: item.project))
             }
             guard let i = roots[root] else { continue }
-            let members = item.terminals.filter { positions[$0] != nil }
-                .sorted { positions[$0, default: 0] < positions[$1, default: 0] }
-            grouped.formUnion(members)
-            let row = Row(workspace: item, folder: item.folder, terminals: members)
+            let row = Self.row(item, positions: positions)
+            grouped.formUnion(row.terminals)
             groups[i].workspaces.append(row)
             rows.append(row)
         }
@@ -195,6 +193,14 @@ final class Projects {
         if ungrouped != remaining { ungrouped = remaining }
         last = last.filter { positions[$0.value] != nil }
         if let current = host.selected { remember(current) }
+    }
+
+    /// A workspace with those of its Terminals that are open, in the order
+    /// of their tabs (`positions`: each one's place in the computer's order).
+    static func row(_ item: ProjectWorkspace, positions: [TerminalID: Int]) -> Row {
+        let members = item.terminals.filter { positions[$0] != nil }
+            .sorted { positions[$0, default: 0] < positions[$1, default: 0] }
+        return Row(workspace: item, folder: item.folder, terminals: members)
     }
 
     // Keep the folder's simple name until another project on this

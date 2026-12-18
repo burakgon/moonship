@@ -19,6 +19,12 @@ public enum AgentName {
         facts.app == "claude-code" ? "claude" : facts.app.isEmpty ? facts.program : facts.app
     }
     public static func title(_ facts: Facts) -> String { title(program(facts)) }
+    /// The agent's maker's name, where it is one Moonship knows: the program
+    /// its mark is found by, and what people call it.
+    public static func maker(_ facts: Facts) -> (program: String, title: String)? {
+        let program = program(facts)
+        return known(program).map { (program == "antigravity" ? "agy" : program, $0) }
+    }
     public static let interactive = ["claude", "codex", "opencode", "pi", "agy"]
     /// The name a chat knows an agent by: Antigravity's program is agy.
     public static func chatName(_ program: String) -> String { program == "agy" ? "antigravity" : program }

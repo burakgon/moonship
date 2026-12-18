@@ -92,6 +92,55 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     }
 }
 
+@Test func aSidebarEndsWithSinceWhenEachAgentIsAsItIsAndTheClockThatSaysSo() throws {
+    func sidebar(_ data: Data) throws -> Sidebar {
+        guard case .sidebar(let layout) = try Reply.decode(data) else { throw BridgeFailure.malformed }
+        return layout
+    }
+    var head = Writer()
+    head.tag(13, 2, 0, 7, 0, 9, 0, 0, 0, 8)
+    head.u64(17)
+    head.u64(32)
+    head.u32(0)
+    head.u32(0)
+    // A computer before 0.24 says nothing of it: there is no age.
+    let before = try sidebar(head.data)
+    #expect(before.since.isEmpty && before.clock == 0 && before.follows)
+    var told = head
+    told.u32(3)
+    for (id, since) in [(7, 5000), (12, 4000), (9, 4400)] as [(UInt32, UInt64)] {
+        told.u32(id)
+        told.u64(since)
+    }
+    told.u64(5060)
+    // A Terminal the list hasn't is left out; the rest stands.
+    let now = try sidebar(told.data)
+    #expect(now.since == [7: 5000, 9: 4400] && now.clock == 5060)
+    #expect(now.ordered == before.ordered && now.talks == before.talks)
+    // What a computer to come writes after the clock is left unread.
+    var more = told
+    more.u32(1)
+    more.string("later")
+    #expect(try sidebar(more.data) == now)
+    // Cut anywhere inside it, or one Terminal twice: refused, as the rest is.
+    for cut in 1..<(told.data.count - head.data.count) {
+        #expect(throws: BridgeFailure.malformed) { try Reply.decode(told.data.dropLast(cut)) }
+    }
+    var twice = head
+    twice.u32(2)
+    for _ in 0..<2 {
+        twice.u32(7)
+        twice.u64(5000)
+    }
+    twice.u64(5060)
+    #expect(throws: BridgeFailure.malformed) { try Reply.decode(twice.data) }
+    // A count the bytes cannot hold.
+    var torn = head
+    torn.u32(9)
+    torn.u64(5060)
+    #expect(throws: BridgeFailure.malformed) { try Reply.decode(torn.data) }
+}
+
 @Test @MainActor func projectsIncludePlainFoldersWithNoTerminals() async throws {
     var sent = [Data]()
     let bridge = Bridge(send: { sent.append($0) }, stop: {})

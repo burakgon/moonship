@@ -1,0 +1,504 @@
+import Foundation
+import MoonshipBridge
+
+/// What goes on in a workspace or a Terminal, by how much it asks of the
+/// person. The same order as the desktop's.
+enum WorkspaceState: Int, Comparable {
+    case quiet, done, working, waiting, failed
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+}
+
+/// What the list knows of one computer: its workspaces, Terminals and
+/// Sidebar as they came, and what this phone remembers of them. The rows
+/// are made from this alone (`sidebar/list.rs` on the desktop), so that
+/// the tests and the page show the same.
+@MainActor struct ListComputer {
+    /// Its workspaces, in its order, each with its Terminals in the order
+    /// of their tabs.
+    var rows: [Projects.Row]
+    var facts: [TerminalID: Facts]
+    var layout: Sidebar
+    /// The Terminal open here.
+    var selected: TerminalID?
+    var starts: [Starting] = []
+    /// What a project is called here, by its folder, where two of one name
+    /// need more to tell them apart.
+    var names: [String: String] = [:]
+    /// The Terminal used last in each workspace.
+    var last: [Data: TerminalID] = [:]
+    /// The account, whose home is told as `~`.
+    var user = ""
+    /// What a computer without Moonship's projects calls its one row.
+    var plain: (name: String, aside: String)?
+    var words = ChatWords.shared
+
+    private static let shells: Set<String> = [
+        "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh",
+    ]
+
+    static func state(_ facts: Facts?, unseen: Set<TerminalID>) -> WorkspaceState {
+        guard let facts, facts.exitStatus == nil, !facts.status.isEmpty || facts.questions > 0 else { return .quiet }
+        switch facts.attentionStatus {
+        case "working": return .working
+        case "blocked": return .waiting
+        case "error": return .failed
+        case "done" where unseen.contains(facts.id): return .done
+        default: return .quiet
+        }
+    }
+
+    func state(of id: TerminalID) -> WorkspaceState { Self.state(facts[id], unseen: layout.unseen) }
+
+    /// The home folder of the account as `~`, where it can be told.
+    func abbreviate(_ path: String) -> String {
+        for home in ["/Users/" + user, "/home/" + user, user == "root" ? "/root" : nil].compactMap({ $0 })
+        where !user.isEmpty && (path == home || path.hasPrefix(home + "/")) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+
+    /// One line of what a Terminal's program or agent says. A chat's line is
+    /// the engine's, which the engine writes: in the phone's language.
+    func says(_ id: TerminalID) -> String {
+        guard let facts = facts[id] else { return "" }
+        let folder = abbreviate(facts.folder)
+        let agent = !facts.status.isEmpty || facts.questions > 0
+        if !agent && !facts.conversation {
+            // An agent typed to a shell that has reported nothing yet has nothing to say.
+            if !facts.app.isEmpty { return "" }
+            let shell = facts.name.isEmpty && (facts.title.isEmpty || facts.title == facts.program)
+            return shell && Self.shells.contains(facts.program) ? folder : facts.displayName
+        }
+        if facts.exitStatus != nil { return String(localized: "Ended") }
+        let said =
+            switch (facts.attentionKind, facts.questions) {
+            case ("question", 1): String(localized: "There’s a question for you")
+            case ("question", 2...): String(localized: "There are questions for you")
+            // The computer's words for an agent that asks to trust its folder.
+            case _ where facts.message == "Asks whether you trust this folder":
+                String(localized: "Asks whether you trust this folder")
+            default: facts.message
+            }
+        let message =
+            said.split(whereSeparator: \.isNewline).lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        if !message.isEmpty {
+            // A Terminal's line is its agent's own, which no table knows.
+            let local = layout.chats[id] != nil ? words.local(message) : message
+            guard local == message else { return local }
+            // What an agent asks is a sentence, however it writes it.
+            guard state(of: id) == .waiting, let first = message.first else { return message }
+            return first.uppercased() + message.dropFirst()
+        }
+        switch (facts.attentionStatus, facts.attentionKind) {
+        // A bell says no more than that.
+        case ("blocked", _) where facts.inferred: return String(localized: "Wants your attention")
+        case ("blocked", "auth"): return String(localized: "Sign in to continue")
+        case ("blocked", "permission"): return String(localized: "Needs your approval")
+        case ("blocked", _): return String(localized: "Needs your answer")
+        case ("error", _): return String(localized: "Stopped with an error")
+        default: return facts.displayName.isEmpty ? folder : facts.displayName
+        }
+    }
+
+    /// Whether a Terminal has a row: the agents, from the moment they are
+    /// opened until their tab is closed, and any other program while it
+    /// wants the person.
+    func followed(_ id: TerminalID) -> Bool {
+        guard let facts = facts[id] else { return false }
+        let named = AgentName.maker(facts) != nil || facts.program == "moonship"
+        return named || facts.conversation || !facts.status.isEmpty && !facts.inferred || state(of: id) != .quiet
+            || layout.unseen.contains(id)
+    }
+
+    /// A Helper is listed while it works, asks something or has an answer
+    /// nobody read, and while it is the one open here.
+    func helperShows(_ id: TerminalID) -> Bool {
+        let facts = facts[id]
+        let plain = facts.map { $0.status.isEmpty && !$0.conversation } ?? false
+        return selected == id || state(of: id) != .quiet || layout.unseen.contains(id)
+            || facts?.exitStatus == nil && plain
+    }
+
+    /// For how long the agent in a Terminal has been as it is, by `now` on
+    /// the computer's clock.
+    private func ago(_ id: TerminalID, now: UInt64?) -> Int? {
+        guard let now, let since = layout.since[id] else { return nil }
+        return Int(clamping: now >= since ? now - since : 0)
+    }
+
+    private func mark(_ id: TerminalID) -> String? { facts[id].flatMap(AgentName.maker)?.program }
+
+    private func name(_ id: TerminalID) -> String { ReviewSource.visible(facts[id]?.displayName ?? "Terminal \(id)") }
+
+    private func agent(_ id: TerminalID, now: UInt64?) -> ListAgent {
+        let name = name(id)
+        var line = says(id)
+        if facts[id]?.exitStatus != nil { line = String(localized: "Ended") }
+        // One that said nothing is told of by its maker's name, if the row
+        // does not say that already.
+        if line == name || line.isEmpty {
+            let maker = facts[id].flatMap(AgentName.maker)?.title
+            line = maker.flatMap { $0 == name ? nil : $0 } ?? ""
+        }
+        return ListAgent(
+            id: id, mark: mark(id), name: name, line: ReviewSource.visible(line), ago: ago(id, now: now),
+            state: state(of: id), inferred: facts[id]?.inferred == true)
+    }
+
+    /// Those a Helper opened, and theirs, in the order of the list.
+    private func helpers(of id: TerminalID) -> [TerminalID] {
+        let order = layout.ordered
+        var found = [TerminalID]()
+        var stack = [id]
+        while let opener = stack.popLast() {
+            let children = order.filter { layout.parents[$0] == opener }
+            found += children
+            stack += children.reversed()
+        }
+        return order.filter(found.contains)
+    }
+
+    /// The workspaces in the order of the list: those of a project together,
+    /// its own folder first, and those that hold a pinned Terminal before
+    /// the rest. `now` is the computer's clock, where it told one.
+    func entries(now: UInt64? = nil) -> [ListEntry] {
+        let root = { (row: Projects.Row) in row.workspace?.root ?? row.folder }
+        var roots = [(root: String, rows: [Projects.Row])]()
+        for row in rows {
+            if let at = roots.firstIndex(where: { $0.root == root(row) }) {
+                roots[at].rows.append(row)
+            } else {
+                roots.append((root(row), [row]))
+            }
+        }
+        let hues = Computer.hues(roots.map { ($0.root, $0.rows[0].project) })
+        let order = Dictionary(layout.ordered.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let pinned = { (row: Projects.Row) in
+            row.terminals.filter(layout.pins.contains).compactMap { order[$0] }.min() ?? Int.max
+        }
+        for at in roots.indices {
+            roots[at].rows = roots[at].rows.enumerated().sorted {
+                (!Self.own($0.element) ? 1 : 0, pinned($0.element), $0.offset)
+                    < (!Self.own($1.element) ? 1 : 0, pinned($1.element), $1.offset)
+            }.map(\.element)
+        }
+        if !layout.pins.isEmpty {
+            roots = roots.enumerated().sorted {
+                ($0.element.rows.map(pinned).min() ?? .max, $0.offset) < ($1.element.rows.map(pinned).min() ?? .max, $1.offset)
+            }.map(\.element)
+        }
+        var entries = [ListEntry]()
+        for (_, rows) in roots {
+            for (at, row) in rows.enumerated() {
+                // One folder stands for its project: any other is a row under it.
+                entries.append(entry(row, hue: hues[root(row)] ?? 0, own: at == 0 && Self.own(row), now: now))
+            }
+        }
+        // Two names under one project that begin alike keep their ends.
+        var first = 0
+        while first < entries.count {
+            let end = entries[first...].firstIndex { $0.root != entries[first].root } ?? entries.count
+            let names = entries[first..<end].flatMap { $0.agents.map(\.name) }
+            for at in first..<end {
+                for (n, agent) in entries[at].agents.enumerated() {
+                    var others = names
+                    others.remove(at: others.firstIndex(of: agent.name) ?? 0)
+                    entries[at].agents[n].shared = others.map { Self.alike(agent.name, $0) }.max() ?? 0
+                }
+            }
+            first = end
+        }
+        // One on its way stands where it will be: last of its project.
+        for start in starts {
+            let source = start.order.source
+            let entry = ListEntry(
+                row: Projects.Row(workspace: nil, folder: source.root, terminals: []), start: start,
+                root: source.root, project: ReviewSource.visible(names[source.root] ?? source.project),
+                name: ReviewSource.visible(start.order.name), aside: ReviewSource.visible(source.project),
+                letters: Computer.letters(source.project), hue: hues[source.root] ?? 0, own: false, closed: false,
+                pinned: false, agents: [], helpers: [], line: start.failure ?? String(localized: "Starting…"), ago: nil,
+                state: start.failure == nil ? .working : .failed, inferred: false, last: nil)
+            let last = entries.lastIndex { $0.root == source.root }
+            entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
+        }
+        return entries
+    }
+
+    /// Whether a workspace is its project's own folder.
+    private static func own(_ row: Projects.Row) -> Bool {
+        guard let item = row.workspace else { return true }
+        return item.folder.utf8.elementsEqual(item.root.utf8) || item.name == item.project
+    }
+
+    /// How many characters two names have in common from the start.
+    static func alike(_ a: String, _ b: String) -> Int {
+        zip(a, b).prefix { $0 == $1 }.count
+    }
+
+    private func entry(_ row: Projects.Row, hue: Int, own: Bool, now: UInt64?) -> ListEntry {
+        let listed = Set(layout.ordered)
+        let open = row.terminals.filter { listed.contains($0) || facts[$0] != nil }
+        let tabs = open.filter { layout.parents[$0].map { !open.contains($0) } ?? true }
+        let last = last[row.id].flatMap { open.contains($0) ? $0 : nil } ?? tabs.first ?? open.first
+        // The one that asks most of the person speaks for the workspace. Of
+        // two that ask the same, the last used does.
+        let speaks = open.max { (state(of: $0), $0 == last ? 1 : 0) < (state(of: $1), $1 == last ? 1 : 0) }
+        let agents = tabs.filter(followed).map { agent($0, now: now) }
+        let helpers = tabs.flatMap(helpers(of:)).filter(helperShows).map { id in
+            let name = name(id)
+            let line = says(id)
+            var opener = layout.parents[id]
+            while let at = opener, !agents.contains(where: { $0.id == at }) { opener = layout.parents[at] }
+            return ListHelper(
+                id: id, mark: mark(id), under: opener, name: name, line: line == name ? "" : ReviewSource.visible(line),
+                state: state(of: id), inferred: facts[id]?.inferred == true)
+        }
+        let item = row.workspace
+        let project = ReviewSource.visible(names[item?.root ?? row.folder] ?? row.project)
+        let name: String
+        let aside: String
+        if let plain {
+            (name, aside) = plain
+        } else if let item {
+            name = own ? project : ReviewSource.visible(item.name)
+            aside = own ? ReviewSource.visible(item.branch) : project
+        } else {
+            (name, aside) = (project, "")
+        }
+        let line = speaks.map(says).flatMap { $0.isEmpty ? nil : $0 } ?? abbreviate(row.folder)
+        return ListEntry(
+            row: row, root: item?.root ?? row.folder, project: plain?.name ?? project, name: name, aside: aside,
+            letters: Computer.letters(row.project), hue: hue, own: own, closed: tabs.isEmpty,
+            pinned: row.terminals.contains(where: layout.pins.contains), agents: agents, helpers: helpers,
+            line: ReviewSource.visible(line), ago: speaks.flatMap { followed($0) ? ago($0, now: now) : nil },
+            state: speaks.map(state(of:)) ?? .quiet, inferred: speaks.flatMap { facts[$0]?.inferred } == true,
+            last: last)
+    }
+}
+
+/// An agent in a tab of a workspace, or another program there while it
+/// wants the person.
+struct ListAgent: Identifiable {
+    let id: TerminalID
+    /// The program its maker's mark goes by; none for any other.
+    let mark: String?
+    let name: String
+    /// How much of its name it shares with another one's in its project.
+    var shared = 0
+    let line: String
+    /// For how many seconds it has been as it is, where that is known.
+    let ago: Int?
+    let state: WorkspaceState
+    let inferred: Bool
+    /// Whether there is something for the second line of its row.
+    var says: Bool { !line.isEmpty || ago != nil }
+}
+
+/// A Helper at work, under the agent that opened it.
+struct ListHelper: Identifiable {
+    let id: TerminalID
+    let mark: String?
+    /// The agent whose row it stands under, if that has one.
+    let under: TerminalID?
+    let name, line: String
+    let state: WorkspaceState
+    let inferred: Bool
+}
+
+/// A workspace as the list shows it.
+struct ListEntry: Identifiable {
+    let row: Projects.Row
+    /// One on its way, or one that failed to start.
+    var start: Starting?
+    var id: Data { start.map { Data($0.id.uuidString.utf8) } ?? row.id }
+    /// The folder of its project, and what that is called.
+    let root, project: String
+    let name: String
+    /// Its branch, or the project it belongs to.
+    let aside: String
+    let letters: String
+    let hue: Int
+    /// It is the project's own folder, which the project's heading stands
+    /// for, and not made for one task.
+    let own: Bool
+    /// No tab is open: the workspace is saved on the computer.
+    let closed: Bool
+    let pinned: Bool
+    /// In the order of their tabs.
+    var agents: [ListAgent]
+    let helpers: [ListHelper]
+    /// What the one that asks most of the person says, since when, and how
+    /// it goes: as if there were no other.
+    let line: String
+    let ago: Int?
+    let state: WorkspaceState
+    let inferred: Bool
+    /// The Terminal used last.
+    let last: TerminalID?
+
+    /// Whether its agents have rows of their own. A workspace made for a
+    /// task is called by what its one agent is at: that needs no second row.
+    var spreads: Bool { agents.count > (own ? 0 : 1) }
+    /// The agent whose row is the workspace's own.
+    var one: ListAgent? { spreads ? nil : agents.first }
+    /// Whether the row of a task has a second line: for what its one agent
+    /// says, and for news of any other program.
+    var says: Bool { one.map(\.says) ?? (agents.isEmpty && state != .quiet) }
+}
+
+/// What a folded project tells in its heading.
+struct ListSum {
+    var agents = 0
+    var state = WorkspaceState.quiet
+    var inferred = false
+    /// Where a press goes: to the one that wants the person.
+    var wants: TerminalID?
+}
+
+/// The rows the list shows, from the top down.
+struct ListRow: Identifiable {
+    enum Kind: Equatable {
+        /// The heading of a project, by its first workspace.
+        case project
+        /// A workspace made for a task: its row, or its name over its agents.
+        case task
+        case agent(Int)
+        case helper(Int)
+    }
+    let kind: Kind
+    /// The workspace it is of.
+    let entry: Int
+    /// How far in it stands.
+    let deep: Int
+    let id: String
+}
+
+/// The page of one computer: its workspaces, and the rows shown of them.
+struct ListPage {
+    let entries: [ListEntry]
+    let rows: [ListRow]
+
+    /// `folded`: the folders of the projects folded here. What is typed in
+    /// the search finds projects, workspaces, agents and Helpers; while it
+    /// finds, nothing is folded. `computer` is the computer's name, which
+    /// finds all of it.
+    init(
+        _ entries: [ListEntry], folded: Set<String> = [], search: CommandSearch = CommandSearch(""),
+        computer: String = "", found: (TerminalID) -> Bool = { _ in false }
+    ) {
+        self.entries = entries
+        var rows = [ListRow]()
+        var first = 0
+        while first < entries.count {
+            let end = Self.end(entries, first)
+            let head = entries[first]
+            let heading = ListRow(kind: .project, entry: first, deep: 0, id: "p" + head.root)
+            if search.isEmpty {
+                rows.append(heading)
+                if !folded.contains(head.root) {
+                    for at in first..<end { rows += Self.rows(of: entries[at], at) }
+                }
+            } else {
+                let whole =
+                    search.score(head.project, "\(computer) \(head.own ? head.aside : "") \(head.root)") != nil
+                var shown = [ListRow]()
+                for at in first..<end {
+                    let entry = entries[at]
+                    let all = Self.rows(of: entry, at)
+                    let named =
+                        !entry.own
+                        && search.score(entry.name, "\(computer) \(entry.aside) \(entry.row.branch) \(entry.row.folder)")
+                            != nil
+                    // A Terminal without a row of its own is found by its workspace's.
+                    let rowless = entry.row.terminals.contains { id in
+                        found(id) && !entry.agents.contains { $0.id == id } && !entry.helpers.contains { $0.id == id }
+                    }
+                    if whole || named || rowless && !entry.own {
+                        shown += all
+                        continue
+                    }
+                    let hits = all.filter { row in
+                        switch row.kind {
+                        case .agent(let n): Self.finds(entry.agents[n], search) || found(entry.agents[n].id)
+                        case .helper(let n): Self.finds(entry.helpers[n], search) || found(entry.helpers[n].id)
+                        // A task of one agent is that agent's row.
+                        case .task: entry.one.map { Self.finds($0, search) || found($0.id) } ?? false
+                        case .project: false
+                        }
+                    }
+                    // The name of a task stands over the agents found in it.
+                    if let task = all.first, task.kind == .task, !hits.isEmpty, hits.first?.kind != .task {
+                        shown.append(task)
+                    }
+                    shown += hits
+                }
+                if whole || !shown.isEmpty { rows += [heading] + shown }
+            }
+            first = end
+        }
+        self.rows = rows
+    }
+
+    private static func finds(_ agent: ListAgent, _ search: CommandSearch) -> Bool {
+        search.score(agent.name, "\(agent.line) \(agent.mark.map(AgentName.title) ?? "")") != nil
+    }
+
+    private static func finds(_ helper: ListHelper, _ search: CommandSearch) -> Bool {
+        search.score(helper.name, "\(helper.line) \(helper.mark.map(AgentName.title) ?? "")") != nil
+    }
+
+    /// Where the project of the workspace at `first` ends.
+    private static func end(_ entries: [ListEntry], _ first: Int) -> Int {
+        entries[first...].firstIndex { $0.root != entries[first].root } ?? entries.count
+    }
+
+    /// The rows a workspace has under its project's heading.
+    private static func rows(of entry: ListEntry, _ at: Int) -> [ListRow] {
+        // The agents of a task that has several stand under its name.
+        let step = entry.own || !entry.spreads ? 0 : 1
+        let helpers = { (under: (ListHelper) -> Bool) in
+            entry.helpers.indices.filter { under(entry.helpers[$0]) }.map {
+                ListRow(kind: .helper($0), entry: at, deep: step + 1, id: "h\(entry.helpers[$0].id)")
+            }
+        }
+        var rows = [ListRow]()
+        if !entry.own {
+            rows.append(ListRow(kind: .task, entry: at, deep: 0, id: "t" + entry.id.base64EncodedString()))
+        }
+        guard entry.spreads else { return rows + helpers { _ in true } }
+        for (n, agent) in entry.agents.enumerated() {
+            rows.append(ListRow(kind: .agent(n), entry: at, deep: step, id: "a\(agent.id)"))
+            rows += helpers { $0.under == agent.id }
+        }
+        return rows + helpers { $0.under == nil }
+    }
+
+    /// The workspaces of the project whose heading is at `first`.
+    func project(_ first: Int) -> ArraySlice<ListEntry> { entries[first..<Self.end(entries, first)] }
+
+    /// Whether there is anything under the heading of a project.
+    func folds(_ first: Int) -> Bool {
+        let block = project(first)
+        return block.count > 1 || block.contains { !$0.own || $0.spreads || !$0.helpers.isEmpty }
+    }
+
+    /// All that goes on in a project, told as one.
+    func sum(_ first: Int) -> ListSum {
+        var sum = ListSum()
+        for entry in project(first) {
+            sum.agents += entry.agents.count
+            let all =
+                entry.agents.map { ($0.id, $0.state, $0.inferred) } + entry.helpers.map { ($0.id, $0.state, $0.inferred) }
+            for (id, state, inferred) in all where state > sum.state {
+                (sum.state, sum.inferred) = (state, inferred)
+                sum.wants = state == .working ? nil : id
+            }
+            if entry.agents.isEmpty && entry.state > sum.state {
+                (sum.state, sum.inferred) = (entry.state, entry.inferred)
+            }
+        }
+        return sum
+    }
+}

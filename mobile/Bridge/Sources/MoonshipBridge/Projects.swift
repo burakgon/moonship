@@ -77,6 +77,15 @@ public struct ProjectCatalog: ProjectResponse {
         conversations = try list.decodeIfPresent(Bool.self, forKey: .conversations) == true
     }
 
+    /// A catalog as a computer writes it, read for a connection of its own:
+    /// its workspaces can't be asked for on any other.
+    public init(reading json: Data) throws {
+        let decoder = JSONDecoder()
+        decoder.userInfo[ProjectID.key] = UUID()
+        self = try decoder.decode(Self.self, from: json)
+        try validate()
+    }
+
     func validate() throws {
         guard workspaces.count <= 1024 else { throw BridgeFailure.overflow }
         var ids = Set<ProjectID>()

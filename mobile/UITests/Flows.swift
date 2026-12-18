@@ -3546,6 +3546,137 @@ final class Flows: XCTestCase {
         app.descendants(matching: .any)[identifier].firstMatch
     }
 
+    /// The window's scene of 0.24 (MS_TEST_SCENE=list): orbit with four
+    /// agents in its own folder, a task with two Helpers and one that failed,
+    /// atlas with one done, notes with a shell only.
+    private func startScene(large: Bool = false) throws -> XCUIElement {
+        guard ["list", "more"].contains(ProcessInfo.processInfo.environment["MS_TEST_SCENE"]) else {
+            throw XCTSkip("Use the window's scene (MS_TEST_SCENE=list).")
+        }
+        try start(large: large, list: true)
+        let orbit = app.buttons["workspace-row-orbit"].firstMatch
+        XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
+        return orbit
+    }
+
+    private var agentRows: XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
+    }
+
+    private var helperRows: XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'helper-'"))
+    }
+
+    private func counted(_ query: XCUIElementQuery, _ count: Int) {
+        let shown = expectation(for: NSPredicate(format: "count == %d", count), evaluatedWith: query)
+        wait(for: [shown], timeout: 10)
+    }
+
+    func testTheListShowsEveryAgentUnderItsProject() throws {
+        _ = try startScene()
+        // A screen too short for all of it makes only the rows it shows.
+        if app.frame.height > 800 {
+            counted(agentRows, 5)
+            counted(helperRows, 2)
+            for name in ["workspace-row-Skip idle frames", "workspace-row-Flaky test", "workspace-row-atlas",
+                "workspace-row-notes"]
+            {
+                XCTAssertTrue(app.buttons[name].exists, app.debugDescription)
+            }
+            let asks = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Release 0.24 notes'")).firstMatch
+            XCTAssertTrue((asks.value as? String ?? "").hasPrefix("Waiting for you"), asks.debugDescription)
+        }
+        capture("The list", fold: false)
+    }
+
+    func testTheListAtTheLargestType() throws {
+        _ = try startScene(large: true)
+        capture("The list at the largest type", fold: false)
+    }
+
+    /// Agents typed in a shell, with long names alike to near their ends
+    /// (MS_TEST_SCENE=more).
+    func testTheListKeepsTheEndsOfNamesAlike() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_SCENE"] == "more" else {
+            throw XCTSkip("Use the scene with ledger (MS_TEST_SCENE=more).")
+        }
+        _ = try startScene()
+        button("fold-orbit").tap()
+        let ledger = app.buttons["workspace-row-ledger"].firstMatch
+        XCTAssertTrue(ledger.waitForExistence(timeout: 10), app.debugDescription)
+        let alike = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Rework how old invoices'"))
+        counted(alike, 2)
+        capture("Names alike", fold: false)
+        button("fold-orbit").tap()
+    }
+
+    func testAFoldedProjectStaysFoldedAndAnAgentOpensItsTerminal() throws {
+        var orbit = try startScene()
+        counted(agentRows, 5)
+        let fold = button("fold-orbit")
+        XCTAssertEqual(fold.label, "Fold")
+        fold.tap()
+        // What is under it goes; atlas's agent stays.
+        counted(agentRows, 1)
+        counted(helperRows, 0)
+        XCTAssertFalse(app.buttons["workspace-row-Skip idle frames"].exists)
+        XCTAssertTrue((orbit.value as? String ?? "").contains("6 agents"), orbit.debugDescription)
+        capture("Folded", fold: false)
+        // Folded on this phone, also when the app opens again.
+        app.terminate()
+        orbit = try startScene()
+        counted(agentRows, 1)
+        XCTAssertEqual(button("fold-orbit").label, "Show")
+        // Its name opens the one that wants the person most: the one that failed.
+        orbit.tap()
+        let failed = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'terminal-canvas-' AND value CONTAINS %@",
+                "The sandbox refused the network")
+        ).firstMatch
+        XCTAssertTrue(failed.waitForExistence(timeout: 10), app.debugDescription)
+        showList()
+        button("fold-orbit").tap()
+        counted(agentRows, 5)
+        capture("Shown again", fold: false)
+        // A long press on the heading offers what it did, and folding.
+        orbit.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Fold project"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["New tab"].exists, app.debugDescription)
+        capture("The project's menu", fold: false)
+        app.buttons["Fold project"].tap()
+        counted(agentRows, 1)
+        button("fold-orbit").tap()
+        counted(agentRows, 5)
+        // An agent's, never opened on this phone: its tab's own menu.
+        let resting = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Why do frames drop'")).firstMatch
+        let restingID = resting.identifier
+        resting.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Rename tab…"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Close tab"].exists, app.debugDescription)
+        capture("An agent's menu", fold: false)
+        // Renamed from there, the row is called so.
+        app.buttons["Rename tab…"].tap()
+        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Tab name'")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.tap()
+        field.typeText("Frames on resize")
+        button("Save").tap()
+        let renamed = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Frames on resize'")).firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(renamed.identifier, restingID)
+        // An agent's row opens its Terminal.
+        let review = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Review of render.rs'")).firstMatch
+        XCTAssertTrue(review.exists, app.debugDescription)
+        let id = review.identifier.replacingOccurrences(of: "agent-row-", with: "")
+        review.tap()
+        let canvas = app.descendants(matching: .any)["terminal-canvas-" + id].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10), app.debugDescription)
+        let said = NSPredicate(format: "value CONTAINS %@", "Two findings, both in the resize path")
+        wait(for: [expectation(for: said, evaluatedWith: canvas)], timeout: 10)
+        capture("Its Terminal", fold: false)
+    }
+
     func testWorkspacesListOpensAWorkspaceAndTheEdgeSwipeComesBack() throws {
         try start(list: true)
         let rows = app.descendants(matching: .any).matching(
@@ -4318,7 +4449,7 @@ final class Flows: XCTestCase {
     }
 
     /// How many texts in the chat say exactly these words: the list's rows,
-    /// which show a workspace's last line, aside.
+    /// which show what an agent says, aside.
     /// A chat's words as VoiceOver says them: who said them first.
     private func spoken(_ words: String) -> NSPredicate {
         NSPredicate(format: "label == %@ OR label ENDSWITH %@", words, " said, " + words)
@@ -4326,7 +4457,10 @@ final class Flows: XCTestCase {
 
     private func count(_ words: String) -> Int {
         let exact = spoken(words)
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
+        let rows = app.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'workspace-row-' OR identifier BEGINSWITH 'agent-row-'"
+                    + " OR identifier BEGINSWITH 'helper-'"))
         return app.staticTexts.matching(exact).count - rows.descendants(matching: .staticText).matching(exact).count
     }
 

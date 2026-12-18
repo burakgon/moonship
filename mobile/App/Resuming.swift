@@ -129,7 +129,8 @@ enum ResumeCopy {
     static func message(_ sentence: String, words: ChatWords = .shared) -> String { words.local(sentence) }
 }
 
-/// How long ago a conversation was last used, in the window's short words.
+/// How long ago a conversation was last used, or since when an agent is as
+/// it is, in the window's short words.
 enum ConversationAge {
     private static func minutes(_ used: UInt64, _ now: Date) -> Int {
         let ago = (now.timeIntervalSince1970 * 1000 - Double(used)) / 60_000
@@ -139,8 +140,16 @@ enum ConversationAge {
 
     /// "12m", "3h", "2d", "5w"; "12 dk", "3 sa", "2 gün", "5 hf".
     static func words(used: UInt64, now: Date = .now, bundle: Bundle = .main) -> String {
-        let minutes = minutes(used, now)
-        return switch minutes {
+        words(minutes: minutes(used, now), bundle: bundle)
+    }
+
+    /// The same for `seconds`, and "now" ("şimdi") under a minute.
+    static func words(seconds: Int, bundle: Bundle = .main) -> String {
+        seconds < 60 ? String(localized: "now", bundle: bundle) : words(minutes: seconds / 60, bundle: bundle)
+    }
+
+    private static func words(minutes: Int, bundle: Bundle) -> String {
+        switch minutes {
         case ..<60: String(localized: "\(minutes)m", bundle: bundle)
         case ..<1440: String(localized: "\(minutes / 60)h", bundle: bundle)
         case ..<10080: String(localized: "\(minutes / 1440)d", bundle: bundle)
@@ -149,8 +158,14 @@ enum ConversationAge {
     }
 
     /// The same, said whole: "12 minutes".
-    static func spoken(used: UInt64, now: Date = .now) -> String {
-        Duration.seconds(minutes(used, now) * 60).formatted(
+    static func spoken(used: UInt64, now: Date = .now) -> String { spoken(minutes: minutes(used, now)) }
+
+    static func spoken(seconds: Int) -> String {
+        seconds < 60 ? String(localized: "now") : spoken(minutes: seconds / 60)
+    }
+
+    private static func spoken(minutes: Int) -> String {
+        Duration.seconds(minutes * 60).formatted(
             .units(allowed: [.weeks, .days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
     }
 }
