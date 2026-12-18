@@ -89,6 +89,7 @@ impl Host {
         let path = self.0.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, script).unwrap();
+        crate::stand_ins::ready_to_run(&path);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
@@ -390,3 +391,7 @@ mod made_up;
 
 #[path = "projects/last_start.rs"]
 mod last_start;
+// For the programs the tests write, which they run at once.
+#[path = "versions/stand_ins.rs"]
+#[allow(dead_code)]
+mod stand_ins;

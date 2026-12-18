@@ -62,6 +62,7 @@ fn fixture(host: &Client) -> (String, PathBuf) {
     let bin = host.0.join(".local/bin/codex");
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
     fs::write(&bin, "#!/bin/sh\nprintf 'ran' > unexpected\nexec /bin/cat\n").unwrap();
+    crate::stand_ins::ready_to_run(&bin);
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
     let out = Command::new("/usr/bin/git")
         .current_dir(&folder)

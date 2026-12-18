@@ -239,6 +239,7 @@ impl Viewer {
         let argv = vec![format!("{}{}", crate::versions::UPDATE, ids.join(","))];
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         let answer = self.begin_opening(view, label, false);
+        self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }

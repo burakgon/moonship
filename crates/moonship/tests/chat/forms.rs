@@ -111,6 +111,7 @@ fn a_conversation_in_a_profiles_own_home_is_followed_there_and_goes_on_as_a_chat
     // among them, as it does of an agent's: the stand-in runs by a copy.
     let perl = ms.dir.join("perl");
     std::fs::copy("/usr/bin/perl", &perl).unwrap();
+    crate::versions::stand_ins::ready_to_run(&perl);
     let first = STAND_IN.lines().next().unwrap();
     assert!(first.starts_with("#!") && first.contains("perl"), "{first}");
     write_program(&ms.dir.join("bin/claude"), STAND_IN.replacen(first, &format!("#!{}", perl.display()), 1).as_bytes());

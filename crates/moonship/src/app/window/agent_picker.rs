@@ -120,7 +120,17 @@ impl Viewer {
         }
     }
 
+    /// The picker the "+" opened hangs from it, wherever the strip has it
+    /// since.
+    pub(super) fn follow_plus(&mut self) {
+        let plus = self.bar.as_ref().and_then(|bar| bar.place_of(Button::Add));
+        if let Some(picker) = &mut self.agent_picker {
+            picker.follow(plus);
+        }
+    }
+
     pub(super) fn agent_picker_input(&mut self, view: View, event: &Event) -> bool {
+        self.follow_plus();
         // The chat of *fixed* goes with another chat or computer in front.
         if self.agent_picker.is_some() && !self.hold_still() {
             self.close_agent_picker(view);
@@ -215,7 +225,7 @@ impl Viewer {
         self.close_agent_picker(view);
         self.set_aside();
         let answer = self.begin_opening_profile(view, start.title, start.profile);
-        self.opening_chat(super::projects::starts_chat(&request));
+        self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }

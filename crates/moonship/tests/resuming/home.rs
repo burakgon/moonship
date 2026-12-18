@@ -35,6 +35,7 @@ fn install(home: &Path, name: &str, script: &str) {
     let path = home.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, script).unwrap();
+    crate::stand_ins::ready_to_run(&path);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 

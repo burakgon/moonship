@@ -645,6 +645,14 @@ impl AgentPicker {
         self.gone.get()
     }
 
+    /// Opened under the "+", it hangs from it where the strip has it now:
+    /// a tab's title that changes its width moves it.
+    pub fn follow(&mut self, plus: Option<Rect>) {
+        if let (Use::Open { .. }, Some(plus)) = (self.use_, plus) {
+            self.under = plus;
+        }
+    }
+
     /// Opens in *fixed* above the model chip `under` of a chat, with what
     /// the chat offers; asks what its account's plan has left.
     pub fn hold(view: View, connection: Connection, under: Rect, held: Held) -> Self {

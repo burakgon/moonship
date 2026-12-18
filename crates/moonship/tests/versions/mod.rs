@@ -5,7 +5,7 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
-mod stand_ins;
+pub(crate) mod stand_ins;
 
 /// A stand-in agent that tells `says` when asked for its version, and
 /// writes down each time it runs, with what of its environment matters.

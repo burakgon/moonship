@@ -1031,7 +1031,6 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     let mut folder = |model: &str, effort: Option<&str>, args_then: &str| {
         let _ = std::fs::remove_file(host.0.join("claude.args"));
         let tabs = host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
-        let rows = app.scene().lines().filter(|line| line.starts_with("workspace local.")).count();
         new_card(&mut app);
         // No words: the draft of the start before goes.
         for _ in 0..words(&mut app).chars().count() {
@@ -1039,6 +1038,9 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
         }
         assert_eq!(words(&mut app), "");
         work_as_told(&mut app);
+        // The list that told the profile names the workspace started
+        // before too: its rows are all there is before this start.
+        let rows = app.scene().lines().filter(|line| line.starts_with("workspace local.")).count();
         pick(&mut app, "agent", model);
         if let Some(effort) = effort {
             pick(&mut app, "agent", effort);
