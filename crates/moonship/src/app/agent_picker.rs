@@ -1165,7 +1165,7 @@ impl AgentPicker {
             layout.starts = Some(line);
             if self.account(self.at).is_some() {
                 let words = px(Style::Message.wide(EDIT)) + 1;
-                layout.edit = Some(Rect { x: line.x + line.width - px(12. + 10.) - words, y: line.y + (line.height - px(26.)) / 2, width: words + px(20.), height: px(26.) });
+                layout.edit = Some(Rect { x: line.x + line.width - px(12. + 6.) - words, y: line.y + (line.height - px(26.)) / 2, width: words + px(12.), height: px(26.) });
             }
             let fit = |column: Rect, choices| option_rows(column, choices, scale).into_iter().filter(|(_, r)| r.y + r.height <= column.y + column.height).collect();
             layout.models = fit(model, self.model_choices());
@@ -1814,9 +1814,11 @@ impl AgentPicker {
             heading(p, layout.agent, "AGENT");
         }
         for &(row, r) in &layout.rows {
+            // On "New profile…" the keys are there alone: the row chosen
+            // is said by what opened the picker.
             let lit = if self.at == row && self.door != Some(Door::New) {
                 Lit::Highlight
-            } else if self.at == row || matches!(&self.hover, Some(Part::Row(at) | Part::Go(at)) if *at == row) {
+            } else if matches!(&self.hover, Some(Part::Row(at) | Part::Go(at)) if *at == row) {
                 Lit::Hover
             } else {
                 Lit::None
