@@ -1193,6 +1193,14 @@ impl Agents {
         let rows = self.rows();
         if self.chosen.as_ref().is_none_or(|chosen| !rows.contains(chosen)) {
             self.chosen = rows.into_iter().next();
+            // What was typed for the one gone is not the next one's.
+            if self.adding.is_none() {
+                self.env.clear();
+                self.env_removing = None;
+                if matches!(self.focus, Some(Spot::Field(_) | Spot::Eye(_) | Spot::Unset(_) | Spot::KeyRemove(_) | Spot::KeyKeep(_))) {
+                    self.focus = None;
+                }
+            }
         }
     }
 

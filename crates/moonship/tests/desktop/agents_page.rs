@@ -2313,3 +2313,21 @@ fn command_return_in_the_form_keeps_the_row_being_typed_first_and_adds_nothing_w
     send_key(&mut app, RETURN, COMMAND);
     until(|| profiles_file(&host.0).contains("\n[claude@keyed]\nname = Keyed\nenvironment = ANTHROPIC_API_KEY=sk-ant-typed\n"));
 }
+
+#[test]
+fn what_was_typed_for_a_profile_removed_elsewhere_is_not_kept_on_the_next_one() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    with_variables(&host.0);
+    let mut app = on_work(&host, now);
+    to_variables(&mut app);
+    // A row begun, which leaving keeps typed till it has a value.
+    app.click("agents-field env-name +");
+    app.ask("commit CARRIED");
+    host.ok(&["profiles", "remove", "claude@work"]);
+    app.click("button agents-refresh");
+    holds(&mut app, "agents-account local.claude ", " chosen ");
+    settled(&mut app);
+    assert!(!app.scene().contains("CARRIED"), "{}", app.scene());
+}
