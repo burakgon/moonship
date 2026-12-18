@@ -324,6 +324,7 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     until(|| !app.scene().contains("\nagents page "));
     app.ask("resize 700 850");
     open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     picture(&mut app, &dir, &named("agents-700"));
     app.click("button agents-add local");
@@ -544,6 +545,7 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     lab(&host.0, now);
     let mut app = window(&host, now, (1360, 850));
     open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     see(&mut app, "\nagents-detail local.claude@work ");
     // Its model by the name the agent lists, and its effort.
@@ -771,6 +773,7 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     let mut app = window(&host, now, (1360, 850));
     read_lab(&mut app);
     open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     see(&mut app, "\nagents-says local.claude@work | Its own, kept apart from Personal\n");
     // Who is signed in there, as Claude Code tells it with the reading,
@@ -806,6 +809,7 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     until(|| !app.scene().contains("\nagents page "));
     app.ask("resize 700 850");
     open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     holds(&mut app, "agents-says local.claude@work ", "/claude-work");
     let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
@@ -821,6 +825,7 @@ fn sign_in_again_opens_the_accounts_agent_in_front_in_the_workspace_one_works_in
     let mut app = window(&host, now, (1360, 850));
     read_lab(&mut app);
     open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     see(&mut app, "\nbutton agents-sign-in local.claude@work ");
     let id = opened(&mut app, &host, "button agents-sign-in local.claude@work", "Claude Code · Work");
@@ -851,6 +856,7 @@ fn a_rows_sign_in_opens_the_agent_on_its_own_computer_in_front_and_the_page_goes
     opened(&mut app, &pair.here, "button agents-row-sign-in local.agy", "Antigravity");
     until(|| in_strip(&mut app, "cat"));
     open_page(&mut app);
+    see(&mut app, "\nagents-tab studio ");
     app.click("agents-tab studio");
     holds(&mut app, "agents-tab studio ", " chosen ");
     see(&mut app, "\nbutton agents-row-sign-in studio.agy ");
@@ -889,6 +895,7 @@ fn while_a_change_is_on_its_way_its_accounts_controls_take_no_other_and_other_ac
     let mut app = window(&host, now, (1360, 850));
     read_lab(&mut app);
     open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     holds(&mut app, "agents-select model ", " | Opus 5.5");
     app.click("agents-select model");
@@ -1113,6 +1120,7 @@ fn a_profiles_program_and_each_of_its_variables_are_changed_alone_on_its_compute
     program(&next, &format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '2.2.0 (Claude Code)'; exit 0; }}\nexec /bin/sh '{}' \"$@\"\n", host.0.join("plan.sh").display()));
     let mut app = window(&host, now, (1360, 850));
     open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     see(&mut app, "\nagents-detail local.claude@work ");
     holds(&mut app, "agents-caption local.claude@work ", " | Profile");
@@ -1241,6 +1249,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     let mut app = window(&host, now, (1360, 850));
     read_lab(&mut app);
     open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
     see(&mut app, "\nagents-detail local.claude@work ");
     settled(&mut app);
