@@ -36,6 +36,9 @@ pub struct Row {
     pub value: TextField,
     /// Why its computer refused what it says, which stands under it.
     pub refused: Option<String>,
+    /// What its value's field was last filled with: the field is changed
+    /// only where it says something else since.
+    pub filled: String,
 }
 
 impl Row {
@@ -260,13 +263,7 @@ impl Agents {
     pub(super) fn typing_value(&self, at: usize) -> bool {
         let Some(row) = self.env.get(at).filter(|_| self.adding.is_none()) else { return false };
         match &row.held {
-            Some(name) => {
-                let shown = self.known_value(name).filter(|_| !self.secret(name) || self.eye_open(name));
-                match shown {
-                    Some(shown) => row.value.value != shown,
-                    None => !row.value.value.is_empty(),
-                }
-            }
+            Some(_) => row.value.value != row.filled,
             None => !row.value.value.is_empty(),
         }
     }
@@ -455,8 +452,9 @@ impl Agents {
             if self.focus != Some(Spot::Field(Control::EnvValue(at as u16))) {
                 let shown = self.known_value(&name).filter(|_| !self.secret(&name) || self.eye_open(&name)).unwrap_or_default();
                 if self.env[at].value.value != shown {
-                    self.env[at].value = TextField::new(shown, false);
+                    self.env[at].value = TextField::new(shown.clone(), false);
                 }
+                self.env[at].filled = shown;
             }
         }
     }
@@ -537,15 +535,13 @@ impl Agents {
                 self.queue(&id, control, words, false, name, waker);
                 true
             }
-            // A value held, set; dotted and left empty, it stays. By its
-            // new name where a rename of it is on its way.
+            // A value held, set where it says something else than it was
+            // filled with: dotted and left empty, or entered before its
+            // value came, it stays. By its new name where a rename of it is
+            // on its way.
             (Some(held), Half::Value) => {
-                let known = self.known_value(held);
-                let unchanged = match &known {
-                    Some(known) if !self.secret(held) || self.eye_open(held) => value == *known,
-                    _ => value.is_empty(),
-                };
-                if unchanged {
+                if value == row.filled {
+                    self.refill_env();
                     return true;
                 }
                 let name = if self.adding.is_some() { held.clone() } else { self.renamed_to(held) };

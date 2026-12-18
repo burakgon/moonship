@@ -2218,3 +2218,24 @@ fn a_name_and_value_pasted_over_a_variable_of_a_far_computer_is_that_one_called_
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(!file().contains("HTTPS_PROXY"), "{}", file());
 }
+
+#[test]
+fn a_value_entered_before_its_far_computer_told_it_and_left_untouched_changes_nothing() {
+    let (pair, mut app) = far_work("HTTPS_PROXY=x ANTHROPIC_API_KEY=y");
+    // Into the value at once, before it is told.
+    app.click("agents-account studio.claude@work");
+    see(&mut app, "\nagents-field env-value HTTPS_PROXY ");
+    app.click("agents-field env-value HTTPS_PROXY");
+    see(&mut app, "\nbutton agents-eye studio.claude@work ANTHROPIC_API_KEY ");
+    app.click("agents-field arguments");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | x");
+    // A key's eye pressed, and its value entered while it is asked.
+    app.click("button agents-eye studio.claude@work ANTHROPIC_API_KEY");
+    app.click("agents-field env-value ANTHROPIC_API_KEY");
+    holds(&mut app, "button agents-eye studio.claude@work ANTHROPIC_API_KEY ", " open");
+    app.click("agents-field arguments");
+    holds(&mut app, "agents-field env-value ANTHROPIC_API_KEY ", " | y");
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let file = std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap();
+    assert!(file.contains("\nenvironment = HTTPS_PROXY=x ANTHROPIC_API_KEY=y\n"), "{file}");
+}
