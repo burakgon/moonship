@@ -1297,7 +1297,8 @@ impl Handler for Viewer {
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
             }
-            let form = bar.selection().and_then(|id| self.talks.shows(&self.connection, bar, id));
+            changed |= bar.show_new_work(self.starting.writing());
+            let form = self.starting.form().unwrap_or_else(|| bar.selection().and_then(|id| self.talks.shows(&self.connection, bar, id)));
             changed |= bar.show_form(form);
             if changed {
                 view.request_frame();
@@ -2932,11 +2933,16 @@ impl Viewer {
     /// computer said yes.
     /// `(model, effort)` as `start_words` takes them: the profile's own to
     /// start it as it is set up.
-    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str)) {
+    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, model: (&str, &str)) {
+        self.open_profile_with(view, workspace, profile, chat, model, "");
+    }
+
+    /// The same, with the arguments of this one start after the profile's.
+    pub(super) fn open_profile_with(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str), line: &str) {
         let Some(bar) = &self.bar else { return };
         let workspace = workspace.or_else(|| bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned());
         let (_, start, env) = self.connection.shell(&self.settings);
-        let argv = super::new_tab::start_words(profile, chat, model, effort, "");
+        let argv = super::new_tab::start_words(profile, chat, model, effort, line);
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.set_aside();
         let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
@@ -3502,6 +3508,7 @@ impl Viewer {
         if let Some(f) = &mut self.files && self.renaming.is_none() {
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
+        self.draw_new_work(view, &mut over);
         if veiled && let Some(bar) = &self.bar {
             bar.panel_ground(&self.theme, &mut over);
             self.draw_panel(view, behind, &mut over);

@@ -283,3 +283,44 @@ fn a_chats_model_chip_names_its_account_and_opens_the_picker_on_the_chats_own_mo
     }
     assert!(model_chip(&mut app).starts_with("Haiku 5.5 | High | "), "{}", model_chip(&mut app));
 }
+
+/// How many pickers the window shows: one at most, whichever opened it.
+fn pickers(app: &mut App) -> usize {
+    app.scene().lines().filter(|line| line.starts_with("agent-picker ")).count()
+}
+
+#[test]
+fn the_pages_chip_the_plus_and_a_chats_chip_open_the_one_picker_each_in_its_use() {
+    let host = Client::new();
+    let mut app = work_chat(&host);
+    // The chip of the page new work is written on chooses: the accounts in
+    // their column, nothing opened by a press.
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace page ");
+    app.click("chip agent");
+    see(&mut app, "\nagent-picker choose ");
+    until(|| rows(&mut app).iter().any(|row| row.trim_start_matches('*') == "Claude Code · Work"));
+    assert_eq!(pickers(&mut app), 1, "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    until(|| pickers(&mut app) == 0);
+    // Esc again gives the workspace back.
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("new-workspace page "));
+    // "+" in the workspace opens: a tab of what is pressed.
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+    see(&mut app, "\nagent-picker open ");
+    assert_eq!(pickers(&mut app), 1, "{}", app.scene());
+    app.click("picker-open-as chat");
+    until(|| line(&mut app, "picker-open-as chat ").ends_with(" chosen"));
+    app.pick("Claude Code · Work");
+    until(|| pickers(&mut app) == 0);
+    // The chip of the chat that came holds that chat's model and effort.
+    until(|| model_chip(&mut app).contains(" | Claude Code · Work | "));
+    app.click("talk-dock model");
+    see(&mut app, "\nagent-picker fixed ");
+    assert_eq!(pickers(&mut app), 1, "{}", app.scene());
+    let id = line(&mut app, "talk-composer ").split(' ').nth(1).unwrap_or_default().to_owned();
+    reads(&mut app, "picker-held ", &format!("picker-held {id} Claude Code | Work | Max plan"));
+    send_key(&mut app, ESCAPE, 0);
+    until(|| pickers(&mut app) == 0);
+}

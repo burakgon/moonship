@@ -151,6 +151,8 @@ pub enum Style {
     Figure,
     Cell,
     CellHead,
+    /// What a page asks first, as large as a window's title in a document.
+    Display,
 }
 
 thread_local! {
@@ -186,7 +188,7 @@ impl Style {
 }
 
 impl Style {
-    const ALL: [Style; 33] = [
+    const ALL: [Style; 34] = [
         Style::Title,
         Style::Message,
         Style::Heading,
@@ -220,6 +222,7 @@ impl Style {
         Style::Figure,
         Style::Cell,
         Style::CellHead,
+        Style::Display,
     ];
 
     /// Its size in points, and its weight.
@@ -257,6 +260,7 @@ impl Style {
             Style::Figure => (12.0, 0.0),
             Style::Cell => (13.5, 0.0),
             Style::CellHead => (13.5, 0.3),
+            Style::Display => (22., 0.3),
         };
         #[cfg(target_os = "linux")]
         let size = size + 0.8;

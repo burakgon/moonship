@@ -1329,6 +1329,101 @@ fn typed_while_on_its_way(app: &mut App, host: &Client) {
     assert!(!sent.contains(r#""by":"#), "{sent}\nthe chat's Terminal: {}", host.ok(&["read", &id]));
 }
 
+/// The page where new work starts has the chat's own composer: its field
+/// as high, empty, and "+" as large and at the same place from it.
+#[test]
+fn the_new_work_page_draws_its_field_as_a_chats_composer() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-dock plus ");
+    let chat = app.scene();
+    let (field, plus) = (rect_of(&chat, "talk-composer "), rect_of(&chat, "talk-dock plus "));
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    let page = app.scene();
+    let (words, here) = (rect_of(&page, "new-words field "), rect_of(&page, "new-dock plus "));
+    assert_eq!(field[3], words[3], "{chat}\n{page}");
+    assert_eq!((plus[2], plus[3], plus[0] - field[0], plus[1] - field[1] - field[3]), (here[2], here[3], here[0] - words[0], here[1] - words[1] - words[3]), "{chat}\n{page}");
+}
+
+/// Codex started as a chat from the page where new work starts, in a
+/// workspace of its own with its words as the first message: what is
+/// typed while it is on its way is written in its field, as from "+".
+#[test]
+fn what_is_typed_while_a_chat_from_the_new_work_page_is_on_its_way_is_written_in_it() {
+    let host = Client::new();
+    install_in(&host, "codex", include_str!("../chat/shared.pl"));
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    let out = host.command(&["open", "--", "cat"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).current_dir(&folder).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\nbutton new-tab ");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    // Codex, as a chat: the agent in the picker, the form in the strip.
+    let agent = |app: &mut App| app.scene().lines().find(|l| l.starts_with("chip agent ")).map(|l| l.splitn(7, ' ').nth(6).unwrap().to_owned());
+    until(|| {
+        app.click("chip agent");
+        see(&mut app, "\nagent-picker choose ");
+        let codex = app.picks().iter().any(|row| row.trim_start_matches('*').starts_with("Codex"));
+        if codex {
+            app.pick("Codex");
+        }
+        send_key(&mut app, 0x35, 0);
+        until(|| !app.scene().contains("\nagent-picker "));
+        codex
+    });
+    see(&mut app, "\nbutton show-chat ");
+    app.click("button show-chat");
+    until(|| agent(&mut app).as_deref() == Some("Codex as a Chat"));
+    app.ask("commit Look at the login");
+    let chats = || host.ok(&["layout"]).lines().filter_map(|l| Some(l.strip_prefix("chat ")?.split(' ').next()?.to_owned())).collect::<Vec<_>>();
+    let before = chats();
+    let [down, up] = pressed(0x24, 0, ["\r"; 3]);
+    app.at_once(&[down, up, "commit typed while it came".to_owned()]);
+    let mut id = String::new();
+    until(|| {
+        id = chats().into_iter().find(|chat| !before.contains(chat)).unwrap_or_default();
+        !id.is_empty()
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let scene = app.scene();
+        if written(&scene).as_deref() == Some("typed while it came") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "not in the field: {scene}\nthe chat's Terminal: {}", host.ok(&["read", &id]));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // The words were its first message, sent once.
+    until(|| host.ok(&["chat", "read", &id, "--json"]).matches(r#""text":"Look at the login""#).count() == 1);
+}
+
+/// The chip of the page's composer opens the agent picker, the component
+/// that chooses an account, a model and an effort, in *choose*.
+#[test]
+fn the_new_work_pages_chip_opens_the_agent_picker() {
+    let host = Client::new();
+    with_claude(&host);
+    let mut app = open(&host);
+    see(&mut app, "\nbutton new-tab ");
+    app.ask("command 81");
+    see(&mut app, "\nchip agent ");
+    let chip = rect_of(&app.scene(), "chip agent ");
+    app.click("chip agent");
+    see(&mut app, "\nagent-picker choose ");
+    // Under the chip, flush with its left edge.
+    let card = rect_of(&app.scene(), "agent-picker choose ");
+    assert!(card[0] == chip[0] && card[1] > chip[1] + chip[3], "{}", app.scene());
+    assert!(app.picks().iter().any(|row| row.starts_with("*Claude Code")), "{:?}", app.picks());
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
+}
+
 #[test]
 fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     let host = Client::new();
@@ -1336,7 +1431,7 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     let mut app = open(&host);
     see(&mut app, "\nbutton new-tab ");
     app.ask("command 81");
-    see(&mut app, "new-workspace card ");
+    see(&mut app, "new-workspace page ");
     // Claude Code can be both here: its chip says what it is, in a
     // Terminal as everybody starts, and its menu has the choice.
     let agent = |app: &mut App| app.scene().lines().find(|l| l.starts_with("chip agent ")).map(|l| l.splitn(7, ' ').nth(6).unwrap().to_owned());
@@ -1344,27 +1439,32 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     assert_eq!(agent(&mut app).as_deref(), Some("Claude Code"));
     let shown = app.scene();
     assert!(!shown.contains("\nchip form "), "{shown}");
-    // One calm row beside Start at 1280.
-    let tops: Vec<i32> = shown.lines().filter(|l| l.starts_with("chip ") || l.starts_with("button start ")).map(|l| l.split(' ').nth(3).unwrap().parse::<i32>().unwrap()).collect();
-    assert!(tops.len() == 4 && tops.iter().max().unwrap() - tops.iter().min().unwrap() <= 4, "{shown}");
-    let holds = |app: &mut App| -> Vec<String> {
-        let scene = app.scene();
-        scene.lines().filter_map(|l| l.strip_prefix("context-holds ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
+    // On the page the agent's chip sits beside Start in the composer's own
+    // bar, as in a chat, and the branch under the composer: no longer one
+    // row of four, as on the card.
+    let middle = |prefix: &str| {
+        let [_, y, _, h] = rect_of(&shown, prefix);
+        y + h / 2
     };
-    app.click("chip agent");
-    assert_eq!(app.menu(), ["Claude Code", "Terminal only", "As a Chat", "In a Terminal"]);
-    assert_eq!(holds(&mut app), ["Claude Code", "In a Terminal"]);
-    app.choose("As a Chat");
+    assert!((middle("chip agent ") - middle("button start ")).abs() <= 4, "{shown}");
+    let composer: Vec<i32> = shown.lines().find_map(|l| l.strip_prefix("new-composer ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
+    assert!(middle("chip place ") > composer[1] + composer[3], "{shown}");
+    // The form is chosen in the strip above the page, as above a chat,
+    // where the card had it in the agent's menu; the agent in the picker.
+    let shown = |app: &mut App, form: &str| app.scene().lines().any(|l| l.starts_with(&format!("button show-{form} ")) && l.ends_with(" shown"));
+    assert!(shown(&mut app, "terminal") && !shown(&mut app, "chat"), "{}", app.scene());
+    app.click("button show-chat");
     until(|| agent(&mut app).as_deref() == Some("Claude Code as a Chat"));
-    // The settings follow: the next card, and the "+", open it as a chat.
+    assert!(shown(&mut app, "chat") && !shown(&mut app, "terminal"), "{}", app.scene());
+    // The settings follow: the next page, and the "+", open it as a chat.
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
-    app.click("chip agent");
-    assert_eq!(holds(&mut app), ["Claude Code", "As a Chat"]);
     // A Terminal alone has no form to choose.
-    app.choose("Terminal only");
-    until(|| agent(&mut app).as_deref() == Some("Terminal"));
     app.click("chip agent");
-    assert_eq!(app.menu(), ["Claude Code", "Terminal only"]);
+    see(&mut app, "\nagent-picker choose ");
+    app.pick("Terminal only");
+    send_key(&mut app, 0x35, 0);
+    until(|| agent(&mut app).as_deref() == Some("Terminal"));
+    assert!(!app.scene().contains("\nbutton show-chat ") && !app.scene().contains("\nbutton show-terminal "), "{}", app.scene());
 }
 
 #[test]

@@ -5,6 +5,8 @@ use crate::app::agent_picker::Chosen;
 
 impl Viewer {
     /// Something else is chosen in the picker the composer of new work
-    /// opened: all that is chosen now. Empty until the page takes it.
-    pub(super) fn agent_chosen(&mut self, _view: View, _chosen: &Chosen) {}
+    /// opened: all that is chosen now, which the page takes.
+    pub(super) fn agent_chosen(&mut self, view: View, chosen: &Chosen) {
+        self.page_chose(view, chosen);
+    }
 }

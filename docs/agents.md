@@ -30,7 +30,7 @@ Claude Code, Codex and Antigravity have two looks. In a **terminal** you work wi
 | Codex | From version 0.156 and from the first message on, also when started with options such as `--yolo` or `-m`. Model, effort and mode can be changed in the chat. One that runs by itself stays in the terminal, as with `-c`, `-p` or `--no-daemon`. What a sub-agent asks is answered there |
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
 
-**To start as a chat**, which Claude Code, Codex (from version 0.156) and Antigravity can, choose **Chat** beside **Open as** on the card behind **+**, or the form in the agent’s menu on the **New workspace** card. Moonship remembers it. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
+**To start as a chat**, which Claude Code, Codex (from version 0.156) and Antigravity can, choose **Chat** beside **Open as** on the card behind **+**, or **Chat** above the **New workspace** page. Moonship remembers it. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
 
 | To | Do this |
 |---|---|
@@ -68,7 +68,7 @@ Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on L
 | **Open as** | A chat or a terminal |
 | **Arguments** | Added to the agent’s command as in a shell, such as `--add-dir ../shared`. They stay with the conversation: it has them again after a restart, and as a chat where the agent takes them there. Tick **Always use these arguments** to start every time with them |
 
-What cannot work is said under the field before anything starts: an open quote, or an option that would pick another conversation. The same choices are in the agent’s menu on the **New workspace** card, in Search, and under **+** on the iPhone, iPad and Android. An agent on another computer starts by what is set up on that computer.
+What cannot work is said under the field before anything starts: an open quote, or an option that would pick another conversation. The same choices are in the agent picker of the **New workspace** page, in Search, and under **+** on the iPhone, iPad and Android. An agent on another computer starts by what is set up on that computer.
 
 ### A second account
 

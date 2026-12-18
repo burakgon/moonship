@@ -55,12 +55,13 @@ fn a_new_workspace_offers_an_agent_installed_only_in_nvm() {
     let host = Client::new();
     let mut app = window(&host, ".nvm/versions/node/v22.10.0/bin");
     app.click("button new-workspace");
-    see(&mut app, "new-workspace card ");
-    until(|| {
-        app.click("chip agent");
-        app.menu().contains(&"Codex".to_owned())
-    });
-    app.choose("Codex");
+    see(&mut app, "new-workspace page ");
+    // The chip of the page's composer opens the agent picker.
+    app.click("chip agent");
+    see(&mut app, "\nagent-picker choose ");
+    app.pick("Codex");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
     app.click("button start");
     see(&mut app, "\npane 2 ");
     started(&host);

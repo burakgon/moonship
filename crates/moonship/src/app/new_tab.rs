@@ -85,13 +85,8 @@ fn low(window: &crate::usage::Window) -> bool {
 }
 
 /// A window of a plan in words, the same in every place: its scope and
-/// kind, what is left, and where little is and `resets`, when it starts
-/// anew: `Week 24% left · resets Sat 00:00`, `5 hours 97% left`.
-pub fn window_words(window: &crate::usage::Window, resets: bool, now: u64, offset: i64) -> (String, Tone) {
-    words_of(window, resets && low(window), now, offset)
-}
-
-/// A window in words, saying when it starts anew where `resets`.
+/// kind, what is left, and where `resets`, when it starts anew:
+/// `Week 24% left · resets Sat 00:00`, `5 hours 97% left`.
 fn words_of(window: &crate::usage::Window, resets: bool, now: u64, offset: i64) -> (String, Tone) {
     let kind = match window.kind {
         Kind::FiveHours => "5 hours",
@@ -129,17 +124,6 @@ pub fn shown_window(told: &Told) -> Option<&crate::usage::Window> {
     }
 }
 
-/// What stands at the end of a profile's row: what its plan has left by
-/// the window its computer shows beside a start of it, `signed out`, or
-/// nothing.
-pub fn row_end(told: &Told, now: u64, offset: i64) -> Option<(String, Tone)> {
-    match told {
-        Told::Problem(Problem::SignedOut) => Some(("signed out".into(), Tone::Dim)),
-        Told::Problem(_) => None,
-        Told::Left(..) => Some(window_words(shown_window(told)?, true, now, offset)),
-    }
-}
-
 /// Every window of a plan in words, each in its own tone, the one shown
 /// first. A window with little left says when it starts anew right after
 /// it; where every one that says so starts anew at the same moment, and
@@ -172,7 +156,6 @@ pub fn ink(tone: Tone, theme: &Theme) -> Rgb {
     let c = &theme.chrome;
     match tone {
         Tone::Plain => c.secondary,
-        Tone::Dim => c.tertiary,
         Tone::Warning => theme.status_label("blocked"),
         Tone::Error => theme.status_label("error"),
     }
@@ -201,11 +184,6 @@ pub fn tip_words(told: &Told, now: u64, offset: i64) -> String {
 /// The same as words alone.
 pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
     head_parts(told, now, offset).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · ")
-}
-
-/// What a profile's plan has left, in a row's words, as read last.
-pub fn left(connection: &super::connection::Connection, profile: &str) -> Option<String> {
-    connection.reading(profile).and_then(|told| row_end(&told, now(), offset())).map(|(words, _)| words)
 }
 
 /// The words a start of `profile` sends its computer: a chat or the
@@ -265,22 +243,13 @@ mod tests {
     }
 
     #[test]
-    fn what_a_plan_has_left_reads_at_the_rows_end_by_the_window_shown() {
+    fn every_window_of_a_plan_is_named_the_one_shown_first() {
         // Thursday 2026-12-17 12:00 UTC, in a zone three hours east.
         let (now, east) = (1_797_508_800, 3 * 3600);
         let friday = now + 30 * 3600;
         let week = usage(&[(Kind::Week, "", 76., Some(friday)), (Kind::Week, "Fable", 86., Some(friday)), (Kind::FiveHours, "", 3., None)]);
-        let end = |show: Option<usize>| row_end(&Told::Left(week.clone(), show), now, east);
-        assert_eq!(end(Some(0)), Some(("Week 24% left · resets Fri 21:00".into(), Tone::Warning)));
-        assert_eq!(end(Some(1)), Some(("Fable week 14% left · resets Fri 21:00".into(), Tone::Warning)));
-        assert_eq!(end(Some(2)), Some(("5 hours 97% left".into(), Tone::Plain)));
-        assert_eq!(end(None), None);
-        let up = usage(&[(Kind::Week, "", 100., Some(now + 5 * 86_400))]);
-        assert_eq!(row_end(&Told::Left(up, Some(0)), now, east), Some(("Week used up · resets Tue 15:00".into(), Tone::Error)));
-        assert_eq!(row_end(&Told::Problem(Problem::SignedOut), now, east), Some(("signed out".into(), Tone::Dim)));
-        assert_eq!(row_end(&Told::Problem(Problem::Unsupported), now, east), None);
-        // The options name every window in the same words, the one shown
-        // first; when those with little left start anew together is said once.
+        // Every window in the same words, the one shown first; when those
+        // with little left start anew together is said once.
         assert_eq!(head_words(&Told::Left(week.clone(), Some(1)), now, east), "Fable week 14% left · Week 24% left · resets Fri 21:00 · 5 hours 97% left");
         assert_eq!(head_words(&Told::Left(week, Some(2)), now, east), "5 hours 97% left · Week 24% left · Fable week 14% left · resets Fri 21:00");
         let up = usage(&[(Kind::Month, "GPT-6", 100., None), (Kind::Other, "", 10., None)]);

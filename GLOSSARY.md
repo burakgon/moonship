@@ -27,7 +27,7 @@ What the user asks of an agent when starting a workspace. It is the agent’s fi
 _Avoid_: prompt, issue, ticket
 
 **Setup** (of a project)
-The one command that a new workspace of a project runs first, where its agent will be, such as installing its packages. Moonship proposes it from the project's own folder; it runs only once the user ticked it on the New workspace card, and only as they saved it.
+The one command that a new workspace of a project runs first, where its agent will be, such as installing its packages. Moonship proposes it from the project's own folder; it runs only once the user ticked it on the New workspace page, and only as they saved it.
 _Avoid_: setup script, bootstrap, init, hook
 
 **Next step**
