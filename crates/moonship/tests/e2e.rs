@@ -112,6 +112,16 @@ impl Moonship {
         std::fs::create_dir_all(&folder).unwrap();
         let system = self.dir.join("system-bin");
         std::fs::create_dir_all(&system).unwrap();
+        // The user's shell: one that reads no startup file, the system's
+        // either. A login shell that read /etc/profile would put the
+        // folders of /etc/paths.d before the test's own, Homebrew's among
+        // them, where the real agents may be. A test that needs the
+        // user's startup files says so itself.
+        let shell = self.dir.join("shell/sh");
+        if !shell.exists() {
+            std::fs::create_dir_all(shell.parent().unwrap()).unwrap();
+            write_program(&shell, STAND_INS[0].1.as_bytes());
+        }
         command
             .args(args)
             .current_dir(folder)
@@ -125,7 +135,7 @@ impl Moonship {
             // says, in milliseconds, or a minute.
             .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.dir.join("awake-after")).unwrap_or_default().trim())
             .env("HOME", &home)
-            .env("SHELL", "/bin/sh")
+            .env("SHELL", &shell)
             // A folder for the addresses that tell the newest version of
             // each agent: no test asks the network.
             .env("MOONSHIP_AGENT_RELEASES", self.dir.join("releases"))
@@ -159,7 +169,7 @@ impl Moonship {
         }
         // The stand-ins first, where there are.
         if self.agents {
-            command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display())).env("SHELL", self.dir.join("shell/sh"));
+            command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display()));
         }
         command
     }
