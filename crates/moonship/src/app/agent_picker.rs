@@ -35,7 +35,9 @@
 //! model and effort says what else the profile starts with, its arguments
 //! and how many variables, and its "Edit profile…" opens the Agents page on
 //! that profile (`Outcome::Arguments`); "New profile…", the last row, its
-//! form for the agent highlighted (`Outcome::AddAccount`). The arrows reach
+//! form for the agent of the profile it opened on (`Outcome::AddAccount`).
+//! Where no profile is lit the right side is one pane that says what the
+//! row is, the foot gone under the composer. The arrows reach
 //! both: ↓ past the last row is "New profile…", past the last model or
 //! effort "Edit profile…"; Return goes through, ↑ comes back. Under the
 //! composer they are its only doors to the Agents page, so its foot has no
@@ -402,6 +404,12 @@ const STARTS: &str = "Starts with";
 const EDIT: &str = "Edit profile…";
 /// The last row of the agent column.
 const NEW: &str = "New profile…";
+/// What the right side says where no profile is lit, in place of its
+/// columns.
+const TERMINAL_SAYS: &str = "A Terminal in the workspace. No agent starts.";
+const RESUME_SAYS: &str = "Go on with an earlier conversation of this project.";
+const BROWSER_SAYS: &str = "A page in the built-in browser, beside your Terminals.";
+const NEW_SAYS: &str = "Another sign-in, program or set of arguments for an agent.";
 
 /// That line, laid out: its label; the profile's arguments, and whether
 /// they are cut there; what follows them quietly, the variables or
@@ -470,6 +478,10 @@ struct Layout {
     /// profile…".
     starts: Option<Rect>,
     edit: Option<Rect>,
+    /// Where no profile is lit: the right side as one pane, and what it
+    /// says there.
+    pane: Option<Rect>,
+    says: &'static str,
     /// What typing found, in place of the columns, and how many rows of
     /// it there is room for.
     found: Vec<(usize, Rect)>,
@@ -497,7 +509,7 @@ impl Layout {
         self.rows.iter_mut().for_each(|(_, r)| by(r));
         self.rules.iter_mut().for_each(by);
         self.models.iter_mut().chain(self.efforts.iter_mut()).for_each(|(_, r)| by(r));
-        self.starts.iter_mut().chain(self.edit.as_mut()).for_each(by);
+        self.starts.iter_mut().chain(self.edit.as_mut()).chain(self.pane.as_mut()).for_each(by);
     }
 
     /// Whether a part of the middle is in sight whole.
@@ -529,6 +541,8 @@ pub struct AgentPicker {
     found_top: usize,
     /// The door the keys are on, past the last row of their column.
     door: Option<Door>,
+    /// The profile it opened on: "New profile…" is for its agent.
+    opened_on: Option<String>,
     /// Agents open as chats, where they can be.
     chat: bool,
     hover: Option<Part>,
@@ -564,6 +578,7 @@ impl AgentPicker {
             Some(id) => this.row_of(id).unwrap_or(Row::Shell),
         };
         (this.model, this.effort) = (chosen.model.clone(), chosen.effort.clone());
+        this.opened_on = chosen.profile.clone();
         this.ask_profiles(view);
         this.ask(view);
         this
@@ -576,6 +591,7 @@ impl AgentPicker {
         this.chat = chat;
         let first = this.accounts().first().copied().unwrap_or(Row::Shell);
         this.at = last.and_then(|id| this.row_of(id)).unwrap_or(first);
+        this.opened_on = this.account(this.at).map(|profile| profile.id.clone());
         this.at_set_up();
         this.ask_profiles(view);
         this.ask(view);
@@ -603,6 +619,7 @@ impl AgentPicker {
             found_at: 0,
             found_top: 0,
             door: None,
+            opened_on: None,
             chat: false,
             hover: None,
             asked: None,
@@ -940,6 +957,31 @@ impl AgentPicker {
         }
     }
 
+    /// The profile it opened on, whose agent "New profile…" is for; none
+    /// for the first agent.
+    pub fn opened_on(&self) -> Option<String> {
+        self.opened_on.clone()
+    }
+
+    /// Wide, where no profile is lit (a Terminal, Resume, the Browser,
+    /// "New profile…" under the keys): what its right side says in place
+    /// of the columns.
+    fn bare(&self) -> Option<&'static str> {
+        if !self.columns() {
+            return None;
+        }
+        match self.door {
+            Some(Door::New) => Some(NEW_SAYS),
+            _ if self.account(self.at).is_some() => None,
+            _ => Some(match self.at {
+                Row::Shell => TERMINAL_SAYS,
+                Row::Resume => RESUME_SAYS,
+                Row::Browser => BROWSER_SAYS,
+                Row::Account(_) | Row::Agent(_) => "",
+            }),
+        }
+    }
+
     /// The model and effort of the account highlighted, as it is set up.
     fn at_set_up(&mut self) {
         (self.model, self.effort) = self.account(self.at).map(set_up).unwrap_or_default();
@@ -1162,6 +1204,10 @@ impl AgentPicker {
             // What the profile starts with besides, and "Edit profile…"
             // at its end, its words twelve points from it.
             let line = Rect { x, y: y + high, width: wide, height: px(ARGUMENTS) };
+            if let Some(says) = self.bare() {
+                layout.pane = Some(Rect { x, y, width: wide, height: high + px(ARGUMENTS) });
+                layout.says = says;
+            } else {
             layout.starts = Some(line);
             if self.account(self.at).is_some() {
                 let words = px(Style::Message.wide(EDIT)) + 1;
@@ -1175,6 +1221,7 @@ impl AgentPicker {
                 layout.efforts_fixed = true;
             }
             (layout.model, layout.effort) = (Some(model), Some(effort));
+            }
         }
         let column = layout.agent;
         let row = |y: i32| Rect { x: column.x + px(PAD), y, width: column.width - px(2. * PAD), height: px(ROW) };
@@ -1225,6 +1272,14 @@ impl AgentPicker {
             layout.scrolled = self.scroll.get().clamp(0, layout.most);
             layout.scroll_middle(-layout.scrolled);
             layout.band = Some(area);
+        }
+        // Under the composer a pane has nothing under it: it goes down to
+        // the card's end, with no foot.
+        if self.use_ == Use::Choose && layout.band.is_none() && !self.finding()
+            && let Some(pane) = &mut layout.pane
+        {
+            pane.height = card.y + card.height - pane.y;
+            layout.foot = Rect { y: card.y + card.height, height: 0, ..card };
         }
         layout
     }
@@ -1798,8 +1853,10 @@ impl AgentPicker {
                 p.marks.push(Mark::Clip(None));
             }
         }
-        p.fill(Rect { height: rule, ..layout.foot }, 0., c.rule);
-        self.draw_foot(&mut p, theme, &layout);
+        if layout.foot.height > 0 {
+            p.fill(Rect { height: rule, ..layout.foot }, 0., c.rule);
+            self.draw_foot(&mut p, theme, &layout);
+        }
         caret
     }
 
@@ -1839,6 +1896,24 @@ impl AgentPicker {
             }
             p.icon(Rect { x: r.x + p.px(8.), width: p.px(16.), ..r }, Icon::Plus, c.secondary);
             p.text(Rect { x: r.x + p.px(8. + 16. + 9.), width: r.width - p.px(8. + 16. + 9.), ..r }, NEW, Style::Quiet, Align::Start, if lit { c.label } else { c.secondary });
+        }
+        // No profile lit: one pane, with what it says in its middle.
+        if let Some(pane) = layout.pane {
+            match layout.stacked {
+                false => p.fill(Rect { x: pane.x, y: layout.agent.y, width: rule, height: (pane.y + pane.height).max(layout.agent.y + layout.agent.height) - layout.agent.y }, 0., c.rule),
+                true => p.fill(Rect { x: pane.x, y: pane.y, width: pane.width, height: rule }, 0., c.rule),
+            }
+            // In two lines of about one length where one is too short.
+            let room = f64::from(pane.width) / p.scale - 48.;
+            let whole = Style::Message.wide(layout.says);
+            let room = if whole > room { room.min(whole / 2. + 24.) } else { room };
+            let lines = if layout.says.is_empty() { vec![] } else { said_lines(layout.says, room) };
+            let high = p.px(LINE + 3.);
+            let top = pane.y + (pane.height - high * lines.len() as i32) / 2;
+            for (n, words) in lines.iter().enumerate() {
+                p.text(Rect { x: pane.x + p.px(24.), y: top + high * n as i32, width: pane.width - p.px(48.), height: high }, words, Style::Message, Align::Center, c.tertiary);
+            }
+            return;
         }
         let (Some(model), Some(effort), Some(line)) = (layout.model, layout.effort, layout.starts) else { return };
         // The rules between the columns: the agent column's goes down the
@@ -2188,6 +2263,9 @@ impl AgentPicker {
             }
             if let Some(r) = layout.edit.filter(|r| layout.seen(*r)) {
                 out += &format!("button picker-edit {r} {EDIT}\n");
+            }
+            if let Some(r) = layout.pane {
+                out += &format!("picker-pane says {r} | {}\n", layout.says);
             }
         }
         if let Some(profile) = self.account(self.at).filter(|_| self.columns())
