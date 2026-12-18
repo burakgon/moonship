@@ -19,6 +19,7 @@ my $home = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
 my $file = "$home/projects/stand-in/$session.jsonl";
 sub logged { open my $log, '>>', "$ENV{HOME}/claude.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
+logged('program', $0);
 logged('pid', $$);
 logged('parent', getppid());
 logged('mark', $ENV{MOONSHIP_CHAT} // '', 'token', defined $ENV{OSC7577_TOKEN} ? 'yes' : 'no');

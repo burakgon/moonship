@@ -657,7 +657,7 @@ impl Follow {
     fn grow(&mut self) {
         use std::os::unix::fs::MetadataExt;
         if self.path.is_none() {
-            self.path = super::claude::transcript(&self.told.session);
+            self.path = super::claude::transcript_of(self.told.pid, &self.told.session);
         }
         let Some(path) = self.path.clone() else { return };
         let Ok(mut file) = std::fs::File::open(&path) else {

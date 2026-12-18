@@ -120,20 +120,31 @@ pub struct Session {
 /// is larger than this.
 const SESSION_MAX: u64 = 64 << 10;
 
-/// The session process `pid` runs, if Claude Code wrote one down.
-pub fn session(pid: sys::Pid) -> Option<Session> {
-    written(&home()?.join("sessions").join(format!("{pid}.json")))
+/// The folder the Claude Code in process `pid` keeps its own in: the
+/// CLAUDE_CONFIG_DIR that process has, as another account's has, else the
+/// `.claude` of its home. Where the system does not tell what it has, the
+/// usual one.
+pub fn home_of(pid: sys::Pid) -> Option<PathBuf> {
+    let named = |name| sys::variable(pid, name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    named("CLAUDE_CONFIG_DIR").or_else(|| named("HOME").map(|home| home.join(".claude"))).or_else(home)
 }
 
-/// The sessions called `name` that run in the background, each by its
-/// process: none without a name.
-pub fn in_background(name: &str) -> Vec<(sys::Pid, Session)> {
+/// The session process `pid` runs, if Claude Code wrote one down.
+pub fn session(pid: sys::Pid) -> Option<Session> {
+    written(&home_of(pid)?.join("sessions").join(format!("{pid}.json")))
+}
+
+/// The sessions called `name` that run in the background of the Claude
+/// Code in process `beside`, each by its process: none without a name.
+/// They are written down where that one keeps its own.
+pub fn in_background(beside: sys::Pid, name: &str) -> Vec<(sys::Pid, Session)> {
     if name.is_empty() {
         return Vec::new();
     }
-    let files = home().and_then(|home| std::fs::read_dir(home.join("sessions")).ok()).into_iter().flatten().flatten();
-    let pids = files.filter_map(|file| file.file_name().to_str()?.strip_suffix(".json")?.parse().ok());
-    let found = pids.filter_map(|pid| Some((pid, session(pid)?)));
+    let Some(sessions) = home_of(beside).map(|home| home.join("sessions")) else { return Vec::new() };
+    let files = std::fs::read_dir(&sessions).into_iter().flatten().flatten();
+    let pids = files.filter_map(|file| file.file_name().to_str()?.strip_suffix(".json")?.parse::<sys::Pid>().ok());
+    let found = pids.filter_map(|pid| Some((pid, written(&sessions.join(format!("{pid}.json")))?)));
     // One that was killed left its file behind.
     found.filter(|(pid, session)| session.background && session.name.trim() == name && sys::process(*pid).is_some()).collect()
 }

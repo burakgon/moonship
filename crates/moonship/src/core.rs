@@ -603,7 +603,7 @@ impl Core {
                     return;
                 }
                 Some(_) => {
-                    let mut named = claude::in_background(t.screen.title().trim());
+                    let mut named = claude::in_background(teller, t.screen.title().trim());
                     let one = named.pop();
                     one.filter(|_| named.is_empty())
                 }

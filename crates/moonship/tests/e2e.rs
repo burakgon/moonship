@@ -9488,11 +9488,10 @@ fn an_agent_that_tells_how_to_resume_it_comes_back_resumed_after_a_reboot() {
 /// it was run as, each word it was given and what it finds of a profile in
 /// its environment, then tells how to resume it as the stand-ins do.
 const PROFILED: &str = r#"#!/bin/sh
-{
-    printf 'ran %s' "$0"
-    for word in "$@"; do printf ' <%s>' "$word"; done
-    printf ' home=%s note=%s proxy=%s profile=%s told=%s\n' "${CLAUDE_CONFIG_DIR-none}" "${NOTE-none}" "${HTTPS_PROXY-none}" "${MOONSHIP_PROFILE-none}" "${MOONSHIP_PROFILE_PROGRAM-none}${MOONSHIP_PROFILE_ARGUMENTS-none}"
-} >> "$HOME/ran"
+# In one write: several may start at once.
+ran="ran $0"
+for word in "$@"; do ran="$ran <$word>"; done
+printf '%s home=%s note=%s proxy=%s profile=%s told=%s\n' "$ran" "${CLAUDE_CONFIG_DIR-none}" "${NOTE-none}" "${HTTPS_PROXY-none}" "${MOONSHIP_PROFILE-none}" "${MOONSHIP_PROFILE_PROGRAM-none}${MOONSHIP_PROFILE_ARGUMENTS-none}" >> "$HOME/ran"
 id=0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d
 while [ $# -gt 0 ]; do [ "$1" = --resume ] && id=$2; shift; done
 osc7577 $$ "$(date +%s)" "argv=$(b64 claude),$(b64 --resume),$(b64 "$id")"

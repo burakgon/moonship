@@ -2158,8 +2158,19 @@ pub fn config_file() -> Option<PathBuf> {
 
 pub fn transcript(session: &str) -> Option<PathBuf> {
     let config = claude_env("CLAUDE_CONFIG_DIR").or_else(|| claude_env("HOME").map(|h| h.join(".claude")))?;
+    kept_in(&config, session)
+}
+
+/// Where the Claude Code in process `pid` keeps the transcript of
+/// `session`: in that process's own home, which another account has
+/// elsewhere; as for all once the process is gone.
+pub fn transcript_of(pid: i32, session: &str) -> Option<PathBuf> {
+    crate::claude::home_of(pid).and_then(|home| kept_in(&home, session)).or_else(|| transcript(session))
+}
+
+fn kept_in(home: &std::path::Path, session: &str) -> Option<PathBuf> {
     let name = format!("{session}.jsonl");
-    std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
+    std::fs::read_dir(home.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
 }
 
 fn thousands(n: f64) -> String {

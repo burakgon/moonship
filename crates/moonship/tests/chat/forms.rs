@@ -74,6 +74,98 @@ fn a_terminal_that_was_not_a_chat_goes_on_as_one_in_a_new_tab_in_its_place() {
     assert!(!Command::new("kill").args(["-0", &terminal_agent]).stderr(Stdio::null()).status().unwrap().success());
 }
 
+/// Another account: a profile of Claude Code with a home of its own. What
+/// the agent writes there is read there, in each form of its conversation.
+#[test]
+fn a_conversation_in_a_profiles_own_home_is_followed_there_and_goes_on_as_a_chat_in_the_same_home() {
+    let ms = agents();
+    // macOS tells nothing of the environment of its own programs, perl
+    // among them, as it does of an agent's: the stand-in runs by a copy.
+    let perl = ms.dir.join("perl");
+    std::fs::copy("/usr/bin/perl", &perl).unwrap();
+    let first = STAND_IN.lines().next().unwrap();
+    assert!(first.starts_with("#!") && first.contains("perl"), "{first}");
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.replacen(first, &format!("#!{}", perl.display()), 1).as_bytes());
+    let work = ms.dir.join("homes/work");
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {}\n", work.display())).unwrap();
+    // This account's own record says it trusts the folder.
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::copy(ms.dir.join("home/.claude.json"), work.join(".claude.json")).unwrap();
+    std::fs::remove_file(ms.dir.join("home/.claude.json")).unwrap();
+    let usual = ms.dir.join("home/.claude");
+    let id = ms.open(&["claude@work"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    ms.ok(&["write", &id, "begun in a terminal\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    let session = logged(&ms, "interactive ").lines().find_map(|l| l.strip_prefix("interactive ")).unwrap().to_owned();
+    assert!(work.join(format!("projects/stand-in/{session}.jsonl")).is_file() && !usual.exists());
+    // Followed where it runs: the transcript is that home's.
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains(r#""text":"begun in a terminal""#) && first.contains("Terminal answer to: begun in a terminal"), "{first}");
+    // Left to the background and shown again: its sessions are written down
+    // in that home, too.
+    ms.ok(&["write", &id, "box\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "boxed"));
+    ms.ok(&["write", &id, "park Alpha\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim_end() == "❯ describe a task for a new session"));
+    assert!(client.ends(), "the chat of the conversation that was left ends");
+    ms.ok(&["write", &id, "\x1b"]);
+    let talks = |id: &str| ms.ok(&["layout"]).lines().any(|l| l.strip_prefix("talks ").is_some_and(|ids| ids.split([' ', ',']).any(|one| one == id)));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !talks(&id) {
+        assert!(Instant::now() < deadline, "the session in the background of that home was not found: {}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(work.join("sessions").is_dir() && !usual.exists());
+    ms.ok(&["write", &id, "said in the background\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().filter(|r| r.trim() == "answered").count() >= 1);
+    let (mut again, shown) = Client::reach(&ms, &id);
+    if !shown.join("\n").contains("Terminal answer to: said in the background") {
+        again.until(|l| l.contains("Terminal answer to: said in the background"));
+    }
+}
+
+#[test]
+fn a_chat_through_a_profile_runs_its_agent_in_the_profiles_home_with_the_options_a_chat_takes() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("other")).unwrap();
+    write_program(&ms.dir.join("other/claude-next"), STAND_IN.as_bytes());
+    let work = ms.dir.join("homes/work");
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(
+        ms.dir.join("config/profiles"),
+        format!("[claude@work]\nhome = {}\nprogram = {}\narguments = --chrome --model opus --add-dir /shared\n", work.display(), ms.dir.join("other/claude-next").display()),
+    )
+    .unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::copy(ms.dir.join("home/.claude.json"), work.join(".claude.json")).unwrap();
+    std::fs::remove_file(ms.dir.join("home/.claude.json")).unwrap();
+    let id = ms.open(&["chat:claude@work"]);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    send(&mut client, "first in the chat");
+    let turn = quiet(&mut client);
+    assert!(turn.contains("You said: first in the chat"), "{turn}");
+    // The profile's own program, with what a chat does not set itself: the
+    // model and the conversation are the chat's to say.
+    let chat = argvs(&ms).pop().unwrap();
+    assert!(chat.starts_with("--chrome --add-dir /shared -p "), "{chat}");
+    assert!(!chat.contains("opus") && chat.matches("--resume").count() + chat.matches("--session-id").count() == 1, "{chat}");
+    let program = log(&ms).lines().rev().find_map(|l| l.strip_prefix("program ")).unwrap().to_owned();
+    assert!(program.ends_with("/other/claude-next"), "{program}");
+    // Its transcript is in that home, and nothing in the usual one.
+    assert!(work.join("projects/stand-in").is_dir() && !ms.dir.join("home/.claude").exists());
+    // In its other form the same program takes the same words in the same home.
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    client.until(|l| l.contains(r#""form":"terminal""#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    let terminal = argvs(&ms).pop().unwrap();
+    assert!(terminal.starts_with("--chrome --add-dir /shared --resume ") && !terminal.contains("-p ") && !terminal.contains("opus"), "{terminal}");
+    assert!(!ms.dir.join("home/.claude").exists());
+}
+
 #[test]
 fn a_conversation_keeps_its_model_effort_and_mode_in_its_other_form() {
     let ms = agents();
