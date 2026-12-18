@@ -292,7 +292,7 @@ fn with_agent_updates_off_no_address_is_asked() {
     let dir = ms.dir.display().to_string();
     assert_eq!(
         unread(&versions(&ms, &["--json", "codex"])),
-        [format!(r#"{{"profile":"codex","program":"{dir}/bin/codex","installed":"0.178.0","state":"unknown","method":"own","command":"{dir}/bin/codex update","runs":true,"said":"Moonship looks for no newer versions: agent-updates is off in the settings.","busy":0}}"#)]
+        [format!(r#"{{"profile":"codex","program":"{dir}/bin/codex","installed":"0.178.0","state":"unknown","method":"own","command":"{dir}/bin/codex update","runs":true,"said":"Moonship looks for no newer versions: agent-updates is off in the settings of the computer the agent is on.","busy":0}}"#)]
     );
     assert!(!std::fs::read_dir(ms.dir.join("run/versions")).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with('n')));
     assert!(ms.ok(&["settings"]).contains("agent-updates = off"), "{}", ms.ok(&["settings"]));
@@ -546,4 +546,57 @@ fn an_update_that_was_running_comes_back_as_a_shell_after_a_reboot_and_runs_noth
     let facts = facts_of(&ms, &restored[0]);
     assert_eq!(facts[2], "Update Codex", "{facts:?}");
     assert!(facts[3] != "moonship" && facts[4] == "-", "{facts:?}");
+}
+
+/// A Core of before 0.26 in the place of `ms`'s, as one runs on where
+/// Moonship was replaced and not handed over to: a request it does not
+/// know it takes for a malformed one, and an Open it opens, whatever its
+/// words. The tag of each request it was asked, once `done` is set.
+fn core_of_before(ms: &Moonship) -> (std::sync::Arc<std::sync::atomic::AtomicBool>, std::thread::JoinHandle<Vec<u8>>) {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::Ordering;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(ms.dir.join("run")).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(ms.dir.join("run/core.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let over = done.clone();
+    let serving = std::thread::spawn(move || {
+        let mut asked = Vec::new();
+        while !over.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut length = [0; 4];
+            while stream.read_exact(&mut length).is_ok() {
+                let mut request = vec![0; u32::from_le_bytes(length) as usize];
+                stream.read_exact(&mut request).unwrap();
+                asked.push(request[0]);
+                let reply = match request[0] {
+                    1 => [&[1][..], &7u32.to_le_bytes()].concat(),
+                    _ => [&[4][..], &17u32.to_le_bytes(), b"malformed request"].concat(),
+                };
+                stream.write_all(&[&(reply.len() as u32).to_le_bytes()[..], &reply].concat()).unwrap();
+            }
+        }
+        asked
+    });
+    (done, serving)
+}
+
+#[test]
+fn a_core_of_before_that_could_not_run_an_update_is_not_asked_to_open_one() {
+    let ms = updatables();
+    let (done, serving) = core_of_before(&ms);
+    let said = refused(&ms, &["codex"]);
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    let asked = serving.join().unwrap();
+    std::fs::remove_file(ms.dir.join("run/core.sock")).unwrap();
+    assert_eq!(said, "moonship: The Core is an older version, which cannot update agents: run moonship handoff first.\n");
+    // It was asked whether it tells versions, and not to open anything.
+    assert!(asked.contains(&65) && !asked.contains(&1), "{asked:?}");
+    assert!(!runs(&ms).iter().any(|line| line.contains(" update")), "{:?}", runs(&ms));
 }
