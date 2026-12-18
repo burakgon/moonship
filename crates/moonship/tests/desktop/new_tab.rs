@@ -406,12 +406,26 @@ fn asked(host: &Client) -> usize {
 fn choose(app: &mut App, profile: &str) {
     app.click(&format!("agents-account {profile}"));
     see(app, &format!("\nagents-detail {profile} "));
+    settled(app);
+}
+
+/// Waits until no change of the page is on its way: while one is, its
+/// account's controls take none.
+#[track_caller]
+fn settled(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let busy = |line: &str| (line.starts_with("agents-") || line.starts_with("button agents-")) && (line.contains(" sending") || line.contains(" held"));
+    while app.scene().lines().any(busy) {
+        assert!(std::time::Instant::now() < deadline, "a change never arrives: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// Writes `value` in place of what the page's field `field` has, and keeps
 /// it with Return.
 #[track_caller]
 fn keep(app: &mut App, field: &str, value: &str) {
+    settled(app);
     app.click(&format!("agents-field {field}"));
     app.ask("command 21");
     app.ask(&format!("commit {value}"));
@@ -501,12 +515,15 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     reads(&mut app, "agents-field arguments ", " | --add-dir '~/x y'");
     assert!(!app.scene().contains("\nagents-refused "), "{}", app.scene());
 
-    // Its own sign-in, then the agent's usual one again.
+    // Its own sign-in, then the agent's usual one again. Its folder shows
+    // while it has one.
     choose(&mut app, "local.claude@work");
-    holds_line(&mut app, "agents-says local.claude@work ", " | ~/.config/moonship/homes/claude-work");
+    assert!(!app.scene().contains("homes/claude-work"), "{}", app.scene());
     app.click("button agents-own-login local.claude@work");
     until(|| profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/claude-work\n"));
     see(&mut app, "\nbutton agents-shared-login local.claude@work ");
+    holds_line(&mut app, "agents-says local.claude@work ", " | ~/.config/moonship/homes/claude-work");
+    settled(&mut app);
     app.click("button agents-shared-login local.claude@work");
     until(|| !profiles_file(&host).contains("homes/claude-work"));
     see(&mut app, "\nbutton agents-own-login local.claude@work ");

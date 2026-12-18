@@ -25,6 +25,8 @@ fn plan(five: u64, week: u64) -> String {
     let iso = |seconds: u64| format!("$(/bin/date -u -r {seconds} '+%Y-%m-%dT%H:%M:%S+00:00' 2>/dev/null || /bin/date -u -d {} '+%Y-%m-%dT%H:%M:%S+00:00')", at(seconds));
     format!(
         r#"#!/bin/sh
+# What it has used may be told anew in a file, as a later reading.
+[ -f "$HOME/used-now" ] && USED=$(cat "$HOME/used-now")
 echo "${{USED-none}}" >> "$HOME/plans-asked"
 five={}; week={}
 # Its Opus week tells when it starts anew unless NO_RESET says not.
@@ -256,9 +258,22 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     picture(&mut app, &dir, &named("bar"));
 }
 
+/// Waits until no change of the page is on its way, so that the next is
+/// taken: while one is, its account's controls take none.
+#[track_caller]
+fn settled(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let busy = |line: &str| (line.starts_with("agents-") || line.starts_with("button agents-")) && (line.contains(" sending") || line.contains(" held"));
+    while app.scene().lines().any(busy) {
+        assert!(std::time::Instant::now() < deadline, "a change never arrives: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Writes `value` in place of what Arguments has, and keeps it with
 /// Return.
 fn keep_arguments(app: &mut App, value: &str) {
+    settled(app);
     app.click("agents-field arguments");
     app.ask("command 21");
     app.ask(&format!("commit {value}"));
@@ -359,6 +374,7 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     // Its model by the name the agent lists, and its effort.
     holds(&mut app, "agents-select model ", " | Opus 5.5");
     holds(&mut app, "agents-select effort ", " | High");
+    settled(&mut app);
     app.click("agents-select model");
     assert_eq!(app.menu(), ["Default", "Opus 5.5", "Sonnet 5"], "{}", app.scene());
     app.choose("Sonnet 5");
@@ -366,24 +382,28 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     holds(&mut app, "agents-select model ", " | Sonnet 5");
     assert!(profiles_file(&host.0).contains("\neffort = high\n"), "{}", profiles_file(&host.0));
     // Sonnet 5 has no Max: its efforts are its own.
+    settled(&mut app);
     app.click("agents-select effort");
     assert!(app.menu().ends_with(&["Low".to_owned(), "Medium".to_owned(), "High".to_owned()]), "{:?}", app.menu());
     app.choose("Low");
     until(|| profiles_file(&host.0).contains("\neffort = low\n"));
     holds(&mut app, "agents-select effort ", " | Low");
     // Back to Opus, whose efforts have Low too: it stays.
+    settled(&mut app);
     app.click("agents-select model");
     app.choose("Opus 5.5");
     until(|| profiles_file(&host.0).contains("\nmodel = claude-opus-5-5\n"));
     assert!(profiles_file(&host.0).contains("\neffort = low\n"), "{}", profiles_file(&host.0));
     // A name the computer keeps; one it refuses stands under the field in
     // its words, and the field has what it had.
+    settled(&mut app);
     app.click("agents-field name");
     app.ask("command 21");
     app.ask("commit Çalışma");
     send_key(&mut app, RETURN, 0);
     until(|| profiles_file(&host.0).contains("\nname = Çalışma\n"));
     holds(&mut app, "agents-account local.claude@work ", " | Claude Code · Çalışma | ");
+    settled(&mut app);
     app.click("agents-field name");
     app.ask("command 21");
     app.ask(&format!("commit {}", "x".repeat(41)));
@@ -392,6 +412,7 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     holds(&mut app, "agents-field name ", " | Çalışma");
     assert!(profiles_file(&host.0).contains("\nname = Çalışma\n"), "{}", profiles_file(&host.0));
     // Arguments are kept as the field is left, too.
+    settled(&mut app);
     app.click("agents-field arguments");
     app.ask("command 21");
     app.ask("commit --chrome --verbose");
@@ -400,6 +421,7 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     // Typed as a Turkish Q keyboard sends them: { } and $ with Option, and
     // ^ with its dead key.
     app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    settled(&mut app);
     app.click("agents-field arguments");
     app.ask("command 21");
     app.ask("commit --append-system-prompt=");
@@ -417,6 +439,7 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     keep_arguments(&mut app, "--chrome --verbose");
     until(|| profiles_file(&host.0).contains("\narguments = --chrome --verbose\n"));
     // Esc puts back what the field had, and leaves it, before the page.
+    settled(&mut app);
     app.click("agents-field arguments");
     app.ask("commit  --typo");
     send_key(&mut app, ESCAPE, 0);
@@ -458,6 +481,7 @@ fn the_keys_go_through_the_list_and_the_detail_and_return_presses() {
     send_key(&mut app, RETURN, 0);
     until(|| profiles_file(&host.0).contains("\nname = Ofis\n"));
     // Shift-Tab from the first goes round to the last.
+    settled(&mut app);
     send_key(&mut app, TAB, SHIFT);
     holds(&mut app, "button agents-remove local.claude@work ", " focused");
     // Return presses what has the focus: Remove asks first, Cancel first.
@@ -530,4 +554,262 @@ fn update_all_asks_first_while_an_agent_is_at_work_and_each_version_says_its_sta
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), before);
     see(&mut app, "\nagents page ");
+}
+
+/// The place a line of the seam gives: its first four numbers.
+#[track_caller]
+fn place(line: &str) -> [i32; 4] {
+    let words: Vec<&str> = line.split(' ').collect();
+    let at = (0..words.len().saturating_sub(3)).find(|&at| words[at..at + 4].iter().all(|word| word.parse::<i32>().is_ok())).unwrap_or_else(|| panic!("no place in {line:?}"));
+    std::array::from_fn(|i| words[at + i].parse().unwrap())
+}
+
+/// The ids of the Terminals of `host`.
+fn tabs(host: &Client) -> Vec<String> {
+    host.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).map(str::to_owned).collect()
+}
+
+/// The Terminal a press on `button` opens on `host`: the page goes, and
+/// it opens in front, named `name`, among the Terminals of the workspace
+/// in front, which keep theirs.
+#[track_caller]
+fn opened(app: &mut App, host: &Client, button: &str, name: &str) -> String {
+    let before = tabs(host);
+    app.click(button);
+    until(|| tabs(host).len() == before.len() + 1);
+    let id = tabs(host).into_iter().find(|id| !before.contains(id)).unwrap();
+    until(|| !app.scene().contains("\nagents page ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(&format!(" front {name}"))));
+    assert!(host.ok(&["layout"]).lines().any(|line| line == format!("focus {id}")), "{}", host.ok(&["layout"]));
+    id
+}
+
+/// Whether the window's tab strip has a tab named `name`.
+fn in_strip(app: &mut App, name: &str) -> bool {
+    app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(&format!(" {name}")))
+}
+
+#[test]
+fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_other() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    open_page(&mut app);
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-says local.claude@work | Its own, kept apart from Personal\n");
+    see(&mut app, "\nagents-says local.claude@work | ~/.config/moonship/homes/claude-work\n");
+    let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
+    let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
+    assert!(line(&mut app, "button agents-shared-login local.claude@work ").ends_with(" | Use Personal's"), "{}", app.scene());
+    assert!(again[0] == back[0] && again[2] == back[2] && back[1] >= again[1] + again[3], "{again:?} {back:?}");
+    // The folder under the sentence, to the left of the buttons.
+    let says: Vec<String> = lines(&mut app, "agents-says local.claude@work ");
+    let sentence = says.iter().position(|said| said.ends_with("kept apart from Personal")).unwrap();
+    assert!(says[sentence + 1].ends_with("/homes/claude-work"), "{says:?}");
+    // One that shares the usual sign-in has no folder, and one way to its own.
+    app.click("agents-account local.claude");
+    see(&mut app, "\nagents-detail local.claude ");
+    see(&mut app, "\nbutton agents-own-login local.claude ");
+    assert!(!lines(&mut app, "agents-says local.claude ").iter().any(|said| said.contains("/homes/")), "{}", app.scene());
+    // In a window 700 points wide the folder keeps its last parts.
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+    app.ask("resize 700 850");
+    open_page(&mut app);
+    app.click("agents-account local.claude@work");
+    holds(&mut app, "agents-says local.claude@work ", "/homes/claude-work");
+    let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
+    let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
+    assert!(again[0] == back[0] && again[2] == back[2], "{again:?} {back:?}");
+}
+
+#[test]
+fn sign_in_again_opens_the_accounts_agent_in_front_in_the_workspace_one_works_in_and_the_page_goes() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    open_page(&mut app);
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nbutton agents-sign-in local.claude@work ");
+    let id = opened(&mut app, &host, "button agents-sign-in local.claude@work", "Claude Code · Work");
+    // Beside the Terminal of Orbit, the workspace in front.
+    until(|| in_strip(&mut app, "cat"));
+    // It is Work's agent: what it is asked it tells of Work's plan.
+    host.ok(&["write", &id, "\"get_usage\"\r"]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !host.ok(&["read", &id]).contains("\"percent\":19") {
+        assert!(std::time::Instant::now() < deadline, "{}", host.ok(&["read", &id]));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_rows_sign_in_opens_the_agent_on_its_own_computer_in_front_and_the_page_goes() {
+    let pair = Pair::new();
+    let now = clock();
+    lab(&pair.here.0, now);
+    // studio, whose Antigravity is not signed in, with a Terminal in Ingest.
+    install_in(&pair.there, ".local/bin/agy", AGY);
+    terminal_in(&pair.there, "Ingest", "Shell");
+    let mut app = window(&pair.here, now, (1360, 850));
+    read_lab(&mut app);
+    open_page(&mut app);
+    // This Mac's first, then studio's.
+    see(&mut app, "\nbutton agents-row-sign-in local.agy ");
+    opened(&mut app, &pair.here, "button agents-row-sign-in local.agy", "Antigravity");
+    until(|| in_strip(&mut app, "cat"));
+    open_page(&mut app);
+    app.click("agents-tab studio");
+    holds(&mut app, "agents-tab studio ", " chosen ");
+    see(&mut app, "\nbutton agents-row-sign-in studio.agy ");
+    let here = tabs(&pair.here);
+    let id = opened(&mut app, &pair.there, "button agents-row-sign-in studio.agy", "Antigravity");
+    assert_eq!(tabs(&pair.here), here);
+    // In front, beside the Shell of Ingest, studio's workspace.
+    until(|| in_strip(&mut app, "Shell"));
+    assert!(!in_strip(&mut app, "cat"), "{}", app.scene());
+    assert!(!id.is_empty());
+}
+
+/// The Core of a computer, stopped where it is until this goes: what is
+/// sent to it waits.
+struct Held(String);
+
+impl Held {
+    fn core(host: &Client) -> Self {
+        let pid = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
+        assert!(std::process::Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+        Held(pid)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("kill").args(["-CONT", &self.0]).status();
+    }
+}
+
+#[test]
+fn while_a_change_is_on_its_way_its_accounts_controls_take_no_other_and_other_accounts_still_do() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    open_page(&mut app);
+    app.click("agents-account local.claude@work");
+    holds(&mut app, "agents-select model ", " | Opus 5.5");
+    app.click("agents-select model");
+    assert_eq!(app.menu(), ["Default", "Opus 5.5", "Sonnet 5"], "{}", app.scene());
+    let held = Held::core(&host);
+    app.choose("Sonnet 5");
+    holds(&mut app, "agents-select model ", " sending | Sonnet 5");
+    // Work's other controls are held, and take nothing.
+    for start in ["agents-select effort ", "agents-field name ", "agents-field arguments ", "button agents-shared-login local.claude@work ", "button agents-remove local.claude@work "] {
+        assert!(line(&mut app, start).contains(" held"), "{start}: {}", app.scene());
+    }
+    app.click("agents-select effort");
+    assert!(app.menu().is_empty(), "{}", app.scene());
+    app.click("button agents-remove local.claude@work");
+    assert!(!app.scene().contains("\nagents-question "), "{}", app.scene());
+    app.click("agents-field name");
+    assert!(!line(&mut app, "agents-field name ").contains(" focused"), "{}", app.scene());
+    app.click("button agents-shared-login local.claude@work");
+    // Nothing of it is said to be wrong.
+    assert!(!app.scene().contains("\nagents-refused "), "{}", app.scene());
+    holds(&mut app, "agents-field name ", " | Work");
+    // Personal's take a change still, which goes after Work's.
+    app.click("agents-account local.claude");
+    see(&mut app, "\nagents-detail local.claude ");
+    assert!(!line(&mut app, "agents-select model ").contains(" held"), "{}", app.scene());
+    app.click("agents-select model");
+    assert_eq!(app.menu(), ["Default", "Opus 5.5", "Sonnet 5"], "{}", app.scene());
+    app.choose("Opus 5.5");
+    holds(&mut app, "agents-select model ", " sending | Opus 5.5");
+    drop(held);
+    // Both arrive, and nothing else: Work keeps its name, home and effort.
+    let section = |id: &str| profiles_file(&host.0).split("\n[").find(|part| part.trim_start_matches('[').starts_with(&format!("{id}]"))).unwrap_or_default().to_owned();
+    until(|| section("claude").contains("\nmodel = claude-opus-5-5"));
+    until(|| section("claude@work").contains("\nmodel = claude-sonnet-5"));
+    let work = section("claude@work");
+    assert!(work.contains("\nname = Work\n") && work.contains("\nhome = ~/.config/moonship/homes/claude-work\n") && work.contains("\neffort = high"), "{work}");
+    // Answered, Work's take changes again.
+    app.click("agents-account local.claude@work");
+    holds(&mut app, "agents-select model ", " | Sonnet 5");
+    assert!(!line(&mut app, "agents-select effort ").contains(" held"), "{}", app.scene());
+    app.click("agents-select effort");
+    assert!(!app.menu().is_empty(), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+}
+
+#[test]
+fn the_popovers_refresh_asks_again_and_shows_the_new_reading_and_when_it_was_read() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    // What the plans had left, read three minutes before the window opens.
+    let out = guarded(&mut host.command(&["usage", "claude", "claude@work", "codex"])).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let kept: Vec<_> = std::fs::read_dir(host.0.join("r/plans")).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_none()).collect();
+    assert!(kept.len() >= 3, "{kept:?}");
+    for file in kept {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let (read, told) = text.split_once('\n').unwrap();
+        std::fs::write(&file, format!("{}\n{told}", read.parse::<u64>().unwrap() - 180)).unwrap();
+    }
+    let asks = || std::fs::read_to_string(host.0.join("plans-asked")).unwrap_or_default().lines().count();
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    app.click("foot-plan local.claude");
+    see(&mut app, "\nusage popover ");
+    holds(&mut app, "button usage-refresh ", " | Checked 7 min ago");
+    holds(&mut app, "usage-window local.claude ", " | Week | 12% left");
+    // Personal has used half since.
+    std::fs::write(host.0.join("used-now"), "50").unwrap();
+    let asked = asks();
+    app.click("button usage-refresh");
+    holds(&mut app, "usage-window local.claude ", " | Week | 50% left");
+    holds(&mut app, "button usage-refresh ", " | Checked 4 min ago");
+    assert!(asks() > asked, "{asked}");
+    see(&mut app, "\nusage popover ");
+}
+
+#[test]
+fn a_popover_of_more_accounts_than_fit_scrolls_and_opens_on_the_pressed_chips_block() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut file = profiles_file(&host.0);
+    for (name, used) in [("a", 30), ("b", 40), ("c", 50), ("d", 60), ("e", 70)] {
+        file.push_str(&format!("\n[claude@{name}]\nname = {}\nenvironment = USED={used}\n", name.to_uppercase()));
+    }
+    std::fs::write(host.0.join("config/profiles"), file).unwrap();
+    let mut app = window(&host, now, (1360, 620));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while lines(&mut app, "foot-plan ").len() < 4 {
+        assert!(std::time::Instant::now() < deadline, "{}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // The last chip the bar shows whole, whose block is far down.
+    let chips = lines(&mut app, "foot-plan ");
+    let last = chips.iter().rev().find(|chip| !chip.starts_with("foot-plan more")).unwrap().split(' ').nth(1).unwrap().to_owned();
+    app.click(&format!("foot-plan {last}"));
+    see(&mut app, "\nusage popover ");
+    until(|| lines(&mut app, "usage-block ").len() == 8);
+    let blocks = lines(&mut app, "usage-block ");
+    let pressed = blocks.iter().find(|block| block.contains(" pressed")).unwrap_or_else(|| panic!("{}", app.scene()));
+    assert!(pressed.starts_with(&format!("usage-block {last} ")) && !pressed.contains(" hidden"), "{}", app.scene());
+    assert!(blocks[0].contains(" hidden"), "{}", app.scene());
+    // The wheel goes through all of them.
+    let [x, y, w, h] = place(&line(&mut app, "usage popover "));
+    let (x, y) = (x + w / 2, y + h / 2);
+    app.ask(&format!("wheel {x} {y} 40"));
+    until(|| !lines(&mut app, "usage-block ")[0].contains(" hidden"));
+    assert!(lines(&mut app, "usage-block ").last().unwrap().contains(" hidden"), "{}", app.scene());
+    app.ask(&format!("wheel {x} {y} -40"));
+    until(|| !lines(&mut app, "usage-block ").last().unwrap().contains(" hidden"));
+    assert!(lines(&mut app, "usage-block ")[0].contains(" hidden"), "{}", app.scene());
 }

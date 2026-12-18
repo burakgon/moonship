@@ -11,7 +11,7 @@ use super::super::{
     text_field::visible,
     theme::{Rgb, Theme},
 };
-use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, EARLIER, End, MISSING, Pick, Section, UPDATE, UPDATING, has_login, home_for, limits, marks, rules};
+use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, EARLIER, End, MISSING, Pick, Section, UPDATE, UPDATING, has_login, limits, marks, rules};
 use crate::agents::Agent;
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
@@ -785,33 +785,39 @@ impl Agents {
             (true, true, false) => (format!("The same as {usual}"), "Shared"),
             _ => (format!("As {title} signs in by itself"), "By itself"),
         };
+        // The sentence, and under it the folder of its own sign-in; at the
+        // right, one under the other and as wide, Sign in again… and the
+        // way to its own sign-in or back to the usual one.
         let row = set(&mut parts, &mut y, "Sign-in");
         // Where its limits already ask it to sign in, that is the one way.
         let offered = parts.iter().any(|(part, _)| matches!(part, Part::Button(Spot::SignIn(_), ..)));
+        let again = (!offered).then_some("Sign in again…");
+        // As the computer holds it: a change on its way shows when it is
+        // answered.
+        let home = profile.home.clone();
+        let second = has_login(profile.agent).then(|| match home.is_empty() {
+            true => (Spot::OwnLogin(profile.id.clone()), "Give it its own…".to_owned()),
+            false => (Spot::SharedLogin(profile.id.clone()), format!("Use {usual}'s")),
+        });
+        let column = again.map_or(0, button_w).max(second.as_ref().map_or(0, |(_, words)| button_w(words))).min((r.width - label_w - px(12.)).max(0));
+        let right = r.x + r.width - column;
+        let button_at = |row: Rect| Rect { x: right, y: row.y + (row.height - px(CONTROL)) / 2, width: column, height: px(CONTROL) };
         let mut end = r.x + r.width;
-        if !offered {
-            let again = "Sign in again…";
-            let again_w = button_w(again).min(r.width - label_w - px(12.));
-            parts.push((Part::Button(Spot::SignIn(profile.id.clone()), again.to_owned(), Look::Plain), Rect { x: end - again_w, y: row.y + (row.height - px(CONTROL)) / 2, width: again_w, height: px(CONTROL) }));
-            end -= again_w + px(12.);
+        if let Some(again) = again {
+            parts.push((Part::Button(Spot::SignIn(profile.id.clone()), again.to_owned(), Look::Plain), button_at(row)));
+            end = right - px(12.);
         }
         // Where the sentence has no room, its first words.
         let room = (end - row.x).max(0);
         let words = if wide(Style::Quiet, &words, scale) > room { short.to_owned() } else { words };
         parts.push((Part::Words(words, Ink::Label, Style::Quiet), Rect { width: room, ..row }));
-        if has_login(profile.agent) {
+        if let Some((spot, button)) = second {
             let row = set(&mut parts, &mut y, "");
-            let (spot, button, folder) = match profile.home.is_empty() {
-                true => (Spot::OwnLogin(profile.id.clone()), "Give it its own…".to_owned(), home_for(&profile.id)),
-                false => (Spot::SharedLogin(profile.id.clone()), format!("Use {usual}'s"), profile.home.clone()),
-            };
-            let shown = self.on_its_way(Control::Home).map(str::to_owned);
-            let w = button_w(&button).min(row.width);
-            let b = centred(row, w, CONTROL);
-            parts.push((Part::Button(spot, button, if profile.home.is_empty() { Look::Plain } else { Look::Quiet }), b));
-            let folder = shown.filter(|shown| !shown.is_empty()).unwrap_or(folder);
-            let room = (row.x + row.width - b.x - w - px(10.)).max(0);
-            parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x: b.x + w + px(10.), width: room, ..row }));
+            parts.push((Part::Button(spot, button, Look::Plain), button_at(row)));
+            if !home.is_empty() {
+                let room = (right - px(12.) - row.x).max(0);
+                parts.push((Part::Words(fit_path(&home, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { width: room, ..row }));
+            }
         }
         if let Some(why) = self.refusal(Control::Home) {
             line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
@@ -884,11 +890,22 @@ impl Agents {
         }
     }
 
+    /// Whether `spot` would change the chosen account while a change of
+    /// it is on its way: it takes none until that is answered, and says
+    /// nothing of it.
+    fn held(&self, spot: &Spot) -> bool {
+        matches!(spot, Spot::Select(Control::Model | Control::Effort) | Spot::OwnLogin(_) | Spot::SharedLogin(_) | Spot::Remove(_) | Spot::Field(Control::Name | Control::Arguments))
+            && self.chosen_id().is_some_and(|id| self.busy(id))
+    }
+
     /// What a press on `spot` does, or Return on it.
     fn press(&mut self, view: View, spot: Spot, layout: &Layout, waker: &Waker) -> Outcome {
         let section = self.tab;
         if !matches!(spot, Spot::Field(_)) {
             self.blur(waker);
+        }
+        if self.held(&spot) {
+            return Outcome::Stay;
         }
         match spot {
             Spot::Tab(at) => self.choose_tab(at),
@@ -1009,6 +1026,7 @@ impl Agents {
                             self.reveal(&layout, scale);
                         }
                     }
+                    _ if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
                     _ => {
                         if let Some(control) = field
                             && let Some(text) = self.field(control)
@@ -1019,6 +1037,7 @@ impl Agents {
                     }
                 }
             }
+            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
             Event::Text(words) | Event::Paste(words) if field.is_some() => {
                 let control = field.unwrap_or(Control::Name);
                 if let Some(text) = self.field(control) {
@@ -1073,6 +1092,9 @@ impl Agents {
                         Some(Spot::Field(control)) => {
                             if field != Some(control) {
                                 self.blur(&waker);
+                            }
+                            if self.held(&Spot::Field(control)) {
+                                return Outcome::Stay;
                             }
                             self.focus = Some(Spot::Field(control));
                             let r = layout.rect(self, &Spot::Field(control)).unwrap_or_default();
@@ -1301,6 +1323,13 @@ impl Agents {
                     }
                 }
                 Part::Label(words) => p.text(*r, words, Style::Quiet, Align::Start, c.secondary),
+                // Held while a change of its account is on its way: quiet.
+                Part::Button(spot, words, look) if self.held(spot) => {
+                    if *look == Look::Plain {
+                        p.fill(*r, 8., c.tile);
+                    }
+                    p.text(*r, words, Style::Entry, Align::Center, c.tertiary);
+                }
                 Part::Button(spot, words, look) => draw_button(&mut p, *r, words, *look, lit(spot), focused(spot), theme),
                 Part::Field(control, hint) => {
                     let spot = Spot::Field(*control);
@@ -1336,7 +1365,7 @@ impl Agents {
                         draw_tile(&mut p, Rect { x, y: r.y + (r.height - side) / 2, width: side, height: side }, Some(*agent), false, theme);
                         x += p.px(24.);
                     }
-                    let quiet = self.on_its_way(*control).is_some();
+                    let quiet = self.on_its_way(*control).is_some() || self.held(&spot);
                     p.text(Rect { x, width: r.x + r.width - p.px(27.) - x, ..*r }, &visible(words), Style::Quiet, Align::Start, if quiet { c.tertiary } else { c.label });
                     p.sized(Rect { x: r.x + r.width - p.px(21.), width: p.px(12.), ..*r }, Icon::Down, 12., c.secondary);
                 }
@@ -1478,7 +1507,8 @@ impl Agents {
                 Part::Label(_) | Part::Rule | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
                 Part::Button(spot, words, _) => {
                     let pressed = if self.waits(spot) { " pressed" } else if self.was_copied(spot) { " copied" } else { "" };
-                    let _ = writeln!(out, "button agents-{} {name} {r}{pressed}{} | {words}", spot.word(), focused(spot));
+                    let held = if self.held(spot) { " held" } else { "" };
+                    let _ = writeln!(out, "button agents-{} {name} {r}{pressed}{held}{} | {words}", spot.word(), focused(spot));
                 }
                 Part::Field(control, _) => {
                     let value = match control {
@@ -1486,12 +1516,12 @@ impl Agents {
                         Control::Arguments => self.arguments.value.clone(),
                         _ => self.adding.as_ref().map(|adding| adding.name.value.clone()).unwrap_or_default(),
                     };
-                    let sending = if self.on_its_way(*control).is_some() { " sending" } else { "" };
+                    let sending = if self.on_its_way(*control).is_some() { " sending" } else if self.held(&Spot::Field(*control)) { " held" } else { "" };
                     let _ = writeln!(out, "agents-field {} {r}{}{sending} | {value}", control.word(), focused(&Spot::Field(*control)));
                 }
                 Part::Select(control, words, _) => {
                     let spot = part.spot().unwrap_or(Spot::Select(*control));
-                    let sending = if self.on_its_way(*control).is_some() { " sending" } else { "" };
+                    let sending = if self.on_its_way(*control).is_some() { " sending" } else if self.held(&spot) { " held" } else { "" };
                     let _ = writeln!(out, "agents-select {} {r}{}{sending} | {words}", control.word(), focused(&spot));
                 }
                 Part::Check(on, _) => {

@@ -696,6 +696,12 @@ impl Agents {
         self.send_next(waker);
     }
 
+    /// Whether a change of the account `id` of the chosen computer is on
+    /// its way, or waits to be sent.
+    pub fn busy(&self, id: &str) -> bool {
+        self.sending.iter().map(|(job, _)| job).chain(self.queue.iter()).any(|job| job.section == self.tab && job.id == id)
+    }
+
     /// What a control of the chosen account shows while its change is on
     /// its way.
     pub fn on_its_way(&self, control: Control) -> Option<&str> {
