@@ -403,9 +403,15 @@ fn orbit_there(pair: &Pair) -> App {
         terminal_in(&pair.there, "Orbit", title);
     }
     pair.there.ok(&["focus", "1"]);
+    // A project with no Terminal has a row only once a list of projects
+    // came: before, the window shows Orbit from its Terminals' folders, and
+    // a new tab waits for the first list.
+    let docs = pair.there.0.join("Docs");
+    std::fs::create_dir(&docs).unwrap();
+    pair.there.ok(&["projects", "add", docs.to_str().unwrap()]);
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1340 800");
-    until(|| strip(&mut app) == ["1", "2"] && app.row("studio.Orbit").is_some_and(|row| row.front) && panes(&mut app) == ["1"]);
+    until(|| app.row("studio.Docs").is_some() && strip(&mut app) == ["1", "2"] && app.row("studio.Orbit").is_some_and(|row| row.front) && panes(&mut app) == ["1"]);
     app
 }
 
