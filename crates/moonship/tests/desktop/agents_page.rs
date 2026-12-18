@@ -870,7 +870,7 @@ fn the_pickers_agents_opens_the_page_on_its_account_and_add_an_account_the_form_
     highlight(&mut app, "Codex");
     app.click("button picker-add");
     see(&mut app, "\nagents page ");
-    holds(&mut app, "agents-select add ", " | Codex");
+    holds(&mut app, "button agents-new-agent local.codex ", " chosen ");
     holds(&mut app, "agents-field add ", " focused");
     app.ask("commit Spare");
     holds(&mut app, "agents-field add ", " | Spare");
@@ -925,7 +925,7 @@ fn the_pickers_doors_open_the_page_on_the_computer_its_account_is_of_where_anoth
     highlight(&mut app, "Claude Code");
     app.click("button picker-add");
     see(&mut app, "\nagents-form add studio ");
-    holds(&mut app, "agents-select add ", " | Claude Code");
+    holds(&mut app, "button agents-new-agent studio.claude ", " chosen ");
 }
 
 #[test]
@@ -1052,4 +1052,153 @@ fn a_computer_of_before_shows_a_profiles_program_and_the_names_of_its_variables_
     for offered in ["button agents-change-program", "button agents-add-variable", "button agents-chip", "button agents-unset", "button agents-duplicate"] {
         assert!(!scene.contains(offered), "{offered}: {scene}");
     }
+}
+
+
+#[test]
+fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_marks_its_field() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    open_page(&mut app);
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    settled(&mut app);
+    // Nothing typed, Esc leaves it silently.
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add local ");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents-form add "));
+    assert!(app.scene().contains("\nagents page "), "{}", app.scene());
+    // For the agent of the row chosen, its name first; the row it makes
+    // stands under the agent's last.
+    app.click("button agents-add local");
+    holds(&mut app, "button agents-new-agent local.claude ", " chosen ");
+    holds(&mut app, "agents-field add ", " focused");
+    let y = |line: &str, at: usize| line.split(' ').nth(at).and_then(|n| n.parse::<i32>().ok()).unwrap();
+    let (work, new, codex) = (line(&mut app, "agents-account local.claude@work "), line(&mut app, "agents-new local.claude "), line(&mut app, "agents-account local.codex "));
+    assert!(y(&work, 3) < y(&new, 3) && y(&new, 3) < y(&codex, 3) && new.ends_with(" chosen | Claude Code | New profile"), "{}", app.scene());
+    app.ask("commit Nightly");
+    holds(&mut app, "agents-new local.claude ", " | Claude Code · Nightly | New profile");
+    // Whose sign-in: each of the agent's by the profile it is of, the
+    // first chosen, then its own.
+    let signs: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
+    assert_eq!(signs, ["Personal's", "Work's", "Its own"], "{}", app.scene());
+    holds(&mut app, "button agents-new-sign-in local.claude ", " chosen | Personal's");
+    holds(&mut app, "agents-says local.claude@work ", " | Uses the plan Personal is signed in to.");
+    holds(&mut app, "button agents-form-add local", " | Add profile");
+    holds(&mut app, "agents-says local.claude@work ", " | Kept on this Mac: every window and phone starts it the same.");
+    app.click("button agents-new-sign-in local.own");
+    holds(&mut app, "agents-says local.claude@work ", " | Signs in apart, in ~/.config/moonship/homes/claude-nightly.");
+    holds(&mut app, "button agents-form-add local", " | Add and sign in…");
+    app.click("button agents-new-sign-in local.claude@work");
+    holds(&mut app, "agents-says local.claude@work ", " | Uses the plan Work is signed in to.");
+    // Return goes on: the program, then its arguments.
+    app.click("agents-field add");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-field new-program ", " focused");
+    holds(&mut app, "agents-says local.claude@work ", "Empty for the one installed, ");
+    app.ask("commit /nowhere/claude");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-field new-arguments ", " focused");
+    app.ask("commit --verbose");
+    // A variable, its value never shown.
+    app.click("button agents-add-variable local.claude@work");
+    holds(&mut app, "agents-field variable-name ", " focused");
+    app.ask("commit HTTPS_PROXY");
+    send_key(&mut app, RETURN, 0);
+    app.ask("commit http://proxy:3128");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
+    // A model by the picker's rules.
+    app.click("agents-select new-model");
+    assert_eq!(app.menu(), ["Default", "Opus 5.5", "Sonnet 5"], "{}", app.scene());
+    app.choose("Sonnet 5");
+    holds(&mut app, "agents-select new-model ", " | Sonnet 5");
+    assert!(!app.scene().contains("proxy:3128"), "{}", app.scene());
+    // ⌘Return adds from any field, as a keyboard sends it: a program that
+    // is not there is refused under its field in the computer's words,
+    // and nothing was made.
+    app.ask("key down 24 100000 0d 0d 0d");
+    holds(&mut app, "agents-refused local.claude@work ", " | nothing to run at /nowhere/claude");
+    // Under the program's field.
+    let scene = app.scene();
+    let order: Vec<&str> = scene.lines().filter(|line| line.starts_with("agents-field new-program ") || line.starts_with("agents-refused ")).collect();
+    assert!(order.len() == 2 && order[0].starts_with("agents-field new-program "), "{scene}");
+    assert!(!profiles_file(&host.0).contains("nightly"), "{}", profiles_file(&host.0));
+    app.click("agents-field new-program");
+    app.ask("command 21");
+    send_key(&mut app, DELETE, 0);
+    send_key(&mut app, RETURN, 0);
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-account local.claude@nightly ", " chosen | Claude Code · Nightly | ");
+    let file = profiles_file(&host.0);
+    assert!(file.ends_with("\n[claude@nightly]\nname = Nightly\nhome = ~/.config/moonship/homes/claude-work\nmodel = claude-sonnet-5\narguments = --verbose\nenvironment = HTTPS_PROXY=http://proxy:3128\n"), "{file}");
+    assert!(!app.scene().contains("\nagents-form add ") && !app.scene().contains("\nagents-new "), "{}", app.scene());
+
+    // Something typed, Esc asks once, and leaves the second time.
+    app.click("button agents-add local");
+    app.ask("commit Spare");
+    send_key(&mut app, ESCAPE, 0);
+    holds(&mut app, "agents-says local.claude@nightly ", " | Esc again leaves it, and what was typed.");
+    assert!(app.scene().contains("\nagents-form add "), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents-form add "));
+    assert!(!profiles_file(&host.0).contains("Spare"), "{}", profiles_file(&host.0));
+
+    // Duplicate…: all of it, its name with " 2"; a variable taken away
+    // there is not made.
+    settled(&mut app);
+    app.click("button agents-duplicate local.claude@nightly");
+    holds(&mut app, "agents-field add ", " | Nightly 2");
+    holds(&mut app, "button agents-new-sign-in local.claude@work ", " chosen | Work's");
+    holds(&mut app, "agents-select new-model ", " | Sonnet 5");
+    holds(&mut app, "agents-field new-arguments ", " | --verbose");
+    holds(&mut app, "button agents-chip local.claude@nightly HTTPS_PROXY ", " | HTTPS_PROXY");
+    app.click("button agents-unset local.claude@nightly HTTPS_PROXY");
+    until(|| !app.scene().contains("agents-chip local.claude@nightly HTTPS_PROXY"));
+    app.click("button agents-form-add local.claude@nightly");
+    holds(&mut app, "agents-account local.claude@nightly-2 ", " chosen | Claude Code · Nightly 2 | ");
+    let file = profiles_file(&host.0);
+    assert!(file.ends_with("\n[claude@nightly-2]\nname = Nightly 2\nhome = ~/.config/moonship/homes/claude-work\narguments = --verbose\nmodel = claude-sonnet-5\n"), "{file}");
+
+    // Its own sign-in: added, then signed in to as Sign in… does, and the
+    // page goes.
+    settled(&mut app);
+    app.click("button agents-add local");
+    app.ask("commit Solo");
+    app.click("button agents-new-sign-in local.own");
+    let before = tabs(&host);
+    holds(&mut app, "button agents-form-add local.claude@nightly-2 ", " | Add and sign in…");
+    app.click("button agents-form-add local.claude@nightly-2");
+    until(|| tabs(&host).len() == before.len() + 1);
+    until(|| !app.scene().contains("\nagents page "));
+    assert!(profiles_file(&host.0).ends_with("\n[claude@solo]\nname = Solo\nhome = ~/.config/moonship/homes/claude-solo\n"), "{}", profiles_file(&host.0));
+}
+
+#[test]
+fn a_computer_of_before_has_the_form_of_before_and_says_what_it_cannot_be_told() {
+    let pair = Pair::earlier("0.26");
+    let now = clock();
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    terminal_in(&pair.there, "Ingest", "Shell");
+    let mut app = window(&pair.here, now, (1360, 850));
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    open_page(&mut app);
+    holds(&mut app, "agents-account studio.claude ", " | Claude Code | ");
+    app.click("button agents-add studio");
+    see(&mut app, "\nagents-form add studio ");
+    holds(&mut app, "agents-select add ", " | Claude Code");
+    holds(&mut app, "agents-says studio.claude ", " | studio runs an older Moonship · update it to set a program, arguments and variables here");
+    assert!(!app.scene().contains("agents-new-sign-in") && !app.scene().contains("agents-field new-program") && !app.scene().contains("\nagents-new "), "{}", app.scene());
+    // Return adds there as ever, with a sign-in of its own.
+    app.ask("commit Remote");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-account studio.claude@remote ", " | Claude Code · Remote | ");
+    let there = std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap();
+    assert!(there.contains("[claude@remote]\nname = Remote\nhome = ~/.config/moonship/homes/claude-remote\n"), "{there}");
 }

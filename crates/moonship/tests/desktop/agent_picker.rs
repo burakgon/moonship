@@ -21,7 +21,10 @@ fn window(host: &Client) -> App {
     claude(&host.0);
     agent(&host.0, "codex");
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
-    let work = format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
+    // Work signs in apart: one of the same folder and variables is one
+    // reading of the plan, whichever program reads it.
+    let work = format!("[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nprogram = {}\narguments = --chrome\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
+    std::fs::create_dir_all(host.0.join(".config/moonship/homes/claude-work")).unwrap();
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/profiles"), work).unwrap();
     terminal_in(host, "Orbit", "Shell");
@@ -220,7 +223,7 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
     choose(&mut app, "codex@keys - -");
     app.click("button picker-add");
     see(&mut app, "\nagents page ");
-    reads(&mut app, "agents-select add ", " | Codex");
+    reads(&mut app, "button agents-new-agent local.codex ", " chosen | Codex");
 }
 
 #[test]

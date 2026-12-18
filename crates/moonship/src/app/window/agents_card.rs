@@ -97,6 +97,10 @@ impl Viewer {
                 if let Some((section, ids)) = card.pressed() {
                     self.update_agents(view, section, ids);
                 }
+                // A profile made with a sign-in of its own is signed in to.
+                if let Some((section, profile)) = self.agents_card.as_mut().and_then(|card| card.signing()) {
+                    self.sign_in(view, section, profile);
+                }
                 return false;
             }
             Event::Command(number) => match Command::numbered(*number) {
@@ -137,7 +141,14 @@ impl Viewer {
             }
             Outcome::Models(under) | Outcome::Efforts(under) => {
                 let effort = matches!(outcome_kind, Some(true));
-                let Some(id) = card.chosen_id().map(str::to_owned) else { return true };
+                // The form's are said of no profile.
+                let id = match &card.adding {
+                    Some(_) => String::new(),
+                    None => match card.chosen_id() {
+                        Some(id) => id.to_owned(),
+                        None => return true,
+                    },
+                };
                 let mut menu = Menu::new();
                 for (label, holds, value) in card.choices(effort) {
                     let change = if effort { Change::Effort(value) } else { Change::Model(value) };

@@ -20,7 +20,10 @@ fn window(host: &Client) -> App {
     claude(&host.0);
     agent(&host.0, "codex");
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
-    let work = format!("[claude@work]\nname = Work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
+    // Work signs in apart: one of the same folder and variables is one
+    // reading of the plan, whichever program reads it.
+    let work = format!("[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
+    std::fs::create_dir_all(host.0.join(".config/moonship/homes/claude-work")).unwrap();
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/profiles"), work).unwrap();
     terminal_in(host, "Orbit", "Shell");
@@ -561,27 +564,25 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     app.click("button agents-refresh");
     until(|| asked(&host) == before + 1);
 
-    // Add an account: the agents there, a name, and a sign-in of its own.
+    // A new profile: the agents there, its name in the field that has the
+    // focus, then whose sign-in it uses: one under the other.
     app.click("button agents-add local");
     see(&mut app, "\nagents-form add ");
-    reads(&mut app, "agents-select add ", " | Claude Code");
-    until(|| line(&mut app, "agents-form-own ").contains(" on"));
-    // The agent, its name in the field that has the focus, then its own
-    // sign-in: one under the other.
-    let top = |app: &mut App, start: &str| line(app, start).split(' ').nth(3).and_then(|y| y.parse::<i32>().ok()).unwrap();
+    let agents: Vec<String> = app.scene().lines().filter(|line| line.starts_with("button agents-new-agent ")).map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
+    assert_eq!(agents, ["Claude Code", "Codex"], "{}", app.scene());
+    holds_line(&mut app, "button agents-new-agent local.claude ", " chosen ");
+    let top = |app: &mut App, start: &str, at: usize| line(app, start).split(' ').nth(at).and_then(|y| y.parse::<i32>().ok()).unwrap();
     assert!(line(&mut app, "agents-field add ").contains(" focused"), "{}", app.scene());
-    assert!(top(&mut app, "agents-select add ") < top(&mut app, "agents-field add ") && top(&mut app, "agents-field add ") < line(&mut app, "agents-form-own ").split(' ').nth(2).and_then(|y| y.parse::<i32>().ok()).unwrap(), "{}", app.scene());
-    app.click("agents-select add");
-    assert_eq!(app.menu(), ["Claude Code", "Codex"]);
-    app.choose("Claude Code");
+    assert!(top(&mut app, "button agents-new-agent local.claude ", 4) < top(&mut app, "agents-field add ", 3) && top(&mut app, "agents-field add ", 3) < top(&mut app, "button agents-new-sign-in local.claude ", 4), "{}", app.scene());
+    holds_line(&mut app, "button agents-new-sign-in local.claude ", " chosen | Claude Code's");
     app.ask("commit Office");
     maybe_save_frame(&mut app, &host.0, "agents-add");
-    send_key(&mut app, RETURN, 0);
+    // Return goes on through its fields, and adds from the last.
+    for _ in 0..3 {
+        send_key(&mut app, RETURN, 0);
+    }
     until(|| line(&mut app, "agents-account local.claude@office ").contains(" chosen") && line(&mut app, "agents-account local.claude@office ").contains(" | Claude Code · Office | "));
-    assert!(profiles_file(&host).ends_with("\n[claude@office]\nname = Office\nhome = ~/.config/moonship/homes/claude-office\n"), "{}", profiles_file(&host));
-    // Its own sign-in is to be made: the page says so, with the button.
-    holds_line(&mut app, "agents-says local.claude@office ", "Sign in to finish.");
-    see(&mut app, "\nbutton agents-sign-in local.claude@office ");
+    assert!(profiles_file(&host).ends_with("\n[claude@office]\nname = Office\n"), "{}", profiles_file(&host));
 
     // A name: not for an agent's own profile, which keeps its arguments,
     // its own sign-in and Sign In.
@@ -608,18 +609,20 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     reads(&mut app, "agents-field arguments ", " | --add-dir '~/x y'");
     assert!(!app.scene().contains("\nagents-refused "), "{}", app.scene());
 
-    // Its own sign-in, then the agent's usual one again. Its folder shows
+    // The agent's usual sign-in, then its own again. Its folder shows
     // while it has one.
     choose(&mut app, "local.claude@work");
-    assert!(!app.scene().contains("homes/claude-work"), "{}", app.scene());
-    app.click("button agents-own-login local.claude@work");
-    until(|| profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/claude-work\n"));
-    see(&mut app, "\nbutton agents-shared-login local.claude@work ");
     holds_line(&mut app, "agents-says local.claude@work ", " | ~/.config/moonship/homes/claude-work");
     settled(&mut app);
     app.click("button agents-shared-login local.claude@work");
     until(|| !profiles_file(&host).contains("homes/claude-work"));
     see(&mut app, "\nbutton agents-own-login local.claude@work ");
+    assert!(!app.scene().contains("homes/claude-work"), "{}", app.scene());
+    settled(&mut app);
+    app.click("button agents-own-login local.claude@work");
+    until(|| profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/claude-work\n"));
+    see(&mut app, "\nbutton agents-shared-login local.claude@work ");
+    holds_line(&mut app, "agents-says local.claude@work ", " | ~/.config/moonship/homes/claude-work");
 
     // Remove asks first.
     choose(&mut app, "local.claude@office");
@@ -676,10 +679,13 @@ fn the_agents_page_has_a_tab_for_another_computer_whose_changes_go_there() {
     app.click("button agents-add studio");
     see(&mut app, "\nagents-form add studio ");
     app.ask("commit Remote");
-    send_key(&mut app, RETURN, 0);
+    // Return goes on through its fields, and adds from the last.
+    for _ in 0..3 {
+        send_key(&mut app, RETURN, 0);
+    }
     until(|| line(&mut app, "agents-account studio.claude@remote ").contains(" | Claude Code · Remote | "));
     let there = std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap();
-    assert!(there.contains("[claude@remote]\nname = Remote\nhome = ~/.config/moonship/homes/claude-remote\n"), "{there}");
+    assert!(there.ends_with("[claude@remote]\nname = Remote\n"), "{there}");
     assert!(!pair.here.0.join("config/profiles").exists());
     // This computer's tab shows its own, and its file.
     app.click("agents-tab local");
