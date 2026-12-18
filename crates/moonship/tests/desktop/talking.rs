@@ -696,7 +696,19 @@ fn show_chat(app: &mut App, what: &str) {
 fn answer(app: &mut App, words: &str, title: &str) {
     app.ask(&format!("commit {words}"));
     press(app, 0x24, 0, ["\r"; 3]);
-    until(|| app.scene().lines().any(|l| l.starts_with("talk-ask ") && l.contains(title) && l.ends_with("guarded false")));
+    let mut asked = String::new();
+    until(|| {
+        asked = app.scene().lines().find(|l| l.starts_with("talk-ask ") && l.contains(title) && l.ends_with("guarded false")).unwrap_or_default().to_owned();
+        !asked.is_empty()
+    });
+    // A yes to an approval counts only once what it allows was drawn to its
+    // end, and a card that came unguarded stands in the scene a frame before
+    // it is drawn.
+    let mut parts = asked.split(' ');
+    let (id, of) = (parts.nth(1).unwrap_or_default().to_owned(), parts.nth(4).unwrap_or_default());
+    if of == "allow" {
+        until(|| app.scene().lines().any(|l| l.starts_with(&format!("talk-code {id} ")) && l.contains(" seen true ")));
+    }
     press(app, 0x24, COMMAND, ["\r"; 3]);
 }
 
