@@ -1676,6 +1676,7 @@ impl Viewer {
                 self.tend_requests(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
+                self.tend_empty(view);
                 self.sync_explorer(view);
             }
             Event::Browser { id, action } => self.page_told(view, id, action),

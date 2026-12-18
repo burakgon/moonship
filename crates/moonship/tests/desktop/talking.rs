@@ -625,7 +625,7 @@ fn chat_and_terminal_stand_in_one_control_over_a_conversation_and_on_the_page_al
     let mut app = open(&host);
     app.ask("focus in");
     see(&mut app, "\nbutton show-terminal ");
-    let forms = |scene: &str| (rect_of(scene, "button show-chat "), rect_of(scene, "button show-terminal "), scene.lines().find_map(|l| l.strip_prefix("forms ")).map(|l| l.split(' ').map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>()));
+    let forms = |scene: &str| (rect_of(scene, "button show-chat "), rect_of(scene, "button show-terminal "), scene.lines().find_map(|l| l.strip_prefix("forms strip ")).map(|l| l.split(' ').map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>()));
     let over = forms(&app.scene());
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
@@ -1494,7 +1494,7 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
         y + h / 2
     };
     assert!((middle("chip agent ") - middle("button start ")).abs() <= 4, "{shown}");
-    let composer: Vec<i32> = shown.lines().find_map(|l| l.strip_prefix("new-composer ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
+    let composer: Vec<i32> = shown.lines().find_map(|l| l.strip_prefix("new-composer page ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
     assert!(middle("chip place ") > composer[1] + composer[3], "{shown}");
     // The form is chosen in the strip above the page, as above a chat,
     // where the card had it in the agent's menu; the agent in the picker.
@@ -1510,7 +1510,7 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     see(&mut app, "\nagent-picker choose ");
     app.pick("Terminal only");
     send_key(&mut app, 0x35, 0);
-    until(|| agent(&mut app).as_deref() == Some("Terminal"));
+    until(|| agent(&mut app).as_deref() == Some("Terminal only"));
     assert!(!app.scene().contains("\nbutton show-chat ") && !app.scene().contains("\nbutton show-terminal "), "{}", app.scene());
 }
 

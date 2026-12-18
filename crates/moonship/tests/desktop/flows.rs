@@ -228,7 +228,9 @@ fn a_folder_still_opens_after_the_last_terminal_of_another_computer_was_closed()
     until(|| app.row("studio.Orbit").is_some() && app.scene().contains("\npane 1 "));
     pair.there.ok(&["close", &terminal]);
     until(|| !app.scene().contains("\npane ") && app.row("studio.Orbit").is_some());
-    app.click("button start-folder");
+    // The page stands where nothing is shown; the list opens a folder.
+    see(&mut app, "new-workspace page ");
+    app.click("open-folder studio");
     see(&mut app, "folders studio ");
     app.ask("commit Atlas");
     app.pick("Atlas");
@@ -251,17 +253,19 @@ fn a_start_after_everything_was_closed_opens_nothing_and_leads_to_the_work_there
     std::thread::sleep(std::time::Duration::from_millis(400));
     let scene = app.scene();
     assert!(!scene.contains("\npane ") && !host.ok(&["layout"]).contains("tab "), "{scene}");
-    // The card knows the only project, also where there is no room for the
-    // list beside the work. Escape leaves the window as it was.
+    // The page stands where nothing is shown, on the only project, also
+    // where there is no room for the list beside the work. With nothing
+    // behind it, Escape leaves it there; so does a folder not chosen.
     for size in ["1100 680", "389 620"] {
         app.ask(&format!("resize {size}"));
-        app.click("button start-workspace");
         until(|| app.scene().lines().any(|line| line.starts_with("chip project ") && line.ends_with(" Orbit")));
         send_key(&mut app, 0x35, 0);
-        app.click("button start-folder");
+        app.click("chip project");
+        app.choose("Open Folder…");
         see(&mut app, "folders local ");
         send_key(&mut app, 0x35, 0);
-        assert!(app.scene().contains("\nbutton start-folder "), "{}", app.scene());
+        until(|| !app.scene().contains("folders local "));
+        assert!(app.scene().lines().any(|line| line.starts_with("chip project ") && line.ends_with(" Orbit")), "{}", app.scene());
     }
     assert!(app.row("local.Orbit").is_none(), "{}", app.scene());
     app.click("button sidebar");

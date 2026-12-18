@@ -552,7 +552,7 @@ impl Bar {
 
     pub(super) fn describe_tabs(&self, out: &mut String) {
         if let Some(r) = self.tabs.new {
-            let _ = writeln!(out, "tab-new {r} front {NEW}");
+            let _ = writeln!(out, "tab-new page {r} front {NEW}");
         }
         for item in &self.tabs.items {
             let Tab::Panes(ids) = &item.tab else { continue };
@@ -567,7 +567,7 @@ impl Bar {
         }
         self.describe_documents(out);
         if let Some(control) = self.forms_control() {
-            let _ = writeln!(out, "forms {control}");
+            let _ = writeln!(out, "forms strip {control}");
         }
         for (button, rect) in &self.tabs.actions {
             if *button != Button::Sidebar || !self.listed() {
