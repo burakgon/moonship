@@ -305,8 +305,13 @@ fn wide_it_names_what_each_window_of_a_plan_has_left_and_a_model_found_opens_wit
     see(&mut app, "\npicker-meter Fable 14% warning\n");
     see(&mut app, "\nbutton picker-open ");
     assert!(!app.scene().contains("\nbutton picker-agents "), "{}", app.scene());
+    // 682 points wide, or as wide as the main area less eight points of
+    // air on each side where that is narrower: never over the panel beside
+    // it.
     let wide: Vec<i32> = line(&mut app, "agent-picker open wide ").split(' ').skip(3).take(4).map(|n| n.parse().unwrap()).collect();
-    assert_eq!(wide[2], 1364, "682 points: {wide:?}");
+    let main: Vec<i32> = line(&mut app, "card window ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    assert_eq!(wide[2], 1364.min(main[2] - 32), "{wide:?} in {main:?}");
+    assert!(wide[0] >= main[0] + 16 && wide[0] + wide[2] <= main[0] + main[2] - 16, "{wide:?} in {main:?}: {}", app.scene());
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     // Its key, ⌃⌘T, opens it under "+" too, and puts it away.
@@ -328,13 +333,14 @@ fn wide_it_names_what_each_window_of_a_plan_has_left_and_a_model_found_opens_wit
 fn an_account_tells_its_plan_once_read_and_says_so_when_it_has_no_reading_or_nobody_signed_in() {
     let host = Client::new();
     // Work's plan answers once `hold` is gone; Pi runs on a key of its own;
-    // nobody is signed in to Antigravity.
+    // nobody is signed in to Antigravity; Codex's answer is no answer.
     let held = include_str!("../usage/claude.sh").replace("    *'\"get_usage\"'*)\n", "    *'\"get_usage\"'*)\n      while [ -e \"$HOME/hold\" ]; do sleep 0.05; done\n");
     assert_ne!(held, include_str!("../usage/claude.sh"));
     std::fs::write(host.0.join("hold"), "").unwrap();
     claude(&host.0);
     install_in(&host, "usage-claude", &held);
     agent(&host.0, "pi");
+    agent(&host.0, "codex");
     install_in(&host, ".local/bin/agy", "#!/bin/sh\ncase \"$1\" in models) exit 0;; usage) echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1;; esac\nexec cat\n");
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\n", host.0.join("usage-claude").display())).unwrap();
@@ -342,16 +348,22 @@ fn an_account_tells_its_plan_once_read_and_says_so_when_it_has_no_reading_or_nob
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
-    until(|| ["Claude Code · Work", "Pi", "Antigravity"].iter().all(|name| app.new_tab().iter().any(|row| row == name)));
-    // Asked, and not told yet: the ring alone.
+    until(|| ["Claude Code · Work", "Pi", "Antigravity", "Codex"].iter().all(|name| app.new_tab().iter().any(|row| row == name)));
+    // Asked, and not told yet: the ring's track alone, no number.
     let work = at_of(&mut app, "Claude Code · Work");
     see(&mut app, &format!("\npicker-left {work} asking\n"));
+    assert!(line(&mut app, &format!("pick {work} ")).ends_with(" Claude Code · Work"), "{}", app.scene());
     std::fs::remove_file(host.0.join("hold")).unwrap();
     see(&mut app, &format!("\npicker-left {work} warning\n"));
     reads(&mut app, &format!("pick {work} "), " Claude Code · Work | 24%");
-    let (pi, agy) = (at_of(&mut app, "Pi"), at_of(&mut app, "Antigravity"));
+    let (pi, agy, codex) = (at_of(&mut app, "Pi"), at_of(&mut app, "Antigravity"), at_of(&mut app, "Codex"));
     reads(&mut app, &format!("pick {pi} "), " Pi | Its own key");
+    see(&mut app, &format!("\npicker-left {pi} own-key\n"));
     reads(&mut app, &format!("pick {agy} "), " Antigravity | Sign in");
+    see(&mut app, &format!("\npicker-left {agy} sign-in\n"));
+    // A reading that failed: nothing, once it is no longer asked.
+    see(&mut app, &format!("\npicker-left {codex} nothing\n"));
+    assert!(line(&mut app, &format!("pick {codex} ")).ends_with(" Codex"), "{}", app.scene());
     maybe_save_frame(&mut app, &host.0, "plus-readings");
 }
 

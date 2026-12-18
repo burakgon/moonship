@@ -3231,6 +3231,7 @@ impl Viewer {
             .panes
             .iter()
             .map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1))
+            .chain(self.panes.get(self.focused).filter(|_| !self.writing_message() && self.agent_picker.is_none()).map(|pane| format!("pane-keys {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)))
             .collect();
         let now = Instant::now();
         let scrollers: String = self
@@ -3406,7 +3407,7 @@ impl Viewer {
             .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| {
-                let focused = i == self.focused && !writing;
+                let focused = i == self.focused && !writing && self.agent_picker.is_none();
                 let mut terminal = pane.view(live, if focused { marked } else { ("", 0) });
                 terminal.focused = focused;
                 terminal

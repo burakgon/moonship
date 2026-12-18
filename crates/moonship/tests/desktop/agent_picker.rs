@@ -83,9 +83,10 @@ fn rows_are(app: &mut App, wanted: &[&str]) {
     }
 }
 
-/// Opens it as the composer of new work does, under a chip at 300, 200.
+/// Opens it as the composer of new work does, under a composer 640 points
+/// wide and 120 high at 150, 100.
 fn choose(app: &mut App, chosen: &str) {
-    app.ask(&format!("choose-agent 300 200 120 28 {chosen}"));
+    app.ask(&format!("choose-agent 300 200 1280 240 {chosen}"));
     see(app, "\nagent-picker choose ");
 }
 
@@ -99,10 +100,10 @@ fn choosing_an_account_its_model_and_effort_and_this_starts_arguments_with_keys_
     rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal only"]);
     reads(&mut app, "pick 1 ", " chosen Claude Code · Work | 24%");
     see(&mut app, "\npicker-left 1 warning\n");
-    // Flush with the chip's left edge, 6 points under it, 640 wide: in
-    // pixels, two to a point.
+    // Flush with the composer, 6 points under it and as wide: in pixels,
+    // two to a point.
     let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
-    assert_eq!(card[..3], [300, 240, 1280], "{card:?}");
+    assert_eq!(card[..3], [300, 452, 1280], "{card:?}");
     // Its model and effort columns, from what is chosen; this start's
     // arguments follow its own.
     until(|| column(&mut app, "model").first().map(String::as_str) == Some("Default"));
@@ -171,10 +172,14 @@ fn typing_finds_accounts_and_models_by_letters_in_order_and_return_chooses_the_f
     let mut app = window(&host);
     choose(&mut app, "codex - -");
     rows_are(&mut app, &["Claude Code", "Claude Code · Work", "*Codex", "Terminal only"]);
+    let card = |app: &mut App| -> Vec<i32> { line(app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect() };
+    let whole = card(&mut app);
     // Letters in order find an account by its agent and its name, as the
-    // Sidebar's search does.
+    // Sidebar's search does; the card is as high as what it found, the
+    // field, a row and the foot, its top where it was.
     app.ask("commit ccwo");
     rows_are(&mut app, &["*Claude Code · Work"]);
+    assert_eq!(card(&mut app), [whole[0], whole[1], whole[2], 2 * (40 + 6 + 34 + 6 + 40)], "{whole:?}");
     for _ in 0.."ccwo".len() {
         send_key(&mut app, DELETE, 0);
     }
@@ -192,9 +197,11 @@ fn typing_finds_accounts_and_models_by_letters_in_order_and_return_chooses_the_f
     rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal only"]);
     see(&mut app, "\npicker-keys model\n");
     reads(&mut app, "picker-find field ", " focused | ");
-    // Nothing found says so; Esc empties the field before it closes.
+    // Nothing found says so, in a card as high as a row; Esc empties the
+    // field before it closes.
     app.ask("commit zzz");
     see(&mut app, "\npicker-note ");
+    assert_eq!(card(&mut app), [whole[0], whole[1], whole[2], 2 * (40 + 6 + 34 + 6 + 40)], "{whole:?}");
     send_key(&mut app, ESCAPE, 0);
     until(|| rows(&mut app).len() == 4);
     send_key(&mut app, ESCAPE, 0);
@@ -257,6 +264,17 @@ fn a_chats_model_chip_names_its_account_and_opens_the_picker_on_the_chats_own_mo
     // What the agent says of a model follows its name.
     assert_eq!(column(&mut app, "model"), ["*Default (recommended) | Opus 5.5 · For complex work and everyday tasks", "Haiku 5.5 | Fastest for quick answers"]);
     assert!(column(&mut app, "effort").iter().any(|effort| effort == "Max"), "{:?}", column(&mut app, "effort"));
+    // Which do not fit beside the names: each under its name, whole, in
+    // one or two lines of their own; the efforts, which say nothing, one
+    // line each. Every row inside the card.
+    let high = |app: &mut App, start: &str| -> Vec<i32> { app.scene().lines().filter(|l| l.starts_with(start)).map(|l| l.split(' ').nth(5).unwrap().parse().unwrap()).collect() };
+    assert!(high(&mut app, "picker-model ").iter().all(|h| [2 * (31 + 15), 2 * (31 + 30)].contains(h)), "{}", app.scene());
+    assert!(high(&mut app, "picker-effort ").iter().all(|h| *h == 2 * 32), "{}", app.scene());
+    let card: Vec<i32> = line(&mut app, "agent-picker fixed ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    for row in app.scene().lines().filter(|l| l.starts_with("picker-model ") || l.starts_with("picker-effort ")) {
+        let r: Vec<i32> = row.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+        assert!(r[1] >= card[1] && r[1] + r[3] <= card[1] + card[3], "{row} out of {card:?}");
+    }
     maybe_save_frame(&mut app, &host.0, "fixed");
     // ↓ chooses the next model at once: the chat takes it, and the picker
     // stays, with the efforts of that model as the chat tells them.
@@ -306,21 +324,191 @@ fn the_pages_chip_the_plus_and_a_chats_chip_open_the_one_picker_each_in_its_use(
     // Esc again gives the workspace back.
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("new-workspace page "));
-    // "+" in the workspace opens: a tab of what is pressed.
+    // "+" in the workspace opens: a tab of what is pressed. The Terminal
+    // in front has the keys until then, and its cursor is not the one that
+    // has them while the picker stands.
+    see(&mut app, "\npane-keys 1 ");
     until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
     see(&mut app, "\nagent-picker open ");
     assert_eq!(pickers(&mut app), 1, "{}", app.scene());
+    assert!(!app.scene().contains("\npane-keys "), "{}", app.scene());
     app.click("picker-open-as chat");
     until(|| line(&mut app, "picker-open-as chat ").ends_with(" chosen"));
     app.pick("Claude Code · Work");
     until(|| pickers(&mut app) == 0);
     // The chip of the chat that came holds that chat's model and effort.
     until(|| model_chip(&mut app).contains(" | Claude Code · Work | "));
+    let id = line(&mut app, "talk-composer ").split(' ').nth(1).unwrap_or_default().to_owned();
+    see(&mut app, &format!("\ntalk-caret {id} "));
     app.click("talk-dock model");
     see(&mut app, "\nagent-picker fixed ");
     assert_eq!(pickers(&mut app), 1, "{}", app.scene());
-    let id = line(&mut app, "talk-composer ").split(' ').nth(1).unwrap_or_default().to_owned();
     reads(&mut app, "picker-held ", &format!("picker-held {id} Claude Code | Work | Max plan"));
+    // One caret: while a picker stands, the chat's composer shows none,
+    // under "+" too.
+    assert!(!app.scene().contains("\ntalk-caret "), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
     until(|| pickers(&mut app) == 0);
+    see(&mut app, &format!("\ntalk-caret {id} "));
+    app.new_tab();
+    assert!(!app.scene().contains("\ntalk-caret "), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    until(|| pickers(&mut app) == 0);
+    see(&mut app, &format!("\ntalk-caret {id} "));
 }
+
+#[test]
+fn the_chips_picker_goes_for_good_when_another_tab_comes_in_front_or_its_chat_closes_with_nothing_pressed() {
+    let host = Client::new();
+    let mut app = work_chat(&host);
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+    app.click("picker-open-as chat");
+    until(|| line(&mut app, "picker-open-as chat ").ends_with(" chosen"));
+    app.pick("Claude Code · Work");
+    until(|| model_chip(&mut app).contains(" | Claude Code · Work | "));
+    let id = line(&mut app, "talk-composer ").split(' ').nth(1).unwrap_or_default().to_owned();
+    // Another tab in front, from the command line: the picker goes, and
+    // does not come back with the chat.
+    app.click("talk-dock model");
+    see(&mut app, "\nagent-picker fixed ");
+    host.ok(&["focus", "1"]);
+    until(|| pickers(&mut app) == 0);
+    host.ok(&["focus", &id]);
+    see(&mut app, &format!("\ntalk-caret {id} "));
+    assert_eq!(pickers(&mut app), 0, "{}", app.scene());
+    // Its chat closed: it goes.
+    app.click("talk-dock model");
+    see(&mut app, "\nagent-picker fixed ");
+    host.ok(&["close", &id]);
+    until(|| pickers(&mut app) == 0 && !app.scene().contains("\ntalk-composer "));
+}
+
+/// The rectangle in a line of the scene after its first `words` words.
+#[track_caller]
+fn rect_after_words(line: &str, words: usize) -> [i32; 4] {
+    let v: Vec<i32> = line.split(' ').skip(words).take(4).map(|n| n.parse().unwrap_or_else(|_| panic!("{line}"))).collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+fn inside(r: [i32; 4], within: [i32; 4]) -> bool {
+    r[0] >= within[0] && r[1] >= within[1] && r[0] + r[2] <= within[0] + within[2] && r[1] + r[3] <= within[1] + within[3]
+}
+
+/// What the picker tells of its middle, each part without where it is:
+/// scrolled through from its top to its end a line of the wheel at a time
+/// where it scrolls; and whether it did. All the while the card lies
+/// inside the window of `size` pixels, every part it tells whole inside
+/// the card, and each of its middle inside what scrolls.
+#[track_caller]
+fn told_through(app: &mut App, size: [i32; 2]) -> (std::collections::BTreeSet<String>, bool) {
+    const MIDDLE: [&str; 5] = ["pick ", "picker-model ", "picker-effort ", "button picker-add ", "picker-arguments field "];
+    const FOOT: [&str; 4] = ["button picker-open ", "button picker-agents ", "picker-open-as ", "picker-find field "];
+    let mut told = std::collections::BTreeSet::new();
+    let mut scrolled = None;
+    loop {
+        let scene = app.scene();
+        let head = scene.lines().find(|l| l.starts_with("agent-picker ")).unwrap_or_else(|| panic!("no picker: {scene}"));
+        let card = rect_after_words(head, if head.starts_with("agent-picker open wide ") { 3 } else { 2 });
+        assert!(inside(card, [0, 0, size[0], size[1]]), "{card:?} out of {size:?}: {scene}");
+        let scroll = scene.lines().find(|l| l.starts_with("picker-scroll ")).map(|l| (rect_after_words(l, 2), l.split(' ').nth(1).unwrap().to_owned(), l.split(' ').nth(7).unwrap().to_owned()));
+        for line in scene.lines() {
+            let middle = MIDDLE.iter().any(|start| line.starts_with(start));
+            if !middle && !FOOT.iter().any(|start| line.starts_with(start)) {
+                continue;
+            }
+            let r = rect_after_words(line, 2);
+            assert!(inside(r, card), "{line} out of {card:?}: {scene}");
+            if middle {
+                if let Some((band, ..)) = &scroll {
+                    assert!(inside(r, *band), "{line} out of {band:?}: {scene}");
+                }
+                let words: Vec<&str> = line.split(' ').collect();
+                told.insert(format!("{} {}", words[..2].join(" "), words[6..].join(" ")));
+            }
+        }
+        let Some((band, now, most)) = scroll else { return (told, false) };
+        if now == most {
+            return (told, true);
+        }
+        assert_ne!(scrolled.as_ref(), Some(&now), "the wheel moved nothing: {scene}");
+        scrolled = Some(now);
+        app.ask(&format!("wheel {} {} -1", band[0] + band[2] / 2, band[1] + band[3] / 2));
+    }
+}
+
+/// Opens each use of the picker on Work's chat: its chip, "+" widened on
+/// Work, and the page of new work's chip.
+fn open_use(app: &mut App, use_: &str) {
+    match use_ {
+        "fixed" => app.click("talk-dock model"),
+        "open wide" => {
+            until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+            let at = rows(app).iter().position(|row| row.trim_start_matches('*') == "Claude Code · Work").unwrap();
+            app.right_click(&format!("pick {at}"));
+        }
+        _ => {
+            app.click("button new-workspace");
+            see(app, "new-workspace page ");
+            app.click("chip agent");
+        }
+    }
+    see(app, &format!("\nagent-picker {use_} "));
+    // Once what the plans have left is told.
+    until(|| line(app, "agent-picker ").is_empty() || !app.scene().contains(" asking\n"));
+}
+
+fn close_use(app: &mut App, use_: &str) {
+    send_key(app, ESCAPE, 0);
+    until(|| pickers(app) == 0);
+    if use_ == "choose" {
+        send_key(app, ESCAPE, 0);
+        until(|| !app.scene().contains("new-workspace page "));
+    }
+}
+
+#[test]
+fn in_a_window_700_wide_or_500_high_or_lower_the_picker_lies_inside_it_in_each_use_and_scrolls_to_all_it_holds() {
+    let host = Client::new();
+    let mut app = work_chat(&host);
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+    app.click("picker-open-as chat");
+    until(|| line(&mut app, "picker-open-as chat ").ends_with(" chosen"));
+    app.pick("Claude Code · Work");
+    until(|| model_chip(&mut app).contains(" | Claude Code · Work | ") && !model_chip(&mut app).ends_with(" | -"));
+    // What each use holds where the window has room for all of it.
+    let uses = ["fixed", "open wide", "choose"];
+    let mut all = vec![];
+    for use_ in uses {
+        open_use(&mut app, use_);
+        assert!(!app.scene().contains("\npicker-scroll "), "{}", app.scene());
+        all.push(told_through(&mut app, [2560, 1600]).0);
+        close_use(&mut app, use_);
+    }
+    // In a window too narrow or too low for it, all of it still, inside
+    // the window, scrolled to where it does not fit: in one 340 points
+    // high, in every use.
+    for (wide, high) in [(700, 800), (1280, 500), (700, 500), (1280, 340)] {
+        app.ask(&format!("resize {wide} {high}"));
+        for (use_, all) in uses.iter().zip(&all) {
+            open_use(&mut app, use_);
+            let (told, scrolled) = told_through(&mut app, [2 * wide, 2 * high]);
+            assert_eq!(&told, all, "{use_} in {wide}×{high}");
+            assert!(scrolled || high > 340, "{use_} in {wide}×{high}");
+            // Scrolled back to its top, Tab brings the arguments in sight.
+            if *use_ == "choose" && scrolled {
+                let band = rect_after_words(&line(&mut app, "picker-scroll "), 2);
+                app.ask(&format!("wheel {} {} 50", band[0] + band[2] / 2, band[1] + band[3] / 2));
+                until(|| line(&mut app, "picker-scroll ").split(' ').nth(1) == Some("0") && !app.scene().contains("\npicker-arguments "));
+                send_key(&mut app, TAB, 0);
+                see(&mut app, "\npicker-arguments field ");
+                // Esc back to the list brings its highlighted row in sight.
+                send_key(&mut app, ESCAPE, 0);
+                see(&mut app, "\npicker-keys agent\n");
+                until(|| rows(&mut app).iter().any(|row| row.starts_with('*')));
+            }
+            maybe_save_frame(&mut app, &host.0, &format!("small-{}-{wide}x{high}", use_.replace(' ', "-")));
+            close_use(&mut app, use_);
+        }
+    }
+}
+

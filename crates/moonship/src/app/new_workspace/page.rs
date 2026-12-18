@@ -39,6 +39,8 @@ pub struct Room {
     pub size: (usize, usize),
     pub area: Rect,
     pub scale: f64,
+    /// Whether the page has the keys: not while a picker stands over it.
+    pub keys: bool,
 }
 
 /// Where each part of the page is, in pixels.
@@ -369,7 +371,7 @@ impl NewWorkspace {
         // The composer, as a chat draws it.
         let options = self.options();
         let hint = self.hint();
-        let writing = self.focus == Part::Words;
+        let writing = self.focus == Part::Words && room.keys;
         let foot = form.dock.card.y + form.dock.card.height;
         // Round the composer while it has the keys, as round a field.
         if writing {
@@ -507,6 +509,8 @@ impl NewWorkspace {
         let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.composer.editor.field.describe(), visible(&words.replace('\n', "⏎")));
         let _ = writeln!(out, "new-hint field {} {}", form.words, self.hint());
         let _ = writeln!(out, "new-composer {}", form.dock.card);
+        // The accent round it, and its caret, while it has the keys.
+        let _ = writeln!(out, "new-ring {} {}", if self.focus == Part::Words && room.keys { "accent" } else { "quiet" }, form.dock.card);
         let _ = writeln!(out, "new-dock plus {}", form.plus);
         if let (Some(menu), Some((r, rows))) = (&self.composer.menu, &form.menu) {
             for (n, ((name, aside, _), row)) in menu.items.iter().zip(rows).enumerate() {

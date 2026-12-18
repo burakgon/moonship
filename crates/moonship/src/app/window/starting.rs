@@ -274,7 +274,7 @@ impl Viewer {
     /// Where the page is, and how large: the Main area of the window.
     fn page_room(&self) -> Option<Room> {
         let bar = self.bar.as_ref()?;
-        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale })
+        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale, keys: self.agent_picker.is_none() })
     }
 
     /// Whether a point is on the page rather than on what lies beside it or

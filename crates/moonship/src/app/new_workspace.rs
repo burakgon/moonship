@@ -1309,7 +1309,7 @@ impl NewWorkspace {
             Part::Resume(_) => Outcome::Stay,
             part => {
                 self.held = None;
-                let rect = form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect);
+                let rect = if part == Part::Agent { form.dock.card } else { form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect) };
                 if self.opens(part) { Outcome::Menu(part, rect) } else { Outcome::Stay }
             }
         }
@@ -1559,7 +1559,7 @@ mod tests {
     /// A window of 1360 by 850 points on a screen of twice as many pixels,
     /// its main area beside the Sidebar.
     fn room() -> Room {
-        Room { size: (2720, 1700), area: Rect { x: 600, y: 100, width: 1500, height: 1500 }, scale: 2. }
+        Room { size: (2720, 1700), area: Rect { x: 600, y: 100, width: 1500, height: 1500 }, scale: 2., keys: true }
     }
 
     #[test]
