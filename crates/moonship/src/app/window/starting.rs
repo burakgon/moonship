@@ -31,6 +31,8 @@ pub(super) struct Starting {
     /// The pictures and files that were on it, by their paths: for as long
     /// as the window is open, never in the file.
     files: Vec<String>,
+    /// The profile chosen on it by hand, the same: it comes back with them.
+    chosen: Option<String>,
     starts: Vec<Start>,
     count: u64,
     /// Tells the window the Terminal of the one it waits for.
@@ -173,7 +175,8 @@ impl Viewer {
             return;
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
-        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat));
+        let chosen = self.starting.chosen.take();
+        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen));
         self.starting.auto = false;
         self.pressed = None;
         view.request_frame();
@@ -196,6 +199,7 @@ impl Viewer {
             }
             self.starting.files = card.paths();
             self.starting.draft = card.composer.text().to_owned();
+            self.starting.chosen = card.chosen_by_hand();
         }
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
@@ -533,12 +537,12 @@ impl Viewer {
             .flatten();
         // A computer of before 0.27 is told no arguments for a new
         // workspace, nor is an agent of before profiles: they are never
-        // dropped unsaid. A tab of an account in the project's folder takes
+        // dropped unsaid. A tab of a profile in the project's folder takes
         // them there too.
         let untaken = card.arguments_untaken(self.fleet.older(card.connection.name()));
         if !order.arguments.is_empty() && (profile.is_none() || untaken.is_some() && tab.is_none()) {
             let mut card = card;
-            let says = untaken.map_or_else(|| "Arguments for one start go with an account of an agent: choose one in the picker, or take them out there.".into(), |untaken| format!("{untaken}: take them out in the picker, or start a tab in the project folder."));
+            let says = untaken.map_or_else(|| "Arguments for one start go with a profile of an agent: choose one in the picker, or take them out there.".into(), |untaken| format!("{untaken}: take them out in the picker, or start a tab in the project folder."));
             card.refused(says);
             self.starting.card = Some(card);
             view.request_frame();

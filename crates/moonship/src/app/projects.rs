@@ -27,6 +27,32 @@ pub struct Workspace {
     /// What a new workspace of the project runs first, on the row of its
     /// own folder: since 0.19.
     pub setup: Option<Setup>,
+    /// What the project was last started with, on the row of its own
+    /// folder: since 0.27.
+    pub last_start: Option<LastStart>,
+}
+
+/// What a project, or its computer, was last started with, as the computer
+/// tells it: each part only once it is known.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastStart {
+    /// A profile's id, as the list of profiles has it; empty where the
+    /// last new workspace was a Terminal only.
+    pub profile: Option<String>,
+    /// Whether the last new workspace worked in the project's own folder,
+    /// or on a branch of its own.
+    pub folder: Option<bool>,
+}
+
+impl LastStart {
+    fn read(value: &Value) -> Self {
+        let folder = text(value, "place").and_then(|place| match place.as_str() {
+            "folder" => Some(true),
+            "branch" => Some(false),
+            _ => None,
+        });
+        Self { profile: text(value, "profile"), folder }
+    }
 }
 
 /// A project's setup as its computer tells it: the command, whether a
@@ -107,6 +133,7 @@ struct Directory {
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
     start_arguments: bool,
+    last_start: Option<LastStart>,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -234,6 +261,7 @@ fn decode(body: &str) -> Option<Directory> {
                 own: true,
                 deletable: v.get("deletable").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
                 setup: v.get("setup").and_then(|setup| Setup::read(body, setup)),
+                last_start: v.get("lastStart").map(LastStart::read),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -275,6 +303,9 @@ fn decode(body: &str) -> Option<Directory> {
         versions: says("agentVersions"),
         // Since 0.27: a new workspace takes arguments of its start.
         start_arguments: says("startArguments"),
+        // Since 0.27: what was last started there; that it says it at all
+        // tells that it notes it.
+        last_start: root.get("lastStart").map(LastStart::read),
         agents,
     })
 }
@@ -341,6 +372,9 @@ pub struct Projects {
     /// A new workspace there starts its agent with arguments of that start
     /// alone, after the account's own: since 0.27.
     pub start_arguments: bool,
+    /// The profile last started on the computer, where it notes its
+    /// starts: since 0.27. None from one that does not.
+    pub last_start: Option<LastStart>,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -403,6 +437,7 @@ impl Projects {
                     deletable: false,
                     terminals: vec![],
                     setup: None,
+                    last_start: None,
                 });
                 rows.len() - 1
             });
@@ -533,6 +568,7 @@ impl Projects {
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
                         self.start_arguments = rows.start_arguments;
+                        self.last_start = rows.last_start;
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;

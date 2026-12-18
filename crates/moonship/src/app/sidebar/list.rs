@@ -1587,6 +1587,7 @@ mod tests {
                 deletable: false,
                 terminals: terminals.to_vec(),
                 setup: None,
+                last_start: None,
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
         }
@@ -1845,6 +1846,7 @@ mod tests {
                         deletable: !own,
                         terminals,
                         setup: None,
+                        last_start: None,
                     });
                 }
                 ("terminal", &[_, program, app, status, message, title, name]) => {

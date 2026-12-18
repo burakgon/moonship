@@ -14,7 +14,7 @@ use super::{
     multiline::Editor,
     new_tab::Profile,
     picker::{self, Face, Item, Pick, Picker},
-    projects::{self, Setup, Workspace},
+    projects::{self, LastStart, Setup, Workspace},
     renderer::{Align, Mark},
     sidebar::{self, Bar, Rect},
     talk::{
@@ -53,10 +53,15 @@ pub struct Source {
     pub folder: String,
     pub branch: String,
     pub git: bool,
+    /// What the project was last started with, as its computer tells it.
+    pub last: Option<LastStart>,
 }
 
 impl Source {
     pub fn of(ws: &Workspace, bar: &Bar) -> Self {
+        // Its own folder's row says it.
+        let own = |row: &Workspace| row.root == ws.root && row.folder == row.root;
+        let last = Some(ws).filter(|ws| own(ws)).and_then(|ws| ws.last_start.clone()).or_else(|| bar.projects.workspaces.iter().find(|row| own(row)).and_then(|row| row.last_start.clone()));
         Self {
             id: ws.id.clone(),
             root: ws.root.clone(),
@@ -64,7 +69,19 @@ impl Source {
             folder: ws.folder.clone(),
             branch: ws.branch.clone(),
             git: ws.git,
+            last,
         }
+    }
+
+    /// Where its last new workspace went: there again, a branch of its own
+    /// where nothing says.
+    fn place(&self) -> Place {
+        if self.last.as_ref().and_then(|last| last.folder) == Some(true) { Place::Folder } else { Place::Fresh }
+    }
+
+    /// The profile it was last started with, where it is one there still.
+    fn profile(&self, profiles: &[Profile]) -> Option<String> {
+        self.last.as_ref()?.profile.clone().filter(|id| id.is_empty() || profiles.iter().any(|profile| profile.id == *id))
     }
 }
 
@@ -222,8 +239,14 @@ pub struct NewWorkspace {
     /// which begin at the profile's own.
     profiles: Option<Vec<Profile>>,
     profile: String,
+    /// The profile last started on the computer, where it tells it: then
+    /// the page opens with what the project was last started with.
+    started: Option<LastStart>,
+    /// A profile was chosen on this page by hand: another project chosen
+    /// keeps it.
+    by_hand: bool,
     choice: Choice,
-    /// This start's arguments, after the account's own.
+    /// This start's arguments, after the profile's own.
     arguments: String,
     tasks: bool,
     /// The agents that can be a chat on this computer, and whether the one
@@ -339,12 +362,21 @@ impl NewWorkspace {
             .filter(|name| name.is_empty() || agents.contains(name))
             .or_else(|| agents.first().cloned())
             .unwrap_or_default();
-        // The profile chosen on this card last, else the first.
+        let started = bar.projects.last_start.clone();
         let profile = profiles
             .as_ref()
             .and_then(|profiles| {
-                let last = connection.last_program();
-                last.filter(|id| id.is_empty() || profiles.iter().any(|profile| profile.id == *id)).or_else(|| profiles.first().map(|profile| profile.id.clone()))
+                let known = |id: &String| id.is_empty() || profiles.iter().any(|profile| profile.id == *id);
+                let first = || profiles.first().map(|profile| profile.id.clone());
+                match &started {
+                    // The one the project was last started with, else the
+                    // one the computer was, where they are there still;
+                    // else the first.
+                    Some(computer) => source.as_ref().and_then(|source| source.profile(profiles)).or_else(|| computer.profile.clone().filter(known)).or_else(first),
+                    // A computer that tells none of it: the one chosen on
+                    // this page last, else the first.
+                    None => connection.last_program().filter(known).or_else(first),
+                }
             })
             .unwrap_or_default();
         let known_setups: HashMap<_, _> = bar.projects.mains().filter_map(|ws| Some((ws.root.clone(), ws.setup.clone()?))).collect();
@@ -353,7 +385,7 @@ impl NewWorkspace {
         let mut card = Self {
             lost: connection.disconnected(),
             connection,
-            place: if here { Place::Here } else { Place::Fresh },
+            place: if here { Place::Here } else { source.as_ref().map_or(Place::Fresh, Source::place) },
             source,
             adding: false,
             waiting: false,
@@ -368,6 +400,8 @@ impl NewWorkspace {
             agents,
             profiles,
             profile: String::new(),
+            started,
+            by_hand: false,
             choice: Choice::default(),
             arguments: String::new(),
             tasks: bar.projects.tasks,
@@ -466,6 +500,22 @@ impl NewWorkspace {
     pub fn with_form(mut self, chat: bool) -> Self {
         self.chat = chat;
         self
+    }
+
+    /// With the profile chosen on the page put away before, where it is
+    /// one there still: it is part of what was written.
+    pub fn with_chosen(mut self, chosen: Option<String>) -> Self {
+        if let Some(id) = chosen.filter(|id| self.profiles.as_ref().is_some_and(|profiles| id.is_empty() || profiles.iter().any(|profile| profile.id == *id))) {
+            self.by_hand = true;
+            self.take_profile(id);
+        }
+        self
+    }
+
+    /// The profile chosen on it by hand, to come back with what was
+    /// written on it.
+    pub fn chosen_by_hand(&self) -> Option<String> {
+        (self.by_hand && self.profiles.is_some()).then(|| self.profile.clone())
     }
 
     /// Whether the agent chosen can be a chat here: only then does its
@@ -1061,9 +1111,17 @@ impl NewWorkspace {
                     self.listed = false;
                     self.settle();
                     self.setup = self.known_setups.get(&source.root).cloned();
+                    // A choice of files or a branch was about the last one:
+                    // the place is where this one's last new workspace was,
+                    // and so is the profile, unless one was chosen here.
+                    self.place = source.place();
+                    if !self.by_hand
+                        && self.started.is_some()
+                        && let Some(id) = self.profiles.as_deref().and_then(|profiles| source.profile(profiles))
+                    {
+                        self.take_profile(id);
+                    }
                     self.source = Some(source);
-                    // A choice of files or a branch was about the last one.
-                    self.place = Place::Fresh;
                     self.told.clone_from(&self.setup);
                     self.read(view);
                     self.read_setup();
@@ -1075,6 +1133,7 @@ impl NewWorkspace {
             }
             Change::Profile(id) => {
                 self.connection.remember_program(&id);
+                self.by_hand = true;
                 self.take_profile(id);
             }
             Change::Place(place) => {
@@ -1614,7 +1673,7 @@ mod tests {
         let folder = "/work/orbit".to_owned();
         NewWorkspace {
             connection: Connection::default(),
-            source: Some(Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git }),
+            source: Some(Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git, last: None }),
             adding: false,
             waiting: false,
             listed: false,
@@ -1624,6 +1683,8 @@ mod tests {
             agents: vec![],
             profiles: None,
             profile: String::new(),
+            started: None,
+            by_hand: false,
             choice: Choice::default(),
             arguments: String::new(),
             tasks: names,
@@ -1868,7 +1929,7 @@ mod tests {
         assert_eq!(card.opens_says().as_deref(), Some("It starts once the folder is read"));
         assert!(!card.take_waiting(), "never before the folder is known");
         card.wait_for_folder();
-        card.source = Some(Source { id: "8a".into(), root: "/work/atlas".into(), project: "atlas".into(), folder: "/work/atlas".into(), branch: "main".into(), git: true });
+        card.source = Some(Source { id: "8a".into(), root: "/work/atlas".into(), project: "atlas".into(), folder: "/work/atlas".into(), branch: "main".into(), git: true, last: None });
         card.adding = false;
         assert!(card.take_waiting() && !card.take_waiting(), "once");
         assert_eq!(card.order().source.project, "atlas");
