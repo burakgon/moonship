@@ -8,6 +8,8 @@ pub mod diff;
 mod drive;
 /// The id of the step a new workspace's setup is in a chat.
 pub use drive::setup::STEP as SETUP_STEP;
+/// What speaks with Codex's shared server, which `usage` asks too.
+pub(crate) use drive::socket::Socket;
 mod host;
 pub use host::session_of;
 pub(crate) mod journal;

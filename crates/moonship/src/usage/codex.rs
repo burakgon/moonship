@@ -1,0 +1,220 @@
+//! Codex tells its limits in answer to `account/rateLimits/read` on its
+//! server: the one a person's Codex shares (from 0.156), asked as one more
+//! client where it runs, else one of its own on stdio for this alone. The
+//! shared one is never started here: it would stay.
+
+use super::{Kind, Problem, Run, Usage, Window};
+use crate::chat::Socket;
+use crate::chat::js::J;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const TITLE: &str = "Codex";
+
+/// A server of Codex's, as Moonship speaks with it: JSON-RPC, a message at a
+/// time.
+enum Server {
+    /// The one a person's Codex shares, on its socket, and what it said that
+    /// is not read yet.
+    Shared(Socket, VecDeque<String>),
+    /// One of its own, on stdio.
+    Own(Run),
+}
+
+impl Server {
+    fn say(&mut self, message: &J) {
+        match self {
+            Server::Shared(socket, _) => {
+                socket.say(&message.text());
+            }
+            Server::Own(run) => {
+                run.say(&message.text());
+            }
+        }
+    }
+
+    /// The next message it says, until `until`.
+    fn next(&mut self, until: Instant, limit: Duration) -> Result<J, Problem> {
+        loop {
+            let line = match self {
+                Server::Shared(socket, heard) => {
+                    if heard.is_empty() {
+                        if socket.gone() {
+                            return Err(Problem::Failed(format!("{TITLE}'s server went away before it answered.")));
+                        }
+                        if Instant::now() >= until {
+                            return Err(super::stopped(TITLE, super::Stop::Late, limit));
+                        }
+                        // Waits a moment for something to read.
+                        let mut lines = socket.whole();
+                        if lines.is_empty() {
+                            lines = socket.read();
+                        }
+                        heard.extend(lines);
+                    }
+                    match heard.pop_front() {
+                        Some(line) => line,
+                        None => continue,
+                    }
+                }
+                Server::Own(run) => match run.line(until) {
+                    Ok(line) => line,
+                    // One older than its server knows no such command.
+                    Err(super::Stop::Ended) if run.errors().contains("unrecognized subcommand") => return Err(Problem::Unsupported),
+                    Err(stop) => return Err(super::stopped(TITLE, stop, limit)),
+                },
+            };
+            if let Some(message) = J::parse_agent(&line) {
+                return Ok(message);
+            }
+        }
+    }
+
+    /// Asks, and waits for the answer: its result, or its error.
+    fn ask(&mut self, id: u64, method: &str, params: Option<J>, until: Instant, limit: Duration) -> Result<Result<J, J>, Problem> {
+        let mut request = J::obj().with("id", id).with("method", method);
+        if let Some(params) = params {
+            request.set("params", params);
+        }
+        self.say(&request);
+        loop {
+            let message = self.next(until, limit)?;
+            if message.get("method").is_none() && message.num("id") == Some(id as f64) {
+                return Ok(match message.get("error") {
+                    Some(error) => Err(error.clone()),
+                    None => Ok(message.get("result").cloned().unwrap_or_default()),
+                });
+            }
+        }
+    }
+}
+
+pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Result<Usage, Problem> {
+    let until = Instant::now() + limit;
+    let shared = home(&command).and_then(|home| crate::codex::socket(&home.join("app-server-control/app-server-control.sock")));
+    // A socket that no server holds any more is as none.
+    let mut server = match shared.and_then(|path| Socket::connect(&path).ok()) {
+        Some(socket) => Server::Shared(socket, VecDeque::new()),
+        None => {
+            command.arg("app-server");
+            Server::Own(Run::start(command, parent, true)?)
+        }
+    };
+    let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
+    let hello = J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true));
+    if server.ask(1, "initialize", Some(hello), until, limit)?.is_err() {
+        return Err(Problem::Failed(format!("{TITLE}'s server did not take Moonship as a client.")));
+    }
+    server.say(&J::obj().with("method", "initialized"));
+    let error = match server.ask(2, "account/rateLimits/read", None, until, limit)? {
+        Ok(limits) => return Ok(usage(&limits)),
+        Err(error) => error,
+    };
+    // A version without the request (as 0.178 says of one it does not know).
+    if error.str("message").is_some_and(|message| message.contains("unknown variant")) || error.num("code") == Some(-32601.0) {
+        return Err(Problem::Unsupported);
+    }
+    // What the server knows of the sign-in, without its token.
+    let auth = server.ask(3, "getAuthStatus", Some(J::obj().with("includeToken", false).with("refreshToken", false)), until, limit)?.unwrap_or_default();
+    match auth.str("authMethod") {
+        None if auth.flag("requiresOpenaiAuth") => Err(Problem::SignedOut),
+        // A key has no plan, so no windows.
+        Some("apikey" | "apiKey") => Ok(Usage::default()),
+        _ => Err(Problem::Failed(format!("{TITLE} did not tell its limits (error {}).", error.num("code").unwrap_or_default()))),
+    }
+}
+
+/// The folder that Codex, run as `command` runs it, keeps its own in: the
+/// CODEX_HOME it is given, else `.codex` in its HOME. Not Moonship's own,
+/// which may be another's.
+fn home(command: &Command) -> Option<PathBuf> {
+    let named = |name: &str| {
+        let given = command.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| value).map(PathBuf::from);
+        given.or_else(|| std::env::var_os(name).map(PathBuf::from)).filter(|path| path.is_absolute())
+    };
+    named("CODEX_HOME").or_else(|| Some(named("HOME")?.join(".codex")))
+}
+
+/// The plan and the windows of what `account/rateLimits/read` answered.
+fn usage(limits: &J) -> Usage {
+    let by_id = limits.get("rateLimitsByLimitId").map(J::members).unwrap_or_default();
+    // Codex's own first: the one its program shows.
+    let main = by_id.iter().find(|(id, _)| id == "codex").map(|(_, limit)| limit).or(limits.get("rateLimits")).filter(|limit| matches!(limit, J::Obj(_)));
+    let Some(main) = main else { return Usage::default() };
+    let mut windows = of(main, "");
+    for (id, limit) in by_id.iter().filter(|(id, _)| id != "codex") {
+        windows.extend(of(limit, limit.str("limitName").unwrap_or(id)));
+    }
+    Usage { plan: super::plan(main.str("planType").unwrap_or_default()), windows }
+}
+
+/// The windows of one limit: by how long each is, never by whether Codex
+/// calls it primary or secondary.
+fn of(limit: &J, scope: &str) -> Vec<Window> {
+    let mut windows: Vec<Window> = ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|which| {
+            let window = limit.get(which)?;
+            let kind = match window.num("windowDurationMins").map(|minutes| minutes.round() as i64) {
+                Some(300) => Kind::FiveHours,
+                Some(10_080) => Kind::Week,
+                // From 28 to 31 days.
+                Some(40_320..=44_640) => Kind::Month,
+                _ => Kind::Other,
+            };
+            Some(Window { kind, scope: scope.to_owned(), used: super::percent(window.num("usedPercent")?)?, resets: super::seconds(window.get("resetsAt")), binds: false })
+        })
+        .collect();
+    // A month's credits that a workspace gives one person.
+    if let Some(credits) = limit.get("individualLimit") {
+        let used = credits.num("remainingPercent").and_then(|left| super::percent(100.0 - left));
+        windows.extend(used.map(|used| Window { kind: Kind::Month, scope: scope.to_owned(), used, resets: super::seconds(credits.get("resetsAt")), binds: false }));
+    }
+    windows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What 0.178 answered on 2026-12-18, in its shape, without the ids.
+    const PRO: &str = r#"{"ordinaryUsageAllowed":false,
+        "rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1797887892},"secondary":null,
+                      "credits":{"hasCredits":true,"unlimited":false,"balance":"0"},"planType":"pro","rateLimitReachedType":"rate_limit_reached"},
+        "rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1797887892},"secondary":null,"planType":"pro"}},
+        "rateLimitResetCredits":{"availableCount":0,"credits":[]},"accountId":"x"}"#;
+
+    #[test]
+    fn a_window_is_known_by_how_long_it_is_and_the_plan_by_its_type() {
+        let read = usage(&J::parse(PRO).unwrap());
+        assert_eq!(read, Usage { plan: "Pro".into(), windows: vec![Window { kind: Kind::Week, scope: String::new(), used: 100.0, resets: Some(1_797_887_892), binds: false }] });
+        // The five hours may come second, and a month or an odd length first.
+        let text = r#"{"rateLimits":{"planType":"plus","primary":{"usedPercent":12.25,"windowDurationMins":10080,"resetsAt":null},"secondary":{"usedPercent":3,"windowDurationMins":300,"resetsAt":1797600000}},
+            "rateLimitsByLimitId":null}"#;
+        let read = usage(&J::parse(text).unwrap());
+        assert_eq!(read.plan, "Plus");
+        assert_eq!(read.windows.iter().map(|window| (window.kind, window.used, window.resets)).collect::<Vec<_>>(), [(Kind::Week, 12.3, None), (Kind::FiveHours, 3.0, Some(1_797_600_000))]);
+        let odd = r#"{"rateLimits":{"planType":"free","primary":{"usedPercent":50,"windowDurationMins":43200},"secondary":{"usedPercent":-5,"windowDurationMins":60},"individualLimit":{"remainingPercent":30,"resetsAt":1797600000}}}"#;
+        let read = usage(&J::parse(odd).unwrap());
+        assert_eq!(read.windows.iter().map(|window| (window.kind, window.used)).collect::<Vec<_>>(), [(Kind::Month, 50.0), (Kind::Other, 0.0), (Kind::Month, 70.0)]);
+    }
+
+    #[test]
+    fn another_limit_than_codexs_own_is_a_window_of_its_name() {
+        let text = r#"{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":10,"windowDurationMins":300}},
+            "rateLimitsByLimitId":{"codex_other":{"limitId":"codex_other","limitName":"GPT-6 Spark","primary":{"usedPercent":40,"windowDurationMins":10080}},
+                                   "codex":{"limitId":"codex","planType":"pro","primary":{"usedPercent":20,"windowDurationMins":300}},
+                                   "unnamed":{"primary":{"usedPercent":1,"windowDurationMins":10080}}}}"#;
+        let read = usage(&J::parse(text).unwrap());
+        assert_eq!(read.windows.iter().map(|window| (window.scope.as_str(), window.used)).collect::<Vec<_>>(), [("", 20.0), ("GPT-6 Spark", 40.0), ("unnamed", 1.0)]);
+    }
+
+    #[test]
+    fn nothing_or_junk_where_the_limits_should_be_is_a_plan_without_windows() {
+        for text in [r#"{}"#, r#"{"rateLimits":null}"#, r#"{"rateLimits":7,"rateLimitsByLimitId":[]}"#, r#"{"rateLimits":{"primary":{"usedPercent":"full"},"secondary":{}}}"#, "null"] {
+            assert_eq!(usage(&J::parse(text).unwrap()), Usage::default(), "{text}");
+        }
+    }
+}

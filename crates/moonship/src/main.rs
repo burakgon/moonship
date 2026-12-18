@@ -40,6 +40,7 @@ mod runtime;
 mod settings;
 mod sys;
 mod uploads;
+mod usage;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "linux")]
@@ -118,6 +119,7 @@ fn main() -> ExitCode {
         ["begin", args @ ..] => begin::run(args),
         ["agents"] => directory::show(false),
         ["agents", "--json"] => directory::show(true),
+        ["usage", args @ ..] => usage::run(args),
         ["status"] => status(),
         ["layout"] => layout(),
         ["sidebar"] => sidebar(),
@@ -266,6 +268,12 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship capabilities [topic] [--json]
                                          available actions, examples and limits here
        moonship agents [--json]          programs available to ask, and live Agents
+       moonship usage [--json] [<agent>...]
+                                         what the plan of each agent installed, or
+                                         of those named, has left, as its own
+                                         program tells it: one line for each, the
+                                         window that holds it back first, or one
+                                         JSON object; it costs no message
        moonship ask [options] <agent|@id> <question|->
                                          ask in a new Helper or continue in one
        moonship assign [options] <agent|@id> <task|->
