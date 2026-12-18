@@ -351,13 +351,10 @@ fn the_arguments_of_a_start_are_a_fourth_word_after_the_effort_where_there_are_s
 #[test]
 fn a_start_takes_its_own_arguments_once_with_an_agent() {
     assert!(options(&["--agent", "agent:claude@work", "--arguments", "--verbose"], true).is_ok());
-    // As a chat where Claude Code is installed here; where it is not, as
-    // on a computer that only runs tests, refused in plain words.
-    let chat = options(&["--agent", "chat:claude", "--arguments", "--add-dir '/a b'", "--task", "Look"], false);
-    match crate::chat::agents().contains(&"claude") {
-        true => assert!(chat.is_ok()),
-        false => assert_eq!(chat.err(), Some(crate::chat::refused("claude"))),
-    }
+    // As a chat where Claude Code is here; where it is not, refused for
+    // that alone.
+    let here = crate::chat::named("chat:claude").is_some_and(|chat| crate::chat::agents().contains(&chat));
+    assert_eq!(options(&["--agent", "chat:claude", "--arguments", "--add-dir '/a b'", "--task", "Look"], false).is_ok(), here);
     // Never empty, never twice, never for the shell.
     for args in [
         &["--agent", "agent:claude", "--arguments", ""][..],

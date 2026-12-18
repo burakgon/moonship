@@ -29,8 +29,15 @@ const RECENT: f64 = 36.;
 const RECENT_MOST: usize = 3;
 /// What the heading's link says.
 const ALL: &str = "All conversations ⌘Y";
-/// What the foot of the page says where the computer has no project yet.
-const SHELL: &str = "⌘T opens a Terminal in your home folder";
+/// What the foot of the page says where the computer has no project yet:
+/// the key that opens a Terminal, as the menus give it on this computer.
+fn shell_says() -> String {
+    let key = crate::app::menus::APP.iter().flat_map(|menu| menu.items.iter()).find_map(|item| match *item {
+        desktop::window::MenuItem::Command(_, tag, key, held) if tag == crate::app::menus::Command::NewTerminal as isize && !key.is_empty() => Some(crate::app::finder::shortcut(key, held)),
+        _ => None,
+    });
+    key.map_or_else(|| "New Tab opens a Terminal in your home folder".into(), |key| format!("{key} opens a Terminal in your home folder"))
+}
 /// The corners of the card the Main area shows, as the Sidebar draws it.
 const CORNER: f64 = 12.;
 
@@ -533,7 +540,7 @@ impl NewWorkspace {
             }
         }
         if let Some(shell) = form.shell {
-            p.text(shell, SHELL, Style::Message, Align::Center, c.tertiary);
+            p.text(shell, &shell_says(), Style::Message, Align::Center, c.tertiary);
         }
         if let (Some(menu), Some((r, _))) = (&self.composer.menu, form.menu) {
             composer::paint_menu_in(&mut p, theme, menu, r, self.menu_none());
@@ -632,7 +639,7 @@ impl NewWorkspace {
             }
         }
         if let Some(shell) = form.shell {
-            let _ = writeln!(out, "new-shell page {shell} {SHELL}");
+            let _ = writeln!(out, "new-shell page {shell} {}", shell_says());
         }
         if form.most > 0 {
             let _ = writeln!(out, "new-scroll page {} {} of {}", form.area, (self.scrolled * room.scale).round() as i32, form.most);
