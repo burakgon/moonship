@@ -186,7 +186,14 @@ struct TabStrip: View {
                     .accessibilityLabel("Opening workspace").accessibilityIdentifier("terminal-opening")
             } else {
                 Button {
-                    if host.profile.mode == .moonship { choosing = true } else { fleet.newTerminal(on: host) }
+                    if host.profile.mode == .moonship {
+                        // The keyboard goes down under "+", as for Compose:
+                        // a start asked first keeps Open in sight.
+                        host.selectedTerminal?.keyboard = false
+                        choosing = true
+                    } else {
+                        fleet.newTerminal(on: host)
+                    }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 17, weight: .regular)).foregroundStyle(Ink.secondary)
                         .frame(width: 40, height: 44).contentShape(.rect)

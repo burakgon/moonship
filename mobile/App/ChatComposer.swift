@@ -98,6 +98,8 @@ struct ChatComposer: View {
     @State private var attached: [Attachment] = []
     @State private var sending = false
     @State private var options = false
+    /// The model and effort, from the chip: the third form of the picker.
+    @State private var startsWith = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var picking = false
     @State private var importing = false
@@ -132,6 +134,35 @@ struct ChatComposer: View {
         return [[shown("model"), shown("effort")].compactMap { $0 }.joined(separator: " "), shown("mode")]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ")
     }
+
+    /// What the chat names of an option of its own: "Opus 5.5", "High".
+    private func shown(_ id: String) -> String? { said(id).map(ChatWords.local) }
+
+    /// The same, in the engine's own words.
+    private func said(_ id: String) -> String? {
+        ChatStart.option(feed.state, id).flatMap { $0["shown"]?.string ?? $0["value"]?.string }
+    }
+
+    /// The mode in these words, which open every option of the chat;
+    /// VoiceOver says the mode whole.
+    private func modeButton(_ words: String, mode: String) -> some View {
+        Button {
+            options = true
+        } label: {
+            Text(verbatim: words).chatFont(size: 14.5).foregroundStyle(Ink.secondary).lineLimit(1).fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: ChatWords.local(mode)))
+        .accessibilityIdentifier("chat-options")
+    }
+
+    /// The agent of the chat, as its marks go by: claude, codex, agy.
+    private var agent: String {
+        host.facts[terminal.id].flatMap(AgentName.maker)?.program ?? ChatStart.agent(feed.hello?.agent ?? "")
+    }
+
+    /// The account the chat runs in; its plan is the ring's.
+    private var account: String { ChatStart.account(host.layout.profiles[terminal.id], agent: agent) }
 
     /// The word being written, when it is a "/" command or an "@" file.
     private var asking: (mark: Character, query: String)? {
@@ -239,7 +270,15 @@ struct ChatComposer: View {
             }
             .ignoresSafeArea()
         }
-        .sheet(isPresented: $options) { ChatOptions(feed: feed) }
+        .sheet(isPresented: $options) { ChatOptions(feed: feed, leaving: sizeClass == .compact ? [] : ["model", "effort"]) }
+        .sheet(isPresented: $startsWith) {
+            ChatStartsWith(host: host, feed: feed, agent: agent, account: account)
+        }
+        // The ring of the chat's account: asked once while it is seen, where none was read.
+        .task(id: account) {
+            guard host.agentProfiles != nil, !account.isEmpty, host.plans[account] == nil else { return }
+            await host.readPlan(account)
+        }
     }
 
     private func field(lines: ClosedRange<Int>) -> some View {
@@ -268,17 +307,21 @@ struct ChatComposer: View {
     }
 
     private var row: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             plus
-            if !optionsLabel.isEmpty {
-                Button {
-                    options = true
-                } label: {
-                    Text(verbatim: optionsLabel).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
-                        .lineLimit(1)
+            if let model = shown("model") { modelChip(model) }
+            if let mode = said("mode"), !mode.isEmpty {
+                // In the room there is: whole, else its short word whole,
+                // else not at all beside the chip ("+" has it too). Never
+                // cut inside a word.
+                ViewThatFits(in: .horizontal) {
+                    modeButton(ChatWords.local(mode), mode: mode)
+                    if let short = ChatModeWord.short(mode) { modeButton(short, mode: mode) }
+                    Color.clear.frame(width: 0, height: 0)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-options")
+                // Offered all the room beside the chip before the space
+                // after it, not a share of it.
+                .layoutPriority(1)
             }
             Spacer(minLength: 4)
             HStack(spacing: 8) {
@@ -287,6 +330,34 @@ struct ChatComposer: View {
             }
         }
         .foregroundStyle(.primary)
+    }
+
+    /// The chip of the model: the agent's tile, the model, the effort in the
+    /// second ink, and the ring of the account the chat runs in.
+    private func modelChip(_ model: String) -> some View {
+        let effort = shown("effort") ?? ""
+        let profile = host.agentProfiles?.first { $0.id == account }
+        let left = profile.map { host.planLeft($0) } ?? .nothing
+        return Button {
+            startsWith = true
+        } label: {
+            HStack(spacing: 7) {
+                AgentTile(agent: agent, size: 22)
+                Text(verbatim: model).foregroundStyle(.primary)
+                if !effort.isEmpty { Text(verbatim: effort).foregroundStyle(Ink.secondary) }
+                PlanRing(left: left, size: 15)
+            }
+            .chatFont(size: 14.5).lineLimit(1).fixedSize()
+            .padding(.leading, 8).padding(.trailing, 12).frame(minHeight: 36)
+            .background(Color(rgb: theme.foreground).opacity(0.08), in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: profile?.title ?? AgentName.title(agent)))
+        .accessibilityValue(
+            Text(verbatim: [model, effort, profile.flatMap { PlanWords.row(host.plans[$0.id])?.words } ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityIdentifier("chat-model")
     }
 
     @ViewBuilder private var action: some View {
@@ -409,12 +480,16 @@ struct ChatComposer: View {
 /// Model, effort and mode: what this agent has, as it names them.
 struct ChatOptions: View {
     let feed: ChatFeed
+    /// Options the composer offers elsewhere: the model and effort, on
+    /// their chip.
+    var leaving: Set<String> = []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array((feed.state?["options"]?.array ?? []).enumerated()), id: \.offset) { _, option in
+                let options = (feed.state?["options"]?.array ?? []).filter { !leaving.contains($0["id"]?.string ?? "") }
+                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                     Section(ChatWords.local(option["name"]?.string ?? "")) {
                         ForEach(Array((option["choices"]?.array ?? []).enumerated()), id: \.offset) { _, choice in
                             Button {

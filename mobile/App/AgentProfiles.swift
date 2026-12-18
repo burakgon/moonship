@@ -21,7 +21,11 @@ struct PlanWindow: Equatable {
 
 /// What a profile's plan has left, as its computer read it.
 struct PlanReading: Equatable {
-    enum Problem: Equatable { case signedOut, other }
+    /// Signed out; an agent that tells no limits (Pi and OpenCode run on
+    /// a key of their own); or any other.
+    enum Problem: Equatable { case signedOut, unsupported, other }
+    /// When the computer read it, by its own clock, in seconds since 1970.
+    var read: UInt64?
     var plan = ""
     var windows: [PlanWindow] = []
     /// The window to show beside a start of the profile.
@@ -34,8 +38,9 @@ struct PlanReading: Equatable {
         guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
             return nil
         }
+        read = (object["read"] as? NSNumber).map { $0.int64Value }.flatMap { $0 > 0 ? UInt64($0) : nil }
         if let problem = object["problem"] as? String {
-            self.problem = problem == "signed out" ? .signedOut : .other
+            self.problem = problem == "signed out" ? .signedOut : problem == "unsupported" ? .unsupported : .other
             return
         }
         guard let windows = object["windows"] as? [Any] else { return nil }
@@ -67,6 +72,13 @@ struct PlanReading: Equatable {
 
     /// The window to show beside a start.
     var shown: PlanWindow? { show.map { windows[$0] } }
+
+    /// What stands after a new reading: a reading that failed leaves the
+    /// last one with windows standing.
+    static func kept(_ last: PlanReading?, then new: PlanReading) -> PlanReading {
+        if new.problem == .other, let last, last.problem == nil, !last.windows.isEmpty { return last }
+        return new
+    }
 }
 
 /// The inks a reading is said in.
@@ -111,6 +123,11 @@ enum PlanWords {
         guard let reading else { return nil }
         if reading.problem == .signedOut { return (String(localized: "signed out", bundle: bundle), .third) }
         guard let window = reading.shown else { return nil }
+        return words(window, bundle: bundle)
+    }
+
+    /// A window in the row's words: "Week 24% left", "Week used up".
+    static func words(_ window: PlanWindow, bundle: Bundle = .main) -> (words: String, ink: PlanInk) {
         let name = name(window, bundle: bundle)
         if window.used >= 100 { return (String(localized: "\(name) used up", bundle: bundle), .failed) }
         return (String(localized: "\(name) \(window.left)% left", bundle: bundle), ink(window))
@@ -142,9 +159,12 @@ enum PlanWords {
 
 /// When a window starts anew, in the phone's zone and words: today's as
 /// the time alone, this week's with its day, a later one as its date. In
-/// Turkish with the ending the time or month is read with: `Cmt 00:00'da`.
+/// Turkish with the ending the time or month is read with, `Cmt 00:00'da`,
+/// where `ending`: a limit's row says the time alone.
 enum ResetWords {
-    static func when(_ date: Date, now: Date, zone: TimeZone, locale: Locale, bundle: Bundle = .main) -> String {
+    static func when(
+        _ date: Date, now: Date, zone: TimeZone, locale: Locale, bundle: Bundle = .main, ending: Bool = true
+    ) -> String {
         // The app's language: its bundle's, or a table's own (tr.lproj).
         let turkish = bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
         var calendar = Calendar(identifier: .gregorian)
@@ -157,7 +177,7 @@ enum ResetWords {
         format.locale = turkish ? Locale(identifier: "tr_TR") : locale
         format.setLocalizedDateFormatFromTemplate(days <= 0 ? "jjmm" : days <= 6 ? "EEEjjmm" : turkish ? "dMMMM" : "dMMM")
         let words = format.string(from: date)
-        guard turkish else { return words }
+        guard turkish, ending else { return words }
         let parts = calendar.dateComponents([.hour, .minute, .month], from: date)
         let ending =
             days > 6
@@ -174,27 +194,44 @@ enum ResetWords {
     }
 }
 
-/// What a profile's row says under its name.
+/// What a profile's row says: under its name what a press starts, at its
+/// end what the plan has left (`PlanLeft`), and to VoiceOver that plan in
+/// 0.25's words.
 struct NewTabRow: Equatable {
-    /// Whether the row has a second line: where the plan is asked, or the
-    /// profile names a model. Without one the name stands in the middle.
-    let second: Bool
-    /// What the plan has left, first, in its ink; none until it is read.
+    /// What the plan has left in 0.25's words, in its ink; none until it is
+    /// read.
     let plan: (words: String, ink: PlanInk)?
-    /// Then the model and effort, which give way to the plan.
+    /// The model and effort the profile names; empty where it names none.
     let model: String
+    /// Under the name: what a press starts, the model and effort or the
+    /// agent's own choice, "Default"; "Not signed in" where it cannot start.
+    let starts: String
+    /// After it, in the code font: the profile's own arguments, which go
+    /// with every start (0.27); empty where it has none.
+    let arguments: String
 
     static func == (a: Self, b: Self) -> Bool {
-        a.second == b.second && a.plan?.words == b.plan?.words && a.plan?.ink == b.plan?.ink && a.model == b.model
+        a.plan?.words == b.plan?.words && a.plan?.ink == b.plan?.ink && a.model == b.model && a.starts == b.starts
+            && a.arguments == b.arguments
     }
-
-    /// The agents whose plans are asked.
-    static let planned: Set<String> = ["claude", "codex", "agy"]
 
     init(_ profile: AgentProfile, plan: PlanReading?, models: [ModelChoice]?, bundle: Bundle = .main) {
         self.plan = PlanWords.row(plan, bundle: bundle)
         model = Self.model(profile, models: models)
-        second = Self.planned.contains(profile.agent) || !profile.model.isEmpty
+        starts =
+            plan?.problem == .signedOut
+            ? String(localized: "Not signed in", bundle: bundle)
+            : model.isEmpty ? String(localized: "Default", bundle: bundle) : model
+        arguments = profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The second line: "Default · --chrome", the arguments in the code
+    /// font; cut at its end where it is too long.
+    var line: AttributedString {
+        guard !arguments.isEmpty else { return AttributedString(starts) }
+        var code = AttributedString(arguments)
+        code.inlinePresentationIntent = .code
+        return AttributedString(starts + " · ") + code
     }
 
     /// `Model · Effort` as the models list calls them; the model's own id
@@ -205,8 +242,9 @@ struct NewTabRow: Equatable {
         return ([name] + (profile.effort.isEmpty ? [] : [EffortWords.name(profile.effort)])).joined(separator: " · ")
     }
 
-    /// The words of the second line, the plan first.
-    var words: String { [plan?.words ?? "", model].filter { !$0.isEmpty }.joined(separator: " · ") }
+    /// What VoiceOver says after the title: the plan, then what a press
+    /// starts.
+    var words: String { [plan?.words ?? "", starts, arguments].filter { !$0.isEmpty }.joined(separator: ", ") }
 }
 
 /// The efforts as the window's card names them.
@@ -246,14 +284,10 @@ enum AgentStarts {
     /// effort only where the person changed one of them there (both then,
     /// or the model alone where the effort is Default). Back to the agent's
     /// own choice is `--model ""`: the computer starts it with neither, and
-    /// the profile forgets both once the Terminal is there.
-    static func options(
-        _ profile: AgentProfile, chat: Bool, chosen: ModelSelection, models: Bool, arguments: String
-    ) -> [String] {
-        var words = [program(profile, chat: chat)] + choice(profile, chosen: chosen, models: models)
-        let line = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !line.isEmpty, !chat || profile.agent == "claude" { words += ["--arguments", line] }
-        return words
+    /// the profile forgets both once the Terminal is there. Arguments are
+    /// the profile's: a start says none of its own (0.27).
+    static func options(_ profile: AgentProfile, chat: Bool, chosen: ModelSelection, models: Bool) -> [String] {
+        [program(profile, chat: chat)] + choice(profile, chosen: chosen, models: models)
     }
 
     /// What a start says of the model and effort: nothing where they are
@@ -285,21 +319,38 @@ extension Computer {
         projects.profiles = list
     }
 
-    /// Asks what each plan of Claude Code, Codex and Antigravity has left,
-    /// each on a channel of its own; ends when the last is answered.
-    func readPlans() async {
-        let asked = (agentProfiles ?? []).filter { ["claude", "codex", "agy"].contains($0.agent) }.map(\.id)
+    /// Asks what the plan of each profile has left, each on a channel of
+    /// its own, `fresh` or a reading of the last five minutes; ends when the
+    /// last is answered. Pi and OpenCode are told at once that they tell
+    /// none. Asked only while the computer is connected.
+    func readPlans(fresh: Bool = false) async {
+        guard canInteract else { return }
+        let asked = (agentProfiles ?? []).map(\.id)
         await withDiscardingTaskGroup { group in
             for id in asked {
-                group.addTask { await self.readPlan(id) }
+                group.addTask { await self.readPlan(id, fresh: fresh) }
             }
         }
     }
 
-    private func readPlan(_ id: String) async {
-        guard let text = await text(of: .usage(id, fresh: false)), let reading = PlanReading(json: text) else { return }
-        plans[id] = reading
+    /// The plan of one profile. While it is asked, `askingPlans` holds it; a
+    /// reading that cannot be had leaves the last one standing.
+    func readPlan(_ id: String, fresh: Bool = false) async {
+        guard fresh || !askingPlans.contains(id) else { return }
+        askingPlans.insert(id)
+        defer { askingPlans.remove(id) }
+        guard let text = await text(of: .usage(id, fresh: fresh)), let reading = PlanReading(json: text) else { return }
+        plans[id] = PlanReading.kept(plans[id], then: reading)
     }
+
+    /// What a profile's row shows of its plan now.
+    func planLeft(_ profile: AgentProfile) -> PlanLeft {
+        PlanLeft.of(plans[profile.id], agent: profile.agent, asking: askingPlans.contains(profile.id))
+    }
+
+    /// The computer's clock now, in seconds since 1970; this phone's where
+    /// the computer has not told its own.
+    var clockNow: UInt64 { clock() ?? UInt64(Date.now.timeIntervalSince1970) }
 
     /// The models of an agent, asked once a connection.
     func readModels(_ agent: String) async {
@@ -307,6 +358,12 @@ extension Computer {
         // One signed out lists none: asked again the next time.
         let list = ModelChoice.parse(text)
         if !list.isEmpty { modelLists[agent] = list }
+        if list.isEmpty { listedNone.insert(agent) } else { listedNone.remove(agent) }
+    }
+
+    /// An agent's models: none where it listed none, nil until it was asked.
+    func models(of agent: String) -> [ModelChoice]? {
+        modelLists[agent] ?? (listedNone.contains(agent) ? [] : nil)
     }
 
     /// The words of a request answered with text; none where it failed.
@@ -328,5 +385,48 @@ extension Computer {
             let title = projects.profiles?.first { $0.id == named }?.title ?? AgentProfile(id: named, agent: "").slug
             return title.isEmpty ? nil : title
         }
+    }
+}
+
+/// What a form opens with where nothing was chosen in it (0.27): what the
+/// project was last started with, where that profile is still there; else
+/// what the computer last started at all; nil, as before, where the
+/// computer does not say.
+struct LastStarted: Equatable {
+    /// A profile's id; "" for a Terminal only.
+    var profile: String?
+    /// The place of the project's last new workspace.
+    var place: StartPlace?
+
+    init(profile: String? = nil, place: StartPlace? = nil) {
+        self.profile = profile
+        self.place = place
+    }
+
+    /// `root` is the project's folder.
+    init(_ catalog: ProjectCatalog?, root: String?, profiles: [AgentProfile]?) {
+        guard let catalog, let profiles else { return }
+        let there = { (id: String) in id.isEmpty || profiles.contains { $0.id == id } }
+        let own = root.flatMap { root in
+            catalog.workspaces.first { $0.folder.utf8.elementsEqual(root.utf8) && $0.lastStart != nil }?.lastStart
+        }
+        if let id = own?.profile, there(id) {
+            profile = id
+        } else if let id = catalog.lastStart?.profile, there(id) {
+            profile = id
+        }
+        place = own?.place.map { $0 == .folder ? StartPlace.folder : .main }
+    }
+}
+
+extension Computer {
+    /// What a start in `folder`'s project opens with, by what the computer
+    /// noted of its starts.
+    func lastStarted(in folder: String?) -> LastStarted {
+        let catalog = projects.catalog
+        let root = folder.map { folder in
+            catalog?.workspaces.first { $0.folder.utf8.elementsEqual(folder.utf8) }?.root ?? folder
+        }
+        return LastStarted(catalog, root: root, profiles: agentProfiles)
     }
 }

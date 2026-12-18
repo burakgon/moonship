@@ -232,12 +232,44 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
         id: "claude@work", agent: "claude", title: "Claude Code · Work", name: "Work", arguments: "--chrome",
         model: "claude-haiku-5-5", effort: "high"))
     #expect(list[1].slug == "work" && list[0].slug == "" && list[2].title == "Codex")
+    #expect(list.map(\.usageOf) == ["claude", "claude@work", "codex"])
+    // Whose plan reading each one's is (0.27); one of another agent's is its own.
+    let reading = #"""
+        {"version":1,"workspaces":[],"agents":["claude"],"profiles":[
+        {"id":"claude@work","agent":"claude","signIn":"claude@work","usageOf":"claude@work"},
+        {"id":"claude@two","agent":"claude","signIn":"claude@work","usageOf":"claude@work"},
+        {"id":"claude@odd","agent":"claude","usageOf":"codex"}]}
+        """#
+    let shared = try #require(try ProjectCatalog(reading: Data(reading.utf8)).profiles)
+    #expect(shared.map(\.usageOf) == ["claude@work", "claude@work", "claude@odd"])
     // Inside the whole list, where workspaces share a folder.
     let whole = #"{"version":1,"workspaces":[],"agents":[],"workspaceCatalog":{"version":1,"workspaces":[],"agents":[],"profiles":[]}}"#
     #expect(try ProjectCatalog(reading: Data(whole.utf8)).profiles == [])
     // The answer to `profiles`, asked anew.
     #expect(AgentProfile.list(reading: #"{"profiles":[{"id":"pi","agent":"pi","more":1}],"profileProblems":[]}"#)?.map(\.id) == ["pi"])
     #expect(AgentProfile.list(reading: "There is no profile") == nil)
+}
+
+@Test func aComputersListSaysWhatEachProjectAndTheComputerWereLastStartedWith() throws {
+    let before = try ProjectCatalog(reading: Data(
+        #"{"version":1,"workspaces":[{"id":"a","project":"Ay","root":"/Ay","name":"Ay","folder":"/Ay","branch":"","terminals":[]}],"agents":[]}"#.utf8))
+    #expect(before.lastStart == nil && before.workspaces[0].lastStart == nil)
+    let json = #"""
+        {"version":1,"workspaces":[
+        {"id":"a","project":"Ay","root":"/Ay","name":"Ay","folder":"/Ay","branch":"","terminals":[],"lastStart":{"profile":"claude@work","place":"branch"}},
+        {"id":"b","project":"Ay","root":"/Ay","name":"Fix","folder":"/w/fix","branch":"ms/fix","terminals":[]},
+        {"id":"c","project":"Su","root":"/Su","name":"Su","folder":"/Su","branch":"","terminals":[],"lastStart":{"profile":"","place":"folder"}},
+        {"id":"d","project":"Ot","root":"/Ot","name":"Ot","folder":"/Ot","branch":"","terminals":[],"lastStart":{"place":"elsewhere","more":1}}
+        ],"agents":[],"profiles":[],"lastStart":{"profile":"claude@work"}}
+        """#
+    let list = try ProjectCatalog(reading: Data(json.utf8))
+    #expect(list.lastStart == LastStart(profile: "claude@work"))
+    #expect(list.workspaces.map(\.lastStart) == [
+        LastStart(profile: "claude@work", place: .branch), nil, LastStart(profile: "", place: .folder), LastStart(),
+    ])
+    // Nothing started there yet, and inside the whole list.
+    let whole = #"{"version":1,"workspaces":[],"agents":[],"workspaceCatalog":{"version":1,"workspaces":[],"agents":[],"lastStart":{}}}"#
+    #expect(try ProjectCatalog(reading: Data(whole.utf8)).lastStart == LastStart())
 }
 
 @Test @MainActor func projectsIncludePlainFoldersWithNoTerminals() async throws {

@@ -128,8 +128,12 @@ final class Computer: Identifiable {
     /// What the plan behind each profile had left when last read, by the
     /// profile's id: shown at once the next time, while it is asked again.
     var plans = [String: PlanReading]()
+    /// The profiles whose plans are being asked now.
+    var askingPlans = Set<String>()
     /// Each agent's models as this computer last listed them, by agent.
     var modelLists = [String: [ModelChoice]]()
+    /// The agents that listed no models when last asked.
+    var listedNone = Set<String>()
     var errorCount = 0
     var health = ConnectionHealth()
     var firstScreenMs: Int?

@@ -24,7 +24,9 @@ final class StartDraft {
     var chat: Bool?
     /// The model and effort chosen for a profile's start; nil: its own.
     var model: ModelSelection?
-    var place = StartPlace.main
+    /// nil: not chosen yet, where the project was last started, else a new
+    /// branch from its default one.
+    var place: StartPlace?
     var problem: String?
 }
 
@@ -41,6 +43,8 @@ struct StartOrder {
     /// model and effort: `--model M --effort E`, and what is cleared first.
     var profile: AgentProfile?
     var choice = [String]()
+    /// What was chosen, to be put back where the start failed.
+    var selection: ModelSelection?
     let place: StartPlace
     /// The computer takes a first message for an agent.
     let tasks: Bool
@@ -143,6 +147,13 @@ extension Fleet {
     /// on a phone it does, until a person chose its Terminal here.
     func startsChats(on host: Computer) -> Bool {
         UserDefaults.standard.object(forKey: "workspace-chat-" + host.id.uuidString) as? Bool ?? true
+    }
+
+    /// The agent New workspace opens with: the one chosen in it, else what
+    /// the project or the computer was last started with, else the agent
+    /// this phone last opened a workspace with there.
+    func startAgent(on host: Computer, in folder: String?) -> String {
+        startDraft.agent ?? host.lastStarted(in: folder).profile ?? lastAgent(on: host)
     }
 
     /// The agent a computer's last new workspace was opened with ("": Terminal).
@@ -260,13 +271,15 @@ extension Fleet {
         draft.row = start.order.row
         draft.words = start.order.words
         draft.agent = start.order.agent
+        draft.model = start.order.selection
         draft.place = start.order.place
         draft.problem = start.failure
         panel = .newWorkspace(host.id, start.order.source)
     }
 }
 
-/// New workspace: what the agent should do, and three chips for where.
+/// New workspace: what the agent should do, one chip for who does it and
+/// with what, then the project and the branch.
 struct NewWorkspaceSheet: View {
     let host: Computer
     let workspace: ProjectWorkspace?
@@ -278,6 +291,7 @@ struct NewWorkspaceSheet: View {
     @State private var reading = false
     @State private var unborn = false
     @State private var choosingBranch = false
+    @State private var picking = false
 
     private var draft: StartDraft { fleet.startDraft }
     private var computer: Computer {
@@ -289,7 +303,7 @@ struct NewWorkspaceSheet: View {
 
     /// The agent chosen: a profile's id where the computer has profiles.
     private var agent: String {
-        let chosen = draft.agent ?? fleet.lastAgent(on: computer)
+        let chosen = fleet.startAgent(on: computer, in: source?.root)
         if let profiles = computer.agentProfiles { return profiles.contains { $0.id == chosen } ? chosen : "" }
         return chosen.isEmpty || computer.installedAgents.contains(chosen) ? chosen : ""
     }
@@ -297,12 +311,14 @@ struct NewWorkspaceSheet: View {
     /// The agent's program: claude, codex…
     private var program: String { profile?.agent ?? agent }
     private var agentTitle: String { profile?.title ?? AgentName.title(agent) }
-    private var models: [ModelChoice] { computer.modelLists[program] ?? [] }
     /// The model and effort a profile starts with here: its own, until
     /// one is chosen.
     private var choice: ModelSelection {
         draft.model ?? profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection()
     }
+    /// Where it starts: as chosen here, else where the project's last new
+    /// workspace did, else a new branch from the default one.
+    private var place: StartPlace { draft.place ?? computer.lastStarted(in: source?.root).place ?? .main }
     private var git: Bool { source?.isGit == true && !unborn }
     private var defaultBranch: String? {
         listing?.bases.first(where: \.main).map { name in
@@ -330,9 +346,11 @@ struct NewWorkspaceSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ChipFlow(spacing: 8) {
+                // Who and with what first; on a computer of before profiles
+                // as it was.
+                if computer.agentProfiles != nil { agentChip }
                 projectChip
-                agentChip
-                modelChips
+                if computer.agentProfiles == nil { agentChip }
                 branchChip
             }
             // Chat or Terminal, where the computer can talk with this agent; remembered.
@@ -366,7 +384,7 @@ struct NewWorkspaceSheet: View {
                 draft.computer = host.id
                 draft.source = workspace ?? host.projects.start()
                 draft.row = workspace.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
-                if moved { draft.place = .main }
+                if moved { draft.place = nil }
             }
             focused = true
         }
@@ -376,6 +394,9 @@ struct NewWorkspaceSheet: View {
             async let plans: Void = computer.readPlans()
             if !program.isEmpty { await computer.readModels(program) }
             await plans
+        }
+        .sheet(isPresented: $picking, onDismiss: { focused = true }) {
+            StartPicker(computer: computer)
         }
         .sheet(isPresented: $choosingBranch) {
             NavigationStack {
@@ -407,7 +428,7 @@ struct NewWorkspaceSheet: View {
         guard let source, computer.canInteract else { return }
         var order = StartOrder(
             computer: computer.id, source: source, row: draft.row, words: draft.words, agent: agent,
-            place: git ? draft.place : .folder, tasks: tasks)
+            place: git ? place : .folder, tasks: tasks)
         if computer.canChat(program) {
             order.chat = chat
             if let chosen = draft.chat {
@@ -420,10 +441,17 @@ struct NewWorkspaceSheet: View {
             order.profile = profile
             order.choice = AgentStarts.choice(
                 profile, chosen: choice, models: computer.modelLists[program].map { !$0.isEmpty } ?? true)
+            order.selection = draft.model
         }
         draft.words = ""
         draft.problem = nil
         draft.model = nil
+        // Where the computer notes its starts, the next one opens with what
+        // was last started, here or anywhere else.
+        if computer.projects.catalog?.lastStart != nil {
+            draft.agent = nil
+            draft.place = nil
+        }
         fleet.panel = nil
         fleet.begin(order)
     }
@@ -440,7 +468,7 @@ struct NewWorkspaceSheet: View {
                                 draft.computer = other.id
                                 draft.source = primary
                                 draft.row = nil
-                                draft.place = .main
+                                draft.place = nil
                             }
                         }
                     }
@@ -463,70 +491,44 @@ struct NewWorkspaceSheet: View {
         return Computer.hues(roots)[source?.root ?? ""] ?? 0
     }
 
-    private var agentChip: some View {
-        Menu {
-            if let profiles = computer.agentProfiles {
-                // Each profile, with what its plan has left under it.
-                ForEach(profiles) { profile in
-                    Button {
-                        draft.agent = profile.id
-                        draft.model = nil
-                    } label: {
-                        Text(verbatim: profile.title)
-                        if let plan = PlanWords.row(computer.plans[profile.id]) { Text(verbatim: plan.words) }
-                        Image(systemName: "sparkle")
-                    }
+    /// Who does it: on a computer with profiles one chip that opens the
+    /// picker, with the profile's tile, model, effort and name and what its
+    /// plan has left; on one of before, the menu of its agents as it was.
+    @ViewBuilder private var agentChip: some View {
+        if computer.agentProfiles != nil {
+            Button {
+                // The keyboard goes down under the picker, so that what the
+                // profile chosen starts with and its plan are in sight; it
+                // comes back to the words when the picker is done.
+                focused = false
+                picking = true
+            } label: {
+                Chip {
+                    StartChipLabel(
+                        words: StartChip.words(profile: profile, agent: agent, chosen: choice, models: computer.modelLists[program]),
+                        agent: agent.isEmpty ? nil : program,
+                        left: profile.map { computer.planLeft($0) } ?? .nothing)
                 }
-            } else {
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: agent.isEmpty ? String(localized: "Terminal") : agentTitle))
+            .accessibilityValue(Text(verbatim: StartChip.spoken(
+                StartChip.words(profile: profile, agent: agent, chosen: choice, models: computer.modelLists[program]),
+                left: profile.flatMap { PlanWords.row(computer.plans[$0.id])?.words })))
+            .accessibilityIdentifier("new-workspace-agent")
+        } else {
+            Menu {
                 ForEach(computer.installedAgents, id: \.self) { name in
                     Button(AgentName.title(name), systemImage: "sparkle") { draft.agent = name }
                 }
-            }
-            Button("Terminal", systemImage: "apple.terminal") { draft.agent = "" }
-        } label: {
-            Chip {
-                Image(systemName: agent.isEmpty ? "apple.terminal" : "sparkle").foregroundStyle(Ink.secondary)
-                Text(agent.isEmpty ? String(localized: "Terminal") : agentTitle)
-            }
-        }
-        .accessibilityIdentifier("new-workspace-agent")
-    }
-
-    /// A profile's model and effort, beginning at its own.
-    @ViewBuilder private var modelChips: some View {
-        if profile != nil, !models.isEmpty {
-            let chosen = choice
-            Menu {
-                Picker("Model", selection: Binding(get: { chosen.id }, set: { id in
-                    draft.model = chosen.choosing(id, in: models, agent: program)
-                })) {
-                    Text("Default").tag("")
-                    ForEach(models) { Text(verbatim: $0.title).tag($0.id) }
-                    if !chosen.id.isEmpty, !models.contains(where: { $0.id == chosen.id }) {
-                        Text(verbatim: chosen.id).tag(chosen.id)
-                    }
-                }
+                Button("Terminal", systemImage: "apple.terminal") { draft.agent = "" }
             } label: {
                 Chip {
-                    Image(systemName: "cpu").foregroundStyle(Ink.secondary)
-                    Text(verbatim: models.first { $0.id == chosen.id }?.title ?? (chosen.id.isEmpty ? String(localized: "Default") : chosen.id))
+                    Image(systemName: agent.isEmpty ? "apple.terminal" : "sparkle").foregroundStyle(Ink.secondary)
+                    Text(agent.isEmpty ? String(localized: "Terminal") : agentTitle)
                 }
             }
-            .accessibilityIdentifier("new-workspace-model")
-            if let model = models.first(where: { $0.id == chosen.id }), !model.efforts.isEmpty {
-                Menu {
-                    Picker("Effort", selection: Binding(get: { chosen.effort }, set: { draft.model = ModelSelection(id: chosen.id, effort: $0) })) {
-                        if ModelSelection.offersDefaultEffort(program) { Text("Default").tag("") }
-                        ForEach(model.efforts, id: \.self) { Text(verbatim: EffortWords.name($0)).tag($0) }
-                    }
-                } label: {
-                    Chip {
-                        Image(systemName: "gauge.with.dots.needle.50percent").foregroundStyle(Ink.secondary)
-                        Text(verbatim: chosen.effort.isEmpty ? String(localized: "Default") : EffortWords.name(chosen.effort))
-                    }
-                }
-                .accessibilityIdentifier("new-workspace-effort")
-            }
+            .accessibilityIdentifier("new-workspace-agent")
         }
     }
 
@@ -540,12 +542,12 @@ struct NewWorkspaceSheet: View {
         } else {
             let main = defaultBranch ?? "main"
             Menu {
-                Picker("Start", selection: Binding(get: { draft.place }, set: { draft.place = $0 })) {
+                Picker("Start", selection: Binding(get: { place }, set: { draft.place = $0 })) {
                     Text("New branch from \(main)").tag(StartPlace.main)
                     if let row = draft.row, !row.branch.isEmpty, row.branch != main {
                         Text("New branch from \(row.branch)").tag(StartPlace.from(row.branch))
                     }
-                    if case .from(let branch) = draft.place, branch != draft.row?.branch {
+                    if case .from(let branch) = place, branch != draft.row?.branch {
                         Text("New branch from \(branch)").tag(StartPlace.from(branch))
                     }
                 }
@@ -555,9 +557,9 @@ struct NewWorkspaceSheet: View {
                     .disabled(computer.projects.catalog?.named != true)
             } label: {
                 Chip {
-                    Image(systemName: draft.place == .folder ? "folder" : "arrow.triangle.branch")
+                    Image(systemName: place == .folder ? "folder" : "arrow.triangle.branch")
                         .foregroundStyle(Ink.secondary)
-                    switch draft.place {
+                    switch place {
                     case .main: Text("New branch from \(main)")
                     case .from(let branch): Text("New branch from \(branch)")
                     case .folder: Text("In the project folder")

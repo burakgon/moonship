@@ -66,6 +66,23 @@ struct ChatWords: Sendable {
     static func local(_ english: String) -> String { shared.local(english) }
 }
 
+/// A chat's mode in its short word, for where its whole words do not fit
+/// beside the model's chip: "Ask" for "Ask before edits", as the drawing
+/// has it. None where the mode is the agent's own or short already.
+enum ChatModeWord {
+    static func short(_ english: String, bundle: Bundle = .main) -> String? {
+        switch english {
+        case "Ask before edits": String(localized: "Ask", bundle: bundle, comment: "A chat's mode in one word")
+        case "Edit automatically", "Edit without asking", "Accept edits":
+            String(localized: "Edit", bundle: bundle, comment: "A chat's mode in one word")
+        case "Plan first", "Plan mode": String(localized: "Plan", bundle: bundle, comment: "A chat's mode in one word")
+        case "Auto mode": String(localized: "Auto", bundle: bundle, comment: "A chat's mode in one word")
+        case "Bypass permissions": String(localized: "Bypass", bundle: bundle, comment: "A chat's mode in one word")
+        default: nil
+        }
+    }
+}
+
 /// What a press on Allow does.
 enum ChatAllowPress: Equatable { case fetch, show, send }
 

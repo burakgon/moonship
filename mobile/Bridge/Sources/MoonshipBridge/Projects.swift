@@ -30,6 +30,38 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     public var isGit: Bool { git ?? (!branch.isEmpty || !folder.utf8.elementsEqual(root.utf8)) }
     /// Other workspaces use the same folder, and so the same files.
     public var sharesFolder: Bool { shared == true }
+    /// On the row of a project's own folder (0.27): what the project was
+    /// last started with.
+    public let lastStart: LastStart?
+}
+
+/// What a project, or the whole computer, was last started with (0.27):
+/// the profile, "" for a Terminal only, and for a new workspace the place.
+/// Each is nil where the computer does not say it.
+public struct LastStart: Sendable, Equatable, Decodable {
+    public enum Place: String, Sendable {
+        /// A workspace on a branch of its own.
+        case branch
+        /// In the project's folder.
+        case folder
+    }
+
+    public let profile: String?
+    public let place: Place?
+
+    public init(profile: String? = nil, place: Place? = nil) {
+        self.profile = profile
+        self.place = place
+    }
+
+    private enum Key: String, CodingKey { case profile, place }
+
+    /// A word it does not know is left unread, not the list.
+    public init(from decoder: any Decoder) throws {
+        let keys = try decoder.container(keyedBy: Key.self)
+        profile = (try? keys.decodeIfPresent(String.self, forKey: .profile)) ?? nil
+        place = ((try? keys.decodeIfPresent(String.self, forKey: .place)) ?? nil).flatMap(Place.init(rawValue:))
+    }
 }
 
 protocol ProjectResponse: Decodable, Sendable {
@@ -55,9 +87,12 @@ public struct ProjectCatalog: ProjectResponse {
     /// The agents as they are set up there (0.25), in its order; nil from a
     /// computer of before profiles, where agents start as they always did.
     public private(set) var profiles: [AgentProfile]?
+    /// The profile last started on the computer at all (0.27); nil from a
+    /// computer that does not note starts.
+    public private(set) var lastStart: LastStart?
 
     private enum Key: String, CodingKey {
-        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles
+        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -81,6 +116,7 @@ public struct ProjectCatalog: ProjectResponse {
         if list.contains(.profiles) {
             profiles = (try? list.decode(Lossy<AgentProfile>.self, forKey: .profiles))?.items ?? []
         }
+        lastStart = (try? list.decodeIfPresent(LastStart.self, forKey: .lastStart)) ?? nil
     }
 
     /// A catalog as a computer writes it, read for a connection of its own:
@@ -122,10 +158,14 @@ public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
     /// What people read: "Claude Code", "Claude Code · Work".
     public let title: String
     public let name, arguments, model, effort: String
+    /// The profile whose plan reading this one's is (0.27): the first of
+    /// those that sign in with one folder and the same variables. Its own
+    /// id where it is alone, or where the computer does not say.
+    public let usageOf: String
 
     public init(
         id: String, agent: String, title: String = "", name: String = "", arguments: String = "", model: String = "",
-        effort: String = ""
+        effort: String = "", usageOf: String = ""
     ) {
         self.id = id
         self.agent = agent
@@ -134,12 +174,13 @@ public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
         self.arguments = arguments
         self.model = model
         self.effort = effort
+        self.usageOf = usageOf.isEmpty ? id : usageOf
     }
 
     /// What follows the `@` of its id: none for the agent as it is.
     public var slug: String { id.firstIndex(of: "@").map { String(id[id.index(after: $0)...]) } ?? "" }
 
-    private enum Key: String, CodingKey { case id, agent, title, name, arguments, model, effort }
+    private enum Key: String, CodingKey { case id, agent, title, name, arguments, model, effort, usageOf }
 
     /// One of an agent this app does not know, or without an id of that
     /// agent's, is not read; members it does not know are left unread.
@@ -151,9 +192,12 @@ public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
         guard AgentName.interactive.contains(agent), id == agent || id.hasPrefix(agent + "@") && id.count > agent.count + 1,
             id.utf8.count <= 256, !id.contains(where: { $0.isWhitespace || $0.isNewline })
         else { throw BridgeFailure.malformed }
+        // Another of the same agent, or none.
+        let usageOf = text(.usageOf)
         self.init(
             id: id, agent: agent, title: text(.title), name: text(.name), arguments: text(.arguments),
-            model: text(.model), effort: text(.effort))
+            model: text(.model), effort: text(.effort),
+            usageOf: usageOf == agent || usageOf.hasPrefix(agent + "@") && usageOf.utf8.count <= 256 ? usageOf : "")
     }
 
     /// The profiles of an answer to `profiles` (tag 62); nil where it has none.
