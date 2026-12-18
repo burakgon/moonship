@@ -213,11 +213,7 @@ private fun TabStrip(state: WorkspaceState, wide: Boolean = false) {
                 }
                 Menu(options == id, { options = null }) {
                     val target = Target(session)
-                    Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { options = null; state.rename = target }
-                    Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) {
-                        options = null
-                        if (target.valid) state.closing = CloseIntent(target)
-                    }
+                    Offers(tabOffers({ state.rename = target }) { if (target.valid) state.closing = CloseIntent(target) }) { options = null }
                 }
             }
         }
@@ -263,6 +259,24 @@ private fun TabSign(session: Session, active: Boolean) {
     val tint = if (active) ink.text else ink.muted
     val agent = session.facts.status.isNotEmpty() || session.facts.conversation || session.facts.app.isNotEmpty()
     Sign(if (agent) S.Star else S.Prompt, tint = tint, size = 15.dp)
+}
+
+/** One thing a long press offers: in its menu, and to TalkBack as an action of what was pressed. */
+internal class Offer(val text: Int, val tag: String, val icon: G? = null, val danger: Boolean = false, val run: () -> Unit)
+
+/** A tab's own menu, wherever it is pressed long: on the tab, and on its row in the list. */
+internal fun tabOffers(rename: () -> Unit, close: () -> Unit) = listOf(
+    Offer(R.string.tab_rename_now, "tab-rename", G.Pencil, run = rename),
+    Offer(R.string.tab_close_now, "tab-close", G.X, danger = true, run = close),
+)
+
+@Composable
+internal fun Offers(offers: List<Offer>, dismiss: () -> Unit) {
+    for (offer in offers) {
+        val icon = offer.icon
+        if (icon != null) Choice(icon, offer.text, offer.tag, offer.danger) { dismiss(); offer.run() }
+        else MenuChoice(offer.text, offer.tag, offer.danger) { dismiss(); offer.run() }
+    }
 }
 
 @Composable

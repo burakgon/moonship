@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
@@ -1567,6 +1569,197 @@ internal class ShotsTest : ProjectClient() {
         openMain()
         sheetFromPlus(host, "resume-plus-$theme")
         capture("resume-sheet-$theme")
+    }
+
+    /** The window's scene (scene.py of road-0240's phones, run with `sample` in its place): orbit with four agents and two
+     * tasks, one with two Helpers; atlas; ledger with names that begin alike, agents silent as yet and one that ended; notes
+     * without an agent; a second computer that is away. */
+    private fun scene(): Computer {
+        fixture()
+        ui.runOnUiThread { fleet.settings.selectTheme(theme) }
+        loginDirect()
+        try {
+            waitFor("the scene", 60_000) {
+                val host = fleet.saved.first()
+                val all = host.projects.listing.workspaces
+                (all.map { it.project } + all.map { it.name }).containsAll(listOf("orbit", "Skip idle frames", "Flaky test", "atlas", "ledger", "notes")) &&
+                    host.sessions.values.count { it.facts.app.isNotEmpty() && it.facts.status.isNotEmpty() } >= 11 &&
+                    host.sessions.values.any { it.facts.exitStatus != null }
+            }
+        } catch (missing: AssertionError) {
+            capture("scene-missing")
+            val seen = ui.runOnUiThread {
+                val host = fleet.saved.first()
+                host.projects.listing.workspaces.map { it.name + it.terminals } + host.sessions.values.map { "${it.id}:${it.facts.app}:${it.facts.status}" }
+            }
+            throw AssertionError("the scene has $seen", missing)
+        }
+        ui.runOnUiThread { fleet.app.update(Profile("studio", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
+        waitFor("second computer") { fleet.saved.size == 2 }
+        Thread.sleep(2_500)
+        return fleet.saved.first()
+    }
+
+    private fun Computer.terminal(title: String) = ui.runOnUiThread { sessions.values.first { it.facts.title == title }.id }
+
+    @Test fun list() {
+        val host = scene()
+        // Each agent has its row, the Helpers under the one that opened them.
+        for (title in listOf("Fix the list of projects", "Release 0.24 notes and the screenshots for them", "Review of render.rs",
+            "Why do frames drop on resize", "Limits for four routes")) {
+            ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("agent-row-" + host.terminal(title)))
+        }
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("helper-" + host.terminal("Tests of the new flag")))
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-" + ui.runOnUiThread {
+            host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
+        }))
+        Thread.sleep(800)
+        capture("list-$theme")
+        // Further down: ledger, notes, and the computer that is away.
+        val away = ui.runOnUiThread { fleet.saved.last().id }
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("computer-$away"))
+        Thread.sleep(800)
+        capture("list-down-$theme")
+        val heading = "workspace-" + ui.runOnUiThread {
+            host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
+        }
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag(heading))
+        // TalkBack: a row is one thing that says its name, state, line and age, and what its long press offers are its actions.
+        val review = host.terminal("Review of render.rs")
+        val row = ui.onNodeWithTag("agent-row-$review").fetchSemanticsNode().config
+        val description = row[SemanticsProperties.ContentDescription].joinToString()
+        for (part in listOf("Review of render.rs", context.getString(Signal.Done.label), "Two findings, both in the resize path",
+            context.getString(R.string.ago_now))) assertTrue("$part in $description", part in description)
+        assertEquals(listOf(context.getString(R.string.tab_rename_now), context.getString(R.string.tab_close_now)),
+            row[SemanticsActions.CustomActions].map { it.label })
+        // A heading's first action folds it, and then shows it.
+        fun actions() = ui.onNodeWithTag(heading).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(context.getString(R.string.list_fold), actions().first().label)
+        assertTrue(context.getString(R.string.list_fold_project) in actions().map { it.label })
+        val orbit = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root }
+        ui.runOnUiThread { actions().first().action() }
+        waitFor("folded by TalkBack") { orbit in host.folded }
+        assertEquals(context.getString(R.string.list_show), actions().first().label)
+        ui.runOnUiThread { actions().first().action() }
+        waitFor("shown by TalkBack") { orbit !in host.folded }
+        // Beside the work, the row of what is open there has its soft face.
+        if (ui.onAllNodesWithTag("wide").fetchSemanticsNodes().isEmpty()) return
+        val fix = host.terminal("Fix the list of projects")
+        ui.onNodeWithTag("agent-row-$fix").performClick()
+        waitFor("its Terminal beside") { fleet.selected === host && host.selected == fix }
+        ui.onNodeWithTag("agent-row-$fix").assertIsSelected()
+        Thread.sleep(1_200)
+        capture("list-open-$theme")
+    }
+
+    /** Folded, a project stays so when the app is ended and started again; an agent's row opens its Terminal. */
+    @Test fun listFolds() {
+        val host = scene()
+        val orbit = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root }
+        click("fold-orbit")
+        waitFor("folded") { orbit in host.folded }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-row-" + host.terminal("Fix the list of projects")).fetchSemanticsNodes().isEmpty() }
+        Thread.sleep(800)
+        capture("list-folded-$theme")
+        click("fold-orbit")
+        waitFor("shown") { orbit !in host.folded }
+        ui.onNodeWithTag("agent-row-" + host.terminal("Fix the list of projects")).assertExists()
+        click("fold-orbit")
+        waitFor("folded again") { orbit in host.folded }
+        // Its long press shows it and folds it, in those words.
+        val heading = "workspace-" + ui.runOnUiThread {
+            host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
+        }
+        for ((word, folded) in listOf(R.string.list_show_project to false, R.string.list_fold_project to true)) {
+            ui.onNodeWithTag(heading).performTouchInput { longClick() }
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("row-fold").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(context.getString(word)).assertExists()
+            ui.onNodeWithTag("row-fold").performClick()
+            waitFor(context.getString(word)) { (orbit in host.folded) == folded }
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("row-fold").fetchSemanticsNodes().isEmpty() }
+        }
+        // A search finds an agent of a folded project; without it, the project is folded as it was.
+        val review = host.terminal("Review of render.rs")
+        ui.onNodeWithTag("workspace-search").performTextInput("Review")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-row-$review").fetchSemanticsNodes().isNotEmpty() }
+        ui.onAllNodesWithTag("agent-row-" + host.terminal("Fix the list of projects")).assertCountEquals(0)
+        ui.onNodeWithTag("workspace-search").performTextReplacement("")
+        keyboardAway()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-row-$review").fetchSemanticsNodes().isEmpty() }
+        assertTrue(orbit in host.folded)
+        // Ended and started again: a window with a Fleet of its own, whose computers are made anew from what this phone kept.
+        // The rule's own window is gone from here on, so nothing below asks it.
+        fun until(label: String, timeout: Long = 30_000, predicate: () -> Boolean) {
+            val end = System.currentTimeMillis() + timeout
+            while (true) {
+                var met = false
+                instrumentation.runOnMainSync { met = predicate() }
+                if (met) return
+                if (System.currentTimeMillis() > end) throw AssertionError("Failed to reach $label")
+                Thread.sleep(100)
+            }
+        }
+        val ended = ui.activity
+        val before = fleet
+        instrumentation.runOnMainSync { ended.finish() }
+        until("ended") { ended.isDestroyed }
+        val again = androidx.test.core.app.ActivityScenario.launch<MainActivity>(
+            android.content.Intent(context, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            var started: Fleet? = null
+            again.onActivity { started = androidx.lifecycle.ViewModelProvider(it)[Fleet::class.java] }
+            val now = checkNotNull(started)
+            assertTrue(now !== before)
+            until("the computer again", 40_000) { now.saved.firstOrNull()?.interactive == true }
+            lateinit var back: Computer
+            instrumentation.runOnMainSync { back = now.saved.first() }
+            assertTrue(back !== host)
+            until("still folded") { orbit in back.folded }
+            until("its heading", 20_000) { ui.onAllNodesWithTag("fold-orbit").fetchSemanticsNodes().isNotEmpty() }
+            val fix = back.id("Fix the list of projects")
+            ui.onAllNodesWithTag("agent-row-$fix").assertCountEquals(0)
+            Thread.sleep(1_200)
+            capture("list-again-$theme")
+            // An agent's row: its Terminal is there.
+            val limits = back.id("Limits for four routes")
+            ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("agent-row-$limits"))
+            ui.onNodeWithTag("agent-row-$limits").performClick()
+            until("its Terminal", 20_000) {
+                now.selected === back && back.selected == limits && back.selectedSession?.screen?.text?.contains("All 14 tests pass") == true
+            }
+            Thread.sleep(1_000)
+            capture("list-agent-$theme")
+        } finally {
+            again.close()
+        }
+    }
+
+    private fun Computer.id(title: String): Int {
+        var id = 0
+        instrumentation.runOnMainSync { id = sessions.values.first { it.facts.title == title }.id }
+        return id
+    }
+
+    /** "Close" on an agent's row: its Terminal asks as it does for its tab, and it can be undone. */
+    @Test fun listCloses() {
+        val host = scene()
+        val review = host.terminal("Review of render.rs")
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("agent-row-$review"))
+        ui.onNodeWithTag("agent-row-$review").performTouchInput { longClick() }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("tab-close").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(600)
+        capture("list-menu-$theme")
+        click("tab-close")
+        waitFor("its Terminal, asking") { fleet.selected === host && host.selected == review }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("confirm-action").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(600)
+        capture("list-close-$theme")
+        ui.onNodeWithTag("confirm-action").performClick()
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("undo-close-$review").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(400)
+        capture("list-undo-$theme")
+        ui.onNodeWithTag("undo-close-$review").performClick()
+        waitFor("kept") { host.sessions[review]?.closing == false }
     }
 }
 
