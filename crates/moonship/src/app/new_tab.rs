@@ -90,14 +90,7 @@ pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// How a word stands out from the row it is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Plain,
-    Dim,
-    Warning,
-    Error,
-}
+pub use super::marks::Tone;
 
 /// Whether little is left of a window: under a quarter.
 fn low(window: &crate::usage::Window) -> bool {

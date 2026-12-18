@@ -78,6 +78,7 @@ impl Viewer {
             || self.screen.is_some()
             || self.finding.is_some()
             || self.new_tab_card.is_some()
+            || self.agent_picker.is_some()
             || self.agents_card.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()

@@ -172,6 +172,9 @@ pub struct Talk {
     pub seen: Instant,
     /// What was asked of the window, for it to do: open Changes, a link.
     pub wants: Vec<Want>,
+    /// Who holds the conversation, as the window knows it when it draws:
+    /// for the model's chip.
+    pub held_by: Option<super::composer::HeldBy>,
     keys: u64,
     /// When it was opened, and how long until its first part was read.
     opened_at: Instant,
@@ -285,6 +288,7 @@ impl Talk {
             selecting: false,
             seen: Instant::now(),
             wants: vec![],
+            held_by: None,
             keys: 0,
             opened_at: Instant::now(),
             ready: None,

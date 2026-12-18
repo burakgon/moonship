@@ -39,6 +39,10 @@ pub enum Icon {
     /// How full something is: a ring, so many of `TURN` steps of it drawn
     /// strong from its top.
     Room(u8),
+    /// What is left of something: so many hundredths of a ring, from its
+    /// top and clockwise, with round ends; a hundred is the whole ring, the
+    /// track the others are drawn over.
+    Share(u8),
     /// What an Agent came to: a question or a problem, each cut out of a
     /// disc, or an end.
     Question,
@@ -287,6 +291,12 @@ fn shape(icon: Icon) -> Vec<Part> {
             let track = Part { ink: 0.28, ..ring((8.0, 8.0), 5.6) };
             vec![track, thick(stroke(arc((8.0, 8.0), 5.6, -0.25, full - 0.25)), 2.0)]
         }
+        // Drawn 14 points square, as a ring of 12 in a box of 16 with a pen
+        // of 2.4 is: its line 2.1 points wide.
+        Icon::Share(left) => {
+            let left = f64::from(left.min(100)) / 100.0;
+            vec![thick(stroke(arc((8.0, 8.0), 6.0, -0.25, left - 0.25)), 2.4)]
+        }
         Icon::Question => {
             let mut mark = arc((8.05, 6.53), 1.75, 0.503, 1.159);
             mark.extend(curve((9.0, 8.0), (8.3, 8.4), (8.0, 8.7), (8.0, 9.3)));
@@ -403,7 +413,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 47] = [
+    const ALL: [Icon; 49] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -444,6 +454,8 @@ mod tests {
         Icon::Down,
         Icon::Spinner(9),
         Icon::Room(12),
+        Icon::Share(81),
+        Icon::Share(100),
         Icon::Thought,
         Icon::Picture,
         Icon::Send,
@@ -502,6 +514,29 @@ mod tests {
             assert!(steps[i + 1..].iter().all(|b| a != b), "step {i} looks like a later one");
         }
         assert_eq!(draw(Icon::Spinner(TURN + 3), 32), steps[3]);
+    }
+
+    #[test]
+    fn a_share_is_an_arc_from_the_top_round_as_far_as_is_left() {
+        // The ring's line, at two pixels to a point: 6 points from the
+        // middle, 2.4 wide.
+        let (top, right, bottom, left) = ((8.0, 2.2), (13.8, 8.0), (8.0, 13.8), (2.2, 8.0));
+        let whole = Icon::Share(100);
+        for point in [top, right, bottom, left] {
+            assert!(at(whole, point) > 200, "{point:?}");
+        }
+        assert_eq!(at(whole, (8.0, 8.0)), 0);
+        // A quarter and a little more reaches the right, not the bottom.
+        let quarter = Icon::Share(30);
+        assert!(at(quarter, (9.6, 2.2)) > 200 && at(quarter, right) > 200);
+        assert_eq!(at(quarter, bottom), 0);
+        assert_eq!(at(quarter, left), 0);
+        // Three quarters and a little more: all but the top's left.
+        let most = Icon::Share(81);
+        assert!(at(most, bottom) > 200 && at(most, left) > 200);
+        assert_eq!(at(most, (5.0, 3.0)), 0);
+        // Its ends are round: the line goes on half a pen past its start.
+        assert!(at(quarter, (7.2, 2.2)) > 100);
     }
 
     #[test]
