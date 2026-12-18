@@ -432,7 +432,6 @@ impl Projects {
         self.workspaces = rows;
         self.by_terminal = index;
         self.keep_own();
-        self.last_used.retain(|id, _| self.by_terminal.contains_key(id));
         true
     }
 
@@ -450,7 +449,8 @@ impl Projects {
 
     /// Where the user worked last, of the Terminals still open.
     pub fn latest(&self) -> Option<&Workspace> {
-        let (&id, _) = self.last_used.iter().max_by_key(|&(id, &used)| (used, *id))?;
+        let listed = self.last_used.iter().filter(|(id, _)| self.by_terminal.contains_key(id));
+        let (&id, _) = listed.max_by_key(|&(id, &used)| (used, *id))?;
         self.workspace(id)
     }
 
@@ -520,8 +520,10 @@ impl Projects {
     }
 
     /// What the Sidebar shows now: one of the window's own that it showed
-    /// and shows no more is gone.
+    /// and shows no more is gone. When a Terminal was used is kept as long
+    /// as it is open, whatever a listing knew of it.
     pub fn showing(&mut self, shows: impl Fn(u32) -> bool) {
+        self.last_used.retain(|&id, _| shows(id));
         self.own.retain(|&id, own| {
             let now = shows(id);
             let gone = own.seen && !now;
@@ -566,10 +568,10 @@ impl Projects {
         ws.terminals.iter().filter_map(|id| self.last_used.get(id)).max().map_or(0, |used| used + 1)
     }
 
+    /// Terminal `id` is in front: also before a listing names it, as a
+    /// Terminal is in front often as soon as it opens.
     pub fn remember(&mut self, id: u32) {
-        if self.by_terminal.contains_key(&id)
-            && self.last_used.get(&id) != Some(&self.sequence)
-        {
+        if self.last_used.get(&id) != Some(&self.sequence) {
             self.sequence = self.sequence.wrapping_add(1);
             self.last_used.insert(id, self.sequence);
         }
@@ -627,7 +629,6 @@ impl Projects {
                         self.error = None;
                         self.workspaces = rows.workspaces;
                         self.index();
-                        self.last_used.retain(|id, _| self.by_terminal.contains_key(id));
                     }
                 }
             }
@@ -758,6 +759,31 @@ mod tests {
         assert_eq!(projects.coming(3), Some("orbit"));
         drop(waiting);
         assert_eq!(projects.coming(3), None);
+    }
+
+    /// The pane a tab comes back to is the one in front last, also where
+    /// no listing named it yet, or a listing asked before it was there
+    /// comes after; until the Sidebar shows it no more.
+    #[test]
+    fn a_terminal_in_front_before_a_listing_names_it_is_the_one_used_last_until_it_closes() {
+        let mut projects = Projects::default();
+        list(&mut projects, &[("orbit", &[1, 2])]);
+        projects.showing(|id| id <= 4);
+        // A Split of 3 and 4 in front, its right pane last, before a
+        // listing names either; then 1.
+        for id in [3, 4, 1] {
+            projects.remember(id);
+        }
+        list(&mut projects, &[("orbit", &[1, 2, 3, 4])]);
+        assert_eq!(projects.most_recent(&[3, 4]), Some(4));
+        // A listing that knows nothing of them comes, then one that does.
+        list(&mut projects, &[("orbit", &[1, 2])]);
+        assert_eq!(projects.latest().map(|ws| ws.id.as_str()), Some("orbit"));
+        list(&mut projects, &[("orbit", &[1, 2, 3, 4])]);
+        assert_eq!(projects.most_recent(&[3, 4]), Some(4));
+        // Closed, it is forgotten.
+        projects.showing(|id| id != 4);
+        assert_eq!(projects.most_recent(&[3, 4]), Some(3));
     }
 
     #[test]

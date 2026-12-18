@@ -527,6 +527,31 @@ fn a_list_of_projects_asked_before_a_new_tab_was_there_does_not_take_it_from_its
     orbit_keeps(&mut app, &["1", "2", "3"]);
 }
 
+/// A press on the tab of a Split goes to the pane the window showed in
+/// front last, also where the list of projects named it only after.
+#[test]
+fn a_split_comes_back_to_the_pane_in_front_last_before_the_list_of_projects_named_it() {
+    let (pair, held) = Pair::holding();
+    let mut app = orbit_there(&pair);
+    held.hold(&["listing"]);
+    let [left, right] = ["Left", "Right"].map(|title| terminal_in(&pair.there, "Orbit", title));
+    pair.there.ok(&["join", &right, &left, "right"]);
+    pair.there.ok(&["focus", "1"]);
+    until(|| panes(&mut app) == ["1"]);
+    // The Split shows only while one of it is in front, and 1 alone
+    // between: the window has each of them there in turn.
+    for id in [left.as_str(), "1", right.as_str(), "1"] {
+        pair.there.ok(&["focus", id]);
+        until(|| if id == "1" { panes(&mut app) == ["1"] } else { panes(&mut app).iter().any(|pane| pane == id) });
+    }
+    held.release(&["listing"]);
+    until(|| strip(&mut app) == ["1", "2", left.as_str()]);
+    app.click(&format!("tab {left}"));
+    let front = || pair.there.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("focus ").map(str::to_owned));
+    until(|| front().is_some_and(|id| id != "1"));
+    assert_eq!(front().unwrap(), right, "{}", app.scene());
+}
+
 /// A Terminal that another opened stands alone until the list tells where
 /// it is, as it always did.
 #[test]
