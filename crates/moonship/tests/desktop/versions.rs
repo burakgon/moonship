@@ -243,6 +243,9 @@ fn agents_at_work_are_told_of_and_an_update_starts_only_when_the_person_says_so(
     let id = opened(&mut app, &host, "update confirm", "Update Codex");
     shows(&host, &id, "Press Return to close.");
     assert_eq!(updates(&host.0), [format!("codex update codex={}/.codex note=none", host.0.display())]);
+    // The window asked once: its Terminal neither asks again nor refuses.
+    let said = screen(&host, &id);
+    assert!(said.contains("Codex is now 0.179.0.") && !said.contains("at work") && !said.contains("--anyway"), "{said}");
     answered(&host);
 }
 
