@@ -101,6 +101,9 @@ impl Moonship {
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
+            // A folder for the addresses that tell the newest version of
+            // each agent: no test asks the network.
+            .env("MOONSHIP_AGENT_RELEASES", self.dir.join("releases"))
             .env_remove("MOONSHIP_TERMINAL")
             // An agent may run the tests: they are not its commands.
             .env_remove("CODEX_THREAD_ID")
@@ -7114,7 +7117,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "option = automatic",
             "command =",
             "folder = ~",
-            "agents-open-as = terminal"
+            "agents-open-as = terminal",
+            "agent-updates = check"
         ]
     );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
@@ -7137,7 +7141,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "option = left-alt",
             "command = tmux new -A -s main",
             "folder = ~/code",
-            "agents-open-as = terminal"
+            "agents-open-as = terminal",
+            "agent-updates = check"
         ]
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
@@ -7146,6 +7151,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
     assert_eq!(settings(&ms).1[4], "updates = off");
     write_settings(&ms, "theme = light/oled\n");
     assert_eq!(settings(&ms).1[0], "theme = light/oled");
+    write_settings(&ms, "agent-updates = off\n");
+    assert_eq!(settings(&ms).1[9], "agent-updates = off");
     // Each problem is told with its line, and leaves that setting as it is
     // by default; the rest apply.
     write_settings(&ms, "theme = purple\ncolour = red\nfont-size = 200\nsounds = maybe\njust words\nfont-size = 14\nupdates = never\noption = meta\nfolder = code\nfolder = ~/gone\ncommand = tmux 'new\ncommand = /nowhere/tmux\n");
@@ -7162,7 +7169,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "option = automatic",
             "command =",
             "folder = ~",
-            "agents-open-as = terminal"
+            "agents-open-as = terminal",
+            "agent-updates = check"
         ]
     );
     let problems: Vec<&str> = stderr.lines().collect();
@@ -7556,7 +7564,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\n"
         )
     );
     // Changed, one that is not there is made with that setting alone.
@@ -15942,6 +15950,7 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
 mod chat;
 mod consultations;
 mod usage;
+mod versions;
 
 #[cfg(target_os = "linux")]
 fn usage(pid: u32) -> (u64, u64) {

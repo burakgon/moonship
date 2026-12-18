@@ -379,6 +379,13 @@ pub fn executable(path: &Path) -> bool {
     path.is_file() && unsafe { access(name.as_ptr(), 1) == 0 }
 }
 
+/// Can this user write to the file or folder? W_OK is 2 on both systems.
+pub fn writable(path: &Path) -> bool {
+    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: name is NUL-terminated and lives through the call.
+    unsafe { access(name.as_ptr(), 2) == 0 }
+}
+
 /// A short configuration file on a lookup path. A FIFO in its place
 /// must never hold up the Sidebar or the Core.
 pub fn small_text(path: &Path, limit: u64) -> Option<String> {

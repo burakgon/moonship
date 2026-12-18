@@ -764,9 +764,10 @@ impl Link<'_> {
                                 // A catalog has a dedicated, one-shot stream. Keep CLI
                                 // startup off both the SSH loop and the PTY event loop.
                                 // What a plan has left is asked of the agent's own
-                                // program, for seconds: the same way.
+                                // program, for seconds: the same way; and its
+                                // version, of its program and the network.
                                 let slow = Some(&frame).filter(|frame| frame.len() <= 512).and_then(|frame| Request::decode(frame));
-                                if let Some(request @ (Request::Models { .. } | Request::Usage { .. })) = slow {
+                                if let Some(request @ (Request::Models { .. } | Request::Usage { .. } | Request::Versions { .. })) = slow {
                                     self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
                                     self.remove(id, false);
                                     let (read, mut write) = UnixStream::pair()?;
@@ -775,6 +776,7 @@ impl Link<'_> {
                                         use crate::wire::Reply;
                                         let reply = match request {
                                             Request::Usage { profile, fresh } => crate::usage::of(&profile, fresh).map_or_else(|reason| Reply::Failed { reason }, |text| Reply::Text { text }),
+                                            Request::Versions { profile, fresh } => crate::versions::of(&profile, fresh).map_or_else(|reason| Reply::Failed { reason }, |text| Reply::Text { text }),
                                             Request::Models { agent } => Reply::Text { text: crate::models::encode(&crate::models::discover(&agent)) },
                                             _ => return,
                                         };

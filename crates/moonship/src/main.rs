@@ -42,6 +42,7 @@ mod settings;
 mod sys;
 mod uploads;
 mod usage;
+mod versions;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "linux")]
@@ -123,6 +124,7 @@ fn main() -> ExitCode {
         ["begin", args @ ..] => begin::run(args),
         ["agents"] => directory::show(false),
         ["agents", "--json"] => directory::show(true),
+        ["agents", "versions", args @ ..] => versions::run(args),
         ["usage", args @ ..] => usage::run(args),
         ["status"] => status(),
         ["layout"] => layout(),

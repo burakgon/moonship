@@ -1300,6 +1300,9 @@ impl Core {
             // An agent's program is asked for seconds, which this loop has
             // not: who asks does that itself, a Bridge at its end here.
             Request::Usage { .. } => Reply::Failed { reason: "Ask what a plan has left with `moonship usage`.".into() },
+            // A version is asked of the agent's program and the network:
+            // the same.
+            Request::Versions { .. } => Reply::Failed { reason: "Ask for the versions of the agents with `moonship agents versions`.".into() },
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
                 self.look_at_profiles();

@@ -822,6 +822,11 @@ pub fn installed() -> Vec<Agent> {
     OFFERED.into_iter().filter(|agent| names.iter().any(|name| name == agent.name())).collect()
 }
 
+/// What a computer tells with its profiles since 0.26: that it tells the
+/// version of each one's agent (`Request::Versions`), which an earlier one
+/// does not know and ends the talk at.
+pub const VERSIONS: &str = "agentVersions";
+
 impl Profiles {
     /// What a window or a phone is told of the profiles of `installed`: all
     /// but the values of their environments, which may be keys.
@@ -836,7 +841,7 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}]}}"#, profiles.join(","), problems.join(","))
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true}}"#, profiles.join(","), problems.join(","))
     }
 }
 
