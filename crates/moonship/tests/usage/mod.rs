@@ -180,6 +180,41 @@ fn a_profile_is_asked_by_its_own_program_in_its_own_home_and_what_was_read_is_ke
 }
 
 #[test]
+fn two_profiles_of_one_sign_in_are_one_reading_whatever_program_and_variables_each_has_and_what_a_program_could_not_is_its_own() {
+    let ms = stand_ins();
+    let dir = ms.dir.display().to_string();
+    std::fs::create_dir_all(ms.dir.join("other")).unwrap();
+    write_program(&ms.dir.join("other/claude-next"), CLAUDE.as_bytes());
+    write_program(&ms.dir.join("other/claude-broken"), b"#!/bin/sh\nexit 3\n");
+    std::fs::create_dir_all(ms.dir.join("homes/work")).unwrap();
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(
+        ms.dir.join("config/profiles"),
+        format!("[claude@work]\nname = Work\nhome = {dir}/homes/work\nenvironment = NOTE=x\n\n[claude@nightly]\nprogram = {dir}/other/claude-next\nhome = {dir}/homes/work\nenvironment = OTHER=y\nmodel = opus\n\n[claude@broken]\nprogram = {dir}/other/claude-broken\nhome = {dir}/homes/work\n"),
+    )
+    .unwrap();
+    let asked_in = || std::fs::read_to_string(ms.dir.join("home/claude.homes")).unwrap_or_default().lines().count();
+    // Asked at once, as a window asks each: one asks, the other is told
+    // what it read.
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/slow"), "").unwrap();
+    let both = asked(&ms, &["--json", "claude@work", "claude@nightly"]);
+    std::fs::remove_file(ms.dir.join("home/slow")).unwrap();
+    assert!(both.starts_with(r#"{"claude@work":{"plan":"Max","#) && both.contains(r#"},"claude@nightly":{"plan":"Max","#), "{both}");
+    assert_eq!(asked_in(), 1, "{both}");
+    // One after the other: what was read will do.
+    asked(&ms, &["--json", "--kept", "claude@nightly"]);
+    assert_eq!(asked_in(), 1);
+    // What went wrong with a program of its own is told of its profile alone.
+    let broken = asked(&ms, &["--json", "claude@broken"]);
+    assert!(broken.contains(r#"{"claude@broken":{"problem":"failed""#), "{broken}");
+    let work = asked(&ms, &["--json", "--kept", "claude@work"]);
+    assert!(work.contains(r#"{"claude@work":{"plan":"Max""#), "{work}");
+    assert_eq!(asked_in(), 2);
+    nothing_left(&ms);
+}
+
+#[test]
 fn every_agent_named_is_asked_by_its_own_program_and_told_in_one_object() {
     let ms = stand_ins();
     let began = Instant::now();

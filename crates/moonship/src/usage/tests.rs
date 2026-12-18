@@ -393,3 +393,20 @@ fn what_was_read_is_told_again_for_minutes_and_a_reading_that_failed_for_less() 
     // A clock set back makes nothing old.
     assert!(young(100, 200, true));
 }
+
+#[test]
+fn a_reading_is_kept_by_the_sign_in_whatever_program_runs_it_and_whatever_else_its_environment_adds() {
+    let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect::<Vec<_>>();
+    let work = kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/work")]), "one");
+    assert_eq!(kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/work"), ("NOTE", "x")]), "one"), work);
+    // Another folder, another account signed in there, another agent.
+    assert_ne!(kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/other")]), "one"), work);
+    assert_ne!(kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/work")]), "two"), work);
+    assert_ne!(kept_as(Agent::Codex, &env(&[("CODEX_HOME", "/homes/work")]), "one"), work);
+    // The agent's usual folder, also where it is moved by HOME.
+    let usual = kept_as(Agent::Claude, &[], "one");
+    assert_eq!(kept_as(Agent::Claude, &env(&[("NOTE", "x")]), "one"), usual);
+    assert_ne!(kept_as(Agent::Claude, &env(&[("HOME", "/far")]), "one"), usual);
+    // Of an agent with no folder of its own, a variable may be its key.
+    assert_ne!(kept_as(Agent::Antigravity, &env(&[("KEY", "a")]), ""), kept_as(Agent::Antigravity, &env(&[("KEY", "b")]), ""));
+}
