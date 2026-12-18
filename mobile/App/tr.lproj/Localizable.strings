@@ -1096,6 +1096,7 @@
 "%@ used up" = "%@ bitti";
 "signed out" = "oturum kapalı";
 "%lld%% left" = "%%%lld kaldı";
+"%lld%%" = "%%%lld";
 "%lld%% left · resets %@" = "%%%1$lld kaldı · %2$@ sıfırlanır";
 "used up" = "bitti";
 "used up · resets %@" = "bitti · %@ sıfırlanır";

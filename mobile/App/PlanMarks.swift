@@ -231,7 +231,8 @@ struct PlanShare: View {
         case .share(let percent, let ink):
             HStack(spacing: 7) {
                 PlanRing(left: left, size: ring)
-                Text(verbatim: "\(percent)%").monospacedDigit().foregroundStyle(ink.color)
+                // "%24" in Turkish.
+                Text("\(percent)%").monospacedDigit().foregroundStyle(ink.color)
                     .frame(minWidth: column, alignment: .trailing)
             }
             .font(.subheadline).lineLimit(1).fixedSize()
@@ -394,7 +395,7 @@ struct PlanMeters: View {
                             Capsule().fill(PlanWords.ink(window).color).frame(width: 34 * Double(left) / 100)
                         }
                         .frame(width: 34, height: 5)
-                        Text(verbatim: "\(left)%").fontWeight(.medium).monospacedDigit()
+                        Text("\(left)%").fontWeight(.medium).monospacedDigit()
                             .foregroundStyle(left < 25 ? PlanWords.ink(window).color : .primary)
                     }
                     .font(.footnote).lineLimit(1)
