@@ -45,6 +45,8 @@ const GAP: f64 = 4.0;
 /// words; with less room an icon leads to the other.
 const NAMED: f64 = 320.0;
 const FORMS: [(bool, &str); 2] = [(true, "Chat"), (false, "Terminal")];
+/// The room around the segments of Chat | Terminal, inside its control.
+const FORM_PAD: f64 = 2.0;
 
 /// Distribute the remaining space equally among labels still truncated.
 /// A short shell name gives its unused width to a longer file name.
@@ -131,13 +133,8 @@ impl Bar {
         strip.actions.push((Button::Panel, square(end)));
         end -= px(GAP);
         if let Some(chat) = self.form {
-            let wide = FORMS.map(|(_, name)| self.wide(Style::Tab, name) + px(20.));
-            if end - x >= wide.iter().sum::<i32>() + px(2. + 140.) {
-                for ((form, _), width) in FORMS.into_iter().zip(wide).rev() {
-                    end -= width;
-                    strip.actions.push((Button::Form(form), Rect { width, ..square(end) }));
-                    end -= px(2.);
-                }
+            if end - x >= self.forms_wide() + px(140.) {
+                end = self.place_forms(&mut strip, end, y);
             } else if end - x >= side + px(GAP + 120.) {
                 end -= side;
                 strip.actions.push((Button::Form(!chat), square(end)));
@@ -147,6 +144,34 @@ impl Bar {
         let width = (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(end - x).max(side);
         strip.new = Some(Rect { x, y, width, height: side });
         self.tabs = strip;
+    }
+
+    /// How wide Chat | Terminal is, as one control.
+    fn forms_wide(&self) -> i32 {
+        FORMS.map(|(_, name)| self.wide(Style::Tab, name) + self.px(20.)).iter().sum::<i32>() + 2 * self.px(FORM_PAD)
+    }
+
+    /// Chat | Terminal as one control whose right edge is `end`, a segment
+    /// for each, the same over the page of new work and over a
+    /// conversation; where its left edge is.
+    fn place_forms(&self, strip: &mut Strip, end: i32, y: i32) -> i32 {
+        let (pad, side) = (self.px(FORM_PAD), self.px(size::TAB));
+        let mut end = end - pad;
+        for (form, name) in FORMS.into_iter().rev() {
+            let width = self.wide(Style::Tab, name) + self.px(20.);
+            end -= width;
+            strip.actions.push((Button::Form(form), Rect { x: end, y: y + pad, width, height: side - 2 * pad }));
+        }
+        end - pad
+    }
+
+    /// The control both forms stand in, where both are named.
+    fn forms_control(&self) -> Option<Rect> {
+        let mut segments = self.tabs.actions.iter().filter(|(button, r)| matches!(button, Button::Form(_)) && r.width > r.height).map(|&(_, r)| r);
+        let (a, b) = (segments.next()?, segments.next()?);
+        let pad = self.px(FORM_PAD);
+        let x = a.x.min(b.x);
+        Some(Rect { x: x - pad, y: a.y - pad, width: (a.x + a.width).max(b.x + b.width) - x + 2 * pad, height: a.height + 2 * pad })
     }
 
     pub(super) fn arrange_tabs(&mut self) {
@@ -185,14 +210,8 @@ impl Bar {
         }
         // The two forms of the conversation in front, the one shown lit.
         if let Some(chat) = self.form {
-            let wide = FORMS.map(|(_, name)| self.wide(Style::Tab, name) + px(20.));
-            if end - x >= wide.iter().sum::<i32>() + px(2. + NAMED) {
-                for ((form, _), width) in FORMS.into_iter().zip(wide).rev() {
-                    end -= width;
-                    strip.actions.push((Button::Form(form), Rect { width, ..square(end) }));
-                    end -= px(2.);
-                }
-                end -= px(GAP);
+            if end - x >= self.forms_wide() + px(NAMED) {
+                end = self.place_forms(&mut strip, end, y) - px(GAP);
             } else if end - x >= px(230.) {
                 end -= side;
                 strip.actions.push((Button::Form(!chat), square(end)));
@@ -487,6 +506,9 @@ impl Bar {
                 p.sized(cross, Icon::Close, 13., if hot { c.label } else { c.secondary });
             }
         }
+        if let Some(control) = self.forms_control() {
+            Paint { marks, scale: self.scale }.fill(control, 8., c.tile);
+        }
         for &(button, r) in &self.tabs.actions {
             if button == Button::Sidebar && self.listed() {
                 continue;
@@ -506,8 +528,13 @@ impl Bar {
                 let chosen = self.form == Some(form);
                 let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
                 let mut p = Paint { marks, scale: self.scale };
-                if chosen || over {
-                    p.fill(r, 8., if chosen { c.tab } else { c.hover });
+                // The one shown is lifted from the control, as AppKit
+                // draws a chosen segment.
+                if chosen {
+                    p.fill(Rect { y: r.y + p.px(1.), ..r }, 6., tint([0; 3], 0x40));
+                    p.fill(r, 6., tint(c.chosen, 0xff));
+                } else if over {
+                    p.fill(r, 6., c.hover);
                 }
                 let name = FORMS.iter().find(|(f, _)| *f == form).map_or("", |(_, name)| name);
                 p.text(r, name, Style::Tab, Align::Center, if chosen || over { c.label } else { c.secondary });
@@ -537,6 +564,9 @@ impl Bar {
             }
         }
         self.describe_documents(out);
+        if let Some(control) = self.forms_control() {
+            let _ = writeln!(out, "forms {control}");
+        }
         for (button, rect) in &self.tabs.actions {
             if *button != Button::Sidebar || !self.listed() {
                 let words = match button {

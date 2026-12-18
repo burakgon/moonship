@@ -913,9 +913,15 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     assert!(std::fs::read_to_string(host.0.join("config/profiles")).unwrap().contains("[claude]\nmodel = claude-haiku-5-5\neffort = high\n"));
     pick(&mut app, "agent", "As a Chat");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
-    // Codex can be a chat too: the form stays.
+    // Codex can be a chat too: the form stays. Its list here has no
+    // models, and the picker offers it none, Default neither, as the
+    // menu offered none.
     pick(&mut app, "agent", "Codex");
     assert_eq!(chip(&mut app, "agent"), "Codex as a Chat");
+    picker(&mut app);
+    until(|| app.picks().iter().any(|row| row.starts_with('*') && row.contains("Codex")));
+    assert!(picker_column(&mut app, "model").is_empty() && picker_column(&mut app, "effort").is_empty(), "{}", app.scene());
+    close_picker(&mut app);
     // Back to Claude Code as its profile is set up.
     pick(&mut app, "agent", "Claude Code");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
@@ -1004,8 +1010,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     // once it is there.
     std::fs::remove_file(host.0.join("claude.args")).unwrap();
     new_card(&mut app);
-    pick(&mut app, "agent", "Claude Code · Work");
-    assert_eq!(chip(&mut app, "agent"), "Work · Haiku 5.5 · Low");
+    work_as_told(&mut app);
     pick(&mut app, "agent", "Default");
     assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
     app.ask("commit --fix it again");
@@ -1030,7 +1035,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
             app.ask("key down 33 0 7f 7f 7f");
         }
         assert_eq!(words(&mut app), "");
-        pick(&mut app, "agent", "Claude Code · Work");
+        work_as_told(&mut app);
         pick(&mut app, "agent", model);
         if let Some(effort) = effort {
             pick(&mut app, "agent", effort);
@@ -1043,6 +1048,26 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     };
     folder("Default", None, "--chrome");
     until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
+}
+
+/// Chooses Work in the picker, as the window knows it once it has heard
+/// that the model and effort it names are Haiku 5.5 and Low. A page takes
+/// the profiles as the window last heard of them, and the window hears of
+/// a change on its computer with the next list of projects: Default says
+/// something only where the profile it knows names a model. Until it
+/// knows the one its computer was told, the page is put away and opened
+/// again.
+fn work_as_told(app: &mut App) {
+    until(|| {
+        pick(app, "agent", "Claude Code · Work");
+        let told = chip(app, "agent") == "Work · Haiku 5.5 · Low";
+        if !told {
+            app.ask(ESCAPE);
+            see(app, "\nworkspace local.Orbit ");
+            new_card(app);
+        }
+        told
+    });
 }
 
 /// The names of the files over the card's field, from the left.
@@ -1730,6 +1755,29 @@ fn a_project_without_conversations_has_no_recent_ones_on_the_page() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = app.scene();
     assert!(!scene.contains("\nnew-recent") && scene.contains("\nnew-return "), "{scene}");
+}
+
+#[test]
+fn the_line_under_the_composer_says_what_return_does_only_with_nothing_typed() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let [first, _, _] = three_files(&host);
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
+    until(|| says(&mut app).is_some_and(|said| said.starts_with("Return with nothing typed just opens ")));
+    // Words typed: Return starts them, and the line is gone.
+    app.ask("commit Fix the build");
+    until(|| says(&mut app).is_none());
+    for _ in 0.."Fix the build".len() {
+        app.ask("key down 33 0 7f 7f 7f");
+    }
+    until(|| says(&mut app).is_some());
+    // A file added, with no words: gone too.
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, first.display()));
+    assert_eq!(card_files(&mut app), ["login (1).png"]);
+    until(|| says(&mut app).is_none());
 }
 
 #[test]

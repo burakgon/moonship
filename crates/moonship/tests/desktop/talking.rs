@@ -617,6 +617,31 @@ fn told(host: &Client, id: &str, status: &str) {
 }
 
 #[test]
+fn chat_and_terminal_stand_in_one_control_over_a_conversation_and_on_the_page_alike() {
+    let host = Client::new();
+    let (id, say) = typed_claude(&host);
+    say("status working", "told");
+    told(&host, &id, "working");
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\nbutton show-terminal ");
+    let forms = |scene: &str| (rect_of(scene, "button show-chat "), rect_of(scene, "button show-terminal "), scene.lines().find_map(|l| l.strip_prefix("forms ")).map(|l| l.split(' ').map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>()));
+    let over = forms(&app.scene());
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    see(&mut app, "\nbutton show-chat ");
+    let page = forms(&app.scene());
+    // One control: Chat against Terminal, each a segment two points in
+    // from its edge; the same over the conversation and on the page.
+    for (chat, terminal, control) in [&over, &page] {
+        let control = control.as_ref().unwrap_or_else(|| panic!("no control: {}", app.scene()));
+        assert_eq!((chat[0] + chat[2], chat[1], chat[3]), (terminal[0], terminal[1], terminal[3]));
+        assert_eq!(control[..], [chat[0] - 4, chat[1] - 4, chat[2] + terminal[2] + 8, chat[3] + 8]);
+    }
+    assert_eq!((over.0[2], over.0[3], over.1[2]), (page.0[2], page.0[3], page.1[2]));
+}
+
+#[test]
 fn a_conversation_in_a_terminal_shows_as_a_chat_and_back_while_its_agent_works_on() {
     let host = Client::new();
     let (id, say) = typed_claude(&host);
