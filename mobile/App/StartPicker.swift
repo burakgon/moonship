@@ -115,8 +115,7 @@ struct StartPicker: View {
         let left = computer.planLeft(profile)
         let off = computer.plans[profile.id]?.problem == .signedOut
         let tall = type.isAccessibilitySize
-        // Only where it can start, as under "+".
-        let arguments = off ? "" : profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        let arguments = profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
         return Button {
             // Another profile starts at its own model; the same keeps what was chosen.
             if !chosen { draft.model = nil }

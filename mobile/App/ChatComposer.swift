@@ -319,6 +319,9 @@ struct ChatComposer: View {
                     if let short = ChatModeWord.short(mode) { modeButton(short, mode: mode) }
                     Color.clear.frame(width: 0, height: 0)
                 }
+                // Offered all the room beside the chip before the space
+                // after it, not a share of it.
+                .layoutPriority(1)
             }
             Spacer(minLength: 4)
             HStack(spacing: 8) {

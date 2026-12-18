@@ -222,8 +222,7 @@ struct NewTabRow: Equatable {
             plan?.problem == .signedOut
             ? String(localized: "Not signed in", bundle: bundle)
             : model.isEmpty ? String(localized: "Default", bundle: bundle) : model
-        // Only where it can start.
-        arguments = plan?.problem == .signedOut ? "" : profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        arguments = profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The second line: "Default · --chrome", the arguments in the code

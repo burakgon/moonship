@@ -173,7 +173,7 @@ import Testing
         // One signed out cannot start: it says so in place of the model.
         let out = PlanReading(json: #"{"read":1,"problem":"signed out","why":""}"#)
         #expect(NewTabRow(work, plan: out, models: models, bundle: english).starts == "Not signed in")
-        #expect(NewTabRow(work, plan: out, models: models, bundle: english).arguments.isEmpty)
+        #expect(NewTabRow(work, plan: out, models: models, bundle: english).arguments == "--chrome")
         #expect(NewTabRow(work, plan: out, models: models, bundle: tr ?? english).starts == "Giriş yapılmadı")
     }
 
