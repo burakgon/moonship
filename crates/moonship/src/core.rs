@@ -1313,6 +1313,9 @@ impl Core {
             // An agent's program is asked for seconds, which this loop has
             // not: who asks does that itself, a Bridge at its end here.
             Request::Usage { .. } => Reply::Failed { reason: "Ask what a plan has left with `moonship usage`.".into() },
+            // A version is asked of the agent's program and the network:
+            // the same.
+            Request::Versions { .. } => Reply::Failed { reason: "Ask for the versions of the agents with `moonship agents versions`.".into() },
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
                 self.look_at_profiles();
@@ -2296,6 +2299,10 @@ impl Core {
         let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
         let chat = crate::chat::program_of(exe, argv).transpose().map_err(io::Error::other)?;
         let argv = chat.as_deref().unwrap_or(argv);
+        // `update:codex,pi`: their agents updated in a Terminal the person
+        // sees, named for them.
+        let update = crate::versions::program_of(exe, argv).transpose().map_err(io::Error::other)?;
+        let argv = update.as_ref().map_or(argv, |(argv, _)| &argv[..]);
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
@@ -2398,6 +2405,9 @@ impl Core {
         match parent {
             Some(parent) => self.layout.add_helper(id, parent),
             None => self.layout.add(id),
+        }
+        if let Some((_, name)) = &update {
+            let _ = self.layout.rename(id, name);
         }
         Ok(id)
     }

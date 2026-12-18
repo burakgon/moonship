@@ -43,6 +43,7 @@ mod settings;
 mod sys;
 mod uploads;
 mod usage;
+mod versions;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "linux")]
@@ -124,6 +125,8 @@ fn main() -> ExitCode {
         ["begin", args @ ..] => begin::run(args),
         ["agents"] => directory::show(false),
         ["agents", "--json"] => directory::show(true),
+        ["agents", "versions", args @ ..] => versions::run(args),
+        ["agents", "update", args @ ..] => versions::update(args),
         ["usage", args @ ..] => usage::run(args),
         ["status"] => status(),
         ["layout"] => layout(),
@@ -289,6 +292,17 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          first, or one JSON object; it costs no
                                          message. --kept: what was read in the
                                          last minutes will do
+       moonship agents versions [--json] [--fresh] [<agent|profile>...]
+                                         of each profile, or those named: the
+                                         version of its agent installed, the
+                                         newest the way it was installed brings,
+                                         and the command that brings it; --fresh
+                                         reads them anew
+       moonship agents update <profile>... [--anyway]
+       moonship agents update --all [--anyway]
+                                         update those agents, or all that are
+                                         behind, in a Terminal you see, each
+                                         program once; --anyway while they work
        moonship ask [options] <agent|@id> <question|->
                                          ask in a new Helper or continue in one;
                                          a profile's id asks its agent as that

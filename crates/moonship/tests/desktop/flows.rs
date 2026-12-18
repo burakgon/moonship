@@ -51,6 +51,8 @@ mod tabs;
 mod talking;
 #[path = "upkeep.rs"]
 mod upkeep;
+#[path = "versions.rs"]
+mod versions;
 
 /// The rectangle of the card of a list in front, as the scene tells it.
 #[track_caller]

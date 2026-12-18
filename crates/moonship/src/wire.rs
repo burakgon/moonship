@@ -171,6 +171,12 @@ pub enum Request {
     /// What the plan of a profile's account has left, as JSON with the time
     /// it was read: `fresh` reads it anew whatever is kept.
     Usage { profile: String, fresh: bool },
+    /// The version of a profile's agent installed, the newest the way it
+    /// was installed brings and what brings it, as JSON with the time it
+    /// was read: `fresh` reads it anew whatever is kept. Sent only to a
+    /// computer that tells `profiles::VERSIONS`: one of before ends the
+    /// talk at it.
+    Versions { profile: String, fresh: bool },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -450,6 +456,7 @@ impl Request {
     pub const PROFILES_TAG: u8 = 62;
     pub const RUNS_TAG: u8 = 63;
     pub const USAGE_TAG: u8 = 64;
+    pub const VERSIONS_TAG: u8 = 65;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -505,6 +512,7 @@ impl Request {
             Request::Profiles { words } => w.tag(Self::PROFILES_TAG).strs(words),
             Request::Runs { profile } => w.tag(Self::RUNS_TAG).str(profile),
             Request::Usage { profile, fresh } => w.tag(Self::USAGE_TAG).str(profile).u32(u32::from(*fresh)),
+            Request::Versions { profile, fresh } => w.tag(Self::VERSIONS_TAG).str(profile).u32(u32::from(*fresh)),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -653,6 +661,7 @@ impl Request {
             Self::PROFILES_TAG => Request::Profiles { words: r.strs()? },
             Self::RUNS_TAG => Request::Runs { profile: r.str()? },
             Self::USAGE_TAG => Request::Usage { profile: r.str()?, fresh: r.u32()? != 0 },
+            Self::VERSIONS_TAG => Request::Versions { profile: r.str()?, fresh: r.u32()? != 0 },
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -1161,6 +1170,7 @@ mod tests {
             (62, Request::Profiles { words: vec!["set".into(), "claude@work".into(), "arguments".into(), "--chrome".into()] }),
             (63, Request::Runs { profile: "claude@work".into() }),
             (64, Request::Usage { profile: "claude@work".into(), fresh: true }),
+            (65, Request::Versions { profile: "codex@work".into(), fresh: false }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),

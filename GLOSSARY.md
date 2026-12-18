@@ -178,6 +178,10 @@ _Avoid_: restart, reload, migration
 A newer version of Moonship that BGN Research signed, fetched from the feed of its newest release, put in the bundle's place and taken on by the Keeper and the Core in a Handoff; the App opens anew in it. Offered at the Sidebar's foot; the settings say whether it is fetched by itself, only told, or looked for only when asked (ADR-0007).
 _Avoid_: upgrade, patch, OTA
 
+**Agent update**:
+A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings say `agent-updates = off`.
+_Avoid_: upgrade; auto-update (Moonship never updates an agent by itself); **Update** (Moonship's own)
+
 **Restore**:
 Bringing back the saved layout, workspace membership and directories once after a reboot. The App reopens shells and resumes supported Agents.
 _Avoid_: session restore, reopen, recovery

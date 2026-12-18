@@ -17,7 +17,10 @@ impl Viewer {
         let title = |name: &str| if name == "local" { here.to_owned() } else { name.to_owned() };
         let section = |connection: &Connection, bar: &Bar| {
             let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
-            Section::new(connection.name().to_owned(), title(connection.name()), connection.clone(), profiles)
+            let mut section = Section::new(connection.name().to_owned(), title(connection.name()), connection.clone(), profiles);
+            section.versions = bar.projects.ready && bar.projects.versions;
+            section.updating = updates_in(bar);
+            section
         };
         let mut sections = Vec::new();
         if let Some(bar) = &self.bar {
@@ -48,11 +51,19 @@ impl Viewer {
     }
 
     pub(super) fn agents_input(&mut self, view: View, event: &Event) -> bool {
+        if matches!(event, Event::Frame) {
+            self.tend_updates(view);
+            return false;
+        }
         let Some(card) = &mut self.agents_card else { return false };
         match event {
             Event::Wake => {
-                if card.poll(&view.waker()) {
-                    view.request_frame();
+                // Versions and plans come with a wake too: drawn as they do.
+                card.poll(&view.waker());
+                card.look(&view.waker());
+                view.request_frame();
+                if let Some((section, ids)) = card.pressed() {
+                    self.update_agents(view, section, ids);
                 }
                 return false;
             }
@@ -104,6 +115,90 @@ impl Viewer {
             Outcome::Open(path) => self.open_profiles_file(view, path),
         }
         true
+    }
+
+    /// Tells each section of the card which Terminals named for an update
+    /// run on its computer, as its list has them now; and asks its versions
+    /// anew where one of them ended, so that the card shows what it brought.
+    fn tend_updates(&mut self, view: View) {
+        let Some(card) = &mut self.agents_card else { return };
+        let mut ended = Vec::new();
+        for (at, section) in card.sections.iter_mut().enumerate() {
+            let bar = match section.computer == self.connection.name() {
+                true => self.bar.as_ref(),
+                false => self.fleet.ready_bars().find(|(name, _)| *name == section.computer).map(|(_, bar)| bar),
+            };
+            let Some(now) = bar.map(updates_in) else { continue };
+            if section.updating.iter().any(|name| !now.contains(name)) {
+                ended.push(at);
+            }
+            section.updating = now;
+        }
+        for at in ended {
+            card.ask_versions(at, &view.waker());
+            view.request_frame();
+        }
+        card.look(&view.waker());
+    }
+
+    /// Updates the agents of `ids` of a section in a Terminal on its
+    /// computer, as their versions were just read: where agents of theirs
+    /// are at work there, once the person says so.
+    fn update_agents(&mut self, view: View, section: usize, ids: Vec<String>) {
+        let Some(section) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)) else { return };
+        // One that is no longer behind, as read just now, is left out.
+        let ids: Vec<String> = ids.into_iter().filter(|id| section.connection.version(id).is_none_or(|told| told.updatable())).collect();
+        let profiles: Vec<&crate::app::new_tab::Profile> = ids.iter().filter_map(|id| section.profiles.iter().flatten().find(|profile| profile.id == *id)).collect();
+        if profiles.is_empty() {
+            view.request_frame();
+            return;
+        }
+        let label = format!("Update {}", crate::versions::and(&profiles.iter().map(|profile| profile.title.clone()).collect::<Vec<_>>()));
+        let place = section.place();
+        // As many as each reading told, by agent: what they work on is not
+        // claimed.
+        let mut lines = Vec::new();
+        for profile in &profiles {
+            let agent = profile.agent.title();
+            let line = match section.connection.version(&profile.id).map_or(0, |told| told.busy) {
+                0 => continue,
+                1 => format!("1 {agent} agent is at work on {place}."),
+                n => format!("{n} {agent} agents are at work on {place}."),
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        let computer = section.computer.clone();
+        if lines.is_empty() {
+            self.update_now(view, computer, ids, label);
+            return;
+        }
+        use crate::app::question::{Question, Tone, Words};
+        let words = Words { card: "update card", cancel: "cancel", accept: "confirm" };
+        let question = Question::new(words, format!("{label} now?"), lines.into_iter().map(|line| (Tone::Busy, line)).collect(), "Update");
+        self.ask(view, super::confirm::Matter::Update { computer, ids, label }, question);
+    }
+
+    /// Opens on `computer` the Terminal that updates the agents of `ids`,
+    /// as Open to Sign In opens one: the card goes, the window goes to
+    /// that computer, and the Terminal opens in front, where the Terminal
+    /// in front works there.
+    pub(super) fn update_now(&mut self, view: View, computer: String, ids: Vec<String>, label: String) {
+        self.close_agents_card(view);
+        if computer != self.connection.name() && !self.go_to(view, &computer) {
+            return;
+        }
+        self.set_aside();
+        let Some(bar) = &self.bar else { return };
+        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        let (_, start, env) = self.connection.shell(&self.settings);
+        let argv = vec![format!("{}{}", crate::versions::UPDATE, ids.join(","))];
+        let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
+        let answer = self.begin_opening(view, label, false);
+        if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
+            self.opening_failed(view, "Could not open terminal.");
+        }
     }
 
     /// What a ⋯ of the card offered.
@@ -179,4 +274,17 @@ impl Viewer {
     pub(super) fn describe_agents_card(&self) -> String {
         self.agents_card.as_ref().map(|card| card.describe(self.size, self.glyphs.scale)).unwrap_or_default()
     }
+}
+
+/// What the Terminals that update agents on a computer are called after
+/// "Update ", as its list has them: those that run Moonship's own program
+/// and no agent, as the Core opens them for an update. A Terminal of the
+/// person's that they named so updates nothing.
+fn updates_in(bar: &Bar) -> Vec<String> {
+    bar.ids()
+        .into_iter()
+        .filter_map(|id| bar.terminal_facts(id))
+        .filter(|facts| facts.exited.is_none() && facts.program == "moonship" && facts.app.is_empty())
+        .filter_map(|facts| facts.name.strip_prefix("Update ").map(str::to_owned))
+        .collect()
 }

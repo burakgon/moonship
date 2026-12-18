@@ -228,14 +228,14 @@ fn answer(read: u64, told: &Result<Usage, Problem>, model: &str) -> String {
 }
 
 /// What runs a profile's agent, as `profiles::runs` tells it.
-struct Runs {
-    agent: Agent,
-    program: String,
-    model: String,
-    env: Vec<(String, String)>,
+pub(crate) struct Runs {
+    pub(crate) agent: Agent,
+    pub(crate) program: String,
+    pub(crate) model: String,
+    pub(crate) env: Vec<(String, String)>,
 }
 
-fn runs(profile: &str) -> Result<Runs, String> {
+pub(crate) fn runs(profile: &str) -> Result<Runs, String> {
     use crate::wire::{Reply, Request};
     // The Core that runs here reads the file its agents start by; with
     // none, or one of before, this one's file is that file.
@@ -414,7 +414,7 @@ const SESSION: [&str; 17] = [
 /// The agent's program in its login environment, with `env` added, run for
 /// no Terminal and no conversation: what a Terminal or an agent's session
 /// gave Moonship's own environment is not passed on.
-fn command(program: &Path, env: &[(String, String)]) -> Command {
+pub(crate) fn command(program: &Path, env: &[(String, String)]) -> Command {
     let mut command = crate::agents::command(program);
     for name in SESSION.into_iter().chain(["MOONSHIP_TERMINAL", "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN", crate::codex::THREAD]) {
         command.env_remove(name);
@@ -500,7 +500,7 @@ fn rfc3339(text: &str) -> Option<u64> {
 
 /// Why a program gave no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stop {
+pub(crate) enum Stop {
     /// Not in the time it had.
     Late,
     /// It closed what it writes.
@@ -514,7 +514,7 @@ enum Stop {
 /// it would note as known), read without ever blocking. When it is dropped,
 /// its input is closed, it has `GRACE` to leave, then its whole group is
 /// killed and the folder goes: nothing of it stays.
-struct Run {
+pub(crate) struct Run {
     child: Child,
     input: Option<ChildStdin>,
     out: Option<ChildStdout>,
@@ -524,13 +524,15 @@ struct Run {
     /// The end of what it wrote on its standard error.
     errors: Vec<u8>,
     read: usize,
+    /// The most it may write.
+    most: usize,
     folder: PathBuf,
 }
 
 impl Run {
     /// Starts `command` in a new folder in `parent`, with a pipe for its
     /// input where it is asked through one.
-    fn start(mut command: Command, parent: &Path, input: bool) -> Result<Run, Problem> {
+    pub(crate) fn start(mut command: Command, parent: &Path, input: bool) -> Result<Run, Problem> {
         static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let folder = parent.join(format!("usage-{}-{run}", std::process::id()));
@@ -553,7 +555,7 @@ impl Run {
             }
         };
         let (out, err) = (child.stdout.take(), child.stderr.take());
-        let run = Run { input: child.stdin.take(), child, out, err, said: Vec::new(), errors: Vec::new(), read: 0, folder };
+        let run = Run { input: child.stdin.take(), child, out, err, said: Vec::new(), errors: Vec::new(), read: 0, most: MOST, folder };
         for fd in [run.out.as_ref().map(std::os::fd::AsRawFd::as_raw_fd), run.err.as_ref().map(std::os::fd::AsRawFd::as_raw_fd)].into_iter().flatten() {
             sys::set_nonblocking(fd).map_err(|e| Problem::Failed(format!("Moonship could not read it ({e}).")))?;
         }
@@ -576,7 +578,7 @@ impl Run {
                 Ok(n) => {
                     came = true;
                     self.read += n;
-                    if self.read > MOST {
+                    if self.read > self.most {
                         self.out = None;
                     } else {
                         self.said.extend_from_slice(&chunk[..n]);
@@ -619,7 +621,7 @@ impl Run {
                         std::thread::sleep(Duration::from_millis(10));
                     }
                 }
-                return Err(if self.read > MOST { Stop::Much } else { Stop::Ended });
+                return Err(if self.read > self.most { Stop::Much } else { Stop::Ended });
             }
             if Instant::now() >= until {
                 return Err(Stop::Late);
@@ -630,11 +632,17 @@ impl Run {
         }
     }
 
+    /// It may write `most` bytes at most, not `MOST`.
+    pub(crate) fn most(mut self, most: usize) -> Run {
+        self.most = most;
+        self
+    }
+
     /// All it writes, and how it ended, once it ended, until `until`.
-    fn end(&mut self, until: Instant) -> Result<(String, Option<i32>), Stop> {
+    pub(crate) fn end(&mut self, until: Instant) -> Result<(String, Option<i32>), Stop> {
         loop {
             if self.out.is_none() && self.err.is_none() {
-                if self.read > MOST {
+                if self.read > self.most {
                     return Err(Stop::Much);
                 }
                 if let Ok(Some(status)) = self.child.try_wait() {
@@ -651,7 +659,7 @@ impl Run {
     }
 
     /// The end of what it said on its standard error.
-    fn errors(&self) -> String {
+    pub(crate) fn errors(&self) -> String {
         String::from_utf8_lossy(&self.errors).into_owned()
     }
 }

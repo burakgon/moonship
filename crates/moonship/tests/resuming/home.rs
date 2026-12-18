@@ -58,15 +58,18 @@ pub fn started(home: &Path) -> String {
 }
 
 /// The lines of `started` but those of the window's asks, by their very
-/// words (`models.rs`, `usage/`).
+/// words (`models.rs`, `usage/`, `versions.rs`).
 fn asked_out(all: &str) -> String {
-    const ASKS: [&str; 6] = [
+    const ASKS: [&str; 9] = [
         "claude -p --verbose --input-format stream-json --output-format stream-json --no-session-persistence --tools ",
         "claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources ",
         "codex app-server --listen stdio:// in ",
         "codex app-server in ",
         "agy models in ",
         "agy usage --json in ",
+        "claude --version in ",
+        "codex --version in ",
+        "agy --version in ",
     ];
     all.lines().filter(|line| !ASKS.iter().any(|ask| line.starts_with(ask))).map(|line| format!("{line}\n")).collect()
 }

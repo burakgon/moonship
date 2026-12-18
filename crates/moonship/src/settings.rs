@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 11] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as"];
+pub const NAMES: [&str; 12] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -66,6 +66,8 @@ pub struct Settings {
     /// Whether an agent that can be a chat opens as one, or as its own
     /// program in a Terminal, as before 0.18.
     pub chat: bool,
+    /// Whether this computer looks for newer versions of its agents.
+    pub agent_updates: bool,
 }
 
 impl Default for Settings {
@@ -82,6 +84,7 @@ impl Default for Settings {
             command: String::new(),
             folder: "~".into(),
             chat: false,
+            agent_updates: true,
         }
     }
 }
@@ -201,6 +204,13 @@ impl Settings {
                     _ => return Err(format!("agents-open-as is chat or terminal, not {value:?}")),
                 };
             }
+            "agent-updates" => {
+                self.agent_updates = match value {
+                    "check" => true,
+                    "off" => false,
+                    _ => return Err(format!("agent-updates is check or off, not {value:?}")),
+                };
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -227,6 +237,7 @@ impl Settings {
             "command" => self.command.clone_from(&now.command),
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
+            "agent-updates" => self.agent_updates = now.agent_updates,
             _ => {}
         }
     }
@@ -254,7 +265,8 @@ impl fmt::Display for Settings {
             writeln!(f, "command = {}", self.command)?;
         }
         writeln!(f, "folder = {}", self.folder)?;
-        writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })
+        writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
+        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })
     }
 }
 
@@ -636,6 +648,17 @@ mod tests {
         let (settings, problems) = Settings::parse("awake = always\n", &settings);
         assert!(problems.len() == 1 && problems[0].1 == "awake is agents or off, not \"always\"" && !settings.awake, "{problems:?}");
         assert!(Settings::parse("awake = agents\n", &settings).0.awake);
+    }
+
+    #[test]
+    fn agents_are_checked_for_updates_until_one_turns_it_off() {
+        assert!(Settings::default().agent_updates);
+        let (settings, problems) = Settings::parse("agent-updates = off\n", &Settings::default());
+        assert!(problems.is_empty() && !settings.agent_updates, "{problems:?}");
+        assert!(Settings::parse("agent-updates = check\n", &settings).0.agent_updates);
+        let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
+        assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
+        assert!(Settings::default().to_string().ends_with("agent-updates = check\n"));
     }
 
     #[test]
