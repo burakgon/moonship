@@ -16,6 +16,9 @@ struct Moonship {
     /// Whether its commands find the stand-in agents, and no real agent,
     /// on their PATH.
     agents: bool,
+    /// The user's shell where a test needs one that reads its startup
+    /// files: else the lab's, which reads none.
+    shell: Option<&'static str>,
 }
 
 /// Writes a program. On Linux only a short-lived child opens the file for
@@ -57,7 +60,7 @@ impl Moonship {
         let dir = std::env::temp_dir().join(format!("ms-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         copy_build(&dir.join("moonship"));
-        Self { dir, agents: false }
+        Self { dir, agents: false, shell: None }
     }
 
     /// A Moonship whose commands find the stand-in agents on their PATH
@@ -135,7 +138,7 @@ impl Moonship {
             // says, in milliseconds, or a minute.
             .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.dir.join("awake-after")).unwrap_or_default().trim())
             .env("HOME", &home)
-            .env("SHELL", &shell)
+            .env("SHELL", self.shell.map_or(shell, PathBuf::from))
             // A folder for the addresses that tell the newest version of
             // each agent: no test asks the network.
             .env("MOONSHIP_AGENT_RELEASES", self.dir.join("releases"))
@@ -6998,7 +7001,10 @@ fn write_settings(ms: &Moonship, text: &str) {
 
 #[test]
 fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_when_none_is_there_to_start_in() {
-    let ms = Moonship::new();
+    // The system's sh as the user's shell, whose startup files this is
+    // about; it starts no agent, only sh and cat.
+    let mut ms = Moonship::new();
+    ms.shell = Some("/bin/sh");
     let [start, other, gone, given] = ["start", "other", "gone", "given"].map(|name| {
         std::fs::create_dir_all(ms.dir.join(name)).unwrap();
         std::fs::canonicalize(ms.dir.join(name)).unwrap()
