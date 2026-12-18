@@ -42,19 +42,28 @@ pub struct Section {
     /// What the Terminals named for an update that run there are called
     /// after "Update ": "Codex and Pi".
     pub updating: Vec<String>,
+    /// It makes a profile whole in one request, like another, and changes
+    /// its program and one variable alone: none before 0.27 does.
+    pub setup: bool,
     asking: Option<mpsc::Receiver<Answer>>,
+}
+
+/// Whether a word of an answer is `true`.
+fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
+    root.get(word).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && &body[flag.start..flag.end] == "true")
 }
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), versions: false, updating: vec![], asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), versions: false, updating: vec![], setup: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
     fn told(&mut self, body: &str) -> Option<String> {
         let root = crate::json::parse(body)?;
         self.profiles = Some(new_tab::profiles(&root)?);
-        self.versions = root.get(crate::profiles::VERSIONS).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && &body[flag.start..flag.end] == "true");
+        self.versions = flag(body, &root, crate::profiles::VERSIONS);
+        self.setup = flag(body, &root, crate::profiles::SETUP);
         self.problems = problems(body, &root);
         if !self.connection.remote() {
             self.file = text(&root, "file").unwrap_or_default();
@@ -454,6 +463,11 @@ pub enum Control {
     Home,
     Remove,
     Add,
+    /// The program a profile runs, while it is changed.
+    Program,
+    /// The value of a variable, and the name of one being added.
+    Variable,
+    VariableName,
 }
 
 impl Control {
@@ -467,6 +481,9 @@ impl Control {
             Control::Home => "home",
             Control::Remove => "remove",
             Control::Add => "add",
+            Control::Program => "program",
+            Control::Variable => "variable",
+            Control::VariableName => "variable-name",
         }
     }
 }
@@ -491,6 +508,14 @@ pub struct Adding {
     pub own: bool,
 }
 
+/// A variable of the chosen profile being given a value: one of its names,
+/// or a new one, named as it is typed.
+pub struct Variable {
+    pub named: Option<String>,
+    pub name: TextField,
+    pub value: TextField,
+}
+
 pub struct Agents {
     pub sections: Vec<Section>,
     /// The computer whose tab is chosen.
@@ -503,6 +528,11 @@ pub struct Agents {
     /// The fields of the account chosen, as typed.
     name: TextField,
     arguments: TextField,
+    /// The program of the chosen profile, while its row is a field.
+    program: TextField,
+    changing: bool,
+    /// A variable being given a value.
+    variable: Option<Variable>,
     /// The control that keys go to.
     focus: Option<Spot>,
     hover: Option<Spot>,
@@ -537,6 +567,7 @@ struct Pressing {
 
 pub const EARLIER: &str = "An earlier Moonship: update it to set up agents there";
 const NO_NAME: &str = "A profile needs a name, as Work.";
+const NO_VARIABLE: &str = "A variable needs a name, as HTTPS_PROXY.";
 const OPEN_QUOTE: &str = "A quote is left open.";
 
 impl Agents {
@@ -550,6 +581,9 @@ impl Agents {
             removing: None,
             name: TextField::default(),
             arguments: TextField::default(),
+            program: TextField::default(),
+            changing: false,
+            variable: None,
             focus: None,
             hover: None,
             list_top: 0.,
@@ -757,6 +791,18 @@ impl Agents {
                 if job.control == Control::Remove {
                     self.removing = None;
                 }
+                // Its row again; the version at the head follows the
+                // program, read anew.
+                if job.control == Control::Program && self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab {
+                    self.changing = false;
+                    let section = &self.sections[job.section];
+                    if section.versions {
+                        section.connection.ask_versions(std::slice::from_ref(&job.id), waker, true);
+                    }
+                }
+                if job.control == Control::Variable && self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab && !job.shown.is_empty() {
+                    self.variable = None;
+                }
             }
             // Added, but not given its own sign-in: chosen, with what was
             // refused under its sign-in.
@@ -845,6 +891,8 @@ impl Agents {
         if self.chosen.as_ref() != Some(&pick) {
             self.detail_top = 0.;
             self.removing = None;
+            self.changing = false;
+            self.variable = None;
             self.finishing = self.finishing.take().filter(|id| Pick::Profile(id.clone()) == pick);
         }
         self.chosen = Some(pick);
@@ -891,8 +939,10 @@ impl Agents {
     fn refill_all(&mut self) {
         let focus = self.focus.take_if(|focus| matches!(focus, Spot::Field(_)));
         self.refill();
+        // A program or a variable refused keeps what was typed, and the keys,
+        // to be put right.
         if let Some(Spot::Field(control)) = &focus
-            && self.refusal(*control).is_none()
+            && (self.refusal(*control).is_none() || matches!(control, Control::Program | Control::Variable | Control::VariableName))
         {
             self.focus = focus;
         }
@@ -904,6 +954,22 @@ impl Agents {
             Control::Name => Some(&mut self.name),
             Control::Arguments => Some(&mut self.arguments),
             Control::Add => self.adding.as_mut().map(|adding| &mut adding.name),
+            Control::Program => Some(&mut self.program),
+            Control::Variable => self.variable.as_mut().map(|variable| &mut variable.value),
+            Control::VariableName => self.variable.as_mut().map(|variable| &mut variable.name),
+            _ => None,
+        }
+    }
+
+    /// The same, to read.
+    pub(crate) fn field_of(&self, control: Control) -> Option<&TextField> {
+        match control {
+            Control::Name => Some(&self.name),
+            Control::Arguments => Some(&self.arguments),
+            Control::Add => self.adding.as_ref().map(|adding| &adding.name),
+            Control::Program => Some(&self.program),
+            Control::Variable => self.variable.as_ref().map(|variable| &variable.value),
+            Control::VariableName => self.variable.as_ref().map(|variable| &variable.name),
             _ => None,
         }
     }
@@ -921,6 +987,15 @@ impl Agents {
     /// cannot be sent is said under it, and the field shows what holds.
     pub fn keep(&mut self, control: Control, waker: &Waker) {
         let Some(profile) = self.chosen_profile().cloned() else { return };
+        match control {
+            Control::Program => return self.keep_program(&profile.id, waker),
+            Control::VariableName => {
+                self.focus = Some(Spot::Field(Control::Variable));
+                return;
+            }
+            Control::Variable => return self.keep_variable(&profile.id, waker),
+            _ => {}
+        }
         let (value, held) = match control {
             Control::Name => (self.name.value.trim().to_owned(), profile.name.clone()),
             Control::Arguments => (self.arguments.value.trim().to_owned(), profile.arguments.clone()),
@@ -943,12 +1018,79 @@ impl Agents {
         self.queue(&profile.id, control, words, false, value, waker);
     }
 
+    /// Sets the program typed, where it is another than the one the
+    /// profile names: emptied, it runs the one installed again.
+    fn keep_program(&mut self, id: &str, waker: &Waker) {
+        let held = self.section().and_then(|section| section.profile(id)).map(|profile| profile.program.clone()).unwrap_or_default();
+        let value = self.program.value.trim().to_owned();
+        if value == held {
+            self.changing = false;
+            self.focus = None;
+            return;
+        }
+        let words = vec![vec!["set".to_owned(), id.to_owned(), "program".to_owned(), value.clone()]];
+        self.queue(id, Control::Program, words, false, value, waker);
+    }
+
+    /// Gives the variable typed its value, on that computer alone.
+    fn keep_variable(&mut self, id: &str, waker: &Waker) {
+        let Some(variable) = &self.variable else { return };
+        let name = variable.named.clone().unwrap_or_else(|| variable.name.value.trim().to_owned());
+        if name.is_empty() {
+            self.refused = Some((self.tab, id.to_owned(), Control::Variable, NO_VARIABLE.to_owned()));
+            self.focus = Some(Spot::Field(Control::VariableName));
+            return;
+        }
+        let words = vec![vec!["set".to_owned(), id.to_owned(), "variable".to_owned(), format!("{name}={}", variable.value.value)]];
+        self.queue(id, Control::Variable, words, false, name, waker);
+    }
+
+    /// The Program row of the chosen profile becomes a field holding the
+    /// program it names, empty where it runs the one installed.
+    pub fn change_program(&mut self) {
+        let Some(id) = self.chosen_id() else { return };
+        let held = self.section().and_then(|section| section.profile(id)).map(|profile| profile.program.clone()).unwrap_or_default();
+        self.program = TextField::new(held, false);
+        self.changing = true;
+        self.focus = Some(Spot::Field(Control::Program));
+    }
+
+    /// Asks for a new value of the variable `named` of the chosen profile,
+    /// which is never shown, or for the name and value of another.
+    pub fn ask_variable(&mut self, named: Option<String>) {
+        let control = if named.is_some() { Control::Variable } else { Control::VariableName };
+        self.variable = Some(Variable { named, name: TextField::default(), value: TextField::default() });
+        self.forget_refused(Control::Variable);
+        self.focus = Some(Spot::Field(control));
+    }
+
+    /// Takes the variable `name` away from the chosen profile.
+    pub fn unset(&mut self, name: &str, waker: &Waker) {
+        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
+        let words = vec![vec!["set".to_owned(), id.clone(), "variable".to_owned(), name.to_owned()]];
+        self.queue(&id, Control::Variable, words, false, String::new(), waker);
+    }
+
+    fn forget_refused(&mut self, control: Control) {
+        if self.refused.as_ref().is_some_and(|(.., at, _)| *at == control) {
+            self.refused = None;
+        }
+    }
+
     /// Gives the field of `control` back what the account holds.
     pub fn restore(&mut self, control: Control) {
         let Some(profile) = self.chosen_profile().cloned() else { return };
         match control {
             Control::Name => self.name = TextField::new(profile.name.clone(), false),
             Control::Arguments => self.arguments = TextField::new(profile.arguments.clone(), false),
+            Control::Program => {
+                self.changing = false;
+                self.forget_refused(Control::Program);
+            }
+            Control::Variable | Control::VariableName => {
+                self.variable = None;
+                self.forget_refused(Control::Variable);
+            }
             _ => {}
         }
     }
@@ -1018,6 +1160,19 @@ impl Agents {
         self.removing = None;
         self.adding = Some(Adding { agent, name: TextField::default(), own: has_login(agent) });
         self.focus = Some(Spot::Field(Control::Add));
+    }
+
+    /// The form, filled from the profile `id`: its agent, and its name
+    /// with " 2", selected whole.
+    pub fn duplicate(&mut self, id: &str) {
+        let Some(profile) = self.section().and_then(|section| section.profile(id)).cloned() else { return };
+        self.begin_add();
+        if let Some(adding) = &mut self.adding {
+            adding.agent = profile.agent;
+            let name = if profile.name.is_empty() { profile.agent.title() } else { profile.name.as_str() };
+            adding.name = TextField::new(format!("{name} 2"), true);
+        }
+        self.detail_top = 0.;
     }
 
     /// The agents an account can be added for, on the chosen computer.

@@ -63,6 +63,13 @@ pub enum Spot {
     AddOwn,
     AddSave,
     AddCancel,
+    /// The Program row's Change…, a variable's chip and its ×, Add a
+    /// variable, and Duplicate… at the foot.
+    ChangeProgram,
+    Chip(String),
+    Unset(String),
+    AddVariable,
+    Duplicate(String),
 }
 
 impl Spot {
@@ -90,6 +97,11 @@ impl Spot {
             Spot::AddOwn => "form-own",
             Spot::AddSave => "form-add",
             Spot::AddCancel => "form-cancel",
+            Spot::ChangeProgram => "change-program",
+            Spot::Chip(_) => "chip",
+            Spot::Unset(_) => "unset",
+            Spot::AddVariable => "add-variable",
+            Spot::Duplicate(_) => "duplicate",
         }
     }
 
@@ -150,6 +162,10 @@ enum Part {
     Field(Control, &'static str),
     Select(Control, String, Option<Agent>),
     Check(bool, String),
+    /// A variable by its name, its × apart; and a quiet "+ words" to press.
+    Chip(String, bool),
+    Cross(String),
+    Plus(Spot, String),
     Rule,
 }
 
@@ -161,6 +177,9 @@ impl Part {
             Part::Select(Control::Add, ..) => Some(Spot::AddAgent),
             Part::Select(control, ..) => Some(Spot::Select(*control)),
             Part::Check(..) => Some(Spot::AddOwn),
+            Part::Chip(name, true) => Some(Spot::Chip(name.clone())),
+            Part::Cross(name) => Some(Spot::Unset(name.clone())),
+            Part::Plus(spot, _) => Some(spot.clone()),
             _ => None,
         }
     }
@@ -522,46 +541,27 @@ impl Agents {
         layout
     }
 
-    /// The detail's foot: over a rule, the agent's program and how it was
-    /// installed, and Remove this account.
+    /// The detail's foot: over a rule, Duplicate… at the left, where its
+    /// computer makes one like another, and Remove this profile at the
+    /// right, for all but the agent's own.
     fn detail_foot(&self, section: &Section, r: Rect, scale: f64) -> Vec<(Part, Rect)> {
         let px = |n: f64| (n * scale).round() as i32;
         let Some(profile) = self.chosen_profile().filter(|_| self.adding.is_none() && self.removing.is_none()) else { return Vec::new() };
-        let told = section.connection.version(&profile.id).filter(|_| section.versions);
-        let program = told.as_ref().map(|told| told.program.clone()).unwrap_or_default();
-        let how = told.as_ref().map(|told| method_words(&told.method)).unwrap_or_default();
         let own = !profile.id.contains('@');
-        if program.is_empty() && own {
+        if own && !section.setup {
             return Vec::new();
         }
         let mut parts = vec![(Part::Rule, Rect { height: px(1.).max(1), ..r })];
         let line = Rect { y: r.y + px(10.), height: px(CONTROL), ..r };
-        let mut end = line.x + line.width;
-        if !own {
-            let words = "Remove this account";
+        if section.setup {
+            let words = "Duplicate…";
             let w = wide(Style::Entry, words, scale) + px(22.);
-            parts.push((Part::Button(Spot::Remove(profile.id.clone()), words.to_owned(), Look::Quiet), Rect { x: end - w, width: w, ..line }));
-            end -= w + px(10.);
+            parts.push((Part::Button(Spot::Duplicate(profile.id.clone()), words.to_owned(), Look::Quiet), Rect { x: line.x - px(11.), width: w, ..line }));
         }
-        if !program.is_empty() {
-            // How it was installed is short, and kept whole: a long path
-            // gives way to its last parts, and where too little is left of
-            // it, goes.
-            let room = (end - line.x).max(0);
-            let dotted = if how.is_empty() { String::new() } else { format!("· {how}") };
-            let how_w = if how.is_empty() { 0 } else { wide(Style::Message, &dotted, scale) + px(8.) };
-            if room - how_w >= px(90.) {
-                let program = fit_path(&program, Style::Mono, room - how_w, scale);
-                let path_w = wide(Style::Mono, &program, scale).min(room - how_w);
-                parts.push((Part::Words(program, Ink::Tertiary, Style::Mono), Rect { width: path_w, ..line }));
-                if !how.is_empty() {
-                    parts.push((Part::Words(dotted, Ink::Tertiary, Style::Message), Rect { x: line.x + path_w + px(8.), width: how_w - px(8.), ..line }));
-                }
-            } else if !how.is_empty() {
-                let mut how = how.to_owned();
-                how[..1].make_ascii_uppercase();
-                parts.push((Part::Words(how, Ink::Tertiary, Style::Message), Rect { width: room, ..line }));
-            }
+        if !own {
+            let words = "Remove this profile";
+            let w = wide(Style::Entry, words, scale) + px(22.);
+            parts.push((Part::Button(Spot::Remove(profile.id.clone()), words.to_owned(), Look::Quiet), Rect { x: line.x + line.width - w, width: w, ..line }));
         }
         parts
     }
@@ -577,7 +577,7 @@ impl Agents {
         let label_w = if quarter >= 140. {
             px(140.)
         } else {
-            let widest = ["Name", "Sign-in", "Model and effort", "Arguments", "Agent"].iter().map(|label| wide(Style::Quiet, label, scale)).max().unwrap_or(0);
+            let widest = ["Name", "Sign-in", "Program", "Model and effort", "Arguments", "Environment", "Agent"].iter().map(|label| wide(Style::Quiet, label, scale)).max().unwrap_or(0);
             (widest + px(4.)).max(px(quarter.max(80.))).min(px((quarter * 4. / 3.).max(80.)))
         };
         let value_x = r.x + label_w + px(12.);
@@ -768,8 +768,8 @@ impl Agents {
                 y += px(LIMIT);
             }
         }
-        // The account: its name and how it signs in.
-        caption(&mut parts, &mut y, "Account".to_owned());
+        // The profile: its name, how it signs in and what it runs.
+        caption(&mut parts, &mut y, "Profile".to_owned());
         if !own {
             let row = set(&mut parts, &mut y, "Name");
             parts.push((Part::Field(Control::Name, "Work"), centred(row, row.width.min(px(FIELD)), CONTROL)));
@@ -823,6 +823,50 @@ impl Agents {
         if let Some(why) = self.refusal(Control::Home) {
             line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
         }
+        // The program it runs, how it was installed, and Change…, where its
+        // computer takes one; while it is changed, a field holding it.
+        let row = set(&mut parts, &mut y, "Program");
+        let told = section.connection.version(&profile.id).filter(|_| section.versions);
+        let installed = told.as_ref().map(|told| told.program.clone()).filter(|_| profile.program.is_empty()).unwrap_or_default();
+        if self.changing {
+            parts.push((Part::Field(Control::Program, ""), centred(row, row.width, CONTROL)));
+            if let Some(why) = self.refusal(Control::Program) {
+                line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
+            }
+            let hint = match told.as_ref().map(|told| told.program.as_str()).filter(|program| !program.is_empty() && profile.program.is_empty()) {
+                Some(program) => format!("Empty for the one installed, {program}."),
+                None => "Empty for the one installed.".to_owned(),
+            };
+            parts.push((Part::Words(hint, Ink::Tertiary, Style::Note), Rect { x: value_x, y: y - px(6.), width: value_w, height: px(16.) }));
+            y += px(12.);
+        } else {
+            let mut end = row.x + row.width;
+            if section.setup {
+                let w = button_w("Change…");
+                parts.push((Part::Button(Spot::ChangeProgram, "Change…".to_owned(), Look::Plain), Rect { x: end - w, ..centred(row, w, CONTROL) }));
+                end -= w + px(10.);
+            }
+            let path = if profile.program.is_empty() { installed } else { profile.program.clone() };
+            let how = match (&told, profile.program.is_empty()) {
+                (Some(told), true) => method_words(&told.method),
+                (_, false) => "its own",
+                _ => "",
+            };
+            let room = (end - row.x).max(0);
+            let how_w = if how.is_empty() { 0 } else { wide(Style::Message, how, scale) + px(12.) };
+            if path.is_empty() {
+                parts.push((Part::Words("As it is installed".to_owned(), Ink::Secondary, Style::Quiet), Rect { width: room, ..row }));
+            } else if room - how_w >= px(90.) {
+                let path = fit_path(&path, Style::Mono, room - how_w, scale);
+                let path_w = wide(Style::Mono, &path, scale).min(room - how_w);
+                parts.push((Part::Words(path, Ink::Label, Style::Mono), Rect { width: path_w, ..row }));
+                if !how.is_empty() {
+                    parts.push((Part::Words(how.to_owned(), Ink::Tertiary, Style::Message), Rect { x: row.x + path_w + px(12.), width: how_w - px(12.), ..row }));
+                }
+            } else {
+                parts.push((Part::Words(fit_path(&path, Style::Mono, room, scale), Ink::Label, Style::Mono), Rect { width: room, ..row }));
+            }
+        }
         // What it starts with.
         caption(&mut parts, &mut y, "Starts with".to_owned());
         let models = section.connection.models(profile.agent.name());
@@ -853,6 +897,63 @@ impl Agents {
         parts.push((Part::Field(Control::Arguments, example), centred(row, row.width, CONTROL)));
         if let Some(why) = self.refusal(Control::Arguments).or(self.refusal(Control::Remove)) {
             line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
+        }
+        // Its variables, each a chip with its name and an ×, never a value;
+        // then Add a variable. Where its computer cannot change one alone,
+        // their names.
+        if section.setup || !profile.environment.is_empty() {
+            let row = set(&mut parts, &mut y, "Environment");
+            let (high, gap) = (px(24.), px(6.));
+            let (mut x, mut line_y) = (row.x, row.y + (row.height - high) / 2);
+            let mut flow = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, w: i32| -> Rect {
+                if x > row.x && x + w > row.x + row.width {
+                    x = row.x;
+                    line_y += high + gap;
+                    *y += high + gap;
+                }
+                let at = Rect { x, y: line_y, width: w.min(row.width), height: high };
+                x += w + gap;
+                let _ = parts;
+                at
+            };
+            for name in &profile.environment {
+                let name_w = wide(Style::Code, name, scale);
+                let cross = section.setup;
+                let w = px(9.) + name_w + if cross { px(7.) + px(9.) + px(8.) } else { px(9.) };
+                let chip = flow(&mut parts, &mut y, w);
+                if cross {
+                    parts.push((Part::Cross(name.clone()), Rect { x: chip.x + chip.width - px(22.), width: px(22.), ..chip }));
+                }
+                parts.push((Part::Chip(name.clone(), cross), chip));
+            }
+            if section.setup && self.variable.is_none() {
+                let words = "Add a variable";
+                let w = px(13. + 5.) + wide(Style::Entry, words, scale) + px(4.);
+                let at = flow(&mut parts, &mut y, w);
+                parts.push((Part::Plus(Spot::AddVariable, words.to_owned()), at));
+            }
+            // The variable being given a value: its name, or a field for
+            // one, and a field for the value, which is never shown again.
+            if let Some(variable) = &self.variable {
+                let row = set(&mut parts, &mut y, "");
+                let at = centred(row, row.width, CONTROL);
+                let value_x = match &variable.named {
+                    Some(name) => {
+                        let w = (wide(Style::Code, name, scale) + px(18.)).min(row.width / 2);
+                        parts.push((Part::Chip(name.clone(), false), Rect { width: w, y: row.y + (row.height - high) / 2, height: high, ..at }));
+                        at.x + w + px(8.)
+                    }
+                    None => {
+                        let w = px(150.).min(row.width / 2);
+                        parts.push((Part::Field(Control::VariableName, "NAME"), Rect { width: w, ..at }));
+                        at.x + w + px(8.)
+                    }
+                };
+                parts.push((Part::Field(Control::Variable, "value"), Rect { x: value_x, width: (at.x + at.width - value_x).max(0), ..at }));
+            }
+            if let Some(why) = self.refusal(Control::Variable) {
+                line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
+            }
         }
         if !section.problems.is_empty() {
             y += px(10.);
@@ -885,7 +986,9 @@ impl Agents {
     fn blur(&mut self, waker: &Waker) {
         if let Some(Spot::Field(control)) = self.focus {
             self.focus = None;
-            if control != Control::Add {
+            // What a person types for a program or a variable is set by
+            // Return alone: the field stays as it is.
+            if !matches!(control, Control::Add | Control::Program | Control::Variable | Control::VariableName) {
                 self.keep(control, waker);
             }
         }
@@ -895,7 +998,18 @@ impl Agents {
     /// it is on its way: it takes none until that is answered, and says
     /// nothing of it.
     fn held(&self, spot: &Spot) -> bool {
-        matches!(spot, Spot::Select(Control::Model | Control::Effort) | Spot::OwnLogin(_) | Spot::SharedLogin(_) | Spot::Remove(_) | Spot::Field(Control::Name | Control::Arguments))
+        matches!(
+            spot,
+            Spot::Select(Control::Model | Control::Effort)
+                | Spot::OwnLogin(_)
+                | Spot::SharedLogin(_)
+                | Spot::Remove(_)
+                | Spot::ChangeProgram
+                | Spot::Chip(_)
+                | Spot::Unset(_)
+                | Spot::AddVariable
+                | Spot::Field(Control::Name | Control::Arguments | Control::Program | Control::Variable | Control::VariableName)
+        )
             && self.chosen_id().is_some_and(|id| self.busy(id))
     }
 
@@ -956,6 +1070,11 @@ impl Agents {
             }
             Spot::AddSave => self.add(waker),
             Spot::AddCancel => self.cancel_add(),
+            Spot::ChangeProgram => self.change_program(),
+            Spot::Chip(name) => self.ask_variable(Some(name)),
+            Spot::Unset(name) => self.unset(&name, waker),
+            Spot::AddVariable => self.ask_variable(None),
+            Spot::Duplicate(id) => self.duplicate(&id),
         }
         Outcome::Stay
     }
@@ -1287,7 +1406,7 @@ impl Agents {
             let ink = if lit(&Spot::Add) { c.label } else { c.secondary };
             p.sized(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, Icon::Plus, 16., ink);
             if !layout.tiles {
-                p.text(Rect { x: r.x + p.px(36.), width: r.width - p.px(44.), ..r }, "Add an account", Style::Quiet, Align::Start, ink);
+                p.text(Rect { x: r.x + p.px(36.), width: r.width - p.px(44.), ..r }, "New profile", Style::Quiet, Align::Start, ink);
             }
         }
         if let Some(r) = layout.more {
@@ -1341,11 +1460,7 @@ impl Agents {
                     }
                     p.fill(*r, 8., c.tile);
                     let inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
-                    let field = match control {
-                        Control::Name => Some(&self.name),
-                        Control::Arguments => Some(&self.arguments),
-                        _ => self.adding.as_ref().map(|adding| &adding.name),
-                    };
+                    let field = self.field_of(*control);
                     if let Some(field) = field
                         && let Some(at) = field.paint_in(face(*control), &mut p, theme, inner, has, hint)
                     {
@@ -1381,6 +1496,26 @@ impl Agents {
                         p.icon(mark, Icon::Check, [0xff, 0xff, 0xff]);
                     }
                     p.text(Rect { x: mark.x + p.px(24.), width: r.width - p.px(26.), ..*r }, words, Style::Quiet, Align::Start, c.label);
+                }
+                Part::Chip(name, cross) => {
+                    let spot = Spot::Chip(name.clone());
+                    if focused(&spot) {
+                        card::ring(&mut p, *r, 7., theme);
+                    }
+                    let quiet = self.held(&spot);
+                    p.fill(*r, 7., if lit(&spot) && !quiet { c.tab } else { c.tile });
+                    let room = r.width - p.px(9.) - if *cross { p.px(24.) } else { p.px(9.) };
+                    p.text(Rect { x: r.x + p.px(9.), width: room.max(0), ..*r }, name, Style::Code, Align::Start, if quiet { c.tertiary } else { c.label });
+                }
+                Part::Cross(name) => {
+                    let spot = Spot::Unset(name.clone());
+                    let ink = if lit(&spot) && !self.held(&spot) { c.label } else { c.tertiary };
+                    p.sized(Rect { x: r.x + p.px(4.), width: p.px(10.), ..*r }, Icon::Close, 9., ink);
+                }
+                Part::Plus(spot, words) => {
+                    let ink = if self.held(spot) { c.tertiary } else if lit(spot) || focused(spot) { c.label } else { c.secondary };
+                    p.sized(Rect { width: p.px(13.), ..*r }, Icon::Plus, 13., ink);
+                    p.text(Rect { x: r.x + p.px(18.), width: r.width - p.px(18.), ..*r }, words, Style::Entry, Align::Start, ink);
                 }
                 Part::Rule => p.fill(*r, 0., c.rule),
             }
@@ -1507,24 +1642,31 @@ impl Agents {
                     let _ = writeln!(out, "agents-{kind} {name} | {words}");
                 }
                 Part::Label(_) | Part::Rule | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
+                Part::Chip(variable, true) => {
+                    let spot = Spot::Chip(variable.clone());
+                    let held = if self.held(&spot) { " held" } else { "" };
+                    let _ = writeln!(out, "button agents-chip {name} {variable} {r}{held}{} | {variable}", focused(&spot));
+                }
+                Part::Chip(variable, false) => _ = writeln!(out, "agents-variable {name} {variable} {r} | {variable}"),
+                Part::Cross(variable) => {
+                    let spot = Spot::Unset(variable.clone());
+                    let held = if self.held(&spot) { " held" } else { "" };
+                    let _ = writeln!(out, "button agents-unset {name} {variable} {r}{held} | ×");
+                }
+                Part::Plus(spot, words) => {
+                    let held = if self.held(spot) { " held" } else { "" };
+                    let _ = writeln!(out, "button agents-{} {name} {r}{held}{} | {words}", spot.word(), focused(spot));
+                }
                 Part::Button(spot, words, _) => {
                     let pressed = if self.waits(spot) { " pressed" } else if self.was_copied(spot) { " copied" } else { "" };
                     let held = if self.held(spot) { " held" } else { "" };
                     let _ = writeln!(out, "button agents-{} {name} {r}{pressed}{held}{} | {words}", spot.word(), focused(spot));
                 }
                 Part::Field(control, _) => {
-                    let value = match control {
-                        Control::Name => self.name.value.clone(),
-                        Control::Arguments => self.arguments.value.clone(),
-                        _ => self.adding.as_ref().map(|adding| adding.name.value.clone()).unwrap_or_default(),
-                    };
+                    let value = self.field_of(*control).map(|field| field.value.clone()).unwrap_or_default();
                     let sending = if self.on_its_way(*control).is_some() { " sending" } else if self.held(&Spot::Field(*control)) { " held" } else { "" };
                     // Where the caret is, or what is selected, while it is in it.
-                    let caret = match control {
-                        Control::Name => self.name.describe(),
-                        Control::Arguments => self.arguments.describe(),
-                        _ => self.adding.as_ref().map(|adding| adding.name.describe()).unwrap_or_default(),
-                    };
+                    let caret = self.field_of(*control).map(|field| field.describe()).unwrap_or_default();
                     let caret = if self.focus == Some(Spot::Field(*control)) { caret } else { String::new() };
                     let _ = writeln!(out, "agents-field {} {r}{}{caret}{sending} | {value}", control.word(), focused(&Spot::Field(*control)));
                 }
@@ -1548,7 +1690,7 @@ impl Agents {
 
 /// The face of what is typed in a field: fixed-width for arguments.
 fn face(control: Control) -> Style {
-    if control == Control::Arguments { Style::Mono } else { Style::Quiet }
+    if matches!(control, Control::Arguments | Control::Program | Control::Variable | Control::VariableName) { Style::Mono } else { Style::Quiet }
 }
 
 fn ink_of(ink: Ink, theme: &Theme) -> Rgb {

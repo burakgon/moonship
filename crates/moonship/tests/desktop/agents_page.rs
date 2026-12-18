@@ -11,6 +11,7 @@ use std::path::Path;
 const TAB: u16 = 0x30;
 const RETURN: u16 = 0x24;
 const ESCAPE: u16 = 0x35;
+const DELETE: u16 = 0x33;
 const DOWN: u16 = 0x7d;
 const UP: u16 = 0x7e;
 const SHIFT: usize = 0x20000;
@@ -224,8 +225,29 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     picture(&mut app, &dir, &named("agents-own-key"));
     app.click("agents-missing local.opencode");
     picture(&mut app, &dir, &named("agents-not-installed"));
-    // What a computer refuses, under its field.
     app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    // The detail with two variables, while its program is changed, and a
+    // program refused.
+    settled(&mut app);
+    app.click("button agents-add-variable local.claude@work");
+    app.ask("commit HTTPS_PROXY");
+    send_key(&mut app, RETURN, 0);
+    app.ask("commit http://proxy:3128");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", "HTTPS_PROXY");
+    settled(&mut app);
+    picture(&mut app, &dir, &named("agents-variables"));
+    app.click("button agents-change-program local.claude@work");
+    app.ask("command 21");
+    app.ask("commit ~/bin/claude-nightly");
+    picture(&mut app, &dir, &named("agents-program"));
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents-refused local.claude@work ");
+    picture(&mut app, &dir, &named("agents-program-refused"));
+    send_key(&mut app, ESCAPE, 0);
+    // What a computer refuses, under its field.
+    until(|| !app.scene().contains("\nagents-field program "));
     app.click("agents-field arguments");
     app.ask("command 21");
     app.ask("commit --resume x");
@@ -904,4 +926,125 @@ fn the_pickers_doors_open_the_page_on_the_computer_its_account_is_of_where_anoth
     app.click("button picker-add");
     see(&mut app, "\nagents-form add studio ");
     holds(&mut app, "agents-select add ", " | Claude Code");
+}
+
+#[test]
+fn a_profiles_program_and_each_of_its_variables_are_changed_alone_on_its_computer_and_the_page_shows_its_answer() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    // Another program for it: a Claude Code of another version.
+    let next = host.0.join("nightly/claude-next");
+    program(&next, &format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '2.2.0 (Claude Code)'; exit 0; }}\nexec /bin/sh '{}' \"$@\"\n", host.0.join("plan.sh").display()));
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    holds(&mut app, "agents-caption local.claude@work ", " | Profile");
+    holds(&mut app, "agents-says local.claude@work ", "/.local/bin/claude");
+    holds(&mut app, "agents-version local.claude@work ", " | 2.1.352 | ");
+    // A program that is not there is refused under its field, in the
+    // computer's words, and nothing is written.
+    settled(&mut app);
+    app.click("button agents-change-program local.claude@work");
+    holds(&mut app, "agents-field program ", " focused");
+    app.ask("commit /nowhere/claude");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-refused local.claude@work ", "nothing to run at /nowhere/claude");
+    assert!(!profiles_file(&host.0).contains("program"), "{}", profiles_file(&host.0));
+    // One that is there: the row shows it, and the version follows it.
+    app.ask("command 21");
+    app.ask(&format!("commit {}", next.display()));
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains(&format!("\nprogram = {}\n", next.display())));
+    holds(&mut app, "agents-says local.claude@work ", "nightly/claude-next");
+    holds(&mut app, "agents-version local.claude@work ", " | 2.2.0 | ");
+    assert!(!app.scene().contains("\nagents-field program "), "{}", app.scene());
+    // Esc leaves the field as it was; emptied, the one installed runs again.
+    settled(&mut app);
+    app.click("button agents-change-program local.claude@work");
+    holds(&mut app, "agents-field program ", "nightly/claude-next");
+    app.ask("command 21");
+    app.ask("commit /else");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents-field program "));
+    assert!(app.scene().contains("\nagents page ") && profiles_file(&host.0).contains("nightly/claude-next"), "{}", app.scene());
+    settled(&mut app);
+    app.click("button agents-change-program local.claude@work");
+    app.ask("command 21");
+    send_key(&mut app, DELETE, 0);
+    send_key(&mut app, RETURN, 0);
+    until(|| !profiles_file(&host.0).contains("program = "));
+    holds(&mut app, "agents-version local.claude@work ", " | 2.1.352 | ");
+
+    // Its variables by their names alone, each a chip.
+    holds(&mut app, "button agents-chip local.claude@work USED ", " | USED");
+    // Another, named and given its value in the row; Return adds it.
+    settled(&mut app);
+    app.click("button agents-add-variable local.claude@work");
+    holds(&mut app, "agents-field variable-name ", " focused");
+    app.ask("commit HTTPS_PROXY");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-field variable ", " focused");
+    app.ask("commit http://proxy:3128");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=19 HTTPS_PROXY=http://proxy:3128\n"));
+    holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
+    until(|| !app.scene().contains("\nagents-field variable"));
+    assert!(!app.scene().contains("proxy:3128"), "{}", app.scene());
+    // A press on a chip asks for a new value: an empty field, the old one
+    // never shown.
+    settled(&mut app);
+    app.click("button agents-chip local.claude@work USED");
+    holds(&mut app, "agents-field variable ", " focused");
+    assert!(line(&mut app, "agents-field variable ").ends_with(" | "), "{}", app.scene());
+    holds(&mut app, "agents-variable local.claude@work USED ", " | USED");
+    app.ask("commit 20");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=20 HTTPS_PROXY=http://proxy:3128\n"));
+    // The × asks nothing and takes it away.
+    settled(&mut app);
+    app.click("button agents-unset local.claude@work HTTPS_PROXY");
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=20\n"));
+    until(|| !app.scene().contains("agents-chip local.claude@work HTTPS_PROXY"));
+    // What the computer refuses stands under the row, in its words.
+    settled(&mut app);
+    app.click("button agents-add-variable local.claude@work");
+    app.ask("commit TERM");
+    send_key(&mut app, RETURN, 0);
+    app.ask("commit dumb");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-refused local.claude@work ", "TERM is the Terminal's own");
+    assert!(profiles_file(&host.0).contains("\nenvironment = USED=20\n"), "{}", profiles_file(&host.0));
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents-field variable"));
+    // The foot: Duplicate… at the left, Remove this profile at the right.
+    let (duplicate, remove) = (line(&mut app, "button agents-duplicate local.claude@work "), line(&mut app, "button agents-remove local.claude@work "));
+    assert!(duplicate.ends_with(" | Duplicate…") && remove.ends_with(" | Remove this profile"), "{}", app.scene());
+    let x = |line: &str| line.split(' ').nth(3).unwrap().parse::<i32>().unwrap();
+    assert!(x(&duplicate) < x(&remove), "{duplicate} {remove}");
+}
+
+#[test]
+fn a_computer_of_before_shows_a_profiles_program_and_the_names_of_its_variables_and_offers_no_change_of_them() {
+    let pair = Pair::earlier("0.26");
+    let now = clock();
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(pair.there.0.join("config")).unwrap();
+    std::fs::write(pair.there.0.join("config/profiles"), "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x\n").unwrap();
+    terminal_in(&pair.there, "Ingest", "Shell");
+    let mut app = window(&pair.here, now, (1360, 850));
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    open_page(&mut app);
+    holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
+    app.click("agents-account studio.claude@work");
+    see(&mut app, "\nagents-detail studio.claude@work ");
+    holds(&mut app, "agents-variable studio.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
+    holds(&mut app, "button agents-remove studio.claude@work ", " | Remove this profile");
+    let scene = app.scene();
+    for offered in ["button agents-change-program", "button agents-add-variable", "button agents-chip", "button agents-unset", "button agents-duplicate"] {
+        assert!(!scene.contains(offered), "{offered}: {scene}");
+    }
 }
