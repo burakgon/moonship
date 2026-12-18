@@ -20,8 +20,10 @@ unknown host key for you, so set up a key or an SSH agent.
 ssh dev@studio.example.net
 ```
 
-Then choose **Computers** at the foot of the list and **Add a Computer…**. Enter
-the address. The name in the list follows it, and you can write another. If the
+Then choose **Computers** at the foot of the list and **Add a Computer…**. Under
+**SSH address** enter the address, such as `dev@studio.local`, or a name from
+`~/.ssh/config`. **Name in the list** follows it, and you can write another.
+Moonship signs in with your own SSH; your keys stay where they are. If the
 connection fails, the card tells you why and keeps what you typed. The address
 also takes `--port`, `--identity`, `--host-key-alias` and `--bin`, for a
 Moonship that is not where its installer puts it.
@@ -120,8 +122,9 @@ phone may see screens, control them or open links.
 
 **On Linux** the card shows a code to scan for SSH. It holds the address, your
 user name and the public host keys, and gives no access by itself: you sign in
-on the phone. Choose the network the phone can reach, or the local network and
-Tailscale together. For another port, a DNS name or a jump host, choose **Add a
+on the phone. Under **The phone reaches this computer over** choose the network
+the phone can reach, or the local network and Tailscale together; the line under
+it says what each takes, such as being on the same network. For another port, a DNS name or a jump host, choose **Add a
 computer** [on the phone](../mobile/README.md#connect-a-computer).
 
 ## One terminal, two windows

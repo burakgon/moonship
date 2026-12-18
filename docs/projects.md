@@ -57,9 +57,11 @@ each with **Resume**. **All conversations** (⌘Y) lists them all.
   **As Set** leaves it to the agent’s own settings.
 - **Where it starts.** A new branch starts from the latest commit of the
   project’s main branch on your Git server. If the server doesn’t answer
-  within three seconds, it starts from the copy on this computer. Choose
-  another branch to go on from, or **Work in the Project Folder** to use the
-  files as they are, without a branch. That is the only choice without Git.
+  within three seconds, it starts from the copy on this computer. The menu of
+  that chip says under each choice what will happen: **Another branch…** starts
+  the new branch from another one, and the project’s own folder, such as
+  **orbit’s own folder**, uses the files as they are, without a branch. That is
+  the only choice without Git, and the menu says why.
 
 The page goes at once, and the list says **Starting…** until the workspace
 is there. Start another one or go on with something else: you are taken to
@@ -95,7 +97,7 @@ also one that an agent, the command line or your phone starts. Press it again
 to stop. **Edit…** at the end of the line, or **⌘E** (**Ctrl+Shift+E** on
 Linux), shows the whole command to change: Return keeps it, Escape leaves it.
 Empty it to go back to what the project proposes. Where Moonship sees nothing, **Setup Command…** in the menu
-of the project’s row opens the same field. With **Work in the Project Folder**
+of the project’s row opens the same field. In the project’s own folder
 nothing new is made, and nothing runs.
 
 Moonship proposes the command from the project’s own folder, never from a
