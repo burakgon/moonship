@@ -1512,7 +1512,7 @@ fn as_designed(host: &Client) {
 }
 
 #[test]
-fn this_starts_arguments_from_the_picker_go_with_a_tab_of_the_account_and_are_never_dropped() {
+fn this_starts_arguments_from_the_picker_reach_the_agent_wherever_the_page_starts_it() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
     install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
@@ -1520,41 +1520,96 @@ fn this_starts_arguments_from_the_picker_go_with_a_tab_of_the_account_and_are_ne
     std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
     github_fixture(&host);
     git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    git(&host, &["branch", "side"]);
+    // Claude Code's own record trusts the project, and so its worktrees.
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
-    new_card(&mut app);
-    pick(&mut app, "agent", "Claude Code · Work");
     let arguments = |app: &mut App, said: &str| app.scene().lines().any(|l| l.starts_with("new-arguments ") && l.ends_with(&format!(" {said}")));
-    // The account's own under the composer; this start's, typed in the
-    // picker, after them; a press on them opens the picker.
-    until(|| arguments(&mut app, "--chrome"));
-    picker(&mut app);
-    send_key(&mut app, 0x30, 0);
-    see(&mut app, "\npicker-keys arguments\n");
-    app.ask("commit --verbose");
-    close_picker(&mut app);
-    until(|| arguments(&mut app, "--chrome --verbose"));
+    let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
+    // Typed in the picker, after the account's own, which stand under
+    // the composer; a press on them opens the picker again.
+    let typed = |app: &mut App| {
+        new_card(app);
+        pick(app, "agent", "Claude Code · Work");
+        until(|| arguments(app, "--chrome"));
+        picker(app);
+        send_key(app, 0x30, 0);
+        see(app, "\npicker-keys arguments\n");
+        app.ask("commit --add-dir /x");
+        close_picker(app);
+        until(|| arguments(app, "--chrome --add-dir /x"));
+    };
+    typed(&mut app);
     app.click("new-arguments");
     see(&mut app, "\nagent-picker choose ");
     close_picker(&mut app);
-    // A new workspace takes none: the page says so and keeps everything.
-    app.ask("commit Fix the build");
-    app.ask(RETURN);
-    see(&mut app, "\nnew-note wrong ");
-    assert!(arguments(&mut app, "--chrome --verbose") && words(&mut app) == "Fix the build", "{}", app.scene());
-    // A tab of the account in the project's folder takes them, after its
-    // own.
-    for _ in 0.."Fix the build".len() {
-        app.ask("key down 33 0 7f 7f 7f");
+    // In a new branch, in one from a branch that is there, in the
+    // project's folder, and as a chat: the agent starts with the
+    // account's own and this start's after them, and the page says
+    // nothing against it.
+    for (n, (place, chat)) in [("", false), ("side", false), ("Work in the Project Folder", false), ("", true)].into_iter().enumerate() {
+        if n > 0 {
+            typed(&mut app);
+        }
+        match place {
+            "" => {}
+            "side" => {
+                pick(&mut app, "place", "Other Branch…");
+                see(&mut app, "picker card ");
+                app.ask("commit side");
+                app.ask(RETURN);
+                until(|| chip(&mut app, "place") == "New branch from side");
+            }
+            place => pick(&mut app, "place", place),
+        }
+        if chat {
+            pick(&mut app, "agent", "As a Chat");
+        }
+        let words = format!("Fix the build {n}");
+        app.ask(&format!("commit {words}"));
+        // What the agent's list of models was asked with is no start.
+        let _ = std::fs::remove_file(host.0.join("claude.args"));
+        app.ask(RETURN);
+        until(|| args().contains("--chrome"));
+        let started = args();
+        assert!(started.starts_with("--chrome ") && started.contains(" --add-dir /x") && started.matches("--add-dir").count() == 1, "{place} {chat}: {started}");
+        assert!(!chat || started.contains("-p "), "{started}");
+        let scene = app.scene();
+        assert!(!scene.contains("\nnew-note ") && !scene.contains("new-workspace page "), "{scene}");
     }
-    pick(&mut app, "place", "Work in the Project Folder");
-    // What the agent's list of models was asked with is no start.
-    let _ = std::fs::remove_file(host.0.join("claude.args"));
-    app.ask(RETURN);
-    let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
-    until(|| args().starts_with("--chrome"));
-    assert_eq!(args().trim(), "--chrome --verbose");
+}
+
+#[test]
+fn a_computer_of_before_takes_no_arguments_of_a_start_for_a_new_workspace_and_makes_nothing() {
+    for earlier in [false, true] {
+        let pair = if earlier { Pair::earlier("0.26") } else { Pair::new() };
+        install_in(&pair.there, ".local/bin/claude", "#!/bin/sh\necho \"$*\" > \"$HOME/claude.args\"\nexec /bin/cat\n");
+        github_fixture(&pair.there);
+        git(&pair.there, &["commit", "-qm", "First", "--allow-empty"]);
+        let added = pair.there.ok(&["projects", "add", pair.there.0.join("Orbit").to_str().unwrap()]);
+        let id = added.split_once(r#""id":""#).unwrap().1.split('"').next().unwrap().to_owned();
+        let list = || pair.run(&["--on", "studio", "projects", "list"]);
+        let before = list();
+        // Its list says whether it takes them.
+        assert_eq!(before.contains(r#""startArguments":true"#), !earlier, "{before}");
+        let out = pair.here.command(&["--on", "studio", "projects", "create", &id, "Fix", "--agent", "agent:claude", "--arguments", "--verbose", "--task", "Fix it"]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+        if !earlier {
+            assert!(out.status.success(), "{out:?}");
+            until(|| std::fs::read_to_string(pair.there.0.join("claude.args")).is_ok_and(|args| args == "--verbose -- Fix it\n"));
+            continue;
+        }
+        // One of before does not know the option: it says how it is
+        // used, and makes no branch, no folder, no card and no Terminal.
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains("Use projects create ID NAME"), "{out:?}");
+        assert_eq!(git(&pair.there, &["branch", "--format=%(refname:short)"]).trim(), "main");
+        assert!(!pair.there.0.join("Moonship Workspaces").exists());
+        assert_eq!(list(), before);
+        assert!(!pair.there.0.join("claude.args").exists());
+    }
 }
 
 /// The page in the window that `as_designed` made up, `width` by
