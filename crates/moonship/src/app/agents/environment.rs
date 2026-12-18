@@ -17,6 +17,11 @@ pub const DOTS: &str = "••••••••••••";
 /// What is said under the rows.
 pub const NOTE: &str = "Set for every start of this profile. Paste NAME=value or a whole .env file into a name.";
 const NO_NAME: &str = "A variable needs a name, as HTTPS_PROXY.";
+
+/// The number of a row's field, for a row past the 65,536th none.
+pub fn field_at(at: usize) -> u16 {
+    u16::try_from(at).unwrap_or(u16::MAX)
+}
 /// How long Saved stands beside a field its computer took: as on every
 /// card.
 pub use crate::app::card::SAVED_FOR;
@@ -526,7 +531,9 @@ impl Agents {
                     return true;
                 }
                 if name.is_empty() {
-                    self.env[at].refused = Some(NO_NAME.to_owned());
+                    if let Some(row) = self.env.get_mut(at) {
+                        row.refused = Some(NO_NAME.to_owned());
+                    }
                     return false;
                 }
                 self.set_variable(at, name, value, control, waker)
@@ -537,9 +544,19 @@ impl Agents {
     /// Sets the variable `name` to `value`: on the profile's computer, or
     /// in the form, where its name is looked at here.
     fn set_variable(&mut self, at: usize, name: String, value: String, control: Control, waker: &Waker) -> bool {
+        let kept = self.set_one(at, name, value, control, waker);
+        self.refill_env();
+        kept
+    }
+
+    /// The same without filling the rows anew, for a paste to fill them
+    /// once.
+    fn set_one(&mut self, at: usize, name: String, value: String, control: Control, waker: &Waker) -> bool {
         if let Some(adding) = &mut self.adding {
             if let Err(why) = crate::profiles::variable_name(&name) {
-                self.env[at].refused = Some(why);
+                if let Some(row) = self.env.get_mut(at) {
+                    row.refused = Some(why);
+                }
                 return false;
             }
             match adding.added.iter_mut().find(|(known, _)| *known == name) {
@@ -547,18 +564,20 @@ impl Agents {
                 None => adding.added.push((name.clone(), value)),
             }
             adding.asked = false;
-            self.env[at].refused = None;
-            if self.env[at].held.is_none() {
-                self.env[at] = Row::typed();
+            if let Some(row) = self.env.get_mut(at) {
+                row.refused = None;
+                if row.held.is_none() {
+                    *row = Row::typed();
+                }
             }
-            self.refill_env();
             return true;
         }
         let Some(id) = self.chosen_id().map(str::to_owned) else { return true };
         let words = vec![vec!["set".to_owned(), id.clone(), "variable".to_owned(), format!("{name}={value}")]];
-        self.env[at].refused = None;
+        if let Some(row) = self.env.get_mut(at) {
+            row.refused = None;
+        }
         self.queue(&id, control, words, false, name, waker);
-        self.refill_env();
         true
     }
 
@@ -570,7 +589,9 @@ impl Agents {
             _ => crate::profiles::variable_name(name).err(),
         };
         if let Some(why) = refused {
-            self.env[at].refused = Some(why);
+            if let Some(row) = self.env.get_mut(at) {
+                row.refused = Some(why);
+            }
             return false;
         }
         if let Some(adding) = &mut self.adding {
@@ -584,8 +605,10 @@ impl Agents {
         if let Some(shown) = self.form_shown.iter_mut().find(|shown| *shown == held) {
             name.clone_into(shown);
         }
-        self.env[at].held = Some(name.to_owned());
-        self.env[at].refused = None;
+        if let Some(row) = self.env.get_mut(at) {
+            row.held = Some(name.to_owned());
+            row.refused = None;
+        }
         self.refill_env();
         true
     }
@@ -595,6 +618,11 @@ impl Agents {
     /// Whether it was such a paste.
     pub(super) fn paste_env(&mut self, at: usize, words: &str, waker: &Waker) -> bool {
         let Some(pairs) = pasted(words) else { return false };
+        // A line that names nothing and holds nothing is none.
+        let pairs: Vec<(String, String)> = pairs.into_iter().filter(|(name, value)| !name.is_empty() || !value.is_empty()).collect();
+        if pairs.is_empty() {
+            return true;
+        }
         if let [(name, value)] = pairs.as_slice() {
             if let Some(row) = self.env.get_mut(at) {
                 row.name = TextField::new(name.clone(), false);
@@ -602,37 +630,39 @@ impl Agents {
                 row.refused = None;
             }
             // Its value next: leaving the name keeps it.
-            self.keep_env(Control::EnvName(at as u16), waker);
-            self.grow_env(Control::EnvName(at as u16));
-            self.focus = Some(Spot::Field(Control::EnvValue(at as u16)));
+            self.keep_env(Control::EnvName(field_at(at)), waker);
+            self.grow_env(Control::EnvName(field_at(at)));
+            self.focus = Some(Spot::Field(Control::EnvValue(field_at(at))));
             return true;
         }
-        // The row typed pasted into is the first of them; the empty one
-        // stays last.
+        // A name said twice is one variable, its value the last said.
+        let mut once: Vec<(String, String)> = Vec::new();
+        for (name, value) in pairs {
+            match once.iter_mut().find(|(known, _)| !name.is_empty() && *known == name) {
+                Some(known) => known.1 = value,
+                None => once.push((name, value)),
+            }
+        }
+        // The row typed pasted into is the first of them; each is set, the
+        // rows filled anew once at the end.
         if self.env.get(at).is_some_and(|row| row.held.is_none()) {
             self.env.remove(at);
         }
-        if self.env.last().is_none_or(|row| !row.empty()) {
-            self.env.push(Row::typed());
-        }
-        let mut sets = Vec::new();
-        for (name, value) in pairs {
+        self.env.retain(|row| !row.empty());
+        for (name, value) in once {
             let mut row = Row::typed();
             row.name = TextField::new(name.clone(), false);
             row.value = TextField::new(value.clone(), false);
-            let place = self.empty_row();
-            self.env.insert(place, row);
-            sets.push((place, name, value));
-        }
-        for (place, name, value) in sets {
+            self.env.push(row);
+            let place = self.env.len() - 1;
             if name.is_empty() {
                 self.env[place].refused = Some(NO_NAME.to_owned());
                 continue;
             }
-            self.set_variable(place, name, value, Control::EnvValue(place as u16), waker);
+            self.set_one(place, name, value, Control::EnvValue(field_at(place)), waker);
         }
         self.refill_env();
-        self.focus = Some(Spot::Field(Control::EnvName(self.empty_row() as u16)));
+        self.focus = Some(Spot::Field(Control::EnvName(field_at(self.empty_row()))));
         true
     }
 

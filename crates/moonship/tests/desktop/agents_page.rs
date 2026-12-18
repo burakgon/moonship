@@ -2142,3 +2142,40 @@ fn a_sign_in_a_variable_of_the_environment_moves_says_so_with_its_folder_and_off
     app.click("agents-account local.claude");
     see(&mut app, "\nbutton agents-own-login local.claude ");
 }
+
+#[test]
+fn a_whole_env_file_with_names_the_rows_have_or_lines_that_name_nothing_makes_a_row_a_name_and_ends_nothing() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    with_variables(&host.0);
+    let mut app = on_work(&host, now);
+    // A profile's rows: lines that are only = are none.
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
+    app.ask(r"paste-lines A=1\n=\n=\nB=2");
+    until(|| profiles_file(&host.0).contains(" ANTHROPIC_API_KEY=sk-ant-lab-0000 A=1 B=2\n"));
+    settled(&mut app);
+    holds(&mut app, "agents-field env-value B ", " | 2");
+    assert!(!app.scene().contains("A variable needs a name"), "{}", app.scene());
+    // The form of a profile like Work, which has USED: said again, and
+    // twice, it is one row with the last value.
+    app.click("button agents-duplicate local.claude@work");
+    see(&mut app, "\nagents-form add ");
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
+    app.ask(r"paste-lines USED=1\nUSED=2\nC=3");
+    holds(&mut app, "agents-field env-value USED ", " | 2");
+    holds(&mut app, "agents-field env-value C ", " | 3");
+    assert_eq!(lines(&mut app, "agents-field env-name USED ").len(), 1, "{}", app.scene());
+    leave_form(&mut app);
+    // A new one's: one name four times and one after it.
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
+    app.ask(r"paste-lines D=1\nD=2\nD=3\nD=4\nE=5");
+    holds(&mut app, "agents-field env-value D ", " | 4");
+    holds(&mut app, "agents-field env-value E ", " | 5");
+    assert_eq!(lines(&mut app, "agents-field env-name D ").len(), 1, "{}", app.scene());
+}
