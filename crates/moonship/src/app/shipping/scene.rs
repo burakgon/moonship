@@ -216,6 +216,13 @@ impl Draft<'_> {
         self.theme.background
     }
 
+    /// The face of a button that stands back, as the cards' own do: raised
+    /// a little, and the ink of the text around it.
+    fn raised(&mut self, rect: Rect, radius: f64, over: bool) -> Rgb {
+        self.p.fill(rect, radius, tint(self.theme.chrome.label, if over { 0x20 } else { 0x12 }));
+        self.theme.chrome.label
+    }
+
     fn sentence(&mut self, area: Rect, y: i32, words: &str, ink: Rgb) -> i32 {
         let room = f64::from(area.width) / self.p.scale - 24.;
         let mut y = y + self.px(8.);
@@ -453,8 +460,10 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
         Some(Doing::Commit) => Some("Committing…"),
         None => work.wondering().then_some("Checking GitHub…"),
     };
+    // It stands back, as it is there all the while files are changed: the
+    // sheet of a commit has the button that stands out.
     if let Some(words) = busy {
-        let ink = d.face(rect, 10., 0xff);
+        let ink = d.raised(rect, 10., false);
         turning(d, rect, words, step, ink);
         d.say(format_args!("ship busy"), rect, words);
         y += rect.height;
@@ -467,7 +476,7 @@ fn button(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, step: u8) -
             d.say(format_args!("ship off"), rect, &label);
         } else {
             let more = Rect { x: rect.x + rect.width - d.px(CARET), width: d.px(CARET), ..rect };
-            let ink = d.face(rect, 10., if d.over(Action::Next) { 0xdd } else { 0xff });
+            let ink = d.raised(rect, 10., d.over(Action::Next));
             d.p.text(rect, &label, Style::Heading, Align::Center, ink);
             if d.over(Action::More) {
                 d.p.fill(more, 10., tint(ink, 0x1c));

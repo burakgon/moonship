@@ -24,6 +24,33 @@ fn places(app: &mut App) -> Vec<String> {
 }
 
 #[test]
+fn search_is_as_tall_as_what_it_finds_and_its_top_stays_as_you_type() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    for name in ["Atlas", "Labs"] {
+        let folder = host.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    }
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1250 790");
+    until(|| app.row("local.Atlas").is_some() && app.row("local.Labs").is_some());
+    app.ask("go-to-terminal");
+    see(&mut app, "\nsearch everything ");
+    // Before anything is typed, the workspaces; typed down to one, under
+    // its heading; typed to none, the line that says so.
+    until(|| app.picks().len() == 3);
+    let first = list_card(&mut app);
+    assert_eq!(first[3], list_height(first[2], 3), "{}", app.scene());
+    for (typed, rows) in [("labs", &["[Workspaces]", "*Labs"][..]), ("zz", &[][..])] {
+        app.ask(&format!("commit {typed}"));
+        until(|| app.picks() == rows);
+        let card = list_card(&mut app);
+        assert_eq!((card[1], card[3]), (first[1], list_height(card[2], rows.len())), "{}", app.scene());
+    }
+}
+
+#[test]
 fn search_finds_a_closed_project_on_the_right_computer_without_running_it_as_you_type() {
     let pair = Pair::new();
     for host in [&pair.here, &pair.there] {

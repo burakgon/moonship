@@ -1,6 +1,7 @@
 use super::clock::{Clock, Look, Pulse, Sight};
 use super::state::*;
 use super::*;
+use crate::app::card::tint;
 use crate::app::renderer::Mark;
 use crate::app::theme::{DARK, LIGHT, OLED};
 
@@ -447,6 +448,49 @@ fn everything_that_is_drawn_is_said_and_stays_in_the_panel() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn the_next_step_stands_back_as_the_cards_own_buttons_do_and_the_sheets_does_not() {
+    let two = files_of(&[file("a", 'M', false, true), file("b", 'A', false, true)]);
+    let commit = || work(state(&[("next", "\"commit\""), ("files", "2"), ("changes", &two)]), None);
+    for theme in [&OLED, &DARK, &LIGHT] {
+        let c = theme.chrome;
+        // The face under `rect` and the ink of the words on it.
+        let look = |scene: &Scene, rect: Rect, words: &str| {
+            let face = scene.marks.iter().find_map(|mark| match mark {
+                Mark::Rect { x, y, width, height, color, .. } if (*x, *y, i32::from(*width), i32::from(*height)) == (rect.x, rect.y, rect.width, rect.height) => Some(*color),
+                _ => None,
+            });
+            let ink = scene.marks.iter().find_map(|mark| match mark {
+                Mark::Label { text, color, .. } if text == words => Some(*color),
+                _ => None,
+            });
+            (face, ink)
+        };
+        let (scene, area) = shown(commit(), 304, theme);
+        let next = scene.place(Action::Next).unwrap();
+        // In its place, at its width, with its arrow part.
+        assert_eq!((next.x, next.width), (area.x + 16, area.width - 32));
+        assert!(scene.words.contains(&format!("ship next {next} Commit 2 files…\n")), "{}", scene.words);
+        assert!(scene.place(Action::More).is_some_and(|more| more.x + more.width == next.x + next.width));
+        assert_eq!(look(&scene, next, "Commit 2 files…"), (Some(tint(c.label, 0x12)), Some(c.label)));
+        // While it commits, the same.
+        let mut busy = commit();
+        busy.job = Some(Job { what: Some(Doing::Commit), answer: std::sync::mpsc::channel().1 });
+        let (scene, _) = shown(busy, 304, theme);
+        let line = scene.words.lines().find(|line| line.starts_with("ship busy ")).unwrap_or_else(|| panic!("{}", scene.words));
+        assert_eq!(line, format!("ship busy {next} Committing…"));
+        assert_eq!(look(&scene, next, "Committing…"), (Some(tint(c.label, 0x12)), Some(c.label)));
+        // The sheet's own button is the one thing to do there.
+        let mut writing = commit();
+        let mut form = Form::open(&writing.state.as_ref().unwrap().files, None);
+        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: false, signed: false });
+        writing.form = Some(form);
+        let (scene, _) = shown(writing, 304, theme);
+        let sheet = scene.place(Action::Commit).unwrap();
+        assert_eq!(look(&scene, sheet, "Commit 2 files"), (Some(tint(c.label, 0xff)), Some(theme.background)));
     }
 }
 
