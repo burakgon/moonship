@@ -161,6 +161,15 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     host.ok(&["profiles", "remove", "claude@work"]);
     until(|| host.ok(&["projects", "conversations"]) == format!(r#"{{"version":1,"conversations":[{}]}}"#, listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", at(one)))));
     assert_eq!(host.fails(&["projects", "resume", "claude", TWO]), "moonship: That conversation is no longer there.\n");
+    // Claude Code itself told to keep its own in another folder from now
+    // on: what its usual folder keeps goes on there, not through that.
+    host.ok(&["close", &one.to_string()]);
+    host.ok(&["profiles", "set", "claude", "home", host.0.join("own").to_str().unwrap()]);
+    until(|| !host.ok(&["projects", "conversations"]).contains(&at(one)));
+    let again = integer(&host.ok(&["projects", "resume", "claude", ONE]), "terminal");
+    until(|| said().matches(&format!("--resume {ONE}\n")).count() == 2);
+    assert_eq!(said().matches(&format!("usual --resume {ONE}\n")).count(), 2, "{}", said());
+    assert_eq!(profile(again), None);
 }
 
 #[test]
