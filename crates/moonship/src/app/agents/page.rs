@@ -2296,9 +2296,10 @@ mod tests {
         connection.keep_account("claude", "someone@example.com");
         page.choose(Pick::Profile("claude@work".into()));
         let described = page.describe((2720, 1700), 2.);
-        // Then the folder, cut at its front where it has no room.
+        // Then the folder, cut at its front where it has no room, as in
+        // Linux's wider letters, never so that its own name is lost.
         let after = described.split("\nagents-says local.claude@work | work@example.com ·\n").nth(1).unwrap_or_default();
-        assert!(after.starts_with("agents-says local.claude@work | ") && after.lines().next().is_some_and(|line| line.ends_with("/homes/claude-work")), "{described}");
+        assert!(after.starts_with("agents-says local.claude@work | ") && after.lines().next().is_some_and(|line| line.ends_with("/claude-work")), "{described}");
         // Of another profile, not; nor in the list.
         assert!(!described.contains("someone@example.com"), "{described}");
         assert_eq!(described.matches("@example.com").count(), 1, "{described}");

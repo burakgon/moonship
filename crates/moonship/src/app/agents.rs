@@ -1763,7 +1763,8 @@ mod tests {
         let mut unread = Section::new("local".into(), "This Mac".into(), Connection::default(), None);
         unread.unread = true;
         let mut page = Agents::new(vec![unread], Show::First);
-        assert_eq!(Agents::without_profiles(&page.sections[0]), "Reading the agents of this Mac…");
+        // In this computer's words: "this Mac" on a Mac.
+        assert_eq!(Agents::without_profiles(&page.sections[0]), format!("Reading the agents of {}…", page.sections[0].place()));
         // Another computer's list says nothing of this one.
         assert!(!page.fill_late("studio", Some(vec![profile("claude", Agent::Claude, "")]), true));
         assert!(page.fill_late("local", Some(vec![profile("claude", Agent::Claude, ""), profile("claude@work", Agent::Claude, "~/w")]), true));
