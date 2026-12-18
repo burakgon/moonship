@@ -847,10 +847,23 @@ pub fn own_home(id: &str) -> String {
     format!("~/.config/moonship/homes/{}", id.replace('@', "-"))
 }
 
+/// Whether `folder` is on the disk already; in a unit test, where the test
+/// says so, as no test reads a person's folders.
+#[cfg(not(test))]
+fn there(folder: &std::path::Path) -> bool {
+    folder.exists()
+}
+
+#[cfg(test)]
+fn there(folder: &std::path::Path) -> bool {
+    tests::THERE.with(|there| there.borrow().iter().any(|known| known == folder))
+}
+
 /// The home that has the profile `id` of `text` sign in as `who` says:
 /// none for the agent's usual sign-in; `own` for a folder of its own, the
 /// one it has where that is no other's, else one Moonship gives it that no
-/// other profile has; or a profile's id for the sign-in that one uses.
+/// other profile has and that is not on the disk already: a folder a
+/// profile removed has left may still be signed in, as someone else.
 fn sign_in(text: &str, id: &str, who: &str) -> Result<String, String> {
     let (agent, _) = named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
     let profiles = Profiles::parse(text);
@@ -863,7 +876,7 @@ fn sign_in(text: &str, id: &str, who: &str) -> Result<String, String> {
                 return Ok(this.home);
             }
             let given = own_home(id);
-            let free = (1..).map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") }).find(|home| folder(home).is_none_or(|folder| !others.contains(&folder)));
+            let free = (1..).map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") }).find(|home| folder(home).is_none_or(|folder| !others.contains(&folder) && !there(&folder)));
             Ok(free.unwrap_or(given))
         }
         owner => {
@@ -1294,6 +1307,11 @@ fn here(args: &[&str], path: Option<PathBuf>) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The folders a test says are on the disk already.
+        pub static THERE: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
@@ -1829,6 +1847,11 @@ mod tests {
         assert_eq!(set("claude@same", "own").unwrap(), "~/.config/moonship/homes/claude-same");
         let taken = format!("{text}\n[claude@other]\nhome = ~/.config/moonship/homes/claude-plain\n\n[claude@third]\nhome = ~/.config/moonship/homes/claude-plain-2\n");
         assert_eq!(changed(&taken, "claude@plain", "sign-in", "own").map(|text| Profiles::parse(&text).of("claude@plain").unwrap().home.clone()).unwrap(), "~/.config/moonship/homes/claude-plain-3");
+        // Nor one on the disk already, which a profile removed left signed
+        // in, perhaps as someone else.
+        THERE.with(|there| there.borrow_mut().extend([folder("~/.config/moonship/homes/claude-plain").unwrap(), folder("~/.config/moonship/homes/claude-plain-2").unwrap()]));
+        assert_eq!(set("claude@plain", "own").unwrap(), "~/.config/moonship/homes/claude-plain-3");
+        THERE.with(|there| there.borrow_mut().clear());
         // Never another agent's, nor one that is not there; and only Claude
         // Code and Codex have a folder of their own.
         assert_eq!(set("claude@work", "codex@x"), Err("codex@x is a profile of Codex, not of Claude Code".into()));

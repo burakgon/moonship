@@ -2070,3 +2070,37 @@ fn a_value_that_looks_like_an_issued_key_is_dotted_once_it_is_kept_and_so_is_one
     app.click("button agents-eye local.claude@work SERVICE_URL");
     holds(&mut app, "agents-field env-value SERVICE_URL ", " | sk-live-123");
 }
+
+#[test]
+fn a_profile_that_signs_in_separately_is_given_a_folder_that_is_not_on_the_disk_already() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    // The folders profiles removed since left, perhaps signed in as someone
+    // else.
+    for left in ["claude-solo", "claude-nightly"] {
+        std::fs::create_dir_all(host.0.join(".config/moonship/homes").join(left)).unwrap();
+    }
+    std::fs::write(host.0.join("config/profiles"), format!("{}\n[claude@nightly]\nname = Nightly\n", profiles_file(&host.0))).unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    // Made in the form.
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-new ");
+    app.ask("commit Solo");
+    app.click("button agents-new-sign-in local.own");
+    holds(&mut app, "button agents-form-add ", " | Add and sign in…");
+    let add = line(&mut app, "button agents-form-add ");
+    app.click(&add.split(' ').take(3).collect::<Vec<_>>().join(" "));
+    until(|| profiles_file(&host.0).contains("\n[claude@solo]\nname = Solo\nhome = ~/.config/moonship/homes/claude-solo-2\n"));
+    until(|| !app.scene().contains("\nagents page "));
+    // And from a profile's detail.
+    open_page(&mut app);
+    holds(&mut app, "agents-account local.claude@nightly ", " | Claude Code · Nightly | ");
+    app.click("agents-account local.claude@nightly");
+    see(&mut app, "\nbutton agents-own-login local.claude@nightly ");
+    settled(&mut app);
+    app.click("button agents-own-login local.claude@nightly");
+    until(|| profiles_file(&host.0).contains("\n[claude@nightly]\nname = Nightly\nhome = ~/.config/moonship/homes/claude-nightly-2\n"));
+}

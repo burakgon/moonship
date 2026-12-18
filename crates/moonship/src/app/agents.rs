@@ -1422,6 +1422,13 @@ impl Agents {
     /// or the agent's usual one again.
     pub fn own_login(&mut self, id: &str, own: bool, waker: &Waker) {
         let Some(section) = self.section() else { return };
+        // A computer that signs one in by its words chooses the folder: one
+        // no other profile has and that is not on its disk already.
+        if own && section.setup {
+            let words = vec![vec!["set".to_owned(), id.to_owned(), "sign-in".to_owned(), "own".to_owned()]];
+            self.queue(id, Control::Home, words, false, home_for(id), waker);
+            return;
+        }
         let profiles = section.profiles.as_deref().unwrap_or_default();
         let home = if own { home_for(id) } else { String::new() };
         if let Some(owner) = home_of(profiles, &home, id) {
