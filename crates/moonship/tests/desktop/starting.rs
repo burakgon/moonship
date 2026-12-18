@@ -1150,6 +1150,8 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     let set_up = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
     until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
     until(|| !app.scene().contains("new-workspace page "));
+    // Its row is listed before the rows are counted below.
+    until(|| app.row("local.--fix_it_again").is_some());
     // It names a model again, for the same in the project's folder.
     host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
     host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
