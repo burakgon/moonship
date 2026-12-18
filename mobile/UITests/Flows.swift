@@ -5168,9 +5168,10 @@ final class Flows: XCTestCase {
                 shows: "found=noted"))
     }
 
-    /// Return under "+" opens the profile the project was last started
-    /// with, the second row here (as the testing program above).
-    func testReturnUnderPlusOpensWhatTheProjectWasLastStartedWith() throws {
+    /// "+" after a start made on the computer: nothing in it moves or is
+    /// drawn otherwise, the rows stay in the computer's order, and a press
+    /// on a row starts it (Return does not choose one; 0.27).
+    func testPlusKeepsItsOrderAfterALastStartAndAPressStartsARow() throws {
         try startLastStarted()
         XCTAssertTrue(computer("share-projects 'From the computer' agent:claude@work", shows: "found=shared"))
         // The phone's list says it once New workspace opens with it.
@@ -5183,16 +5184,17 @@ final class Flows: XCTestCase {
         putAway(above: field, until: field)
         XCTAssertFalse(field.exists, app.debugDescription)
         openShellWorkspace()
-        connectSimulatedKeyboard()
         button("workspace-new-tab").tap()
         let work = element("new-tab-profile-claude@work")
         XCTAssertTrue(work.waitForExistence(timeout: 8), app.debugDescription)
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'new-tab-profile-'"))
+        XCTAssertEqual(
+            (0..<rows.count).map { rows.element(boundBy: $0).identifier },
+            ["new-tab-profile-claude", "new-tab-profile-claude@work", "new-tab-profile-codex"])
         openAgents(as: "Terminal")
-        capture("Plus, as last started", fold: false)
-        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
-        let gone = work.waitForNonExistence(timeout: 10)
-        capture("After Return", fold: false)
-        XCTAssertTrue(gone, app.debugDescription)
+        capture("Plus, after a start on the computer", fold: false)
+        work.tap()
+        XCTAssertTrue(work.waitForNonExistence(timeout: 10), app.debugDescription)
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
