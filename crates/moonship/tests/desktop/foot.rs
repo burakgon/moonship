@@ -221,6 +221,37 @@ fn a_computer_brought_in_front_shows_its_plans_in_place_of_those_of_the_one_befo
     assert_eq!((asked(&pair.here), asked(&pair.there)), (1, 1));
 }
 
+/// Another computer in front whose bar has nothing to ask, as one with no
+/// profiles: its bar is tended as it comes in front, and not again at
+/// every move of the pointer after.
+#[test]
+fn a_computer_in_front_with_nothing_to_ask_has_its_bar_tended_once_and_not_at_every_event() {
+    let pair = Pair::new();
+    computer(&pair.here, &plan(&pair.here, "work", "Work", 19));
+    terminal_in(&pair.there, "Orbit", "Shell");
+    let mut app = window(&pair.here, true);
+    until(|| app.row("studio.Orbit").is_some());
+    until(|| chips(&mut app).len() == 1);
+    app.click("workspace studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    until(|| chips(&mut app).is_empty());
+    // Each line of the test comes with a wake, at which the bar is tended,
+    // as what the plans have left comes with one; a move of the pointer is
+    // no wake.
+    let tended = |app: &mut App| app.ask("tended").trim().trim_start_matches("ok").trim().parse::<u64>().unwrap();
+    let start = tended(&mut app);
+    for _ in 0..50 {
+        tended(&mut app);
+    }
+    let asked = tended(&mut app) - start;
+    let start = tended(&mut app);
+    for x in 0..50 {
+        app.ask(&format!("mouse move 0 {} 300", 400 + x));
+    }
+    let moved = tended(&mut app) - start;
+    assert!(moved <= asked + 5, "tended {moved} times for 50 moves of the pointer, {asked} for 50 lines that moved nothing");
+}
+
 #[test]
 fn another_computer_in_front_shows_its_own_plans_and_one_of_before_none() {
     let pair = Pair::new();

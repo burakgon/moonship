@@ -494,11 +494,6 @@ impl Asking {
         self.last = Some((computer.to_owned(), ids.to_vec(), now));
     }
 
-    /// The computer it last asked of.
-    pub fn computer(&self) -> Option<&str> {
-        self.last.as_ref().map(|(computer, ..)| computer.as_str())
-    }
-
     /// How long until the window is to be woken to ask again, while it is
     /// the key window and no wake for that is on its way.
     pub fn wake_in(&mut self, key: bool, now: Instant) -> Option<Duration> {

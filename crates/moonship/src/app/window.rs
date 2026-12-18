@@ -539,6 +539,7 @@ fn open(
         updater,
         relaunched: None,
         asking: Default::default(),
+        foot_of: None,
         looking: Default::default(),
         look: None,
         updates: Default::default(),
@@ -1197,6 +1198,9 @@ struct Viewer {
     /// When the bar at the window's bottom last asked what the plans of the
     /// computer in front have left.
     asking: super::foot::Asking,
+    /// The computer whose bar was last tended, which is tended again as
+    /// another comes in front.
+    foot_of: Option<String>,
     /// When it last looked for the servers of the computer in front, and
     /// the look under way.
     looking: super::foot::Looking,
@@ -1218,6 +1222,8 @@ struct Stats {
     /// From what was typed sent to the first frame after the screen
     /// changed, as with a program's echo.
     echoes: Vec<Duration>,
+    /// How often the bar was tended.
+    tended: u64,
 }
 
 impl Handler for Viewer {
@@ -1308,7 +1314,7 @@ impl Handler for Viewer {
         }
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
-        if wake || focus || self.asking.computer().is_some_and(|computer| computer != self.connection.name()) {
+        if wake || focus || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {
             self.tend_foot(view, became_key);
         }
         if claim_after && !navigating {
@@ -1338,6 +1344,10 @@ impl Viewer {
     /// this is the key window, as the start card asks, and never while the
     /// bar is off.
     fn tend_foot(&mut self, view: View, became_key: bool) {
+        self.stats.tended += 1;
+        if self.foot_of.as_deref() != Some(self.connection.name()) {
+            self.foot_of = Some(self.connection.name().to_owned());
+        }
         self.tend_foot_end(view, became_key);
         let now = Instant::now();
         let section = self.updatable_section(view, now);
@@ -3896,6 +3906,7 @@ impl Viewer {
                 let reads = pane::READS.load(std::sync::atomic::Ordering::Relaxed);
                 reply_text(&format!("{first} {} {} {reads} {}", micros(&self.stats.drawing), micros(&self.stats.echoes), self.renderer.uploaded()));
             }
+            ["tended"] => reply_text(&self.stats.tended.to_string()),
             ["layout", layout] => {
                 view.pretend_layout(layout);
                 reply(Ok(()));
