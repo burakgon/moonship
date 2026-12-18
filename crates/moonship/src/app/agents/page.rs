@@ -1229,7 +1229,16 @@ impl Agents {
             }
             if !home.is_empty() {
                 let room = (end - x).max(0);
-                parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x, width: room, ..row }));
+                if room >= least - px(6.) {
+                    parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x, width: room, ..row }));
+                } else {
+                    // Where the buttons leave no room for its own name, on
+                    // a line of its own under them, as wide as the row.
+                    let under = Rect { y, height: px(18.), ..row };
+                    let room = (r.x + r.width - under.x).max(0);
+                    parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { width: room, ..under }));
+                    y += px(22.);
+                }
             }
         }
         if let Some(why) = self.refusal(Control::Home) {
