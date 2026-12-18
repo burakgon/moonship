@@ -6,6 +6,12 @@ use crate::review::workspaces::Issue;
 /// What a workspace starts with: its command and environment.
 type Startup = (Vec<String>, Vec<String>);
 
+/// The profile a new workspace's agent word names; empty for a Terminal
+/// only, none for a program that is no agent's.
+fn started(agent: &str) -> Option<String> {
+    if agent.is_empty() { Some(String::new()) } else { crate::projects::started::word(agent) }
+}
+
 /// The worker that asks found this agent as well. Start no other.
 fn startup(agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice, arguments: &str) -> Result<Startup, String> {
     let program = crate::review::workspaces::program(agent, task, choice, arguments).map_err(Issue::message)?;
@@ -80,12 +86,18 @@ impl Core {
                 self.projects.remember_created(source, folder, title).map(|id| {
                     // The card survives a missing or changed startup program.
                     let terminal = startup(agent, executable, task, &choice, arguments).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
+                    if terminal != 0 {
+                        self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
+                    }
                     Reply::Text { text: terminal.to_string() }
                 })
             }
             // An earlier worker may send no title.
             ["open-created", source, folder, _, agent, executable] => self.projects.remember_created(source, folder, "").map(|id| {
                 let terminal = startup(agent, executable, None, &Default::default(), "").and_then(|program| self.open_new_workspace(&id, program, "")).unwrap_or(0);
+                if terminal != 0 {
+                    self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
+                }
                 Reply::Text { text: terminal.to_string() }
             }),
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
@@ -99,6 +111,28 @@ impl Core {
             Ok(Reply::ProjectSnapshot(snapshot)) => Reply::ProjectSnapshot(snapshot.folded()),
             Ok(reply) => reply,
             Err(reason) => Reply::Failed { reason },
+        }
+    }
+
+    /// A start a person made in `folder`: noted for its project, of
+    /// `profile` where it is said, at `place` where it was a new workspace.
+    /// What windows and phones list says it from then on.
+    pub(super) fn note_start(&mut self, folder: &str, profile: Option<String>, place: Option<&str>) {
+        if profile.is_none() && place.is_none() {
+            return;
+        }
+        let root = crate::projects::setup::root_of(folder).unwrap_or_else(|| folder.to_owned());
+        if crate::projects::started::note(&root, profile.as_deref(), place).is_ok() {
+            self.projects.changed();
+        }
+    }
+
+    /// A tab a person opened that runs an agent: its profile is noted for
+    /// the project of its workspace. A shell or another program, nothing.
+    pub(super) fn note_tab(&mut self, id: u32, profile: Option<String>) {
+        let Some(folder) = self.layout.workspaces.get(&id).and_then(|workspace| self.projects.folder(workspace).ok()) else { return };
+        if profile.is_some() {
+            self.note_start(&folder, profile, None);
         }
     }
 
@@ -121,6 +155,9 @@ impl Core {
         let terminal = self
             .open_workspace(&id, program)
             .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
+        if let Ok(folder) = self.projects.folder(&id) {
+            self.note_start(&folder, started(agent), Some(crate::projects::started::FOLDER));
+        }
         let name = task.map(|_| format!(r#","name":{}"#, crate::json::quoted(title.trim()))).unwrap_or_default();
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}{name}}}"#) })
     }

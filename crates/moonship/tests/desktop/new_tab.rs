@@ -15,16 +15,15 @@ const RIGHT: u16 = 0x7c;
 const DOWN: u16 = 0x7d;
 
 /// A window on this computer, which has Claude Code with a second profile,
-/// Work, whose program tells what its plan has left, and Codex.
+/// Work, signed in in a folder of its own, whose program tells what its
+/// plan has left, and Codex.
 fn window(host: &Client) -> App {
     claude(&host.0);
     agent(&host.0, "codex");
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
-    // Work signs in apart: one of the same folder and variables is one
-    // reading of the plan, whichever program reads it.
-    let work = format!("[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
-    std::fs::create_dir_all(host.0.join(".config/moonship/homes/claude-work")).unwrap();
+    let work = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
     std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     std::fs::write(host.0.join("config/profiles"), work).unwrap();
     terminal_in(host, "Orbit", "Shell");
     let mut app = App::start(host, &["app", "--control"]);
@@ -159,7 +158,9 @@ fn the_plus_opens_the_picker_on_the_account_started_last_and_a_press_opens_one_a
     until(|| rows_but_browser(&mut app) == ["Terminal", "Resume a conversation…", "Claude Code", "Claude Code · Work", "Codex"]);
     let (own, work, codex) = (at_of(&mut app, "Claude Code"), at_of(&mut app, "Claude Code · Work"), at_of(&mut app, "Codex"));
     reads(&mut app, &format!("pick {own} "), " chosen Claude Code | Sign in");
-    assert!(line(&mut app, "pick 0 ").ends_with(" Terminal | ⌘T") && line(&mut app, "pick 1 ").ends_with(" Resume a conversation… | ⌘Y"), "{}", app.scene());
+    // Their keys, as each system writes them.
+    let (terminal, resume) = if cfg!(target_os = "macos") { ("⌘T", "⌘Y") } else { ("Ctrl+Shift+T", "Ctrl+Shift+Y") };
+    assert!(line(&mut app, "pick 0 ").ends_with(&format!(" Terminal | {terminal}")) && line(&mut app, "pick 1 ").ends_with(&format!(" Resume a conversation… | {resume}")), "{}", app.scene());
     // Its › on the row highlighted; what each plan has left: Work little,
     // so in the warning colour; the agent as it is installed is signed out;
     // Codex tells nothing.
@@ -335,7 +336,8 @@ fn an_account_tells_its_plan_once_read_and_says_so_when_it_has_no_reading_or_nob
     agent(&host.0, "codex");
     install_in(&host, ".local/bin/agy", "#!/bin/sh\ncase \"$1\" in models) exit 0;; usage) echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1;; esac\nexec cat\n");
     std::fs::create_dir_all(host.0.join("config")).unwrap();
-    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\n", host.0.join("usage-claude").display())).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\n", host.0.join("usage-claude").display())).unwrap();
     terminal_in(&host, "Orbit", "Shell");
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
@@ -425,6 +427,73 @@ fn another_computer_tells_what_its_plans_have_left() {
     assert!(pair.there.0.join("claude.args").exists() && !pair.here.0.join("claude.args").exists());
     // A page of the browser is one of this computer's.
     assert!(!app.new_tab().iter().any(|row| row == "Browser"), "{}", app.scene());
+}
+
+/// The row "+" opens on, by its name, once it is opened anew.
+fn opens_on(app: &mut App) -> String {
+    app.new_tab();
+    rows(app).into_iter().find_map(|row| row.strip_prefix('*').map(str::to_owned)).unwrap_or_default()
+}
+
+#[test]
+fn the_plus_opens_on_the_profile_its_project_was_last_started_with_also_from_another_window() {
+    let host = Client::new();
+    let mut first = window(&host);
+    // Nothing started yet: the first profile. A press opens Work, and "+"
+    // opens on it next.
+    until(|| opens_on(&mut first) == "Claude Code");
+    first.pick("Claude Code · Work");
+    until(|| tabs(&host) == 2);
+    until(|| opens_on(&mut first) == "Claude Code · Work");
+    send_key(&mut first, ESCAPE, 0);
+    // A second window opens Codex in the same project. Its computer notes
+    // it, and once the first window's list has come, its "+" opens on
+    // Codex, though Work was the one started from it; Return opens it.
+    let mut second = App::start(&host, &["app", "--control"]);
+    second.ask("resize 1280 800");
+    until(|| second.row("local.Orbit").is_some_and(|row| row.front) && second.scene().contains("\nbutton new-tab "));
+    until(|| second.new_tab().iter().any(|row| row == "Codex"));
+    second.pick("Codex");
+    until(|| tabs(&host) == 3);
+    until(|| host.ok(&["projects", "list"]).contains(r#""lastStart":{"profile":"codex"}}"#));
+    until(|| opens_on(&mut first) == "Codex");
+    send_key(&mut first, RETURN, 0);
+    until(|| tabs(&host) == 4);
+    until(|| started(&host.0).lines().filter(|line| line.starts_with("codex ")).count() == 2);
+}
+
+#[test]
+fn under_the_plus_a_computer_of_before_its_notes_opens_on_the_profile_started_last_from_this_window() {
+    let pair = Pair::earlier("0.26");
+    let there = &pair.there;
+    claude(&there.0);
+    agent(&there.0, "codex");
+    std::fs::create_dir_all(there.0.join("config")).unwrap();
+    std::fs::write(there.0.join("config/profiles"), "[claude@work]\nname = Work\n").unwrap();
+    terminal_in(there, "Orbit", "Shell");
+    let tabs = || there.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    // It tells nothing of what was started there: the first profile, then
+    // the one this window started last.
+    until(|| opens_on(&mut app) == "Claude Code");
+    app.pick("Claude Code · Work");
+    until(|| tabs() == 2);
+    until(|| opens_on(&mut app) == "Claude Code · Work");
+    send_key(&mut app, ESCAPE, 0);
+    // A start of Codex made there, in a window of its own, is not one this
+    // window is told of.
+    let mut own = App::start(there, &["app", "--control"]);
+    own.ask("resize 1280 800");
+    until(|| own.row("local.Orbit").is_some_and(|row| row.front) && own.scene().contains("\nbutton new-tab "));
+    until(|| own.new_tab().iter().any(|row| row == "Codex"));
+    own.pick("Codex");
+    until(|| tabs() == 3);
+    assert!(there.ok(&["projects", "list"]).contains(r#""lastStart":{"profile":"codex"}}"#));
+    // Once this window shows the third tab, its list is of after it.
+    until(|| app.scene().lines().filter(|line| line.starts_with("tab ")).count() == 3);
+    assert_eq!(opens_on(&mut app), "Claude Code · Work");
 }
 
 #[test]
@@ -609,13 +678,14 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     reads(&mut app, "agents-field arguments ", " | --add-dir '~/x y'");
     assert!(!app.scene().contains("\nagents-refused "), "{}", app.scene());
 
-    // The agent's usual sign-in, then its own again. Its folder shows
-    // while it has one.
+    // The agent's usual sign-in, then one of its own again. Its folder
+    // shows while it has one. (Work begins in one of its own: two profiles
+    // of one folder are one sign-in, and one plan read once.)
     choose(&mut app, "local.claude@work");
-    holds_line(&mut app, "agents-says local.claude@work ", " | ~/.config/moonship/homes/claude-work");
+    holds_line(&mut app, "agents-says local.claude@work ", " | ~/.claude-work");
     settled(&mut app);
     app.click("button agents-shared-login local.claude@work");
-    until(|| !profiles_file(&host).contains("homes/claude-work"));
+    until(|| !profiles_file(&host).contains(".claude-work"));
     see(&mut app, "\nbutton agents-own-login local.claude@work ");
     assert!(!app.scene().contains("homes/claude-work"), "{}", app.scene());
     settled(&mut app);
@@ -748,7 +818,7 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
     press_value(&mut app, "model", "Default");
     reads(&mut app, "picker-chosen ", "picker-chosen claude@work - -");
-    assert!(column(&mut app, "effort").is_empty(), "{}", app.scene());
+    column_is(&mut app, "effort", &["*Default"]);
     assert!(profiles_file(&host).contains("model = claude-haiku-5-5\neffort = high\n"), "{}", profiles_file(&host));
     let before = tabs(&host);
     send_key(&mut app, RETURN, 0);
@@ -756,7 +826,7 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     until(|| {
         let file = profiles_file(&host);
         let work = file.split("\n\n").find(|part| part.starts_with("[claude@work]")).unwrap_or_default().to_owned();
-        work.starts_with("[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nprogram = ") && !work.contains("model") && !work.contains("effort")
+        work.starts_with("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = ") && !work.contains("model") && !work.contains("effort")
     });
     until(|| app.new_tab().len() > 3);
     widen_on(&mut app, "Claude Code · Work");

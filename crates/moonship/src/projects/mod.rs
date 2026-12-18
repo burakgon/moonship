@@ -8,6 +8,7 @@ mod github;
 mod names;
 mod resuming;
 pub(crate) mod setup;
+pub(crate) mod started;
 mod shipping;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};

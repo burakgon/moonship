@@ -1,0 +1,170 @@
+//! What the starts on this computer were last made with: per project, the
+//! profile and, for a new workspace, the place; and the profile last
+//! started at all. Kept beside the projects' own file, so that every
+//! window, phone and the CLI opens the next start as the last one was
+//! made, also after the Core started again.
+use crate::json::{self, Kind, Value, quoted};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// A new workspace on a branch of its own: fresh, here or from another.
+pub const BRANCH: &str = "branch";
+/// A new workspace in the project's own folder.
+pub const FOLDER: &str = "folder";
+
+/// What a project was last started with. Each part only where known.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Last {
+    /// A profile's id, as the list of profiles has it; empty where the
+    /// last new workspace was a Terminal only.
+    pub profile: Option<String>,
+    /// [`BRANCH`] or [`FOLDER`]: where the last new workspace was made.
+    pub place: Option<String>,
+}
+
+/// Every project's, by its root, and the computer's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Started {
+    pub computer: Option<String>,
+    pub projects: BTreeMap<String, Last>,
+}
+
+/// Where it is kept: beside the projects' own file.
+fn path() -> Option<PathBuf> {
+    let file = crate::restore::path()?;
+    let mut name = file.into_os_string();
+    name.push(".started");
+    Some(name.into())
+}
+
+/// What is kept; nothing where nothing was started yet or the file cannot
+/// be read.
+pub fn load() -> Started {
+    path().and_then(|p| super::catalog::read_private(&p, 4 << 20).ok().flatten()).map_or_else(Started::default, |bytes| Started::read(&bytes))
+}
+
+/// Notes a start in the project at `root`: of `profile` (empty for a
+/// Terminal only) where it is said, made at `place` where it was a new
+/// workspace. Each is kept apart: a tab never takes the place away.
+pub fn note(root: &str, profile: Option<&str>, place: Option<&str>) -> Result<(), String> {
+    let path = path().ok_or("Moonship cannot keep what was started on this computer.")?;
+    let mut all = load();
+    let last = all.projects.entry(root.to_owned()).or_default();
+    if let Some(profile) = profile {
+        last.profile = Some(profile.to_owned());
+        if !profile.is_empty() {
+            all.computer = Some(profile.to_owned());
+        }
+    }
+    if let Some(place) = place {
+        last.place = Some(place.to_owned());
+    }
+    crate::restore::write(&path, all.text().as_bytes()).map_err(|_| "Moonship could not keep what was started.".to_owned())
+}
+
+/// The profile a start of `argv` goes through: as this computer's profiles
+/// say, else the agent its first word names, as installed. None for a
+/// shell or any other program.
+pub fn profile_of(argv: &[String]) -> Option<String> {
+    if let Ok(Some(start)) = crate::profiles::read().start(argv, None, "") {
+        return Some(start.id);
+    }
+    word(argv.first()?)
+}
+
+/// The profile a first word names: `claude`, `claude@work`,
+/// `agent:claude@work`, `chat:claude`, or the path of an agent's program.
+pub fn word(first: &str) -> Option<String> {
+    let said = first.split_once(':').filter(|(form, _)| matches!(*form, "agent" | "chat")).map_or(first, |(_, word)| word);
+    let said = said.rsplit('/').next()?;
+    let (name, slug) = said.split_once('@').unwrap_or((said, ""));
+    let agent = crate::agents::OFFERED.into_iter().find(|agent| agent.name() == name || agent.chat_name() == name)?;
+    Some(if slug.is_empty() { agent.name().to_owned() } else { format!("{}@{slug}", agent.name()) })
+}
+
+impl Last {
+    fn json(&self) -> String {
+        let parts: Vec<String> = [("profile", &self.profile), ("place", &self.place)]
+            .into_iter()
+            .filter_map(|(key, value)| Some(format!("{}:{}", quoted(key), quoted(value.as_ref()?))))
+            .collect();
+        format!("{{{}}}", parts.join(","))
+    }
+
+    fn read(value: &Value) -> Self {
+        let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+        let place = text("place").filter(|place| place == BRANCH || place == FOLDER);
+        Self { profile: text("profile"), place }
+    }
+}
+
+impl Started {
+    fn read(bytes: &[u8]) -> Self {
+        let mut out = Self::default();
+        let Some(value) = std::str::from_utf8(bytes).ok().and_then(json::parse) else { return out };
+        out.computer = value.get("computer").and_then(Value::as_str).map(str::to_owned);
+        if let Some(Value { kind: Kind::Object(members), .. }) = value.get("projects") {
+            for member in members {
+                out.projects.insert(member.name.clone(), Last::read(&member.value));
+            }
+        }
+        out
+    }
+
+    fn text(&self) -> String {
+        let rows: Vec<String> = self.projects.iter().map(|(root, last)| format!("{}:{}", quoted(root), last.json())).collect();
+        let computer = self.computer.as_ref().map(|profile| format!(r#""computer":{},"#, quoted(profile))).unwrap_or_default();
+        format!("{{\"version\":1,{computer}\"projects\":{{{}}}}}\n", rows.join(","))
+    }
+
+    /// What the row of the project at `root` adds to a list: nothing where
+    /// nothing was started there.
+    pub fn row(&self, root: &str) -> String {
+        self.projects.get(root).filter(|last| last.profile.is_some() || last.place.is_some()).map(|last| format!(r#","lastStart":{}"#, last.json())).unwrap_or_default()
+    }
+
+    /// What a list says of the computer: the profile last started there,
+    /// or nothing yet; that it says it at all tells that it notes starts.
+    pub fn computer(&self) -> String {
+        let last = Last { profile: self.computer.clone(), place: None };
+        format!(r#","lastStart":{}"#, last.json())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_is_named_by_its_profile_whatever_word_it_was_made_with() {
+        for (first, id) in [
+            ("claude", Some("claude")),
+            ("/opt/bin/codex", Some("codex")),
+            ("agent:claude@work", Some("claude@work")),
+            ("chat:claude", Some("claude")),
+            ("chat:antigravity", Some("agy")),
+            ("chat:claude@work", Some("claude@work")),
+            ("/bin/zsh", None),
+            ("vim", None),
+        ] {
+            assert_eq!(word(first).as_deref(), id, "{first}");
+        }
+    }
+
+    #[test]
+    fn what_is_kept_reads_back_and_a_tab_keeps_the_place() {
+        let mut all = Started::default();
+        all.projects.insert("/work/orbit".into(), Last { profile: Some("claude@work".into()), place: Some(BRANCH.into()) });
+        all.projects.insert("/work/atlas \"x\"".into(), Last { profile: Some(String::new()), place: None });
+        all.computer = Some("claude@work".into());
+        assert_eq!(Started::read(all.text().as_bytes()), all);
+        assert_eq!(all.row("/work/orbit"), r#","lastStart":{"profile":"claude@work","place":"branch"}"#);
+        assert_eq!(all.row("/work/atlas \"x\""), r#","lastStart":{"profile":""}"#);
+        assert_eq!(all.row("/work/other"), "");
+        assert_eq!(all.computer(), r#","lastStart":{"profile":"claude@work"}"#);
+        assert_eq!(Started::default().computer(), r#","lastStart":{}"#);
+        // A place that is not one of the two is none.
+        let odd = Started::read(br#"{"version":1,"projects":{"/a":{"place":"elsewhere","profile":"pi"}}}"#);
+        assert_eq!(odd.projects["/a"], Last { profile: Some("pi".into()), place: None });
+    }
+}

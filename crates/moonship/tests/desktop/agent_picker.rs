@@ -15,17 +15,15 @@ const DOWN: u16 = 0x7d;
 const UP: u16 = 0x7e;
 
 /// A window on this computer, which has Claude Code with a second profile,
-/// Work, whose program tells what its plan has left and which adds an
-/// argument of its own, and Codex.
+/// Work, signed in in a folder of its own, whose program tells what its
+/// plan has left and which adds an argument of its own, and Codex.
 fn window(host: &Client) -> App {
     claude(&host.0);
     agent(&host.0, "codex");
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
-    // Work signs in apart: one of the same folder and variables is one
-    // reading of the plan, whichever program reads it.
-    let work = format!("[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nprogram = {}\narguments = --chrome\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
-    std::fs::create_dir_all(host.0.join(".config/moonship/homes/claude-work")).unwrap();
+    let work = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
     std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     std::fs::write(host.0.join("config/profiles"), work).unwrap();
     terminal_in(host, "Orbit", "Shell");
     let mut app = App::start(host, &["app", "--control"]);
@@ -104,9 +102,12 @@ fn choosing_a_profile_its_model_and_effort_with_keys_and_presses() {
     reads(&mut app, "pick 1 ", " chosen Claude Code · Work | 24%");
     see(&mut app, "\npicker-left 1 warning\n");
     // Flush with the composer, 6 points under it and as wide: in pixels,
-    // two to a point.
+    // two to a point. Its foot has no Agents…: Edit profile… and New
+    // profile… are its doors there.
     let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     assert_eq!(card[..3], [300, 452, 1280], "{card:?}");
+    see(&mut app, "\npicker-meter ");
+    assert!(!app.scene().contains("\nbutton picker-agents "), "{}", app.scene());
     // Its model and effort columns, from what is chosen; under them what
     // it starts with besides.
     until(|| column(&mut app, "model").first().map(String::as_str) == Some("Default"));
@@ -191,9 +192,9 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
     let starts = rect_after_words(&line(&mut app, "picker-starts line "), 2);
     let edit = rect_after_words(&line(&mut app, "button picker-edit "), 2);
     assert!(inside(edit, starts) && edit[0] + edit[2] > starts[0] + starts[2] - 2 * 16, "{edit:?} at the end of {starts:?}");
-    // Codex: nothing extra; Keys: one variable and no arguments.
+    // Codex: no extra arguments; Keys: one variable and no arguments.
     app.pick("Codex");
-    reads(&mut app, "picker-starts line ", " none |  | nothing extra | ");
+    reads(&mut app, "picker-starts line ", " none |  | no extra arguments | ");
     app.pick("Codex · Keys");
     reads(&mut app, "picker-starts line ", " none |  | 1 variable | Variables: OPENAI_BASE_URL");
     // Over the words the pointer stays an arrow; over Edit profile… it is
@@ -219,11 +220,136 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
         send_key(&mut app, ESCAPE, 0);
         !app.scene().contains("\nagents page ")
     });
-    // New profile… opens its form for the agent highlighted: Codex.
+    // New profile… opens its form for the agent of the profile the picker
+    // opened on: Codex.
     choose(&mut app, "codex@keys - -");
     app.click("button picker-add");
     see(&mut app, "\nagents page ");
     reads(&mut app, "button agents-new-agent local.codex ", " chosen | Codex");
+}
+
+/// Presses ↓ until the keys are where `keys` says, a dozen times at most.
+#[track_caller]
+fn down_to(app: &mut App, keys: &str) {
+    for _ in 0..12 {
+        if app.scene().contains(&format!("\npicker-keys {keys}\n")) {
+            return;
+        }
+        send_key(app, DOWN, 0);
+    }
+    see(app, &format!("\npicker-keys {keys}\n"));
+}
+
+#[test]
+fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_goes_through_them() {
+    let host = Client::new();
+    let mut app = window(&host);
+    // Under the composer: ↓ past Terminal only is New profile…, which
+    // chooses nothing; ↑ goes back to the row. On either, no profile is
+    // lit: the right side is one pane that says what it is, with no foot
+    // under it.
+    choose(&mut app, "codex - -");
+    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "*Codex", "Terminal only"]);
+    down_to(&mut app, "new-profile");
+    chosen(&mut app, "- - -");
+    reads(&mut app, "picker-pane says ", " | Another sign-in, program or set of arguments for an agent.");
+    send_key(&mut app, UP, 0);
+    see(&mut app, "\npicker-keys agent\n");
+    chosen(&mut app, "- - -");
+    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "Codex", "*Terminal only"]);
+    reads(&mut app, "picker-pane says ", " | A Terminal in the workspace. No agent starts.");
+    let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    let pane: Vec<i32> = line(&mut app, "picker-pane says ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    assert_eq!(pane[1] + pane[3], card[1] + card[3], "{pane:?} {card:?}");
+    assert!(column(&mut app, "model").is_empty() && !app.scene().contains("\npicker-starts ") && !app.scene().contains("\nbutton picker-edit "), "{}", app.scene());
+    // Return on it opens the form of a new profile, for the agent of the
+    // profile the picker opened on: Codex, though the keys came from
+    // Terminal only.
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys new-profile\n");
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents page ");
+    see(&mut app, "\nagents-field add ");
+    reads(&mut app, "button agents-new-agent local.codex ", " chosen | Codex");
+    assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
+    until(|| {
+        send_key(&mut app, ESCAPE, 0);
+        !app.scene().contains("\nagents page ")
+    });
+    // ↓ past the last model is Edit profile…, the model chosen held; ↑
+    // goes back to it, and Return there opens Work on the Agents page,
+    // the caret in its Arguments.
+    choose(&mut app, "claude@work claude-haiku-5-5 high");
+    until(|| !column(&mut app, "model").is_empty());
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys model\n");
+    down_to(&mut app, "edit-profile");
+    let last = column(&mut app, "model").last().cloned().unwrap_or_default();
+    assert!(last.starts_with('*'), "the last model holds: {:?}", column(&mut app, "model"));
+    send_key(&mut app, UP, 0);
+    see(&mut app, "\npicker-keys model\n");
+    assert_eq!(column(&mut app, "model").last(), Some(&last));
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys edit-profile\n");
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents page ");
+    until(|| line(&mut app, "agents-account local.claude@work ").contains(" chosen | "));
+    let field = line(&mut app, "agents-field arguments ");
+    assert!(field.contains(" focused") && field.ends_with(" | --chrome"), "{}", app.scene());
+    until(|| {
+        send_key(&mut app, ESCAPE, 0);
+        !app.scene().contains("\nagents page ")
+    });
+    // From the efforts too; ← leaves the door for the column it is in.
+    choose(&mut app, "claude@work claude-haiku-5-5 high");
+    until(|| !column(&mut app, "effort").is_empty());
+    send_key(&mut app, RIGHT, 0);
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys effort\n");
+    down_to(&mut app, "edit-profile");
+    send_key(&mut app, LEFT, 0);
+    see(&mut app, "\npicker-keys effort\n");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    // Under "+": ↓ past the last profile is New profile…, whose form is
+    // for the agent of the profile "+" opened on, not of the row the keys
+    // came from.
+    app.new_tab();
+    see(&mut app, "\nagent-picker open ");
+    until(|| app.scene().contains("\nbutton picker-add "));
+    assert!(app.picks().iter().any(|row| row.starts_with("*Claude Code | ")), "{:?}", app.picks());
+    down_to(&mut app, "new-profile");
+    assert!(app.picks().last().is_some_and(|row| row == "*Codex"), "{:?}", app.picks());
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents page ");
+    reads(&mut app, "button agents-new-agent local.claude ", " chosen | Claude Code");
+}
+
+#[test]
+fn where_the_model_chosen_offers_no_efforts_its_column_holds_the_one_default_sent_and_nothing_to_press() {
+    let host = Client::new();
+    let mut app = window(&host);
+    choose(&mut app, "claude@work - -");
+    until(|| !column(&mut app, "model").is_empty());
+    // Default for the model: the effort is the model's own, said once.
+    assert_eq!(column(&mut app, "model").first().map(String::as_str), Some("*Default"));
+    assert_eq!(column(&mut app, "effort"), ["*Default"]);
+    see(&mut app, "\npicker-effort 0 ");
+    // The arrows do not reach it, and a press on it does nothing.
+    send_key(&mut app, RIGHT, 0);
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys model\n");
+    let [x, y, w, h] = rect_after_words(&line(&mut app, "picker-effort 0 "), 2);
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    assert_eq!(app.ask("pointer").trim(), "ok arrow");
+    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
+    see(&mut app, "\npicker-keys model\n");
+    chosen(&mut app, "claude@work - -");
+    // The next model offers its efforts again, to be pressed.
+    send_key(&mut app, DOWN, 0);
+    until(|| column(&mut app, "effort").len() > 1 && column(&mut app, "effort")[0] == "*Default");
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys effort\n");
 }
 
 #[test]
@@ -279,10 +405,14 @@ fn work_chat(host: &Client) -> App {
     let wrapper = format!("#!/bin/sh\ncase \" $* \" in *' --no-session-persistence '*) exec '{}' \"$@\";; esac\nexec '{}' \"$@\"\n", usage.display(), chat.display());
     install_in(host, "work-claude", &wrapper);
     std::fs::create_dir_all(host.0.join("config")).unwrap();
-    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\n", host.0.join("work-claude").display())).unwrap();
+    // Work signs in in a folder of its own: its plan is not the agent's.
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\n", host.0.join("work-claude").display())).unwrap();
     terminal_in(host, "Orbit", "Shell");
     let orbit = host.0.join("Orbit").canonicalize().unwrap();
-    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    let trusted = format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display());
+    std::fs::write(host.0.join(".claude.json"), &trusted).unwrap();
+    std::fs::write(host.0.join(".claude-work/.claude.json"), &trusted).unwrap();
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
@@ -405,13 +535,13 @@ fn the_pages_chip_the_plus_and_a_chats_chip_open_the_one_picker_each_in_its_use(
     assert_eq!(pickers(&mut app), 1, "{}", app.scene());
     reads(&mut app, "picker-held ", &format!("picker-held {id} Claude Code | Work | Max plan"));
     // One caret: while a picker stands, the chat's composer shows none,
-    // under "+" too.
-    assert!(!app.scene().contains("\ntalk-caret "), "{}", app.scene());
+    // under "+" too, from the frame after the picker came.
+    until(|| !app.scene().contains("\ntalk-caret "));
     send_key(&mut app, ESCAPE, 0);
     until(|| pickers(&mut app) == 0);
     see(&mut app, &format!("\ntalk-caret {id} "));
     app.new_tab();
-    assert!(!app.scene().contains("\ntalk-caret "), "{}", app.scene());
+    until(|| !app.scene().contains("\ntalk-caret "));
     send_key(&mut app, ESCAPE, 0);
     until(|| pickers(&mut app) == 0);
     see(&mut app, &format!("\ntalk-caret {id} "));

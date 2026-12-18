@@ -31,6 +31,8 @@ pub(super) struct Starting {
     /// The pictures and files that were on it, by their paths: for as long
     /// as the window is open, never in the file.
     files: Vec<String>,
+    /// The profile chosen on it by hand, the same: it comes back with them.
+    chosen: Option<String>,
     starts: Vec<Start>,
     count: u64,
     /// Tells the window the Terminal of the one it waits for.
@@ -43,6 +45,11 @@ pub(super) struct Starting {
     /// The page asked for pictures and files with its "+": they go with
     /// its words, also once it is put away.
     asked_files: bool,
+    /// The page is up because the window had nothing else to show; and it
+    /// was left for something that is not shown yet, so it does not come
+    /// back before something was.
+    auto: bool,
+    declined: bool,
 }
 
 impl Starting {
@@ -118,7 +125,7 @@ impl Viewer {
             return;
         }
         if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
-            self.compose(view, source, false);
+            self.compose(view, Some(source), false);
         } else if bar.projects.ready {
             self.want_folder(view, Wanted::Card);
         } else if let Some(reason) = bar.projects.error.clone() {
@@ -136,7 +143,7 @@ impl Viewer {
         let here = ws.linked();
         let source = if here { Some(ws) } else { bar.projects.main(&ws.root) };
         if let Some(source) = source.map(|ws| Source::of(ws, bar)) {
-            self.compose(view, source, here);
+            self.compose(view, Some(source), here);
         }
     }
 
@@ -145,13 +152,13 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let of = bar.projects.main(project).or_else(|| bar.projects.workspaces.iter().find(|ws| ws.root == project));
         match of.map(|ws| Source::of(ws, bar)) {
-            Some(source) => self.compose(view, source, false),
+            Some(source) => self.compose(view, Some(source), false),
             // Not known any more: the card asks for the project itself.
             None => self.new_selected_workspace(view),
         }
     }
 
-    fn compose(&mut self, view: View, source: Source, here: bool) {
+    fn compose(&mut self, view: View, source: Option<Source>, here: bool) {
         let Some(bar) = &self.bar else { return };
         // On a computer that was lost the card says so, and what is written
         // on it can be started once that is back.
@@ -168,7 +175,9 @@ impl Viewer {
             return;
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
-        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat));
+        let chosen = self.starting.chosen.take();
+        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen));
+        self.starting.auto = false;
         self.pressed = None;
         view.request_frame();
     }
@@ -177,6 +186,9 @@ impl Viewer {
     fn put_card_away(&mut self, view: View) {
         if self.starting.card.is_some() {
             self.close_page_picker(view);
+        }
+        if std::mem::take(&mut self.starting.auto) {
+            self.starting.declined = self.bar.as_ref().is_some_and(Bar::nothing);
         }
         if let Some(mut card) = self.starting.card.take() {
             card.settle();
@@ -187,6 +199,7 @@ impl Viewer {
             }
             self.starting.files = card.paths();
             self.starting.draft = card.composer.text().to_owned();
+            self.starting.chosen = card.chosen_by_hand();
         }
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
@@ -216,6 +229,9 @@ impl Viewer {
         });
         if adding.is_ok() {
             self.starting.adding = Some((wanted, connection, rx));
+            if let (Wanted::Card, Some(card)) = (wanted, &mut self.starting.card) {
+                card.adding_folder();
+            }
         }
     }
 
@@ -231,8 +247,14 @@ impl Viewer {
                 }
                 let source = self.bar.as_ref().map(|bar| Source::of(&ws, bar));
                 match (&mut self.starting.card, wanted, source) {
-                    (Some(card), Wanted::Card, Some(source)) => card.change(view, Change::Project(source)),
-                    (None, Wanted::Card, Some(source)) => self.compose(view, source, false),
+                    (Some(card), Wanted::Card, Some(source)) => {
+                        card.change(view, Change::Project(source));
+                        // Return was pressed while it was read: it starts now.
+                        if card.take_waiting() {
+                            self.start_card(view);
+                        }
+                    }
+                    (None, Wanted::Card, Some(source)) => self.compose(view, Some(source), false),
                     (_, Wanted::Project, _) => self.resume_or_open(view, &ws),
                     (_, Wanted::Card, None) => {}
                 }
@@ -351,7 +373,8 @@ impl Viewer {
                             card.edit_setup();
                         }
                     }
-                    Some(Command::CloseTerminal) if self.starting.folders.take().is_none() => self.put_card_away(view),
+                    // With nothing behind it, the page stays.
+                    Some(Command::CloseTerminal) if self.starting.folders.take().is_none() && !self.nothing_behind() => self.put_card_away(view),
                     Some(Command::CloseTerminal) => {}
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
@@ -408,15 +431,26 @@ impl Viewer {
         let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         let outcome = card.input(view, event, bar, room);
         self.copy_told(view, event);
+        let nothing_behind = self.nothing_behind();
         let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         if let Event::Mouse(mouse) = event
             && mouse.kind == MouseKind::Moved
         {
             view.tool_tip(card.tip(mouse.x, mouse.y, bar, room).as_deref());
         }
+        let (unplaced, adding) = (card.source.is_none(), card.adding());
+        let route = card.connection.clone();
         match outcome {
             new_workspace::Outcome::Stay => {}
+            // With nothing behind it, the page stays.
+            new_workspace::Outcome::Close if nothing_behind => {}
             new_workspace::Outcome::Close => self.put_card_away(view),
+            // Without a project, its chip asks for the folder.
+            new_workspace::Outcome::Menu(Part::Project, _) if unplaced => {
+                if !adding {
+                    self.want_folder(view, Wanted::Card);
+                }
+            }
             new_workspace::Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
             new_workspace::Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
             new_workspace::Outcome::Start => self.start_card(view),
@@ -428,7 +462,6 @@ impl Viewer {
                 }
             }
             new_workspace::Outcome::Resume(conversation) => {
-                let route = card.connection.clone();
                 self.put_card_away(view);
                 self.resume_conversation(view, route, conversation, None);
             }
@@ -468,6 +501,16 @@ impl Viewer {
         if self.starting.card.is_some() {
             self.close_page_picker(view);
         }
+        // Without a project, Return asks for its folder first; while that
+        // is read, it waits, and starts once it is.
+        if let Some(card) = self.starting.card.as_mut().filter(|card| card.source.is_none()) {
+            if card.adding() {
+                card.wait_for_folder();
+                view.request_frame();
+                return;
+            }
+            return self.want_folder(view, Wanted::Card);
+        }
         let (Some(card), Some(_)) = (self.starting.card.take(), &self.bar) else { return };
         let mut order = card.order();
         // As a chat where the card says so and the computer can; a profile
@@ -494,12 +537,12 @@ impl Viewer {
             .flatten();
         // A computer of before 0.27 is told no arguments for a new
         // workspace, nor is an agent of before profiles: they are never
-        // dropped unsaid. A tab of an account in the project's folder takes
+        // dropped unsaid. A tab of a profile in the project's folder takes
         // them there too.
         let untaken = card.arguments_untaken(self.fleet.older(card.connection.name()));
         if !order.arguments.is_empty() && (profile.is_none() || untaken.is_some() && tab.is_none()) {
             let mut card = card;
-            let says = untaken.map_or_else(|| "Arguments for one start go with an account of an agent: choose one in the picker, or take them out there.".into(), |untaken| format!("{untaken}: take them out in the picker, or start a tab in the project folder."));
+            let says = untaken.map_or_else(|| "Arguments for one start go with a profile of an agent: choose one in the picker, or take them out there.".into(), |untaken| format!("{untaken}: take them out in the picker, or start a tab in the project folder."));
             card.refused(says);
             self.starting.card = Some(card);
             view.request_frame();
@@ -557,7 +600,7 @@ impl Viewer {
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
         let Some(source) = bar.projects.main(&ws.root).map(|ws| Source::of(ws, bar)) else { return };
         if self.starting.card.is_none() {
-            self.compose(view, source, false);
+            self.compose(view, Some(source), false);
         }
         if let Some(card) = &mut self.starting.card {
             card.edit_setup();
@@ -571,7 +614,7 @@ impl Viewer {
             && let Some(bar) = &self.bar
             && let Some(source) = bar.projects.workspaces.iter().find(|ws| ws.id == id).map(|ws| Source::of(ws, bar))
         {
-            self.compose(view, source, false);
+            self.compose(view, Some(source), false);
         }
     }
 
@@ -606,6 +649,54 @@ impl Viewer {
         let says = start.failed().unwrap_or_default().to_owned();
         self.starting.card = Some(NewWorkspace::again(view, bar, self.connection.clone(), start.order, says));
         view.request_frame();
+    }
+
+    /// Whether the window would show nothing without the page.
+    fn nothing_behind(&self) -> bool {
+        self.bar.as_ref().is_some_and(Bar::nothing)
+    }
+
+    /// A window with nothing to show shows the page, on the project in
+    /// front or used last, or, with none, on none: its folder is asked for.
+    /// What comes to be shown puts that page away, its words kept; and
+    /// once it was left for something still to come it waits for that.
+    pub(super) fn tend_empty(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        // A project forgotten while the page is on it: the page goes on
+        // with the one in front or used last, or with none.
+        if bar.projects.ready
+            && let Some(card) = &mut self.starting.card
+            && card.follow_list(view, bar, || bar.creation_source().map(|ws| Source::of(ws, bar)))
+        {
+            view.request_frame();
+        }
+        let nothing = bar.nothing();
+        if !nothing {
+            self.starting.declined = false;
+            if self.starting.auto && self.starting.card.is_some() {
+                self.put_card_away(view);
+            }
+            return;
+        }
+        let calm = bar.projects.ready
+            && !self.starting.declined
+            && self.starting.card.is_none()
+            && self.starting.folders.is_none()
+            && self.starting.adding.is_none()
+            && self.starting.awaited.is_none()
+            && !self.starting.underway()
+            && self.project_actions.startup.is_none()
+            && !self.opening()
+            && !self.has_dialog()
+            && !self.connection.retired()
+            && !self.connection.disconnected()
+            && !self.connection.stale();
+        if !calm {
+            return;
+        }
+        let source = bar.creation_source().map(|ws| Source::of(ws, bar));
+        self.compose(view, source, false);
+        self.starting.auto = self.starting.card.is_some();
     }
 
     /// Takes what came in from the workers.

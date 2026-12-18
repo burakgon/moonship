@@ -203,6 +203,8 @@ impl Snapshot {
         let home = crate::review::workspaces::home();
         // What each project's main checkout would run in a new workspace.
         let saved = super::setup::load();
+        // What each project was last started with, and the computer.
+        let started = super::started::load();
         let list = |of: &Self| {
             let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -220,6 +222,10 @@ impl Snapshot {
                     && let Some(state) = super::setup::state(root, saved.get(root))
                 {
                     flags += &format!(r#","setup":{}"#, state.json());
+                }
+                // On the row of the project's own folder, as its setup.
+                if of.titles && !w.additional && checkout.as_ref().is_none_or(|(root, _)| *root == w.folder) {
+                    flags += &started.row(&w.folder);
                 }
                 w.json(ids, &flags, checkout.as_ref())
             }).collect();
@@ -246,6 +252,9 @@ impl Snapshot {
                 let installed: Vec<_> = crate::agents::OFFERED.into_iter().filter(|agent| available.iter().any(|name| name == agent.name())).collect();
                 let profiles = crate::profiles::read().json(&installed);
                 whole += &format!(",{}", &profiles[1..profiles.len() - 1]);
+                // Since 0.27 what was last started there, by the profile:
+                // that it says it at all tells that it notes starts.
+                whole += &started.computer();
             }
         }
         whole.push('}');

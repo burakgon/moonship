@@ -19,8 +19,9 @@ impl Viewer {
     }
 
     /// Opens the picker of "+" under it, on the computer in front and the
-    /// account started last from this window; or puts it away where it
-    /// shows already.
+    /// profile the project in front was last started with, as its computer
+    /// tells; else the one started last from this window. Or puts it away
+    /// where it shows already.
     pub(super) fn open_agent_picker(&mut self, view: View) {
         view.request_frame();
         if self.agent_picker.take().is_some_and(|picker| matches!(picker.use_, Use::Open { .. })) {
@@ -31,7 +32,11 @@ impl Viewer {
         let under = bar.place_of(Button::Add).unwrap_or(Rect { x: self.size.0 as i32 / 3, y: (60. * self.glyphs.scale) as i32, width: 0, height: 0 });
         let connection = self.connection.clone();
         let offers = self.offers_of(&connection);
-        let last = self.started_last.get(connection.name()).cloned();
+        let told = bar.projects.last_start.as_ref().and_then(|last| {
+            let root = bar.workspace_in_front().map_or("", |workspace| workspace.root.as_str());
+            last.profile(root, bar.projects.profiles.as_deref().unwrap_or_default())
+        });
+        let last = told.map(str::to_owned).or_else(|| self.started_last.get(connection.name()).cloned());
         self.finding = None;
         self.agent_picker = Some(AgentPicker::open(view, connection, offers, under, last.as_deref(), self.settings.chat));
         self.pressed = None;
