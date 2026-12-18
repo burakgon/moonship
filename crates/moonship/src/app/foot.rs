@@ -404,14 +404,15 @@ impl Foot {
             let ink = quiet(piece);
             let mut x = r.x + p.px(PAD);
             let tile = Rect { x, y: r.y + (r.height - p.px(MARK)) / 2, width: p.px(MARK), height: p.px(MARK) };
-            super::agents::marks::tile(&mut p, tile, Some(plan.agent), theme);
+            super::marks::tile(&mut p, tile, Some(plan.agent), theme);
             x += p.px(MARK + AFTER_MARK);
             if !plan.name.is_empty() {
                 let wide = (Style::Note.wide(&plan.name) * scale).ceil() as i32;
                 p.text(Rect { x, width: wide + 1, ..r }, &plan.name, Style::Note, Align::Start, ink);
                 x += wide + p.px(AFTER_NAME);
             }
-            // The ring is drawn over the views, as a picture: `rings`.
+            let ring = Rect { x, y: r.y + (r.height - p.px(RING)) / 2, width: p.px(RING), height: p.px(RING) };
+            super::marks::ring(&mut p, ring, plan.left / 100., plan.tone, theme);
             x += p.px(RING + AFTER_RING);
             let number = if plan.tone == Tone::Plain { ink } else { new_tab::ink(plan.tone, theme) };
             p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Figure, Align::Start, number);
@@ -436,22 +437,6 @@ impl Foot {
                 p.fill(r, 8., c.hover);
             }
             p.icon(r, Icon::Cup, if lit { c.label } else { c.secondary });
-        }
-    }
-
-    /// The rings of the chips, among the marks over the views: the
-    /// renderer draws a ring as a picture there alone.
-    pub fn rings(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>, scale: f64) {
-        if !self.on {
-            return;
-        }
-        let mut p = Paint { marks, scale };
-        for &(at, r) in &self.laid.chips {
-            let Some(plan) = self.plans.get(at) else { continue };
-            let name = if plan.name.is_empty() { 0 } else { (Style::Note.wide(&plan.name) * scale).ceil() as i32 + p.px(AFTER_NAME) };
-            let x = r.x + p.px(PAD + MARK + AFTER_MARK) + name;
-            let ring = Rect { x, y: r.y + (r.height - p.px(RING)) / 2, width: p.px(RING), height: p.px(RING) };
-            super::agents::marks::ring(&mut p, ring, plan.left / 100., plan.tone, theme);
         }
     }
 
@@ -691,6 +676,25 @@ mod tests {
         // A whole window used is red, and a moment before it not yet.
         let almost = plans_of(left(&[(Kind::Week, "", 99.5)], Some(0)));
         assert_eq!((almost.number(), almost.tone), ("0%".into(), Tone::Warning));
+    }
+
+    #[test]
+    fn a_chip_draws_its_tile_and_ring_by_the_pickers_marks() {
+        use crate::app::theme::{DARK, LIGHT, OLED};
+        let profiles = [profile("claude", Agent::Claude, ""), profile("claude@work", Agent::Claude, "Work"), profile("codex", Agent::Codex, "")];
+        let reading = |id: &str| match id {
+            "claude" => Some(left(&[(Kind::Week, "", 88.)], Some(0))),
+            "claude@work" => Some(left(&[(Kind::Week, "", 19.)], Some(0))),
+            _ => Some(left(&[(Kind::Week, "", 41.)], Some(0))),
+        };
+        let mut foot = Foot::default();
+        foot.tell("local", plans(&profiles, reading));
+        foot.lay_out((2720, 1700), 2., None);
+        for theme in [&OLED, &DARK, &LIGHT] {
+            let mut drawn = Vec::new();
+            foot.marks(None, theme, &mut drawn, 2.);
+            assert_eq!(super::super::agents::rings_and_tiles(&drawn, theme, 2.), (vec![12, 81, 59], vec![Agent::Claude, Agent::Claude, Agent::Codex]));
+        }
     }
 
     fn plans_of(told: Told) -> Plan {

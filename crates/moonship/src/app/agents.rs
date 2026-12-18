@@ -5,6 +5,7 @@
 //! one's too, and the page draws from its answer; an update is the
 //! window's, in a Terminal on that computer.
 use super::{
+    agent_picker,
     connection::Connection,
     new_tab::{self, Profile},
     projects::{array, number, text},
@@ -18,9 +19,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 pub mod limits;
-pub mod marks;
 mod page;
-mod rules;
 pub mod usage;
 
 pub use page::{Outcome, Spot};
@@ -177,6 +176,83 @@ pub fn checked_words(read: u64, now: u64) -> String {
         seconds @ ..86_400 => format!("Checked {} h ago", seconds / 3600),
         seconds => format!("Checked {} d ago", seconds / 86_400),
     }
+}
+
+/// The models an account's select offers, by the picker's rules: Default,
+/// then each its agent lists; one the account names that the list has not,
+/// or while the list is not known, after Default as it is named. Each its
+/// label, whether it holds, and its value.
+pub fn model_offers(listed: Option<&[crate::models::Model]>, model: &str) -> Vec<(String, bool, String)> {
+    let mut choices: Vec<(String, bool, String)> = agent_picker::model_choices(listed.unwrap_or_default(), model).into_iter().map(|choice| (choice.name, choice.holds, choice.value)).collect();
+    if !model.is_empty() && !choices.iter().any(|(_, holds, _)| *holds) {
+        choices.insert(1, (model.to_owned(), true, model.to_owned()));
+    }
+    choices
+}
+
+/// The efforts its select offers, by the picker's rules; of a model the
+/// list has not, Default and the one the account names.
+pub fn effort_offers(agent: Agent, listed: Option<&[crate::models::Model]>, model: &str, effort: &str) -> Vec<(String, bool, String)> {
+    let choices = agent_picker::effort_choices(listed.unwrap_or_default(), agent, model, effort);
+    if choices.is_empty() && !effort.is_empty() {
+        return vec![("Default".to_owned(), false, String::new()), (crate::models::effort_label(effort), true, effort.to_owned())];
+    }
+    choices.into_iter().map(|choice| (choice.name, choice.holds, choice.value)).collect()
+}
+
+/// What a model's select says: the label of the one that holds.
+pub fn model_label(listed: Option<&[crate::models::Model]>, model: &str) -> String {
+    model_offers(listed, model).into_iter().find(|(_, holds, _)| *holds).map_or_else(|| "Default".to_owned(), |(label, ..)| label)
+}
+
+/// What `drawn` has of rings and tiles, each found as `marks::ring` and
+/// `marks::tile`, the picker's, draw them at its place: the share of each
+/// ring, and the agent of each tile. Panics at one drawn otherwise.
+#[cfg(test)]
+pub(crate) fn rings_and_tiles(drawn: &[super::renderer::Mark<'_>], theme: &super::theme::Theme, scale: f64) -> (Vec<u8>, Vec<Agent>) {
+    use super::{card::Paint, icons::Icon, marks, renderer::Mark, sidebar::Rect};
+    let said = |marks: &[Mark<'_>]| marks.iter().map(|mark| format!("{mark:?}")).collect::<Vec<_>>();
+    // A tile's shape, its fill and its glyph, without their colours: that
+    // of an agent not installed is drawn so and then halved.
+    let shape = |mark: &Mark<'_>| match mark {
+        Mark::Rect { x, y, width, height, radius, .. } => format!("rect {x} {y} {width} {height} {radius}"),
+        Mark::Icon { icon, side, x, y, .. } => format!("icon {icon:?} {side} {x} {y}"),
+        other => format!("{other:?}"),
+    };
+    let all = said(drawn);
+    let (mut rings, mut tiles) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    while at < drawn.len() {
+        match &drawn[at] {
+            Mark::Icon { icon: Icon::Share(100), side, x, y, .. } => {
+                let place = Rect { x: *x, y: *y, width: i32::from(*side), height: i32::from(*side) };
+                let share = match drawn.get(at + 1) {
+                    Some(Mark::Icon { icon: Icon::Share(n), x: over, y: under, .. }) if (over, under) == (x, y) => *n,
+                    _ => 0,
+                };
+                let as_drawn = [marks::Tone::Plain, marks::Tone::Warning, marks::Tone::Error].into_iter().find_map(|tone| {
+                    let mut ring = Vec::new();
+                    marks::ring(&mut Paint { marks: &mut ring, scale }, place, f32::from(share) / 100., tone, theme);
+                    (all.get(at..at + ring.len()) == Some(&said(&ring)[..])).then_some(ring.len())
+                });
+                let Some(took) = as_drawn else { panic!("a ring not as marks::ring draws it, at {at}: {:?}", &all[at..(at + 2).min(all.len())]) };
+                rings.push(share);
+                at += took;
+                continue;
+            }
+            Mark::Icon { icon, .. } if crate::agents::OFFERED.iter().any(|agent| Icon::agent(agent.name()) == *icon) => {
+                let agent = crate::agents::OFFERED.into_iter().find(|agent| Icon::agent(agent.name()) == *icon).unwrap();
+                let Some(Mark::Rect { x, y, width, height, .. }) = at.checked_sub(1).map(|before| &drawn[before]) else { panic!("a glyph with no tile, at {at}: {}", all[at]) };
+                let mut tile = Vec::new();
+                marks::tile(&mut Paint { marks: &mut tile, scale }, Rect { x: *x, y: *y, width: i32::from(*width), height: i32::from(*height) }, Some(agent), theme);
+                assert_eq!(drawn[at - 1..=at].iter().map(shape).collect::<Vec<_>>(), tile.iter().map(shape).collect::<Vec<_>>(), "a tile not as marks::tile draws it");
+                tiles.push(agent);
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    (rings, tiles)
 }
 
 /// What "Update N agents" says.
@@ -865,13 +941,13 @@ impl Agents {
         let models = self.sections[section].connection.models(profile.agent.name());
         match change {
             Change::Model(model) => {
-                let effort = rules::effort_after(profile.agent, models.as_deref().map(Vec::as_slice), &model, &profile.effort);
+                let effort = agent_picker::effort_after(models.as_deref().map_or(&[][..], Vec::as_slice), profile.agent, &model, &profile.effort);
                 let mut words = vec![vec!["set".to_owned(), id.to_owned(), "model".to_owned(), model.clone()]];
                 if effort != profile.effort {
                     words.push(vec!["set".to_owned(), id.to_owned(), "effort".to_owned(), effort]);
                 }
                 if model != profile.model || words.len() > 1 {
-                    let shown = rules::model_label(models.as_deref().map(Vec::as_slice), &model);
+                    let shown = model_label(models.as_deref().map(Vec::as_slice), &model);
                     self.queue(id, Control::Model, words, false, shown, waker);
                 }
             }
@@ -1003,8 +1079,8 @@ impl Agents {
         let models = section.connection.models(profile.agent.name());
         let listed = models.as_deref().map(Vec::as_slice);
         match effort {
-            true => rules::efforts(profile.agent, listed, &profile.model, &profile.effort),
-            false => rules::models(listed, &profile.model),
+            true => effort_offers(profile.agent, listed, &profile.model, &profile.effort),
+            false => model_offers(listed, &profile.model),
         }
     }
 

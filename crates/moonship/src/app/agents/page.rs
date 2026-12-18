@@ -3,6 +3,7 @@
 //! the chosen one on the left and what the chosen account is on the right.
 use super::super::{
     card::{self, Paint, tint},
+    marks,
     glyphs::Style,
     icons::Icon,
     new_tab::{self, Profile, Told, Tone},
@@ -11,7 +12,7 @@ use super::super::{
     text_field::visible,
     theme::{Rgb, Theme},
 };
-use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, EARLIER, End, MISSING, Pick, Section, UPDATE, UPDATING, has_login, limits, marks, rules};
+use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, EARLIER, End, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label};
 use crate::agents::Agent;
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
@@ -827,13 +828,13 @@ impl Agents {
         let models = section.connection.models(profile.agent.name());
         let listed = models.as_deref().map(Vec::as_slice);
         let row = set(&mut parts, &mut y, "Model and effort");
-        let model = self.on_its_way(Control::Model).map_or_else(|| rules::model_label(listed, &profile.model), str::to_owned);
+        let model = self.on_its_way(Control::Model).map_or_else(|| model_label(listed, &profile.model), str::to_owned);
         let select_w = |words: &str| wide(Style::Quiet, words, scale) + px(10. + 8. + 10. + 9.);
         let m = centred(row, select_w(&model).min(row.width), CONTROL);
         parts.push((Part::Select(Control::Model, model, None), m));
-        let efforts = rules::efforts(profile.agent, listed, &profile.model, &profile.effort);
+        let efforts = effort_offers(profile.agent, listed, &profile.model, &profile.effort);
         if efforts.len() > 1 || !profile.effort.is_empty() || self.on_its_way(Control::Effort).is_some() {
-            let effort = self.on_its_way(Control::Effort).map_or_else(|| rules::effort_words(&profile.effort), str::to_owned);
+            let effort = self.on_its_way(Control::Effort).map_or_else(|| crate::models::effort_label(&profile.effort), str::to_owned);
             let e = Rect { x: m.x + m.width + px(6.), width: select_w(&effort).min((row.x + row.width - m.x - m.width - px(6.)).max(0)), ..m };
             parts.push((Part::Select(Control::Effort, effort, None), e));
         }
@@ -1145,7 +1146,7 @@ impl Agents {
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Rect {
         let layout = self.lay_out(size, scale);
         let c = &theme.chrome;
-        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., marks::scrim(theme)));
+        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., scrim(theme)));
         sheet_frame(layout.sheet, RADIUS, scale, theme, marks);
         let mut p = Paint { marks, scale };
         let mut caret = Rect::default();
@@ -1238,7 +1239,8 @@ impl Agents {
                     end = ring.x - p.px(6.);
                 } else if section.connection.asking_usage(&profile.id) {
                     let ring = Rect { x: end - p.px(14.), y: r.y + (r.height - p.px(14.)) / 2, width: p.px(14.), height: p.px(14.) };
-                    marks::track(&mut p, ring, theme);
+                    // The track alone, while it is asked.
+                    marks::ring(&mut p, ring, 0., Tone::Plain, theme);
                     end = ring.x - p.px(6.);
                 }
                 if Self::row_behind(section, profile) {
@@ -1553,6 +1555,15 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
     }
 }
 
+/// What dims the window under the Agents page: the mock-up's scrim.
+fn scrim(theme: &Theme) -> [u8; 4] {
+    match (theme.is_dark(), theme.background == [0, 0, 0]) {
+        (true, true) => [0, 0, 0, 0x9e],
+        (true, false) => [10, 11, 14, 0x8c],
+        (false, _) => [40, 46, 60, 0x47],
+    }
+}
+
 /// A tile, its colours halved where its agent is not installed.
 fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, theme: &Theme) {
     let from = p.marks.len();
@@ -1691,6 +1702,28 @@ mod tests {
         let lines = |pick: Pick| page.second_lines(section, &pick);
         assert_eq!(lines(Pick::Profile("codex".into())), ["Plus · 0.178.0 → 0.179.0", "0.178.0 → 0.179.0", "0.178.0"]);
         assert_eq!(lines(Pick::Missing(Agent::OpenCode))[1], "Not installed");
+    }
+
+    #[test]
+    fn the_page_and_its_popover_draw_rings_and_tiles_by_the_pickers_marks() {
+        use crate::app::theme::{DARK, LIGHT, OLED};
+        let mut page = lab();
+        page.choose(Pick::Profile("claude@work".into()));
+        for theme in [&OLED, &DARK, &LIGHT] {
+            let mut drawn = Vec::new();
+            page.draw((2720, 1700), 2., theme, &mut drawn);
+            let (rings, tiles) = super::super::rings_and_tiles(&drawn, theme, 2.);
+            // A ring of what is left on each row that tells it.
+            assert_eq!(rings, [12, 81, 59]);
+            // A tile on each row and the chosen account's at the top.
+            assert!(tiles.iter().filter(|agent| **agent == Agent::Claude).count() >= 3 && tiles.contains(&Agent::OpenCode), "{tiles:?}");
+            // The popover's blocks: a tile each.
+            let section = &page.sections[0];
+            let popover = super::super::usage::Popover::new("local".into(), "This Mac".into(), section.connection.clone(), section.profiles.clone().unwrap_or_default(), None, Rect { x: 600, y: 1640, width: 200, height: 40 }, 1630);
+            let mut drawn = Vec::new();
+            popover.draw((2720, 1700), 2., theme, &mut drawn);
+            assert_eq!(super::super::rings_and_tiles(&drawn, theme, 2.).1, [Agent::Claude, Agent::Claude, Agent::Codex]);
+        }
     }
 
     #[test]

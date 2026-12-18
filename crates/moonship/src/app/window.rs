@@ -3458,7 +3458,6 @@ impl Viewer {
                 }
             }
             over.extend(bar.over(&self.theme));
-            bar.foot.rings(&self.theme, &mut over, self.glyphs.scale);
             if !waiting {
                 self.talks.draw_cards_over(&self.connection, bar, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
             }

@@ -9,7 +9,7 @@ use super::super::{
     sidebar::Rect,
     theme::Theme,
 };
-use super::marks;
+
 use crate::usage::{Kind, Window};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -168,7 +168,7 @@ pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (
         let share = new_tab::left_of(window).0 / 100.;
         let wide = (f64::from(bar.width) * f64::from(share)).round() as i32;
         if wide > 0 {
-            p.fill(Rect { width: wide.max(high), ..bar }, 4., tint(marks::fill(tone, theme), 0xff));
+            p.fill(Rect { width: wide.max(high), ..bar }, 4., tint(crate::app::marks::stroke(tone, theme), 0xff));
         }
         if let Some(pace) = pace(window, now) {
             let (w, h) = (p.px(2.).max(1), p.px(14.));

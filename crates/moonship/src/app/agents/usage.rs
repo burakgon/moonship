@@ -12,7 +12,8 @@ use super::super::{
     text_field::visible,
     theme::Theme,
 };
-use super::{limits, marks};
+use super::limits;
+use crate::app::marks;
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View};
 
