@@ -44,10 +44,12 @@
 //! "Agents…". Where the model chosen offers no efforts, the effort column
 //! holds the one "Default" sent, not to be pressed.
 //!
-//! In every use it lies inside the window: on its side of what opened it
-//! where it fits there, else on the other side, else over the main area
-//! with its middle scrolling; under "+" inside the main area where that
-//! has room. While it stands, the caret is in it alone.
+//! In every use it lies inside the window: on its side of what opened it,
+//! whole where it fits there, else as high as there is room with its
+//! middle scrolling as long as four rows of its list show; else on the
+//! other side the same way; only then over the main area, its middle
+//! scrolling. Under "+" inside the main area where that has room. While it
+//! stands, the caret is in it alone.
 use super::{
     card::{Paint, tint},
     connection::Connection,
@@ -1102,27 +1104,35 @@ impl AgentPicker {
         if within.width > 0 && within.height > 0 { within } else { Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 } }
     }
 
-    /// Where the card goes from top to bottom, `natural` high: on its side
-    /// of what opened it where it fits there whole, under the composer and
-    /// "+", over the chip; else on the other side; else over the main area
-    /// with eight points of air, as high as there is room for, its middle
-    /// scrolling. Its top, and how high it may be.
-    fn place(&self, natural: i32, size: (usize, usize), scale: f64) -> (i32, i32) {
+    /// Where the card goes from top to bottom, `natural` high: its top, and
+    /// how high it may be. On its side of what opened it, under the
+    /// composer and "+", over the chip of a chat: whole where it fits
+    /// there; else as high as there is room, its middle scrolling between
+    /// its head and its foot, as long as `least` of it shows, four rows of
+    /// its list. Else on the other side by the same two steps. Only then
+    /// over the main area with eight points of air, as high as there is
+    /// room for, its middle scrolling.
+    fn place(&self, natural: i32, least: i32, size: (usize, usize), scale: f64) -> (i32, i32) {
         let px = |n: f64| (n * scale).round() as i32;
         let (high, air) = (size.1 as i32, px(AIR));
-        let below = self.under.y + self.under.height + px(6.);
-        let above = self.under.y - px(if self.use_ == Use::Fixed { 8. } else { 6. }) - natural;
-        let (fits_below, fits_above) = (below + natural <= high - air, above >= air);
-        match (self.use_ == Use::Fixed, fits_above, fits_below) {
-            (true, true, _) | (false, true, false) => (above, natural),
-            (_, _, true) => (below, natural),
-            _ => {
-                let area = self.area(size);
-                let top = (area.y + air).max(air);
-                let bottom = (area.y + area.height - air).min(high - air);
-                (top, natural.min((bottom - top).max(1)))
-            }
+        // Under it six points down; over it six points up, eight over a chip.
+        let under_top = self.under.y + self.under.height + px(6.);
+        let over_bottom = self.under.y - px(if self.use_ == Use::Fixed { 8. } else { 6. });
+        let under = (high - air - under_top, true);
+        let over = (over_bottom - air, false);
+        let sides = if self.use_ == Use::Fixed { [over, under] } else { [under, over] };
+        for (room, below) in sides {
+            let height = match room {
+                room if natural <= room => natural,
+                room if least <= room => room,
+                _ => continue,
+            };
+            return (if below { under_top } else { over_bottom - height }, height);
         }
+        let area = self.area(size);
+        let top = (area.y + air).max(air);
+        let bottom = (area.y + area.height - air).min(high - air);
+        (top, natural.min((bottom - top).max(1)))
     }
 
     /// Lays everything out.
@@ -1184,7 +1194,9 @@ impl AgentPicker {
             (true, true) => agent_high + options_high + px(ARGUMENTS),
         };
         let natural = px(FIND) + middle + px(FOOT);
-        let (y, most) = self.place(natural, size, scale);
+        // Four rows of its list in sight, under the head and over the foot.
+        let least = (px(FIND) + px(PAD) + heading + px(ROW + GAP) * 4 + px(FOOT)).min(natural);
+        let (y, most) = self.place(natural, least, size, scale);
         // While a filter is typed, as high as what it found, its top where
         // it is.
         let found_high = px(2. * PAD) + px(ROW + GAP) * self.found.len().max(1) as i32 - px(GAP);
@@ -1309,7 +1321,8 @@ impl AgentPicker {
         let middle = need(option_rows(model, models.clone(), scale)).max(if effort_column { need(option_rows(effort, efforts.clone(), scale)) } else { 0 }).max(least).max(px(HELD_HIGH));
         let foot = if meters_of(self.held_reading().as_ref()) { px(FOOT) } else { 0 };
         let natural = px(FIND) + middle + foot;
-        let (y, height) = self.place(natural, size, scale);
+        let least = (px(FIND) + px(PAD + HEADING) + px(OPTION + GAP) * 4 + foot).min(natural);
+        let (y, height) = self.place(natural, least, size, scale);
         let card = Rect { x, y, width, height };
         let head = Rect { height: px(FIND), ..card };
         let top = head.y + head.height;
@@ -2525,6 +2538,29 @@ mod tests {
 
     fn said(choices: &[Choice]) -> Vec<String> {
         choices.iter().map(|choice| format!("{}{}", if choice.holds { "*" } else { "" }, choice.name)).collect()
+    }
+
+    #[test]
+    fn it_goes_under_what_opened_it_whole_then_as_high_as_there_is_room_then_over_it_and_only_then_over_the_main_area() {
+        // 342 points high, at least 252 to show four rows of its list, in a
+        // window 980 by 610; under a composer or a chip 40 points high.
+        let place = |use_: Use, y: i32, high: usize| AgentPicker::new(Connection::default(), Offers::default(), use_, Rect { x: 300, y, width: 600, height: 40 }).place(342, 252, (980, high), 1.);
+        // (a) Under it, whole, six points down.
+        assert_eq!(place(Use::Choose, 100, 610), (146, 342));
+        // (b) Under it as high as there is room, to eight points over the
+        // window's end: 316 points, its middle scrolling.
+        assert_eq!(place(Use::Choose, 240, 610), (286, 316));
+        // (c) Under it less than four rows: over it, whole, six points up;
+        // else over it as high as there is room, from eight points down.
+        assert_eq!(place(Use::Choose, 420, 610), (72, 342));
+        assert_eq!(place(Use::Choose, 330, 610), (8, 316));
+        // (d) Neither side: over the main area, eight points from its top.
+        assert_eq!(place(Use::Choose, 150, 400), (8, 342));
+        // The same under "+".
+        assert_eq!(place(Use::Open { wide: false }, 240, 610), (286, 316));
+        // A chat's chip is under the card it opens: over it first.
+        assert_eq!(place(Use::Fixed, 420, 610), (70, 342));
+        assert_eq!(place(Use::Fixed, 100, 610), (146, 342));
     }
 
     #[test]
