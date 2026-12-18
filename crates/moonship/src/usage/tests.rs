@@ -198,7 +198,7 @@ echo "$$" > "$LAB/pids"
 [ "$*" = "usage --json" ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 3
 printf '%s' "$OUT"
 printf '%s' "$ERR" >&2
-[ -n "$SLOW" ] && sleep 300
+if [ -n "$SLOW" ]; then sleep 300 & echo "$$ $!" > "$LAB/pids"; wait; fi
 exit "${CODE:-0}"
 "#;
 }

@@ -15641,6 +15641,7 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
 
 mod chat;
 mod consultations;
+mod usage;
 
 #[cfg(target_os = "linux")]
 fn usage(pid: u32) -> (u64, u64) {
