@@ -1552,14 +1552,13 @@ impl Computers {
                     let _ = writeln!(out, "computers-network {r}{} {label}", focus(&Spot::Network));
                 }
                 if let Some(way) = &layout.way {
-                    let _ = writeln!(out, "computers-way-caption {} {}", way.caption, way_caption());
+                    let _ = writeln!(out, "computers-way-caption network {} {}", way.caption, way_caption());
                     if let Some(r) = way.name {
-                        let _ = writeln!(out, "computers-way {r} {label}");
+                        let _ = writeln!(out, "computers-way network {r} {label}");
                     }
-                    if let (Some((_, first)), Some((_, last))) = (way.lines.first(), way.lines.last()) {
+                    if let (Some((_, first)), Some((_, last)), Some(line)) = (way.lines.first(), way.lines.last(), phone::line(label)) {
                         let r = Rect { height: last.y + last.height - first.y, ..*first };
-                        let said: Vec<&str> = way.lines.iter().map(|(line, _)| line.as_str()).collect();
-                        let _ = writeln!(out, "computers-way-line {r} {}", said.join(" "));
+                        let _ = writeln!(out, "computers-way-line network {r} {line}");
                     }
                 }
                 if let Some(r) = layout.rect(&Spot::Main) {

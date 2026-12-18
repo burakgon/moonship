@@ -1235,8 +1235,11 @@ impl SettingsScreen {
                 let text: Vec<&str> = shown.iter().map(|(text, _)| text.as_str()).collect();
                 let _ = writeln!(out, "setting-line {} {r} {}", laid.row.word(), text.join(" "));
             }
-            if let (Some(r), (Some((words, _)), _)) = (laid.state, skill_says(self.skill.as_ref())) {
-                let _ = writeln!(out, "setting-skill {r} {words}");
+            if let (Some(r), (Some((words, _)), _)) = (laid.state, skill_says(self.skill.as_ref()))
+                && r.y >= form.view.y
+                && r.y + r.height <= form.view.y + form.view.height
+            {
+                let _ = writeln!(out, "setting-skill state {r} {words}");
             }
         }
         if let Some(part) = self.saved_now()

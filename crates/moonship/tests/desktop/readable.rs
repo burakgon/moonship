@@ -93,7 +93,7 @@ fn the_row_of_moonships_skill_says_for_which_agents_it_is_set_up() {
     let open = |app: &mut App| {
         app.ask("settings");
         app.settings_to_end();
-        see(app, "\nsetting-skill ");
+        see(app, "\nsetting-skill state ");
         app.scene()
     };
     let close = |app: &mut App| {
@@ -101,21 +101,21 @@ fn the_row_of_moonships_skill_says_for_which_agents_it_is_set_up() {
         until(|| !app.scene().contains("\nsetting card "));
     };
     let scene = open(&mut app);
-    assert_eq!(says(&scene, "setting-skill ").as_deref(), Some("Not set up"));
+    assert_eq!(says(&scene, "setting-skill state ").as_deref(), Some("Not set up"));
     assert!(scene.lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Set Up…")), "{scene}");
     assert_eq!(says(&scene, "setting-line moonships-skill-and-hook ").as_deref(), Some("Tells Claude Code and Codex how to use Moonship from a Terminal."));
     // The state stands left of the button, in the row's middle.
-    let (state, button) = (rect_of(&scene, "setting-skill "), rect_of(&scene, "setting agents "));
+    let (state, button) = (rect_of(&scene, "setting-skill state "), rect_of(&scene, "setting agents "));
     assert!(state[0] + state[2] <= button[0] && (state[1] + state[3] / 2 - (button[1] + button[3] / 2)).abs() <= 1, "{scene}");
     close(&mut app);
     host.ok(&["skill", "setup", "--agent", "claude"]);
     let scene = open(&mut app);
-    assert_eq!(says(&scene, "setting-skill ").as_deref(), Some("Set up for Claude Code"));
+    assert_eq!(says(&scene, "setting-skill state ").as_deref(), Some("Set up for Claude Code"));
     assert!(scene.lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Set Up…")), "{scene}");
     close(&mut app);
     host.ok(&["skill", "setup"]);
     let scene = open(&mut app);
-    assert_eq!(says(&scene, "setting-skill ").as_deref(), Some("✓ Set up"));
+    assert_eq!(says(&scene, "setting-skill state ").as_deref(), Some("✓ Set up"));
     assert!(scene.lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Set Up Again…")), "{scene}");
     // The other row opens the Agents page, as Profiles… did.
     assert!(scene.lines().any(|line| line.starts_with("setting agent-profiles ") && line.ends_with(" Open Agents")), "{scene}");
@@ -207,15 +207,15 @@ fn a_phones_card_says_over_which_network_the_phone_reaches_this_computer_and_wha
         app.click("computers-phone");
         see(&mut app, "\ncomputers-code ");
         let scene = app.scene();
-        assert_eq!(says(&scene, "computers-way-caption ").as_deref(), Some(format!("THE PHONE REACHES {here} OVER").as_str()));
-        assert_eq!(says(&scene, "computers-way-line ").as_deref(), Some(format!("Works while the phone is on the same network as {near}.").as_str()));
-        let (caption, line) = (rect_of(&scene, "computers-way-caption "), rect_of(&scene, "computers-way-line "));
+        assert_eq!(says(&scene, "computers-way-caption network ").as_deref(), Some(format!("THE PHONE REACHES {here} OVER").as_str()));
+        assert_eq!(says(&scene, "computers-way-line network ").as_deref(), Some(format!("Works while the phone is on the same network as {near}.").as_str()));
+        let (caption, line) = (rect_of(&scene, "computers-way-caption network "), rect_of(&scene, "computers-way-line network "));
         if sample == "one" {
             // One way: its name in plain words, between the caption and the
             // line.
             assert!(!scene.contains("\ncomputers-network "), "{scene}");
-            assert_eq!(says(&scene, "computers-way ").as_deref(), Some("Local network"));
-            let way = rect_of(&scene, "computers-way ");
+            assert_eq!(says(&scene, "computers-way network ").as_deref(), Some("Local network"));
+            let way = rect_of(&scene, "computers-way network ");
             assert!(caption[1] + caption[3] <= way[1] && way[1] + way[3] <= line[1], "{scene}");
             continue;
         }
@@ -224,9 +224,9 @@ fn a_phones_card_says_over_which_network_the_phone_reaches_this_computer_and_wha
         // The line follows the choice.
         app.click("computers-network");
         app.choose("Tailscale");
-        until(|| says(&app.scene(), "computers-way-line ").as_deref() == Some("Works from anywhere both are signed in to Tailscale."));
+        until(|| says(&app.scene(), "computers-way-line network ").as_deref() == Some("Works from anywhere both are signed in to Tailscale."));
         app.click("computers-network");
         app.choose("Local network and Tailscale");
-        until(|| says(&app.scene(), "computers-way-line ").is_some_and(|line| line.ends_with(", and from anywhere both are signed in to Tailscale.")));
+        until(|| says(&app.scene(), "computers-way-line network ").is_some_and(|line| line.ends_with(", and from anywhere both are signed in to Tailscale.")));
     }
 }

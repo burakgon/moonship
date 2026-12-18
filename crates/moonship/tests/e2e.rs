@@ -7629,8 +7629,11 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     let path = ms.dir.join("config").join("settings");
     assert!(!path.parent().unwrap().exists());
     let mut app = AppWindow::open_app(&ms);
+    // High enough for the whole card, the line under each row with it:
+    // its link at the end, its themes at the top.
+    assert_eq!(app.ask("resize 1280 1100"), "ok");
     assert_eq!(app.ask("settings"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "open-file").is_some());
+    let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
     app.click_at(shown.center("setting", "open-file"));
     let deadline = Instant::now() + Duration::from_secs(5);

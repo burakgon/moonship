@@ -26,7 +26,7 @@ const TITLE: f64 = 18.;
 const LINE: f64 = 16.;
 const RULE: f64 = 9.;
 const TICK: f64 = 22.;
-const MOST: f64 = 440.;
+const MOST: f64 = 480.;
 
 /// A choice's row, by its place among the choices: the row, its title,
 /// and the lines of what it says.
@@ -262,12 +262,13 @@ impl NewWorkspace {
     pub(super) fn describe_places(&self, out: &mut String, laid: &Laid) {
         let ways = self.places();
         let _ = writeln!(out, "new-place-menu page {}", laid.card);
-        for (n, row, _, lines) in &laid.rows {
+        // Each line whole, however it is wrapped: a path may be broken
+        // after a slash.
+        for (n, row, ..) in &laid.rows {
             let Some(way) = &ways[*n] else { continue };
             let holds = if way.holds { " holds" } else { "" };
             let lit = if self.place_menu == Some(*n) { " lit" } else { "" };
-            let line: Vec<&str> = lines.iter().map(|(line, _)| line.as_str()).collect();
-            let _ = writeln!(out, "new-place {} {row}{holds}{lit} {} | {}", way.word, way.title, line.join(" "));
+            let _ = writeln!(out, "new-place {} {row}{holds}{lit} {} | {}", way.word, way.title, way.line);
         }
     }
 }
