@@ -306,7 +306,8 @@ private val Computer.alone get() = WorkspaceInfo("", profile.name, "", profile.n
 private fun Computer.listed(tabs: Map<Int, Tab>, folded: Set<String>, query: String, starts: List<Starting>): List<Row> {
     val workspaces = if (profile.isBridge) projects.listing.workspaces else listOf(alone)
     val last = buildMap { for (ws in workspaces) projects.destination(ws)?.let { put(ws.id, it.id) } }
-    val rows = listRows(workspaces, sidebar, tabs, folded, query, selected, last, starts) { ws ->
+    val rows = listRows(workspaces, sidebar, tabs, folded, query, selected, last, starts,
+        titles = profileTitles(sidebar.profiles, projects.listing.profiles)) { ws ->
         ws.terminals.any { id -> sessions[id]?.documents?.any { it.path.contains(query, true) } == true }
     }
     // Its heading stays while nothing is open there.
@@ -380,9 +381,9 @@ private fun Said.words() = if (word != 0) t(word) else text
 
 /** A row read as one: its name, its agent, how it goes, what it says, since when. */
 @Composable
-private fun told(name: String, maker: AgentProgram?, signal: Signal, line: String, since: Long?, clock: Long) = listOfNotNull(
-    name, maker?.label?.takeIf { it != name }, signal.takeIf { it != Signal.None }?.let { t(it.label) },
-    line.takeIf { it.isNotEmpty() && it != maker?.label }, spoken(since, clock),
+private fun told(name: String, maker: String?, signal: Signal, line: String, since: Long?, clock: Long) = listOfNotNull(
+    name, maker?.takeIf { it != name }, signal.takeIf { it != Signal.None }?.let { t(it.label) },
+    line.takeIf { it.isNotEmpty() && it != maker }, spoken(since, clock),
 ).joinToString(", ")
 
 /** Whether a row is of what is open beside the list: an agent's or a Helper's row stands for itself, its workspace's for any
@@ -681,7 +682,7 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
         }
     }
     Line(size, 0, if (says) size.two else size.one, lit, live, "workspace-" + ws.id.ifBlank { ws.folder },
-        told(visibleText(entry.name), one?.maker, signal, line, since, clock), offers, press,
+        told(visibleText(entry.name), one?.made, signal, line, since, clock), offers, press,
         sign = { if (one != null) MakerMark(one.maker, size.mark, ink.muted) else Sign(S.Branch, tint = ink.muted, size = size.mark) }) {
         Words(visibleText(entry.name), 0, one != null, signal, line, short(since, clock), says, size)
     }
@@ -698,7 +699,7 @@ private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSiz
     val line = agent.line.words()
     val two = agent.says
     Line(size, row.depth, if (two) size.two else size.one, lit, live, "agent-row-${agent.terminal}",
-        told(agent.name, agent.maker, agent.signal, line, agent.since, clock), listTabOffers(fleet, host, agent.terminal) { renaming = it },
+        told(agent.name, agent.made, agent.signal, line, agent.since, clock), listTabOffers(fleet, host, agent.terminal) { renaming = it },
         press = {
             if (!live) { if (host.needsLogin) fleet.signIn(host) else allow { host.start() } }
             else { fleet.show(host, agent.terminal); fleet.search = "" }
@@ -719,7 +720,7 @@ private fun HelperLine(fleet: Fleet, host: Computer, row: HelperRow, size: ListS
     val rests = helper.signal == Signal.None
     val line = helper.line.words()
     Line(size, row.depth, size.helper, lit, live, "helper-${helper.terminal}",
-        told(helper.name, helper.maker, helper.signal, line, null, 0), listTabOffers(fleet, host, helper.terminal) { renaming = it },
+        told(helper.name, helper.made, helper.signal, line, null, 0), listTabOffers(fleet, host, helper.terminal) { renaming = it },
         press = {
             if (!live) { if (host.needsLogin) fleet.signIn(host) else allow { host.start() } }
             else { fleet.show(host, helper.terminal); fleet.search = "" }
