@@ -233,8 +233,9 @@ try:
         for said in (("model", "claude-opus-5-5"), ("effort", "high")):
             here.run("profiles", "set", "claude", *said)
         here.ask("command 84")
-        for row in range(3):
-            here.find(f"pick {row} ", "% left")
+        # Under Terminal and Resume, the three profiles with their plans.
+        for row in (2, 3, 4):
+            here.find(f"pick {row} ", "%")
         here.picture("agents", look)
         here.key(0x35, "1b")
         for key in ("effort", "model"):
