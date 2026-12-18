@@ -811,9 +811,10 @@ impl Agents {
                     None => lines.iter().map(|line| (line.clone(), Ink::Tertiary)).collect(),
                 };
                 for (at, (line, ink)) in shown.into_iter().enumerate() {
-                    parts.push((Part::Words(line, ink, Style::Note), Rect { x: value_x, y: *y - px(6.) + px(16.) * at as i32, width: value_w, height: px(16.) }));
+                    // Clear of a focused field's ring above it.
+                    parts.push((Part::Words(line, ink, Style::Note), Rect { x: value_x, y: *y - px(3.) + px(16.) * at as i32, width: value_w, height: px(16.) }));
                 }
-                *y += px(12.) + px(16.) * (lines.len() as i32 - 1).max(0);
+                *y += px(15.) + px(16.) * (lines.len() as i32 - 1).max(0);
             };
             // Where a field has no sentence under it, its refusal stands
             // beside it, in the row.
@@ -1174,8 +1175,8 @@ impl Agents {
                 Some(why) => (section.said(why), Ink::Blocked),
                 None => (INSTALLED.to_owned(), Ink::Tertiary),
             };
-            parts.push((Part::Words(words, ink, Style::Note), Rect { x: value_x, y: y - px(6.), width: value_w, height: px(16.) }));
-            y += px(12.);
+            parts.push((Part::Words(words, ink, Style::Note), Rect { x: value_x, y: y - px(3.), width: value_w, height: px(16.) }));
+            y += px(15.);
         } else {
             let mut end = row.x + row.width;
             if section.setup {
