@@ -215,11 +215,6 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
             // The agent's default where the profile names a model.
             args.extend(["--model", ""]);
         }
-        // This start's arguments, where the computer takes them: the page
-        // sends none to one that does not.
-        if !order.arguments.is_empty() {
-            args.extend(["--arguments", &order.arguments]);
-        }
         if let Some(task) = &task {
             args.extend(["--task", task]);
         }

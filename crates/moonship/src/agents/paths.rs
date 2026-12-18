@@ -91,17 +91,28 @@ fn folders() -> Vec<PathBuf> {
     // Finder, sshd and Linux launchers. Do not expand a restricted PATH
     // with system-wide installations on an unrelated CLI invocation.
     if system_path() {
-        // /home on macOS is an automount. Even a failed stat can take
-        // longer than a frame.
-        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/nix/var/nix/profiles/default/bin"] {
-            add(dir.into());
-        }
-        #[cfg(target_os = "linux")]
-        for dir in ["/home/linuxbrew/.linuxbrew/bin", "/run/current-system/sw/bin"] {
-            add(dir.into());
+        for dir in system_folders() {
+            add(dir);
         }
     }
     dirs
+}
+
+/// For tests only: the folders a launch with the system's PATH looks in
+/// besides, in place of the system-wide installations (a list as PATH is
+/// written; empty, none). The tests set it to a folder of their own, so
+/// that no window or command of theirs finds this computer's real agents.
+pub const SYSTEM_FOLDERS_STAND_IN: &str = "MOONSHIP_TEST_SYSTEM_BIN";
+
+/// The system-wide installations a launch with the system's PATH looks in.
+fn system_folders() -> Vec<PathBuf> {
+    if let Some(list) = std::env::var_os(SYSTEM_FOLDERS_STAND_IN) {
+        return std::env::split_paths(&list).filter(|dir| dir.is_absolute()).collect();
+    }
+    // /home on macOS is an automount. Even a failed stat can take longer
+    // than a frame.
+    let linux: &[&str] = if cfg!(target_os = "linux") { &["/home/linuxbrew/.linuxbrew/bin", "/run/current-system/sw/bin"] } else { &[] };
+    ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/nix/var/nix/profiles/default/bin"].iter().chain(linux).map(PathBuf::from).collect()
 }
 
 fn system_path() -> bool {

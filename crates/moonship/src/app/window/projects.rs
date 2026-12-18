@@ -3,7 +3,7 @@
 use super::*;
 mod opening;
 use opening::Opening;
-pub(super) use opening::{Shortcut, starts_chat};
+pub(super) use opening::Shortcut;
 
 #[derive(Default)]
 pub(super) struct ProjectActions {
@@ -14,9 +14,10 @@ pub(super) struct ProjectActions {
 }
 
 impl Viewer {
-    /// Only an empty, new library needs a first shell. A relaunch after
-    /// closing all terminals must preserve the saved projects as they are.
-    pub(super) fn settle_startup(&mut self, view: View) {
+    /// A new library opens no shell: the page new work starts on stands
+    /// there, asking for a folder, and ⌘T opens one. Until the list is
+    /// known, nothing is shown in its place.
+    pub(super) fn settle_startup(&mut self, _view: View) {
         let Some(original) = self.project_actions.startup.as_ref() else {
             return;
         };
@@ -26,13 +27,9 @@ impl Viewer {
             || original.stale()
             || bar.focus().is_some()
             || self.project_actions.opening.is_some()
+            || !bar.projects.busy()
         {
             self.project_actions.startup = None;
-        } else if !bar.projects.busy() {
-            self.project_actions.startup = None;
-            if bar.projects.workspaces.is_empty() && bar.ids().is_empty() {
-                self.new_terminal(view);
-            }
         }
     }
 }

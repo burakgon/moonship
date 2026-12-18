@@ -445,14 +445,17 @@ impl Composer {
         let who = shown.who;
         let account = who.filter(|who| !who.account.is_empty()).map(|who| who.account);
         let left = who.and_then(|who| who.left);
-        let held = (account.is_some() || left.is_some()).then(|| text::wide(Style::Quiet, "·") + account.map_or(0., |a| 7. + text::wide(Style::Quiet, a)) + if left.is_some() { 7. + 14. } else { 0. });
+        // The dot goes before an account's name; a ring alone follows the
+        // name.
+        let held = match (account, left) {
+            (None, None) => None,
+            (None, Some(_)) => Some(14.),
+            (Some(a), _) => Some(text::wide(Style::Quiet, "·") + 7. + text::wide(Style::Quiet, a) + if left.is_some() { 7. + 14. } else { 0. }),
+        };
         let model_chip_w = |name: &str, effort: Option<&str>, with_held: bool| {
             let arrow = if model_arrow > 0. { 7. + 10. } else { 0. };
-            // Each word is drawn a pixel and a half wider at most than it
-            // measures, as it is rounded: room for that, or a short name
-            // such as "Codex" is cut.
-            let words = 1. + f64::from(u8::from(effort.is_some())) + if with_held && held.is_some() { 1. + f64::from(u8::from(account.is_some())) } else { 0. };
-            8. + if who.is_some() { 16. + 7. } else { 0. } + text::wide(Style::Quiet, name) + effort.map_or(0., |e| 7. + text::wide(Style::Quiet, e)) + held.filter(|_| with_held).map_or(0., |w| 7. + w) + arrow + 8. + words * 1.5 / scale
+            // A point to spare for the rounding of each word to pixels.
+            9. + if who.is_some() { 16. + 7. } else { 0. } + text::wide(Style::Quiet, name) + effort.map_or(0., |e| 7. + text::wide(Style::Quiet, e)) + held.filter(|_| with_held).map_or(0., |w| 7. + w) + arrow + 8.
         };
         let model_name = model_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
         let mode_name = mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
@@ -511,17 +514,21 @@ impl Composer {
             p.sized(r, Icon::Room(step), 16., ink);
             hits.push((Press::Room, r));
         }
-        let button = c.label;
         if shown.stop {
-            p.fill(send, 16., tint(button, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));
+            p.fill(send, 16., tint(c.label, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));
             p.fill(Rect { x: send.x + px(10.), y: send.y + px(10.), width: px(12.), height: px(12.) }, 3., tint(t.background, 0xff));
             hits.push((Press::Stop, send));
+        } else if shown.can_send {
+            // The accent where Return sends, a little lighter under the
+            // pointer; the quiet ground where it does nothing.
+            let accent = t.accent();
+            let ink = if hover == Some(&Press::Send) { std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)) } else { accent };
+            p.fill(send, 16., tint(ink, 0xff));
+            p.sized(send, Icon::Send, 16., [0xff; 3]);
+            hits.push((Press::Send, send));
         } else {
-            p.fill(send, 16., tint(button, if shown.can_send { 0xff } else { 0x47 }));
-            p.sized(send, Icon::Send, 16., t.background);
-            if shown.can_send {
-                hits.push((Press::Send, send));
-            }
+            p.fill(send, 16., c.tile);
+            p.sized(send, Icon::Send, 16., c.tertiary);
         }
         if let Some(why) = shown.lost {
             let r = Rect { x: card.x, y: top - px(24.), width: card.width, height: px(20.) };
@@ -555,7 +562,9 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
     let c = &t.chrome;
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
-    let wide = |style: Style, words: &str| px(text::wide(style, words)) + 1;
+    // As wide as the chip's width counts them, so that a name that fits is
+    // not cut; each drawn a pixel wider, so that no letter is.
+    let wide = |style: Style, words: &str| px(text::wide(style, words));
     p.fill(r, 8., if lit && !locked { tint(c.label, 0x1c) } else { c.tile });
     let mut x = r.x + px(8.);
     if let Some(who) = who {
@@ -567,23 +576,23 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
     let left = who.filter(|_| held).and_then(|who| who.left);
     // What follows the name, so that what is cut is the name.
     let after = effort.map_or(0, |e| px(7.) + wide(Style::Quiet, e))
-        + if account.is_some() || left.is_some() { px(7.) + wide(Style::Quiet, "·") } else { 0 }
+        + if account.is_some() { px(7.) + wide(Style::Quiet, "·") } else { 0 }
         + account.map_or(0, |a| px(7.) + wide(Style::Quiet, a))
         + if left.is_some() { px(7. + 14.) } else { 0 }
         + if locked { 0 } else { px(7. + 10.) };
     let name_w = wide(Style::Quiet, name).min(r.x + r.width - px(8.) - after - x).max(px(10.));
-    p.text(Rect { x, width: name_w, ..r }, name, Style::Quiet, Align::Start, if locked { c.secondary } else { c.label });
+    p.text(Rect { x, width: name_w + 1, ..r }, name, Style::Quiet, Align::Start, if locked { c.secondary } else { c.label });
     x += name_w;
     let word = |p: &mut Paint<'_, '_>, words: &str, ink: [u8; 3], x: &mut i32| {
         *x += px(7.);
         let w = wide(Style::Quiet, words);
-        p.text(Rect { x: *x, width: w, ..r }, words, Style::Quiet, Align::Start, ink);
+        p.text(Rect { x: *x, width: w + 1, ..r }, words, Style::Quiet, Align::Start, ink);
         *x += w;
     };
     if let Some(effort) = effort {
         word(p, effort, c.secondary, &mut x);
     }
-    if account.is_some() || left.is_some() {
+    if account.is_some() {
         word(p, "·", c.tertiary, &mut x);
     }
     if let Some(account) = account {
@@ -665,5 +674,33 @@ mod tests {
         assert_eq!(c.menu.as_ref().unwrap().items.len(), 1);
         assert!(c.accept());
         assert_eq!(c.text(), "/compact ");
+    }
+
+    #[test]
+    fn a_ring_with_no_account_follows_the_name_with_no_dot_and_the_chip_ends_after_its_arrow() {
+        let options = J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", "Claude Code")]));
+        let c = Composer::new(None);
+        // The words drawn in the model's chip, and how far it goes on after
+        // its arrow, in pixels.
+        let chip = |account: &str| {
+            let mut marks = Vec::new();
+            let mut p = Paint { marks: &mut marks, scale: 2. };
+            let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((40., crate::app::marks::Tone::Plain)) };
+            let shown = Shown { queued: vec![], thumbs: vec![], queue_most: 0, held: None, fresh: true, can_send: false, stop: false, options: &options, full: None, lost: None, placeholder: "", who: Some(who) };
+            let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
+            let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false);
+            let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;
+            let inside = |x: i32| x >= r.x && x < r.x + r.width;
+            let words: Vec<String> = marks.iter().filter_map(|m| if let Mark::Label { text, x, .. } = m { inside(*x).then(|| text.to_string()) } else { None }).collect();
+            let arrow = marks.iter().filter_map(|m| if let Mark::Icon { icon: Icon::Down, x, side, .. } = m { inside(*x).then(|| x + i32::from(*side)) } else { None }).next_back().unwrap();
+            (words, r.x + r.width - arrow)
+        };
+        // An account: its name after a dot, then the ring.
+        let (words, named) = chip("Work");
+        assert_eq!(words, ["Claude Code", "·", "Work"]);
+        // None: the ring after the name, no dot, and no room kept for one.
+        let (words, alone) = chip("");
+        assert_eq!(words, ["Claude Code"]);
+        assert!((alone - named).abs() <= 2, "{alone} {named}");
     }
 }

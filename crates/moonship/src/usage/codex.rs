@@ -74,6 +74,12 @@ impl Server {
 
     /// Asks, and waits for the answer: its result, or its error.
     fn ask(&mut self, id: u64, method: &str, params: Option<J>, until: Instant, limit: Duration) -> Result<Result<J, J>, Problem> {
+        self.ask_keeping(id, method, params, until, limit, None)
+    }
+
+    /// The same, keeping the result of the request `also` asked before it
+    /// where it comes first: never waited for.
+    fn ask_keeping(&mut self, id: u64, method: &str, params: Option<J>, until: Instant, limit: Duration, mut also: Option<(u64, &mut Option<J>)>) -> Result<Result<J, J>, Problem> {
         let mut request = J::obj().with("id", id).with("method", method);
         if let Some(params) = params {
             request.set("params", params);
@@ -81,6 +87,13 @@ impl Server {
         self.say(&request);
         loop {
             let message = self.next(until, limit)?;
+            if let Some((other, kept)) = also.as_mut()
+                && message.get("method").is_none()
+                && message.num("id") == Some(*other as f64)
+            {
+                **kept = message.get("result").cloned();
+                continue;
+            }
             if message.get("method").is_none() && message.num("id") == Some(id as f64) {
                 return Ok(match message.get("error") {
                     Some(error) => Err(error.clone()),
@@ -91,7 +104,7 @@ impl Server {
     }
 }
 
-pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Result<Usage, Problem> {
+pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &mut String) -> Result<Usage, Problem> {
     let until = Instant::now() + limit;
     let shared = home(&command).and_then(|home| crate::codex::socket(&home.join("app-server-control/app-server-control.sock")));
     // A socket that no server holds any more is as none.
@@ -108,8 +121,15 @@ pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Resu
         return Err(Problem::Failed(format!("{TITLE}'s server did not take Moonship as a client.")));
     }
     server.say(&J::obj().with("method", "initialized"));
-    let error = match server.ask(2, "account/rateLimits/read", None, until, limit)? {
-        Ok(limits) => return Ok(usage(&limits)),
+    // Who is signed in, as its server tells it, without a refresh: asked
+    // first, and kept only where it answers before the limits.
+    server.say(&J::obj().with("id", 4u64).with("method", "account/read").with("params", J::obj().with("refreshToken", false)));
+    let mut account = None;
+    let error = match server.ask_keeping(2, "account/rateLimits/read", None, until, limit, Some((4, &mut account)))? {
+        Ok(limits) => {
+            *who = address(account.as_ref());
+            return Ok(usage(&limits));
+        }
         Err(error) => error,
     };
     // A version without the request (as 0.178 says of one it does not know).
@@ -126,6 +146,13 @@ pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Resu
         None | Some("apikey" | "apiKey") => Ok(Usage::default()),
         _ => Err(Problem::Failed(format!("{TITLE} did not tell its limits (error {}).", error.num("code").unwrap_or_default()))),
     }
+}
+
+/// The address of the ChatGPT account `account/read` answered, where it
+/// tells one.
+fn address(answer: Option<&J>) -> String {
+    let account = answer.and_then(|answer| answer.get("account")).filter(|account| account.str("type") == Some("chatgpt"));
+    account.and_then(|account| account.str("email")).filter(|email| email.contains('@')).unwrap_or_default().to_owned()
 }
 
 /// The folder that Codex, run as `command` runs it, keeps its own in: the

@@ -15,7 +15,7 @@ mod looking;
 pub mod markdown;
 mod model;
 mod question;
-mod text;
+pub(super) mod text;
 mod view;
 mod writing;
 

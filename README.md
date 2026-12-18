@@ -43,14 +43,14 @@ Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, P
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
-  <img src="docs/images/start-light.png" alt="The card for a new workspace: a task in one field, the project, the agent and the branch under it, and a Start button.">
+  <img src="docs/images/start-light.png" alt="The page for new work. What’s next in orbit, over a field with the task typed. In the field Claude Code, the profile it starts with, and what its plan has left. Under it the branch the work begins on.">
 </picture>
 
-The branch starts from the latest commit on your Git server. Files you haven’t committed stay where they are. If you would rather work in the project’s own folder, or go on from another branch, choose that on the card. A folder without Git works too.
+The branch starts from the latest commit on your Git server. Files you haven’t committed stay where they are. If you would rather work in the project’s own folder, or go on from another branch, choose that under the field. A folder without Git works too.
 
 ## As a chat or in a terminal
 
-In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like on the card, and change it whenever you want: the conversation goes on.
+In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like where you start, and change it whenever you want: the conversation goes on.
 
 An agent that you started yourself, by typing `claude`, `codex` or `agy` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
 
@@ -68,16 +68,18 @@ Claude Code, Codex and Antigravity can be used this way, on every computer you c
 
 ## Start an agent as you want it
 
-Press **+** beside the tabs. Your agents are there as you set them up, each with what its plan has left, so you see which one to give a long task. Return starts it as last time. Tab opens its options: the model, the effort, as a chat or in a terminal, and anything its own program takes, `--add-dir ../shared` or `--chrome`.
+Press **+** beside the tabs. One list has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project was started with last, and → opens its models and efforts beside it. The same list opens where you start new work, and from the model of a chat that runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
-  <img src="docs/images/agents-light.png" alt="The card of a new tab. Claude Code, with Opus 5.5 at High, has 12% of its week left and says in amber when it resets. Claude Code · Work has 81% left and Codex 59%. Under them a terminal and Resume a Conversation, and at the foot a choice between Chat and Terminal.">
+  <img src="docs/images/agents-light.png" alt="The list under the plus beside the tabs. A terminal and Resume a conversation, then Claude Code with 12% of its week left in amber, Claude Code · Work with 81% and Codex with 59%. Under them New profile, and at the foot a choice between Chat and Terminal, and Agents.">
 </picture>
 
-- **Two accounts of one agent.** Give an agent a profile with a login of its own, and it is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship keeps no key and no token, and never changes accounts by itself.
-- **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew.
-- **Set up once, where the agent runs.** A window or a phone that reaches a computer starts its agents as they are set up there.
+- **Profiles, set up once.** A profile is an agent as you start it: a name of yours, its sign-in, its program, its model and effort, its arguments such as `--chrome`, and its variables. Make as many of one agent as you start it in ways. Nothing is typed again at a start, and every window, phone and script starts it the same.
+- **Two accounts of one agent.** Give a profile a sign-in of its own, and the agent is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship keeps no key and no token, and never changes accounts by itself.
+- **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew. A quiet bar along the window’s bottom shows the same for the computer in front, all the time, and a press on it every limit of every plan, with the pace you use it at.
+- **Current, on every computer.** The Agents page shows each agent’s version and the newest one. **Update** brings it in a tab you can watch, on the computer that runs the agent, and never under an agent at work without asking. `moonship agents update --all` does the same from a shell.
+- **Kept where the agent runs.** A window or a phone that reaches a computer starts its agents as they are set up there.
 
 [More about starting agents](docs/agents.md#start-an-agent-as-you-want-it).
 
@@ -122,6 +124,8 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 | Moonship updates itself | The engine moves to the new version in place: the same processes, not a byte lost or repeated |
 | The engine crashes, even to `kill -9` | It starts again and every screen is rebuilt exactly |
 | The computer restarts | The layout and folders return, and supported agents take up their conversation |
+
+While an agent works, the computer does not go to sleep by itself. When the agent waits for you, it may.
 
 ## Agents that work together
 
@@ -173,7 +177,7 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 ## Yours
 
-- **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off.
+- **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off. For an agent’s newest version it asks the agent’s own channel, npm or Homebrew, and `agent-updates = off` turns that off.
 - **Updates you can read first.** **Check for Updates…** shows what is new before you install it. Your terminals keep running through it. Only a version signed by BGN Research is installed.
 - **Your look.** Light, dark and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it.
 - **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. Chromium takes most of the space: about 300 MiB on disk.

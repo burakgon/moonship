@@ -465,6 +465,8 @@ pub struct Bar {
     /// Whether a card such as New Workspace stands over the window: the
     /// empty page then says nothing of its own.
     pub covered: Cell<bool>,
+    /// The button whose card stands open under it, lit as while pressed.
+    pub lit: Cell<Option<Button>>,
     /// Whether the Main area shows the page new work is written on: the
     /// strip has its one tab, and the list lights "New workspace".
     pub new_work: bool,
@@ -525,6 +527,7 @@ impl Bar {
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
             covered: Cell::new(false),
+            lit: Cell::new(None),
             new_work: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
@@ -1089,6 +1092,8 @@ impl Bar {
                 .is_some_and(|id| self.sidebar.contains(id));
         let projects_changed=self.sidebar.projects_revision!=told.sidebar.projects_revision;
         self.sidebar.clone_from(&told.sidebar);
+        let sidebar = &self.sidebar;
+        self.projects.showing(|id| sidebar.contains(id));
         self.reading.retain(|id, _| self.sidebar.contains(*id));
         self.browsers.retain(|id| self.sidebar.contains(id));
         if projects_changed
@@ -1203,9 +1208,15 @@ impl Bar {
         self.browsers.selection().or_else(|| self.focus())
     }
 
-    /// The workspace a Terminal, a Helper or a page belongs to.
+    /// The workspace a Terminal, a Helper or a page belongs to. A new
+    /// Terminal in front that no listing told of yet is where the window
+    /// asked for one, while it waits for its number.
     pub fn workspace_id(&self, id: u32) -> Option<&str> {
-        let ws = |terminal: u32| self.projects.workspace(self.sidebar.helpers.root(terminal)).map(|ws| ws.id.as_str());
+        let ws = |terminal: u32| {
+            let root = self.sidebar.helpers.root(terminal);
+            let coming = || self.projects.coming(root).filter(|_| self.focus() == Some(root));
+            self.projects.workspace(root).map(|ws| ws.id.as_str()).or_else(coming)
+        };
         if self.browsers.page(id).is_some() {
             return self.browsers.workspace(id).or_else(|| self.browsers.opener(id).and_then(ws));
         }
@@ -1761,6 +1772,13 @@ impl Bar {
             .or_else(|| ws.terminals.iter().copied().find(|&id| self.sidebar.contains(id)))
     }
 
+    /// Terminal `id`, which the window opened in `workspace`, is in it
+    /// from now on, as far as the window can tell.
+    pub fn opened(&mut self, id: u32, workspace: &str) {
+        self.projects.opened(id, workspace, self.sidebar.contains(id));
+        self.lay_out(self.size, self.scale);
+    }
+
     pub fn sync_projects(&mut self, route: &super::connection::Connection, view: desktop::window::View) -> bool {
         let preview = if self.projects.needs_preview() {
             let rows = self.ids().into_iter().filter(|&id| self.browsers.page(id).is_none()).map(|id| {
@@ -2248,7 +2266,7 @@ impl Bar {
     /// A button, under the pointer or not.
     fn button_mark(&self, button: Button, at: Rect, points: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
-        let over = self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+        let over = self.lit.get() == Some(button) || self.pointer.is_some_and(|(x, y)| at.contains(x, y));
         let mut p = Paint { marks, scale: self.scale };
         if over {
             p.fill(at, 7., c.tab);

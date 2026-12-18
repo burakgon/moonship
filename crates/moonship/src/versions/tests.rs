@@ -374,6 +374,42 @@ fn an_installed_version_is_read_again_only_when_its_file_changes_and_a_failure_a
 }
 
 #[test]
+fn an_installed_version_is_kept_an_hour_at_most_and_through_a_shim_not_at_all() {
+    let t = Folder::new();
+    let kept = t.at("kept");
+    std::fs::create_dir_all(&kept).unwrap();
+    let folder = Some(kept.as_path());
+    let read = |program: &Path, version: &str| installed_in(folder, program, &std::fs::canonicalize(program).unwrap(), false, || Ok(version.to_owned())).1;
+    // An hour on, a file that did not change is read again all the same.
+    let program = t.program("bin/codex", "echo codex-cli 0.178.0");
+    assert_eq!(read(&program, "0.178.0").as_deref(), Ok("0.178.0"));
+    let file = kept.join(format!("i{:016x}", number(&program.to_string_lossy())));
+    let aged = |by: u64| {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let (read, rest) = text.split_once('\n').unwrap();
+        std::fs::write(&file, format!("{}\n{rest}", read.parse::<u64>().unwrap() - by)).unwrap();
+    };
+    aged(FOUND_KEPT - 5);
+    assert_eq!(installed_in(folder, &program, &program, false, || panic!("read again")).1.as_deref(), Ok("0.178.0"));
+    aged(5);
+    assert_eq!(read(&program, "0.179.0").as_deref(), Ok("0.179.0"));
+    // A version manager's shim stays the same file while the version it
+    // runs changes, as `mise upgrade codex` changes it: read each time.
+    let mise = t.program("home/.local/bin/mise", "");
+    let volta = t.program("home/.volta/bin/volta-shim", "");
+    let shims = [
+        t.link("home/.local/share/mise/shims/codex", &mise.to_string_lossy()),
+        t.link("home/.volta/bin/opencode", "volta-shim"),
+        t.program("home/.asdf/shims/pi", "exec asdf exec pi \"$@\""),
+    ];
+    assert!(volta.exists());
+    for shim in &shims {
+        assert_eq!(read(shim, "1.0.0").as_deref(), Ok("1.0.0"));
+        assert_eq!(read(shim, "1.1.0").as_deref(), Ok("1.1.0"), "{}", shim.display());
+    }
+}
+
+#[test]
 fn a_version_is_read_from_what_the_program_prints_when_it_ends_well_in_time() {
     let t = Folder::new();
     let run = |said: &str, limit: u64| {

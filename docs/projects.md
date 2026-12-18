@@ -49,12 +49,11 @@ each with **Resume**. **All conversations** (⌘Y) lists them all.
   the levels of effort of its model. Choose **Terminal only** for a shell.
   Then the field is the name. Where the agent can also be a chat,
   **Chat** and **Terminal** above the page choose how it opens. The chip
-  says the model and effort chosen, such as “Opus 5.5 · High”. Arguments
-  typed in the picker for this one start go after the account’s own,
-  wherever it starts, also as a chat where the agent takes them there. A
-  computer with a Moonship older than 0.27 takes them only with a tab in
-  the project’s folder, and the page says so before anything starts. They are kept for each agent and computer while the
-  window is open, and **+** beside the tabs starts the agent the same way.
+  says the model and effort chosen, such as “Opus 5.5 · High”. The
+  account’s own arguments stand under the field: a new workspace starts
+  with those and adds none of its own. The choices are kept for each agent
+  and computer while the window is open, and **+** beside the tabs starts
+  the agent the same way.
   **As Set** leaves it to the agent’s own settings.
 - **Where it starts.** A new branch starts from the latest commit of the
   project’s main branch on your Git server. If the server doesn’t answer
@@ -226,7 +225,6 @@ moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
 moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --effort high --task - < task.txt
 moonship projects share WORKSPACE "Read the docs" --agent claude
-moonship projects create WORKSPACE "Shared" --agent agent:claude@work --arguments '--add-dir ../shared'
 moonship projects open WORKSPACE
 moonship projects rename WORKSPACE "New name"
 moonship projects delete WORKSPACE
@@ -256,12 +254,6 @@ moonship projects resume AGENT ID [chat]
   a level of effort that model has, with the agent's own flags, or as a chat
   with `chat:` before its name. They change none of the agent's settings.
   `list` says `"agentModels":true` where the computer takes them.
-- `--arguments` adds a line of arguments to this start alone, after the
-  ones the account always has, for an agent named as a profile is
-  (`agent:claude@work`, `chat:claude`). The computer splits it as a shell
-  does. What a tab would refuse, such as `--resume` or an open quote, is
-  refused the same way before anything is made. `list` says
-  `"startArguments":true` where the computer takes them.
 - `share` starts a workspace in the same folder.
 - `delete` shows what would happen, with a key. Run it again with the key to
   confirm.
@@ -272,6 +264,15 @@ moonship projects resume AGENT ID [chat]
   own command ticked, and `--clear` goes back to what the project proposes.
   `list` has the same as `setup` on the row of a project’s own folder, and
   `"setups":true` where the computer runs them.
+- `list` says on the row of a project’s own folder what it was last
+  started with: `"lastStart":{"profile":"claude@work","place":"branch"}`,
+  the profile’s id (`""` for a Terminal only) and, for a new workspace,
+  `branch` or `folder`, each once it is known. Once for the computer it says
+  the profile last started there, or `"lastStart":{}` before the first; a
+  computer that does not say it keeps no such note. A new workspace notes
+  both, a tab with an agent its profile alone; restoring Terminals,
+  resuming a conversation, a Helper and a shell note nothing. The note is
+  kept beside the projects’ own file and outlives the Core.
 - `files` lists the project’s files, one to a line: in its folder, or as
   they are on the branch of a key from `bases`. The card’s @ reads them.
 - `upload` begins a file for an agent on that computer, at most 50 MB, and

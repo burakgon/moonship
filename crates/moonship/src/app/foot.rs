@@ -29,10 +29,13 @@ const GAP: f64 = 14.;
 /// Round a chip's words, where the pointer lights it: half the gap, so
 /// that the next one is lit as soon as this one is not.
 const PAD: f64 = 7.;
-/// An agent's mark, and the air after it and before the number.
-const MARK: f64 = 14.;
-const AFTER_MARK: f64 = 5.;
-const BEFORE_NUMBER: f64 = 4.;
+/// An agent's tile, and the air after it; the ring, and the air after the
+/// name and the ring.
+const MARK: f64 = 16.;
+const AFTER_MARK: f64 = 8.;
+const RING: f64 = 14.;
+const AFTER_NAME: f64 = 8.;
+const AFTER_RING: f64 = 6.;
 /// A window narrower than this, in points, has no chips at all.
 const LEAST: f64 = 520.;
 
@@ -80,12 +83,18 @@ impl Plan {
     }
 }
 
-/// The chips of a computer's profiles, in their order: each one with a
-/// reading that has a window to show. One that is signed out, or whose
-/// reading is a problem, has none.
+/// The profiles each first of a reading, in their order: one that shares
+/// the reading of a profile before it, as its computer tells, has none of
+/// its own. Of a computer of before 0.27 each is its own.
+pub fn readings(profiles: &[Profile]) -> impl Iterator<Item = &Profile> {
+    profiles.iter().filter(|profile| profile.usage_of.is_empty() || profile.usage_of == profile.id || !profiles.iter().any(|first| first.id == profile.usage_of))
+}
+
+/// The chips of a computer's profiles, in their order: one for each
+/// reading that has a window to show, named by the profile it is first
+/// of. One that is signed out, or whose reading is a problem, has none.
 pub fn plans(profiles: &[Profile], reading: impl Fn(&str) -> Option<Told>) -> Vec<Plan> {
-    profiles
-        .iter()
+    readings(profiles)
         .filter_map(|profile| {
             let told = reading(&profile.id)?;
             let (left, tone) = new_tab::left_of(new_tab::shown_window(&told)?);
@@ -99,7 +108,7 @@ fn tone_word(tone: Tone) -> &'static str {
     match tone {
         Tone::Warning => "waiting",
         Tone::Error => "failed",
-        Tone::Plain | Tone::Dim => "plain",
+        Tone::Plain => "plain",
     }
 }
 
@@ -280,6 +289,7 @@ impl Foot {
         };
         let mut laid = Laid { bar, computers, words: side.is_some(), settings, chips: Vec::new(), more: None, updates: None, servers: None, awake: None };
         let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+        let number = |text: &str| (Style::Figure.wide(text) * scale).ceil() as i32;
         // From the window's edge back: the cup, the servers, then the
         // updates, each where it fits after the buttons; the chips end the
         // gap before them.
@@ -303,8 +313,8 @@ impl Foot {
         }
         if f64::from(width) >= LEAST * scale && !self.plans.is_empty() {
             let chip = |plan: &Plan| {
-                let name = if plan.name.is_empty() { 0 } else { wide(&plan.name) + px(BEFORE_NUMBER) };
-                px(PAD + MARK + AFTER_MARK + PAD) + name + wide(&plan.number())
+                let name = if plan.name.is_empty() { 0 } else { wide(&plan.name) + px(AFTER_NAME) };
+                px(PAD + MARK + AFTER_MARK + RING + AFTER_RING + PAD) + name + number(&plan.number())
             };
             let more = |folded: usize| px(2. * PAD) + wide(&format!("+{folded}"));
             let widths: Vec<i32> = self.plans.iter().map(chip).collect();
@@ -399,15 +409,19 @@ impl Foot {
             }
             let ink = quiet(piece);
             let mut x = r.x + p.px(PAD);
-            p.sized(Rect { x, width: p.px(MARK), ..r }, Icon::agent(plan.agent.name()), MARK, ink);
+            let tile = Rect { x, y: r.y + (r.height - p.px(MARK)) / 2, width: p.px(MARK), height: p.px(MARK) };
+            super::marks::tile(&mut p, tile, Some(plan.agent), theme);
             x += p.px(MARK + AFTER_MARK);
             if !plan.name.is_empty() {
                 let wide = (Style::Note.wide(&plan.name) * scale).ceil() as i32;
                 p.text(Rect { x, width: wide + 1, ..r }, &plan.name, Style::Note, Align::Start, ink);
-                x += wide + p.px(BEFORE_NUMBER);
+                x += wide + p.px(AFTER_NAME);
             }
+            let ring = Rect { x, y: r.y + (r.height - p.px(RING)) / 2, width: p.px(RING), height: p.px(RING) };
+            super::marks::ring(&mut p, ring, plan.left / 100., plan.tone, theme);
+            x += p.px(RING + AFTER_RING);
             let number = if plan.tone == Tone::Plain { ink } else { new_tab::ink(plan.tone, theme) };
-            p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Note, Align::Start, number);
+            p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Figure, Align::Start, number);
         }
         if let Some((r, folded)) = &laid.more {
             if over == Some(Piece::More) {
@@ -430,6 +444,26 @@ impl Foot {
             }
             p.icon(r, Icon::Cup, if lit { c.label } else { c.secondary });
         }
+    }
+
+    /// Where the chip of the plan at `at` stands, and `+N`.
+    pub fn chip(&self, at: usize) -> Option<Rect> {
+        self.laid.chips.iter().find(|(plan, _)| *plan == at).map(|(_, r)| *r)
+    }
+    pub fn more_chip(&self) -> Option<Rect> {
+        self.laid.more.as_ref().map(|(r, _)| *r)
+    }
+    /// Every chip, `+N` too.
+    pub fn chips(&self) -> Vec<Rect> {
+        self.laid.chips.iter().map(|(_, r)| *r).chain(self.more_chip()).collect()
+    }
+    /// The id of the profile of the plan at `at`.
+    pub fn plan_id(&self, at: usize) -> Option<String> {
+        self.plans.get(at).map(|plan| plan.id.clone())
+    }
+    /// The bar's top, in pixels.
+    pub fn top(&self) -> i32 {
+        self.laid.bar.y
     }
 
     /// Where it is and what it says, a line each, as the window's tests
@@ -492,11 +526,6 @@ impl Asking {
 
     pub fn asked(&mut self, computer: &str, ids: &[String], now: Instant) {
         self.last = Some((computer.to_owned(), ids.to_vec(), now));
-    }
-
-    /// The computer it last asked of.
-    pub fn computer(&self) -> Option<&str> {
-        self.last.as_ref().map(|(computer, ..)| computer.as_str())
     }
 
     /// How long until the window is to be woken to ask again, while it is
@@ -596,7 +625,7 @@ mod tests {
 
     fn profile(id: &str, agent: Agent, name: &str) -> Profile {
         let title = if name.is_empty() { agent.title().to_owned() } else { format!("{} · {name}", agent.title()) };
-        Profile { id: id.into(), agent, title, name: name.into(), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new() }
+        Profile { id: id.into(), agent, title, name: name.into(), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() }
     }
 
     fn left(windows: &[(Kind, &str, f32)], show: Option<usize>) -> Told {
@@ -648,6 +677,19 @@ mod tests {
         // A whole window used is red, and a moment before it not yet.
         let almost = plans_of(left(&[(Kind::Week, "", 99.5)], Some(0)));
         assert_eq!((almost.number(), almost.tone), ("0%".into(), Tone::Warning));
+    }
+
+    #[test]
+    fn a_reading_two_profiles_share_is_one_chip_named_by_the_profile_it_is_first_of() {
+        let of = |id: &str, name: &str, usage_of: &str| Profile { usage_of: usage_of.into(), ..profile(id, Agent::Claude, name) };
+        let profiles = [of("claude", "", "claude"), of("claude@work", "Work", "claude@work"), of("claude@nightly", "Nightly", "claude@work"), of("claude@spare", "Spare", "claude")];
+        let reading = |_: &str| Some(left(&[(Kind::Week, "", 40.)], Some(0)));
+        let ids = |plans: Vec<Plan>| plans.into_iter().map(|plan| (plan.words(), plan.id)).map(|(words, id)| (id, words)).collect::<Vec<_>>();
+        assert_eq!(ids(plans(&profiles, reading)), [("claude".into(), "60%".into()), ("claude@work".into(), "Work 60%".into())]);
+        // A computer of before tells no reading's first: each is its own,
+        // as is one whose first is not among those told.
+        let before = [of("claude", "", ""), of("claude@work", "Work", ""), of("claude@nightly", "Nightly", "claude@gone")];
+        assert_eq!(ids(plans(&before, reading)).len(), 3);
     }
 
     fn plans_of(told: Told) -> Plan {

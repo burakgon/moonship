@@ -205,6 +205,10 @@ impl Talk {
         let words = self.composer.text().replace('\n', "⏎");
         let files: Vec<String> = self.composer.files.iter().map(|f| format!("{}{}", f.name, if f.ready() { "" } else { " (on its way)" })).collect();
         let _ = writeln!(out, "talk-composer {} {} {} {} {} {words}{}", self.terminal, r.x, r.y, r.width, r.height, if files.is_empty() { String::new() } else { format!(" | files {}", files.join(", ")) });
+        // Its caret, where it has the keys.
+        if self.focused {
+            let _ = writeln!(out, "talk-caret {} 0 0 0 0", self.terminal);
+        }
         for (press, r) in &self.dock_hits {
             let name = match press {
                 Press::Plus => "plus".to_owned(),
@@ -224,7 +228,16 @@ impl Talk {
                 Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| i.0.clone()),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
-                    self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned()
+                    let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
+                    let mut said = shown(id);
+                    // The model chip's effort, and who holds the chat with
+                    // what its plan has left, where the window knows it.
+                    if *press == Press::Model && let Some(held) = &self.held_by {
+                        let account = if held.account.is_empty() { String::new() } else { format!(" · {}", held.account) };
+                        let left = held.left.map_or_else(|| "-".to_owned(), |(left, tone)| format!("{left}% {}", format!("{tone:?}").to_lowercase()));
+                        said = format!("{said} | {} | {}{account} | {left}", shown("effort"), held.agent.title());
+                    }
+                    said
                 }
                 Press::Room => self.fullness().unwrap_or_default(),
                 _ => String::new(),

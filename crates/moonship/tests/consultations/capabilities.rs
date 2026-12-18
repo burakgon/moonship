@@ -8,6 +8,7 @@ fn discover_works_offline_and_never_executes_programs_or_opens_a_terminal() {
         "#!/bin/sh\necho ran >>\"$HOME/ran\"\n",
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let response = ms.ok(&["capabilities", "--json"]);
     for field in [
         r#""schemaVersion":1"#,
@@ -103,6 +104,7 @@ fn an_advice_only_turn_cannot_advertise_edits_or_control_of_interactive_input() 
     "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = open_agent(&ms);
     for (cmd, role, edits) in [("ask", "advisor", false), ("assign", "task", true)] {
         ms.ok(&[cmd, "--parent", &parent, "codex", "test"]);

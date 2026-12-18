@@ -22,10 +22,10 @@ mod shipping;
 mod starting;
 mod dropping;
 mod finding;
-mod new_tab;
 mod agent_picker;
 mod agent_chosen;
 mod agents_card;
+mod usage_popover;
 mod resuming;
 mod upkeep;
 mod link;
@@ -489,9 +489,9 @@ fn open(
         confirmation: None,
         notes: None,
         finding: None,
-        new_tab_card: None,
         agent_picker: None,
         agents_card: None,
+        usage_popover: None,
         started_last: HashMap::new(),
         linked: None,
         secure_previews: false,
@@ -542,6 +542,7 @@ fn open(
         updater,
         relaunched: None,
         asking: Default::default(),
+        foot_of: None,
         looking: Default::default(),
         look: None,
         updates: Default::default(),
@@ -1117,13 +1118,12 @@ struct Viewer {
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
-    /// The card of a new tab, while it shows; and the profile started last
+    /// The agent picker, while it shows; and the profile started last
     /// from this window, by its computer.
-    new_tab_card: Option<super::new_tab::NewTab>,
-    /// The agent picker, while it shows.
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
+    usage_popover: Option<super::agents::usage::Popover>,
     started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
     secure_previews: bool,
@@ -1202,6 +1202,9 @@ struct Viewer {
     /// When the bar at the window's bottom last asked what the plans of the
     /// computer in front have left.
     asking: super::foot::Asking,
+    /// The computer whose bar was last tended, which is tended again as
+    /// another comes in front.
+    foot_of: Option<String>,
     /// When it last looked for the servers of the computer in front, and
     /// the look under way.
     looking: super::foot::Looking,
@@ -1223,6 +1226,8 @@ struct Stats {
     /// From what was typed sent to the first frame after the screen
     /// changed, as with a program's echo.
     echoes: Vec<Duration>,
+    /// How often the bar was tended.
+    tended: u64,
 }
 
 impl Handler for Viewer {
@@ -1314,7 +1319,7 @@ impl Handler for Viewer {
         }
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
-        if wake || focus || self.asking.computer().is_some_and(|computer| computer != self.connection.name()) {
+        if wake || focus || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {
             self.tend_foot(view, became_key);
         }
         if claim_after && !navigating {
@@ -1344,7 +1349,12 @@ impl Viewer {
     /// this is the key window, as the start card asks, and never while the
     /// bar is off.
     fn tend_foot(&mut self, view: View, became_key: bool) {
+        self.stats.tended += 1;
+        if self.foot_of.as_deref() != Some(self.connection.name()) {
+            self.foot_of = Some(self.connection.name().to_owned());
+        }
         self.tend_foot_end(view, became_key);
+        self.tend_usage();
         let now = Instant::now();
         let section = self.updatable_section(view, now);
         let Some(bar) = &mut self.bar else { return };
@@ -1576,6 +1586,7 @@ impl Viewer {
                     super::talk::Want::Show(path) => self.show_file(&path),
                     super::talk::Want::Changes => self.toggle_changes(view),
                     super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
+                    super::talk::Want::Menu(id, option, under) if option == "model" => self.hold_agent_picker(view, id, under),
                     super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
                     super::talk::Want::Terminal(id) => self.show_form(view, id, false),
                     super::talk::Want::Choose => {
@@ -1607,7 +1618,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.agent_picker_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1672,7 +1683,6 @@ impl Viewer {
                     // Update PTY geometry when the project layout changes.
                     self.place();
                     self.projects_came(view);
-                    self.new_tab_listed(view);
                     self.agent_picker_listed(view);
                 }
                 self.tend_starts(view);
@@ -1680,6 +1690,7 @@ impl Viewer {
                 self.tend_requests(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
+                self.tend_empty(view);
                 self.sync_explorer(view);
             }
             Event::Browser { id, action } => self.page_told(view, id, action),
@@ -1783,7 +1794,7 @@ impl Viewer {
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
-                        Command::NewTabCard => self.open_new_tab_card(view, None),
+                        Command::NewTabCard => self.open_agent_picker(view),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -2445,9 +2456,9 @@ impl Viewer {
                 self.renaming = None;
             }
             if !std::mem::replace(&mut self.told, true) {
-                // Wait for the first project snapshot before adding a shell.
+                // Wait for the first project snapshot before showing the
+                // page a window with nothing in it shows.
                 if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
-                    // A later shell is a separate choice, even on this computer.
                     self.project_actions.startup = Some(self.connection.clone());
                 }
                 if !self.connection.remote() {
@@ -2570,9 +2581,9 @@ impl Viewer {
             // front, as with a command that goes to a Terminal.
             self.put_away_cards(view);
             self.finding = None;
-            self.new_tab_card = None;
             self.agent_picker = None;
             self.agents_card = None;
+            self.usage_popover = None;
             self.computers = None;
             self.notes = None;
             self.set_aside();
@@ -2938,20 +2949,15 @@ impl Viewer {
     /// computer said yes.
     /// `(model, effort)` as `start_words` takes them: the profile's own to
     /// start it as it is set up.
-    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, model: (&str, &str)) {
-        self.open_profile_with(view, workspace, profile, chat, model, "");
-    }
-
-    /// The same, with the arguments of this one start after the profile's.
-    pub(super) fn open_profile_with(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str), line: &str) {
+    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str)) {
         let Some(bar) = &self.bar else { return };
         let workspace = workspace.or_else(|| bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned());
         let (_, start, env) = self.connection.shell(&self.settings);
-        let argv = super::new_tab::start_words(profile, chat, model, effort, line);
+        let argv = super::new_tab::start_words(profile, chat, model, effort);
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.set_aside();
         let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
-        self.opening_chat(projects::starts_chat(&request));
+        self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }
@@ -3205,6 +3211,7 @@ impl Viewer {
         // As the next frame will have it: a card may have closed since the last.
         if let Some(bar) = &self.bar {
             bar.covered.set(self.starting.in_front());
+            bar.lit.set(self.agent_picker_lit());
         }
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
@@ -3235,6 +3242,7 @@ impl Viewer {
             .panes
             .iter()
             .map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1))
+            .chain(self.panes.get(self.focused).filter(|_| !self.writing_message() && self.agent_picker.is_none()).map(|pane| format!("pane-keys {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)))
             .collect();
         let now = Instant::now();
         let scrollers: String = self
@@ -3263,9 +3271,9 @@ impl Viewer {
         rows.push_str(&self.describe_starting());
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
-        rows.push_str(&self.describe_new_tab_card());
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
+        rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
@@ -3356,6 +3364,7 @@ impl Viewer {
 
     fn draw(&mut self, view: View) {
         self.sync_explorer(view);
+        self.follow_plus();
         // The window is called after the Terminal with keys, as Terminal.app's,
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
         // and VoiceOver.
@@ -3411,7 +3420,7 @@ impl Viewer {
             .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| {
-                let focused = i == self.focused && !writing;
+                let focused = i == self.focused && !writing && self.agent_picker.is_none();
                 let mut terminal = pane.view(live, if focused { marked } else { ("", 0) });
                 terminal.focused = focused;
                 terminal
@@ -3426,10 +3435,12 @@ impl Viewer {
             view.set_text_cursor(x, y, cw, ch);
         }
         let step = if self.turning { self.step_at(started) } else { self.stilled };
+        let lit = self.agent_picker_lit();
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
             bar.covered.set(self.starting.in_front());
+            bar.lit.set(lit);
         }
         let page = self.review_area();
         let reads = !self.writing_message();
@@ -3525,9 +3536,9 @@ impl Viewer {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
-        self.draw_new_tab_card(view, &mut over);
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
@@ -3765,6 +3776,16 @@ impl Viewer {
                 self.capture = Some(PathBuf::from(path));
                 view.request_frame();
             }
+            // The clock the Agents page reads, in seconds since 1970: 0 gives
+            // it back to the computer.
+            ["clock", at] => match at.parse() {
+                Ok(at) => {
+                    super::agents::limits::set_clock(at);
+                    view.request_frame();
+                    reply(Ok(()));
+                }
+                Err(_) => reply(Err(format!("not a time: {at}"))),
+            },
             ["resize", width, height] => match (width.parse(), height.parse()) {
                 (Ok(width), Ok(height)) => {
                     view.set_size(width, height);
@@ -3911,6 +3932,7 @@ impl Viewer {
                 let reads = pane::READS.load(std::sync::atomic::Ordering::Relaxed);
                 reply_text(&format!("{first} {} {} {reads} {}", micros(&self.stats.drawing), micros(&self.stats.echoes), self.renderer.uploaded()));
             }
+            ["tended"] => reply_text(&self.stats.tended.to_string()),
             ["layout", layout] => {
                 view.pretend_layout(layout);
                 reply(Ok(()));
@@ -3928,20 +3950,33 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::Computers as isize));
                 reply(Ok(()));
             }
+            // What the picker's token of what an account starts with opens.
+            // As the system's panel answers a folder the Agents page asked for.
+            ["agents-folder", path] => {
+                self.handle(view, Event::Folder(Some((*path).to_owned())));
+                reply(Ok(()));
+            }
+            ["agents-arguments", id] => {
+                self.open_agents(view, crate::app::agents::Show::Arguments((*id).to_owned()));
+                reply(Ok(()));
+            }
             // The agent picker as the composer of new work opens it: under
-            // a rectangle, on a profile (`-` for the shell), a model, an
-            // effort and arguments.
-            ["choose-agent", x, y, width, height, rest @ ..] => match [x, y, width, height].map(|n| n.parse::<i32>()) {
+            // a rectangle, on a profile (`-` for the shell), a model and an
+            // effort.
+            ["choose-agent", x, y, width, height, rest @ ..] if rest.len() <= 3 => match [x, y, width, height].map(|n| n.parse::<i32>()) {
                 [Ok(x), Ok(y), Ok(width), Ok(height)] => {
                     let word = |at: usize| rest.get(at).copied().filter(|word| *word != "-").unwrap_or_default().to_owned();
-                    let chosen = super::agent_picker::Chosen { profile: Some(word(0)).filter(|id| !id.is_empty()), model: word(1), effort: word(2), arguments: rest.get(3..).unwrap_or_default().join(" ") };
+                    let chosen = super::agent_picker::Chosen { profile: Some(word(0)).filter(|id| !id.is_empty()), model: word(1), effort: word(2) };
                     let connection = self.connection.clone();
                     self.choose_agent(view, &connection, Rect { x, y, width, height }, &chosen);
                     reply(Ok(()));
                 }
                 _ => reply(Err(format!("not a place: {line}"))),
             },
-            ["describe"] => reply_text(&self.describe()),
+            ["describe"] => {
+                self.follow_plus();
+                reply_text(&self.describe())
+            }
             ["menus"] => match view.menus() {
                 Ok(menus) => reply_text(&menus),
                 Err(reason) => reply(Err(reason)),

@@ -4,6 +4,30 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The user's shell in a test: bash, reading no startup file, the
+/// system's either. A login shell that read /etc/profile would put the
+/// folders of /etc/paths.d (on a Mac Homebrew's, where the real agents may
+/// be) before the test's own, and an agent a profile starts by its word is
+/// looked for there first. A test that needs real startup files says so
+/// itself.
+const LAB_SHELL: &str = "#!/bin/sh\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n";
+
+/// Writes a program whole before anything may run it: on Linux through a
+/// child, so that no fork of another test's thread holds it open for
+/// writing when it is started.
+fn write_lab_program(path: &std::path::Path, contents: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    if cfg!(target_os = "linux") {
+        let mut child = Command::new("/bin/sh").args(["-c", "exec cat > \"$0\""]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(contents.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    } else {
+        std::fs::write(path, contents).unwrap();
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 struct Host(PathBuf);
 
 impl Host {
@@ -13,7 +37,21 @@ impl Host {
             std::env::temp_dir().join(format!("mp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
-        Self(dir.canonicalize().unwrap())
+        let host = Self(dir.canonicalize().unwrap());
+        let lab = host.lab();
+        std::fs::create_dir_all(lab.join("system-bin")).unwrap();
+        std::fs::create_dir_all(lab.join("shell")).unwrap();
+        write_lab_program(&lab.join("shell/sh"), LAB_SHELL);
+        host
+    }
+
+    /// The test's own folder beside its home, for what is no file of the
+    /// home's: the user's shell, and the folder that stands for the
+    /// system-wide installations.
+    fn lab(&self) -> PathBuf {
+        let mut lab = self.0.clone().into_os_string();
+        lab.push(".lab");
+        lab.into()
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -28,7 +66,10 @@ impl Host {
             // Nothing keeps the computer awake for a test.
             .env("MOONSHIP_AWAKE_TOOL", "")
             .env("PATH", format!("{}/bin:/usr/bin:/bin", self.0.display()))
-            .env("SHELL", "/bin/sh");
+            // Where a test gives it the Finder's PATH, the system-wide
+            // folders it adds are this one of the test's own.
+            .env("MOONSHIP_TEST_SYSTEM_BIN", self.lab().join("system-bin"))
+            .env("SHELL", self.lab().join("shell/sh"));
         cmd
     }
 
@@ -48,20 +89,21 @@ impl Host {
         let path = self.0.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, script).unwrap();
+        crate::stand_ins::ready_to_run(&path);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     /// Replace only the SSH pipe. The two computers have different runtime,
     /// settings and home folders and use the real Bridge framing.
     fn bridge_to(&self, host: &Self) {
-        self.bridge_with_shell(host, "/bin/sh", &format!("{}/bin:/usr/bin:/bin", host.0.display()));
+        self.bridge_with_shell(host, &host.lab().join("shell/sh").display().to_string(), &format!("{}/bin:/usr/bin:/bin", host.0.display()));
     }
 
     fn bridge_with_shell(&self, host: &Self, shell: &str, path: &str) {
         self.install("bin/ssh", &format!(r#"#!/bin/sh
 set -eu
 cd '{dir}'
-exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= '{bin}' bridge serve
+exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='{dir}.lab/system-bin' '{bin}' bridge serve
 "#, dir = host.0.display(), bin = env!("CARGO_BIN_EXE_moonship")));
         self.ok(&["bridge", "add", "studio", "dev@studio"]);
         self.ok(&["bridge", "connect", "studio"]);
@@ -139,6 +181,7 @@ impl Drop for Host {
         }
         let _ = self.run(&["shutdown"]);
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(self.lab());
     }
 }
 
@@ -219,6 +262,100 @@ fn revision_of(frame: &[u8]) -> u64 {
     u64::from_le_bytes(*told[..told.len() - 12].last_chunk().unwrap())
 }
 
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH and shell or these: those `agents --json` names, and
+/// those `profiles --json` sets up.
+fn agents_found(host: &Host, path: Option<&str>, shell: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = host.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        if let Some(shell) = shell {
+            command.env("SHELL", shell);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).filter(|entry| !entry.contains(r#""availability":"missing""#)).map(|entry| entry.split('"').next().unwrap_or_default().to_owned()).collect()
+    };
+    let mut found = named(programs.split(r#""live":"#).next().unwrap_or_default(), "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+/// The folders of a PATH that are neither the base system's four nor the
+/// test's own (nor the folder of the Moonship it runs). A real login shell
+/// reads the system's startup files, which add those where this
+/// computer's own agents are: on a Mac /etc/paths.d with Homebrew's, on
+/// Linux /etc/profile with /usr/local/bin.
+fn foreign_folders(path: &str, own: &[&std::path::Path]) -> Vec<String> {
+    let moonship = std::path::Path::new(env!("CARGO_BIN_EXE_moonship")).parent().unwrap();
+    path.split(':')
+        .filter(|dir| !dir.is_empty() && !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(dir))
+        .filter(|dir| !own.iter().copied().chain([moonship]).any(|own| std::path::Path::new(dir).starts_with(own)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits for a file a program writes whole, by a rename, and reads it.
+fn written(file: &std::path::Path) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            return text;
+        }
+        assert!(std::time::Instant::now() < deadline, "{} was never written", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// What the agent launcher's stand-in writes: the PATH it was given.
+const LAUNCHED: &str = "#!/bin/sh\nprintf %s \"$PATH\" > \"$HOME/.launched-path\" && mv \"$HOME/.launched-path\" \"$HOME/launched-path\"\n";
+
+#[test]
+fn a_login_shell_of_the_tests_leaves_the_system_wide_folders_off_the_path_a_bare_agent_word_is_looked_for_in() {
+    let host = Host::new();
+    // The route a bare word takes: a profile with no program of its own,
+    // and a resumed agent, start `exec-agent <word>`, which looks for the
+    // word in the PATH the user's login shell ends with before any other,
+    // and gives the agent that PATH first. The harness's shell reads no
+    // startup file, so that PATH is the test's own. A stand-in of the
+    // test's, started by its absolute path, tells it; a word is never
+    // looked for here.
+    let launched = host.lab().join("launched/codex");
+    std::fs::create_dir_all(launched.parent().unwrap()).unwrap();
+    write_lab_program(&launched, LAUNCHED);
+    let out = host.command(&["exec-agent", launched.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let path = written(&host.0.join("launched-path"));
+    assert_eq!(foreign_folders(&path, &[host.0.as_path(), &host.lab()]), Vec::<String>::new(), "the launcher's PATH {path}");
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders() {
+    let host = Host::new();
+    // The harness's own; the Finder's PATH; and the widest, the Finder's
+    // PATH with the user's real login shell, which reads the system's
+    // startup files (on a Mac, /etc/paths.d with Homebrew's folder).
+    let login = if std::path::Path::new("/bin/zsh").exists() { "/bin/zsh" } else { "/bin/bash" };
+    for (path, shell) in [(None, None), (Some(FINDER_PATH), None), (Some(FINDER_PATH), Some(login))] {
+        assert_eq!(agents_found(&host, path, shell), Vec::<String>::new(), "with PATH {path:?} and SHELL {shell:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    write_lab_program(&host.lab().join("system-bin/codex"), "#!/bin/sh\nexit 1\n");
+    assert_eq!(agents_found(&host, Some("/usr/bin:/bin"), None), Vec::<String>::new());
+    assert_eq!(agents_found(&host, Some(FINDER_PATH), None), ["codex", "profile codex"]);
+}
+
 #[path = "projects/bridge.rs"]
 mod bridge;
 
@@ -251,3 +388,10 @@ mod resuming;
 
 #[path = "resuming/home.rs"]
 mod made_up;
+
+#[path = "projects/last_start.rs"]
+mod last_start;
+// For the programs the tests write, which they run at once.
+#[path = "versions/stand_ins.rs"]
+#[allow(dead_code)]
+mod stand_ins;

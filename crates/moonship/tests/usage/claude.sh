@@ -4,6 +4,9 @@
 # As Claude Code does: it makes the folder it is told to keep its own in.
 [ -z "$CLAUDE_CONFIG_DIR" ] || mkdir -p "$CLAUDE_CONFIG_DIR"
 echo "$*" > "$HOME/claude.args"
+# What it was started with as an agent: a reading of its plan or its
+# models, which may come at any time, says --no-session-persistence.
+case " $* " in *' --no-session-persistence '*) ;; *) echo "$*" > "$HOME/claude.started" ;; esac
 pwd -P > "$HOME/claude.cwd"
 env | cut -d= -f1 | sort > "$HOME/claude.env"
 # A line for each time it is asked, with the home it is asked in.

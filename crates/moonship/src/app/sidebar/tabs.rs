@@ -45,6 +45,10 @@ const GAP: f64 = 4.0;
 /// words; with less room an icon leads to the other.
 const NAMED: f64 = 320.0;
 const FORMS: [(bool, &str); 2] = [(true, "Chat"), (false, "Terminal")];
+/// The room around the segments of Chat | Terminal, inside its control,
+/// and their names: smaller than a tab's, as a segmented control's are.
+const FORM_PAD: f64 = 2.0;
+const FORM_STYLE: Style = Style::Message;
 
 /// Distribute the remaining space equally among labels still truncated.
 /// A short shell name gives its unused width to a longer file name.
@@ -131,13 +135,8 @@ impl Bar {
         strip.actions.push((Button::Panel, square(end)));
         end -= px(GAP);
         if let Some(chat) = self.form {
-            let wide = FORMS.map(|(_, name)| self.wide(Style::Tab, name) + px(20.));
-            if end - x >= wide.iter().sum::<i32>() + px(2. + 140.) {
-                for ((form, _), width) in FORMS.into_iter().zip(wide).rev() {
-                    end -= width;
-                    strip.actions.push((Button::Form(form), Rect { width, ..square(end) }));
-                    end -= px(2.);
-                }
+            if end - x >= self.forms_wide() + px(140.) {
+                end = self.place_forms(&mut strip, end, y);
             } else if end - x >= side + px(GAP + 120.) {
                 end -= side;
                 strip.actions.push((Button::Form(!chat), square(end)));
@@ -147,6 +146,34 @@ impl Bar {
         let width = (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(end - x).max(side);
         strip.new = Some(Rect { x, y, width, height: side });
         self.tabs = strip;
+    }
+
+    /// How wide Chat | Terminal is, as one control.
+    fn forms_wide(&self) -> i32 {
+        FORMS.map(|(_, name)| self.wide(FORM_STYLE, name) + self.px(20.)).iter().sum::<i32>() + 2 * self.px(FORM_PAD)
+    }
+
+    /// Chat | Terminal as one control whose right edge is `end`, a segment
+    /// for each, the same over the page of new work and over a
+    /// conversation; where its left edge is.
+    fn place_forms(&self, strip: &mut Strip, end: i32, y: i32) -> i32 {
+        let (pad, side) = (self.px(FORM_PAD), self.px(size::TAB));
+        let mut end = end - pad;
+        for (form, name) in FORMS.into_iter().rev() {
+            let width = self.wide(FORM_STYLE, name) + self.px(20.);
+            end -= width;
+            strip.actions.push((Button::Form(form), Rect { x: end, y: y + pad, width, height: side - 2 * pad }));
+        }
+        end - pad
+    }
+
+    /// The control both forms stand in, where both are named.
+    fn forms_control(&self) -> Option<Rect> {
+        let mut segments = self.tabs.actions.iter().filter(|(button, r)| matches!(button, Button::Form(_)) && r.width > r.height).map(|&(_, r)| r);
+        let (a, b) = (segments.next()?, segments.next()?);
+        let pad = self.px(FORM_PAD);
+        let x = a.x.min(b.x);
+        Some(Rect { x: x - pad, y: a.y - pad, width: (a.x + a.width).max(b.x + b.width) - x + 2 * pad, height: a.height + 2 * pad })
     }
 
     pub(super) fn arrange_tabs(&mut self) {
@@ -185,14 +212,8 @@ impl Bar {
         }
         // The two forms of the conversation in front, the one shown lit.
         if let Some(chat) = self.form {
-            let wide = FORMS.map(|(_, name)| self.wide(Style::Tab, name) + px(20.));
-            if end - x >= wide.iter().sum::<i32>() + px(2. + NAMED) {
-                for ((form, _), width) in FORMS.into_iter().zip(wide).rev() {
-                    end -= width;
-                    strip.actions.push((Button::Form(form), Rect { width, ..square(end) }));
-                    end -= px(2.);
-                }
-                end -= px(GAP);
+            if end - x >= self.forms_wide() + px(NAMED) {
+                end = self.place_forms(&mut strip, end, y) - px(GAP);
             } else if end - x >= px(230.) {
                 end -= side;
                 strip.actions.push((Button::Form(!chat), square(end)));
@@ -487,6 +508,9 @@ impl Bar {
                 p.sized(cross, Icon::Close, 13., if hot { c.label } else { c.secondary });
             }
         }
+        if let Some(control) = self.forms_control() {
+            Paint { marks, scale: self.scale }.fill(control, 8., c.tile);
+        }
         for &(button, r) in &self.tabs.actions {
             if button == Button::Sidebar && self.listed() {
                 continue;
@@ -506,11 +530,16 @@ impl Bar {
                 let chosen = self.form == Some(form);
                 let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
                 let mut p = Paint { marks, scale: self.scale };
-                if chosen || over {
-                    p.fill(r, 8., if chosen { c.tab } else { c.hover });
+                // The one shown is lifted from the control, as AppKit
+                // draws a chosen segment.
+                if chosen {
+                    p.fill(Rect { y: r.y + p.px(1.), ..r }, 6., tint([0; 3], 0x20));
+                    p.fill(r, 6., tint(c.chosen, 0xff));
+                } else if over {
+                    p.fill(r, 6., c.hover);
                 }
                 let name = FORMS.iter().find(|(f, _)| *f == form).map_or("", |(_, name)| name);
-                p.text(r, name, Style::Tab, Align::Center, if chosen || over { c.label } else { c.secondary });
+                p.text(r, name, FORM_STYLE, Align::Center, if chosen || over { c.label } else { c.secondary });
                 continue;
             }
             self.button_mark(button, r, 16., theme, marks);
@@ -523,7 +552,7 @@ impl Bar {
 
     pub(super) fn describe_tabs(&self, out: &mut String) {
         if let Some(r) = self.tabs.new {
-            let _ = writeln!(out, "tab-new {r} front {NEW}");
+            let _ = writeln!(out, "tab-new page {r} front {NEW}");
         }
         for item in &self.tabs.items {
             let Tab::Panes(ids) = &item.tab else { continue };
@@ -537,11 +566,15 @@ impl Bar {
             }
         }
         self.describe_documents(out);
+        if let Some(control) = self.forms_control() {
+            let _ = writeln!(out, "forms strip {control}");
+        }
         for (button, rect) in &self.tabs.actions {
             if *button != Button::Sidebar || !self.listed() {
                 let words = match button {
                     Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(),
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
+                    _ if self.lit.get() == Some(*button) => " open".into(),
                     _ => String::new(),
                 };
                 let _ = writeln!(out, "button {} {rect}{words}", button.name());
@@ -553,6 +586,62 @@ impl Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::projects::Workspace;
+
+    /// Orbit with Terminals 1 and 2, the first in front, and Atlas with 9.
+    fn orbit() -> Bar {
+        let mut bar = Bar::new(Default::default());
+        for (name, terminals) in [("orbit", vec![1, 2]), ("atlas", vec![9])] {
+            bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
+            bar.projects.workspaces.push(Workspace {
+                id: name.into(),
+                root: format!("/code/{name}"),
+                project: name.into(),
+                shared_prefix: 0,
+                folder: format!("/code/{name}"),
+                name: name.into(),
+                branch: String::new(),
+                git: false,
+                own: true,
+                deletable: false,
+                terminals,
+                setup: None,
+            });
+        }
+        bar.projects.index();
+        bar.projects.ready = true;
+        bar.look_at(1);
+        bar
+    }
+
+    #[test]
+    fn a_new_terminal_in_front_keeps_the_tabs_of_the_workspace_the_window_asked_for_it_in() {
+        let mut bar = orbit();
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2]]);
+        // The window asks for one in Orbit; the Sidebar shows a new one in
+        // front before its number came.
+        let waiting = bar.projects.asking("orbit".into(), bar.ids());
+        bar.sidebar.rows.push(Node::Terminal(3));
+        bar.look_at(3);
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2], vec![3]]);
+        assert_eq!(bar.workspace_id(3), Some("orbit"));
+        // Behind, it is no tab of Orbit's until its number came.
+        bar.look_at(1);
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2]]);
+        // Its number is another's: this one stands alone, as one opened
+        // elsewhere does until a listing tells of it.
+        drop(waiting);
+        bar.look_at(3);
+        assert_eq!(bar.workspace_tabs().0, [vec![3]]);
+        bar.opened(3, "orbit");
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2], vec![3]]);
+        // One that was there when the window asked is not taken for it.
+        bar.sidebar.rows.push(Node::Terminal(4));
+        let waiting = bar.projects.asking("orbit".into(), bar.ids());
+        bar.look_at(4);
+        assert_eq!(bar.workspace_tabs().0, [vec![4]]);
+        drop(waiting);
+    }
 
     #[test]
     fn short_names_leave_their_room_to_long_ones() {
