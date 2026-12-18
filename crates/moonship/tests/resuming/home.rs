@@ -59,6 +59,7 @@ pub fn started(home: &Path) -> String {
         line.starts_with("claude -p ") && line.contains(" --no-session-persistence ")
             || line.starts_with("codex app-server")
             || line.starts_with("agy usage --json")
+            || line.starts_with("agy models ")
     };
     all.lines().filter(|line| !asked(line)).map(|line| format!("{line}\n")).collect()
 }

@@ -489,7 +489,7 @@ fn the_agents_card_has_a_section_for_another_computer_whose_changes_go_there() {
 
 /// Antigravity, which lists a model at each of its levels, tells nothing of
 /// its plan, and says what it was started with.
-const AGY: &str = "#!/bin/sh\ncase \"$1\" in models) printf 'flash-low\\tGemini 4 Flash (Low)\\nflash-high\\tGemini 4 Flash (High)\\n'; exit 0;; usage) exit 1;; esac\necho \"$*\" > \"$HOME/agy.args\"\nexec cat\n";
+const AGY: &str = "#!/bin/sh\ncase \"$1\" in models) printf 'flash-low\\tGemini 4 Flash (Low)\\nflash-high\\tGemini 4 Flash (High)\\n'; exit 0;; usage) exit 1;; esac\necho \"$*\" >> \"$HOME/agy.args\"\nexec cat\n";
 
 #[test]
 fn the_options_start_antigravity_at_a_level_a_chat_and_a_profile_back_at_default_and_save_nothing_refused() {
@@ -521,6 +521,27 @@ fn the_options_start_antigravity_at_a_level_a_chat_and_a_profile_back_at_default
     until(|| !agy().is_empty());
     assert!(agy().contains("flash") && agy().contains("high"), "{}", agy());
     until(|| profiles_file(&host).contains("\n[agy]\nmodel = flash\neffort = high\n"));
+    // As a chat, and one of its profiles as a chat: an Antigravity in a
+    // Terminal is its chat.
+    let mut file = profiles_file(&host);
+    file.push_str("\n[agy@fast]\nname = Fast\n");
+    std::fs::write(host.0.join("config/profiles"), file).unwrap();
+    for (typed, row) in [("anti", "*Antigravity"), ("fast", "*Antigravity · Fast")] {
+        let before = tabs(&host);
+        until(|| app.new_tab().iter().any(|row| row == "Antigravity · Fast"));
+        app.ask(&format!("commit {typed}"));
+        until(|| rows(&mut app).first().is_some_and(|first| first == row));
+        send_key(&mut app, TAB, 0);
+        see(&mut app, "\nnew-tab options ");
+        app.click("new-tab-form chat");
+        until(|| line(&mut app, "new-tab-form chat ").contains(" chosen"));
+        send_key(&mut app, RETURN, 0);
+        until(|| !app.scene().contains("\nnew-tab "));
+        until(|| tabs(&host) == before + 1);
+        let layout = host.ok(&["layout"]);
+        assert!(layout.lines().any(|line| line.starts_with(&format!("chat {} ", before + 1))), "{layout}");
+        assert_eq!(layout.contains(&format!("profile {} agy@fast", before + 1)), typed == "fast", "{layout}");
+    }
 
     // A chat from the options.
     until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));

@@ -895,6 +895,9 @@ mod tests {
         let words = row_words(Some(&Told::Left(usage.clone(), Some(1))), now, east);
         assert_eq!(words, format!("Max · Fable week 14% left · Week 24% left · resets {}", crate::usage::when(now + 3600, now, east)));
         assert_eq!(row_words(Some(&Told::Left(Usage { plan: String::new(), ..usage }, None)), now, east).split(" · ").next(), Some("Week 24% left"));
+        let mut three = Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76., Some(now + 3600)), window(Kind::Week, "Fable", 86., Some(now + 3600))] };
+        three.windows.push(window(Kind::FiveHours, "", 3., Some(now + 1800)));
+        assert!(row_words(Some(&Told::Left(three, Some(1))), now, east).ends_with(" · 5 hours 97% left"));
         assert_eq!(row_words(Some(&Told::Problem(Problem::SignedOut)), now, east), "signed out");
         assert_eq!(row_words(None, now, east), "");
     }
