@@ -1210,10 +1210,10 @@ impl NewWorkspace {
         }
     }
 
-    /// What the empty composer says; with a project, whose files "@"
-    /// names, that too.
+    /// What the empty composer says; with a project whose files "@" names,
+    /// that too: since 0.19, with files taken from another computer.
     fn hint(&self) -> String {
-        match (self.takes_task(), self.source.is_some()) {
+        match (self.takes_task(), self.source.is_some() && self.uploads) {
             (false, _) => "Name the workspace".into(),
             (true, false) => format!("Describe a task for {}", title(&self.agent)),
             (true, true) => format!("Describe a task for {}. @ names a file", title(&self.agent)),
@@ -1798,6 +1798,10 @@ mod tests {
         let mut card = card(true, true);
         card.agent = "claude".into();
         assert_eq!(card.hint(), "Describe a task for Claude Code. @ names a file");
+        // A computer of before 0.19 names no files.
+        card.uploads = false;
+        assert_eq!(card.hint(), "Describe a task for Claude Code");
+        card.uploads = true;
         card.source = None;
         assert_eq!(card.hint(), "Describe a task for Claude Code");
         card.agent = String::new();
