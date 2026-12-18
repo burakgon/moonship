@@ -390,6 +390,16 @@ impl Profiles {
         }).collect()
     }
 
+    /// What runs the agent of profile `id` on this computer, a line each:
+    /// the agent, its program (empty where it is not installed), the model
+    /// the profile starts with, then each variable its environment adds.
+    pub fn runs(&self, id: &str) -> Result<String, String> {
+        let profile = self.offered(&OFFERED).into_iter().find(|profile| profile.id() == id).ok_or_else(|| format!("There is no profile called {id} on this computer."))?;
+        let program = profile.runs().or_else(|| profile.agent.program()).map(|program| program.to_string_lossy().into_owned()).unwrap_or_default();
+        let variables = profile.variables().into_iter().map(|(name, value)| format!("{name}={value}"));
+        Ok([profile.agent.name().to_owned(), program, profile.model.clone()].into_iter().chain(variables).map(|line| line + "\n").collect())
+    }
+
     /// The profile `agent` goes through where it is named alone: that of
     /// the Terminal that opens it where it is one of the same agent's, else
     /// its own where the file changes how it starts.
@@ -712,6 +722,11 @@ pub fn remove(id: &str) -> Result<(), String> {
 }
 
 /// The agents installed on this computer.
+pub fn runs(id: &str) -> Result<String, String> {
+    read().runs(id)
+}
+
+/// The agents installed on this computer.
 pub fn installed() -> Vec<Agent> {
     let names = crate::directory::available();
     OFFERED.into_iter().filter(|agent| names.iter().any(|name| name == agent.name())).collect()
@@ -776,14 +791,27 @@ pub fn asked(words: &[String]) -> Result<String, String> {
 /// another than this command's own environment names. What it tells, as
 /// JSON; none where no Core runs here.
 fn of_the_core(args: &[&str]) -> Result<Option<String>, String> {
-    use crate::wire::{Reply, Request};
     let words = match args {
         [] | ["--json"] => Vec::new(),
         ["add" | "set" | "remove", ..] => args.iter().map(|word| (*word).to_owned()).collect(),
         _ => return Err(USAGE.into()),
     };
+    told_by_the_core(&crate::wire::Request::Profiles { words })
+}
+
+/// A word of what a Core told.
+fn word_of(told: &str, name: &str) -> Option<String> {
+    crate::json::parse(told).and_then(|told| told.get(name).and_then(crate::json::Value::as_str).map(str::to_owned))
+}
+
+pub(crate) const OLDER: &str = "The Moonship on that computer is older and knows no profiles: update it.";
+
+/// What the Core that runs here, or the computer chosen, tells to `request`:
+/// none where no Core runs here.
+pub(crate) fn told_by_the_core(request: &crate::wire::Request) -> Result<Option<String>, String> {
+    use crate::wire::Reply;
     // An earlier Moonship ends the talk at a request it does not know.
-    let answer = match crate::cli::ask_running(&Request::Profiles { words }) {
+    let answer = match crate::cli::ask_running(request) {
         Err(error) if matches!(error.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset) => return Err(OLDER.into()),
         answer => answer.map_err(|e| e.to_string())?,
     };
@@ -795,13 +823,6 @@ fn of_the_core(args: &[&str]) -> Result<Option<String>, String> {
         None => Ok(None),
     }
 }
-
-/// A word of what a Core told.
-fn word_of(told: &str, name: &str) -> Option<String> {
-    crate::json::parse(told).and_then(|told| told.get(name).and_then(crate::json::Value::as_str).map(str::to_owned))
-}
-
-const OLDER: &str = "The Moonship on that computer is older and knows no profiles: update it.";
 
 /// `moonship profiles`: tells the profiles of this computer as their file
 /// says them, with each problem in it, or changes one. Whether all is well.
@@ -1070,6 +1091,18 @@ mod tests {
         let again = profiles.start(&argv(&["/bin/sh", "-c", "…"]), Some(Through { profile: "claude@work", extras: "--add-dir '/a b'" }), "").unwrap().unwrap();
         assert!(again.env.contains(&(ARGUMENTS.to_owned(), "--chrome --add-dir '/a b'".to_owned())), "{:?}", again.env);
         assert!(again.extras == "--add-dir '/a b'" && again.chosen.is_empty());
+    }
+
+    #[test]
+    fn what_runs_a_profile_is_told_a_line_each_with_the_model_it_starts_with() {
+        let profiles = Profiles::parse("[claude@work]\nprogram = /opt/next/claude\nhome = /homes/work\nenvironment = NOTE=\"a b\" KEY=1\nmodel = fable\neffort = high\n");
+        assert_eq!(profiles.runs("claude@work").unwrap(), "claude\n/opt/next/claude\nfable\nCLAUDE_CONFIG_DIR=/homes/work\nNOTE=a b\nKEY=1\n");
+        // An agent's own, of which the file says nothing: as it is installed, if it is.
+        let own = profiles.runs("codex").unwrap();
+        let lines: Vec<&str> = own.lines().collect();
+        assert!(lines.len() == 3 && lines[0] == "codex" && lines[2].is_empty() && (lines[1].is_empty() || lines[1].starts_with('/')), "{own}");
+        assert_eq!(profiles.runs("claude@gone").unwrap_err(), "There is no profile called claude@gone on this computer.");
+        assert!(profiles.runs("nobody").is_err());
     }
 
     #[test]

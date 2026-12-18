@@ -273,12 +273,15 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship capabilities [topic] [--json]
                                          available actions, examples and limits here
        moonship agents [--json]          programs available to ask, and live Agents
-       moonship usage [--json] [<agent>...]
-                                         what the plan of each agent installed, or
-                                         of those named, has left, as its own
-                                         program tells it: one line for each, the
-                                         window that holds it back first, or one
-                                         JSON object; it costs no message
+       moonship usage [--json] [--kept] [<agent|profile>...]
+                                         what the plan behind each profile of the
+                                         agents installed, or behind those named
+                                         (claude, claude@work), has left, as the
+                                         agent's own program tells it: one line
+                                         for each, the window that holds it back
+                                         first, or one JSON object; it costs no
+                                         message. --kept: what was read in the
+                                         last minutes will do
        moonship ask [options] <agent|@id> <question|->
                                          ask in a new Helper or continue in one
        moonship assign [options] <agent|@id> <task|->

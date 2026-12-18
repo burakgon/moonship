@@ -97,7 +97,7 @@ while (1) {
     if ($way eq "tell") { for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge } }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
-    elsif ($version eq "0.24" && $data =~ /^.{4}\x3e/s) { substr($data, 4, 1) = "\xff" }
+    elsif ($version eq "0.24" && $data =~ /^.{4}[\x3e-\x40]/s) { substr($data, 4, 1) = "\xff" }
     elsif ($version eq "0.15" && $data =~ /^.{4}\x2e.{40}[\x05\x06]/s) { substr($data, 45, 1) = "\x09" }
     print $head, $data;
 }
@@ -185,6 +185,51 @@ fn the_host_owns_the_program_its_folder_and_environment_on_a_shared_bridge() {
     );
     pair.run(&["bridge", "disconnect", "studio"]);
     assert_eq!(text, pair.there.ok(&["read", id]));
+}
+
+#[test]
+fn what_a_plan_has_left_on_another_computer_is_asked_there_of_the_agents_own_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let install = |host: &Client| {
+        let bin = host.0.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("claude"), include_str!("usage/claude.sh")).unwrap();
+        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let pair = Pair::new();
+    install(&pair.there);
+    assert_eq!(pair.run(&["--on", "studio", "profiles", "add", "claude", "Work"]), "claude@work\n");
+    pair.run(&["--on", "studio", "profiles", "set", "claude@work", "home", "~/.claude-work"]);
+    // Every profile of that computer, each asked there in its own home.
+    let told = pair.run(&["--on", "studio", "usage", "--json"]);
+    assert!(told.starts_with("{\"claude\":{\"read\":") && told.contains(",\"claude@work\":{\"read\":"), "{told}");
+    assert_eq!(told.matches(r#""plan":"Max","windows":[{"kind":"week","scope":"","used":76,"#).count(), 2, "{told}");
+    assert!(told.trim_end().ends_with(r#""show":0}}"#), "{told}");
+    let homes = |host: &Client| {
+        let mut homes: Vec<String> = std::fs::read_to_string(host.0.join("claude.homes")).unwrap_or_default().lines().map(str::to_owned).collect();
+        homes.sort();
+        homes
+    };
+    assert_eq!(homes(&pair.there), [format!("{}/.claude-work", pair.there.0.display()), "none".to_owned()]);
+    assert!(homes(&pair.here).is_empty());
+    // What it read will do for minutes, for a person too, by the names that computer gives them.
+    assert_eq!(pair.run(&["--on", "studio", "usage", "--json", "--kept"]), told);
+    let lines = pair.run(&["--on", "studio", "usage", "--kept", "claude@work"]);
+    assert!(lines.starts_with("Claude Code · Work  Max  week 24% left, resets "), "{lines}");
+    assert_eq!(homes(&pair.there).len(), 2);
+    // One that is not there is said so by that computer.
+    let gone = pair.run(&["--on", "studio", "usage", "--json", "claude@gone"]);
+    assert!(gone.contains(r#""problem":"failed","why":"There is no profile called claude@gone on this computer.""#), "{gone}");
+    drop(pair);
+
+    // An earlier Moonship over there knows none of it, and says so.
+    let earlier = Pair::earlier("0.24");
+    install(&earlier.there);
+    for args in [&["--on", "studio", "usage"][..], &["--on", "studio", "usage", "--json", "claude"]] {
+        let out = earlier.here.command(args).env("PATH", format!("{}:/usr/bin:/bin", earlier.here.0.display())).output().unwrap();
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("older and knows no profiles"), "{args:?}: {out:?}");
+    }
+    assert!(homes(&earlier.there).is_empty());
 }
 
 #[test]

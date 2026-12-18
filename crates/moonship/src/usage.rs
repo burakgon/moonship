@@ -127,6 +127,26 @@ impl Usage {
         self.windows.iter().find(|window| window.binds).or_else(|| self.windows.iter().reduce(|most, window| if window.used > most.used { window } else { most }))
     }
 
+    /// Which window to show beside a start with `model`: the fullest of
+    /// those that count it, which are those for every model and those of
+    /// a scope whose every word the model's name has ("Fable", "GPT-6
+    /// Spark", one of "Claude and GPT models"). With no model named, or
+    /// where none counts it by name, as `tightest`.
+    pub fn shown(&self, model: &str) -> Option<usize> {
+        let words = |text: &str| -> Vec<String> { text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect() };
+        let named = words(model);
+        let counts = |scope: &str| {
+            scope.is_empty()
+                || scope.split(" and ").flat_map(|part| part.split([',', '&', '/'])).any(|part| {
+                    let part: Vec<String> = words(part).into_iter().filter(|word| word != "models" && word != "model").collect();
+                    !part.is_empty() && part.iter().all(|word| named.contains(word))
+                })
+        };
+        let counted: Vec<&Window> = self.windows.iter().filter(|window| counts(&window.scope)).collect();
+        let shown = if named.is_empty() || counted.is_empty() { self.tightest() } else { counted.into_iter().reduce(|most, window| if window.used > most.used { window } else { most }) };
+        shown.and_then(|shown| self.windows.iter().position(|window| std::ptr::eq(window, shown)))
+    }
+
     /// One JSON object, compact: for the wire and a cache file.
     pub fn json(&self) -> String {
         self.to_j().text()
@@ -137,7 +157,6 @@ impl Usage {
     }
 
     /// What `json` wrote. A window of a kind not known yet is `Other`.
-    #[allow(dead_code)] // The wire and the cache read it, which come next.
     pub fn parse(text: &str) -> Option<Usage> {
         let usage = J::parse(text)?;
         let windows = usage.get("windows")?.as_arr().iter().map(Window::of).collect::<Option<Vec<_>>>()?;
@@ -170,7 +189,6 @@ impl Problem {
         }
     }
 
-    #[allow(dead_code)] // The wire and the cache read it, which come next.
     pub fn parse(text: &str) -> Option<Problem> {
         let problem = J::parse(text)?;
         match problem.str("problem")? {
@@ -181,6 +199,137 @@ impl Problem {
             _ => None,
         }
     }
+}
+
+/// How long what was read is told again before the agent is asked anew, in
+/// seconds; and how long a reading that failed is: not asked at every look,
+/// and right again soon after a person has signed in.
+const KEPT: u64 = 300;
+const KEPT_PROBLEM: u64 = 45;
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Whether what was read at `read` is told again at `now`.
+fn young(now: u64, read: u64, told: bool) -> bool {
+    now.saturating_sub(read) < if told { KEPT } else { KEPT_PROBLEM }
+}
+
+/// What was told, with the time it was read, as one JSON object: a `Usage`'s
+/// with `read` first and, where it has windows, `show`, which of them to
+/// show beside a start with `model`; or a `Problem`'s with `read` first.
+fn answer(read: u64, told: &Result<Usage, Problem>, model: &str) -> String {
+    let told = match told {
+        Ok(usage) => usage.shown(model).map_or_else(|| usage.to_j(), |show| usage.to_j().with("show", show as u64)).text(),
+        Err(problem) => problem.json(),
+    };
+    format!("{{\"read\":{read},{}", &told[1..])
+}
+
+/// What runs a profile's agent, as `profiles::runs` tells it.
+struct Runs {
+    agent: Agent,
+    program: String,
+    model: String,
+    env: Vec<(String, String)>,
+}
+
+fn runs(profile: &str) -> Result<Runs, String> {
+    use crate::wire::{Reply, Request};
+    // The Core that runs here reads the file its agents start by; with
+    // none, or one of before, this one's file is that file.
+    let told = match crate::cli::ask_running(&Request::Runs { profile: profile.to_owned() }) {
+        Ok(Some(Reply::Text { text })) => text,
+        Ok(Some(Reply::Failed { reason })) if reason != "malformed request" => return Err(reason),
+        _ => crate::profiles::runs(profile)?,
+    };
+    let mut lines = told.lines();
+    let agent = lines.next().and_then(Agent::offered).ok_or("Moonship did not say which agent that is.")?;
+    let (program, model) = (lines.next().unwrap_or_default().to_owned(), lines.next().unwrap_or_default().to_owned());
+    let env = lines.filter_map(|line| line.split_once('=')).map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
+    Ok(Runs { agent, program, model, env })
+}
+
+/// What the plan behind `profile` has left on this computer, as `answer`
+/// writes it. What was read in the last minutes is told again unless
+/// `fresh`; it is kept by what runs the agent, its program and what its
+/// environment adds, so that two profiles of one account are one reading.
+/// Blocks for seconds, as `read`.
+pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let runs = runs(profile)?;
+    if matches!(runs.agent, Agent::OpenCode | Agent::Pi) {
+        return Ok(answer(now(), &Err(Problem::Unsupported), ""));
+    }
+    if runs.program.is_empty() {
+        return Ok(answer(now(), &Err(Problem::NotInstalled), ""));
+    }
+    let ask = || read(runs.agent, Path::new(&runs.program), &runs.env);
+    let runtime = crate::runtime::Runtime::locate();
+    let folder = runtime.dir.join("plans");
+    if runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).is_err() {
+        // Nowhere to keep it: asked each time.
+        return Ok(answer(now(), &ask(), &runs.model));
+    }
+    // A variable may be a key: the file is named by a number of them.
+    let mut key = 0xcbf2_9ce4_8422_2325_u64;
+    let parts = [runs.agent.name(), &runs.program].into_iter().chain(runs.env.iter().flat_map(|(name, value)| [name.as_str(), value.as_str()]));
+    for byte in parts.flat_map(|part| part.bytes().chain([0])) {
+        key = (key ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let (file, asking) = (folder.join(format!("{key:016x}")), folder.join(format!("{key:016x}.asking")));
+    let kept = || {
+        let text = std::fs::read_to_string(&file).ok()?;
+        let (read, told) = text.split_once('\n')?;
+        Some((read.parse::<u64>().ok()?, Usage::parse(told).map(Ok).or_else(|| Problem::parse(told).map(Err))?))
+    };
+    let began = std::time::SystemTime::now();
+    if !fresh && let Some((read, told)) = kept().filter(|(read, told)| young(now(), *read, told.is_ok())) {
+        return Ok(answer(read, &told, &runs.model));
+    }
+    // One asks at a time: who comes while another asks is told what that
+    // one reads, which is what was written since this one came.
+    let written_since = || std::fs::metadata(&file).and_then(|file| file.modified()).is_ok_and(|at| at >= began);
+    let patience = LIMIT + GRACE + Duration::from_secs(5);
+    let waiting = Instant::now();
+    let (mut mine, mut waited) = (false, false);
+    while waiting.elapsed() < patience {
+        let opened = std::fs::OpenOptions::new().write(true).create_new(true).open(&asking);
+        mine = opened.is_ok();
+        if waited && written_since() && let Some((read, told)) = kept() {
+            if mine {
+                let _ = std::fs::remove_file(&asking);
+            }
+            return Ok(answer(read, &told, &runs.model));
+        }
+        if mine || opened.is_err_and(|e| e.kind() != io::ErrorKind::AlreadyExists) {
+            break;
+        }
+        waited = true;
+        // One that asked and is gone left it behind.
+        let left = std::fs::metadata(&asking).and_then(|asking| asking.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > patience);
+        if left {
+            let _ = std::fs::remove_file(&asking);
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let told = ask();
+    // Its time is when it was told: who waited for it began before.
+    let read = now();
+    let text = format!("{read}\n{}", match &told {
+        Ok(usage) => usage.json(),
+        Err(problem) => problem.json(),
+    });
+    let partial = folder.join(format!("{key:016x}.{}", std::process::id()));
+    if std::fs::write(&partial, text).and_then(|()| std::fs::rename(&partial, &file)).is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    if mine {
+        let _ = std::fs::remove_file(&asking);
+    }
+    Ok(answer(read, &told, &runs.model))
 }
 
 /// Asks `agent`, run as `program` with `env` added to the login environment,
@@ -505,48 +654,61 @@ fn stopped(title: &str, stop: Stop, limit: Duration) -> Problem {
 /// `moonship usage [--json] [AGENT…]`: asks the agents named, or every one
 /// installed that a new tab offers, each on a thread of its own.
 pub fn run(args: &[&str]) -> Result<(), String> {
-    let json = args.contains(&"--json");
-    let mut agents = Vec::new();
-    for name in args.iter().filter(|arg| **arg != "--json") {
-        let agent = Agent::offered(name).ok_or_else(|| format!("no agent called {name}: claude, codex, agy, opencode, pi"))?;
-        if !agents.contains(&agent) {
-            agents.push(agent);
+    use crate::wire::Request;
+    let (json, kept) = (args.contains(&"--json"), args.contains(&"--kept"));
+    let remote = crate::bridge::selected().is_some();
+    let none = || "That computer did not answer.".to_owned();
+    // Every profile there is, with how a person calls it: this computer's
+    // by its file, another's as it tells them.
+    type Titled = Vec<(String, String)>;
+    let (all, installed): (Titled, Titled) = if remote {
+        let told = crate::profiles::told_by_the_core(&Request::Profiles { words: Vec::new() })?.ok_or_else(none)?;
+        let told = J::parse(&told).ok_or_else(none)?;
+        let all: Vec<_> = told.arr("profiles").iter().filter_map(|profile| Some((profile.str("id")?.to_owned(), profile.str("title")?.to_owned()))).collect();
+        (all.clone(), all)
+    } else {
+        let profiles = crate::profiles::read();
+        let titled = |agents: &[Agent]| profiles.offered(agents).iter().map(|profile| (profile.id(), profile.title())).collect();
+        (titled(&crate::agents::OFFERED), titled(&crate::profiles::installed()))
+    };
+    let mut wanted = Titled::new();
+    for name in args.iter().filter(|arg| !matches!(**arg, "--json" | "--kept")) {
+        let id = match Agent::offered(name) {
+            Some(agent) => agent.name().to_owned(),
+            None if name.contains('@') && crate::profiles::named(name).is_some() => (*name).to_owned(),
+            None => return Err(format!("no agent called {name}: claude, codex, agy, opencode, pi")),
+        };
+        if !wanted.iter().any(|(had, _)| *had == id) {
+            let known = all.iter().find(|(known, _)| *known == id).map(|(_, title)| title.clone());
+            let title = known.or_else(|| Agent::offered(&id).map(|agent| agent.title().to_owned())).unwrap_or_else(|| id.clone());
+            wanted.push((id, title));
         }
     }
-    if agents.is_empty() {
-        agents = crate::agents::OFFERED.into_iter().filter(|agent| agent.program().is_some()).collect();
+    if wanted.is_empty() {
+        wanted = installed;
     }
-    let answers: Vec<Result<Usage, Problem>> = std::thread::scope(|scope| {
-        let asked: Vec<_> = agents
-            .iter()
-            .map(|&agent| {
-                scope.spawn(move || match agent.program() {
-                    Some(program) => read(agent, &program, &[]),
-                    None => Err(Problem::NotInstalled),
-                })
-            })
-            .collect();
-        asked.into_iter().map(|asked| asked.join().unwrap_or_else(|_| Err(Problem::Failed("Moonship failed while it asked.".into())))).collect()
+    let failed = |why: String| answer(now(), &Err(Problem::Failed(why)), "");
+    let ask = |id: &str| {
+        let told = if remote { crate::profiles::told_by_the_core(&Request::Usage { profile: id.to_owned(), fresh: !kept }).and_then(|told| told.ok_or_else(none)) } else { of(id, !kept) };
+        told.unwrap_or_else(failed)
+    };
+    let answers: Vec<String> = std::thread::scope(|scope| {
+        let asked: Vec<_> = wanted.iter().map(|(id, _)| scope.spawn(|| ask(id))).collect();
+        asked.into_iter().map(|asked| asked.join().unwrap_or_else(|_| failed("Moonship failed while it asked.".into()))).collect()
     });
     if json {
-        let each = agents.iter().zip(&answers).map(|(agent, answer)| {
-            let told = match answer {
-                Ok(usage) => usage.json(),
-                Err(problem) => problem.json(),
-            };
-            format!("{}:{told}", crate::json::quoted(agent.name()))
-        });
+        let each = wanted.iter().zip(&answers).map(|((id, _), told)| format!("{}:{told}", crate::json::quoted(id)));
         println!("{{{}}}", each.collect::<Vec<_>>().join(","));
         return Ok(());
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let width = agents.iter().map(|agent| agent.title().chars().count()).max().unwrap_or(0);
-    for (agent, answer) in agents.iter().zip(&answers) {
-        let told = match answer {
-            Ok(usage) => line(usage, now, offset()),
-            Err(problem) => problem.words().to_owned(),
+    let (clock, east) = (now(), offset());
+    let width = wanted.iter().map(|(_, title)| title.chars().count()).max().unwrap_or(0);
+    for ((_, title), told) in wanted.iter().zip(&answers) {
+        let words = match Usage::parse(told) {
+            Some(usage) => line(&usage, clock, east),
+            None => Problem::parse(told).map_or_else(|| "said nothing Moonship reads".to_owned(), |problem| problem.words().to_owned()),
         };
-        println!("{:width$}  {told}", agent.title());
+        println!("{title:width$}  {words}");
     }
     Ok(())
 }
@@ -579,7 +741,7 @@ fn line(usage: &Usage, now: u64, offset: i64) -> String {
 
 /// When `at` is, as a clock `offset` seconds east of Greenwich shows it, and
 /// short: "21:00" today, "Fri 21:00" within the week, "22 Dec" later.
-fn when(at: u64, now: u64, offset: i64) -> String {
+pub(crate) fn when(at: u64, now: u64, offset: i64) -> String {
     const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]; // 1970-01-01 was a Thursday.
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let (at, now) = (at as i64 + offset, now as i64 + offset);
@@ -597,7 +759,7 @@ fn when(at: u64, now: u64, offset: i64) -> String {
 }
 
 /// How far east of Greenwich this computer's clock is, in seconds.
-fn offset() -> i64 {
+pub(crate) fn offset() -> i64 {
     let out = Command::new("date").arg("+%z").output().ok();
     let text = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
     let sign = if text.starts_with('-') { -1 } else { 1 };

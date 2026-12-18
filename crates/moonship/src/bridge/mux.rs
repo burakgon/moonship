@@ -763,14 +763,22 @@ impl Link<'_> {
                                 }
                                 // A catalog has a dedicated, one-shot stream. Keep CLI
                                 // startup off both the SSH loop and the PTY event loop.
-                                if frame.len() <= 64 && let Some(Request::Models { agent }) = Request::decode(&frame) {
+                                // What a plan has left is asked of the agent's own
+                                // program, for seconds: the same way.
+                                let slow = Some(&frame).filter(|frame| frame.len() <= 512).and_then(|frame| Request::decode(frame));
+                                if let Some(request @ (Request::Models { .. } | Request::Usage { .. })) = slow {
                                     self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
                                     self.remove(id, false);
                                     let (read, mut write) = UnixStream::pair()?;
                                     self.add(id, read)?;
                                     std::thread::spawn(move || {
-                                        let text = crate::models::encode(&crate::models::discover(&agent));
-                                        let _ = write.write_all(&crate::wire::Reply::Text { text }.encode());
+                                        use crate::wire::Reply;
+                                        let reply = match request {
+                                            Request::Usage { profile, fresh } => crate::usage::of(&profile, fresh).map_or_else(|reason| Reply::Failed { reason }, |text| Reply::Text { text }),
+                                            Request::Models { agent } => Reply::Text { text: crate::models::encode(&crate::models::discover(&agent)) },
+                                            _ => return,
+                                        };
+                                        let _ = write.write_all(&reply.encode());
                                     });
                                     return Ok(());
                                 }

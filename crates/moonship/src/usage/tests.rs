@@ -313,3 +313,37 @@ fn antigravity_is_asked_with_its_own_command_and_not_updated_meanwhile() {
     assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + Duration::from_secs(3), "{took:?}");
     lab.all_gone();
 }
+
+#[test]
+fn the_window_shown_beside_a_start_is_the_fullest_of_those_that_count_its_model() {
+    let claude = Usage { plan: "Max".into(), windows: vec![window(Kind::FiveHours, "", 12.5, None, false), window(Kind::Week, "", 40.0, Some(9), true), window(Kind::Week, "Fable", 55.0, None, false)] };
+    // With no model named, the one the agent says holds it back.
+    assert_eq!(claude.shown(""), Some(1));
+    assert_eq!((claude.shown("fable"), claude.shown("claude-fable-5-2"), claude.shown("Fable")), (Some(2), Some(2), Some(2)));
+    // Another model is not held back by Fable's week; a word is a whole word.
+    assert_eq!((claude.shown("opus"), claude.shown("fabled")), (Some(1), Some(1)));
+    let codex = Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 20.0, None, false), window(Kind::Week, "GPT-6 Spark", 40.0, None, false), window(Kind::Month, "unnamed", 90.0, None, false)] };
+    assert_eq!((codex.shown("gpt-6-spark"), codex.shown("gpt-6"), codex.shown("")), (Some(1), Some(0), Some(2)));
+    // A scope of several counts each of them; where none counts the model
+    // by its name, as with none named.
+    let agy = Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, None, false), window(Kind::FiveHours, "Gemini Models", 0.0, None, false), window(Kind::Week, "Claude and GPT models", 61.0, None, false)] };
+    assert_eq!((agy.shown("gemini-3-pro"), agy.shown("claude-sonnet-5"), agy.shown("gpt-6"), agy.shown("pro")), (Some(0), Some(2), Some(2), Some(2)));
+    assert_eq!(Usage::default().shown("fable"), None);
+
+    // As it is told: when it was read first, and which to show last.
+    let told = answer(7, &Ok(claude.clone()), "fable");
+    assert!(told.starts_with(r#"{"read":7,"plan":"Max","windows":[{"kind":"five_hours","#) && told.ends_with(r#""binds":false}],"show":2}"#), "{told}");
+    assert_eq!(Usage::parse(&told), Some(claude));
+    assert_eq!(answer(7, &Ok(Usage::default()), "fable"), r#"{"read":7,"plan":"","windows":[]}"#);
+    let signed_out = answer(8, &Err(Problem::SignedOut), "fable");
+    assert_eq!(signed_out, r#"{"read":8,"problem":"signed out"}"#);
+    assert_eq!((Usage::parse(&signed_out), Problem::parse(&signed_out)), (None, Some(Problem::SignedOut)));
+}
+
+#[test]
+fn what_was_read_is_told_again_for_minutes_and_a_reading_that_failed_for_less() {
+    assert!(young(1000, 701, true) && !young(1000, 700, true));
+    assert!(young(1000, 956, false) && !young(1000, 955, false));
+    // A clock set back makes nothing old.
+    assert!(young(100, 200, true));
+}

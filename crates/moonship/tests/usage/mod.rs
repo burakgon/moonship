@@ -4,21 +4,7 @@
 use super::*;
 
 /// Claude Code: answers `initialize` and `get_usage` on its input.
-const CLAUDE: &str = r#"#!/bin/sh
-echo "$*" > "$HOME/claude.args"
-pwd -P > "$HOME/claude.cwd"
-env | cut -d= -f1 | sort > "$HOME/claude.env"
-while IFS= read -r line; do
-  case $line in
-    *'"initialize"'*)
-      if [ -e "$HOME/signed-out" ]; then echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"tokenSource":"none","apiProvider":"firstParty"}}}}'
-      else echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"email":"someone@example.com","organization":"Example","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}}}}'; fi ;;
-    *'"get_usage"'*)
-      if [ -e "$HOME/signed-out" ]; then echo '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":null,"rate_limits_available":false,"rate_limits":null}}}'
-      else echo '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":null,"limits":[{"kind":"weekly_all","group":"weekly","percent":76,"resets_at":"2026-12-18T21:00:00+00:00","scope":null,"is_active":true},{"kind":"weekly_scoped","group":"weekly","percent":86,"resets_at":"2026-12-18T21:00:00+00:00","scope":{"model":{"display_name":"Fable"}},"is_active":false}]}}}}'; fi ;;
-  esac
-done
-"#;
+const CLAUDE: &str = include_str!("claude.sh");
 
 /// Codex's `app-server` on stdio.
 const CODEX: &str = r#"#!/bin/sh
@@ -42,9 +28,9 @@ if [ -e "$HOME/signed-out" ]; then echo 'Error: Please sign in to view account u
 echo '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.98,"reset_time":"2026-12-20T03:37:45Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":1}]}]}}}'
 "#;
 
-const CLAUDE_TOLD: &str = r#""claude":{"plan":"Max","windows":[{"kind":"week","scope":"","used":76,"resets":1797627600,"binds":true},{"kind":"week","scope":"Fable","used":86,"resets":1797627600,"binds":false}]}"#;
-const CODEX_TOLD: &str = r#""codex":{"plan":"Pro","windows":[{"kind":"week","scope":"","used":100,"resets":1797887892,"binds":false}]}"#;
-const AGY_TOLD: &str = r#""agy":{"plan":"","windows":[{"kind":"week","scope":"Gemini Models","used":2,"resets":1797737865,"binds":false},{"kind":"five_hours","scope":"Gemini Models","used":0,"resets":null,"binds":false}]}"#;
+const CLAUDE_TOLD: &str = r#""claude":{"plan":"Max","windows":[{"kind":"week","scope":"","used":76,"resets":1797627600,"binds":true},{"kind":"week","scope":"Fable","used":86,"resets":1797627600,"binds":false}],"show":0}"#;
+const CODEX_TOLD: &str = r#""codex":{"plan":"Pro","windows":[{"kind":"week","scope":"","used":100,"resets":1797887892,"binds":false}],"show":0}"#;
+const AGY_TOLD: &str = r#""agy":{"plan":"","windows":[{"kind":"week","scope":"Gemini Models","used":2,"resets":1797737865,"binds":false},{"kind":"five_hours","scope":"Gemini Models","used":0,"resets":null,"binds":false}],"show":0}"#;
 
 /// A Moonship whose claude, codex and agy are the stand-ins.
 fn stand_ins() -> Moonship {
@@ -58,7 +44,26 @@ fn stand_ins() -> Moonship {
 /// `moonship usage …` as a Claude Code session runs it, in a Terminal of
 /// Moonship's, within two minutes.
 fn asked(ms: &Moonship, args: &[&str]) -> String {
+    unread(&asked_as(ms, args, &[]))
+}
+
+/// What was told without the times it was read at.
+fn unread(told: &str) -> String {
+    let (mut plain, mut rest) = (String::new(), told);
+    while let Some(at) = rest.find("\"read\":") {
+        let after = &rest[at + 7..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        assert!(digits > 0 && after[digits..].starts_with(','), "{told}");
+        plain += &rest[..at];
+        rest = &after[digits + 1..];
+    }
+    plain + rest
+}
+
+/// The same with `env` added, and the times it was read at.
+fn asked_as(ms: &Moonship, args: &[&str], env: &[(&str, &str)]) -> String {
     let mut command = ms.command(&[&["usage"], args].concat());
+    command.envs(env.iter().copied());
     command.env("CLAUDECODE", "1").env("CLAUDE_CODE_SESSION_ID", "the-asking-session").env("CLAUDE_CODE_MESSAGING_SOCKET", "/nowhere")
         .env("MOONSHIP_TERMINAL", "7").env("OSC7577_TOKEN", "secret").env("CODEX_THREAD_ID", "a-thread");
     let child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -79,6 +84,75 @@ fn nothing_left(ms: &Moonship) {
     assert!(found.stdout.is_empty(), "still running: {}", String::from_utf8_lossy(&found.stdout));
     let left: Vec<_> = std::fs::read_dir(ms.dir.join("run")).map(|dir| dir.flatten().map(|entry| entry.file_name()).collect()).unwrap_or_default();
     assert!(left.iter().all(|name| !name.to_string_lossy().starts_with("usage-")), "{left:?}");
+}
+
+#[test]
+fn a_profile_is_asked_by_its_own_program_in_its_own_home_and_what_was_read_is_kept_for_minutes() {
+    let ms = stand_ins();
+    let dir = ms.dir.display().to_string();
+    std::fs::create_dir_all(ms.dir.join("other")).unwrap();
+    write_program(&ms.dir.join("other/claude-next"), CLAUDE.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(
+        ms.dir.join("config/profiles"),
+        format!("[claude]\nmodel = fable\n\n[claude@work]\nname = Work\nprogram = {dir}/other/claude-next\nhome = {dir}/homes/work\nenvironment = NOTE=x\n\n[claude@same]\nmodel = opus\n"),
+    )
+    .unwrap();
+    let homes = || {
+        let mut homes: Vec<String> = std::fs::read_to_string(ms.dir.join("home/claude.homes")).unwrap_or_default().lines().map(str::to_owned).collect();
+        homes.sort();
+        homes
+    };
+    let told = |show: u32| format!(r#"{{"plan":"Max","windows":[{{"kind":"week","scope":"","used":76,"resets":1797627600,"binds":true}},{{"kind":"week","scope":"Fable","used":86,"resets":1797627600,"binds":false}}],"show":{show}}}"#);
+    let work = format!("{dir}/homes/work");
+
+    // Each as it would start: the profile's own program in its own home.
+    // Which window to show is the one that holds back the model it starts
+    // with: Fable's week for Fable, the week of all for another.
+    let first = asked_as(&ms, &["--json", "claude@work", "claude", "claude@same"], &[]);
+    assert_eq!(unread(&first), format!("{{\"claude@work\":{},\"claude\":{},\"claude@same\":{}}}\n", told(0), told(1), told(0)));
+    // Two profiles that run the same program in the same home are one
+    // account: it was asked once for both.
+    assert_eq!(homes(), [work.clone(), "none".to_owned()]);
+    // A home that is not there yet is not made by a look.
+    assert!(!ms.dir.join("homes/work").exists());
+
+    // What was read will do for minutes: nothing is run, and its time is told.
+    let again = asked_as(&ms, &["--json", "--kept", "claude@work", "claude", "claude@same"], &[]);
+    assert_eq!(again, first);
+    assert_eq!(homes().len(), 2);
+    // A person who asks is told anew.
+    asked(&ms, &["--json", "claude@work"]);
+    assert_eq!(homes(), [work.clone(), work.clone(), "none".to_owned()]);
+    // With what the profile adds to its environment.
+    let env = std::fs::read_to_string(ms.dir.join("home/claude.env")).unwrap();
+    assert!(env.lines().any(|line| line == "NOTE") && env.lines().any(|line| line == "CLAUDE_CONFIG_DIR"), "{env}");
+
+    // Who comes while another asks is told what that one reads.
+    std::fs::write(ms.dir.join("home/slow"), "").unwrap();
+    let both: Vec<String> = std::thread::scope(|scope| {
+        let asked: Vec<_> = (0..2).map(|_| scope.spawn(|| asked(&ms, &["--json", "claude"]))).collect();
+        asked.into_iter().map(|asked| asked.join().unwrap()).collect()
+    });
+    assert_eq!(both, [format!("{{\"claude\":{}}}\n", told(1)), format!("{{\"claude\":{}}}\n", told(1))]);
+    assert_eq!(homes().len(), 4, "{:?}", homes());
+    std::fs::remove_file(ms.dir.join("home/slow")).unwrap();
+
+    // A Core that runs says what runs each: its file is the one its agents
+    // start by, whatever this command's own environment names.
+    let terminal = ms.open(&["/bin/sh"]);
+    let elsewhere = [("MOONSHIP_SETTINGS", "/nowhere/settings")];
+    assert_eq!(unread(&asked_as(&ms, &["--json", "claude@work"], &elsewhere)), format!("{{\"claude@work\":{}}}\n", told(0)));
+    assert_eq!(homes().len(), 5);
+    assert_eq!(homes().iter().filter(|home| **home == work).count(), 3);
+    // One that is not there says so, as one that failed.
+    assert_eq!(asked(&ms, &["--json", "claude@gone"]), "{\"claude@gone\":{\"problem\":\"failed\",\"why\":\"There is no profile called claude@gone on this computer.\"}}\n");
+    // For a person, each by the name a person gave it.
+    let lines = asked(&ms, &["--kept"]);
+    assert!(lines.starts_with("Claude Code         Max  week 24% left, resets ") && lines.contains("\nClaude Code · Work  Max  week 24% left, resets "), "{lines}");
+    assert_eq!(homes().len(), 5);
+    ms.ok(&["close", &terminal]);
+    nothing_left(&ms);
 }
 
 #[test]

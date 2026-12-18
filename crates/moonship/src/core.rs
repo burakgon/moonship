@@ -1291,23 +1291,15 @@ impl Core {
             Request::Programs => Reply::Text {
                 text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
             },
-            Request::Runs { profile } => {
-                // What runs a profile's agent, for who asks its own program
-                // of its plan on this computer: never over a Bridge.
-                let profiles = crate::profiles::read();
-                match profiles.offered(&crate::profiles::installed()).into_iter().find(|offered| offered.id() == profile) {
-                    Some(profile) => match profile.runs().or_else(|| profile.agent.program()) {
-                        Some(program) => Reply::Text {
-                            text: [profile.agent.name().to_owned(), program.to_string_lossy().into_owned()].into_iter()
-                                .chain(profile.variables().into_iter().map(|(name, value)| format!("{name}={value}")))
-                                .map(|line| line + "\n").collect(),
-                        },
-                        None => Reply::Failed { reason: format!("{} is not installed on this computer.", profile.agent.title()) },
-                    },
-                    None => Reply::Failed { reason: format!("There is no profile called {profile} on this computer.") },
-                }
-            }
-            Request::Usage { .. } => Reply::Failed { reason: "what a plan has left is told by the host".into() },
+            // What runs a profile's agent, for who asks its own program of
+            // its plan on this computer: never over a Bridge.
+            Request::Runs { profile } => match crate::profiles::runs(&profile) {
+                Ok(text) => Reply::Text { text },
+                Err(reason) => Reply::Failed { reason },
+            },
+            // An agent's program is asked for seconds, which this loop has
+            // not: who asks does that itself, a Bridge at its end here.
+            Request::Usage { .. } => Reply::Failed { reason: "Ask what a plan has left with `moonship usage`.".into() },
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
                 self.look_at_profiles();
