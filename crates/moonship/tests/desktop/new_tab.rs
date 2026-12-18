@@ -92,7 +92,7 @@ fn the_plus_opens_a_card_that_starts_a_profile_as_last_time_and_narrows_as_one_t
     // no account: signed out, dim. Codex tells nothing.
     see(&mut app, "\nnew-tab-left 1 warning\n");
     let work = line(&mut app, "pick 1 ");
-    assert!(work.contains(" Claude Code · Work | ") && work.contains(" | 24% left · resets "), "{work}");
+    assert!(work.contains(" Claude Code · Work | ") && work.contains(" | Week 24% left · resets "), "{work}");
     // Its model as the list calls it, once the agent told it.
     let resets = work.rsplit(" | ").next().unwrap().to_owned();
     reads(&mut app, "pick 1 ", &format!(" Claude Code · Work | Haiku 5.5 · High | {resets}"));
@@ -122,6 +122,16 @@ fn the_plus_opens_a_card_that_starts_a_profile_as_last_time_and_narrows_as_one_t
     until(|| tabs(&host) == 3);
     app.new_tab();
     assert_eq!(rows(&mut app)[2], "*Codex");
+    // One its computer refuses is not the one started last: here it is gone
+    // from the file since the card was shown.
+    std::fs::write(host.0.join("config/profiles"), "").unwrap();
+    app.pick("Claude Code · Work");
+    see(&mut app, "\nopening failed ");
+    assert!(line(&mut app, "opening failed ").contains("There is no profile called claude@work"), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nopening "));
+    app.new_tab();
+    assert_eq!(rows(&mut app).iter().find(|row| row.starts_with('*')).map(String::as_str), Some("*Codex"));
     // Esc puts it away.
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nnew-tab "));
@@ -151,11 +161,12 @@ fn the_options_start_one_with_its_own_model_effort_and_arguments_and_say_what_wa
     send_key(&mut app, DOWN, 0);
     send_key(&mut app, RIGHT, 0);
     reads(&mut app, "new-tab-line effort ", "focused | Low");
-    // What is typed is the arguments of this start, as a shell splits them.
-    app.ask("commit --add-dir \"/a b\"");
-    reads(&mut app, "new-tab-arguments field ", "| --add-dir \"/a b\"");
+    // What is typed is the arguments of this start, which its computer
+    // splits as a shell does, ~ its home.
+    app.ask("commit --add-dir \"/a b\" ~/x");
+    reads(&mut app, "new-tab-arguments field ", "| --add-dir \"/a b\" ~/x");
     send_key(&mut app, RETURN, 0);
-    claude_starts(&host, "--add-dir /a b --model claude-haiku-5-5 --effort low");
+    claude_starts(&host, &format!("--add-dir /a b {}/x --model claude-haiku-5-5 --effort low", host.0.display()));
     until(|| tabs(&host) == 2 && !app.scene().contains("\nnew-tab "));
 
     // What a start chose is the profile's from then on: the next one
@@ -224,7 +235,9 @@ fn what_each_plan_has_left_is_named_window_by_window_on_its_options() {
     app.ask(&format!("mouse down 1 {x} {y}"));
     app.ask(&format!("mouse up 1 {x} {y}"));
     see(&mut app, "\nnew-tab options ");
-    reads(&mut app, "new-tab-head back ", " Claude Code · Work | Week 24% left · Fable week 14% left");
+    // In the same words as its row, every window.
+    let head = format!(" Claude Code · Work | Week 24% left · Fable week 14% left · resets {}", left.rsplit(" · resets ").next().unwrap());
+    reads(&mut app, "new-tab-head back ", &head);
     reads(&mut app, "new-tab-line model ", "focused | Haiku 5.5");
     reads(&mut app, "new-tab-line effort ", "| High");
     // ← on the head goes back to the list; Esc there puts it away.
@@ -233,14 +246,17 @@ fn what_each_plan_has_left_is_named_window_by_window_on_its_options() {
     send_key(&mut app, 0x7b, 0);
     see(&mut app, "\nnew-tab list ");
     let under = line(&mut app, "new-tab list ");
+    // It hangs from the + as a menu does, off the sidebar.
+    let x = |line: &str| line.split(' ').nth(2).unwrap().parse::<i32>().unwrap();
+    let plus = line(&mut app, "button new-tab ");
+    assert_eq!(x(&under), plus.split(' ').nth(2).unwrap().parse::<i32>().unwrap(), "{under} / {plus}");
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nnew-tab "));
     // Its key, ⌃⌘T, opens it in the middle of the window, and puts it away.
     app.ask("command 84");
     see(&mut app, "\nnew-tab list ");
     let middle = line(&mut app, "new-tab list ");
-    let x = |line: &str| line.split(' ').nth(2).unwrap().parse::<i32>().unwrap();
-    assert!(x(&middle) > x(&under), "{under} / {middle}");
+    assert_ne!(x(&middle), x(&under), "{under} / {middle}");
     app.ask("command 84");
     until(|| !app.scene().contains("\nnew-tab "));
 }
@@ -256,7 +272,7 @@ fn another_computer_tells_what_its_plans_have_left() {
     until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));
     // Asked of its own program there, over the bridge.
     see(&mut app, "\nnew-tab-left 0 warning\n");
-    assert!(line(&mut app, "pick 0 ").contains(" Claude Code | 24% left · resets "), "{}", app.scene());
+    assert!(line(&mut app, "pick 0 ").contains(" Claude Code | Week 24% left · resets "), "{}", app.scene());
     assert!(pair.there.0.join("claude.args").exists() && !pair.here.0.join("claude.args").exists());
 }
 

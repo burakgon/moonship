@@ -97,32 +97,31 @@ pub enum Tone {
     Error,
 }
 
-/// A window of a plan in words: its scope and kind where `named`, and
-/// when it starts anew where little is left and that is not said elsewhere.
-fn window_words(window: &crate::usage::Window, named: bool, now: u64, offset: i64) -> (String, Tone) {
-    let resets = window.resets.filter(|_| !named).map(|at| format!(" · resets {}", crate::usage::when(at, now, offset))).unwrap_or_default();
+/// Whether little is left of a window: under a quarter.
+fn low(window: &crate::usage::Window) -> bool {
+    (100.0 - window.used).floor() < 25.0
+}
+
+/// A window of a plan in words, the same in every place: its scope and
+/// kind, what is left, and where little is and `resets`, when it starts
+/// anew: `Week 24% left · resets Sat 00:00`, `5 hours 97% left`.
+pub fn window_words(window: &crate::usage::Window, resets: bool, now: u64, offset: i64) -> (String, Tone) {
     let kind = match window.kind {
         Kind::FiveHours => "5 hours",
         Kind::Week => "week",
         Kind::Month => "month",
         Kind::Other => "limit",
     };
-    let name = match (named, window.scope.as_str()) {
-        (false, "") => String::new(),
-        (false, scope) => format!("{scope} "),
-        (true, "") => format!("{}{} ", kind[..1].to_uppercase(), &kind[1..]),
-        (true, scope) => format!("{scope} {kind} "),
+    let name = match window.scope.as_str() {
+        "" => format!("{}{}", kind[..1].to_uppercase(), &kind[1..]),
+        scope => format!("{scope} {kind}"),
     };
+    let when = window.resets.filter(|_| resets && low(window)).map(|at| format!(" · resets {}", crate::usage::when(at, now, offset))).unwrap_or_default();
     if window.used >= 100.0 {
-        // What is used up says which; at a row's end, the row does.
-        let name = if named { name } else { String::new() };
-        return (format!("{name}used up{resets}"), Tone::Error);
+        return (format!("{name} used up{when}"), Tone::Error);
     }
     let left = (100.0 - window.used).floor();
-    match left < 25.0 {
-        true => (format!("{name}{left}% left{resets}"), Tone::Warning),
-        false => (format!("{name}{left}% left"), Tone::Plain),
-    }
+    (format!("{name} {left}% left{when}"), if low(window) { Tone::Warning } else { Tone::Plain })
 }
 
 /// What stands at the end of a profile's row: what its plan has left by
@@ -132,21 +131,28 @@ pub fn row_end(told: &Told, now: u64, offset: i64) -> Option<(String, Tone)> {
     match told {
         Told::Problem(Problem::SignedOut) => Some(("signed out".into(), Tone::Dim)),
         Told::Problem(_) => None,
-        Told::Left(usage, show) => Some(window_words(usage.windows.get((*show)?)?, false, now, offset)),
+        Told::Left(usage, show) => Some(window_words(usage.windows.get((*show)?)?, true, now, offset)),
     }
 }
 
-/// Every window of a reading in words, the one shown first: `Week 88% left
-/// · Fable week 14% left · 5 hours 97% left`.
+/// Every window of a plan in words, the one shown first; when one starts
+/// anew is said once after those with little left that start anew
+/// together: `Fable week 14% left · Week 24% left · resets Sat 00:00`.
+pub fn windows_words(usage: &Usage, show: Option<usize>, now: u64, offset: i64) -> String {
+    let first = show.and_then(|at| usage.windows.get(at));
+    let rest = usage.windows.iter().enumerate().filter(|(at, _)| Some(*at) != show.filter(|_| first.is_some())).map(|(_, window)| window);
+    let order: Vec<_> = first.into_iter().chain(rest).collect();
+    let together = |at: usize| order.get(at + 1).is_some_and(|next| low(next) && next.resets == order[at].resets);
+    order.iter().enumerate().map(|(at, window)| window_words(window, !together(at), now, offset).0).collect::<Vec<_>>().join(" · ")
+}
+
+/// What the options' head says of a profile's plan: its windows, or
+/// `signed out`.
 pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
     match told {
         Told::Problem(Problem::SignedOut) => "signed out".into(),
         Told::Problem(_) => String::new(),
-        Told::Left(usage, show) => {
-            let first = show.and_then(|at| usage.windows.get(at));
-            let rest = usage.windows.iter().filter(|window| !first.is_some_and(|first| std::ptr::eq(first, *window)));
-            first.into_iter().chain(rest).map(|window| window_words(window, true, now, offset).0).collect::<Vec<_>>().join(" · ")
-        }
+        Told::Left(usage, show) => windows_words(usage, *show, now, offset),
     }
 }
 
@@ -161,8 +167,9 @@ pub fn starts_with(model: &str, effort: &str, models: Option<&[Model]>) -> Strin
 /// The words a start of `profile` sends its computer: a chat or the
 /// agent's own program, the model and effort chosen where they are not the
 /// profile's (both, or the model alone where it takes no effort), and the
-/// arguments of this start after `--`.
-pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, words: &[String]) -> Vec<String> {
+/// arguments of this start as one line as it was typed, which the
+/// computer that runs the agent splits.
+pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, line: &str) -> Vec<String> {
     let mut argv = vec![format!("{}:{}", if chat { "chat" } else { "agent" }, profile.id)];
     if !model.is_empty() && (model != profile.model || effort != profile.effort) {
         argv.extend(["--model".to_owned(), model.to_owned()]);
@@ -170,9 +177,8 @@ pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, wor
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
         }
     }
-    if !words.is_empty() {
-        argv.push("--".into());
-        argv.extend(words.iter().cloned());
+    if !line.trim().is_empty() {
+        argv.extend(["--arguments".to_owned(), line.trim().to_owned()]);
     }
     argv
 }
@@ -355,6 +361,9 @@ pub struct Options {
     problem: Option<String>,
     hover: Option<Part>,
 }
+
+/// What the check in the options' foot does.
+const ALWAYS: &str = "Always use these arguments";
 
 /// Sizes, in points.
 const HEAD: f64 = 54.;
@@ -574,7 +583,7 @@ impl NewTab {
     fn as_last_time(&self, at: usize, chat: bool) -> Option<Start> {
         let profile = self.offers.profile(at)?;
         let chat = chat && self.offers.chats(profile.agent);
-        Some(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, "", "", &[]), first: vec![], stays: false })
+        Some(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, "", "", ""), first: vec![], stays: false })
     }
 
     /// The layout of the list, with room at its foot for how agents open.
@@ -696,7 +705,7 @@ impl NewTab {
         let off = profile.is_none_or(|profile| options.chat && profile.agent != Agent::Claude);
         let start = Rect { x: card.x + card.width - px(12.) - px(96.), y: card.y + card.height - px(12.) - px(30.), width: px(96.), height: px(30.) };
         // Always is in the foot, under the field it is about.
-        let always = Rect { x: left, y: start.y, width: px(90.), height: start.height };
+        let always = Rect { x: left, y: start.y, width: px(Style::Note.wide(ALWAYS) + 24.), height: start.height };
         Page { card, head, back, lines, segments, note, always: (!off).then_some(always), start }
     }
 
@@ -769,10 +778,12 @@ impl NewTab {
         let options = self.options.as_ref().ok_or_else(String::new)?;
         let profile = self.offers.profile(options.at).ok_or_else(String::new)?;
         let off = options.chat && profile.agent != Agent::Claude;
-        let typed = options.words.value.trim();
-        let words = if off || typed.is_empty() { vec![] } else { crate::settings::words(typed).ok_or_else(|| "A quote is left open.".to_owned())? };
-        let always = (options.always && !off && !words.is_empty()).then_some(typed);
-        let argv = start_words(profile, options.chat, &options.model, &options.effort, if always.is_some() { &[] } else { &words });
+        let typed = if off { "" } else { options.words.value.trim() };
+        if crate::settings::words(typed).is_none() {
+            return Err("A quote is left open.".to_owned());
+        }
+        let always = (options.always && !typed.is_empty()).then_some(typed);
+        let argv = start_words(profile, options.chat, &options.model, &options.effort, if always.is_some() { "" } else { typed });
         Ok(Start { profile: profile.id.clone(), title: profile.title.clone(), argv, first: changes_first(profile, &options.model, always), stays: true })
     }
 
@@ -1089,7 +1100,7 @@ impl NewTab {
                 p.sized(square, Icon::Check, 12., [0xff; 3]);
             }
             let words = Rect { x: square.x + side + p.px(7.), width: r.width - side - p.px(7.), ..r };
-            p.text(words, "Always", Style::Note, Align::Start, if options.always || lit { c.label } else { c.secondary });
+            p.text(words, ALWAYS, Style::Note, Align::Start, if options.always || lit { c.label } else { c.secondary });
         }
         // The foot: Start, and what goes on while it is answered.
         let foot = Rect { y: page.card.y + page.card.height - p.px(picker::FOOT), height: p.px(picker::FOOT), ..page.card };
@@ -1302,18 +1313,20 @@ mod tests {
         let friday = now + 30 * 3600;
         let week = usage(&[(Kind::Week, "", 76., Some(friday)), (Kind::Week, "Fable", 86., Some(friday)), (Kind::FiveHours, "", 3., None)]);
         let end = |show: Option<usize>| row_end(&Told::Left(week.clone(), show), now, east);
-        assert_eq!(end(Some(0)), Some(("24% left · resets Fri 21:00".into(), Tone::Warning)));
-        assert_eq!(end(Some(1)), Some(("Fable 14% left · resets Fri 21:00".into(), Tone::Warning)));
-        assert_eq!(end(Some(2)), Some(("97% left".into(), Tone::Plain)));
+        assert_eq!(end(Some(0)), Some(("Week 24% left · resets Fri 21:00".into(), Tone::Warning)));
+        assert_eq!(end(Some(1)), Some(("Fable week 14% left · resets Fri 21:00".into(), Tone::Warning)));
+        assert_eq!(end(Some(2)), Some(("5 hours 97% left".into(), Tone::Plain)));
         assert_eq!(end(None), None);
         let up = usage(&[(Kind::Week, "", 100., Some(now + 5 * 86_400))]);
-        assert_eq!(row_end(&Told::Left(up, Some(0)), now, east), Some(("used up · resets Tue 15:00".into(), Tone::Error)));
+        assert_eq!(row_end(&Told::Left(up, Some(0)), now, east), Some(("Week used up · resets Tue 15:00".into(), Tone::Error)));
         assert_eq!(row_end(&Told::Problem(Problem::SignedOut), now, east), Some(("signed out".into(), Tone::Dim)));
         assert_eq!(row_end(&Told::Problem(Problem::Unsupported), now, east), None);
-        // The options name every window, the one shown first.
-        assert_eq!(head_words(&Told::Left(week, Some(1)), now, east), "Fable week 14% left · Week 24% left · 5 hours 97% left");
-        let up = usage(&[(Kind::Month, "GPT-6", 100., Some(now))]);
-        assert_eq!(head_words(&Told::Left(up, None), now, east), "GPT-6 month used up");
+        // The options name every window in the same words, the one shown
+        // first; when those with little left start anew together is said once.
+        assert_eq!(head_words(&Told::Left(week.clone(), Some(1)), now, east), "Fable week 14% left · Week 24% left · resets Fri 21:00 · 5 hours 97% left");
+        assert_eq!(head_words(&Told::Left(week, Some(2)), now, east), "5 hours 97% left · Week 24% left · Fable week 14% left · resets Fri 21:00");
+        let up = usage(&[(Kind::Month, "GPT-6", 100., None), (Kind::Other, "", 10., None)]);
+        assert_eq!(head_words(&Told::Left(up, None), now, east), "GPT-6 month used up · Limit 90% left");
     }
 
     #[test]
@@ -1339,13 +1352,14 @@ mod tests {
     #[test]
     fn a_start_says_the_model_and_effort_only_where_they_are_not_the_profiles_and_its_arguments_after_dashes() {
         let [own, work] = [profile("claude", "Claude Code", "claude-fable-5-2", "high"), profile("claude@work", "Claude Code · Work", "", "")];
-        let words = |line: &str| crate::settings::words(line).unwrap();
-        assert_eq!(start_words(&own, true, "", "", &[]), ["chat:claude"]);
-        assert_eq!(start_words(&own, false, "claude-fable-5-2", "high", &[]), ["agent:claude"]);
-        assert_eq!(start_words(&own, false, "claude-fable-5-2", "low", &[]), ["agent:claude", "--model", "claude-fable-5-2", "--effort", "low"]);
+        assert_eq!(start_words(&own, true, "", "", ""), ["chat:claude"]);
+        assert_eq!(start_words(&own, false, "claude-fable-5-2", "high", " "), ["agent:claude"]);
+        assert_eq!(start_words(&own, false, "claude-fable-5-2", "low", ""), ["agent:claude", "--model", "claude-fable-5-2", "--effort", "low"]);
         // An effort of none is the model alone.
-        assert_eq!(start_words(&own, false, "claude-fable-5-2", "", &[]), ["agent:claude", "--model", "claude-fable-5-2"]);
-        assert_eq!(start_words(&work, false, "claude-haiku-5-5", "high", &words("--add-dir '../my shared'")), ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "high", "--", "--add-dir", "../my shared"]);
+        assert_eq!(start_words(&own, false, "claude-fable-5-2", "", ""), ["agent:claude", "--model", "claude-fable-5-2"]);
+        // The arguments go as typed, ~ and quotes too: the computer that
+        // runs the agent splits them.
+        assert_eq!(start_words(&work, false, "claude-haiku-5-5", "high", " --add-dir '~/my shared' "), ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "high", "--arguments", "--add-dir '~/my shared'"]);
         // A model taken away is changed in the profile first.
         let set = |key: &str, value: &str| vec!["set".to_owned(), "claude".into(), key.into(), value.into()];
         assert_eq!(changes_first(&own, "", None), [set("model", ""), set("effort", "")]);

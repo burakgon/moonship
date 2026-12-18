@@ -34,14 +34,15 @@ pub fn place(size: (usize, usize), scale: f64, height: i32) -> Rect {
 }
 
 /// Where a card of `height` points goes under `under`, the button that
-/// opened it: its middle under the button's, as far as the window lets it,
-/// and never over its edges.
+/// opened it: as a menu hangs, its left edge at the button's, moved left
+/// only as far as the window's right edge makes it, and never over its
+/// edges.
 pub fn place_under(size: (usize, usize), scale: f64, height: i32, under: Rect) -> Rect {
     let px = |n: f64| (n * scale).round() as i32;
     let (wide, high) = (size.0 as i32, size.1 as i32);
     let margin = px(if wide < px(460.) { 8. } else { 12. });
     let width = px(WIDTH).min(wide - 2 * margin).max(0);
-    let x = (under.x + under.width / 2 - width / 2).clamp(margin, (wide - margin - width).max(margin));
+    let x = under.x.min(wide - margin - width).max(margin);
     let y = under.y + under.height + px(6.);
     Rect { x, y, width, height: height.min(high - y - px(8.)).max(0) }
 }
@@ -448,6 +449,20 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_hangs_from_its_button_as_a_menu_does_and_stays_in_the_window() {
+        let plus = Rect { x: 775, y: 24, width: 56, height: 56 };
+        // Its left edge at the button's, just under it.
+        let card = place_under((2560, 1600), 2., 600, plus);
+        assert_eq!((card.x, card.y, card.width, card.height), (775, 92, 1240, 600));
+        // Moved left only as far as the right edge makes it.
+        let right = place_under((1800, 1600), 2., 600, plus);
+        assert_eq!(right.x + right.width, 1800 - 24);
+        // Never over an edge, nor below the window.
+        let narrow = place_under((900, 500), 2., 2000, plus);
+        assert!(narrow.x >= 16 && narrow.x + narrow.width <= 900 - 16 && narrow.y + narrow.height <= 500, "{narrow:?}");
+    }
 
     #[test]
     fn a_list_stays_in_the_window_and_keeps_the_chosen_row_in_sight() {

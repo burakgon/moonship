@@ -145,10 +145,9 @@ impl Viewer {
             view.request_frame();
             return;
         }
-        self.started_last.insert(self.connection.name().to_owned(), start.profile.clone());
         self.close_new_tab_card(view);
         self.set_aside();
-        let answer = self.begin_opening(view, start.title, false);
+        let answer = self.begin_opening_profile(view, start.title, start.profile);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }

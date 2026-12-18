@@ -105,7 +105,7 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     if let Some(chat) = crate::chat::named(result.agent).filter(|chat| !crate::chat::agents().contains(chat)) {
         return Err(crate::chat::refused(chat));
     }
-    if result.agent.starts_with("chat:") && crate::chat::named(result.agent).is_none() {
+    if result.agent.starts_with("chat:") && crate::chat::named(result.agent).is_none() && crate::review::workspaces::profile_word(result.agent).is_none() {
         return Err(format!("{} names no agent that can be a chat.", result.agent));
     }
     if result.task.is_some_and(|text| !workspaces::valid_task(result.agent, text)) {
