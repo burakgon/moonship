@@ -321,6 +321,16 @@ struct Own {
     passed: bool,
 }
 
+/// A profile this window started itself, by the root of its project: what
+/// that project and the computer were last started with, until a listing
+/// asked for after its computer said yes tells what it knows.
+struct OwnStart {
+    root: String,
+    profile: String,
+    /// A listing was asked for since: what that one says is true.
+    asked: bool,
+}
+
 /// A Terminal this window asked to open in a workspace, whose number has
 /// not come yet.
 struct Coming {
@@ -366,6 +376,9 @@ pub struct Projects {
     by_terminal: HashMap<u32, usize>,
     /// What this window opened itself, where no listing told of it yet.
     own: HashMap<u32, Own>,
+    /// The profile this window started last, where no listing asked for
+    /// since has told of it.
+    own_start: Option<OwnStart>,
     coming: Vec<Coming>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -500,6 +513,30 @@ impl Projects {
         self.keep_own();
     }
 
+    /// The window started `profile` in the project at `root` and its
+    /// computer said yes: that project and the computer were last started
+    /// with it, whatever a listing asked for before that says.
+    pub fn started(&mut self, root: &str, profile: &str) {
+        self.own_start = Some(OwnStart { root: root.to_owned(), profile: profile.to_owned(), asked: false });
+        self.keep_own_start();
+    }
+
+    fn keep_own_start(&mut self) {
+        if let (Some(own), Some(last)) = (&self.own_start, &mut self.last_start) {
+            last.started(&own.root, &own.profile);
+        }
+    }
+
+    /// A listing came and says `told` of the last starts: of this window's
+    /// own too, where it was asked for after that one.
+    fn told_starts(&mut self, told: Option<super::new_tab::LastStart>) {
+        self.last_start = told;
+        if self.own_start.as_ref().is_some_and(|own| own.asked) {
+            self.own_start = None;
+        }
+        self.keep_own_start();
+    }
+
     /// The window asks to open a Terminal in `workspace` while `known` are
     /// open: until its number comes, a new one in front is taken for it.
     /// It waits as long as what is returned is kept.
@@ -522,6 +559,9 @@ impl Projects {
     fn asked(&mut self) {
         for own in self.own.values_mut() {
             own.asked |= own.seen;
+        }
+        if let Some(own) = &mut self.own_start {
+            own.asked = true;
         }
     }
 
@@ -628,7 +668,7 @@ impl Projects {
                         self.conversations = rows.conversations;
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
-                        self.last_start = rows.last_start;
+                        self.told_starts(rows.last_start);
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
@@ -694,6 +734,53 @@ mod tests {
     fn list(projects: &mut Projects, workspaces: &[(&str, &[u32])]) {
         projects.workspaces = listed(workspaces);
         projects.index();
+    }
+
+    #[test]
+    fn a_profile_the_window_started_is_its_projects_last_until_a_listing_asked_for_after_it_tells_what_the_computer_knows() {
+        use super::super::new_tab::LastStart;
+        let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], places: Vec::new() });
+        let last = |projects: &Projects| {
+            let last = projects.last_start.as_ref().unwrap();
+            (last.of_project("/code/orbit").unwrap().to_owned(), last.computer.clone().unwrap())
+        };
+        let both = |profile: &str| (profile.to_owned(), profile.to_owned());
+        let mut projects = Projects::default();
+        projects.told_starts(told("claude@work"));
+        assert_eq!(last(&projects), both("claude@work"));
+        // Started here: said at once, of the project and of the computer,
+        // on every row of that project.
+        projects.started("/code/orbit", "codex");
+        assert_eq!(last(&projects), both("codex"));
+        assert!(projects.last_start.as_ref().unwrap().projects.iter().all(|(_, profile)| profile == "codex"));
+        // A listing asked for before the start comes after it and knows
+        // nothing of it: the window's own word stands.
+        projects.told_starts(told("claude@work"));
+        assert_eq!(last(&projects), both("codex"));
+        // One asked for since tells what the computer knows: the same, and
+        // from then on another window's start as the computer says it.
+        projects.asked();
+        projects.told_starts(told("codex"));
+        assert_eq!(last(&projects), both("codex"));
+        projects.told_starts(told("claude"));
+        assert_eq!(last(&projects), both("claude"));
+        // Also where the first listing asked for since says another's.
+        projects.started("/code/orbit", "codex");
+        projects.asked();
+        projects.told_starts(told("agy"));
+        assert_eq!(last(&projects), both("agy"));
+        // A project the computer said nothing of yet has its row; a start
+        // outside a project is the computer's alone.
+        projects.started("/code/moon", "codex");
+        assert_eq!(projects.last_start.as_ref().unwrap().of_project("/code/moon"), Some("codex"));
+        projects.started("", "pi");
+        assert_eq!(projects.last_start.as_ref().unwrap().computer.as_deref(), Some("pi"));
+        assert_eq!(projects.last_start.as_ref().unwrap().of_project(""), None);
+        // A computer of before 0.27 says none of it, and none is made up.
+        let mut earlier = Projects::default();
+        earlier.started("/code/orbit", "codex");
+        earlier.told_starts(None);
+        assert!(earlier.last_start.is_none());
     }
 
     fn of(projects: &Projects, id: u32) -> Option<&str> {

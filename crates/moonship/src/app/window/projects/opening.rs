@@ -561,14 +561,24 @@ impl Viewer {
             Launch::Opened(id) => *id,
             Launch::Sent { result, .. } => match result.try_recv() {
                 Ok(Ok(id)) => {
-                    if let Some(profile) = job.profile.take() {
-                        self.started_last.insert(job.route.name().to_owned(), profile);
+                    let started = job.profile.take();
+                    if let Some(profile) = &started {
+                        self.started_last.insert(job.route.name().to_owned(), profile.clone());
                     }
                     if let Some((workspace, _)) = job.into.take()
                         && let Some(bar) = &mut self.bar
                     {
                         bar.opened(id, &workspace);
                         view.request_frame();
+                    }
+                    // Its project was last started with it from now on, also
+                    // before a listing says so: "+" opens on it at once.
+                    if let Some(profile) = started
+                        && job.route.name() == self.connection.name()
+                        && let Some(bar) = &mut self.bar
+                        && let Some(root) = bar.workspace_of(id).or_else(|| bar.workspace_in_front()).map(|workspace| workspace.root.clone())
+                    {
+                        bar.projects.started(&root, &profile);
                     }
                     job.launch = Launch::Opened(id);
                     self.leave_document();

@@ -93,6 +93,26 @@ impl LastStart {
         Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects, places })
     }
 
+    /// The project at `root` was started with `profile` from this window,
+    /// and so the computer: what a start opens on from now.
+    pub fn started(&mut self, root: &str, profile: &str) {
+        if profile.is_empty() {
+            return;
+        }
+        self.computer = Some(profile.to_owned());
+        if root.is_empty() {
+            return;
+        }
+        let mut known = false;
+        for (_, id) in self.projects.iter_mut().filter(|(at, _)| at == root) {
+            *id = profile.to_owned();
+            known = true;
+        }
+        if !known {
+            self.projects.push((root.to_owned(), profile.to_owned()));
+        }
+    }
+
     /// The profile the project at `root` was last started with, as said:
     /// empty for a Terminal only, which the page opens on again.
     pub fn of_project(&self, root: &str) -> Option<&str> {

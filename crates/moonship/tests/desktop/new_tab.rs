@@ -196,8 +196,12 @@ fn the_plus_opens_the_picker_on_the_account_started_last_and_a_press_opens_one_a
     app.pick("Codex");
     until(|| started(&host.0).lines().any(|line| line.starts_with("codex ") && line.ends_with(&format!(" in {}", orbit.display()))));
     until(|| tabs(&host) == 3);
-    app.new_tab();
-    assert_eq!(rows(&mut app)[codex], "*Codex");
+    // Once its computer said yes the window knows what it started itself,
+    // before a listing says so.
+    until(|| {
+        app.new_tab();
+        rows(&mut app)[codex] == "*Codex"
+    });
     // One its computer refuses is not the one started last: here it is gone
     // from the file since the picker was shown.
     std::fs::write(host.0.join("config/profiles"), "").unwrap();
