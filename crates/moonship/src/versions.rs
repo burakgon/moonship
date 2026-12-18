@@ -15,8 +15,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use way::{Here, Way};
 
-pub use newest::STAND_IN;
-
 /// How long `PROGRAM --version` has to answer, and the most it may say.
 const LIMIT: Duration = Duration::from_secs(10);
 const MOST: usize = 4096;
@@ -565,11 +563,14 @@ const UPDATE: &str = "update:";
 pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<(Vec<String>, String), String>> {
     let [word] = argv else { return None };
     let ids = word.strip_prefix(UPDATE)?;
-    Some(updating(exe, ids, &titles()))
+    // What stands in for the network, in tests, goes on as words of its
+    // command: no variable of Moonship's goes into a Terminal.
+    let releases = std::env::var(newest::STAND_IN).ok().filter(|folder| folder.starts_with('/'));
+    Some(updating(exe, ids, &titles(), releases.as_deref()))
 }
 
 /// The same of `ids`, the profiles `known` of this computer with their titles.
-fn updating(exe: &str, ids: &str, known: &[(String, String)]) -> Result<(Vec<String>, String), String> {
+fn updating(exe: &str, ids: &str, known: &[(String, String)], releases: Option<&str>) -> Result<(Vec<String>, String), String> {
     if ids.is_empty() {
         return Err("Name the profiles whose agents to update.".into());
     }
@@ -580,7 +581,8 @@ fn updating(exe: &str, ids: &str, known: &[(String, String)]) -> Result<(Vec<Str
             None => return Err(format!("There is no profile called {id} on this computer.")),
         }
     }
-    let argv = [exe, "agents", "update", "--here", "--"].into_iter().map(str::to_owned).chain(ids.split(',').map(str::to_owned)).collect();
+    let releases = releases.into_iter().flat_map(|folder| ["--releases", folder]);
+    let argv = [exe, "agents", "update", "--here"].into_iter().chain(releases).chain(["--"]).map(str::to_owned).chain(ids.split(',').map(str::to_owned)).collect();
     Ok((argv, format!("Update {}", and(&named))))
 }
 
@@ -609,8 +611,12 @@ fn not_updated(title: &str, told: &J) -> Option<String> {
 /// update, each program once; and prints what it started, or why not.
 pub fn update(args: &[&str]) -> Result<(), String> {
     use crate::wire::{Reply, Request};
-    if let Some(["--", ids @ ..] | ids) = args.strip_prefix(&["--here"]) {
-        here(ids);
+    if let Some(rest) = args.strip_prefix(&["--here"]) {
+        let (releases, rest) = match rest {
+            ["--releases", folder, rest @ ..] => (Some(*folder), rest),
+            rest => (None, rest),
+        };
+        here(rest.strip_prefix(&["--"]).unwrap_or(rest), releases);
         return Ok(());
     }
     let (all, anyway) = (args.contains(&"--all"), args.contains(&"--anyway"));
@@ -694,14 +700,14 @@ pub fn update(args: &[&str]) -> Result<(), String> {
 /// another, each command shown before it runs, with the Terminal's input
 /// and output, so that what it asks is the person's to answer; tells after
 /// each what version is there now, and waits for Return.
-fn here(ids: &[&str]) {
+fn here(ids: &[&str], releases: Option<&str>) {
     let titles = titles();
     for (at, id) in ids.iter().enumerate() {
         if at > 0 {
             println!();
         }
         let title = titles.iter().find(|(known, _)| known == id).map_or_else(|| (*id).to_owned(), |(_, title)| title.clone());
-        if let Err(why) = update_here(id, &title) {
+        if let Err(why) = update_here(id, &title, releases) {
             println!("{why}");
         }
     }
@@ -711,7 +717,7 @@ fn here(ids: &[&str]) {
 }
 
 /// Runs the update of one profile's agent here, and tells how it ended.
-fn update_here(id: &str, title: &str) -> Result<(), String> {
+fn update_here(id: &str, title: &str, releases: Option<&str>) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::DirBuilderExt;
     let runs = crate::usage::runs(id)?;
@@ -719,8 +725,8 @@ fn update_here(id: &str, title: &str) -> Result<(), String> {
     let folder = runtime.dir.join("versions");
     let kept = runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).is_ok();
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
-    let stand_in = std::env::var(newest::STAND_IN).ok().filter(|folder| folder.starts_with('/'));
-    let places = Places { kept: kept.then_some(folder.as_path()), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in: stand_in.as_deref() };
+    let stand_in = releases.filter(|folder| folder.starts_with('/'));
+    let places = Places { kept: kept.then_some(folder.as_path()), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in };
     let before = read(id, &runs, &places, false);
     let told = J::parse(&before.json()).unwrap_or_else(J::obj);
     let named = |way: &&Way| way.runs && way.words.first().is_some_and(|first| Path::new(first).is_absolute());

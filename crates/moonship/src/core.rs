@@ -2872,11 +2872,8 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     // What a profile gave the opener's Terminal is that Terminal's: a
     // Helper is given its own, or none.
     let theirs: Vec<String> = base.iter().find(|(k, _)| k == crate::profiles::KEEP).map(|(_, names)| names.split(',').map(str::to_owned).collect()).unwrap_or_default();
-    // What stands in for the network where the agents' newest versions are
-    // told goes on to the Terminals that update them, in tests.
-    let ours = |k: &str| k.starts_with("MOONSHIP_") && k != crate::versions::STAND_IN;
     let mut env: Vec<(String, String)> =
-        base.into_iter().filter(|(k, _)| !foreign(k) && !OURS.contains(&k.as_str()) && !ours(k) && !theirs.contains(k)).collect();
+        base.into_iter().filter(|(k, _)| !foreign(k) && !OURS.contains(&k.as_str()) && !k.starts_with("MOONSHIP_") && !theirs.contains(k)).collect();
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Moonship".into()));
