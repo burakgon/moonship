@@ -6557,7 +6557,8 @@ fn the_window_is_called_after_the_terminal_with_keys() {
 fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let ms = Moonship::new();
     let mut app = AppWindow::open_app(&ms);
-    wait_for_layout(&ms, |layout| layout.starts_with("tab "));
+    // As it stood before a new library opened none: with a shell.
+    first_shell(&mut app);
     // In the App's menu, under Settings, as Terminal.app's, iTerm2's and
     // Ghostty's; off at first, as nothing was remembered for a test.
     let menus = app.ask("menus");
@@ -6599,7 +6600,8 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
 fn the_menus_are_a_mac_apps_with_full_screen_services_and_help() {
     let ms = Moonship::new();
     let mut app = AppWindow::open_app(&ms);
-    wait_for_layout(&ms, |layout| layout.starts_with("tab "));
+    // As it stood before a new library opened none: with a shell.
+    first_shell(&mut app);
     let menus = app.ask("menus");
     let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
     let menu = |title: &str| -> Vec<String> {
