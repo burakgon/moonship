@@ -3884,7 +3884,8 @@ final class Flows: XCTestCase {
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         button("new-workspace-agent").tap()
-        button("Claude Code").tap()
+        // With profiles the item carries what the plan has left under the name.
+        app.buttons.matching(NSPredicate(format: "label == 'Claude Code' OR label BEGINSWITH 'Claude Code,'")).firstMatch.tap()
         // A chat, until the person chooses the Terminal.
         let form = element("new-workspace-form")
         XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
@@ -4425,7 +4426,8 @@ final class Flows: XCTestCase {
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         button("new-workspace-agent").tap()
-        button("Claude Code").tap()
+        // With profiles the item carries what the plan has left under the name.
+        app.buttons.matching(NSPredicate(format: "label == 'Claude Code' OR label BEGINSWITH 'Claude Code,'")).firstMatch.tap()
         let form = element("new-workspace-form")
         XCTAssertTrue(form.waitForExistence(timeout: 5), app.debugDescription)
         form.buttons["Chat"].tap()
@@ -4936,7 +4938,8 @@ final class Flows: XCTestCase {
         button("new-tab-options-claude").tap()
         XCTAssertTrue(element("new-tab-plan").waitForExistence(timeout: 10), app.debugDescription)
         capture(name + ", options", fold: false)
-        app.navigationBars.buttons.firstMatch.tap()
+        // The way back of the sheet's own bar, named by the page's title.
+        app.navigationBars["Claude Code"].buttons.firstMatch.tap()
         button("new-tab-options-claude@work").tap()
         XCTAssertTrue(element("new-tab-start").waitForExistence(timeout: 5), app.debugDescription)
         capture(name + ", options signed out", fold: false)

@@ -28,6 +28,7 @@ struct NewTabSheet: View {
                 list.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .scrollEdgeEffectHidden(true, for: .all)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
                 if let profile = host.agentProfiles?.first(where: { $0.id == id }) {
@@ -156,13 +157,14 @@ struct NewTabSheet: View {
                         .frame(width: size.column)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: profile.title).font(.system(size: size.name, weight: .medium))
-                            .foregroundStyle(.primary).lineLimit(1)
+                            .foregroundStyle(.primary).lineLimit(tall ? 2 : 1)
                         let line = Font.system(size: size.line)
                         if tall {
-                            Text(verbatim: model.isEmpty ? " " : model).font(line).foregroundStyle(Ink.secondary)
-                                .lineLimit(1)
+                            // A line each, the plan first: it never gives way.
                             Text(verbatim: plan?.words ?? " ").font(line).foregroundStyle(plan?.ink.color ?? Ink.secondary)
                                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            Text(verbatim: model.isEmpty ? " " : model).font(line).foregroundStyle(Ink.secondary)
+                                .lineLimit(1)
                         } else {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(verbatim: model.isEmpty ? " " : model).foregroundStyle(Ink.secondary)
@@ -260,12 +262,13 @@ struct NewTabOptions: View {
                             Text("Chat").tag(true)
                             Text("Terminal").tag(false)
                         }
-                        .pickerStyle(.segmented).fixedSize()
+                        .pickerStyle(.segmented)
                         .accessibilityIdentifier("new-tab-open-as")
                     }
                 }
                 field
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 12)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -289,7 +292,7 @@ struct NewTabOptions: View {
     }
 
     @ViewBuilder private var plan: some View {
-        if let reading = host.plans[profile.id] {
+        if let reading = host.plans[profile.id], reading.problem == .signedOut || reading.problem == nil && !reading.windows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 if reading.problem == .signedOut {
                     Text("Signed out on this computer. Start it in a Terminal to sign in.")
@@ -309,6 +312,7 @@ struct NewTabOptions: View {
                                 Text(verbatim: PlanWords.name(window)).foregroundStyle(.primary)
                                 Text(verbatim: PlanWords.left(window)).foregroundStyle(PlanWords.ink(window).color)
                             }
+                            .fixedSize(horizontal: false, vertical: true)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -325,12 +329,14 @@ struct NewTabOptions: View {
             HStack {
                 Text(name).foregroundStyle(.primary)
                 Spacer(minLength: 12)
-                control()
+                control().fixedSize()
             }
+            // At the largest sizes the control goes under its name, as wide as the page.
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).foregroundStyle(.primary)
                 control()
             }
+            .padding(.vertical, 6)
         }
         .padding(.horizontal, 20).frame(minHeight: 52)
     }
@@ -344,9 +350,10 @@ struct NewTabOptions: View {
                 .accessibilityLabel("Arguments").accessibilityIdentifier("new-tab-arguments")
             if !takesArguments {
                 Text("A chat with \(AgentName.title(profile.agent)) takes no arguments.")
-                    .font(.footnote).foregroundStyle(Ink.tertiary)
+                    .font(.footnote).foregroundStyle(Ink.tertiary).fixedSize(horizontal: false, vertical: true)
             } else if !profile.arguments.isEmpty {
                 Text("After the profile's own: \(profile.arguments)").font(.footnote).foregroundStyle(Ink.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let refusal {
                 Text(verbatim: refusal).font(.footnote).foregroundStyle(Ink.failed)
@@ -424,6 +431,8 @@ struct PlainLineField: UIViewRepresentable {
         field.font = UIFontMetrics(forTextStyle: .body).scaledFont(
             for: .monospacedSystemFont(ofSize: 15, weight: .regular))
         field.placeholder = placeholder
+        // As wide as the page gives it, whatever its words.
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
         field.addTarget(field, action: #selector(UIResponder.resignFirstResponder), for: .editingDidEndOnExit)
         return field

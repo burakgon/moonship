@@ -276,7 +276,9 @@ extension Computer {
     /// The models of an agent, asked once a connection.
     func readModels(_ agent: String) async {
         guard modelLists[agent] == nil, let text = await text(of: .models(agent)) else { return }
-        modelLists[agent] = ModelChoice.parse(text)
+        // One signed out lists none: asked again the next time.
+        let list = ModelChoice.parse(text)
+        if !list.isEmpty { modelLists[agent] = list }
     }
 
     /// The words of a request answered with text; none where it failed.

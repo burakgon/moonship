@@ -1440,6 +1440,7 @@ final class Computer: Identifiable {
             errorCount = 0
             health = ConnectionHealth()
             lastModels = [:]
+            modelLists = [:]
             temporaryCredential = nil
             pendingStorage = nil
             for terminal in terminals.values { terminal.keyboard = false }
