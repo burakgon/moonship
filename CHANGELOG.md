@@ -1,5 +1,52 @@
 # Moonship release notes
 
+## 0.27.0 · 2026-12-18
+
+### One page to start new work
+
+- New workspace, ⌘N, is a page in the middle of the window now, not a card: “What’s next in” and your project, one field for the task, and the project’s recent conversations under it, each with Resume.
+- The field is the chat’s own. Drop pictures and files on it and type @ for a file. Return starts the agent with your words, and Return with nothing typed just opens the agent.
+- Under the field you choose where the work happens: on a new branch, on a branch that is there already, or in the project’s own folder.
+- The page opens with the profile and the place this project was started with last.
+- It also stands wherever the window has nothing else to show. A first start no longer opens a shell by itself: ⌘T opens a terminal as before.
+- What you typed stays when you leave the page, and Esc gives the workspace back.
+
+### One picker for every start
+
+- The chip in that field and the + beside the tabs open the same picker: every profile of your agents with what its plan has left, and beside the one that is lit its models and efforts.
+- Under + it begins with a terminal, Resume a conversation and the browser. One press opens it, typing finds a row, Return opens the profile this project was started with last, and → shows its models and efforts.
+- The model chip of a chat that runs opens it too, to change that chat’s model and effort.
+- Under the models it says what else the profile starts with: its arguments and its variables. Edit profile opens that profile, and New profile makes another.
+
+### Profiles: set up once, started the same every time
+
+- A profile is an agent as you start it: a name of yours, whose sign-in it uses, the program it runs, its model and effort, its arguments and its variables.
+- Arguments are no longer typed at a start. They belong to the profile, so a start is one press and is the same from every window, phone and script. The field for one start’s arguments and “Always use these arguments” are gone. To start one agent in two ways, make two profiles of it.
+- New profile makes one all at once, in a form. Its sign-in is another profile’s, so that both use one plan, or its own, or a folder that is signed in already, such as ~/.claude-work. Duplicate starts one like the profile you look at.
+- The Agents page takes the place of the Agents card. Your profiles are at the left with their plans and versions. At the right are the limits of the one you chose, who is signed in, its program and how it was installed, and what it starts with. All of it is changed there.
+- A program that is not there is refused when you set it, not at the next start. A variable shows by its name alone once it is set, because its value may be a key.
+- From a shell: moonship profiles add claude Nightly program ~/bin/claude-nightly sign-in own model opus, and moonship profiles add claude "Work 2" like claude@work effort high.
+- One start can still take words of its own from a shell: moonship open -- agent:claude@work --arguments '--add-dir ../shared'.
+- Profiles stay in the same file on the computer that runs the agent. Nothing of yours has to be set up again.
+
+### What every plan has left
+
+- A press on a plan in the bar at the bottom opens all of them for that computer: each limit with a bar, a mark where an even pace would stand, and when it starts anew.
+- Profiles that share a sign-in show as one plan and are asked for once.
+- The detail of a profile says which account is signed in, as Claude Code and Codex tell it. It is shown nowhere else.
+
+### Your other computers and your phones
+
+- A computer with an earlier Moonship shows the same pages without what it cannot take yet, and says so.
+- The iPhone, iPad and Android apps stay on 0.25.0 and start your profiles as before. Their own picker comes with the next version.
+
+### Repairs
+
+- Chat and Terminal above the tabs are one control, and it is on the new page too.
+- The send button of a field is filled where Return sends, in a chat and on the new page.
+- The + of a workspace stays lit while its picker is open.
+- Work started in a folder that was just made a project becomes a tab of that project, and no second workspace beside it.
+
 ## 0.26.0 · 2026-12-18
 
 ### Keep your agents current

@@ -240,13 +240,14 @@ try:
         here.key(0x35, "1b")
         for key in ("effort", "model"):
             here.run("profiles", "set", "claude", key)
-        # The window hears of a profile's change a moment later.
-        for _ in range(50):
-            here.ask("command 81")
-            if here.find("chip agent ").endswith(" Claude Code"):
-                break
-            here.key(0x35, "1b")
-            time.sleep(0.1)
+        # The page of new work, with the agent chosen in the picker its
+        # chip opens: the lab's workspaces were made without one.
+        here.ask("command 81")
+        here.find("new-workspace page ")
+        here.click("chip agent")
+        here.click("pick ", "Claude Code |")
+        here.key(0x35, "1b")
+        here.find("chip agent ", "Claude Code")
         here.ask("commit Make the retry test wait for the server instead of sleeping")
         here.picture("start", look)
         here.key(0x35, "1b")
