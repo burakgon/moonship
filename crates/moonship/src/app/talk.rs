@@ -32,6 +32,19 @@ use std::time::{Duration, Instant};
 use view::{Frame, Hit, Talk};
 pub(crate) use view::Want;
 
+/// Who holds the conversation of Terminal `id`, as its computer tells:
+/// the account it runs in and what that has left where its computer lists
+/// accounts; the agent alone where it does not; none where it is not
+/// known which agent it is.
+fn held_by(route: &Connection, bar: &Bar, id: u32) -> Option<composer::HeldBy> {
+    let Some(profile) = bar.profile_of(id) else {
+        return bar.agent_in(id).map(|agent| composer::HeldBy { agent, account: String::new(), left: None });
+    };
+    let told = route.reading(&profile.id);
+    let left = told.as_ref().and_then(crate::app::new_tab::shown_window).map(crate::app::new_tab::left_of);
+    Some(composer::HeldBy { agent: profile.agent, account: profile.name.clone(), left })
+}
+
 /// What the window asks of a chat from its menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Act {
@@ -468,6 +481,7 @@ impl Talks {
             }
             if let Some(talk) = self.talks.borrow_mut().iter_mut().find(|t| t.terminal == s.id && t.route.same(route)) {
                 talk.focused = keys && bar.selection() == Some(s.id);
+                talk.held_by = held_by(route, bar, s.id);
                 let frame = Self::frame(talk, &s, p.scale);
                 talk.paint(&frame, p, theme, spin);
                 talk.older(&frame);

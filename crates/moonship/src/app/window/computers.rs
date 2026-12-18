@@ -869,6 +869,7 @@ impl Viewer {
         if !stays && !matches!(action, Action::Hide | Action::Notice) {
             self.set_aside();
         }
+        self.leave_new_work(view, &action);
         match action {
             Action::Hide => self.toggle_sidebar(view),
             Action::New => self.new_selected_workspace(view),
@@ -971,7 +972,7 @@ impl Viewer {
             || self.hooking.is_some()
             || self.confirmation.is_some()
             || self.finding.is_some()
-            || self.new_tab_card.is_some()
+            || self.agent_picker.is_some()
             || self.agents_card.is_some()
             || self.renaming.is_some()
             || self.changes.is_some()

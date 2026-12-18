@@ -102,7 +102,7 @@ fn tone_word(tone: Tone) -> &'static str {
     match tone {
         Tone::Warning => "waiting",
         Tone::Error => "failed",
-        Tone::Plain | Tone::Dim => "plain",
+        Tone::Plain => "plain",
     }
 }
 

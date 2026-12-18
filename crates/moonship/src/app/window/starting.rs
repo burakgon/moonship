@@ -1,10 +1,11 @@
-//! From "New workspace" to its first Terminal: the card, the folder a new
-//! project is in, and those that are being made while the user goes on.
+//! From "New workspace" to its first Terminal: the page in the Main area
+//! new work is written on, the folder a new project is in, and those that
+//! are being made while the user goes on.
 use super::*;
 use crate::app::{
     folders::{self, Folders},
     kept,
-    new_workspace::{self, Change, NewWorkspace, Place, Source},
+    new_workspace::{self, Change, NewWorkspace, Part, Place, Room, Source},
     projects::{self, Workspace},
     starts::{News, Start},
 };
@@ -39,11 +40,32 @@ pub(super) struct Starting {
     early: Option<Instant>,
     wanted: Option<(Wanted, Connection)>,
     adding: Option<(Wanted, Connection, Added)>,
+    /// The page asked for pictures and files with its "+": they go with
+    /// its words, also once it is put away.
+    asked_files: bool,
 }
 
 impl Starting {
+    /// Whether the page or the folders of a computer are in front of what
+    /// the window shows.
     pub(super) fn in_front(&self) -> bool {
         self.card.is_some() || self.folders.is_some()
+    }
+
+    /// Whether new work is written: the page is in the Main area.
+    pub(super) fn writing(&self) -> bool {
+        self.card.is_some()
+    }
+
+    /// Whether the folders of a computer are shown, over everything.
+    pub(super) fn choosing(&self) -> bool {
+        self.folders.is_some()
+    }
+
+    /// How what the page starts opens, where its agent can be both: what
+    /// the strip's control shows. None while there is no page.
+    pub(super) fn form(&self) -> Option<Option<bool>> {
+        self.card.as_ref().map(NewWorkspace::form_shown)
     }
 
     pub(super) fn card(&self) -> Option<&NewWorkspace> {
@@ -68,7 +90,7 @@ impl Starting {
     }
 
     fn keep_words(&mut self) {
-        let words = self.card.as_ref().map_or(self.draft.as_str(), |card| &card.words.field.value);
+        let words = self.card.as_ref().map_or(self.draft.as_str(), |card| card.composer.text());
         if words != self.written && Self::words_file().is_some_and(|path| kept::put(&path, words.as_bytes()).is_ok()) {
             self.written = words.to_owned();
         }
@@ -86,10 +108,13 @@ impl Starting {
 }
 
 impl Viewer {
-    /// The card for the project in front, or the one used last.
+    /// The page for the project in front, or the one used last. Where it
+    /// is there, the keys go to its words again.
     pub(super) fn new_selected_workspace(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
-        if self.starting.card.is_some() {
+        if let Some(card) = &mut self.starting.card {
+            card.write_again();
+            view.request_frame();
             return;
         }
         if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
@@ -150,6 +175,9 @@ impl Viewer {
 
     /// Puts the card away. What is on it is there again the next time.
     fn put_card_away(&mut self, view: View) {
+        if self.starting.card.is_some() {
+            self.close_page_picker(view);
+        }
         if let Some(mut card) = self.starting.card.take() {
             card.settle();
             if card.kept()
@@ -158,7 +186,7 @@ impl Viewer {
                 bar.projects.refresh();
             }
             self.starting.files = card.paths();
-            self.starting.draft = card.words.field.value;
+            self.starting.draft = card.composer.text().to_owned();
         }
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
@@ -243,8 +271,36 @@ impl Viewer {
         }
     }
 
-    /// The card, or the folders over it, get every event that is for what
-    /// is in front.
+    /// Where the page is, and how large: the Main area of the window.
+    fn page_room(&self) -> Option<Room> {
+        let bar = self.bar.as_ref()?;
+        Some(Room { size: self.size, area: bar.main_area(), scale: self.glyphs.scale })
+    }
+
+    /// Whether a point is on the page rather than on what lies beside it or
+    /// over it: the list over a narrow window, the panel, the strip.
+    fn on_page(&self, x: f64, y: f64) -> bool {
+        self.bar.as_ref().is_some_and(|bar| bar.main_area().contains(x, y) && !bar.owns(x) && !bar.panel_covers(x))
+    }
+
+    /// Leaves the page for what was chosen in the Sidebar: what is written
+    /// on it stays for the next time.
+    pub(super) fn leave_new_work(&mut self, view: View, action: &sidebar::Action) {
+        let leaves = !matches!(action, sidebar::Action::Hide | sidebar::Action::Notice | sidebar::Action::New | sidebar::Action::Computer(_) | sidebar::Action::Fold { .. });
+        if leaves && self.starting.card.is_some() {
+            self.put_card_away(view);
+        }
+    }
+
+    /// The control in the strip: how what the page starts opens.
+    pub(super) fn new_work_form(&mut self, view: View, chat: bool) {
+        self.change_card(view, Change::Form(chat));
+        view.request_frame();
+    }
+
+    /// The page, or the folders over it, get every event that is for what
+    /// is in front; the Sidebar, the strip and the panel stay in reach
+    /// beside the page.
     pub(super) fn starting_input(&mut self, view: View, event: &Event) -> bool {
         let taken = self.starting_event(view, event);
         self.starting.keep_words();
@@ -254,6 +310,16 @@ impl Viewer {
     fn starting_event(&mut self, view: View, event: &Event) -> bool {
         if let Event::Folder(path) = event {
             self.folder_chosen(view, path.clone());
+            return true;
+        }
+        if let Event::Files(paths) = event
+            && std::mem::take(&mut self.starting.asked_files)
+        {
+            match &mut self.starting.card {
+                Some(card) => card.attach_files(paths),
+                None => self.starting.files.extend(paths.iter().cloned()),
+            }
+            view.request_frame();
             return true;
         }
         if !self.starting.in_front() {
@@ -270,7 +336,10 @@ impl Viewer {
             | Event::Copy | Event::Left => {}
             Event::Command(number) => {
                 match Command::numbered(*number) {
-                    Some(Command::NewWorkspace) if self.starting.card.is_some() => self.starting.folders = None,
+                    Some(Command::NewWorkspace) if let Some(card) = &mut self.starting.card => {
+                        self.starting.folders = None;
+                        card.write_again();
+                    }
                     Some(Command::SelectAll) => match (&mut self.starting.folders, &mut self.starting.card) {
                         (Some(folders), _) => folders.select_all(),
                         (None, Some(card)) => card.select_all(),
@@ -286,6 +355,8 @@ impl Viewer {
                     Some(Command::CloseTerminal) => {}
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
+                    // Beside the page the Sidebar and the panel come and go.
+                    Some(Command::ToggleSidebar | Command::ToggleInspector) if self.starting.folders.is_none() => return false,
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     Some(_) => {
                         self.starting.folders = None;
@@ -311,25 +382,92 @@ impl Viewer {
             }
             return true;
         }
-        let Some(card) = &mut self.starting.card else { return true };
-        let outcome = card.input(view, event, size, scale);
+        // What is pressed beside the page is the window's; the page has
+        // the rest, and nothing goes on to the workspace behind it.
+        let page = match event {
+            Event::Mouse(mouse) => self.held.is_none() && self.on_page(mouse.x, mouse.y),
+            Event::Scroll(scroll) => self.on_page(scroll.x, scroll.y),
+            _ => true,
+        };
+        if !page {
+            if let Event::Mouse(mouse) = event {
+                let room = self.page_room();
+                if mouse.kind == MouseKind::Moved
+                    && let (Some(card), Some(room), Some(bar)) = (&mut self.starting.card, room, &self.bar)
+                {
+                    card.input(view, &Event::Left, bar, room);
+                }
+                self.chrome_input(view, event);
+            }
+            return true;
+        }
+        if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Moved) {
+            self.forget_pointer(view);
+        }
+        let Some(room) = self.page_room() else { return true };
+        let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
+        let outcome = card.input(view, event, bar, room);
         self.copy_told(view, event);
-        let Some(card) = &mut self.starting.card else { return true };
+        let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         if let Event::Mouse(mouse) = event
             && mouse.kind == MouseKind::Moved
         {
-            view.tool_tip(card.tip(mouse.x, mouse.y, size, scale).as_deref());
+            view.tool_tip(card.tip(mouse.x, mouse.y, bar, room).as_deref());
         }
         match outcome {
             new_workspace::Outcome::Stay => {}
             new_workspace::Outcome::Close => self.put_card_away(view),
+            new_workspace::Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
             new_workspace::Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
             new_workspace::Outcome::Start => self.start_card(view),
+            new_workspace::Outcome::Files => {
+                self.starting.asked_files = true;
+                if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
+                    self.starting.asked_files = false;
+                    eprintln!("moonship: {reason}");
+                }
+            }
+            new_workspace::Outcome::Resume(conversation) => {
+                let route = card.connection.clone();
+                self.put_card_away(view);
+                self.resume_conversation(view, route, conversation, None);
+            }
+            new_workspace::Outcome::Conversations => {
+                self.put_card_away(view);
+                self.handle(view, Event::Command(Command::ResumeConversation as isize));
+            }
         }
         true
     }
 
+    /// The agent, its account, model and effort, and this start's
+    /// arguments: the chip of the page's composer opens the agent picker in
+    /// *choose* under it, on what the page has chosen, for its computer.
+    fn pick_agent(&mut self, view: View, chip: Rect) {
+        let Some(card) = &self.starting.card else { return };
+        let (connection, chosen) = (card.connection.clone(), card.chosen());
+        self.choose_agent(view, &connection, chip, &chosen);
+    }
+
+    /// What the picker the page opened chose: the page takes it.
+    pub(super) fn page_chose(&mut self, view: View, chosen: &crate::app::agent_picker::Chosen) {
+        if let Some(card) = &mut self.starting.card {
+            card.take(view, chosen);
+            view.request_frame();
+        }
+    }
+
+    /// The picker goes with the page that opened it.
+    fn close_page_picker(&mut self, view: View) {
+        if self.agent_picker.is_some() {
+            self.close_agent_picker(view);
+        }
+    }
+
     fn start_card(&mut self, view: View) {
+        if self.starting.card.is_some() {
+            self.close_page_picker(view);
+        }
         let (Some(card), Some(_)) = (self.starting.card.take(), &self.bar) else { return };
         let mut order = card.order();
         // As a chat where the card says so and the computer can; a profile
@@ -351,17 +489,26 @@ impl Viewer {
         // Without a word to tell it by, work in the project's folder is a
         // tab of the row that folder has. An earlier Moonship keeps one row
         // for a folder whatever it is called.
-        if order.place == Place::Folder
-            && order.files.is_empty()
-            && (order.words.trim().is_empty() || !bar.projects.named_workspaces)
-            && let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned()
-        {
+        let tab = (order.place == Place::Folder && order.files.is_empty() && (order.words.trim().is_empty() || !bar.projects.named_workspaces))
+            .then(|| bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned())
+            .flatten();
+        // A new workspace's computer is told no arguments for one start, nor
+        // is an agent of before profiles: they are never dropped unsaid. A
+        // tab of an account in the project's folder takes them.
+        if !order.arguments.is_empty() && !(tab.is_some() && profile.is_some()) {
+            let mut card = card;
+            card.refused("Arguments for one start go with a tab in the project folder only: choose Work in the Project Folder, or take them out in the picker.".into());
+            self.starting.card = Some(card);
+            view.request_frame();
+            return;
+        }
+        if let Some(ws) = tab {
             native::set_pointer(Pointer::Arrow);
             view.tool_tip(None);
             view.request_frame();
             if let Some(profile) = profile {
                 let model = if order.default || !order.choice.model.is_empty() { (order.choice.model.as_str(), order.choice.effort.as_str()) } else { (profile.model.as_str(), profile.effort.as_str()) };
-                return self.open_profile_in(view, Some(ws), &profile, order.chat, model);
+                return self.open_profile_with(view, Some(ws), &profile, order.chat, model, &order.arguments);
             }
             return match agents::Agent::named(order.agent.strip_prefix("chat:").unwrap_or(&order.agent)) {
                 Some(agent) => self.open_agent_in(view, Some(ws), agent, Some(order.chat)),
@@ -563,27 +710,33 @@ impl Viewer {
         if self.connection.same(route) { self.bar.as_mut() } else { self.fleet.bar_mut(route) }
     }
 
-    /// Draws what is in front. Where the caret is tells an input method
+    /// Draws the page over the workspace in front, and the branches it
+    /// lists over the window. Where the caret is tells an input method
     /// where to put its candidates.
-    pub(super) fn draw_starting(&self, view: View, marks: &mut Vec<Mark<'_>>) {
-        let Some(bar) = &self.bar else { return };
-        let (size, scale) = (self.size, self.glyphs.scale);
-        let caret = match (&self.starting.folders, &self.starting.card) {
-            (Some(folders), _) => Some(folders.draw(size, scale, &self.theme, marks)),
-            (None, Some(card)) => card.draw(bar, size, scale, &self.theme, marks),
-            (None, None) => None,
-        };
-        if let Some(at) = caret {
+    pub(super) fn draw_new_work(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        let (Some(bar), Some(card), Some(room)) = (&self.bar, &self.starting.card, self.page_room()) else { return };
+        let caret = card.draw(bar, room, &self.theme, marks);
+        if let Some(at) = caret.filter(|_| self.starting.folders.is_none()) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
     }
 
+    /// Draws the folders of a computer over the window.
+    pub(super) fn draw_starting(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        let Some(folders) = &self.starting.folders else { return };
+        let at = folders.draw(self.size, self.glyphs.scale, &self.theme, marks);
+        view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+    }
+
     pub(super) fn describe_starting(&self) -> String {
         let (size, scale) = (self.size, self.glyphs.scale);
-        match (&self.starting.folders, &self.starting.card) {
-            (Some(folders), _) => folders.describe(size, scale),
-            (None, Some(card)) => card.describe(size, scale),
-            (None, None) => String::new(),
+        let page = match (&self.bar, &self.starting.card, self.page_room()) {
+            (Some(bar), Some(card), Some(room)) => card.describe(bar, room),
+            _ => String::new(),
+        };
+        match &self.starting.folders {
+            Some(folders) => page + &folders.describe(size, scale),
+            None => page,
         }
     }
 }

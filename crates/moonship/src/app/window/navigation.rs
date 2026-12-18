@@ -70,14 +70,21 @@ impl Viewer {
     }
 
     /// Whether something is in front that goes away again: a card,
-    /// a question. A file or a review is a place of its own.
+    /// a question, the page new work is written on. A file or a review is a
+    /// place of its own.
     pub(super) fn tool_in_front(&self) -> bool {
-        self.starting.in_front()
+        self.starting.writing() || self.card_in_front()
+    }
+
+    /// Whether a card or a question is over the window: the page new work
+    /// is written on leaves the Sidebar and the strip beside it.
+    fn card_in_front(&self) -> bool {
+        self.starting.choosing()
             || self.pull_request.is_some()
             || self.computers.is_some()
             || self.screen.is_some()
             || self.finding.is_some()
-            || self.new_tab_card.is_some()
+            || self.agent_picker.is_some()
             || self.agents_card.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()
@@ -136,7 +143,8 @@ impl Viewer {
     /// The list, the strip's buttons and the choice between the panel's
     /// sides: before anything the card shows gets the event.
     pub(super) fn chrome_input(&mut self, view: View, event: &Event) -> bool {
-        if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) || self.blocking_dialog() {
+        let blocked = if self.starting.writing() { self.card_in_front() } else { self.blocking_dialog() };
+        if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) || blocked {
             self.held = None;
             return false;
         }
@@ -217,6 +225,7 @@ impl Viewer {
             Button::Split if self.split_document(view, at) => return,
             Button::Split => Command::NewPaneRight,
             Button::Section(panel) => return self.show_panel(view, panel),
+            Button::Form(chat) if self.starting.writing() => return self.new_work_form(view, chat),
             Button::Form(chat) => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::selection) {
                     self.show_form(view, id, chat);

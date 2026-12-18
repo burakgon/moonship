@@ -16,6 +16,8 @@ mod finder;
 mod folders;
 mod foot;
 mod new_tab;
+mod agent_picker;
+mod marks;
 mod agents;
 mod new_workspace;
 mod starts;

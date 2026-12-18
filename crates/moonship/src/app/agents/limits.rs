@@ -186,7 +186,7 @@ pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (
 pub fn describe(window: &Window, (now, offset): (u64, i64)) -> String {
     let (words, tone) = left(window);
     let tone = match tone {
-        Tone::Plain | Tone::Dim => "plain",
+        Tone::Plain => "plain",
         Tone::Warning => "low",
         Tone::Error => "out",
     };
@@ -211,11 +211,12 @@ mod tests {
         let opus = window(Kind::Week, "Opus", 6., Some(now + 3 * 86_400));
         let five = window(Kind::FiveHours, "", 10., Some(now + 2 * 3600 + 48 * 60));
         let out = window(Kind::Week, "Fable", 100., Some(now + 3600));
-        // The name and what is left, as `window_words` says them.
-        for w in [&week, &opus, &five, &out] {
-            let (said, tone) = new_tab::window_words(w, false, now, east);
-            assert_eq!((format!("{} {}", name(w), left(w).0), left(w).1), (said, tone));
+        // What is left and its tone, as the start's words have them.
+        for w in [&week, &opus, &five] {
+            let (share, tone) = new_tab::left_of(w);
+            assert_eq!(left(w), (format!("{share}% left"), tone));
         }
+        assert_eq!(new_tab::left_of(&out).1, left(&out).1);
         assert_eq!((name(&opus), left(&opus).0), ("Opus week".into(), "94% left".into()));
         assert_eq!(left(&week), ("24% left".into(), Tone::Warning));
         assert_eq!(left(&out), ("used up".into(), Tone::Error));

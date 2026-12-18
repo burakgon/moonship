@@ -289,6 +289,30 @@ pub fn fullness(used: f64, of: f64) -> String {
     format!("{} of {} tokens · {}%", short(used), short(of), (used / of * 100.).round())
 }
 
+/// Who a conversation is held by, as its model chip shows it: the agent,
+/// the account's own name (none for the agent as it is installed), and
+/// what the account's plan has left, from 0 to 100, in its tone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Who<'a> {
+    pub agent: crate::agents::Agent,
+    pub account: &'a str,
+    pub left: Option<(f32, crate::app::marks::Tone)>,
+}
+
+/// Who holds a conversation, as the window knows it: `Who`, kept.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeldBy {
+    pub agent: crate::agents::Agent,
+    pub account: String,
+    pub left: Option<(f32, crate::app::marks::Tone)>,
+}
+
+impl HeldBy {
+    pub fn who(&self) -> Who<'_> {
+        Who { agent: self.agent, account: &self.account, left: self.left }
+    }
+}
+
 /// What the dock shows, as the chat knows it.
 pub struct Shown<'a> {
     pub queued: Vec<(String, String)>,
@@ -305,6 +329,9 @@ pub struct Shown<'a> {
     pub full: Option<(f64, f64)>,
     pub lost: Option<&'a str>,
     pub placeholder: &'a str,
+    /// Who it is held by, where that is known: the model chip shows the
+    /// agent's tile, and the account and what it has left.
+    pub who: Option<Who<'a>>,
 }
 
 impl Composer {
@@ -412,6 +439,18 @@ impl Composer {
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
         let chip_w = |name: &str, effort: Option<&str>, arrow: f64| 8. + text::wide(Style::Tab, name) + effort.map_or(0., |e| 6. + text::wide(Style::Entry, e)) + arrow + 8.;
+        // The model's chip: the agent's tile, the model, its effort, and
+        // who holds the conversation with what it has left, each 7 points
+        // apart.
+        let who = shown.who;
+        let account = who.filter(|who| !who.account.is_empty()).map(|who| who.account);
+        let left = who.and_then(|who| who.left);
+        let held = (account.is_some() || left.is_some()).then(|| text::wide(Style::Quiet, "·") + account.map_or(0., |a| 7. + text::wide(Style::Quiet, a)) + if left.is_some() { 7. + 14. } else { 0. });
+        let model_chip_w = |name: &str, effort: Option<&str>, with_held: bool| {
+            let arrow = if model_arrow > 0. { 7. + 10. } else { 0. };
+            // A point to spare for the rounding of each word to pixels.
+            9. + if who.is_some() { 16. + 7. } else { 0. } + text::wide(Style::Quiet, name) + effort.map_or(0., |e| 7. + text::wide(Style::Quiet, e)) + held.filter(|_| with_held).map_or(0., |w| 7. + w) + arrow + 8.
+        };
         let model_name = model_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
         let mode_name = mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
         let has_model = model_o.is_some();
@@ -419,50 +458,47 @@ impl Composer {
         let mode_full = if has_mode { chip_w(&mode_name, None, mode_arrow) } else { 0. };
         let mode_icon = if has_mode { 8. + 15. + mode_arrow + 8. } else { 0. };
         let mut show_effort = effort.is_some();
+        let mut show_held = held.is_some();
         let mut icon_mode = false;
-        let model_w = |with: bool| if has_model { chip_w(&model_name, if with { effort.as_deref() } else { None }, model_arrow) } else { 0. };
-        if model_w(true) + 4. + mode_full > room {
-            show_effort = false;
-            if model_w(false) + 4. + mode_full > room {
-                icon_mode = true;
+        let model_w = |with: bool, with_held: bool| if has_model { model_chip_w(&model_name, if with { effort.as_deref() } else { None }, with_held) } else { 0. };
+        // In a narrow column the account goes first, then the effort.
+        if model_w(true, true) + 4. + mode_full > room {
+            show_held = false;
+            if model_w(true, false) + 4. + mode_full > room {
+                show_effort = false;
+                if model_w(false, false) + 4. + mode_full > room {
+                    icon_mode = true;
+                }
             }
         }
         let model_room = (room - 4. - if icon_mode { mode_icon } else { mode_full }).max(40.);
-        for which in ["model", "mode"] {
-            let Some(o) = (if which == "model" { model_o.clone() } else { mode_o.clone() }) else { continue };
-            let name = o.str("shown").unwrap_or_default().to_owned();
-            let effort = (which == "model" && show_effort).then(|| effort.clone()).flatten();
-            let icon = which == "mode" && icon_mode;
-            let nw = if icon { 15. } else { text::wide(Style::Tab, &name) };
-            let ew = effort.as_ref().map_or(0., |e| 6. + text::wide(Style::Entry, e));
-            let arrow = if which == "model" { model_arrow } else { mode_arrow };
-            let mut width = 8. + nw + ew + arrow + 8.;
-            let mut nw = nw;
-            if which == "model" && width > model_room {
-                nw = (nw - (width - model_room)).max(10.);
-                width = model_room;
-            }
-            let r = Rect { x, width: px(width), ..chip };
-            let press = if which == "model" { Press::Model } else { Press::Mode };
+        if let Some(o) = &model_o {
+            let effort = effort.as_deref().filter(|_| show_effort);
+            let r = Rect { x, width: px(model_chip_w(&model_name, effort, show_held).min(model_room)), ..chip };
+            paint_model_chip(p, t, r, (&model_name, effort), who, show_held, o.flag("locked"), hover == Some(&Press::Model));
+            hits.push((Press::Model, r));
+            model = r;
+            x += r.width + px(4.);
+        }
+        if let Some(o) = &mode_o {
+            // In a narrow column the mode keeps only its icon.
+            let nw = if icon_mode { 15. } else { text::wide(Style::Tab, &mode_name) };
+            let r = Rect { x, width: px(8. + nw + mode_arrow + 8.), ..chip };
             let locked = o.flag("locked");
-            if hover == Some(&press) && !locked {
+            if hover == Some(&Press::Mode) && !locked {
                 p.fill(r, 8., tint(c.label, 0x10));
             }
             let ink = if locked { c.tertiary } else { c.secondary };
-            if icon {
+            if icon_mode {
                 p.sized(Rect { x: r.x + px(8.), width: px(15.), ..r }, Icon::Settings, 15., ink);
             } else {
-                p.text(Rect { x: r.x + px(8.), width: px(nw) + 2, ..r }, &name, Style::Tab, Align::Start, ink);
-            }
-            if let Some(effort) = &effort {
-                p.text(Rect { x: r.x + px(8. + nw + 6.), width: px(ew) + 4, ..r }, effort, Style::Entry, Align::Start, c.tertiary);
+                p.text(Rect { x: r.x + px(8.), width: px(nw) + 2, ..r }, &mode_name, Style::Tab, Align::Start, ink);
             }
             if !locked {
-                p.sized(Rect { x: r.x + px(8. + nw + ew + 6.), width: px(11.), ..r }, Icon::Down, 11., c.tertiary);
+                p.sized(Rect { x: r.x + px(8. + nw + 6.), width: px(11.), ..r }, Icon::Down, 11., c.tertiary);
             }
-            hits.push((press.clone(), r));
-            if which == "model" { model = r } else { mode = r }
-            x += r.width + px(4.);
+            hits.push((Press::Mode, r));
+            mode = r;
         }
         let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
         if let Some((used, of)) = full {
@@ -504,6 +540,62 @@ impl Composer {
         let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
         let none = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "The agent has no such command." };
         Some((r, paint_menu_in(p, t, menu, r, none)))
+    }
+}
+
+/// The model's chip: the agent's tile where who holds the conversation is
+/// known, the model, its effort in the secondary colour, the account and
+/// what it has left where `held`, and the chevron, each 7 points apart, on
+/// the face of a control. Where it is too narrow, the model's name is cut.
+#[allow(clippy::too_many_arguments)]
+fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (&str, Option<&str>), who: Option<Who<'_>>, held: bool, locked: bool, lit: bool) {
+    let c = &t.chrome;
+    let scale = p.scale;
+    let px = |v: f64| (v * scale).round() as i32;
+    // As wide as the chip's width counts them, so that a name that fits is
+    // not cut; each drawn a pixel wider, so that no letter is.
+    let wide = |style: Style, words: &str| px(text::wide(style, words));
+    p.fill(r, 8., if lit && !locked { tint(c.label, 0x1c) } else { c.tile });
+    let mut x = r.x + px(8.);
+    if let Some(who) = who {
+        let side = px(16.);
+        crate::app::marks::tile(p, Rect { x, y: r.y + (r.height - side) / 2, width: side, height: side }, Some(who.agent), t);
+        x += side + px(7.);
+    }
+    let account = who.filter(|who| held && !who.account.is_empty()).map(|who| who.account);
+    let left = who.filter(|_| held).and_then(|who| who.left);
+    // What follows the name, so that what is cut is the name.
+    let after = effort.map_or(0, |e| px(7.) + wide(Style::Quiet, e))
+        + if account.is_some() || left.is_some() { px(7.) + wide(Style::Quiet, "·") } else { 0 }
+        + account.map_or(0, |a| px(7.) + wide(Style::Quiet, a))
+        + if left.is_some() { px(7. + 14.) } else { 0 }
+        + if locked { 0 } else { px(7. + 10.) };
+    let name_w = wide(Style::Quiet, name).min(r.x + r.width - px(8.) - after - x).max(px(10.));
+    p.text(Rect { x, width: name_w + 1, ..r }, name, Style::Quiet, Align::Start, if locked { c.secondary } else { c.label });
+    x += name_w;
+    let word = |p: &mut Paint<'_, '_>, words: &str, ink: [u8; 3], x: &mut i32| {
+        *x += px(7.);
+        let w = wide(Style::Quiet, words);
+        p.text(Rect { x: *x, width: w + 1, ..r }, words, Style::Quiet, Align::Start, ink);
+        *x += w;
+    };
+    if let Some(effort) = effort {
+        word(p, effort, c.secondary, &mut x);
+    }
+    if account.is_some() || left.is_some() {
+        word(p, "·", c.tertiary, &mut x);
+    }
+    if let Some(account) = account {
+        word(p, account, c.secondary, &mut x);
+    }
+    if let Some((share, tone)) = left {
+        x += px(7.);
+        let ring = Rect { x, y: r.y + (r.height - px(14.)) / 2, width: px(14.), height: px(14.) };
+        crate::app::marks::ring(p, ring, share / 100., tone, t);
+        x += px(14.);
+    }
+    if !locked {
+        p.sized(Rect { x: x + px(7.), width: px(10.), ..r }, Icon::Down, 10., c.tertiary);
     }
 }
 

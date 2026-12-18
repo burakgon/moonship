@@ -465,6 +465,11 @@ pub struct Bar {
     /// Whether a card such as New Workspace stands over the window: the
     /// empty page then says nothing of its own.
     pub covered: Cell<bool>,
+    /// The button whose card stands open under it, lit as while pressed.
+    pub lit: Cell<Option<Button>>,
+    /// Whether the Main area shows the page new work is written on: the
+    /// strip has its one tab, and the list lights "New workspace".
+    pub new_work: bool,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -522,6 +527,8 @@ impl Bar {
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
             covered: Cell::new(false),
+            lit: Cell::new(None),
+            new_work: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -1868,6 +1875,16 @@ impl Bar {
         self.sidebar.talks.iter().find(|(terminal, _)| *terminal == id).map(|(_, session)| session.as_str())
     }
 
+    /// Whether the Main area shows the page new work is written on.
+    /// Whether that moves anything.
+    pub fn show_new_work(&mut self, shown: bool) -> bool {
+        let changed = std::mem::replace(&mut self.new_work, shown) != shown;
+        if changed {
+            self.arrange_tabs();
+        }
+        changed
+    }
+
     /// The form the Pane in front shows, where it has two: a chat or not.
     /// Whether that moves anything.
     pub fn show_form(&mut self, form: Option<bool>) -> bool {
@@ -1970,6 +1987,24 @@ impl Bar {
     pub fn profile_title(&self, id: u32) -> Option<&str> {
         let (_, profile) = self.sidebar.profiles.iter().find(|(terminal, _)| *terminal == id)?;
         self.projects.profiles.as_ref()?.iter().find(|listed| listed.id == *profile).map(|listed| listed.title.as_str())
+    }
+
+    /// The profile a Terminal's agent runs in, where its computer lists
+    /// profiles: the one it was started in, else the agent's own.
+    pub fn profile_of(&self, id: u32) -> Option<&crate::app::new_tab::Profile> {
+        let listed = self.projects.profiles.as_ref()?;
+        match self.sidebar.profiles.iter().find(|(terminal, _)| *terminal == id) {
+            Some((_, profile)) => listed.iter().find(|listed| listed.id == *profile),
+            None => {
+                let agent = crate::agents::Agent::offered(self.facts.get(&id)?.agent())?;
+                listed.iter().find(|listed| listed.id == agent.name())
+            }
+        }
+    }
+
+    /// The agent a Terminal runs, where it says which.
+    pub fn agent_in(&self, id: u32) -> Option<crate::agents::Agent> {
+        crate::agents::Agent::offered(self.facts.get(&id)?.agent())
     }
 
     /// What the Terminal's Agent reports, if it runs one.
@@ -2216,7 +2251,7 @@ impl Bar {
     /// A button, under the pointer or not.
     fn button_mark(&self, button: Button, at: Rect, points: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
-        let over = self.pointer.is_some_and(|(x, y)| at.contains(x, y));
+        let over = self.lit.get() == Some(button) || self.pointer.is_some_and(|(x, y)| at.contains(x, y));
         let mut p = Paint { marks, scale: self.scale };
         if over {
             p.fill(at, 7., c.tab);

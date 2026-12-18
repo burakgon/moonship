@@ -41,7 +41,7 @@ impl Viewer {
         // This computer first among the others, as the Sidebar has it.
         others.sort_by_key(|section| section.computer != "local");
         sections.extend(others);
-        self.new_tab_card = None;
+        self.agent_picker = None;
         self.finding = None;
         self.screen = None;
         let mut page = Agents::new(sections, show);

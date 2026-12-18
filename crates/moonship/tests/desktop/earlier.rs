@@ -44,7 +44,7 @@ fn an_earlier_computer_puts_work_on_a_branch_with_the_name_it_was_given() {
         app.click("button new-workspace");
         until(|| app.scene().lines().any(|line| line.starts_with("chip place ") && line.ends_with(" New branch from main")));
         // It could not tell an agent what to do: the words are a name.
-        assert!(app.scene().contains(" Name this workspace\n"), "{version}: {}", app.scene());
+        assert!(app.scene().contains(" Name the workspace\n"), "{version}: {}", app.scene());
         app.ask("commit Better search");
         app.ask(RETURN);
         until(|| app.row("studio.Better_search").is_some_and(|row| row.front && row.terminal == "2" && row.aside == "Orbit"));
@@ -58,7 +58,7 @@ fn work_in_a_folder_of_a_0_15_computer_is_a_tab_of_its_row_and_the_card_says_so(
     let pair = Pair::earlier("0.15");
     let mut app = window(&pair);
     app.click("button new-workspace");
-    see(&mut app, "\nnew-workspace card ");
+    see(&mut app, "\nnew-workspace page ");
     app.click("chip place");
     app.choose("Work in the Project Folder");
     see(&mut app, " It opens as a tab of Orbit. Update Moonship on studio to keep it apart.\n");

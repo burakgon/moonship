@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "agents_page.rs"]
 mod agents_page;
+#[path = "agent_picker.rs"]
+mod agent_picker;
 #[path = "attention.rs"]
 mod attention;
 #[path = "computers.rs"]

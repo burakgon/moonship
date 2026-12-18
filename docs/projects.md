@@ -20,14 +20,18 @@ Quote `~` for another computer, so that it is expanded there.
 ## Start a workspace
 
 Press **⌘N** on Mac or **Ctrl+Shift+N** on Linux, or choose **New workspace**
-in the list. The **+** beside a computer does the same there.
+in the list. The **+** beside a computer does the same there. The window
+shows a page in place of the workspace: what’s next in the project, a field
+as a chat has, and under it the conversations you had in the project lately,
+each with **Resume**. **All conversations** (⌘Y) lists them all.
 
 - **The task.** Write what the agent should do and press Return. It is the
   agent’s first message, and the workspace takes its name from the first line.
   Shift+Return makes a new line. Leave the field empty to open the agent and
   talk to it there.
-- **Pictures and files.** Drop them anywhere on the card, or paste a
-  picture with ⌘V (Ctrl+Shift+V on Linux). They stand over
+- **Pictures and files.** Drop them anywhere on the page, choose them
+  with the **+** in the field, or paste a picture with ⌘V (Ctrl+Shift+V
+  on Linux). They stand over
   the field as in a chat, each with an × to take it off. A chat gets them
   with its first message. An agent in a terminal gets their paths after
   your words, written as a drop into a terminal writes them. On another
@@ -40,12 +44,15 @@ in the list. The **+** beside a computer does the same there.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
 - **The agent.** It is the one you used last for this project’s computer.
-  Choose **Terminal only** for a shell. Then the field is the name. Where
-  the agent can also be a chat, its menu has **As a Chat** and **In a
-  Terminal**, and the chip says which, such as “Claude Code as a Chat”.
-  Under **Model** are the models the agent lists on that computer, and under
-  **Effort** the levels of the one you chose; the chip then says them, such
-  as “Opus 5.5 · High”. They are kept for each agent and computer while the
+  The chip in the field opens the agent picker: each account of each
+  agent with what its plan has left, the models of the one chosen and
+  the levels of effort of its model. Choose **Terminal only** for a shell.
+  Then the field is the name. Where the agent can also be a chat,
+  **Chat** and **Terminal** above the page choose how it opens. The chip
+  says the model and effort chosen, such as “Opus 5.5 · High”. Arguments
+  typed in the picker for this one start go after the account’s own with
+  a tab of the account in the project’s folder; a new workspace takes
+  none yet, and the page says so before anything starts. They are kept for each agent and computer while the
   window is open, and **+** beside the tabs starts the agent the same way.
   **As Set** leaves it to the agent’s own settings.
 - **Where it starts.** A new branch starts from the latest commit of the
@@ -54,12 +61,13 @@ in the list. The **+** beside a computer does the same there.
   another branch to go on from, or **Work in the Project Folder** to use the
   files as they are, without a branch. That is the only choice without Git.
 
-The card closes at once, and the list says **Starting…** until the workspace
+The page goes at once, and the list says **Starting…** until the workspace
 is there. Start another one or go on with something else: you are taken to
 the new one only if you stayed. What you type meanwhile goes to it. If it
-can’t be made, the row says why. Choose it to get the card back with
-everything you wrote. Escape closes the card and keeps the words for next time,
-and the pictures and files until the window closes.
+can’t be made, the row says why. Choose it to get the page back with
+everything you wrote. Escape, or choosing anything in the list, leaves the
+page and keeps the words for next time, and the pictures and files until the
+window closes.
 
 **New Workspace from Here…** in the menu of a row goes on from that branch.
 
@@ -77,7 +85,7 @@ links and never replaces a file.
 
 A new workspace has what Git tracks: the agent can read the project, but not
 run it until its packages are installed. Where Moonship sees how the project
-is set up, the card has one line under the choices:
+is set up, the page has one line under the field:
 
     ☐ Run pnpm install first
 

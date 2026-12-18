@@ -30,7 +30,6 @@ struct Look {
 }
 
 const MESSAGE: Look = Look { style: Style::Entry, line: 21., inset: (12., 9.), most: crate::consult::QUESTION };
-const TASK: Look = Look { style: Style::Task, line: 22., inset: (4., 2.), ..MESSAGE };
 const COMMIT: Look = Look { style: Style::Quiet, line: 18., inset: (11., 9.), most: crate::projects::TEXT };
 const TITLE: Look = Look { style: Style::Headline, line: 22., inset: (4., 2.), most: 512 };
 const BODY: Look = Look { inset: (4., 2.), ..COMMIT };
@@ -233,10 +232,6 @@ impl Editor {
             run: Run::default(),
             look: MESSAGE,
         }
-    }
-    /// Larger, without a frame around it: the one thing its card is for.
-    pub fn task(text: String) -> Self {
-        Self { look: TASK, ..Self::new(text) }
     }
     /// The message of a commit, in the panel.
     pub fn commit(text: String) -> Self {

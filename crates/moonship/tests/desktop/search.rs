@@ -259,7 +259,7 @@ fn holding_backspace_in_the_list_of_branches_deletes_nothing_of_the_task() {
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some());
     app.click("button new-workspace");
-    see(&mut app, "new-workspace card ");
+    see(&mut app, "new-workspace page ");
     app.ask("commit Keep this task");
     until(|| app.scene().contains(" New branch from main"));
     app.click("chip place");

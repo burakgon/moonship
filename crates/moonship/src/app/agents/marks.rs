@@ -73,7 +73,6 @@ pub fn fill(tone: Tone, theme: &Theme) -> Rgb {
     let c = &theme.chrome;
     match tone {
         Tone::Plain => c.secondary,
-        Tone::Dim => c.tertiary,
         Tone::Warning => c.status[2],
         Tone::Error => c.status[4],
     }

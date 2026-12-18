@@ -64,7 +64,7 @@ fn window(host: &Client) -> App {
 #[track_caller]
 fn open_page(app: &mut App) {
     until(|| !app.new_tab().is_empty());
-    app.click("button new-tab-agents");
+    app.click("button picker-agents");
     see(app, "\nagents page ");
 }
 

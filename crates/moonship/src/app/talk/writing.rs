@@ -149,6 +149,7 @@ impl Talk {
             full: self.full(),
             lost: self.lost.as_deref(),
             placeholder,
+            who: self.held_by.as_ref().map(super::composer::HeldBy::who),
         };
         if fresh {
             let folder = self.conv.hello.str("folder").unwrap_or_default();
@@ -223,7 +224,16 @@ impl Talk {
                 Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| i.0.clone()),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
-                    self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned()
+                    let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
+                    let mut said = shown(id);
+                    // The model chip's effort, and who holds the chat with
+                    // what its plan has left, where the window knows it.
+                    if *press == Press::Model && let Some(held) = &self.held_by {
+                        let account = if held.account.is_empty() { String::new() } else { format!(" · {}", held.account) };
+                        let left = held.left.map_or_else(|| "-".to_owned(), |(left, tone)| format!("{left}% {}", format!("{tone:?}").to_lowercase()));
+                        said = format!("{said} | {} | {}{account} | {left}", shown("effort"), held.agent.title());
+                    }
+                    said
                 }
                 Press::Room => self.fullness().unwrap_or_default(),
                 _ => String::new(),
