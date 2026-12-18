@@ -742,7 +742,7 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
     press_value(&mut app, "model", "Default");
     reads(&mut app, "picker-chosen ", "picker-chosen claude@work - -");
-    assert!(column(&mut app, "effort").is_empty(), "{}", app.scene());
+    column_is(&mut app, "effort", &["*Default"]);
     assert!(profiles_file(&host).contains("model = claude-haiku-5-5\neffort = high\n"), "{}", profiles_file(&host));
     let before = tabs(&host);
     send_key(&mut app, RETURN, 0);

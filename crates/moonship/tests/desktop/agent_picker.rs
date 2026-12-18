@@ -101,9 +101,12 @@ fn choosing_a_profile_its_model_and_effort_with_keys_and_presses() {
     reads(&mut app, "pick 1 ", " chosen Claude Code · Work | 24%");
     see(&mut app, "\npicker-left 1 warning\n");
     // Flush with the composer, 6 points under it and as wide: in pixels,
-    // two to a point.
+    // two to a point. Its foot has no Agents…: Edit profile… and New
+    // profile… are its doors there.
     let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     assert_eq!(card[..3], [300, 452, 1280], "{card:?}");
+    see(&mut app, "\npicker-meter ");
+    assert!(!app.scene().contains("\nbutton picker-agents "), "{}", app.scene());
     // Its model and effort columns, from what is chosen; under them what
     // it starts with besides.
     until(|| column(&mut app, "model").first().map(String::as_str) == Some("Default"));
@@ -188,9 +191,9 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
     let starts = rect_after_words(&line(&mut app, "picker-starts line "), 2);
     let edit = rect_after_words(&line(&mut app, "button picker-edit "), 2);
     assert!(inside(edit, starts) && edit[0] + edit[2] > starts[0] + starts[2] - 2 * 16, "{edit:?} at the end of {starts:?}");
-    // Codex: nothing extra; Keys: one variable and no arguments.
+    // Codex: no extra arguments; Keys: one variable and no arguments.
     app.pick("Codex");
-    reads(&mut app, "picker-starts line ", " none |  | nothing extra | ");
+    reads(&mut app, "picker-starts line ", " none |  | no extra arguments | ");
     app.pick("Codex · Keys");
     reads(&mut app, "picker-starts line ", " none |  | 1 variable | Variables: OPENAI_BASE_URL");
     // Over the words the pointer stays an arrow; over Edit profile… it is
@@ -221,6 +224,117 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
     app.click("button picker-add");
     see(&mut app, "\nagents page ");
     reads(&mut app, "agents-select add ", " | Codex");
+}
+
+/// Presses ↓ until the keys are where `keys` says, a dozen times at most.
+#[track_caller]
+fn down_to(app: &mut App, keys: &str) {
+    for _ in 0..12 {
+        if app.scene().contains(&format!("\npicker-keys {keys}\n")) {
+            return;
+        }
+        send_key(app, DOWN, 0);
+    }
+    see(app, &format!("\npicker-keys {keys}\n"));
+}
+
+#[test]
+fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_goes_through_them() {
+    let host = Client::new();
+    let mut app = window(&host);
+    // Under the composer: ↓ past Terminal only is New profile…, which
+    // chooses nothing; ↑ goes back to the row.
+    choose(&mut app, "claude@work claude-haiku-5-5 high");
+    rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal only"]);
+    down_to(&mut app, "new-profile");
+    chosen(&mut app, "- - -");
+    send_key(&mut app, UP, 0);
+    see(&mut app, "\npicker-keys agent\n");
+    chosen(&mut app, "- - -");
+    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "Codex", "*Terminal only"]);
+    // Return on it opens the form of a new profile.
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys new-profile\n");
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents page ");
+    see(&mut app, "\nagents-field add ");
+    assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
+    until(|| {
+        send_key(&mut app, ESCAPE, 0);
+        !app.scene().contains("\nagents page ")
+    });
+    // ↓ past the last model is Edit profile…, the model chosen held; ↑
+    // goes back to it, and Return there opens Work on the Agents page,
+    // the caret in its Arguments.
+    choose(&mut app, "claude@work claude-haiku-5-5 high");
+    until(|| !column(&mut app, "model").is_empty());
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys model\n");
+    down_to(&mut app, "edit-profile");
+    let last = column(&mut app, "model").last().cloned().unwrap_or_default();
+    assert!(last.starts_with('*'), "the last model holds: {:?}", column(&mut app, "model"));
+    send_key(&mut app, UP, 0);
+    see(&mut app, "\npicker-keys model\n");
+    assert_eq!(column(&mut app, "model").last(), Some(&last));
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys edit-profile\n");
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents page ");
+    until(|| line(&mut app, "agents-account local.claude@work ").contains(" chosen | "));
+    let field = line(&mut app, "agents-field arguments ");
+    assert!(field.contains(" focused") && field.ends_with(" | --chrome"), "{}", app.scene());
+    until(|| {
+        send_key(&mut app, ESCAPE, 0);
+        !app.scene().contains("\nagents page ")
+    });
+    // From the efforts too; ← leaves the door for the column it is in.
+    choose(&mut app, "claude@work claude-haiku-5-5 high");
+    until(|| !column(&mut app, "effort").is_empty());
+    send_key(&mut app, RIGHT, 0);
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys effort\n");
+    down_to(&mut app, "edit-profile");
+    send_key(&mut app, LEFT, 0);
+    see(&mut app, "\npicker-keys effort\n");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    // Under "+": ↓ past the last profile is New profile…, whose form is
+    // for the agent of the row it came from.
+    app.new_tab();
+    see(&mut app, "\nagent-picker open ");
+    until(|| app.scene().contains("\nbutton picker-add "));
+    down_to(&mut app, "new-profile");
+    assert!(app.picks().last().is_some_and(|row| row == "*Codex"), "{:?}", app.picks());
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nagents page ");
+    reads(&mut app, "agents-select add ", " | Codex");
+}
+
+#[test]
+fn where_the_model_chosen_offers_no_efforts_its_column_holds_the_one_default_sent_and_nothing_to_press() {
+    let host = Client::new();
+    let mut app = window(&host);
+    choose(&mut app, "claude@work - -");
+    until(|| !column(&mut app, "model").is_empty());
+    // Default for the model: the effort is the model's own, said once.
+    assert_eq!(column(&mut app, "model").first().map(String::as_str), Some("*Default"));
+    assert_eq!(column(&mut app, "effort"), ["*Default"]);
+    see(&mut app, "\npicker-effort 0 ");
+    // The arrows do not reach it, and a press on it does nothing.
+    send_key(&mut app, RIGHT, 0);
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys model\n");
+    let [x, y, w, h] = rect_after_words(&line(&mut app, "picker-effort 0 "), 2);
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    assert_eq!(app.ask("pointer").trim(), "ok arrow");
+    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
+    see(&mut app, "\npicker-keys model\n");
+    chosen(&mut app, "claude@work - -");
+    // The next model offers its efforts again, to be pressed.
+    send_key(&mut app, DOWN, 0);
+    until(|| column(&mut app, "effort").len() > 1 && column(&mut app, "effort")[0] == "*Default");
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys effort\n");
 }
 
 #[test]
