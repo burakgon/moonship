@@ -508,17 +508,21 @@ impl Composer {
             p.sized(r, Icon::Room(step), 16., ink);
             hits.push((Press::Room, r));
         }
-        let button = c.label;
         if shown.stop {
-            p.fill(send, 16., tint(button, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));
+            p.fill(send, 16., tint(c.label, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));
             p.fill(Rect { x: send.x + px(10.), y: send.y + px(10.), width: px(12.), height: px(12.) }, 3., tint(t.background, 0xff));
             hits.push((Press::Stop, send));
+        } else if shown.can_send {
+            // The accent where Return sends, a little lighter under the
+            // pointer; the quiet ground where it does nothing.
+            let accent = t.accent();
+            let ink = if hover == Some(&Press::Send) { std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)) } else { accent };
+            p.fill(send, 16., tint(ink, 0xff));
+            p.sized(send, Icon::Send, 16., [0xff; 3]);
+            hits.push((Press::Send, send));
         } else {
-            p.fill(send, 16., tint(button, if shown.can_send { 0xff } else { 0x47 }));
-            p.sized(send, Icon::Send, 16., t.background);
-            if shown.can_send {
-                hits.push((Press::Send, send));
-            }
+            p.fill(send, 16., c.tile);
+            p.sized(send, Icon::Send, 16., c.tertiary);
         }
         if let Some(why) = shown.lost {
             let r = Rect { x: card.x, y: top - px(24.), width: card.width, height: px(20.) };
