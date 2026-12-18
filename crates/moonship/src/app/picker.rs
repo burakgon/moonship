@@ -110,6 +110,8 @@ pub struct Layout {
     /// How many rows there are, and fit.
     count: usize,
     room: usize,
+    /// Where a line under the rows goes that cannot be chosen.
+    line: Option<Rect>,
     scale: f64,
 }
 
@@ -166,7 +168,7 @@ impl Picker {
             let width = (Style::Heading.wide(label) * scale) as i32 + px(32.);
             Rect { x: card.x + card.width - px(12.) - width, y: card.y + card.height - px(12.) - px(30.), width, height: px(30.) }
         });
-        Layout { card, field, list, rows, heads: vec![], button, count, room: most, scale }
+        Layout { card, field, list, rows, heads: vec![], button, count, room: most, line: None, scale }
     }
 
     fn go(&mut self, to: usize, layout: &Layout) {
@@ -422,6 +424,25 @@ impl Layout {
         self
     }
 
+    /// The same, laid out for one row more than there are, with that last
+    /// row's place given to a line that cannot be chosen; none where not
+    /// every row is in sight with it.
+    pub fn with_line(mut self) -> Option<Self> {
+        if self.rows.len() != self.count {
+            return None;
+        }
+        let (_, line) = self.rows.pop()?;
+        self.count -= 1;
+        self.room -= 1;
+        self.list.height -= line.height;
+        self.line = Some(line);
+        Some(self)
+    }
+
+    pub fn line(&self) -> Option<Rect> {
+        self.line
+    }
+
     pub fn with_heads(mut self, heads: Vec<usize>) -> Self {
         self.heads = heads;
         self
@@ -533,6 +554,19 @@ mod tests {
         let picker = Picker { under: Some(Rect { x: 775, y: 24, width: 56, height: 56 }), ..Picker::default() };
         let (none, many) = (picker.lay_out((2560, 1600), 2., (0, 40), None).card, picker.lay_out((2560, 1600), 2., (40, 40), None).card);
         assert!(none.y == many.y && none.height < many.height, "{none} {many}");
+    }
+
+    #[test]
+    fn a_line_under_the_rows_takes_the_place_of_one_more_and_cannot_be_chosen() {
+        let picker = Picker::default();
+        let layout = picker.lay_out((1280, 800), 1., (3, 3), None).with_line().unwrap();
+        let (last, line) = (layout.rect(1).unwrap(), layout.line().unwrap());
+        assert_eq!((layout.count, layout.rows.len()), (2, 2));
+        assert_eq!(line, Rect { y: last.y + last.height, ..last });
+        assert_eq!(layout.row_at(f64::from(line.x + 4), f64::from(line.y + 4)), None);
+        assert_eq!(picker.chosen(&layout), Some(0));
+        // Where not every row is in sight with it, there is none.
+        assert!(picker.lay_out((1280, 160), 1., (3, 3), None).with_line().is_none());
     }
 
     #[test]
