@@ -1474,8 +1474,13 @@ fn much_at_the_foot_of_a_low_window_leaves_the_feed_its_room_and_the_card_scroll
     let mut app = open(&host);
     // As low as 500 points with the bar at the bottom 30 of them.
     app.ask("resize 1280 530");
-    see(&mut app, "\ntalk-code i7 ");
-    let scene = app.scene();
+    // The scene is read once a frame of the low window drew the command:
+    // before that it tells none of its lines as shown.
+    let mut scene = String::new();
+    until(|| {
+        scene = app.scene();
+        scene.lines().any(|l| l.starts_with("talk-code i7 ") && !l.contains(" shown 0 "))
+    });
     // The command takes its room before the feed and the plan do: the feed
     // keeps 60, the plan goes, and then the command scrolls in its box.
     let high: f64 = scene.lines().find_map(|l| l.strip_prefix("talk-feed ")).and_then(|l| l.split(" wide ").nth(1)).and_then(|l| l.split(' ').next()).unwrap().parse().unwrap();

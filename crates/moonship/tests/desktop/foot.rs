@@ -10,7 +10,8 @@ use crate::made_up::{agent, claude};
 const PLAN: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo '2.1.352 (Claude Code)'; exit 0; }
 echo "${USED-none}" >> "$HOME/plans-asked"
-resets=$(/bin/date -u -v+2d '+%Y-%m-%dT06:00:00+00:00')
+# Two days on, as the date program of a Mac and as that of Linux are asked.
+resets=$(/bin/date -u -v+2d '+%Y-%m-%dT06:00:00+00:00' 2>/dev/null || /bin/date -u -d '+2 days' '+%Y-%m-%dT06:00:00+00:00')
 while IFS= read -r line; do
   case $line in
     *'"initialize"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":{"email":"someone@example.com","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}}}}' ;;
