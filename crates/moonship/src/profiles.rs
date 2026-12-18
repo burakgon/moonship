@@ -1054,8 +1054,10 @@ pub fn made(text: &str, agent: &str, name: &str, said: &[(&str, &str)]) -> Resul
         if like.agent != agent {
             return Err(about(key, &format!("{value} is a profile of {}, not of {}", like.agent.title(), agent.title())));
         }
+        // As it is: a program that has gone since is the request's to
+        // change, and only one the request says is looked for.
         for (key, value) in [("program", &like.program), ("home", &like.home), ("arguments", &like.arguments), ("environment", &like.environment), ("model", &like.model), ("effort", &like.effort)] {
-            new = changed(&new, &id, key, value).map_err(|why| about(key, &why))?;
+            new = with(&new, &id, key, value).map_err(|why| about(key, &why))?;
         }
     }
     for (key, value) in said.iter().filter(|(key, _)| *key != "like") {
@@ -1880,12 +1882,18 @@ mod tests {
         // Like the agent's own, of which the file says nothing.
         let plain = like(&[("like", "claude")]);
         assert!(plain.home.is_empty() && plain.environment.is_empty() && plain.model.is_empty());
-        // Never another agent's, nor one that is not there; and a program
-        // that has gone since is refused for the copy as for any.
+        // Never another agent's, nor one that is not there.
         assert_eq!(made(&text, "codex", "X", &[("like", "claude@work")]).unwrap_err(), "like: claude@work is a profile of Claude Code, not of Codex");
         assert_eq!(made(&text, "claude", "X", &[("like", "claude@gone")]).unwrap_err(), "like: There is no profile called claude@gone on this computer.");
+        // A program that has gone since is copied as it is, and one the
+        // request says instead, or none, is what counts: only a program the
+        // request says is refused where nothing runs.
         drop(lab);
-        assert_eq!(made(&text, "claude", "X", &[("like", "claude@work")]).unwrap_err(), format!("program: nothing to run at {runs}"));
+        let (id, copied) = made(&text, "claude", "X", &[("like", "claude@work")]).unwrap();
+        assert_eq!(Profiles::parse(&copied).of(&id).unwrap().program, runs);
+        let (id, cleared) = made(&text, "claude", "X", &[("like", "claude@work"), ("program", "")]).unwrap();
+        assert_eq!(Profiles::parse(&cleared).of(&id).unwrap().program, "");
+        assert_eq!(made(&text, "claude", "X", &[("like", "claude@work"), ("program", &runs)]).unwrap_err(), format!("program: nothing to run at {runs}"));
     }
 
     #[test]
