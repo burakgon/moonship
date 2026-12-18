@@ -71,6 +71,7 @@ impl Viewer {
                         self.close_new_tab_card(view);
                         self.set_aside();
                         self.go_to_opened(view, start.title, id);
+                        self.card_started();
                     }
                 }
                 view.request_frame();
@@ -139,6 +140,7 @@ impl Viewer {
         // One from the options counts once its computer said yes.
         if start.stays {
             let (tx, answer) = mpsc::channel();
+            self.card_starts(&request);
             let sent = self.requests.send((request, Some(Asker::Opened(tx)))).is_ok();
             if let Some(card) = &mut self.new_tab_card {
                 match sent {
@@ -152,7 +154,7 @@ impl Viewer {
         self.close_new_tab_card(view);
         self.set_aside();
         let answer = self.begin_opening_profile(view, start.title, start.profile);
-        self.opening_chat(super::projects::starts_chat(&request));
+        self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }

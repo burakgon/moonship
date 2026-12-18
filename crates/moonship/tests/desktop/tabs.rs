@@ -300,3 +300,224 @@ fn a_narrow_window_still_opens_another_tab_and_leads_to_the_list() {
     app.ask("commit docs");
     until(|| host.ok(&["read", "4"]).contains("docs"));
 }
+
+/// Reads what comes back over a Bridge and holds some of it while a file in
+/// `DIR` says so, as a slow connection would: `hold-answers` what is
+/// answered to requests, `hold-listing` the lists of projects, `hold-sidebar`
+/// the Sidebar and what it tells of Terminals. What one channel says keeps
+/// its order; what is held goes on, in order, once its file is gone. A list
+/// held leaves `held-listing` behind.
+const HOLDING: &str = r#"
+use strict; my $dir = shift; binmode STDIN; binmode STDOUT;
+my ($in, $greeting, @held, %kind, %head, %left, %first) = ("", 36);
+sub put { my $data = shift; while (length $data) { my $n = syswrite(STDOUT, $data); defined $n or exit; substr($data, 0, $n) = "" } }
+sub holds { -e "$dir/hold-$_[0]" }
+# Which channels carry the Sidebar: those whose replies 13 and 14 come.
+sub follow {
+    my ($c, $data) = @_; my $i = 0;
+    while ($i < length $data) {
+        if (!$left{$c}) {
+            $head{$c} .= substr($data, $i++, 1);
+            if (length $head{$c} == 4) { $left{$c} = unpack "V", $head{$c}; $head{$c} = ""; $first{$c} = 1 }
+            next;
+        }
+        if ($first{$c}) { my $tag = ord substr($data, $i, 1); $kind{$c} = "sidebar" if $tag == 13 || $tag == 14; $first{$c} = 0 }
+        my $k = $left{$c}; $k = length($data) - $i if $k > length($data) - $i;
+        $i += $k; $left{$c} -= $k;
+    }
+}
+sub release {
+    my (%blocked, @still);
+    for my $frame (@held) {
+        my ($c, $what, $bytes) = @$frame;
+        if ($blocked{$c} || holds($what)) { $blocked{$c} = 1; push @still, $frame } else { put($bytes) }
+    }
+    @held = @still;
+}
+while (1) {
+    release() if @held;
+    my $bits = ""; vec($bits, fileno(STDIN), 1) = 1;
+    if (select(my $ready = $bits, undef, undef, 0.02) > 0) { sysread(STDIN, $in, 1 << 16, length $in) or exit }
+    if ($greeting) { next if length $in < $greeting; put(substr($in, 0, $greeting, "")); $greeting = 0 }
+    while (length $in >= 9) {
+        my ($type, $c, $size) = unpack "CVV", $in;
+        last if length $in < 9 + $size;
+        my $bytes = substr($in, 0, 9 + $size, "");
+        # Only what a channel says waits: credit for what goes the other way
+        # does not, nor what keeps the Bridge itself going.
+        if ($type != 2 && $type != 3) { put($bytes); next }
+        if ($type == 2) {
+            my $data = substr($bytes, 9);
+            $kind{$c} //= "listing" if $data =~ /"workspaces":\[/;
+            follow($c, $data);
+        }
+        my $what = $kind{$c} // "answers";
+        if (holds($what) || grep { $_->[0] == $c } @held) {
+            push @held, [$c, $what, $bytes];
+            if ($what eq "listing") { open(my $note, ">", "$dir/held-listing"); close $note }
+        } else {
+            put($bytes);
+        }
+        if ($type == 3) { delete $kind{$c}; delete $head{$c}; delete $left{$c}; delete $first{$c} }
+    }
+}
+"#;
+
+/// What the Bridge of a `Pair::holding` holds back.
+struct Held(std::path::PathBuf);
+
+impl Held {
+    fn hold(&self, what: &[&str]) {
+        for what in what {
+            std::fs::write(self.0.join(format!("hold-{what}")), "").unwrap();
+        }
+    }
+    fn release(&self, what: &[&str]) {
+        for what in what {
+            let _ = std::fs::remove_file(self.0.join(format!("hold-{what}")));
+        }
+    }
+    /// Waits until a list of projects is held.
+    #[track_caller]
+    fn holds_a_listing(&self) {
+        until(|| self.0.join("held-listing").exists());
+    }
+}
+
+impl Pair {
+    /// A window here on a computer there whose Bridge holds back what
+    /// `Held` says, and else lets everything through.
+    fn holding() -> (Self, Held) {
+        let there = Client::new();
+        let dir = there.0.join("held");
+        std::fs::create_dir(&dir).unwrap();
+        let tell = format!(" | /usr/bin/perl -e '{}' '{}'", HOLDING.replace('\'', r"'\''"), dir.display());
+        (Self::through_to(there, "", &tell), Held(dir))
+    }
+}
+
+/// Orbit over there with two Terminals, the first in front, in a window
+/// here.
+fn orbit_there(pair: &Pair) -> App {
+    for title in ["Editor", "Server"] {
+        terminal_in(&pair.there, "Orbit", title);
+    }
+    pair.there.ok(&["focus", "1"]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1340 800");
+    until(|| strip(&mut app) == ["1", "2"] && app.row("studio.Orbit").is_some_and(|row| row.front) && panes(&mut app) == ["1"]);
+    app
+}
+
+/// The strip has these tabs of Orbit, and Orbit's row is the one in front.
+#[track_caller]
+fn orbit_keeps(app: &mut App, tabs: &[&str]) {
+    let scene = app.scene();
+    assert_eq!(strip(app), tabs, "{scene}");
+    assert!(app.row("studio.Orbit").is_some_and(|row| row.front), "{scene}");
+}
+
+/// The layout of the computer there has a new tab 3, and what is in front
+/// there is still what was: its Core puts a new tab in front only when the
+/// window asks, once it read the tab's number.
+#[track_caller]
+fn opened_behind(pair: &Pair, app: &mut App) {
+    until(|| pair.there.ok(&["layout"]).lines().any(|line| line == "tab 3"));
+    assert!(pair.there.ok(&["layout"]).lines().any(|line| line == "focus 1"));
+    orbit_keeps(app, &["1", "2"]);
+}
+
+#[test]
+fn a_new_tab_shows_with_the_others_of_its_workspace_before_the_list_of_projects_came() {
+    let (pair, held) = Pair::holding();
+    let mut app = orbit_there(&pair);
+    held.hold(&["answers", "listing"]);
+    app.ask("new-terminal");
+    opened_behind(&pair, &mut app);
+    // Its number comes; the list of projects that names it does not.
+    held.release(&["answers"]);
+    until(|| panes(&mut app) == ["3"]);
+    orbit_keeps(&mut app, &["1", "2", "3"]);
+    held.release(&["listing"]);
+    until(|| !app.scene().contains("\nopening "));
+    orbit_keeps(&mut app, &["1", "2", "3"]);
+}
+
+/// A Split is put in front by the computer itself: the Sidebar can tell of
+/// its new Pane before the window read its number.
+#[test]
+fn a_split_keeps_the_other_tabs_of_its_workspace_before_its_number_or_the_list_of_projects_came() {
+    let (pair, held) = Pair::holding();
+    let mut app = orbit_there(&pair);
+    held.hold(&["answers", "listing"]);
+    app.ask("new-pane-right");
+    until(|| pair.there.ok(&["layout"]).lines().any(|line| line == "focus 3"));
+    until(|| panes(&mut app) == ["1", "3"]);
+    orbit_keeps(&mut app, &["1", "2"]);
+    held.release(&["answers", "listing"]);
+    until(|| panes(&mut app) == ["1", "3"] && !app.scene().contains("\nopening "));
+    orbit_keeps(&mut app, &["1", "2"]);
+}
+
+#[test]
+fn an_agent_from_the_plus_shows_with_the_other_tabs_before_the_list_of_projects_came() {
+    let (pair, held) = Pair::holding();
+    crate::made_up::agent(&pair.there.0, "codex");
+    let mut app = orbit_there(&pair);
+    until(|| app.new_tab().iter().any(|row| row == "Codex"));
+    held.hold(&["answers", "listing"]);
+    app.pick("Codex");
+    opened_behind(&pair, &mut app);
+    held.release(&["answers"]);
+    until(|| panes(&mut app) == ["3"]);
+    orbit_keeps(&mut app, &["1", "2", "3"]);
+    held.release(&["listing"]);
+    until(|| !app.scene().contains("\nopening "));
+    orbit_keeps(&mut app, &["1", "2", "3"]);
+}
+
+/// A list of projects asked before the new Terminal was there comes after
+/// the window learned its number: the Terminal stays where the window asked
+/// for it until a list asked since tells of it.
+#[test]
+fn a_list_of_projects_asked_before_a_new_tab_was_there_does_not_take_it_from_its_workspace() {
+    let (pair, held) = Pair::holding();
+    let mut app = orbit_there(&pair);
+    // A list is on its way, asked as another project was added there.
+    held.hold(&["listing"]);
+    let atlas = pair.there.0.join("Atlas");
+    std::fs::create_dir(&atlas).unwrap();
+    pair.there.ok(&["projects", "add", atlas.to_str().unwrap()]);
+    held.holds_a_listing();
+    // The new tab's number comes; the Sidebar that shows it does not yet.
+    // The window asks for it to be in front once it read the number.
+    held.hold(&["sidebar"]);
+    app.ask("new-terminal");
+    until(|| pair.there.ok(&["layout"]).lines().any(|line| line == "focus 3"));
+    // The list asked before it was there comes, and knows nothing of it.
+    held.release(&["listing"]);
+    until(|| app.row("studio.Atlas").is_some());
+    held.hold(&["listing"]);
+    held.release(&["sidebar"]);
+    until(|| panes(&mut app) == ["3"]);
+    orbit_keeps(&mut app, &["1", "2", "3"]);
+    held.release(&["listing"]);
+    until(|| !app.scene().contains("\nopening "));
+    orbit_keeps(&mut app, &["1", "2", "3"]);
+}
+
+/// A Terminal that another opened stands alone until the list tells where
+/// it is, as it always did.
+#[test]
+fn a_tab_opened_elsewhere_stands_alone_until_the_list_of_projects_tells_its_workspace() {
+    let (pair, held) = Pair::holding();
+    let mut app = orbit_there(&pair);
+    held.hold(&["listing"]);
+    let id = terminal_in(&pair.there, "Orbit", "Phone");
+    pair.there.ok(&["focus", &id]);
+    until(|| panes(&mut app) == [id.as_str()]);
+    assert_eq!(strip(&mut app), [id.as_str()], "{}", app.scene());
+    held.release(&["listing"]);
+    until(|| strip(&mut app) == ["1", "2", id.as_str()]);
+    orbit_keeps(&mut app, &["1", "2", &id]);
+}

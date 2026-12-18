@@ -3,7 +3,7 @@
 use super::*;
 mod opening;
 use opening::Opening;
-pub(super) use opening::{Shortcut, starts_chat};
+pub(super) use opening::Shortcut;
 
 #[derive(Default)]
 pub(super) struct ProjectActions {
@@ -11,6 +11,8 @@ pub(super) struct ProjectActions {
     pub(super) pressed_launch: Option<Opening>,
     opening: Option<Opening>,
     failure: Option<String>,
+    /// The workspace a start the "+" card waits for opens in.
+    card_into: Option<String>,
 }
 
 impl Viewer {

@@ -1085,6 +1085,8 @@ impl Bar {
                 .is_some_and(|id| self.sidebar.contains(id));
         let projects_changed=self.sidebar.projects_revision!=told.sidebar.projects_revision;
         self.sidebar.clone_from(&told.sidebar);
+        let sidebar = &self.sidebar;
+        self.projects.showing(|id| sidebar.contains(id));
         self.reading.retain(|id, _| self.sidebar.contains(*id));
         self.browsers.retain(|id| self.sidebar.contains(id));
         if projects_changed
@@ -1199,9 +1201,15 @@ impl Bar {
         self.browsers.selection().or_else(|| self.focus())
     }
 
-    /// The workspace a Terminal, a Helper or a page belongs to.
+    /// The workspace a Terminal, a Helper or a page belongs to. A new
+    /// Terminal in front that no listing told of yet is where the window
+    /// asked for one, while it waits for its number.
     pub fn workspace_id(&self, id: u32) -> Option<&str> {
-        let ws = |terminal: u32| self.projects.workspace(self.sidebar.helpers.root(terminal)).map(|ws| ws.id.as_str());
+        let ws = |terminal: u32| {
+            let root = self.sidebar.helpers.root(terminal);
+            let coming = || self.projects.coming(root).filter(|_| self.focus() == Some(root));
+            self.projects.workspace(root).map(|ws| ws.id.as_str()).or_else(coming)
+        };
         if self.browsers.page(id).is_some() {
             return self.browsers.workspace(id).or_else(|| self.browsers.opener(id).and_then(ws));
         }
@@ -1755,6 +1763,13 @@ impl Bar {
             .last_used(ws)
             .filter(|id| self.sidebar.contains(*id))
             .or_else(|| ws.terminals.iter().copied().find(|&id| self.sidebar.contains(id)))
+    }
+
+    /// Terminal `id`, which the window opened in `workspace`, is in it
+    /// from now on, as far as the window can tell.
+    pub fn opened(&mut self, id: u32, workspace: &str) {
+        self.projects.opened(id, workspace, self.sidebar.contains(id));
+        self.lay_out(self.size, self.scale);
     }
 
     pub fn sync_projects(&mut self, route: &super::connection::Connection, view: desktop::window::View) -> bool {
