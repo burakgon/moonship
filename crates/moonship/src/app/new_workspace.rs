@@ -229,6 +229,9 @@ pub struct NewWorkspace {
     /// Its project was in the list since it was chosen: gone from it, it
     /// was forgotten.
     listed: bool,
+    /// Its folder was made a project here a moment ago, and the list does
+    /// not have its row yet.
+    added: bool,
     /// The chat's own composer: the words, and the pictures and files that
     /// go with them.
     pub composer: Composer,
@@ -393,6 +396,7 @@ impl NewWorkspace {
             adding: false,
             waiting: false,
             listed: false,
+            added: false,
             composer: {
                 let mut composer = Composer::new(None);
                 composer.set(&words);
@@ -1109,7 +1113,7 @@ impl NewWorkspace {
         self.focus = Part::Words;
         match change {
             Change::Project(source) => {
-                self.adding = false;
+                (self.adding, self.added) = (false, false);
                 if self.source.as_ref().is_none_or(|known| known.root != source.root) {
                     self.listed = false;
                     self.settle();
@@ -1593,6 +1597,25 @@ impl NewWorkspace {
         std::mem::take(&mut self.waiting) && self.source.is_some()
     }
 
+    /// Its folder was just made a project: until the list has its row, a
+    /// start in its folder could not be a tab of that row, and Return
+    /// waits.
+    pub fn just_added(&mut self) {
+        self.added = self.source.is_some();
+    }
+    pub fn unlisted(&mut self, bar: &Bar) -> bool {
+        if self.source.as_ref().is_some_and(|source| bar.projects.workspaces.iter().any(|ws| ws.id == source.id)) {
+            self.added = false;
+        }
+        self.added
+    }
+
+    /// Return waited for the list to have the project just made, and it
+    /// has it now: once.
+    pub fn take_listed(&mut self, bar: &Bar) -> bool {
+        self.waiting && self.source.is_some() && !self.unlisted(bar) && self.take_waiting()
+    }
+
     pub fn select_all(&mut self) {
         match (&mut self.branches, &mut self.command) {
             (Some(list), _) => list.text.select_all(),
@@ -1680,6 +1703,7 @@ mod tests {
             adding: false,
             waiting: false,
             listed: false,
+            added: false,
             composer: Composer::new(None),
             agent: String::new(),
             place: Place::Fresh,
@@ -1936,6 +1960,11 @@ mod tests {
         card.adding = false;
         assert!(card.take_waiting() && !card.take_waiting(), "once");
         assert_eq!(card.order().source.project, "atlas");
+        // Made a project a moment ago, it waits again until the list has
+        // its row, which a start in its folder is a tab of.
+        card.just_added();
+        card.wait_for_folder();
+        assert!(card.added && card.waiting);
         // Refused, it waits no longer.
         card.source = None;
         card.adding_folder();
