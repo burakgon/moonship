@@ -158,7 +158,9 @@ fn the_plus_opens_the_picker_on_the_account_started_last_and_a_press_opens_one_a
     until(|| rows_but_browser(&mut app) == ["Terminal", "Resume a conversation…", "Claude Code", "Claude Code · Work", "Codex"]);
     let (own, work, codex) = (at_of(&mut app, "Claude Code"), at_of(&mut app, "Claude Code · Work"), at_of(&mut app, "Codex"));
     reads(&mut app, &format!("pick {own} "), " chosen Claude Code | Sign in");
-    assert!(line(&mut app, "pick 0 ").ends_with(" Terminal | ⌘T") && line(&mut app, "pick 1 ").ends_with(" Resume a conversation… | ⌘Y"), "{}", app.scene());
+    // Their keys, as each system writes them.
+    let (terminal, resume) = if cfg!(target_os = "macos") { ("⌘T", "⌘Y") } else { ("Ctrl+Shift+T", "Ctrl+Shift+Y") };
+    assert!(line(&mut app, "pick 0 ").ends_with(&format!(" Terminal | {terminal}")) && line(&mut app, "pick 1 ").ends_with(&format!(" Resume a conversation… | {resume}")), "{}", app.scene());
     // Its › on the row highlighted; what each plan has left: Work little,
     // so in the warning colour; the agent as it is installed is signed out;
     // Codex tells nothing.
