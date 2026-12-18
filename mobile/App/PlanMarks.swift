@@ -315,7 +315,9 @@ struct LimitRows: View {
             Text(verbatim: line.name).foregroundStyle(Ink.secondary)
             Text(verbatim: line.left).fontWeight(.semibold).monospacedDigit().foregroundStyle(line.ink.color)
             LimitBar(line: line).frame(minWidth: 40)
+            // Whole: on a small phone the bar gives way, not the time.
             Text(verbatim: line.resets).font(.footnote).foregroundStyle(Ink.tertiary)
+                .fixedSize(horizontal: true, vertical: false)
                 .gridColumnAlignment(.trailing).frame(minWidth: 60, alignment: .trailing)
         }
         .lineLimit(1).frame(minHeight: 28)

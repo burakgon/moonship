@@ -51,7 +51,6 @@ struct HeadingRings: View {
     let host: Computer
     let name: String
     @State private var open = false
-    @Environment(\.horizontalSizeClass) private var width
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     var body: some View {
@@ -76,7 +75,9 @@ struct HeadingRings: View {
             .accessibilityIdentifier("usage-rings")
             .popover(isPresented: $open) {
                 UsageSheet(host: host, name: name)
-                    .frame(width: width == .regular ? 400 : nil, height: width == .regular ? 560 : nil)
+                    // As a popover on the tablet, also from the narrow list
+                    // beside a workspace: wide enough for its columns.
+                    .frame(idealWidth: 400, idealHeight: 560)
                     .presentationCompactAdaptation(.sheet)
             }
         }
