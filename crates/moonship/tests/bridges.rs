@@ -126,7 +126,8 @@ if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agent
 if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions) }
 # Before 0.27 a new workspace takes no arguments of its start: the option is
 # one its worker does not know, as is the word that says it in a list.
-if ($version eq "0.26") { @asks = (); @tells = qw(startArguments) }
+# Nor does it note what each project was last started with.
+if ($version eq "0.26") { @asks = (); @tells = qw(startArguments lastStart) }
 # Before 0.26 a Core tells not whether it keeps its computer awake: the
 # flag that ends its Sidebar while it does, 4 bytes before the end of a
 # reply 13, is told as not, in each channel's stream of replies.
