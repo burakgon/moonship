@@ -4,7 +4,7 @@
 
 ### Start an agent as you want it
 
-- The **+** beside the tabs opens a card: a terminal, each of your agents, **Resume a Conversation…** and the browser. Type to find one and press Return. It is **New Tab…** in the File menu, ⌃⌘T (Ctrl+Alt+Shift+N on Linux).
+- The **+** beside the tabs opens a card: each of your agents, a terminal, **Resume a Conversation…** and the browser. Type to find one and press Return. It is **New Tab…** in the File menu, ⌃⌘T (Ctrl+Alt+Shift+N on Linux).
 - Press Tab or → on an agent for its options: the model, the effort, as a chat or in a terminal, and **Arguments**. Anything the agent’s own program takes goes there, `--add-dir ../shared` or `--chrome`. Until now nothing but a model and an effort could be said. **Always use these arguments** keeps them for that agent.
 - An agent starts where you left it: the model and effort you chose last are the ones it begins with next time. **Default** gives the choice back to the agent.
 - The New workspace card and Search start your agents the same way.

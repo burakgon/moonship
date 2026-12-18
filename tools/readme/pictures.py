@@ -3,9 +3,9 @@
     python3 -I tools/readme/pictures.py target/release/moonship docs/images
 
 Two Moonships of their own in folders of their own, sample projects, and
-stand-ins for the agents, which show a screen and say what they do. Nothing
-of yours is read. Ask before you replace the stand-ins by real agents: they
-cost money and show what is yours.
+stand-ins for the agents, which show a screen, say what they do and tell
+what a plan has left. Nothing of yours is read. Ask before you replace the
+stand-ins by real agents: they cost money and show what is yours.
 """
 import base64, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
@@ -49,12 +49,14 @@ EDIT = (
     "        if !dirty {\n            return Frame::Skipped;\n        }\n"
 )
 NOTE = "Does this wake a pane that is hidden? It should keep its last frame."
+# Claude Code twice: the second with a login of its own.
+PROFILES = "[claude@work]\nname = Work\nhome = ~/.claude-work\nmodel = claude-sonnet-5-5\n"
 
 
 class Moonship:
     """One of its own, with its Terminals, settings and projects."""
 
-    def __init__(self):
+    def __init__(self, profiles=""):
         # Short, as a socket's path has to fit in 104 bytes.
         self.home = os.path.realpath(tempfile.mkdtemp(prefix="ms-", dir="/private/tmp"))
         self.exe = f"{self.home}/moonship"
@@ -67,7 +69,11 @@ class Moonship:
         self.write(".zshrc", "PROMPT='%1~ %% '\nunsetopt PROMPT_SP\n")
         self.write(".gitconfig", "[user]\nname = Sample\nemail = sample@example.com\n[init]\ndefaultBranch = main\n")
         for agent in ("claude", "codex"):
-            self.write(f"bin/{agent}", "#!/bin/sh\nexec cat\n", 0o755)
+            shutil.copy2(f"{HERE}/{agent}.sh", f"{self.home}/bin/{agent}")
+        if profiles:
+            self.write("config/profiles", profiles, 0o600)
+            # A plan is asked only where the account's folder is.
+            os.mkdir(f"{self.home}/.claude-work", 0o700)
         self.env = {
             "HOME": self.home, "CFFIXED_USER_HOME": self.home, "USER": "dev", "LOGNAME": "dev", "SHELL": "/bin/zsh",
             "LANG": "en_US.UTF-8", "TMPDIR": self.home, "PATH": f"{self.home}/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -167,7 +173,7 @@ def lines(word, count):
     return "".join(f"{word} {n}\n" for n in range(count))
 
 
-here, there = Moonship(), Moonship()
+here, there = Moonship(PROFILES), Moonship()
 try:
     env = " ".join(f"{name}={shlex.quote(value)}" for name, value in there.env.items())
     here.write("bin/ssh", f"#!/bin/sh\ncd {shlex.quote(there.home)}\nexec /usr/bin/env -i {env} {shlex.quote(there.exe)} bridge serve\n", 0o755)
@@ -204,7 +210,24 @@ try:
         here.find("workspace studio.ingest ")
         here.find("ship-file 3 ")
         here.picture("hero", look)
-        here.ask("command 81")
+        # The card of a new tab, once each plan was read: an agent begins
+        # with what it was last started with.
+        for said in (("model", "claude-opus-5-5"), ("effort", "high")):
+            here.run("profiles", "set", "claude", *said)
+        here.ask("command 84")
+        for row in range(3):
+            here.find(f"pick {row} ", "% left")
+        here.picture("agents", look)
+        here.key(0x35, "1b")
+        for key in ("effort", "model"):
+            here.run("profiles", "set", "claude", key)
+        # The window hears of a profile's change a moment later.
+        for _ in range(50):
+            here.ask("command 81")
+            if here.find("chip agent ").endswith(" Claude Code"):
+                break
+            here.key(0x35, "1b")
+            time.sleep(0.1)
         here.ask("commit Make the retry test wait for the server instead of sleeping")
         here.picture("start", look)
         here.key(0x35, "1b")
@@ -216,8 +239,10 @@ try:
         here.find("change-note 0 ")
         here.picture("changes", look)
         here.close()
-        # What was written would be there again for the next look.
-        shutil.rmtree(f"{here.home}/config/notes", ignore_errors=True)
+        # What was written would be there again for the next look: the
+        # note on a change, and the words on the card of a new workspace.
+        for kept in ("notes", "drafts"):
+            shutil.rmtree(f"{here.home}/config/{kept}", ignore_errors=True)
         for tab in (second, first):
             here.run("close", tab)
         # The same work as a chat: a conversation from a script, which a

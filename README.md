@@ -66,6 +66,21 @@ An agent that you started yourself, by typing `claude`, `codex` or `agy` in a sh
 
 Claude Code, Codex and Antigravity can be used this way, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
 
+## Start an agent as you want it
+
+Press **+** beside the tabs. Your agents are there as you set them up, each with what its plan has left, so you see which one to give a long task. Return starts it as last time. Tab opens its options: the model, the effort, as a chat or in a terminal, and anything its own program takes, `--add-dir ../shared` or `--chrome`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
+  <img src="docs/images/agents-light.png" alt="The card of a new tab. Claude Code, with Opus 5.5 at High, has 12% of its week left and says in amber when it resets. Claude Code · Work has 81% left and Codex 59%. Under them a terminal and Resume a Conversation, and at the foot a choice between Chat and Terminal.">
+</picture>
+
+- **Two accounts of one agent.** Give an agent a profile with a login of its own, and it is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship keeps no key and no token, and never changes accounts by itself.
+- **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew.
+- **Set up once, where the agent runs.** A window or a phone that reaches a computer starts its agents as they are set up there.
+
+[More about starting agents](docs/agents.md#start-an-agent-as-you-want-it).
+
 ## See who needs you
 
 Every agent has a row in the list, under its project and the computer it is on: the one in each tab, the ones you typed into a shell, and the helpers they opened. A row says what the conversation is called, what the agent last said, and since when. A blue ring means it is at work, a green check that it is done, and amber that it waits for you. What rests steps back. Fold a project, and its line still tells how many agents it has and whether one needs you. **⌘J** goes to the next one that waits, on whichever computer that is.
