@@ -106,6 +106,13 @@ fn a_profile_is_asked_by_its_own_program_in_its_own_home_and_what_was_read_is_ke
     let told = |show: u32| format!(r#"{{"plan":"Max","windows":[{{"kind":"week","scope":"","used":76,"resets":1797627600,"binds":true}},{{"kind":"week","scope":"Fable","used":86,"resets":1797627600,"binds":false}}],"show":{show}}}"#);
     let work = format!("{dir}/homes/work");
 
+    // Nobody is signed in where nothing is. Its program would make the
+    // folder as it starts, which the profile's first start makes for its
+    // owner alone: a look runs nothing and makes nothing.
+    assert_eq!(asked(&ms, &["--json", "claude@work"]), "{\"claude@work\":{\"problem\":\"signed out\"}}\n");
+    assert!(homes().is_empty() && !ms.dir.join("homes").exists());
+    std::fs::create_dir_all(ms.dir.join("homes/work")).unwrap();
+
     // Each as it would start: the profile's own program in its own home.
     // Which window to show is the one that holds back the model it starts
     // with: Fable's week for Fable, the week of all for another.
@@ -114,8 +121,6 @@ fn a_profile_is_asked_by_its_own_program_in_its_own_home_and_what_was_read_is_ke
     // Two profiles that run the same program in the same home are one
     // account: it was asked once for both.
     assert_eq!(homes(), [work.clone(), "none".to_owned()]);
-    // A home that is not there yet is not made by a look.
-    assert!(!ms.dir.join("homes/work").exists());
 
     // What was read will do for minutes: nothing is run, and its time is told.
     let again = asked_as(&ms, &["--json", "--kept", "claude@work", "claude", "claude@same"], &[]);

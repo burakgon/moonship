@@ -545,8 +545,9 @@ fn the_options_start_antigravity_at_a_level_a_chat_and_a_profile_back_at_default
         send_key(&mut app, RETURN, 0);
         until(|| !app.scene().contains("\nnew-tab "));
         until(|| tabs(&host) == before + 1);
+        // Its tab is there a moment before it is known to hold a chat.
+        until(|| host.ok(&["layout"]).lines().any(|line| line.starts_with(&format!("chat {} ", before + 1))));
         let layout = host.ok(&["layout"]);
-        assert!(layout.lines().any(|line| line.starts_with(&format!("chat {} ", before + 1))), "{layout}");
         assert_eq!(layout.contains(&format!("profile {} agy@fast", before + 1)), typed == "fast", "{layout}");
     }
 

@@ -1,4 +1,6 @@
 #!/bin/sh
+# As Claude Code does: it makes the folder it is told to keep its own in.
+[ -z "$CLAUDE_CONFIG_DIR" ] || mkdir -p "$CLAUDE_CONFIG_DIR"
 echo "$*" > "$HOME/claude.args"
 pwd -P > "$HOME/claude.cwd"
 env | cut -d= -f1 | sort > "$HOME/claude.env"
