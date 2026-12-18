@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 /// Sizes, in points, as the mock-up has them.
 const WIDE: f64 = 900.;
+/// What is said under a program's field.
+const INSTALLED: &str = "Empty runs the one installed.";
 const HIGH: f64 = 660.;
 const MARGIN: f64 = 24.;
 const LEAST: f64 = 560.;
@@ -308,13 +310,58 @@ impl Layout {
     }
 }
 
-/// `path` as it fits in `room`: whole, or its last parts after "…/".
+/// `path` as it fits in `room`: whole, or its last parts after "…/"; cut
+/// only at its front, so that its last part, the program's or the
+/// folder's name, stays.
 fn fit_path(path: &str, style: Style, room: i32, scale: f64) -> String {
     if wide(style, path, scale) <= room {
         return path.to_owned();
     }
     let parts: Vec<&str> = path.split('/').collect();
-    (1..parts.len()).map(|from| format!("…/{}", parts[from..].join("/"))).find(|short| wide(style, short, scale) <= room).unwrap_or_else(|| path.to_owned())
+    if let Some(short) = (1..parts.len()).map(|from| format!("…/{}", parts[from..].join("/"))).find(|short| wide(style, short, scale) <= room) {
+        return short;
+    }
+    // Not even its name: as much of its end as fits.
+    let chars: Vec<char> = path.chars().collect();
+    (1..chars.len()).map(|from| format!("…{}", chars[from..].iter().collect::<String>())).find(|short| wide(style, short, scale) <= room).unwrap_or_else(|| "…".to_owned())
+}
+
+/// `words` in lines of `room`, at most `most`: broken after a sentence
+/// where one ends, else between words; the last of them cut where the rest
+/// does not fit.
+fn lines_of(words: &str, style: Style, room: i32, most: usize, scale: f64) -> Vec<String> {
+    let fits = |line: &str| wide(style, line, scale) <= room;
+    let mut lines: Vec<String> = Vec::new();
+    let sentences: Vec<&str> = words.split_inclusive(". ").map(str::trim_end).collect();
+    for sentence in sentences {
+        let full = lines.len() >= most.max(1);
+        // The whole sentence on the line it would go on, or on a new one.
+        if let Some(line) = lines.last_mut().filter(|line| full || fits(&format!("{line} {sentence}"))) {
+            line.push(' ');
+            line.push_str(sentence);
+            continue;
+        }
+        for (at, word) in sentence.split(' ').enumerate() {
+            let full = lines.len() >= most.max(1);
+            match lines.last_mut().filter(|line| at > 0 && (full || fits(&format!("{line} {word}")))) {
+                Some(line) => {
+                    line.push(' ');
+                    line.push_str(word);
+                }
+                None if full => {
+                    if let Some(line) = lines.last_mut() {
+                        line.push(' ');
+                        line.push_str(word);
+                    }
+                }
+                None => lines.push(word.to_owned()),
+            }
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 fn wide(style: Style, text: &str, scale: f64) -> i32 {
@@ -361,6 +408,12 @@ fn method_words(method: &str) -> &'static str {
 }
 
 impl Agents {
+    /// Update N agents is the one filled button in sight, but while the
+    /// form, whose own main button is, stands open.
+    fn update_look(&self) -> Look {
+        if self.adding.is_some() { Look::Plain } else { Look::Primary }
+    }
+
     /// The reading of an account of the chosen computer.
     fn reading(&self, id: &str) -> Option<Told> {
         self.section()?.connection.reading(id)
@@ -721,7 +774,27 @@ impl Agents {
         if let Some(adding) = self.adding.as_ref().filter(|_| section.setup) {
             top(&mut parts, &mut y, Some(adding.agent), false, "New profile".to_owned(), format!("on {}", section.place()), r.x + r.width);
             let refusal = self.form_refusal();
-            let said = |control: Control| refusal.as_ref().filter(|(at, _)| *at == control).map(|(_, why)| why.clone());
+            let said = |control: Control| refusal.as_ref().filter(|(at, _)| *at == control).map(|(_, why)| section.said(why));
+            // The quiet sentence under a field, on as many lines as it
+            // needs up to two; a refusal of that field takes its lines while
+            // it stands, so that no row moves.
+            let note = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: &str, refused: Option<String>| {
+                let lines = lines_of(words, Style::Note, value_w, 2, scale);
+                let shown = match &refused {
+                    Some(why) => lines_of(why, Style::Note, value_w, lines.len(), scale).into_iter().map(|line| (line, Ink::Blocked)).collect::<Vec<_>>(),
+                    None => lines.iter().map(|line| (line.clone(), Ink::Tertiary)).collect(),
+                };
+                for (at, (line, ink)) in shown.into_iter().enumerate() {
+                    parts.push((Part::Words(line, ink, Style::Note), Rect { x: value_x, y: *y - px(6.) + px(16.) * at as i32, width: value_w, height: px(16.) }));
+                }
+                *y += px(12.) + px(16.) * (lines.len() as i32 - 1).max(0);
+            };
+            // Where a field has no sentence under it, its refusal stands
+            // beside it, in the row.
+            let beside = |parts: &mut Vec<(Part, Rect)>, row: Rect, after: i32, why: String| {
+                let x = after + px(12.);
+                parts.push((Part::Words(why, Ink::Blocked, Style::Note), Rect { x, width: (row.x + row.width - x).max(0), ..row }));
+            };
             // The agents installed there, each with its tile.
             caption(&mut parts, &mut y, "Agent".to_owned());
             let (high, gap) = (px(32.), px(6.));
@@ -739,9 +812,10 @@ impl Agents {
             // The profile: its name, whose sign-in, the program.
             caption(&mut parts, &mut y, "Profile".to_owned());
             let row = set(&mut parts, &mut y, "Name");
-            parts.push((Part::Field(Control::Add, "Work".into()), centred(row, row.width.min(px(FIELD)), CONTROL)));
+            let field = centred(row, row.width.min(px(FIELD)), CONTROL);
+            parts.push((Part::Field(Control::Add, "Work".into()), field));
             if let Some(why) = said(Control::Add) {
-                line(&mut parts, &mut y, value_x, why, Ink::Blocked);
+                beside(&mut parts, row, field.x + field.width, why);
             }
             let profiles = section.profiles.as_deref().unwrap_or_default();
             let own = has_login(adding.agent);
@@ -767,25 +841,18 @@ impl Agents {
                 (true, false) => format!("Uses the plan {} is signed in to.", owner(&adding.sign_in).unwrap_or_else(|| adding.agent.title().to_owned())),
                 (false, _) => format!("{} signs in with a key of its own: give it under Environment.", adding.agent.title()),
             };
-            parts.push((Part::Words(sentence, Ink::Tertiary, Style::Note), Rect { x: value_x, y: y - px(6.), width: value_w, height: px(16.) }));
-            y += px(12.);
-            if let Some(why) = said(Control::Home) {
-                line(&mut parts, &mut y, value_x, why, Ink::Blocked);
-            }
-            // Its program: empty for the one installed, which it shows.
+            note(&mut parts, &mut y, &sentence, said(Control::Home));
+            // Its program: empty for the one installed, whose path is its
+            // placeholder.
             let installed = profiles
                 .iter()
                 .filter(|profile| profile.agent == adding.agent && profile.program.is_empty())
                 .find_map(|profile| section.connection.version(&profile.id).map(|told| told.program).filter(|program| !program.is_empty()))
                 .unwrap_or_default();
             let row = set(&mut parts, &mut y, "Program");
-            parts.push((Part::Field(Control::NewProgram, installed.clone()), centred(row, row.width, CONTROL)));
-            if let Some(why) = said(Control::NewProgram) {
-                line(&mut parts, &mut y, value_x, why, Ink::Blocked);
-            }
-            let hint = if installed.is_empty() { "Empty for the one installed.".to_owned() } else { format!("Empty for the one installed, {installed}.") };
-            parts.push((Part::Words(hint, Ink::Tertiary, Style::Note), Rect { x: value_x, y: y - px(6.), width: value_w, height: px(16.) }));
-            y += px(12.);
+            let field = centred(row, row.width, CONTROL);
+            parts.push((Part::Field(Control::NewProgram, fit_path(&section.shown(&installed), Style::Mono, field.width - px(20.), scale)), field));
+            note(&mut parts, &mut y, INSTALLED, said(Control::NewProgram));
             // What it starts with, by the picker's rules.
             caption(&mut parts, &mut y, "Starts with".to_owned());
             let row = set(&mut parts, &mut y, "Model and effort");
@@ -795,30 +862,28 @@ impl Agents {
             let model_w = (wide(Style::Quiet, &model, scale) + px(10. + 9. + 8. + 10.)).min(row.width);
             let model_at = centred(row, model_w, CONTROL);
             parts.push((Part::Select(Control::NewModel, model, None), model_at));
+            let mut after = model_at.x + model_w;
             let efforts = effort_offers(adding.agent, listed, &adding.model, &adding.effort);
             if efforts.len() > 1 {
                 let effort = efforts.iter().find(|(_, holds, _)| *holds).map_or_else(|| "Default".to_owned(), |(label, ..)| label.clone());
                 let effort_w = wide(Style::Quiet, &effort, scale) + px(10. + 9. + 8. + 10.);
                 parts.push((Part::Select(Control::NewEffort, effort, None), Rect { x: model_at.x + model_w + px(8.), width: effort_w, ..model_at }));
+                after += px(8.) + effort_w;
             }
             if let Some(why) = said(Control::NewModel).or_else(|| said(Control::NewEffort)) {
-                line(&mut parts, &mut y, value_x, why, Ink::Blocked);
+                beside(&mut parts, row, after, why);
             }
             let row = set(&mut parts, &mut y, "Arguments");
             let example = match adding.agent {
-                Agent::Claude => "--chrome",
-                Agent::Codex => "--search",
+                Agent::Claude => "e.g. --chrome",
+                Agent::Codex => "e.g. --search",
                 _ => "",
             };
             parts.push((Part::Field(Control::NewArguments, example.into()), centred(row, row.width, CONTROL)));
-            if let Some(why) = said(Control::NewArguments) {
-                line(&mut parts, &mut y, value_x, why, Ink::Blocked);
-            }
+            note(&mut parts, &mut y, "Added to every start of this profile.", said(Control::NewArguments));
             let row = set(&mut parts, &mut y, "Environment");
             self.variable_rows(&mut parts, &mut y, row, &adding.variables(), true, scale);
-            if let Some(why) = said(Control::Variable) {
-                line(&mut parts, &mut y, value_x, why, Ink::Blocked);
-            }
+            note(&mut parts, &mut y, &format!("Set for every start of this profile. A value is kept on {} and not shown again.", section.place()), said(Control::Variable));
             return (parts, y - r.y);
         }
         if let Some(adding) = &self.adding {
@@ -991,9 +1056,12 @@ impl Agents {
         caption(&mut parts, &mut y, "Profile".to_owned());
         if !own {
             let row = set(&mut parts, &mut y, "Name");
-            parts.push((Part::Field(Control::Name, "Work".into()), centred(row, row.width.min(px(FIELD)), CONTROL)));
+            let field = centred(row, row.width.min(px(FIELD)), CONTROL);
+            parts.push((Part::Field(Control::Name, "Work".into()), field));
+            // Beside it, as no sentence stands under it.
             if let Some(why) = self.refusal(Control::Name) {
-                line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
+                let x = field.x + field.width + px(12.);
+                parts.push((Part::Words(section.said(why), Ink::Blocked, Style::Note), Rect { x, width: (row.x + row.width - x).max(0), ..row }));
             }
         }
         let title = profile.agent.title();
@@ -1036,11 +1104,11 @@ impl Agents {
             parts.push((Part::Button(spot, button, Look::Plain), button_at(row)));
             if !home.is_empty() {
                 let room = (right - px(12.) - row.x).max(0);
-                parts.push((Part::Words(fit_path(&home, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { width: room, ..row }));
+                parts.push((Part::Words(fit_path(&section.shown(&home), Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { width: room, ..row }));
             }
         }
         if let Some(why) = self.refusal(Control::Home) {
-            line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
+            line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
         }
         // The program it runs, how it was installed, and Change…, where its
         // computer takes one; while it is changed, a field holding it.
@@ -1048,15 +1116,14 @@ impl Agents {
         let told = section.connection.version(&profile.id).filter(|_| section.versions);
         let installed = told.as_ref().map(|told| told.program.clone()).filter(|_| profile.program.is_empty()).unwrap_or_default();
         if self.changing {
-            parts.push((Part::Field(Control::Program, "".into()), centred(row, row.width, CONTROL)));
-            if let Some(why) = self.refusal(Control::Program) {
-                line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
-            }
-            let hint = match told.as_ref().map(|told| told.program.as_str()).filter(|program| !program.is_empty() && profile.program.is_empty()) {
-                Some(program) => format!("Empty for the one installed, {program}."),
-                None => "Empty for the one installed.".to_owned(),
+            let field = centred(row, row.width, CONTROL);
+            parts.push((Part::Field(Control::Program, fit_path(&section.shown(&installed), Style::Mono, field.width - px(20.), scale)), field));
+            // A refusal takes the sentence's line.
+            let (words, ink) = match self.refusal(Control::Program) {
+                Some(why) => (section.said(why), Ink::Blocked),
+                None => (INSTALLED.to_owned(), Ink::Tertiary),
             };
-            parts.push((Part::Words(hint, Ink::Tertiary, Style::Note), Rect { x: value_x, y: y - px(6.), width: value_w, height: px(16.) }));
+            parts.push((Part::Words(words, ink, Style::Note), Rect { x: value_x, y: y - px(6.), width: value_w, height: px(16.) }));
             y += px(12.);
         } else {
             let mut end = row.x + row.width;
@@ -1065,7 +1132,7 @@ impl Agents {
                 parts.push((Part::Button(Spot::ChangeProgram, "Change…".to_owned(), Look::Plain), Rect { x: end - w, ..centred(row, w, CONTROL) }));
                 end -= w + px(10.);
             }
-            let path = if profile.program.is_empty() { installed } else { profile.program.clone() };
+            let path = section.shown(if profile.program.is_empty() { &installed } else { &profile.program });
             let how = match (&told, profile.program.is_empty()) {
                 (Some(told), true) => method_words(&told.method),
                 (_, false) => "its own",
@@ -1104,19 +1171,19 @@ impl Agents {
         }
         for control in [Control::Model, Control::Effort] {
             if let Some(why) = self.refusal(control) {
-                line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
+                line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
             }
         }
         let row = set(&mut parts, &mut y, "Arguments");
         // An example of the agent's own where it has one.
         let example = match profile.agent {
-            Agent::Claude => "--chrome",
-            Agent::Codex => "--search",
+            Agent::Claude => "e.g. --chrome",
+            Agent::Codex => "e.g. --search",
             _ => "",
         };
         parts.push((Part::Field(Control::Arguments, example.into()), centred(row, row.width, CONTROL)));
         if let Some(why) = self.refusal(Control::Arguments).or(self.refusal(Control::Remove)) {
-            line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
+            line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
         }
         // Its variables, each a chip with its name and an ×, never a value;
         // then Add a variable. Where its computer cannot change one alone,
@@ -1125,7 +1192,7 @@ impl Agents {
             let row = set(&mut parts, &mut y, "Environment");
             self.variable_rows(&mut parts, &mut y, row, &profile.environment, section.setup, scale);
             if let Some(why) = self.refusal(Control::Variable) {
-                line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
+                line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
             }
         }
         if !section.problems.is_empty() {
@@ -1560,7 +1627,7 @@ impl Agents {
             }
         }
         if let Some((r, words)) = &layout.update_all {
-            draw_button(&mut p, *r, words, Look::Primary, lit(&Spot::UpdateAll), focused(&Spot::UpdateAll), theme);
+            draw_button(&mut p, *r, words, self.update_look(), lit(&Spot::UpdateAll), focused(&Spot::UpdateAll), theme);
         }
         if let Some(r) = layout.esc {
             p.fill(r, 5., c.rule);
@@ -1867,7 +1934,8 @@ impl Agents {
             let _ = writeln!(out, "agents-checked {}{} | {words}", computer, if layout.checked.is_some() { "" } else { " hidden" });
         }
         if let Some((r, words)) = &layout.update_all {
-            let _ = writeln!(out, "button agents-update-all {computer} {r}{}{} | {words}", if self.waits(&Spot::UpdateAll) { " pressed" } else { "" }, focused(&Spot::UpdateAll));
+            let look = if self.update_look() == Look::Primary { "" } else { " plain" };
+            let _ = writeln!(out, "button agents-update-all {computer} {r}{}{}{look} | {words}", if self.waits(&Spot::UpdateAll) { " pressed" } else { "" }, focused(&Spot::UpdateAll));
         }
         if layout.earlier.is_some() {
             let what = if section.unread { "agents-reading" } else { "agents-earlier" };
@@ -2001,8 +2069,12 @@ impl Agents {
                     let held = if self.held(spot) { " held" } else { "" };
                     let _ = writeln!(out, "button agents-{} {name} {r}{pressed}{held}{} | {words}", spot.word(), focused(spot));
                 }
-                Part::Field(control, _) => {
+                Part::Field(control, hint) => {
                     let value = self.field_of(*control).map(|field| field.value.clone()).unwrap_or_default();
+                    // What stands in it quietly while it is empty.
+                    if value.is_empty() && !hint.is_empty() {
+                        let _ = writeln!(out, "agents-hint {} | {hint}", control.word());
+                    }
                     let sending = if self.on_its_way(*control).is_some() { " sending" } else if self.held(&Spot::Field(*control)) { " held" } else { "" };
                     // Where the caret is, or what is selected, while it is in it.
                     let caret = self.field_of(*control).map(|field| field.describe()).unwrap_or_default();
@@ -2243,5 +2315,36 @@ mod tests {
         let short = fit_path(path, Style::Code, whole - 2, 2.);
         assert!(short.starts_with("…/") && short.ends_with("/homes/claude-work") && wide(Style::Code, &short, 2.) < whole, "{short}");
         assert_eq!(fit_path(path, Style::Code, wide(Style::Code, "…/claude-work", 2.), 2.), "…/claude-work");
+        // Not even its name: the end of it, never its start.
+        assert_eq!(fit_path(path, Style::Code, wide(Style::Code, "…ude-work", 2.), 2.), "…ude-work");
+    }
+
+    #[test]
+    fn a_sentence_that_has_no_room_breaks_after_a_sentence_then_between_words() {
+        let words = "Set for every start of this profile. A value is kept on this Mac and not shown again.";
+        let room = |text: &str| wide(Style::Note, text, 2.);
+        assert_eq!(lines_of(words, Style::Note, room(words), 2, 2.), [words]);
+        assert_eq!(lines_of(words, Style::Note, room(words) - 2, 2, 2.), ["Set for every start of this profile.", "A value is kept on this Mac and not shown again."]);
+        // Too narrow for a sentence: between words, the last line holding
+        // the rest.
+        let narrow = lines_of(words, Style::Note, room("Set for every start of"), 2, 2.);
+        assert_eq!(narrow.len(), 2);
+        assert_eq!(narrow[0], "Set for every start of");
+        assert!(narrow[1].starts_with("this profile.") && narrow[1].ends_with("not shown again."), "{narrow:?}");
+        assert_eq!(lines_of("Nothing to run at ~/bin/x", Style::Note, room("Nothing"), 1, 2.), ["Nothing to run at ~/bin/x"]);
+    }
+
+    #[test]
+    fn a_path_under_its_computers_home_is_written_from_its_tilde_and_its_words_begin_with_a_capital() {
+        let mut section = Section::new("studio".into(), "studio".into(), Connection::default(), Some(Vec::new()));
+        // A computer that does not tell its home: as it is.
+        assert_eq!(section.shown("/home/ada/.local/bin/claude"), "/home/ada/.local/bin/claude");
+        section.home = "/home/ada".into();
+        assert_eq!(section.shown("/home/ada/.local/bin/claude"), "~/.local/bin/claude");
+        assert_eq!(section.shown("/home/ada"), "~");
+        assert_eq!(section.shown("/home/adam/bin/claude"), "/home/adam/bin/claude");
+        assert_eq!(section.shown("~/bin/claude"), "~/bin/claude");
+        assert_eq!(section.said("nothing to run at /home/ada/bin/claude-nightly"), "Nothing to run at ~/bin/claude-nightly");
+        assert_eq!(section.said(""), "");
     }
 }

@@ -1042,7 +1042,10 @@ pub fn asked(words: &[String]) -> Result<String, String> {
     // The file they are in: who shows them to a person on this computer reads that one.
     let file = path().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
     let added = added.map(|id| format!(r#""added":{},"#, crate::json::quoted(&id))).unwrap_or_default();
-    Ok(format!(r#"{{{added}"file":{},{}"#, crate::json::quoted(&file), &told[1..]))
+    // Its home, as this computer knows it: who shows a path of it writes
+    // what lies under it from ~.
+    let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_default();
+    Ok(format!(r#"{{{added}"file":{},"home":{},{}"#, crate::json::quoted(&file), crate::json::quoted(&home), &told[1..]))
 }
 
 /// The same asked of a Core, which reads and writes its own file: the one

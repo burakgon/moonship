@@ -269,7 +269,7 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     picture(&mut app, &dir, &named("agents-form-filled"));
     // Its program is not there: refused under its field, nothing made.
     app.click("button agents-form-add local.claude@work");
-    holds(&mut app, "agents-refused local.claude@work ", " | nothing to run at ~/bin/claude-nightly");
+    holds(&mut app, "agents-refused local.claude@work ", " | Nothing to run at ~/bin/claude-nightly");
     picture(&mut app, &dir, &named("agents-form-refused"));
     app.click("button agents-new-sign-in local.own");
     holds(&mut app, "button agents-form-add ", " | Add and sign in…");
@@ -537,7 +537,7 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     app.ask("command 21");
     app.ask(&format!("commit {}", "x".repeat(41)));
     send_key(&mut app, RETURN, 0);
-    holds(&mut app, "agents-refused local.claude@work ", "name is at most 40 characters");
+    holds(&mut app, "agents-refused local.claude@work ", "Name is at most 40 characters");
     holds(&mut app, "agents-field name ", " | Çalışma");
     assert!(profiles_file(&host.0).contains("\nname = Çalışma\n"), "{}", profiles_file(&host.0));
     // Arguments are kept as the field is left, too.
@@ -1066,7 +1066,9 @@ fn a_profiles_program_and_each_of_its_variables_are_changed_alone_on_its_compute
     holds(&mut app, "agents-field program ", " focused");
     app.ask("commit /nowhere/claude");
     send_key(&mut app, RETURN, 0);
-    holds(&mut app, "agents-refused local.claude@work ", "nothing to run at /nowhere/claude");
+    holds(&mut app, "agents-refused local.claude@work ", " | Nothing to run at /nowhere/claude");
+    // In the place of the sentence under it.
+    assert!(!app.scene().contains("Empty runs the one installed."), "{}", app.scene());
     assert!(!profiles_file(&host.0).contains("program"), "{}", profiles_file(&host.0));
     // One that is there: the row shows it, and the version follows it.
     app.ask("command 21");
@@ -1243,7 +1245,18 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     app.click("agents-field add");
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-field new-program ", " focused");
-    holds(&mut app, "agents-says local.claude@work ", "Empty for the one installed, ");
+    // The one installed is its placeholder, from ~, and said once.
+    reads(&mut app, "agents-hint new-program ", " | ~/.local/bin/claude");
+    see(&mut app, "\nagents-says local.claude@work | Empty runs the one installed.\n");
+    assert!(!lines(&mut app, "agents-says ").iter().any(|said| said.contains("/bin/")), "{}", app.scene());
+    // Arguments and variables say what they are for; an example is no
+    // value.
+    reads(&mut app, "agents-hint new-arguments ", " | e.g. --chrome");
+    see(&mut app, "\nagents-says local.claude@work | Added to every start of this profile.\n");
+    let kept = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    assert!(lines(&mut app, "agents-says local.claude@work ").concat().contains(&format!("Set for every start of this profile. A value is kept on {kept}")), "{}", app.scene());
+    // One filled button in sight: the form's.
+    reads(&mut app, "button agents-update-all local ", " plain | Update 1 agent");
     app.ask("commit /nowhere/claude");
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-field new-arguments ", " focused");
@@ -1265,8 +1278,12 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     // ⌘Return adds from any field, as a keyboard sends it: a program that
     // is not there is refused under its field in the computer's words,
     // and nothing was made.
+    let arguments = place(&line(&mut app, "agents-field new-arguments "));
     app.ask("key down 24 100000 0d 0d 0d");
-    holds(&mut app, "agents-refused local.claude@work ", " | nothing to run at /nowhere/claude");
+    holds(&mut app, "agents-refused local.claude@work ", " | Nothing to run at /nowhere/claude");
+    // In the sentence's place: no row moved.
+    assert_eq!(place(&line(&mut app, "agents-field new-arguments ")), arguments, "{}", app.scene());
+    assert!(!app.scene().contains("Empty runs the one installed."), "{}", app.scene());
     // The field it is about takes the keys.
     holds(&mut app, "agents-field new-program ", " focused");
     // Under the program's field.
@@ -1280,6 +1297,8 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     send_key(&mut app, RETURN, 0);
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-account local.claude@nightly ", " chosen | Claude Code · Nightly | ");
+    // The form gone, Update is the filled button again.
+    assert!(!line(&mut app, "button agents-update-all local ").contains(" plain"), "{}", app.scene());
     let file = profiles_file(&host.0);
     assert!(file.ends_with("\n[claude@nightly]\nname = Nightly\nhome = ~/.config/moonship/homes/claude-work\nmodel = claude-sonnet-5\narguments = --verbose\nenvironment = HTTPS_PROXY=http://proxy:3128\n"), "{file}");
     assert!(!app.scene().contains("\nagents-form add ") && !app.scene().contains("\nagents-new "), "{}", app.scene());

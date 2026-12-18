@@ -36,6 +36,8 @@ pub struct Section {
     pub problems: Vec<String>,
     /// This computer's file of profiles, as its Core named it.
     pub file: String,
+    /// Its home, as it tells it: empty where it does not (before 0.27).
+    pub home: String,
     /// It tells the versions of its agents: none before 0.26 does, and
     /// none is asked.
     pub versions: bool,
@@ -59,7 +61,7 @@ fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), versions: false, updating: vec![], setup: false, unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
@@ -72,6 +74,7 @@ impl Section {
         if !self.connection.remote() {
             self.file = text(&root, "file").unwrap_or_default();
         }
+        self.home = text(&root, "home").unwrap_or_default();
         text(&root, "added")
     }
 
@@ -94,6 +97,20 @@ impl Section {
         }
         let installed = self.installed();
         crate::agents::OFFERED.into_iter().filter(|agent| !installed.contains(agent)).collect()
+    }
+
+    /// `path` as the page writes it: from `~` where it lies under the home
+    /// of its computer, as that one tells it; else as it is.
+    pub fn shown(&self, path: &str) -> String {
+        tilde(path, &self.home)
+    }
+
+    /// What its computer said, as the page shows it: each path under its
+    /// home from `~`, and with a capital.
+    pub fn said(&self, words: &str) -> String {
+        let words = if self.home.len() > 1 { words.replace(&format!("{}/", self.home.trim_end_matches('/')), "~/") } else { words.to_owned() };
+        let mut chars = words.chars();
+        chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
     }
 
     /// Its computer, as a sentence names it: "this Mac", or its name.
@@ -607,6 +624,19 @@ impl Adding {
             say("variable", &format!("{name}={value}"));
         }
         words
+    }
+}
+
+/// `path` from `~` where it lies under `home`.
+fn tilde(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches('/');
+    if home.is_empty() {
+        return path.to_owned();
+    }
+    match path.strip_prefix(home) {
+        Some("") => "~".to_owned(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_owned(),
     }
 }
 
