@@ -102,10 +102,16 @@ internal fun UsageSheet(host: Computer, close: () -> Unit) {
             }
             Refresh(host)
         }
+        // One set of columns for every plan: the bars of all of them start and end in one place.
+        val clock = planClock(host.clockNow)
+        val lines = shown.associate { profile ->
+            profile.id to host.reading(profile)?.windows.orEmpty().map { LimitLine.of(it, clock.now, say, clock.zone, clock.locale, clock.hours24) }
+        }
+        val all = lines.values.flatten()
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
             shown.forEachIndexed { index, profile ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(ink.rule))
-                Block(host, profile)
+                Block(host, profile, lines[profile.id].orEmpty(), all)
             }
             if (fine.isNotEmpty()) Text(fine, Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp).testTag("usage-left-out"),
                 color = ink.quiet, fontSize = 13.sp, lineHeight = 18.sp)
@@ -126,13 +132,12 @@ private fun Refresh(host: Computer) {
     }
 }
 
-/** A profile: its tile, the agent's and the profile's names and the plan's name at the right, then a row for each window. */
+/** A profile: its tile, the agent's and the profile's names and the plan's name at the right, then a row for each window, in
+ * the columns of [all] the plans shown. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Block(host: Computer, profile: AgentProfile) {
+private fun Block(host: Computer, profile: AgentProfile, lines: List<LimitLine>, all: List<LimitLine>) {
     val reading = host.reading(profile)
-    val clock = planClock(host.clockNow)
-    val say = appWords()
     Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp).testTag("usage-" + profile.id), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -144,6 +149,6 @@ private fun Block(host: Computer, profile: AgentProfile) {
             val plan = reading?.plan.orEmpty()
             if (plan.isNotEmpty()) Text(plan, color = ink.quiet, fontSize = 14.sp, maxLines = 1)
         }
-        LimitRows(reading?.windows.orEmpty().map { LimitLine.of(it, clock.now, say, clock.zone, clock.locale, clock.hours24) })
+        LimitRows(lines, columns = all)
     }
 }

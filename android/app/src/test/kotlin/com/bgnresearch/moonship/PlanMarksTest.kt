@@ -137,4 +137,15 @@ class PlanMarksTest {
         assertEquals("Limit", name(PlanWindow.Kind.Other, "", english))
         assertEquals("Sınır", name(PlanWindow.Kind.Other, "", turkish))
     }
+
+    @Test fun limitRowsTakeTheirColumnsFromTheWidestAndTheNamesGiveWayFirst() {
+        // Room for all: each column as wide as its widest words, the bar the rest.
+        assertEquals(LimitColumns(80, 60, 160, 70), LimitColumns.fit(400, names = 80, lefts = 60, times = 70, gap = 10, leastBar = 40, leastTime = 60))
+        // The times never narrower than their least, so that a plan without times stands in the same columns.
+        assertEquals(60, LimitColumns.fit(400, names = 80, lefts = 60, times = 0, gap = 10, leastBar = 40, leastTime = 60).times)
+        // Narrow: the names give way, the bar keeps what it needs.
+        assertEquals(LimitColumns(60, 60, 40, 60), LimitColumns.fit(250, names = 120, lefts = 60, times = 60, gap = 10, leastBar = 40, leastTime = 60))
+        // Too narrow for any of it: nothing below nothing.
+        assertEquals(LimitColumns(0, 60, 0, 60), LimitColumns.fit(100, names = 120, lefts = 60, times = 60, gap = 10, leastBar = 40, leastTime = 60))
+    }
 }

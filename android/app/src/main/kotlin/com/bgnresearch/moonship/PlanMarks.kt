@@ -4,8 +4,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -266,10 +269,23 @@ internal fun SheetLabel(words: String, modifier: Modifier = Modifier, trailing: 
     }
 }
 
+/** How wide the columns of limit rows stand in [width]: what is left and the times as wide as the widest of them, the times
+ * never narrower than [leastTime]; the names give way first, and never below what [leastBar] needs; the bar takes the rest. */
+internal data class LimitColumns(val names: Int, val lefts: Int, val bar: Int, val times: Int) {
+    companion object {
+        fun fit(width: Int, names: Int, lefts: Int, times: Int, gap: Int, leastBar: Int, leastTime: Int): LimitColumns {
+            val time = maxOf(leastTime, times)
+            val name = minOf(names, (width - lefts - time - leastBar - 3 * gap).coerceAtLeast(0))
+            return LimitColumns(name, lefts, (width - name - lefts - time - 3 * gap).coerceAtLeast(0), time)
+        }
+    }
+}
+
 /** Every window of a plan, a line each, its columns straight: the names, what is left, the bars and the times each as wide
- * as the widest of them. At the largest text each line stands in two. */
+ * as the widest of them, and of [columns] where several plans stand one under the other. At the largest text each line
+ * stands in two. */
 @Composable
-internal fun LimitRows(lines: List<LimitLine>, modifier: Modifier = Modifier) {
+internal fun LimitRows(lines: List<LimitLine>, modifier: Modifier = Modifier, columns: List<LimitLine> = lines) {
     val text = ink.text
     @Composable fun leftInk(line: LimitLine) = if (line.ink == PlanInk.Second) text else line.ink.color
     if (largeText) {
@@ -286,6 +302,18 @@ internal fun LimitRows(lines: List<LimitLine>, modifier: Modifier = Modifier) {
         }
         return
     }
+    // The widest words of the other plans, where the columns are shared: as the cells below draw them.
+    val measurer = rememberTextMeasurer()
+    val nameStyle = LocalTextStyle.current.merge(TextStyle(fontSize = 14.5.sp))
+    val leftStyle = FIGURES.merge(TextStyle(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold))
+    val timeStyle = FIGURES.merge(TextStyle(fontSize = 13.sp))
+    val shared = remember(columns, lines, measurer, nameStyle) {
+        if (columns == lines) Triple(0, 0, 0) else {
+            fun widest(words: List<String>, style: TextStyle) =
+                words.filter { it.isNotEmpty() }.maxOfOrNull { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width } ?: 0
+            Triple(widest(columns.map { it.name }, nameStyle), widest(columns.map { it.left }, leftStyle), widest(columns.map { it.resets }, timeStyle))
+        }
+    }
     Layout(content = {
         for (line in lines) {
             Text(line.name, color = ink.muted, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -301,12 +329,15 @@ internal fun LimitRows(lines: List<LimitLine>, modifier: Modifier = Modifier) {
         val row = 28.dp.roundToPx()
         val rows = parts.chunked(4)
         val width = constraints.maxWidth
-        val lefts = rows.maxOfOrNull { it[1].maxIntrinsicWidth(row) } ?: 0
-        val times = maxOf(60.dp.roundToPx(), rows.maxOfOrNull { it[3].maxIntrinsicWidth(row) } ?: 0)
-        // The names give way first, and never below what the bar needs.
-        val names = minOf(rows.maxOfOrNull { it[0].maxIntrinsicWidth(row) } ?: 0,
-            (width - lefts - times - 40.dp.roundToPx() - 3 * gap).coerceAtLeast(0))
-        val bar = (width - names - lefts - times - 3 * gap).coerceAtLeast(0)
+        val fit = LimitColumns.fit(width,
+            names = maxOf(shared.first, rows.maxOfOrNull { it[0].maxIntrinsicWidth(row) } ?: 0),
+            lefts = maxOf(shared.second, rows.maxOfOrNull { it[1].maxIntrinsicWidth(row) } ?: 0),
+            times = maxOf(shared.third, rows.maxOfOrNull { it[3].maxIntrinsicWidth(row) } ?: 0),
+            gap = gap, leastBar = 40.dp.roundToPx(), leastTime = 60.dp.roundToPx())
+        val names = fit.names
+        val lefts = fit.lefts
+        val times = fit.times
+        val bar = fit.bar
         val placed = rows.map { (name, left, track, time) ->
             listOf(name.measure(Constraints.fixedWidth(names)), left.measure(Constraints.fixedWidth(lefts)),
                 track.measure(Constraints.fixedWidth(bar)), time.measure(Constraints.fixedWidth(times)))

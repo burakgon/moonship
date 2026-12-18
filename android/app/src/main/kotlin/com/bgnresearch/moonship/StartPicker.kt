@@ -47,6 +47,7 @@ internal data class StartChip(val main: String, val dim: String) {
 
 /** Who does a new workspace, on a computer of profiles: the profile's tile, the model, the effort and the profile's name, and
  * what its plan has left; a press opens the picker. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StartChipButton(form: StartForm) {
     val host = form.host
@@ -66,7 +67,12 @@ internal fun StartChipButton(form: StartForm) {
         }.testTag("new-agent").padding(start = 10.dp, end = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         AgentTile(profile?.program, 22.dp)
-        Row(Modifier.weight(1f, fill = false).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(7.dp),
+        // At the largest text the words wrap, the chip growing taller, so that the profile's name is never cut.
+        if (largeText) FlowRow(Modifier.weight(1f, fill = false).padding(vertical = 6.dp).clearAndSetSemantics {},
+            horizontalArrangement = Arrangement.spacedBy(7.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(words.main, color = ink.text, fontSize = 16.sp)
+            if (words.dim.isNotEmpty()) Text(words.dim, color = ink.muted, fontSize = 16.sp)
+        } else Row(Modifier.weight(1f, fill = false).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(words.main, color = ink.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false))
