@@ -861,10 +861,9 @@ private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
                     Spacer(Modifier.weight(1f))
                 }
                 else -> {
-                    Text(t(R.string.space_offline), Modifier.weight(1f, false), color = ink.quiet, fontSize = 14.sp, maxLines = 1,
+                    // All the room up to Connect, which stays whole at any size of text: this gives way.
+                    Text(t(R.string.space_offline), Modifier.weight(1f), color = ink.quiet, fontSize = 14.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.weight(1f))
-                    // Whole at any size of text: what is beside it gives way.
                     TextButton(::connect, Modifier.testTag("connect-" + host.id)) { Text(t(R.string.connect), maxLines = 1, softWrap = false) }
                 }
             }
