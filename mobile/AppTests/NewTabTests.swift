@@ -32,7 +32,7 @@ import Testing
         #expect(PlanReading(json: #"{"read":8,"windows":[{"kind":"week","used":3}],"show":4}"#)?.shown == nil)
         // A problem.
         #expect(PlanReading(json: #"{"read":8,"problem":"signed out","why":"no login"}"#)?.problem == .signedOut)
-        #expect(PlanReading(json: #"{"read":8,"problem":"unsupported","why":""}"#)?.problem == .other)
+        #expect(PlanReading(json: #"{"read":8,"problem":"unsupported","why":""}"#)?.problem == .unsupported)
         #expect(PlanReading(json: #"{"read":8,"problem":"a new one"}"#)?.problem == .other)
         #expect(PlanReading(json: "Failed") == nil && PlanReading(json: "[]") == nil)
     }

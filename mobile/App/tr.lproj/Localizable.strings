@@ -1102,3 +1102,13 @@
 "Signed out on this computer. Start it in a Terminal to sign in." = "Bu bilgisayarda oturum kapalı. Oturum açmak için Terminalde başlatın.";
 "A chat with %@ takes no arguments." = "%@ ile sohbet argüman almaz.";
 "After the profile's own: %@" = "Profilin kendi argümanlarından sonra: %@";
+"Its own key" = "Kendi anahtarı";
+"5 h" = "5 sa";
+"%@ 5 h" = "%@ 5 sa";
+"Limit" = "Sınır";
+"just now" = "az önce";
+"%lld min ago" = "%lld dk önce";
+"%lld h ago" = "%lld sa önce";
+"%lld d ago" = "%lld gün önce";
+"%@ runs on its own key." = "%@ kendi anahtarıyla çalışır.";
+"%@ plan" = "%@ planı";
