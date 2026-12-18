@@ -465,6 +465,9 @@ pub struct Bar {
     /// Whether a card such as New Workspace stands over the window: the
     /// empty page then says nothing of its own.
     pub covered: Cell<bool>,
+    /// Whether the Main area shows the page new work is written on: the
+    /// strip has its one tab, and the list lights "New workspace".
+    pub new_work: bool,
     numbered: HashSet<u32>,
     widths: Widths,
     /// Texts need measuring only when what is told or the scale changes.
@@ -522,6 +525,7 @@ impl Bar {
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
             covered: Cell::new(false),
+            new_work: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
             measured: false,
@@ -1866,6 +1870,16 @@ impl Bar {
     /// The session of such a conversation in Terminal `id`.
     pub fn talk_of(&self, id: u32) -> Option<&str> {
         self.sidebar.talks.iter().find(|(terminal, _)| *terminal == id).map(|(_, session)| session.as_str())
+    }
+
+    /// Whether the Main area shows the page new work is written on.
+    /// Whether that moves anything.
+    pub fn show_new_work(&mut self, shown: bool) -> bool {
+        let changed = std::mem::replace(&mut self.new_work, shown) != shown;
+        if changed {
+            self.arrange_tabs();
+        }
+        changed
     }
 
     /// The form the Pane in front shows, where it has two: a chat or not.

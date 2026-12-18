@@ -1296,7 +1296,7 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     let mut app = open(&host);
     see(&mut app, "\nbutton new-tab ");
     app.ask("command 81");
-    see(&mut app, "new-workspace card ");
+    see(&mut app, "new-workspace page ");
     // Claude Code can be both here: its chip says what it is, in a
     // Terminal as everybody starts, and its menu has the choice.
     let agent = |app: &mut App| app.scene().lines().find(|l| l.starts_with("chip agent ")).map(|l| l.splitn(7, ' ').nth(6).unwrap().to_owned());
@@ -1304,9 +1304,16 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     assert_eq!(agent(&mut app).as_deref(), Some("Claude Code"));
     let shown = app.scene();
     assert!(!shown.contains("\nchip form "), "{shown}");
-    // One calm row beside Start at 1280.
-    let tops: Vec<i32> = shown.lines().filter(|l| l.starts_with("chip ") || l.starts_with("button start ")).map(|l| l.split(' ').nth(3).unwrap().parse::<i32>().unwrap()).collect();
-    assert!(tops.len() == 4 && tops.iter().max().unwrap() - tops.iter().min().unwrap() <= 4, "{shown}");
+    // On the page the agent's chip sits beside Start in the composer's own
+    // bar, as in a chat, and the branch under the composer: no longer one
+    // row of four, as on the card.
+    let middle = |prefix: &str| {
+        let [_, y, _, h] = rect_of(&shown, prefix);
+        y + h / 2
+    };
+    assert!((middle("chip agent ") - middle("button start ")).abs() <= 4, "{shown}");
+    let composer: Vec<i32> = shown.lines().find_map(|l| l.strip_prefix("new-composer ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
+    assert!(middle("chip place ") > composer[1] + composer[3], "{shown}");
     let holds = |app: &mut App| -> Vec<String> {
         let scene = app.scene();
         scene.lines().filter_map(|l| l.strip_prefix("context-holds ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()

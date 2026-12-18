@@ -23,7 +23,12 @@ pub(super) struct Strip {
     pub actions: Vec<(Button, Rect)>,
     /// The tabs there was no room for, and Helpers that are done.
     more: Vec<Tab>,
+    /// The one tab of the page new work is written on.
+    new: Option<Rect>,
 }
+
+/// What the tab of the page new work is written on says.
+const NEW: &str = "New workspace";
 
 /// The least and the most a tab is made, and the room it needs beside its
 /// name: the icon before it, and the cross after it, whether that shows or
@@ -106,7 +111,48 @@ impl Bar {
         Rect { height: self.px(size::STRIP).min(card.height), ..card }
     }
 
+    /// The strip over the page new work is written on: its one tab, which
+    /// nothing closes; how what it starts opens, where the agent can be
+    /// both; and the panel's button.
+    fn arrange_new_work(&mut self) {
+        let mut strip = Strip::default();
+        let bounds = self.strip();
+        let px = |n: f64| self.px(n);
+        let side = px(size::TAB);
+        let y = px(size::LINE) - side / 2;
+        let square = |x: i32| Rect { x, y, width: side, height: side };
+        let mut x = bounds.x + px(8.);
+        if !self.beside() {
+            strip.actions.push((Button::Sidebar, self.toggle()));
+            x = if self.listed() { x } else { self.toggle().x + side + px(6.) };
+        }
+        let mut end = bounds.x + bounds.width - px(8.);
+        end -= side;
+        strip.actions.push((Button::Panel, square(end)));
+        end -= px(GAP);
+        if let Some(chat) = self.form {
+            let wide = FORMS.map(|(_, name)| self.wide(Style::Tab, name) + px(20.));
+            if end - x >= wide.iter().sum::<i32>() + px(2. + 140.) {
+                for ((form, _), width) in FORMS.into_iter().zip(wide).rev() {
+                    end -= width;
+                    strip.actions.push((Button::Form(form), Rect { width, ..square(end) }));
+                    end -= px(2.);
+                }
+            } else if end - x >= side + px(GAP + 120.) {
+                end -= side;
+                strip.actions.push((Button::Form(!chat), square(end)));
+            }
+            end -= px(GAP);
+        }
+        let width = (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(end - x).max(side);
+        strip.new = Some(Rect { x, y, width, height: side });
+        self.tabs = strip;
+    }
+
     pub(super) fn arrange_tabs(&mut self) {
+        if self.new_work {
+            return self.arrange_new_work();
+        }
         let mut strip = Strip::default();
         let bounds = self.strip();
         let px = |n: f64| self.px(n);
@@ -229,7 +275,7 @@ impl Bar {
         let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
         let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
         let forms = FORMS.map(|(_, name)| (Style::Tab, name.to_owned()));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).collect()
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).collect()
     }
 
     /// Whether a tab is of what the card shows.
@@ -401,8 +447,15 @@ impl Bar {
         let c = &theme.chrome;
         let bounds = self.strip();
         let line = self.px(0.5).max(1);
-        if !self.tabs.items.is_empty() {
+        if !self.tabs.items.is_empty() || self.tabs.new.is_some() {
             marks.push(filled(Rect { y: bounds.y + bounds.height - line, height: line, ..bounds }, 0., self.scale, c.rule));
+        }
+        if let Some(r) = self.tabs.new {
+            let mut p = Paint { marks, scale: self.scale };
+            p.fill(r, 8., c.tab);
+            p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, Icon::Pencil, 14., c.label);
+            let x = r.x + p.px(32.);
+            p.text(Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, NEW, Style::Tab, Align::Start, c.label);
         }
         let pointed = self.pointer.and_then(|(x, y)| self.item_at(x, y)).map(|item| item.rect);
         for item in &self.tabs.items {
@@ -469,6 +522,9 @@ impl Bar {
     }
 
     pub(super) fn describe_tabs(&self, out: &mut String) {
+        if let Some(r) = self.tabs.new {
+            let _ = writeln!(out, "tab-new {r} front {NEW}");
+        }
         for item in &self.tabs.items {
             let Tab::Panes(ids) = &item.tab else { continue };
             let title = self.tab_title(&item.tab);

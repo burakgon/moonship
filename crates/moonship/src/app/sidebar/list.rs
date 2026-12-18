@@ -1019,6 +1019,10 @@ impl Bar {
     /// a Helper stands for itself; its workspace's does for everything else
     /// there, as a page or a shell, and a folded project's for all of it.
     fn in_front(&self, kind: Kind) -> bool {
+        // The page new work is written on is in front of them all.
+        if self.new_work {
+            return false;
+        }
         let Some((group, entry)) = self.list.entry(kind) else { return false };
         if group.name != self.list.active {
             return false;
@@ -1410,7 +1414,9 @@ impl Bar {
             let quiet = if over { c.label } else { c.secondary };
             let lead = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
             let text = Rect { x: r.x + p.px(36.), width: r.width - p.px(46.), ..r };
-            if over {
+            if action == Action::New && self.new_work {
+                p.fill(r, 9., c.focus);
+            } else if over {
                 p.fill(r, if r.width == r.height { 8. } else { 9. }, c.hover);
             }
             match action {
@@ -1491,6 +1497,9 @@ impl Bar {
                 _ => continue,
             };
             let _ = writeln!(out, "button {name} {rect} {text}");
+            if action == Action::New && self.new_work {
+                let _ = writeln!(out, "new-workspace-lit {rect}");
+            }
         }
         for place in &self.list.places {
             let rect = place.rect;
@@ -1518,7 +1527,7 @@ impl Bar {
                     // In front is the workspace of what the Main area shows,
                     // whichever row of it is lit.
                     let helps = |id: u32| entry.helpers.iter().any(|helper| helper.terminal == id);
-                    let shows = self.selection().is_some_and(|id| !helps(id) && self.workspace_id(id) == Some(entry.workspace.as_str()));
+                    let shows = !self.new_work && self.selection().is_some_and(|id| !helps(id) && self.workspace_id(id) == Some(entry.workspace.as_str()));
                     let front = if group.name == self.list.active && shows { "front" } else { "back" };
                     let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
                     let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);

@@ -1296,7 +1296,8 @@ impl Handler for Viewer {
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
             }
-            let form = bar.selection().and_then(|id| self.talks.shows(&self.connection, bar, id));
+            changed |= bar.show_new_work(self.starting.writing());
+            let form = self.starting.form().unwrap_or_else(|| bar.selection().and_then(|id| self.talks.shows(&self.connection, bar, id)));
             changed |= bar.show_form(form);
             if changed {
                 view.request_frame();
@@ -3497,6 +3498,7 @@ impl Viewer {
         if let Some(f) = &mut self.files && self.renaming.is_none() {
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
+        self.draw_new_work(view, &mut over);
         if veiled && let Some(bar) = &self.bar {
             bar.panel_ground(&self.theme, &mut over);
             self.draw_panel(view, behind, &mut over);

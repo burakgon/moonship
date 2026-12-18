@@ -55,7 +55,7 @@ fn a_new_workspace_offers_an_agent_installed_only_in_nvm() {
     let host = Client::new();
     let mut app = window(&host, ".nvm/versions/node/v22.10.0/bin");
     app.click("button new-workspace");
-    see(&mut app, "new-workspace card ");
+    see(&mut app, "new-workspace page ");
     until(|| {
         app.click("chip agent");
         app.menu().contains(&"Codex".to_owned())

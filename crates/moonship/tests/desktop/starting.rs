@@ -77,7 +77,7 @@ fn orbit(host: &Client) -> App {
 
 fn new_card(app: &mut App) {
     app.click("button new-workspace");
-    see(app, "new-workspace card ");
+    see(app, "new-workspace page ");
 }
 
 /// What a chip of the card says.
@@ -123,12 +123,12 @@ fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     let mut app = orbit(&host);
     let head = git(&host, &["rev-parse", "HEAD"]);
     new_card(&mut app);
-    assert!(app.scene().contains("What should Claude Code do?"), "{}", app.scene());
+    assert!(app.scene().contains("Describe a task for Claude Code"), "{}", app.scene());
     until(|| chip(&mut app, "place") == "New branch from main");
     maybe_save_frame(&mut app, &host.0, "new-workspace");
     app.ask("commit Make the retry test wait for the server instead of sleeping");
     app.ask(RETURN);
-    assert!(!app.scene().contains("new-workspace card "));
+    assert!(!app.scene().contains("new-workspace page "));
     until(|| app.row("local.Make_the_retry_test_wait").is_some_and(|row| row.front));
     let row = app.row("local.Make_the_retry_test_wait").unwrap();
     assert_eq!(row.aside, "Orbit");
@@ -155,10 +155,10 @@ fn the_plus_on_a_projects_line_opens_the_card_for_that_project() {
         let (x, y) = app.center_of(&format!("workspace local.{project}"));
         app.ask(&format!("mouse move 0 {x} {y}"));
         app.click(&format!("project-new local.{project}"));
-        see(&mut app, "new-workspace card ");
+        see(&mut app, "new-workspace page ");
         until(|| chip(&mut app, "project") == project);
         app.ask(ESCAPE);
-        assert!(!app.scene().contains("new-workspace card "));
+        assert!(!app.scene().contains("new-workspace page "));
     }
     app.click("project-new local.Orbit");
     until(|| chip(&mut app, "place") == "New branch from main");
@@ -229,7 +229,7 @@ fn what_is_typed_meanwhile_is_for_the_new_terminal_and_never_for_the_old_one() {
     let mut app = orbit(&host);
     new_card(&mut app);
     pick(&mut app, "agent", "Terminal only");
-    assert!(app.scene().contains("Name this workspace"));
+    assert!(app.scene().contains("Name the workspace"));
     app.ask("commit Typed ahead");
     until(|| chip(&mut app, "place") == "New branch from main");
     let gate = Gate::close(&host);
@@ -255,7 +255,7 @@ fn what_was_written_stays_until_it_is_started() {
     app.ask("commit and again");
     assert_eq!(words(&mut app), "Write it down⏎and again");
     app.ask(ESCAPE);
-    assert!(!app.scene().contains("new-workspace card "));
+    assert!(!app.scene().contains("new-workspace page "));
     new_card(&mut app);
     assert_eq!(words(&mut app), "Write it down⏎and again");
     // Another project takes it along. A folder without Git has no branches.
@@ -298,7 +298,7 @@ fn one_that_cannot_be_made_comes_back_with_everything_and_the_reason() {
     app.click("workspace local.Orbit");
     gate.open();
     see(&mut app, " failed Not today | ");
-    assert!(!app.scene().contains("new-workspace card "));
+    assert!(!app.scene().contains("new-workspace page "));
     let scene = app.scene();
     let row = scene.lines().find_map(|line| line.strip_prefix("starting ")).unwrap().split(' ').next().unwrap().to_owned();
     app.click(&format!("starting {row}"));
@@ -345,8 +345,9 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     // From a row, the next one goes on from that row's branch.
     app.menu_of("workspace local.Finish_scrolling");
     app.choose("New Workspace from Here…");
-    see(&mut app, "new-workspace card ");
-    assert_eq!(chip(&mut app, "place"), "From ms/finish-scrolling");
+    see(&mut app, "new-workspace page ");
+    // The page has room for the whole of it, which the card said shorter.
+    assert_eq!(chip(&mut app, "place"), "New branch from ms/finish-scrolling");
     until(|| !app.scene().contains(" reading\n"));
     pick(&mut app, "place", "Work in the Project Folder");
     assert_eq!(chip(&mut app, "place"), "In the project folder");
@@ -468,7 +469,7 @@ fn what_is_asked_in_the_first_moment_comes_once_the_projects_are_known() {
     drop(orbit(&host));
     host.ok(&["focus", "1"]);
     std::fs::write(host.0.join("Orbit/notes.txt"), "one\n").unwrap();
-    for (ask, comes) in [("command 81", "new-workspace card "), ("review-changes", "\nchanges ")] {
+    for (ask, comes) in [("command 81", "new-workspace page "), ("review-changes", "\nchanges ")] {
         let mut app = App::start(&host, &["app", "--control"]);
         until(|| app.scene().contains("\npane 1 "));
         app.ask(ask);
@@ -484,7 +485,7 @@ fn the_keyboard_alone_is_enough() {
     let host = Client::new();
     let mut app = orbit(&host);
     app.ask("command 81");
-    see(&mut app, "new-workspace card ");
+    see(&mut app, "new-workspace page ");
     let focus = |app: &mut App, name: &str| app.scene().lines().any(|line| line.starts_with(&format!("chip {name} ")) && line.contains(" focus "));
     // Claude Code can be a chat here: its menu has the form.
     for name in ["project", "agent", "place"] {
@@ -501,7 +502,7 @@ fn the_keyboard_alone_is_enough() {
     app.ask("commit Say it");
     assert_eq!(words(&mut app), "Say it");
     app.ask("command 7");
-    assert!(!app.scene().contains("new-workspace card "), "{}", app.scene());
+    assert!(!app.scene().contains("new-workspace page "), "{}", app.scene());
     assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
 }
 
@@ -536,9 +537,9 @@ fn a_small_window_shows_the_whole_card() {
         app.ask(&format!("resize {} {}", size.0, size.1));
         app.ask("command 81");
         app.ask("commit A task that is long enough to need more than one line in a card as narrow as this one");
-        see(&mut app, "new-workspace card ");
+        see(&mut app, "new-workspace page ");
         let scene = app.scene();
-        let [x, y, width, height] = rect_of(&scene, "new-workspace card ");
+        let [x, y, width, height] = rect_of(&scene, "new-workspace page ");
         let scale = 2;
         assert!(x >= 0 && y >= 0 && x + width <= size.0 * scale && y + height <= size.1 * scale, "{size:?}: {scene}");
         let start = rect_of(&scene, "button start ");
@@ -691,7 +692,7 @@ fn the_command_is_changed_on_the_card_kept_by_return_left_by_escape_and_emptied_
     maybe_save_frame(&mut app, &host.0, "setup-editing");
     app.ask(RETURN);
     assert_eq!(field(&mut app), None);
-    assert!(app.scene().contains("new-workspace card "), "Return kept it, and the card stays");
+    assert!(app.scene().contains("new-workspace page "), "Return kept it, and the card stays");
     // One's own words are a yes, and the card says them short.
     assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install… first"));
     kept(&host, r#"{"command":"pnpm install && pnpm build","on":true,"from":""}"#);
@@ -701,7 +702,7 @@ fn the_command_is_changed_on_the_card_kept_by_return_left_by_escape_and_emptied_
     app.ask("commit  --silent");
     app.ask(ESCAPE);
     assert_eq!(field(&mut app), None);
-    assert!(app.scene().contains("new-workspace card "));
+    assert!(app.scene().contains("new-workspace page "));
     assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install… first"));
     // Emptied, it is what the project proposes again: not ticked.
     app.ask(COMMAND_E);
@@ -829,7 +830,7 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
         let kept = chip(&mut app, "agent") == "Haiku 5.5 · High";
         if !kept {
             app.ask("key down 35 0 1b 1b 1b");
-            until(|| !app.scene().contains("new-workspace card "));
+            until(|| !app.scene().contains("new-workspace page "));
         }
         kept
     });
@@ -956,7 +957,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     until(|| args().trim() == "--chrome -- --fix it again");
     let set_up = format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
     until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
-    until(|| !app.scene().contains("new-workspace card "));
+    until(|| !app.scene().contains("new-workspace page "));
     // It names a model again, for the same in the project's folder.
     host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
     host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
@@ -1019,7 +1020,7 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
     new_card(&mut app);
     app.ask("commit Fix the login");
     // Anywhere on the card: beside Start, and on the field.
-    let [x, y, w, h] = rect_of(&app.scene(), "new-workspace card ");
+    let [x, y, w, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), second.display()));
     let [fx, fy, fw, fh] = rect_of(&app.scene(), "new-words field ");
     app.ask(&format!("drop {} {}\tfile:{}", fx + fw / 2, fy + fh / 2, notes.display()));
@@ -1032,7 +1033,7 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
     assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
     // Kept with the words while the card is put away.
     app.ask(ESCAPE);
-    assert!(!app.scene().contains("new-workspace card "));
+    assert!(!app.scene().contains("new-workspace page "));
     new_card(&mut app);
     assert_eq!((words(&mut app), card_files(&mut app)), ("Fix the login".to_owned(), vec!["login (1).png".to_owned(), "notes.txt".to_owned()]));
     until(|| chip(&mut app, "place") == "New branch from main");
@@ -1063,7 +1064,7 @@ fn a_chat_started_from_the_card_gets_its_pictures_and_files_with_its_first_messa
     new_card(&mut app);
     pick(&mut app, "agent", "As a Chat");
     app.ask("commit Why is the login cut?");
-    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
     assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
     pick(&mut app, "place", "Work in the Project Folder");
@@ -1159,7 +1160,7 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     until(|| app.scene().contains("\nnew-menu-none "));
     assert_eq!(named(&mut app), Vec::<String>::new());
     app.ask(ESCAPE);
-    assert!(!app.scene().contains("new-menu") && app.scene().contains("new-workspace card "), "the menu closes first");
+    assert!(!app.scene().contains("new-menu") && app.scene().contains("new-workspace page "), "the menu closes first");
     app.click("chip place");
     // The list may not have heard yet that the folder is on main again.
     assert_eq!(app.menu(), ["New Branch from main", "Other Branch…", "Work in the Project Folder"]);
@@ -1173,7 +1174,7 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     assert_eq!(named(&mut app), ["scroll.rs"]);
     app.ask(RETURN);
     assert_eq!(words(&mut app), "Look at @src/scroll.rs ");
-    assert!(app.scene().contains("new-workspace card "), "Return took the name, and did not start");
+    assert!(app.scene().contains("new-workspace page "), "Return took the name, and did not start");
     // In the project folder, the files as they are.
     std::fs::write(orbit.join("notes.md"), "unsaved\n").unwrap();
     pick(&mut app, "place", "Work in the Project Folder");
@@ -1247,7 +1248,7 @@ fn files_go_over_to_an_agent_in_a_terminal_of_another_computer_which_is_told_the
     app.ask("select-all");
     app.ask("key down 33 0 - - -");
     app.ask("commit Fix the login");
-    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
     assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
     assert!(app.scene().contains("\nbutton start ") && !app.scene().contains(" off\n"), "{}", app.scene());
@@ -1284,14 +1285,14 @@ fn a_computer_before_0_19_takes_files_with_a_chat_and_names_none_after_an_at() {
     app.ask("commit Look at @not");
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert!(!app.scene().contains("new-menu"), "{}", app.scene());
-    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, first.display()));
     assert_eq!(card_files(&mut app), ["login (1).png"]);
     // In a Terminal there they cannot go: Start waits, and says for what.
     until(|| app.scene().contains("new-note wrong ") && app.scene().contains("Files go with a chat on studio."));
     assert!(app.scene().contains("\nbutton start ") && app.scene().lines().any(|l| l.starts_with("button start ") && l.ends_with(" off")), "{}", app.scene());
     app.ask(RETURN);
-    assert!(app.scene().contains("new-workspace card "), "Start waited");
+    assert!(app.scene().contains("new-workspace page "), "Start waited");
     // One press away: as a chat.
     pick(&mut app, "agent", "As a Chat");
     until(|| app.scene().lines().any(|l| l.starts_with("button start ") && !l.ends_with(" off")));
@@ -1330,11 +1331,11 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
     new_card(&mut app);
     until(|| chip(&mut app, "project") == "Atlas");
     app.ask("commit Read the dump");
-    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, big.display()));
     app.ask(RETURN);
     // Back as it was, and says so.
-    until_scene(&mut app, |scene| scene.contains("new-workspace card ") && scene.contains("big.bin did not reach studio"));
+    until_scene(&mut app, |scene| scene.contains("new-workspace page ") && scene.contains("big.bin did not reach studio"));
     assert!(marker.exists());
     assert_eq!((words(&mut app), card_files(&mut app)), ("Read the dump".to_owned(), vec!["big.bin".to_owned()]));
     assert!(app.row("studio.Read_the_dump").is_none());
@@ -1366,7 +1367,7 @@ fn a_chat_on_another_computer_gets_its_pictures_and_files_with_its_first_message
     until(|| chip(&mut app, "project") == "Atlas");
     pick(&mut app, "agent", "As a Chat");
     app.ask("commit Why is the login cut?");
-    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
     app.ask(RETURN);
     until(|| pair.there.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
@@ -1395,13 +1396,13 @@ fn twenty_files_with_long_names_leave_start_in_a_narrow_window() {
         .collect();
     app.ask("resize 480 640");
     app.ask("command 81");
-    see(&mut app, "new-workspace card ");
+    see(&mut app, "new-workspace page ");
     app.ask("commit Fix the login");
-    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace card ");
+    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\t{}", x + 12, y + h - 12, items.join("\t")));
     assert_eq!(card_files(&mut app).len(), 20);
     let scene = app.scene();
-    let [x, y, width, height] = rect_of(&scene, "new-workspace card ");
+    let [x, y, width, height] = rect_of(&scene, "new-workspace page ");
     let start = rect_of(&scene, "button start ");
     let words = rect_of(&scene, "new-words field ");
     assert!(y >= 0 && y + height <= 1280 && x + width <= 960 && start[1] + start[3] <= y + height && words[3] >= 52, "{scene}");
@@ -1425,4 +1426,62 @@ fn an_at_written_before_the_branches_are_read_names_files_once_they_are() {
     assert!(app.scene().contains("Reading the project’s files…"), "{}", app.scene());
     gate.open();
     until(|| named(&mut app) == ["login.rs"]);
+}
+
+/// The computer the design shows, made up: Orbit, a repository with one
+/// commit and a Terminal in it; Claude Code as installed and as Work, an
+/// account that adds `--chrome`; Codex and Antigravity; three
+/// conversations in Orbit, the newest one Work's.
+fn as_designed(host: &Client) {
+    use crate::made_up::{agent, claude, claude_conversation, codex_conversation, now};
+    claude(&host.0);
+    agent(&host.0, "codex");
+    agent(&host.0, "agy");
+    for name in ["claude", "codex", "agy"] {
+        install_in(host, name, &format!("#!/bin/sh\nexec \"$HOME/.local/bin/{name}\" \"$@\"\n"));
+    }
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), "[claude@work]\nname = Work\nhome = ~/.claude-work\narguments = --chrome\n").unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
+    // Asked about Claude Code's hook before, and answered.
+    std::fs::create_dir_all(host.0.join("state")).unwrap();
+    std::fs::write(host.0.join("state/claude-hook"), "no\n").unwrap();
+    github_fixture(host);
+    git(host, &["commit", "-qm", "First", "--allow-empty"]);
+    let orbit = host.0.join("Orbit").canonicalize().unwrap().to_str().unwrap().to_owned();
+    const MINUTE: u64 = 60_000;
+    let now = now();
+    claude_conversation(&host.0, &orbit, "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d", "Make the retry test wait for the upload to end", "Make the retry test wait for the upload to end", now - 120 * MINUTE);
+    codex_conversation(&host.0, &orbit, "Why does the resize redraw twice?", now - 1500 * MINUTE, 1);
+    claude_conversation(&host.0, &orbit, "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e", "Notes for the next release", "Notes for the next release", now - 4 * 1440 * MINUTE);
+}
+
+/// Pictures of the page in the three themes, as the design shows it and
+/// as it changes, with what the seam says of each beside it.
+#[test]
+#[ignore = "pictures, made by hand: MOONSHIP_PAGE_PICTURES=<folder> cargo test --test bridges -- --ignored pictures_of_the_page"]
+fn pictures_of_the_page() {
+    let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") else { return };
+    let folder = std::path::PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let host = Client::new();
+    as_designed(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1360 850");
+    see(&mut app, "\nworkspace local.Orbit ");
+    let shoot = |app: &mut App, name: &str| {
+        for theme in ["oled", "dark", "light"] {
+            app.ask(&format!("theme {theme}"));
+            app.ask(if theme == "light" { "appearance light" } else { "appearance dark" });
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let path = folder.join(format!("{theme}-{name}.png"));
+            app.ask(&format!("frame {}", path.display()));
+            std::fs::write(folder.join(format!("{theme}-{name}.txt")), app.scene()).unwrap();
+        }
+    };
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace page ");
+    until(|| app.scene().contains("\nnew-recent 2 "));
+    until(|| chip(&mut app, "place") == "New branch from main");
+    shoot(&mut app, "new");
 }

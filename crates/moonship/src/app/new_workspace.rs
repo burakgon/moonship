@@ -1,11 +1,13 @@
-//! The card for a new workspace: what is to be done, in which project, by
-//! which agent and from where. One field takes the task and the rest is
-//! filled in already. Starting it is the window's work, so that the next one
-//! can be written while the last is still being made.
+//! New work: what is to be done, in which project, by which agent and from
+//! where. The chat's own composer takes the task, on a page of the main
+//! area, and the rest is filled in already. Starting it is the window's
+//! work, so that the next one can be written while the last is still being
+//! made.
 use super::{
     attached::{self, File},
     card::{self, Paint, tint},
     connection::Connection,
+    conversations::{Conversation, Conversations},
     glyphs::Style,
     icons::Icon,
     multiline::Editor,
@@ -13,9 +15,9 @@ use super::{
     picker::{self, Face, Item, Pick, Picker},
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
-    sidebar::{Bar, Rect},
+    sidebar::{self, Bar, Rect},
     talk::{
-        composer::{self, Menu},
+        composer::{self, Composer, Menu, Press, Shown},
         pictures::Pictures,
     },
     text_field::visible,
@@ -23,9 +25,13 @@ use super::{
 };
 use crate::{
     agents::Agent,
+    chat::js::J,
     models::{Choice, effort_label},
     review::workspaces::{self, Answer, Base, Call, DEFAULT, Issue, Project},
 };
+
+mod page;
+pub use page::Room;
 use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::{
     cell::RefCell,
@@ -132,6 +138,12 @@ pub enum Part {
     Edit,
     /// The × of a file over the field.
     Unfile(usize),
+    /// The composer's "+", for pictures and files.
+    Plus,
+    /// A conversation of the project to go on with, and the link to all of
+    /// them.
+    Resume(usize),
+    All,
 }
 
 /// What an item of its menus does.
@@ -168,6 +180,12 @@ pub enum Outcome {
     Close,
     Start,
     Menu(Part, Rect),
+    /// The pictures and files to go with the words are to be chosen.
+    Files,
+    /// A conversation goes on instead, or all of them are to be looked
+    /// through.
+    Resume(Conversation),
+    Conversations,
 }
 
 enum Known {
@@ -181,7 +199,9 @@ enum Known {
 pub struct NewWorkspace {
     pub connection: Connection,
     pub source: Source,
-    pub words: Editor,
+    /// The chat's own composer: the words, and the pictures and files that
+    /// go with them.
+    pub composer: Composer,
     agent: String,
     place: Place,
     /// The programs of this computer that take a first message, and whether
@@ -230,16 +250,17 @@ pub struct NewWorkspace {
     /// The field its command is written in, while it is open.
     command: Option<Editor>,
     waker: Option<Waker>,
-    /// The pictures and files that go with the words, and their
-    /// thumbnails.
-    pub files: Vec<File>,
+    /// The thumbnails of the pictures that go with the words.
     pictures: RefCell<Pictures>,
-    /// The menu of "@", and the files it names: of the project and the
-    /// branch it starts from, or the folder, by their keys; and those asked
-    /// for.
-    menu: Option<Menu>,
+    /// The files "@" names: of the project and the branch it starts from,
+    /// or the folder, by their keys; and those asked for.
     named: Option<(Naming, Result<Vec<String>, String>)>,
     naming: Option<(Naming, mpsc::Receiver<Result<String, String>>)>,
+    /// The conversations of its computer, asked for as the page opens.
+    recent: Conversations,
+    /// How far the page is scrolled, in points, where it is higher than
+    /// the window.
+    scrolled: f64,
 }
 
 /// What the line says of a setup: the command by its first words, and "…"
@@ -276,29 +297,6 @@ pub fn agent_title(name: &str) -> Option<&'static str> {
 /// A project's id and the key of a branch of it, or "" for its folder.
 type Naming = (String, String);
 
-struct Form {
-    card: Rect,
-    /// The menu of "@" and its rows.
-    menu: Option<(Rect, Vec<Rect>)>,
-    /// The files over the field, and where each one's × is.
-    files: Vec<Rect>,
-    unfile: Vec<Rect>,
-    words: Rect,
-    chips: Vec<(Part, Rect)>,
-    start: Rect,
-    /// The setup's line, or its field while it is open, and the line's
-    /// "Edit…".
-    setup: Option<Rect>,
-    edit: Option<Rect>,
-    note: Option<Rect>,
-    /// Whether the branch's chip says less, to keep one row.
-    short: bool,
-}
-
-const PAD: f64 = 18.;
-const GAP: f64 = 6.;
-const CHIP: f64 = 30.;
-
 impl NewWorkspace {
     pub fn open(view: View, bar: &Bar, connection: Connection, source: Source, here: bool, (words, files): (String, Vec<String>)) -> Self {
         let agents = bar.projects.task_agents.clone();
@@ -318,12 +316,18 @@ impl NewWorkspace {
             .unwrap_or_default();
         let known_setups: HashMap<_, _> = bar.projects.mains().filter_map(|ws| Some((ws.root.clone(), ws.setup.clone()?))).collect();
         let setup = known_setups.get(&source.root).cloned();
+        let connection_of_recent = connection.clone();
         let mut card = Self {
             lost: connection.disconnected(),
             connection,
             place: if here { Place::Here } else { Place::Fresh },
             source,
-            words: Editor::task(words),
+            composer: {
+                let mut composer = Composer::new(None);
+                composer.set(&words);
+                composer.files = files.iter().filter_map(|path| File::of(path)).collect();
+                composer
+            },
             agent,
             agents,
             profiles,
@@ -350,11 +354,14 @@ impl NewWorkspace {
             kept: false,
             command: None,
             waker: Some(view.waker()),
-            files: files.iter().filter_map(|path| File::of(path)).collect(),
             pictures: RefCell::default(),
-            menu: None,
             named: None,
             naming: None,
+            recent: {
+                let waker = view.waker();
+                Conversations::new(connection_of_recent, !bar.projects.ready || bar.projects.conversations, move || waker.wake())
+            },
+            scrolled: 0.,
         };
         card.read(view);
         card.read_setup();
@@ -416,18 +423,19 @@ impl NewWorkspace {
         !self.agent.is_empty() && self.chat_agents.contains(&self.agent)
     }
 
-    /// The chips, in their order.
-    fn parts(&self) -> Vec<Part> {
-        vec![Part::Project, Part::Agent, Part::Place]
+    /// How it opens, where its agent can be both: as a chat or in a
+    /// Terminal.
+    pub fn form_shown(&self) -> Option<bool> {
+        self.can_chat().then_some(self.chat)
     }
 
     pub fn order(&self) -> Order {
         Order {
             source: self.source.clone(),
-            words: self.words.field.value.trim().to_owned(),
+            words: self.composer.editor.field.value.trim().to_owned(),
             agent: self.agent.clone(),
             place: if self.branching() { self.place.clone() } else { Place::Folder },
-            task: self.takes_task() && (!self.words.field.value.trim().is_empty() || !self.files.is_empty()),
+            task: self.takes_task() && (!self.composer.editor.field.value.trim().is_empty() || !self.composer.files.is_empty()),
             chat: self.chat && self.can_chat(),
             profile: self.profile.clone(),
             choice: match self.chosen_profile() {
@@ -444,7 +452,7 @@ impl NewWorkspace {
 
     /// Where the files are, on this computer.
     pub fn paths(&self) -> Vec<String> {
-        self.files.iter().map(|f| f.path.display().to_string()).collect()
+        self.composer.files.iter().map(|f| f.path.display().to_string()).collect()
     }
 
     /// Takes pictures and files to go with the words, as a chat's composer
@@ -452,19 +460,27 @@ impl NewWorkspace {
     /// written instead.
     fn attach(&mut self, path: &str) -> bool {
         let Some(file) = File::of(path) else { return false };
-        match attached::admit(&self.files, &file) {
-            Ok(()) => self.files.push(file),
+        match attached::admit(&self.composer.files, &file) {
+            Ok(()) => self.composer.files.push(file),
             Err(why) => self.says = Some(why),
         }
         true
     }
 
+    /// Takes the pictures and files chosen with its "+".
+    pub fn attach_files(&mut self, paths: &[String]) {
+        self.says = None;
+        for path in paths {
+            self.attach(path);
+        }
+    }
+
     /// The thumbnails of the pictures, as far as they are made.
     fn thumbs(&self, scale: f64) -> Vec<Option<u64>> {
-        let Some(waker) = &self.waker else { return vec![None; self.files.len()] };
+        let Some(waker) = &self.waker else { return vec![None; self.composer.files.len()] };
         let side = (attached::THUMB * scale).round() as usize;
         let mut pictures = self.pictures.borrow_mut();
-        self.files.iter().map(|f| if f.picture() { pictures.want(waker, &crate::app::talk::pictures::Source::File(f.path.to_string_lossy().into_owned()), side, side, 6. * scale) } else { None }).collect()
+        self.composer.files.iter().map(|f| if f.picture() { pictures.want(waker, &crate::app::talk::pictures::Source::File(f.path.to_string_lossy().into_owned()), side, side, 6. * scale) } else { None }).collect()
     }
 
     /// The model chosen for the agent, with its effort, as its chip says
@@ -692,10 +708,10 @@ impl NewWorkspace {
     /// Takes what the computer told of its branches. One that was lost is
     /// asked again once it is back.
     pub fn wake(&mut self, view: View) -> bool {
-        let told = self.poll_setup() | self.pictures.get_mut().poll() | self.poll_named();
+        let told = self.poll_setup() | self.pictures.get_mut().poll() | self.poll_named() | self.recent.poll();
         let branches = self.wake_branches(view);
         // The branch "@" names files of may be known only now.
-        if branches && self.menu.is_some() {
+        if branches && self.composer.menu.is_some() {
             self.follow();
         }
         told | branches
@@ -716,8 +732,8 @@ impl NewWorkspace {
     /// follows an "@", asked for of the computer the first time. A "/"
     /// opens nothing here.
     fn follow(&mut self) {
-        let Some((true, at, query)) = composer::token_in(&self.words.field) else {
-            self.menu = None;
+        let Some((true, at, query)) = composer::token_in(&self.composer.editor.field) else {
+            self.composer.menu = None;
             return;
         };
         let key = self.naming_key();
@@ -726,7 +742,7 @@ impl NewWorkspace {
             Some(Ok(files)) => composer::files_named(files, &query.to_lowercase()),
             // A computer before 0.19 names no files: no menu there.
             Some(Err(why)) if why == crate::projects::UNKNOWN => {
-                self.menu = None;
+                self.composer.menu = None;
                 return;
             }
             _ => vec![],
@@ -734,8 +750,8 @@ impl NewWorkspace {
         if named.is_none() && self.naming.as_ref().is_none_or(|(of, _)| Some(of) != key.as_ref()) && let Some(key) = key {
             self.ask_named(key);
         }
-        let chosen = self.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
-        self.menu = Some(Menu { files: true, at, query, items, chosen });
+        let chosen = self.composer.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
+        self.composer.menu = Some(Menu { files: true, at, query, items, chosen });
     }
 
     fn ask_named(&mut self, key: Naming) {
@@ -768,7 +784,7 @@ impl NewWorkspace {
         let files = answer.map(|text| text.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
         self.named = Some((key.clone(), files));
         self.naming = None;
-        if self.menu.is_some() {
+        if self.composer.menu.is_some() {
             self.follow();
         }
         true
@@ -786,9 +802,9 @@ impl NewWorkspace {
     /// Puts the chosen name of the menu in place of what was written for
     /// it; whether there was one.
     fn accept(&mut self) -> bool {
-        let Some(menu) = self.menu.take() else { return false };
+        let Some(menu) = self.composer.menu.take() else { return false };
         let Some((_, _, insert)) = menu.items.get(menu.chosen).cloned() else { return false };
-        let f = &mut self.words.field;
+        let f = &mut self.composer.editor.field;
         let cursor = f.cursor;
         f.set_cursor(menu.at, false);
         f.set_cursor(cursor, true);
@@ -900,7 +916,7 @@ impl NewWorkspace {
     /// Whether the files have somewhere to go: to an agent that takes a
     /// first message; on another computer, one before 0.19, as a chat.
     fn files_go(&self) -> bool {
-        self.files.is_empty() || self.takes_task() && (self.uploads || !self.connection.remote() || self.chat && self.can_chat())
+        self.composer.files.is_empty() || self.takes_task() && (self.uploads || !self.connection.remote() || self.chat && self.can_chat())
     }
 
     /// What a press on a chip offers.
@@ -1034,7 +1050,7 @@ impl NewWorkspace {
             }
             Change::Place(place) => {
                 self.place = place;
-                self.menu = None;
+                self.composer.menu = None;
             }
             Change::Branches => {
                 let at = self.base().and_then(|base| self.found("").iter().position(|found| found.key == base.key));
@@ -1075,130 +1091,9 @@ impl NewWorkspace {
         project.bases.iter().filter(has).collect()
     }
 
-    fn form(&self, size: (usize, usize), scale: f64) -> Form {
-        let px = |n: f64| (n * scale).round() as i32;
-        let wide = picker::place(size, scale, px(100.)).width - 2 * px(PAD);
-        let width = px(86.);
-        let parts = self.parts();
-        let widths_of = |short: bool| -> Vec<i32> {
-            parts
-                .iter()
-                .map(|&part| {
-                    let caret = if self.opens(part) { 18. } else { 0. };
-                    px(10. + if part == Part::Project { 18. } else { 16. } + 7. + Style::Tab.wide(&self.label_as(part, short)) + caret + 11.)
-                })
-                .collect()
-        };
-        let gap = px(GAP);
-        let over = |widths: &[i32]| widths.iter().sum::<i32>() + gap * widths.len() as i32 + width > wide;
-        // One row beside Start, as long as it can be: the branch says less
-        // first, then the project's and the agent's names end short; only
-        // a narrow card takes a second row.
-        let mut short = false;
-        let mut widths = widths_of(false);
-        if over(&widths) {
-            short = true;
-            widths = widths_of(true);
-        }
-        let named: Vec<usize> = parts.iter().enumerate().filter(|(_, p)| matches!(p, Part::Project | Part::Agent)).map(|(i, _)| i).collect();
-        while over(&widths) {
-            let Some(&longest) = named.iter().filter(|&&i| widths[i] > px(90.)).max_by_key(|&&i| widths[i]) else { break };
-            widths[longest] -= 1;
-        }
-        let two = over(&widths);
-        if two {
-            short = false;
-            widths = widths_of(false);
-        }
-        let fit = |widths: &mut [i32], room: i32| {
-            // The longest gives way first.
-            while widths.iter().sum::<i32>() + gap * widths.len() as i32 > room + gap {
-                let Some(longest) = widths.iter_mut().max().filter(|width| **width > px(36.)) else { break };
-                *longest -= 1;
-            }
-        };
-        if two {
-            let (first, second) = widths.split_at_mut(parts.len() - 1);
-            fit(first, wide);
-            fit(second, wide - width - gap);
-        }
-        let row = px(CHIP) + gap;
-        let note = if self.note().is_some() { px(26.) } else { 0 };
-        // The setup's line, or its field: one row of the command to five.
-        let field = self.editing().map(|editor| editor.height(wide, scale).clamp(px(28.), px(5. * 18. + 10.)));
-        let setup = match field {
-            Some(high) => px(10.) + high,
-            None if self.setup_line().is_some() => px(26.),
-            None => 0,
-        };
-        let tiles = if self.files.is_empty() { 0 } else { px(attached::height(&self.files, f64::from(wide) / scale) + 9.) };
-        let fixed = 2 * px(PAD) + tiles + px(10.) + px(CHIP + 2.) + if two { row } else { 0 } + setup + note;
-        let room = size.1 as i32 - 2 * px(8.) - fixed;
-        // It grows with what is written, up to half of the window.
-        let high = self.words.height(wide, scale).max(px(104.)).min((size.1 as i32 / 2).max(px(104.))).min(room).max(px(26.));
-        let card = picker::place(size, scale, fixed + high);
-        let files = attached::tiles(&self.files, card.x + px(PAD), card.y + px(PAD), wide, scale);
-        let unfile = files.iter().map(|tile| attached::unfile(*tile, scale)).collect();
-        let words = Rect { x: card.x + px(PAD), y: card.y + px(PAD) + tiles, width: wide, height: high };
-        let y = words.y + high + px(10.);
-        let last = if two { y + row } else { y };
-        let start = Rect { x: words.x + wide - width, y: last, width, height: px(CHIP + 2.) };
-        let mut x = words.x;
-        let chips = parts
-            .iter()
-            .enumerate()
-            .map(|(at, &part)| {
-                if two && part == Part::Place {
-                    x = words.x;
-                }
-                let top = if part == Part::Place { last } else { y };
-                let rect = Rect { x, y: top + px(1.), width: widths[at], height: px(CHIP) };
-                x += widths[at] + gap;
-                (part, rect)
-            })
-            .collect();
-        let below = start.y + start.height;
-        let (setup, edit) = match (field, self.setup_line()) {
-            (Some(high), _) => (Some(Rect { x: words.x, y: below + px(10.), width: wide, height: high }), None),
-            (None, Some(line)) => {
-                // The box, what it runs, and "Edit…" after it.
-                let edit = px(Style::Note.wide("Edit…") + 8.);
-                let says = px(14. + 8. + Style::Note.wide(&setup_says(&line.command)) + 4.).min(wide - px(8.) - edit - px(6.)).max(px(40.));
-                let line = Rect { x: words.x + px(4.), y: below + px(8.), width: says, height: px(18.) };
-                (Some(line), Some(Rect { x: line.x + line.width + px(6.), width: edit, ..line }))
-            }
-            _ => (None, None),
-        };
-        let after = setup.map_or(below, |r| r.y + r.height);
-        let note = (note > 0).then(|| Rect { x: words.x + px(4.), y: after + px(8.), width: wide - px(8.), height: px(18.) });
-        // The menu of "@" floats under the field, over the chips.
-        let menu = self.menu.as_ref().map(|menu| {
-            let (w, h) = composer::menu_size(menu, wide, scale);
-            let r = Rect { x: words.x, y: words.y + words.height + px(4.), width: w, height: h };
-            let rows = (0..menu.items.len()).map(|n| Rect { x: r.x + px(6.), y: r.y + px(6. + 30. * n as f64), width: r.width - px(12.), height: px(30.) }).collect();
-            (r, rows)
-        });
-        Form { card, menu, files, unfile, words, chips, start, setup, edit, note, short }
-    }
-
     /// Whether a chip opens a menu.
     fn opens(&self, part: Part) -> bool {
         part != Part::Place || self.branching()
-    }
-
-    /// What a chip says; the branch's in fewer words where `short`.
-    fn label_as(&self, part: Part, short: bool) -> String {
-        match part {
-            Part::Place if short => {
-                let whole = self.where_to();
-                match whole.strip_prefix("New branch from ") {
-                    Some(base) => visible(&format!("From {base}")),
-                    None if whole == "In the project folder" => "Project folder".into(),
-                    None => visible(&whole),
-                }
-            }
-            part => self.label(part),
-        }
     }
 
     fn label(&self, part: Part) -> String {
@@ -1224,24 +1119,21 @@ impl NewWorkspace {
                 None => title(&self.agent).into(),
             },
             Part::Place => visible(&self.where_to()),
-            Part::Words | Part::Start | Part::Setup | Part::Edit | Part::Unfile(_) => String::new(),
+            Part::Words | Part::Start | Part::Setup | Part::Edit | Part::Unfile(_) | Part::Plus | Part::Resume(_) | Part::All => String::new(),
         }
     }
 
+    /// What the empty composer says.
     fn hint(&self) -> String {
-        if self.takes_task() { format!("What should {} do?", title(&self.agent)) } else { "Name this workspace".into() }
+        if self.takes_task() { format!("Describe a task for {}", title(&self.agent)) } else { "Name the workspace".into() }
     }
 
-    /// The part at a pixel. A chip with nothing to choose only says something.
-    fn at(&self, form: &Form, x: f64, y: f64) -> Option<Part> {
-        let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && self.opens(*part)).map(|(part, _)| *part);
-        let line = form.setup.filter(|r| self.command.is_none() && r.contains(x, y)).map(|_| Part::Setup);
-        let edit = form.edit.filter(|r| r.contains(x, y)).map(|_| Part::Edit);
-        let unfile = form.unfile.iter().position(|r| r.contains(x, y)).map(Part::Unfile);
-        unfile.or(chip).or(line)
-            .or(edit)
-            .or_else(|| form.start.contains(x, y).then_some(Part::Start))
-            .or_else(|| form.words.contains(x, y).then_some(Part::Words))
+    /// The keys go to the words again: ⌘N, or "New workspace" in the
+    /// Sidebar, while the page is there.
+    pub fn write_again(&mut self) {
+        if self.branches.is_none() && self.command.is_none() {
+            self.focus = Part::Words;
+        }
     }
 
     /// What is written goes to the field that has the focus.
@@ -1250,29 +1142,34 @@ impl NewWorkspace {
             Some(editor) if self.focus == Part::Edit => editor,
             _ => {
                 self.focus = Part::Words;
-                &mut self.words
+                &mut self.composer.editor
             }
         }
     }
 
-    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+    pub fn input(&mut self, view: View, event: &Event, bar: &Bar, room: Room) -> Outcome {
         view.request_frame();
         if self.branches.is_some() {
-            return self.branch_input(view, event, size, scale);
+            return self.branch_input(view, event, room.size, room.scale);
         }
-        let before = (self.words.field.value.len(), self.words.field.cursor, self.words.field.value.clone());
-        let outcome = self.input_card(view, event, size, scale);
+        let before = (self.composer.editor.field.value.len(), self.composer.editor.field.cursor, self.composer.editor.field.value.clone());
+        let files = self.composer.files.len();
+        let outcome = self.input_page(view, event, bar, room);
+        if files != self.composer.files.len() || before.2 != self.composer.editor.field.value {
+            self.keep_in_view(bar, room);
+        }
         // What is written, or where the cursor went, may name a file.
         if self.focus != Part::Words || !matches!(outcome, Outcome::Stay) {
-            self.menu = None;
-        } else if before != (self.words.field.value.len(), self.words.field.cursor, self.words.field.value.clone()) {
+            self.composer.menu = None;
+        } else if before != (self.composer.editor.field.value.len(), self.composer.editor.field.cursor, self.composer.editor.field.value.clone()) {
             self.follow();
         }
         outcome
     }
 
-    fn input_card(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
-        let form = self.form(size, scale);
+    fn input_page(&mut self, view: View, event: &Event, bar: &Bar, room: Room) -> Outcome {
+        let form = self.form(bar, room);
+        let scale = room.scale;
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => return self.key(view, key, &form, scale),
             Event::Text(words) | Event::Paste(words) if self.focus == Part::Edit && self.command.is_some() => {
@@ -1281,7 +1178,7 @@ impl NewWorkspace {
             // Files copied in the Finder go with the words, as dropped ones.
             Event::Paste(_) if let files = view.pasteboard_files() && !files.is_empty() => {
                 let items = files.into_iter().map(Dropped::File).collect();
-                return self.input_card(view, &Event::Drop { items, x: 0., y: 0. }, size, scale);
+                return self.input_page(view, &Event::Drop { items, x: 0., y: 0. }, bar, room);
             }
             Event::Text(words) | Event::Paste(words) => {
                 self.focus = Part::Words;
@@ -1295,7 +1192,7 @@ impl NewWorkspace {
             Event::Copy => {
                 let field = match &self.command {
                     Some(editor) if self.focus == Part::Edit => &editor.field,
-                    _ => &self.words.field,
+                    _ => &self.composer.editor.field,
                 };
                 if let Some(words) = field.selected_text() {
                     let _ = view.set_pasteboard_text(words);
@@ -1323,13 +1220,18 @@ impl NewWorkspace {
                 }
             }
             Event::Scroll(scroll) if form.words.contains(scroll.x, scroll.y) => {
-                self.words.scroll(scroll.dy, scroll.precise, form.words, scale);
+                self.composer.editor.scroll(scroll.dy, scroll.precise, form.words, scale);
+            }
+            // Higher than the window, the page scrolls.
+            Event::Scroll(scroll) => {
+                let by = if scroll.precise { scroll.dy } else { scroll.dy * 16. };
+                self.scrolled = (self.scrolled - by).clamp(0., f64::from(form.most) / scale);
             }
             Event::Left => (self.hover, self.held) = (None, None),
             Event::Mouse(mouse) if let Some((_, rows)) = &form.menu && let Some(n) = rows.iter().position(|r| r.contains(mouse.x, mouse.y)) => {
                 window::set_pointer(Pointer::Link);
                 if mouse.kind == MouseKind::Down && mouse.button == 0 {
-                    if let Some(menu) = &mut self.menu {
+                    if let Some(menu) = &mut self.composer.menu {
                         menu.chosen = n;
                     }
                     self.accept();
@@ -1349,7 +1251,7 @@ impl NewWorkspace {
                     self.keep_setup();
                     return Outcome::Stay;
                 }
-                if self.words.mouse(mouse, form.words, scale) {
+                if self.composer.editor.mouse(mouse, form.words, scale) {
                     self.focus = Part::Words;
                     return Outcome::Stay;
                 }
@@ -1364,17 +1266,20 @@ impl NewWorkspace {
                         self.hover = part;
                     }
                     MouseKind::Down if mouse.button == 0 => {
-                        if !form.card.contains(mouse.x, mouse.y) {
-                            return Outcome::Close;
-                        }
                         self.held = part;
                         // A menu opens on the press, as everywhere.
-                        if let Some(chip) = part.filter(|part| !matches!(part, Part::Start | Part::Words | Part::Setup | Part::Edit | Part::Unfile(_))) {
+                        if let Some(chip) = part.filter(|part| matches!(part, Part::Project | Part::Agent | Part::Place)) {
                             return self.press(chip, &form);
                         }
                     }
                     MouseKind::Up if self.held.is_some() && self.held == part => {
-                        if let Some(part @ (Part::Start | Part::Setup | Part::Edit | Part::Unfile(_))) = self.held.take() {
+                        if let Some(Part::Resume(at)) = part
+                            && let Some(conversation) = self.recent(bar).get(at).map(|c| (*c).clone())
+                        {
+                            self.held = None;
+                            return Outcome::Resume(conversation);
+                        }
+                        if let Some(part) = self.held.take().filter(|part| !matches!(part, Part::Project | Part::Agent | Part::Place | Part::Words)) {
                             return self.press(part, &form);
                         }
                     }
@@ -1388,12 +1293,12 @@ impl NewWorkspace {
 
     fn write(&mut self, words: &str) {
         self.says = None;
-        if !self.words.insert(words) {
+        if !self.composer.editor.insert(words) {
             self.says = Some("That is too long for a first message. Put it in a file and name the file here.".into());
         }
     }
 
-    fn press(&mut self, part: Part, form: &Form) -> Outcome {
+    fn press(&mut self, part: Part, form: &page::Form) -> Outcome {
         match part {
             Part::Words => Outcome::Stay,
             Part::Start if self.ready() => {
@@ -1412,13 +1317,17 @@ impl NewWorkspace {
                 Outcome::Stay
             }
             Part::Unfile(at) => {
-                if at < self.files.len() {
-                    self.files.remove(at);
+                if at < self.composer.files.len() {
+                    self.composer.files.remove(at);
                     self.says = None;
                 }
                 self.hover = None;
                 Outcome::Stay
             }
+            Part::Plus => Outcome::Files,
+            Part::All => Outcome::Conversations,
+            // Only a press resumes one: see `input_page`.
+            Part::Resume(_) => Outcome::Stay,
             part => {
                 self.held = None;
                 let rect = form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect);
@@ -1427,7 +1336,7 @@ impl NewWorkspace {
         }
     }
 
-    fn key(&mut self, view: View, key: &Key, form: &Form, scale: f64) -> Outcome {
+    fn key(&mut self, view: View, key: &Key, form: &page::Form, scale: f64) -> Outcome {
         let held = key.modifiers & (modifiers::SHIFT | modifiers::OPTION);
         if self.focus == Part::Edit
             && let (Some(editor), Some(r)) = (&mut self.command, form.setup)
@@ -1462,20 +1371,20 @@ impl NewWorkspace {
             }
         }
         // The menu of "@" has the keys it needs first.
-        if !key.composing && self.focus == Part::Words && self.menu.is_some() {
+        if !key.composing && self.focus == Part::Words && self.composer.menu.is_some() {
             match key.code {
                 0x35 => {
-                    self.menu = None;
+                    self.composer.menu = None;
                     return Outcome::Stay;
                 }
                 0x24 | 0x4c | 0x30 if held == 0 && key.modifiers & modifiers::COMMAND == 0 => {
                     if !self.accept() {
-                        self.menu = None;
+                        self.composer.menu = None;
                     }
                     return Outcome::Stay;
                 }
                 0x7e | 0x7d if held == 0 => {
-                    if let Some(menu) = &mut self.menu {
+                    if let Some(menu) = &mut self.composer.menu {
                         let n = menu.items.len().max(1);
                         menu.chosen = if key.code == 0x7e { (menu.chosen + n - 1) % n } else { (menu.chosen + 1) % n };
                     }
@@ -1505,9 +1414,9 @@ impl NewWorkspace {
             }
         }
         self.focus = Part::Words;
-        let before = self.words.field.value.len();
-        self.words.key(view, key, form.words, scale);
-        if self.words.field.value.len() != before {
+        let before = self.composer.editor.field.value.len();
+        self.composer.editor.key(view, key, form.words, scale);
+        if self.composer.editor.field.value.len() != before {
             self.says = None;
         }
         Outcome::Stay
@@ -1550,119 +1459,16 @@ impl NewWorkspace {
         match (&mut self.branches, &mut self.command) {
             (Some(list), _) => list.text.select_all(),
             (None, Some(editor)) if self.focus == Part::Edit => editor.select_all(),
-            (None, _) => self.words.select_all(),
+            (None, _) => self.composer.editor.select_all(),
         }
-    }
-
-    /// Draws it over the window, and tells where the caret is.
-    pub fn draw(&self, bar: &Bar, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
-        picker::behind(size, theme, marks);
-        if let Some(list) = &self.branches {
-            let found = self.found(&list.text.value);
-            let layout = list.lay_out(size, scale, (found.len(), self.found("").len()), None);
-            return Some(list.draw(&layout, theme, "Start from which branch?", "No branch found", None, |at| branch(found[at]), marks));
-        }
-        let c = &theme.chrome;
-        let form = self.form(size, scale);
-        card::frame(form.card, scale, theme, marks);
-        let mut p = Paint { marks, scale };
-        if let Some(first) = form.files.first() {
-            attached::paint(&mut p, theme, &self.files, &self.thumbs(scale), first.x, first.y, form.words.width);
-        }
-        let writing = self.focus == Part::Words;
-        let caret = self.words.draw_focused(&mut p, form.words, theme, &self.hint(), writing);
-        for (part, r) in form.chips {
-            let lit = self.opens(part) && (self.hover == Some(part) || self.held == Some(part));
-            if self.focus == part {
-                card::ring(&mut p, r, 9., theme);
-            }
-            p.fill(r, 9., tint(c.label, if lit { 0x20 } else { 0x12 }));
-            let mut x = r.x + p.px(10.);
-            if part == Part::Project {
-                let (letters, hue) = bar.tile(&self.source.root, &self.source.project);
-                let (ink, under) = theme.hue(hue);
-                let side = p.px(18.);
-                let tile = Rect { x: r.x + p.px(7.), y: r.y + (r.height - side) / 2, width: side, height: side };
-                p.fill(tile, 5.5, under);
-                p.text(tile, &letters, Style::Chip, Align::Center, ink);
-                x = tile.x + side + p.px(7.);
-            } else {
-                let icon = match part {
-                    Part::Agent if self.agent.is_empty() => Icon::Prompt,
-                    Part::Agent => Icon::agent(&self.agent),
-                    _ if self.branching() && self.place != Place::Folder => Icon::Branch,
-                    _ => Icon::Folder,
-                };
-                p.sized(Rect { x, width: p.px(14.), ..r }, icon, 14., c.secondary);
-                x += p.px(21.);
-            }
-            let mut end = r.x + r.width - p.px(10.);
-            if self.opens(part) {
-                p.sized(Rect { x: end - p.px(10.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
-                end -= p.px(14.);
-            }
-            p.text(Rect { x, width: end - x + 1, ..r }, &self.label_as(part, form.short), Style::Tab, Align::Start, c.label);
-        }
-        let ready = self.ready();
-        let faint = if !ready { 0x50 } else if self.hover == Some(Part::Start) { 0xdd } else { 0xff };
-        if self.focus == Part::Start {
-            card::ring(&mut p, form.start, 9., theme);
-        }
-        p.fill(form.start, 9., tint(c.label, faint));
-        let name = Rect { x: form.start.x + p.px(14.), ..form.start };
-        p.text(name, "Start", Style::Heading, Align::Start, c.card);
-        let [from, to] = [c.card, c.label];
-        let dim = std::array::from_fn(|i| ((u16::from(from[i]) * 6 + u16::from(to[i]) * 4) / 10) as u8);
-        p.text(Rect { width: form.start.width - p.px(13.), ..form.start }, "⏎", Style::Heading, Align::End, dim);
-        let mut field = None;
-        match (form.setup, self.editing(), self.setup_line()) {
-            (Some(r), Some(editor), _) => {
-                let focused = self.focus == Part::Edit;
-                if focused {
-                    card::ring(&mut p, r, 8., theme);
-                }
-                p.fill(r, 8., tint(c.label, 0x12));
-                let caret = editor.draw_focused(&mut p, r, theme, "A command to run first, as in a shell", focused);
-                field = focused.then_some(caret);
-            }
-            (Some(r), None, Some(setup)) => {
-                let side = p.px(14.);
-                let square = Rect { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
-                if self.focus == Part::Setup {
-                    card::ring(&mut p, square, 4., theme);
-                }
-                let lit = matches!(self.hover, Some(Part::Setup));
-                p.fill(square, 4., if setup.on { tint(theme.accent(), 255) } else { tint(c.label, if lit { 0x40 } else { 0x28 }) });
-                if setup.on {
-                    p.sized(square, Icon::Check, 12., [0xff; 3]);
-                }
-                let says = Rect { x: square.x + side + p.px(8.), width: r.x + r.width - square.x - side - p.px(8.), ..r };
-                p.text(says, &setup_says(&setup.command), Style::Note, Align::Start, if setup.on || lit { c.label } else { c.secondary });
-                // "Edit…" where the pointer or the focus is on the line.
-                if let Some(edit) = form.edit
-                    && (matches!(self.hover, Some(Part::Setup | Part::Edit)) || self.focus == Part::Setup)
-                {
-                    let ink = if self.hover == Some(Part::Edit) { theme.accent() } else { c.secondary };
-                    p.text(Rect { x: edit.x + p.px(4.), width: edit.width - p.px(4.), ..edit }, "Edit…", Style::Note, Align::Start, ink);
-                }
-            }
-            _ => {}
-        }
-        if let (Some(r), Some((says, wrong))) = (form.note, self.note()) {
-            p.text(r, &says, Style::Note, Align::Start, if wrong { theme.status_label("error") } else { c.secondary });
-        }
-        if let (Some(menu), Some((r, _))) = (&self.menu, form.menu) {
-            composer::paint_menu_in(&mut p, theme, menu, r, self.menu_none());
-        }
-        field.or(writing.then_some(caret))
     }
 
     /// Why a chip says what it says, at a pixel.
-    pub fn tip(&self, x: f64, y: f64, size: (usize, usize), scale: f64) -> Option<String> {
+    pub fn tip(&self, x: f64, y: f64, bar: &Bar, room: Room) -> Option<String> {
         if self.branches.is_some() {
             return None;
         }
-        let form = self.form(size, scale);
+        let form = self.form(bar, room);
         match self.at(&form, x, y) {
             // The whole command, where the line says it short.
             Some(Part::Setup) => return self.setup.as_ref().map(|setup| setup.command.clone()),
@@ -1680,66 +1486,8 @@ impl NewWorkspace {
             _ if !self.source.git => "Without Git there are no branches: it works in the project folder".into(),
             _ if !self.branching() => "Make the first commit to start branches".into(),
             _ if self.place == Place::Folder => "In the project folder: it works on the same files as the project".into(),
-            // Its whole words, where the chip says less.
-            _ if form.short => format!("{}. A folder and a branch of its own. What is not committed stays where it is", visible(&self.where_to())),
             _ => "A folder and a branch of its own. What is not committed stays where it is".into(),
         })
-    }
-
-    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
-        let mut out = String::new();
-        if let Some(list) = &self.branches {
-            let found = self.found(&list.text.value);
-            let layout = list.lay_out(size, scale, (found.len(), self.found("").len()), None);
-            return list.describe(&layout, |at| branch(found[at]));
-        }
-        let form = self.form(size, scale);
-        let reading = if matches!(self.known, Known::Reading(_)) { " reading" } else { "" };
-        let _ = writeln!(out, "new-workspace card {}{reading}", form.card);
-        let _ = writeln!(out, "new-words field {}{} text {}", form.words, self.words.field.describe(), visible(&self.words.field.value.replace('\n', "⏎")));
-        let _ = writeln!(out, "new-hint field {} {}", form.words, self.hint());
-        if let (Some(menu), Some((r, rows))) = (&self.menu, &form.menu) {
-            for (n, ((name, aside, _), row)) in menu.items.iter().zip(rows).enumerate() {
-                let _ = writeln!(out, "new-menu {n} {row} {name}{}", if aside.is_empty() { String::new() } else { format!(" | {aside}") });
-                if n == menu.chosen {
-                    let _ = writeln!(out, "new-menu-chosen {n}");
-                }
-            }
-            if menu.items.is_empty() {
-                let _ = writeln!(out, "new-menu-none {r} {}", self.menu_none());
-            }
-        }
-        for (n, ((file, tile), unfile)) in self.files.iter().zip(&form.files).zip(&form.unfile).enumerate() {
-            let _ = writeln!(out, "new-file {n} {tile} {} | {}", file.name, file.says());
-            let _ = writeln!(out, "new-unfile {n} {unfile}");
-        }
-        for (part, rect) in form.chips {
-            let name = match part {
-                Part::Project => "project",
-                Part::Agent => "agent",
-                _ => "place",
-            };
-            let focus = if self.focus == part { " focus" } else { "" };
-            let _ = writeln!(out, "chip {name} {rect}{focus} {}", self.label_as(part, form.short));
-        }
-        let _ = writeln!(out, "button start {}{}", form.start, if self.ready() { "" } else { " off" });
-        match (form.setup, self.editing(), self.setup_line()) {
-            (Some(rect), Some(editor), _) => {
-                let _ = writeln!(out, "setup-field {rect}{} text {}", editor.field.describe(), visible(&editor.field.value.replace('\n', "⏎")));
-            }
-            (Some(rect), None, Some(setup)) => {
-                let (on, focus) = (if setup.on { "on" } else { "off" }, if self.focus == Part::Setup { " focus" } else { "" });
-                let _ = writeln!(out, "setup-line {rect} {on}{focus} {}", setup_says(&setup.command));
-                if let Some(edit) = form.edit {
-                    let _ = writeln!(out, "setup-edit {edit}");
-                }
-            }
-            _ => {}
-        }
-        if let (Some(rect), Some((says, wrong))) = (form.note, self.note()) {
-            let _ = writeln!(out, "new-note {} {rect} {says}", if wrong { "wrong" } else { "plain" });
-        }
-        out
     }
 }
 
@@ -1791,7 +1539,7 @@ mod tests {
         NewWorkspace {
             connection: Connection::default(),
             source: Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git },
-            words: Editor::task(String::new()),
+            composer: Composer::new(None),
             agent: String::new(),
             place: Place::Fresh,
             agents: vec![],
@@ -1820,12 +1568,18 @@ mod tests {
             kept: false,
             command: None,
             waker: None,
-            files: vec![],
             pictures: RefCell::default(),
-            menu: None,
             named: None,
             naming: None,
+            recent: Conversations::default(),
+            scrolled: 0.,
         }
+    }
+
+    /// A window of 1360 by 850 points on a screen of twice as many pixels,
+    /// its main area beside the Sidebar.
+    fn room() -> Room {
+        Room { size: (2720, 1700), area: Rect { x: 600, y: 100, width: 1500, height: 1500 }, scale: 2. }
     }
 
     #[test]
@@ -1854,7 +1608,7 @@ mod tests {
         let mut card = card(true, true);
         card.agents = vec!["claude".into()];
         let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None };
-        card.files = vec![file("notes.txt", "/tmp/a b/notes.txt")];
+        card.composer.files = vec![file("notes.txt", "/tmp/a b/notes.txt")];
         // The shell takes no first message: the files would go nowhere.
         assert!(!card.ready());
         assert_eq!(card.note(), Some(("Choose an agent for the files to go to.".into(), true)));
@@ -1864,9 +1618,9 @@ mod tests {
         assert!(order.task && order.words.is_empty() && order.files == ["/tmp/a b/notes.txt"]);
         assert_eq!(crate::app::starts::behind("Fix it\n", &order.files), "Fix it /tmp/a\\ b/notes.txt");
         // In a Terminal the paths count in the first message's length.
-        card.words.field.value = "x".repeat(crate::projects::TASK_LIMIT - 5);
+        card.composer.editor.field.value = "x".repeat(crate::projects::TASK_LIMIT - 5);
         assert!(!card.ready());
-        card.files.clear();
+        card.composer.files.clear();
         assert!(card.ready());
     }
 
@@ -1892,7 +1646,6 @@ mod tests {
         assert_eq!(card.label(Part::Agent), "Codex");
         card.agent = "claude".into();
         // No chip of its own: the agent's menu has the choice.
-        assert_eq!(card.parts(), [Part::Project, Part::Agent, Part::Place]);
         assert_eq!(says(&card), ["✓ Claude Code", "Codex", "Terminal only", "—", "As a Chat (chat)", "✓ In a Terminal (terminal)"]);
         assert_eq!((card.label(Part::Agent), card.order().chat), ("Claude Code".to_owned(), false));
         card.chat = true;
@@ -1941,10 +1694,10 @@ mod tests {
         // As a chat it says no more; the tip tells the form.
         card.chat = true;
         assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");
-        let form = card.form((1280, 800), 2.);
+        let form = card.form(&bar, room());
         let chip = form.chips.iter().find(|(part, _)| *part == Part::Agent).unwrap().1;
         let at = (f64::from(chip.x + chip.width / 2), f64::from(chip.y + chip.height / 2));
-        assert_eq!(card.tip(at.0, at.1, (1280, 800), 2.).as_deref(), Some("Claude Code as a chat, with Haiku 5.5 · High"));
+        assert_eq!(card.tip(at.0, at.1, &bar, room()).as_deref(), Some("Claude Code as a chat, with Haiku 5.5 · High"));
         assert_eq!((card.order().choice.model, card.order().choice.effort), ("claude-haiku-5-5".to_owned(), "high".to_owned()));
         // Each agent has its own, and one without a list has no part.
         card.agent = "codex".into();
@@ -1997,7 +1750,8 @@ mod tests {
         let mut card = card(true, true);
         card.agent = "claude".into();
         card.agents = vec!["claude".into()];
-        let has = |card: &NewWorkspace| card.describe((1280, 800), 2.).lines().find(|line| line.starts_with("setup-line ")).map(str::to_owned);
+        let bar = Bar::new(super::super::sidebar::Shared::default());
+        let has = |card: &NewWorkspace| card.describe(&bar, room()).lines().find(|line| line.starts_with("setup-line ")).map(str::to_owned);
         // Nothing known: no line.
         assert_eq!(has(&card), None);
         card.setup = Some(Setup { command: "pnpm install --frozen-lockfile".into(), on: false, from: "pnpm-lock.yaml".into() });
@@ -2019,13 +1773,13 @@ mod tests {
         assert_eq!(seen, [Part::Project, Part::Agent, Part::Place, Part::Start, Part::Setup, Part::Words]);
         // The whole command is the line's tip, and the line makes way for
         // its field.
-        let line = card.form((1280, 800), 2.).setup.unwrap();
+        let line = card.form(&bar, room()).setup.unwrap();
         let (x, y) = (f64::from(line.x + line.width / 2), f64::from(line.y + line.height / 2));
-        assert_eq!(card.tip(x, y, (1280, 800), 2.).as_deref(), Some("pnpm install --frozen-lockfile"));
+        assert_eq!(card.tip(x, y, &bar, room()).as_deref(), Some("pnpm install --frozen-lockfile"));
         card.edit_setup();
         assert_eq!(card.focus, Part::Edit);
         assert_eq!(has(&card), None);
-        let field = card.describe((1280, 800), 2.).lines().find(|line| line.starts_with("setup-field ")).map(str::to_owned);
+        let field = card.describe(&bar, room()).lines().find(|line| line.starts_with("setup-field ")).map(str::to_owned);
         assert!(field.is_some_and(|line| line.ends_with(" text pnpm install --frozen-lockfile")));
         card.leave_setup();
         assert_eq!((card.focus, card.command.is_none()), (Part::Words, true));
