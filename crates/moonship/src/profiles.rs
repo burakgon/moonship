@@ -315,12 +315,9 @@ pub fn check(agent: Agent, key: &str, value: &str) -> Result<(), String> {
         },
         "environment" => match crate::settings::words(value) {
             None => Err("environment has a quote or a backslash left open".into()),
+            // Never the value, which may be a key.
             Some(words) => words.iter().try_for_each(|word| match word.split_once('=') {
-                Some((name, _)) if name.starts_with("MOONSHIP_") => Err(format!("{name} is Moonship's own")),
-                Some((name, _)) if crate::core::foreign(name) || ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"].contains(&name) => Err(format!("{name} is the Terminal's own")),
-                Some((name, _)) if !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') => Ok(()),
-                // Never the value, which may be a key.
-                Some((name, _)) => Err(format!("environment is words as NAME=value: {name:?} is not a name")),
+                Some((name, _)) => variable_name(name),
                 None => Err("environment is words as NAME=value".into()),
             }),
         },
@@ -328,6 +325,25 @@ pub fn check(agent: Agent, key: &str, value: &str) -> Result<(), String> {
         _ if KEYS.contains(&key) => Ok(()),
         _ => Err(format!("a profile has {}, not {key:?}", KEYS.join(", "))),
     }
+}
+
+/// Why `name` cannot be the name of a variable of a profile.
+pub fn variable_name(name: &str) -> Result<(), String> {
+    match name {
+        _ if name.starts_with("MOONSHIP_") => Err(format!("{name} is Moonship's own")),
+        _ if crate::core::foreign(name) || ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"].contains(&name) => Err(format!("{name} is the Terminal's own")),
+        _ if !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') => Ok(()),
+        _ => Err(format!("{name:?} is not a name: a name is letters, digits and _, and does not begin with a digit")),
+    }
+}
+
+/// Whether the value of a variable called `name` may be a key, and is told
+/// only when it is asked for alone: one of the parts of its name between
+/// `_` is one of the words keys are named with, in any case.
+/// `ANTHROPIC_API_KEY` is, `KEYBOARD_LAYOUT` is not.
+pub fn looks_secret(name: &str) -> bool {
+    const WORDS: [&str; 9] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PWD", "AUTH", "CREDENTIAL", "CREDENTIALS"];
+    name.split('_').any(|part| WORDS.iter().any(|word| part.eq_ignore_ascii_case(word)))
 }
 
 /// The options by which each agent is told which conversation to go on
@@ -873,6 +889,81 @@ fn varied(environment: &str, variable: &str) -> Result<String, String> {
     Ok(join(&kept))
 }
 
+/// The variables the profile `id` of `text` names, those its home makes
+/// aside: each once, where it first stands, with the value a Terminal gets,
+/// the last of that name.
+fn named_values(text: &str, id: &str) -> Result<Vec<(String, String)>, String> {
+    named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
+    let Some(profile) = Profiles::parse(text).known(id) else { return Ok(Vec::new()) };
+    let mut values: Vec<(String, String)> = Vec::new();
+    for (name, value) in profile.variables().into_iter().skip(usize::from(profile.lives().is_some())) {
+        match values.iter_mut().find(|(known, _)| *known == name) {
+            Some(known) => known.1 = value,
+            None => values.push((name, value)),
+        }
+    }
+    Ok(values)
+}
+
+/// What a window that shows the profile `id` of `text` is told of its
+/// variables, as JSON: each by its name with its value, or, where the name
+/// looks like a secret's, as hidden. The list every client gets names them
+/// alone; this is asked for one profile at a time.
+pub fn values(text: &str, id: &str) -> Result<String, String> {
+    use crate::json::quoted;
+    let told: Vec<String> = named_values(text, id)?
+        .iter()
+        .map(|(name, value)| match looks_secret(name) {
+            true => format!(r#"{{"name":{},"hidden":true}}"#, quoted(name)),
+            false => format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)),
+        })
+        .collect();
+    Ok(format!(r#"{{"values":[{}]}}"#, told.join(",")))
+}
+
+/// The value of the variable `name` of the profile `id` of `text`, as JSON,
+/// whatever its name: asked for that one alone, as its eye is pressed.
+pub fn value(text: &str, id: &str, name: &str) -> Result<String, String> {
+    use crate::json::quoted;
+    let values = named_values(text, id)?;
+    let (_, value) = values.iter().find(|(known, _)| known == name).ok_or_else(|| format!("{id} has no variable {name}"))?;
+    Ok(format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)))
+}
+
+/// `text` with the variable `old` of the profile `id` called `new`, where it
+/// stands and with its value; every other as it was.
+pub fn renamed(text: &str, id: &str, old: &str, new: &str) -> Result<String, String> {
+    let (new, old) = (new.trim(), old.trim());
+    if new.is_empty() {
+        return Err("A variable needs a name, as HTTPS_PROXY.".into());
+    }
+    variable_name(new)?;
+    let environment = Profiles::parse(text).of(id).map(|profile| profile.environment.clone()).unwrap_or_default();
+    let words = crate::settings::words(&environment).unwrap_or_default();
+    let name_of = |word: &String| word.split_once('=').map_or(word.as_str(), |(name, _)| name).to_owned();
+    if !words.iter().any(|word| name_of(word) == old) {
+        return Err(format!("{id} has no variable {old}"));
+    }
+    if new == old {
+        return Ok(text.to_owned());
+    }
+    if words.iter().any(|word| name_of(word) == new) {
+        return Err(format!("{new} is set already: give it its value in its own row"));
+    }
+    let kept: Vec<String> = words.into_iter().map(|word| match word.split_once('=') {
+        Some((name, value)) if name == old => format!("{new}={value}"),
+        _ => word,
+    }).collect();
+    with(text, id, "environment", &join(&kept))
+}
+
+/// Calls the variable `old` of the profile `id` `new` in the file.
+pub fn rename(id: &str, old: &str, new: &str) -> Result<(), String> {
+    let text = text();
+    let changed = renamed(&text, id, old, new)?;
+    put(&text, &changed)
+}
+
 /// Why a profile cannot be set to run `value` on this computer: no file
 /// that runs is there. Said when it is set, not at the profile's first
 /// start; the file itself may say what it likes.
@@ -1058,7 +1149,13 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         ["set", id, key] => set(id, key, "").map(|()| None)?,
         ["set", id, key, value] => set(id, key, value.trim()).map(|()| None)?,
         ["remove", id] => remove(id).map(|()| None)?,
-        _ => return Err("This Moonship does not know that of profiles.".into()),
+        // Since 0.28, for a window that shows the profile: what its
+        // variables hold, one by one where a name looks like a key's, and a
+        // variable called anew. An earlier Moonship refuses these words.
+        ["values", id] => return values(&text(), id),
+        ["value", id, name] => return value(&text(), id, name),
+        ["rename", id, old, new] => rename(id, old, new).map(|()| None)?,
+        _ => return Err(UNKNOWN.into()),
     };
     let told = read().json(&installed());
     // The file they are in: who shows them to a person on this computer reads that one.
@@ -1087,6 +1184,10 @@ fn of_the_core(args: &[&str]) -> Result<Option<String>, String> {
 fn word_of(told: &str, name: &str) -> Option<String> {
     crate::json::parse(told).and_then(|told| told.get(name).and_then(crate::json::Value::as_str).map(str::to_owned))
 }
+
+/// What a Moonship answers to words of profiles it does not know: one of
+/// before 0.28 to those that ask what a profile's variables hold.
+pub const UNKNOWN: &str = "This Moonship does not know that of profiles.";
 
 pub(crate) const OLDER: &str = "The Moonship on that computer is older and knows no profiles: update it.";
 
@@ -1619,11 +1720,58 @@ mod tests {
         // To a profile the file says nothing of, and to the agent's own.
         assert_eq!(changed("", "claude", "variable", "KEY=1").unwrap(), "[claude]\nenvironment = KEY=1\n");
         // What the environment refuses, in its words, and nothing changes.
-        for (variable, why) in [("TERM=dumb", "TERM is the Terminal's own"), ("TMUX=x", "TMUX is the Terminal's own"), ("MOONSHIP_X=1", "MOONSHIP_X is Moonship's own"), ("1A=x", "environment is words as NAME=value: \"1A\" is not a name"), ("open-key=sk-secret", "environment is words as NAME=value: \"open-key\" is not a name")] {
+        for (variable, why) in [("TERM=dumb", "TERM is the Terminal's own"), ("TMUX=x", "TMUX is the Terminal's own"), ("MOONSHIP_X=1", "MOONSHIP_X is Moonship's own"), ("1A=x", "\"1A\" is not a name: a name is letters, digits and _, and does not begin with a digit"), ("open-key=sk-secret", "\"open-key\" is not a name: a name is letters, digits and _, and does not begin with a digit")] {
             assert_eq!(changed(text, "claude@work", "variable", variable), Err(why.to_owned()), "{variable}");
         }
         assert!(changed(text, "claude@work", "variable", "").is_err_and(|why| why.starts_with("variable is NAME=value")));
         assert!(changed(text, "claude@work", "variable", "=x").is_err());
+    }
+
+    #[test]
+    fn a_name_looks_like_a_secrets_where_one_of_its_parts_is_a_word_keys_are_named_with() {
+        for secret in ["ANTHROPIC_API_KEY", "GITHUB_TOKEN", "token", "Db_Password", "MY_PASSWD", "PWD", "OPENAI_AUTH", "AWS_CREDENTIALS", "CREDENTIAL", "CLIENT_SECRET", "KEY"] {
+            assert!(looks_secret(secret), "{secret}");
+        }
+        for plain in ["KEYBOARD_LAYOUT", "HTTPS_PROXY", "MONKEY", "AUTHOR", "TOKENS", "SECRETARY", "PASSWORDS_FILE", "USED", "", "_"] {
+            assert!(!looks_secret(plain), "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_window_is_told_the_values_of_a_profiles_variables_and_a_keys_only_alone_and_the_list_names_them_alone_as_before() {
+        let text = "[claude@work]\nname = Work\nhome = ~/w\nenvironment = HTTPS_PROXY=http://proxy:3128 ANTHROPIC_API_KEY=sk-1 'NOTE=a \"b\"' NOTE=c\n\n[codex]\nenvironment = CODEX_HOME=/c\n";
+        // Each once, where it first stands, with the last value of its name;
+        // the home's variable is not one of them; a key's is hidden.
+        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"http://proxy:3128"},{"name":"ANTHROPIC_API_KEY","hidden":true},{"name":"NOTE","value":"c"}]}"#);
+        assert_eq!(values(text, "codex").unwrap(), r#"{"values":[{"name":"CODEX_HOME","value":"/c"}]}"#);
+        // A profile the file says nothing of has none; what is no profile, an answer of no.
+        assert_eq!(values(text, "claude").unwrap(), r#"{"values":[]}"#);
+        assert!(values(text, "claude@").is_err() && values(text, "nobody").is_err());
+        // Asked alone, a key's too.
+        assert_eq!(value(text, "claude@work", "ANTHROPIC_API_KEY").unwrap(), r#"{"name":"ANTHROPIC_API_KEY","value":"sk-1"}"#);
+        assert_eq!(value(text, "claude@work", "NOTE").unwrap(), r#"{"name":"NOTE","value":"c"}"#);
+        assert_eq!(value(text, "claude@work", "GONE"), Err("claude@work has no variable GONE".to_owned()));
+        // What every client is told of profiles is as it was, byte for byte:
+        // the names alone.
+        let listed = Profiles::parse(text).json(&[Agent::Claude, Agent::Codex]);
+        assert_eq!(
+            listed,
+            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true}"#
+        );
+        assert!(!listed.contains("sk-1") && !listed.contains("proxy:3128"), "{listed}");
+    }
+
+    #[test]
+    fn a_variable_is_called_anew_where_it_stands_with_its_value_and_a_name_that_is_none_or_taken_is_refused() {
+        let text = "[claude@work]\nname = Work\nenvironment = A=1 'B=x y' A=2 C=3\n";
+        let env = |text: &str| Profiles::parse(text).of("claude@work").unwrap().environment.clone();
+        assert_eq!(env(&renamed(text, "claude@work", "B", "OPENAI_BASE_URL").unwrap()), "A=1 'OPENAI_BASE_URL=x y' A=2 C=3");
+        assert_eq!(env(&renamed(text, "claude@work", "A", "D").unwrap()), "D=1 'B=x y' D=2 C=3");
+        assert_eq!(renamed(text, "claude@work", "C", "C").unwrap(), text);
+        for (new, why) in [("B", "B is set already: give it its value in its own row"), ("", "A variable needs a name, as HTTPS_PROXY."), ("MOONSHIP_HOME", "MOONSHIP_HOME is Moonship's own"), ("TERM", "TERM is the Terminal's own"), ("9LIVES", "\"9LIVES\" is not a name: a name is letters, digits and _, and does not begin with a digit"), ("MY VAR", "\"MY VAR\" is not a name: a name is letters, digits and _, and does not begin with a digit")] {
+            assert_eq!(renamed(text, "claude@work", "C", new), Err(why.to_owned()), "{new}");
+        }
+        assert_eq!(renamed(text, "claude@work", "GONE", "X"), Err("claude@work has no variable GONE".to_owned()));
     }
 
     #[test]
