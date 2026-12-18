@@ -3941,6 +3941,11 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::Computers as isize));
                 reply(Ok(()));
             }
+            // What the picker's token of what an account starts with opens.
+            ["agents-arguments", id] => {
+                self.open_agents(view, crate::app::agents::Show::Arguments((*id).to_owned()));
+                reply(Ok(()));
+            }
             // The agent picker as the composer of new work opens it: under
             // a rectangle, on a profile (`-` for the shell), a model, an
             // effort and arguments.

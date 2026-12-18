@@ -4,6 +4,18 @@ use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::agents::{Agents, Change, Outcome, Section, Show};
 
+/// The picker's doors to the Agents page.
+pub(super) enum Door {
+    /// "Agents…": the page on the account.
+    Agents,
+    /// "Add an account…": its form, for that account's agent.
+    Add,
+    /// The token of what the account always starts with: the page on it,
+    /// the caret in its Arguments field.
+    #[allow(dead_code)]
+    Arguments,
+}
+
 impl Viewer {
     /// Opens the page on the first account, a tab for each computer that
     /// answers: the one in front first. Asked again, it goes.
@@ -16,13 +28,18 @@ impl Viewer {
         self.open_agents(view, Show::First);
     }
 
-    /// What "Agents…" of the picker opens, the page on the account chosen
-    /// there; and its "Add an account…", the page's form, for the agent of
-    /// that account.
-    pub(super) fn agents_from_picker(&mut self, view: View, add: bool) {
+    /// What a door of the picker opens, on the account chosen there.
+    pub(super) fn agents_from_picker(&mut self, view: View, door: Door) {
         let chosen = self.agent_picker.as_ref().and_then(|picker| picker.chosen().profile);
         self.close_agent_picker(view);
-        self.open_agents(view, if add { Show::Add(chosen) } else { chosen.map_or(Show::First, Show::Account) });
+        self.open_agents(
+            view,
+            match door {
+                Door::Agents => chosen.map_or(Show::First, Show::Account),
+                Door::Add => Show::Add(chosen),
+                Door::Arguments => chosen.map_or(Show::First, Show::Arguments),
+            },
+        );
     }
 
     /// Opens the page on what `show` says; open, it goes there.

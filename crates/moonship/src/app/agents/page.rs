@@ -1519,7 +1519,14 @@ impl Agents {
                         _ => self.adding.as_ref().map(|adding| adding.name.value.clone()).unwrap_or_default(),
                     };
                     let sending = if self.on_its_way(*control).is_some() { " sending" } else if self.held(&Spot::Field(*control)) { " held" } else { "" };
-                    let _ = writeln!(out, "agents-field {} {r}{}{sending} | {value}", control.word(), focused(&Spot::Field(*control)));
+                    // Where the caret is, or what is selected, while it is in it.
+                    let caret = match control {
+                        Control::Name => self.name.describe(),
+                        Control::Arguments => self.arguments.describe(),
+                        _ => self.adding.as_ref().map(|adding| adding.name.describe()).unwrap_or_default(),
+                    };
+                    let caret = if self.focus == Some(Spot::Field(*control)) { caret } else { String::new() };
+                    let _ = writeln!(out, "agents-field {} {r}{}{caret}{sending} | {value}", control.word(), focused(&Spot::Field(*control)));
                 }
                 Part::Select(control, words, _) => {
                     let spot = part.spot().unwrap_or(Spot::Select(*control));

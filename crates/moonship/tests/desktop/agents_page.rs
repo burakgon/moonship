@@ -853,3 +853,26 @@ fn the_pickers_agents_opens_the_page_on_its_account_and_add_an_account_the_form_
     app.ask("commit Spare");
     holds(&mut app, "agents-field add ", " | Spare");
 }
+
+#[test]
+fn the_door_of_what_an_account_starts_with_opens_its_arguments_with_the_caret_and_keeps_what_is_typed() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    // What the picker's token presses: the page on Work, the caret after
+    // what it always starts with, nothing selected.
+    app.ask("agents-arguments claude@work");
+    see(&mut app, "\nagents page ");
+    holds(&mut app, "agents-account local.claude@work ", " chosen");
+    let field = line(&mut app, "agents-field arguments ");
+    assert!(field.contains(" focused") && field.ends_with(" | --chrome") && !field.contains(" selected@") && !field.contains(" caret@"), "{}", app.scene());
+    // What is typed goes after it, and Return keeps it on the computer.
+    app.ask("commit  --verbose");
+    holds(&mut app, "agents-field arguments ", " | --chrome --verbose");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\narguments = --chrome --verbose\n"));
+    settled(&mut app);
+    holds(&mut app, "agents-field arguments ", " | --chrome --verbose");
+}

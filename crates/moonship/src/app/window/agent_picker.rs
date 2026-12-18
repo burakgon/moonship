@@ -167,8 +167,8 @@ impl Viewer {
                 self.handle(view, Event::Command(command as isize));
             }
             Outcome::OpenAs(chat) => self.set_open_as(view, chat),
-            Outcome::Agents => self.agents_from_picker(view, false),
-            Outcome::AddAccount => self.agents_from_picker(view, true),
+            Outcome::Agents => self.agents_from_picker(view, super::agents_card::Door::Agents),
+            Outcome::AddAccount => self.agents_from_picker(view, super::agents_card::Door::Add),
             Outcome::Talk(option, value, last) => {
                 if let Some(id) = self.agent_picker.as_ref().and_then(AgentPicker::held_terminal) {
                     self.talks.choose(&self.connection, id, &option, &value);

@@ -416,6 +416,9 @@ pub enum Show {
     /// picker opens, for the agent of the account of that id where it is
     /// installed there.
     Add(Option<String>),
+    /// The account of that id, the caret at the end of its Arguments
+    /// field: what the picker's token of what it always starts with opens.
+    Arguments(String),
     /// The first account of the computer in front with an update.
     Updates,
     First,
@@ -570,6 +573,17 @@ impl Agents {
                 Some(at) => {
                     self.tab = at;
                     self.choose(Pick::Profile(id));
+                }
+                None => self.choose_first(),
+            },
+            Show::Arguments(id) => match self.sections.iter().position(|section| section.profile(&id).is_some()) {
+                Some(at) => {
+                    self.tab = at;
+                    self.choose(Pick::Profile(id));
+                    if let Some(profile) = self.chosen_profile() {
+                        self.arguments = TextField::new(profile.arguments.clone(), false);
+                        self.focus = Some(page::Spot::Field(Control::Arguments));
+                    }
                 }
                 None => self.choose_first(),
             },
@@ -1254,6 +1268,14 @@ mod tests {
         assert_eq!(opened.name.value, "work");
         let opened = page(Show::Account("pi".into()));
         assert_eq!((opened.tab, opened.chosen_id()), (1, Some("pi")));
+        // On an account, the caret at the end of what it starts with.
+        let mut with = here.profiles.clone().unwrap_or_default();
+        with[1].arguments = "--chrome".into();
+        let opened = Agents::new(vec![Section::new("local".into(), "This Mac".into(), here.connection.clone(), Some(with))], Show::Arguments("claude@work".into()));
+        assert_eq!((opened.chosen_id(), opened.focus.clone()), (Some("claude@work"), Some(page::Spot::Field(Control::Arguments))));
+        assert_eq!((opened.arguments.value.as_str(), opened.arguments.describe()), ("--chrome", String::new()));
+        let opened = page(Show::Arguments("gone".into()));
+        assert_eq!((opened.chosen_id(), opened.focus.clone()), (Some("claude"), None));
         let opened = page(Show::Add(None));
         assert_eq!(opened.adding.as_ref().map(|adding| (adding.agent, adding.own)), Some((Agent::Claude, true)));
         // From beside an account: for its agent, its name typed next.
