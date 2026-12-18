@@ -420,9 +420,16 @@ impl Agents {
     /// an empty row at the end.
     pub(super) fn refill_env(&mut self) {
         let names = self.env_names();
-        // The row with the keys, by what it is, to find it again.
-        let focused = match self.focus {
-            Some(Spot::Field(control)) => Self::env_field(control).map(|(at, half)| (self.row_key(at), half)),
+        // What has the keys in a row, by the row it is, to find it again:
+        // a field, an eye, a × or the answers to its question.
+        type Spotted = fn(usize) -> Spot;
+        let focused: Option<(Result<String, usize>, Spotted)> = match self.focus {
+            Some(Spot::Field(Control::EnvName(at))) => Some((self.row_key(usize::from(at)), |at| Spot::Field(Control::EnvName(field_at(at))))),
+            Some(Spot::Field(Control::EnvValue(at))) => Some((self.row_key(usize::from(at)), |at| Spot::Field(Control::EnvValue(field_at(at))))),
+            Some(Spot::Eye(at)) => Some((self.row_key(at), Spot::Eye)),
+            Some(Spot::Unset(at)) => Some((self.row_key(at), Spot::Unset)),
+            Some(Spot::KeyRemove(at)) => Some((self.row_key(at), Spot::KeyRemove)),
+            Some(Spot::KeyKeep(at)) => Some((self.row_key(at), Spot::KeyKeep)),
             _ => None,
         };
         let removing = self.env_removing.map(|at| self.row_key(at));
@@ -440,12 +447,20 @@ impl Agents {
         rows.extend(typed);
         rows.push(Row::typed());
         self.env = rows;
-        // Where the keys were, and the question.
-        if let Some((key, half)) = focused {
-            let at = self.find_row(&key).unwrap_or_else(|| self.empty_row()) as u16;
-            self.focus = Some(Spot::Field(if half == Half::Name { Control::EnvName(at) } else { Control::EnvValue(at) }));
+        // Where the keys were, and the question; a field of a row gone goes
+        // to the empty row, the keys on a row's × or question nowhere.
+        if let Some((key, spot)) = focused {
+            let is_field = matches!(spot(0), Spot::Field(_));
+            self.focus = match self.find_row(&key) {
+                Some(at) => Some(spot(at)),
+                None if is_field => Some(spot(self.empty_row())),
+                None => None,
+            };
         }
         self.env_removing = removing.and_then(|key| self.find_row(&key));
+        if matches!(self.focus, Some(Spot::KeyKeep(at) | Spot::KeyRemove(at)) if self.env_removing != Some(at)) {
+            self.focus = None;
+        }
         // Each field that has not the keys shows what is held.
         let on_its_way: Vec<String> = self.env_on_its_way();
         for at in 0..self.env.len() {
@@ -865,6 +880,38 @@ mod tests {
         assert_eq!(pasted("A=1\nWORD").unwrap(), [("A".to_owned(), "1".to_owned()), ("WORD".to_owned(), String::new())]);
         // Windows' line ends.
         assert_eq!(pasted("A=1\r\nB=2\r\n").unwrap(), [("A".to_owned(), "1".to_owned()), ("B".to_owned(), "2".to_owned())]);
+    }
+
+    #[test]
+    fn the_keys_on_a_keys_question_or_a_rows_cross_follow_its_variable_when_the_rows_move() {
+        use crate::app::agents::{Pick, Section, Show};
+        let list = |names: &str| format!(r#"{{"file":"/h/p","profiles":[{{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"","arguments":"","environment":[{names}],"model":"","effort":""}}]}}"#);
+        // A computer that is never reached: nothing is asked of a Core.
+        let connection = Connection::default();
+        connection.retire();
+        let mut section = Section::new("local".into(), "This Mac".into(), connection, None);
+        section.told(&list(r#""X","B_KEY","D""#));
+        let mut page = Agents::new(vec![section], Show::First);
+        page.chosen = Some(Pick::Profile("claude@work".into()));
+        page.refill_env();
+        assert_eq!(page.env.iter().position(|row| row.held.as_deref() == Some("B_KEY")), Some(1));
+        // Remove of B_KEY's question has the keys; elsewhere, X above it goes.
+        page.env_removing = Some(1);
+        page.focus = Some(Spot::KeyRemove(1));
+        page.sections[0].told(&list(r#""B_KEY","D""#));
+        page.refill_env();
+        assert_eq!(page.env_removing, Some(0));
+        assert!(page.focus == Some(Spot::KeyRemove(0)));
+        // A row's × the same, and one whose row went has no keys.
+        page.env_removing = None;
+        page.focus = Some(Spot::Unset(1));
+        page.sections[0].told(&list(r#""D""#));
+        page.refill_env();
+        assert!(page.focus == Some(Spot::Unset(0)));
+        page.focus = Some(Spot::Unset(0));
+        page.sections[0].told(&list(""));
+        page.refill_env();
+        assert!(page.focus.is_none());
     }
 
     #[test]

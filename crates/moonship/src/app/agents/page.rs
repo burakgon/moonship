@@ -1526,7 +1526,9 @@ impl Agents {
             Spot::Duplicate(id) => self.duplicate(&id),
             Spot::Eye(at) => self.press_eye(at, waker),
             Spot::Unset(at) => self.press_unset(at, waker),
-            Spot::KeyRemove(at) => self.unset_now(at, waker),
+            // Only the row the question stands under.
+            Spot::KeyRemove(at) if self.env_removing == Some(at) => self.unset_now(at, waker),
+            Spot::KeyRemove(_) => {}
             Spot::KeyKeep(_) => self.keep_key(),
             Spot::ChooseProgram => {
                 self.asked_program = true;
