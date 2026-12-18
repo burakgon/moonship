@@ -12,7 +12,7 @@ use super::{
     glyphs::Style,
     icons::Icon,
     multiline::Editor,
-    new_tab::Profile,
+    new_tab::{Profile, Told},
     picker::{self, Face, Item, Pick, Picker},
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
@@ -29,6 +29,7 @@ use crate::{
     chat::js::J,
     models::{Choice, effort_label},
     review::workspaces::{self, Answer, Base, Call, DEFAULT, Issue, Project},
+    usage::Problem,
 };
 
 mod page;
@@ -144,9 +145,6 @@ pub struct Order {
     pub default: bool,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
-    /// What is added to the agent's command this time, one line as it was
-    /// typed in the picker: none for the shell.
-    pub arguments: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +230,8 @@ pub struct NewWorkspace {
     /// Its folder was made a project here a moment ago, and the list does
     /// not have its row yet.
     added: bool,
+    /// Its profile is signed out, and a Return here opened its sign-in.
+    signing: bool,
     /// The chat's own composer: the words, and the pictures and files that
     /// go with them.
     pub composer: Composer,
@@ -252,8 +252,6 @@ pub struct NewWorkspace {
     /// keeps it.
     by_hand: bool,
     choice: Choice,
-    /// This start's arguments, after the profile's own.
-    arguments: String,
     tasks: bool,
     /// The agents that can be a chat on this computer, and whether the one
     /// chosen opens as one.
@@ -273,9 +271,6 @@ pub struct NewWorkspace {
     focus: Part,
     /// Whether the computer tells an agent a model at its start.
     models: bool,
-    /// A new workspace on its computer takes arguments of this start: since
-    /// 0.27.
-    start_arguments: bool,
     /// Whether the computer runs a project's setup in a new workspace, and
     /// each project's as it was told; what is shown of this one, and what
     /// the computer said of it last, to go back to where a change fails.
@@ -344,18 +339,6 @@ pub fn agent_title(name: &str) -> Option<&'static str> {
     }
 }
 
-/// What is said of computer `name` that starts no new workspace with
-/// arguments of a start, in their place: its version where the window knows
-/// it. The window's own computer is that of before an update, still
-/// running.
-fn untaken(name: &str, version: Option<crate::update::Version>) -> String {
-    match (name, version) {
-        ("local", _) => "Quit Moonship and open it again to add arguments to a start".into(),
-        (name, Some(version)) => format!("{name} runs Moonship {version} · update it to add arguments to a start"),
-        (name, None) => format!("Update Moonship on {name} to add arguments to a start"),
-    }
-}
-
 /// A project's id and the key of a branch of it, or "" for its folder.
 type Naming = (String, String);
 
@@ -397,6 +380,7 @@ impl NewWorkspace {
             waiting: false,
             listed: false,
             added: false,
+            signing: false,
             composer: {
                 let mut composer = Composer::new(None);
                 composer.set(&words);
@@ -410,7 +394,6 @@ impl NewWorkspace {
             notes_starts: started.is_some(),
             by_hand: false,
             choice: Choice::default(),
-            arguments: String::new(),
             tasks: bar.projects.tasks,
             chat_agents: bar.projects.chat_agents.clone(),
             chat: false,
@@ -424,7 +407,6 @@ impl NewWorkspace {
             setups: bar.projects.setups,
             uploads: bar.projects.uploads,
             models: bar.projects.agent_models,
-            start_arguments: bar.projects.start_arguments,
             known_setups,
             told: setup.clone(),
             setup,
@@ -450,10 +432,28 @@ impl NewWorkspace {
             card.connection.ask_models(&card.agents, &view.waker());
         }
         if let Some(profiles) = &card.profiles {
-            card.connection.ask_usage(&profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>(), &view.waker(), false);
+            // One read as signed out is read anew: it may be signed in since.
+            let (out, read): (Vec<String>, Vec<String>) =
+                profiles.iter().map(|profile| profile.id.clone()).partition(|id| matches!(card.connection.reading(id), Some(Told::Problem(Problem::SignedOut))));
+            card.connection.ask_usage(&out, &view.waker(), true);
+            card.connection.ask_usage(&read, &view.waker(), false);
             card.take_profile(profile);
         }
         card
+    }
+
+    /// The profile chosen, where its computer read it as signed out: a
+    /// start with it could only fail, and Return opens its sign-in instead.
+    /// A computer that cannot tell it says nothing, and it starts as ever.
+    pub fn signed_out(&self) -> Option<&Profile> {
+        self.chosen_profile().filter(|profile| matches!(self.connection.reading(&profile.id), Some(Told::Problem(Problem::SignedOut))))
+    }
+
+    /// A Return here opened the sign-in of the profile `id`: while it is
+    /// read as signed out, the page says so.
+    pub fn signing_in(mut self, id: Option<&str>) -> Self {
+        self.signing = id.is_some_and(|id| id == self.profile);
+        self
     }
 
     /// Chooses a profile, or the shell: the agent is its, and what it starts
@@ -482,20 +482,7 @@ impl NewWorkspace {
                 card.choice = order.choice;
             }
         }
-        card.arguments = order.arguments;
         card
-    }
-
-    /// What is said in place of this start's arguments where the computer
-    /// in front starts no new workspace with them, a Moonship of before
-    /// 0.27: its version where the window knows it, else what it takes.
-    /// Here that is the Moonship of before an update, still running. None
-    /// where it takes them.
-    pub fn arguments_untaken(&self, version: Option<crate::update::Version>) -> Option<String> {
-        if self.start_arguments {
-            return None;
-        }
-        Some(untaken(self.connection.name(), version))
     }
 
     /// What stands in the way of a start, in the card.
@@ -555,13 +542,13 @@ impl NewWorkspace {
             },
             default: self.chosen_profile().is_some_and(|profile| self.choice.model.is_empty() && !profile.model.is_empty()),
             files: self.paths(),
-            arguments: if self.agent.is_empty() { String::new() } else { self.arguments.trim().to_owned() },
         }
     }
 
     /// What is chosen, as the agent picker is told it: the profile, or on
     /// a computer of before profiles the agent's name, none for the shell;
-    /// the model and effort it starts with; this start's arguments.
+    /// the model and effort it starts with. A new workspace takes no
+    /// arguments of its own.
     pub fn chosen(&self) -> Chosen {
         let choice = if self.profiles.is_some() { self.choice.clone() } else { self.connection.chosen(&self.agent) };
         let profile = if self.profiles.is_some() { &self.profile } else { &self.agent };
@@ -569,7 +556,7 @@ impl NewWorkspace {
             profile: Some(profile.clone()).filter(|said| !said.is_empty()),
             model: choice.model,
             effort: choice.effort,
-            arguments: self.arguments.clone(),
+            arguments: String::new(),
         }
     }
 
@@ -589,7 +576,6 @@ impl NewWorkspace {
                 self.change(view, Change::Effort(chosen.effort.clone()));
             }
         }
-        self.arguments.clone_from(&chosen.arguments);
     }
 
     /// Where the files are, on this computer.
@@ -1009,6 +995,11 @@ impl NewWorkspace {
         if self.connection.disconnected() {
             return Some((format!("{} is not connected.", self.computer()), true));
         }
+        if self.signed_out().is_some() {
+            // The chip names it; the words wait on the page for it.
+            let says = if self.signing { "Finish the sign-in in its Terminal, then press Return" } else { "Not signed in: Return opens its sign-in" };
+            return Some((says.into(), false));
+        }
         if let Some(source) = self.source.as_ref().filter(|_| !self.names && (!self.branching() || self.place == Place::Folder)) {
             return Some((format!("It opens as a tab of {}. Update Moonship on {} to keep it apart.", visible(&source.project), self.computer()), false));
         }
@@ -1197,6 +1188,7 @@ impl NewWorkspace {
             // The model chosen says enough: the form is in its menu and
             // its tip.
             // A profile of a name of its own says it.
+            Part::Agent if let Some(profile) = self.signed_out() => format!("{} · Sign in", profile.title),
             Part::Agent if self.profiles.is_some() => {
                 let name = self.chosen_profile().map(|profile| profile.name.clone()).unwrap_or_default();
                 match (name.is_empty(), self.model_says()) {
@@ -1218,9 +1210,14 @@ impl NewWorkspace {
         }
     }
 
-    /// What the empty composer says.
+    /// What the empty composer says; with a project whose files "@" names,
+    /// that too: since 0.19, with files taken from another computer.
     fn hint(&self) -> String {
-        if self.takes_task() { format!("Describe a task for {}", title(&self.agent)) } else { "Name the workspace".into() }
+        match (self.takes_task(), self.source.is_some() && self.uploads) {
+            (false, _) => "Name the workspace".into(),
+            (true, false) => format!("Describe a task for {}", title(&self.agent)),
+            (true, true) => format!("Describe a task for {}. @ names a file", title(&self.agent)),
+        }
     }
 
     /// The keys go to the words again: ⌘N, or "New workspace" in the
@@ -1704,6 +1701,7 @@ mod tests {
             waiting: false,
             listed: false,
             added: false,
+            signing: false,
             composer: Composer::new(None),
             agent: String::new(),
             place: Place::Fresh,
@@ -1713,7 +1711,6 @@ mod tests {
             notes_starts: false,
             by_hand: false,
             choice: Choice::default(),
-            arguments: String::new(),
             tasks: names,
             chat_agents: vec![],
             chat: false,
@@ -1728,7 +1725,6 @@ mod tests {
             setups: true,
             uploads: true,
             models: false,
-            start_arguments: true,
             known_setups: HashMap::new(),
             setup: None,
             told: None,
@@ -1752,14 +1748,64 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_of_before_is_said_in_place_of_the_arguments_of_a_start() {
+    fn the_composer_stands_where_it_stands_whatever_is_written_and_the_conversations_give_way_before_the_headline() {
+        let bar = Bar::new(super::super::sidebar::Shared::default());
         let mut card = card(true, true);
-        assert_eq!(card.arguments_untaken(None), None);
-        card.start_arguments = false;
-        assert_eq!(card.arguments_untaken(None).as_deref(), Some("Quit Moonship and open it again to add arguments to a start"));
-        let version = crate::update::Version::parse("0.26.0");
-        assert_eq!(untaken("studio", version), "studio runs Moonship 0.26.0 · update it to add arguments to a start");
-        assert_eq!(untaken("studio", None), "Update Moonship on studio to add arguments to a start");
+        let form = card.form(&bar, room());
+        // The middle of the empty composer at so much of the main area.
+        let middle = f64::from(form.dock.card.y + form.dock.card.height / 2 - room().area.y);
+        assert!((middle - f64::from(room().area.height) * page::MIDDLE).abs() <= 1., "{middle}");
+        let lead = form.lead;
+        // Three conversations under it do not move it, nor does what is
+        // written.
+        let talk = |n: u64| Conversation { agent: "claude".into(), id: n.to_string(), title: format!("Task {n}"), folder: "/work/orbit".into(), used: n, chat: false, running: false, terminal: None, profile: String::new() };
+        card.recent.rows = (1..=3).map(talk).collect();
+        let form = card.form(&bar, room());
+        assert_eq!((form.lead, form.recent.as_ref().map(|r| r.rows.len())), (lead, Some(3)));
+        let empty = form.dock.card.height;
+        card.composer.set("One\ntwo\nthree\nfour\nfive");
+        let form = card.form(&bar, room());
+        assert!(form.dock.card.height > empty && form.lead == lead, "{} {:?}", form.dock.card.height, form.lead);
+        card.composer.set("");
+        // Lower, the conversations give way, the last of them first, and
+        // the headline stands where it stands with none.
+        let low = |height: i32| Room { area: Rect { height, ..room().area }, ..room() };
+        let mut fewer = false;
+        for height in (500..=1500).rev().step_by(10) {
+            card.recent.rows.clear();
+            let alone = card.form(&bar, low(height));
+            card.recent.rows = (1..=3).map(talk).collect();
+            let form = card.form(&bar, low(height));
+            let rows = form.recent.as_ref().map_or(0, |r| r.rows.len());
+            assert_eq!(form.lead, alone.lead, "{height}");
+            fewer |= (1..3).contains(&rows);
+        }
+        assert!(fewer);
+        // Lower still, the headline rises toward the margin; written to
+        // the most, the composer pushes it up before anything under the
+        // composer leaves the page.
+        assert!(card.form(&bar, low(500)).lead.y < lead.y);
+        card.composer.set(&["A line"; 12].join("\n"));
+        for height in (720..=1500).rev().step_by(10) {
+            let form = card.form(&bar, low(height));
+            let bottom = low(height).area.y + low(height).area.height;
+            assert!(form.most == 0 && form.note.y + form.note.height <= bottom, "{height}: {:?} {}", form.note, form.most);
+        }
+    }
+
+    #[test]
+    fn the_empty_field_says_that_at_names_a_file_where_there_are_files_to_name() {
+        let mut card = card(true, true);
+        card.agent = "claude".into();
+        assert_eq!(card.hint(), "Describe a task for Claude Code. @ names a file");
+        // A computer of before 0.19 names no files.
+        card.uploads = false;
+        assert_eq!(card.hint(), "Describe a task for Claude Code");
+        card.uploads = true;
+        card.source = None;
+        assert_eq!(card.hint(), "Describe a task for Claude Code");
+        card.agent = String::new();
+        assert_eq!(card.hint(), "Name the workspace");
     }
 
     #[test]
@@ -1818,12 +1864,47 @@ mod tests {
         assert_eq!((card.label(Part::Agent), card.order().chat, card.form_shown()), ("Claude Code".to_owned(), false, Some(false)));
         card.chat = true;
         assert_eq!((card.label(Part::Agent), card.order().chat, card.form_shown()), ("Claude Code as a Chat".to_owned(), true, Some(true)));
-        // A shell is no chat, whatever was chosen for agents, and has no
-        // arguments.
+        // A shell is no chat, whatever was chosen for agents.
         card.agent = String::new();
-        card.arguments = "--verbose".into();
-        assert!(!card.order().chat && card.order().arguments.is_empty());
+        assert!(!card.order().chat);
         assert_eq!((card.label(Part::Agent), card.chosen().profile), ("Terminal only".to_owned(), None));
+    }
+
+    #[test]
+    fn a_profile_its_computer_read_as_signed_out_says_so_and_return_is_to_sign_it_in() {
+        let mut card = card(true, true);
+        let profile = Profile {
+            id: "claude".into(),
+            agent: Agent::Claude,
+            title: "Claude Code".into(),
+            name: String::new(),
+            arguments: String::new(),
+            home: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            environment: vec![],
+            program: String::new(),
+            sign_in: String::new(),
+            usage_of: String::new(),
+        };
+        (card.agents, card.agent, card.profile, card.profiles) = (vec!["claude".into()], "claude".into(), "claude".into(), Some(vec![profile]));
+        // A computer that told nothing of it: it starts as ever.
+        assert!(card.signed_out().is_none() && card.note().is_none_or(|(says, _)| !says.contains("sign")));
+        assert_eq!(card.label(Part::Agent), "Claude Code");
+        card.connection.keep("claude", Some(Told::Problem(Problem::SignedOut)), None);
+        assert_eq!(card.signed_out().map(|profile| profile.id.as_str()), Some("claude"));
+        assert_eq!(card.label(Part::Agent), "Claude Code · Sign in");
+        assert_eq!(card.note(), Some(("Not signed in: Return opens its sign-in".into(), false)));
+        // Once a Return opened its sign-in, the page says that it did; of
+        // another profile it says nothing of the kind.
+        let card = card.signing_in(Some("claude"));
+        assert_eq!(card.note(), Some(("Finish the sign-in in its Terminal, then press Return".into(), false)));
+        let card = card.signing_in(Some("claude@work"));
+        assert_eq!(card.note().map(|(says, _)| says).as_deref(), Some("Not signed in: Return opens its sign-in"));
+        // Signed in, it is the profile as ever.
+        card.connection.keep("claude", Some(Told::Left(crate::usage::Usage { plan: "Max".into(), windows: vec![] }, None)), None);
+        assert!(card.signed_out().is_none());
+        assert_eq!(card.label(Part::Agent), "Claude Code");
     }
 
     #[test]

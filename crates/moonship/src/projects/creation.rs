@@ -59,12 +59,8 @@ pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result
     Ok(text)
 }
 
-const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM [--model MODEL [--effort LEVEL]] [--arguments LINE]] [--task TEXT].";
-const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]] [--arguments LINE]] [--task TEXT].";
-
-/// What a Core of before 0.27 says, through its worker, of a start with
-/// arguments of its own: it would open no workspace with them.
-const BEFORE_ARGUMENTS: &str = "Moonship on this computer still runs as it was before its update, and starts no new workspace with arguments of its own: quit Moonship there and open it again.";
+const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
+const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 
 #[derive(Default)]
 struct Options<'a> {
@@ -73,8 +69,6 @@ struct Options<'a> {
     agent: &'a str,
     task: Option<&'a str>,
     choice: crate::models::Choice,
-    /// This start's arguments, one line as it was typed.
-    arguments: Option<&'a str>,
 }
 
 fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
@@ -98,7 +92,6 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
                 result.choice.model = value.into();
             }
             "--effort" if result.choice.effort.is_empty() => result.choice.effort = value.into(),
-            "--arguments" if result.arguments.is_none() && !value.trim().is_empty() => result.arguments = Some(value.trim()),
             _ => return Err(usage.into()),
         }
     }
@@ -110,10 +103,6 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     let chose = result.choice != crate::models::Choice::default();
     let told = if result.choice.none { result.choice.effort.is_empty() } else { crate::models::told(&result.choice.model, &result.choice.effort) };
     if chose && (result.agent.is_empty() || !told) {
-        return Err(usage.into());
-    }
-    // Arguments go to an agent, never to a shell.
-    if result.arguments.is_some() && result.agent.is_empty() {
         return Err(usage.into());
     }
     // A chat not offered here is refused in plain words, before anything
@@ -135,14 +124,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
     if (title.is_empty() && options.task.is_none()) || !super::valid_label(title, 512) {
         return Err(Issue::Invalid.message().into());
     }
-    let folder = match options.arguments {
-        Some(line) => {
-            let folder = folder_taking_arguments(&mut core, id)?;
-            workspaces::refused_arguments(options.agent, &options.choice, line)?;
-            folder
-        }
-        None => super::saved_folder(&mut core, id)?,
-    };
+    let folder = super::saved_folder(&mut core, id)?;
     let call = Call::saved(id, &folder);
     let base = if let Some(key) = options.base {
         if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -164,7 +146,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         // Only a known collision before Git starts may try another name.
-        let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), arguments: options.arguments.unwrap_or_default(), latest: options.latest, ..Default::default() };
+        let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), latest: options.latest, ..Default::default() };
         match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
             Err(e) => return Err(e.message().into()),
@@ -186,29 +168,13 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
 
 /// The computer that has the folder finds the agent, as for a checkout.
 pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str]) -> Result<String, String> {
-    let Options { agent, task, choice, arguments, .. } = self::options(options, false)?;
-    if let Some(line) = arguments {
-        folder_taking_arguments(&mut core, id)?;
-        workspaces::refused_arguments(agent, &choice, line)?;
-    }
-    let arguments = arguments.unwrap_or_default();
-    let (argv, _) = workspaces::program(agent, task, &choice, arguments).map_err(Issue::message)?;
+    let Options { agent, task, choice, .. } = self::options(options, false)?;
+    let (argv, _) = workspaces::program(agent, task, &choice).map_err(Issue::message)?;
     let executable = if agent.is_empty() { "" } else { &argv[0] };
     let mut args = vec!["share", id, title, agent, executable];
-    let first = First { agent, executable, task, choice: &choice, arguments };
+    let first = First { agent, executable, task, choice: &choice };
     args.extend(first.told());
     super::exchange(&mut core, false, &args)
-}
-
-/// A Core of before 0.27 does not know the word that asks it for the
-/// folder of a start with arguments of its own, nor could it open the
-/// workspace with them: learnt here, as `with-tasks` is, before Git makes
-/// a checkout.
-fn folder_taking_arguments(core: &mut UnixStream, id: &str) -> Result<String, String> {
-    match super::exchange(core, false, &["with-arguments", "folder", id]) {
-        Err(reason) if reason == super::UNKNOWN => Err(BEFORE_ARGUMENTS.into()),
-        answer => answer,
-    }
 }
 
 /// Only the worker and its Core see the resolved executable. The first
@@ -218,44 +184,29 @@ pub(crate) struct First<'a> {
     pub executable: &'a str,
     pub task: Option<&'a str>,
     pub choice: &'a crate::models::Choice,
-    /// This start's arguments, one line: empty where there are none.
-    pub arguments: &'a str,
 }
-
-/// The model word of a start with arguments of its own where no model is
-/// said: no model begins with a dash.
-const NO_MODEL: &str = "-";
 
 impl First<'_> {
     /// What follows the title for the Core: the first words, and the
     /// model and effort after them, an empty word where there are none.
     /// A worker before 0.19 sent the words alone. No model said on purpose
     /// is an empty model after the words, which a Core before 0.25 takes
-    /// for none said. This start's arguments are a fourth word, since
-    /// 0.27, sent only where there are some: the model is said then also
-    /// where none is, as [`NO_MODEL`].
+    /// for none said.
     fn told(&self) -> Vec<&str> {
-        let said = !self.choice.model.is_empty() || self.choice.none;
-        match (said, self.arguments.is_empty()) {
-            (false, true) => self.task.into_iter().collect(),
-            (true, true) => vec![self.task.unwrap_or(""), &self.choice.model, &self.choice.effort],
-            (false, false) => vec![self.task.unwrap_or(""), NO_MODEL, "", self.arguments],
-            (true, false) => vec![self.task.unwrap_or(""), &self.choice.model, &self.choice.effort, self.arguments],
+        if self.choice.model.is_empty() && !self.choice.none {
+            return self.task.into_iter().collect();
         }
+        vec![self.task.unwrap_or(""), &self.choice.model, &self.choice.effort]
     }
 }
 
-/// The first words, the choice and this start's arguments after a title,
-/// as [`First::told`] puts them.
-pub(crate) fn first_after<'a>(after: &[&'a str]) -> Option<(Option<&'a str>, crate::models::Choice, &'a str)> {
-    let task = |task: &'a str| (!task.is_empty()).then_some(task);
-    let choice = |model: &str, effort: &str| crate::models::Choice { model: model.into(), effort: effort.into(), none: model.is_empty() };
-    match *after {
-        [] => Some((None, Default::default(), "")),
-        [words] => Some((Some(words), Default::default(), "")),
-        [words, model, effort] => Some((task(words), choice(model, effort), "")),
-        [words, NO_MODEL, "", arguments] if !arguments.is_empty() => Some((task(words), Default::default(), arguments)),
-        [words, model, effort, arguments] if !arguments.is_empty() && model != NO_MODEL => Some((task(words), choice(model, effort), arguments)),
+/// The first words and the choice after a title, as [`First::told`] puts
+/// them.
+pub(crate) fn first_after<'a>(after: &[&'a str]) -> Option<(Option<&'a str>, crate::models::Choice)> {
+    match after {
+        [] => Some((None, Default::default())),
+        [task] => Some((Some(task), Default::default())),
+        [task, model, effort] => Some(((!task.is_empty()).then_some(*task), crate::models::Choice { model: (*model).into(), effort: (*effort).into(), none: model.is_empty() })),
         _ => None,
     }
 }
@@ -300,97 +251,44 @@ pub(crate) fn open_created(
 #[test]
 fn an_older_core_supporting_shared_folders_does_not_advertise_first_messages() {
     use crate::wire::{self, Reply, Request, Writer};
-    // A Core of 0.16 knows neither word; one of 0.17 to 0.26 knows tasks
-    // and not the arguments of a start; one of now knows both.
-    for knows in [0, 1, 2] {
-        let (worker, mut core) = UnixStream::pair().unwrap();
-        let old = std::thread::spawn(move || {
-            for (at, prefix) in ["with-arguments", "with-tasks", "with-titles"].into_iter().enumerate() {
-                let input = wire::receive(&mut core, super::REQUEST_LIMIT).unwrap();
-                let Some(Request::Projects(call)) = Request::decode(&input) else { panic!() };
-                assert_eq!(call.0, [prefix, "list"]);
-                let reply = if at < 2 && 2 - at > knows {
-                    Reply::Failed { reason: super::UNKNOWN.into() }.encode()
-                } else {
-                    // A ProjectSnapshot with names and no rows.
-                    Writer::default().tag(25).u32(0).str("").u32(1).finish()
-                };
-                wire::send(&mut core, &reply).unwrap();
-                if at + knows == 2 {
-                    break;
-                }
-            }
-        });
-        let text = super::run(worker, false, &["list"]).unwrap();
-        old.join().unwrap();
-        assert!(text.contains(r#""sharedWorkspaces":true"#));
-        assert_eq!(text.contains("workspaceTasks") && text.contains("taskAgents"), knows > 0, "{text}");
-        assert_eq!(text.contains(r#""startArguments":true"#), knows == 2, "{text}");
-    }
+    let (worker, mut core) = UnixStream::pair().unwrap();
+    let old = std::thread::spawn(move || {
+        for prefix in ["with-tasks", "with-titles"] {
+            let input = wire::receive(&mut core, super::REQUEST_LIMIT).unwrap();
+            let Some(Request::Projects(call)) = Request::decode(&input) else { panic!() };
+            assert_eq!(call.0, [prefix, "list"]);
+            let reply = if prefix == "with-tasks" {
+                Reply::Failed { reason: super::UNKNOWN.into() }.encode()
+            } else {
+                // Version 0.16 ProjectSnapshot with names and no rows.
+                Writer::default().tag(25).u32(0).str("").u32(1).finish()
+            };
+            wire::send(&mut core, &reply).unwrap();
+        }
+    });
+    let text = super::run(worker, false, &["list"]).unwrap();
+    old.join().unwrap();
+    assert!(text.contains(r#""sharedWorkspaces":true"#));
+    assert!(!text.contains("workspaceTasks") && !text.contains("taskAgents"));
 }
 
 #[test]
-fn the_arguments_of_a_start_are_a_fourth_word_after_the_effort_where_there_are_some() {
+fn a_new_workspace_tells_its_core_the_first_words_then_the_model_and_effort_and_nothing_more() {
     use crate::models::Choice;
-    let none = Choice { none: true, ..Default::default() };
     let said = Choice { model: "fable".into(), effort: "high".into(), none: false };
-    for choice in [Choice::default(), said, none] {
-        for (task, arguments) in [(None, ""), (Some("Fix it"), ""), (None, "--verbose"), (Some("-"), "--add-dir '/a b'")] {
-            let first = First { agent: "agent:claude", executable: "agent:claude", task, choice: &choice, arguments };
-            let told = first.told();
-            // A Core of before is sent what it was sent before.
-            assert_eq!(told.len() == 4, !arguments.is_empty(), "{told:?}");
-            assert_eq!(first_after(&told), Some((task, choice.clone(), arguments)), "{told:?}");
+    let none = Choice { none: true, ..Default::default() };
+    for task in [None, Some("Fix it")] {
+        let told = |choice: &Choice| First { agent: "agent:claude", executable: "agent:claude", task, choice }.told().into_iter().map(str::to_owned).collect::<Vec<_>>();
+        // The words alone, else three: as a Core of 0.26 reads them.
+        assert_eq!(told(&Choice::default()), task.into_iter().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(told(&said), [task.unwrap_or(""), "fable", "high"]);
+        assert_eq!(told(&none), [task.unwrap_or(""), "", ""]);
+        for choice in [Choice::default(), said.clone(), none.clone()] {
+            let words = told(&choice);
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            assert_eq!(first_after(&words), Some((task, choice)), "{words:?}");
         }
     }
-    // An empty line is none, and a dash is no model with an effort.
-    assert_eq!(first_after(&["Fix it", "fable", "high", ""]), None);
-    assert_eq!(first_after(&["Fix it", "-", "high", "--verbose"]), None);
-}
-
-#[test]
-fn a_start_takes_its_own_arguments_once_with_an_agent() {
-    assert!(options(&["--agent", "agent:claude@work", "--arguments", "--verbose"], true).is_ok());
-    // As a chat where Claude Code is here; where it is not, refused for
-    // that alone.
-    let here = crate::chat::named("chat:claude").is_some_and(|chat| crate::chat::agents().contains(&chat));
-    assert_eq!(options(&["--agent", "chat:claude", "--arguments", "--add-dir '/a b'", "--task", "Look"], false).is_ok(), here);
-    // Never empty, never twice, never for the shell.
-    for args in [
-        &["--agent", "agent:claude", "--arguments", ""][..],
-        &["--agent", "agent:claude", "--arguments", "--a", "--arguments", "--b"],
-        &["--arguments", "--verbose"],
-    ] {
-        assert!(options(args, true).is_err() && options(args, false).is_err(), "{args:?}");
-    }
-    assert!(CREATE.contains("[--arguments LINE]") && SHARE.contains("[--arguments LINE]"));
-}
-
-#[test]
-fn a_core_of_before_is_asked_nothing_it_could_not_start_whole() {
-    use crate::wire::{self, Reply, Request};
-    for create in [true, false] {
-        let (worker, mut core) = UnixStream::pair().unwrap();
-        let old = std::thread::spawn(move || {
-            let mut asked = Vec::new();
-            while let Ok(input) = wire::receive(&mut core, super::REQUEST_LIMIT) {
-                let Some(Request::Projects(call)) = Request::decode(&input) else { panic!() };
-                asked.push(call.0.join(" "));
-                // As a Core of 0.26 answers a word it does not know.
-                if wire::send(&mut core, &Reply::Failed { reason: super::UNKNOWN.into() }.encode()).is_err() {
-                    break;
-                }
-            }
-            asked
-        });
-        let id = "0".repeat(32);
-        let args = ["--agent", "agent:claude", "--arguments", "--verbose", "--task", "Fix it"];
-        let said = if create { self::create(worker, &id, "Fix", &args) } else { share(worker, &id, "Fix", &args) };
-        let asked = old.join().unwrap();
-        let said = said.unwrap_err();
-        // Learnt before Git makes a checkout: nothing is made, and why
-        // is said in plain words.
-        assert!(said.contains("open it again"), "{said}");
-        assert_eq!(asked, [format!("with-arguments folder {id}")]);
-    }
+    // A fourth word is no new workspace's.
+    assert_eq!(first_after(&["Fix it", "fable", "high", "--verbose"]), None);
 }

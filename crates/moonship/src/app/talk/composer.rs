@@ -445,7 +445,13 @@ impl Composer {
         let who = shown.who;
         let account = who.filter(|who| !who.account.is_empty()).map(|who| who.account);
         let left = who.and_then(|who| who.left);
-        let held = (account.is_some() || left.is_some()).then(|| text::wide(Style::Quiet, "·") + account.map_or(0., |a| 7. + text::wide(Style::Quiet, a)) + if left.is_some() { 7. + 14. } else { 0. });
+        // The dot goes before an account's name; a ring alone follows the
+        // name.
+        let held = match (account, left) {
+            (None, None) => None,
+            (None, Some(_)) => Some(14.),
+            (Some(a), _) => Some(text::wide(Style::Quiet, "·") + 7. + text::wide(Style::Quiet, a) + if left.is_some() { 7. + 14. } else { 0. }),
+        };
         let model_chip_w = |name: &str, effort: Option<&str>, with_held: bool| {
             let arrow = if model_arrow > 0. { 7. + 10. } else { 0. };
             // A point to spare for the rounding of each word to pixels.
@@ -570,7 +576,7 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
     let left = who.filter(|_| held).and_then(|who| who.left);
     // What follows the name, so that what is cut is the name.
     let after = effort.map_or(0, |e| px(7.) + wide(Style::Quiet, e))
-        + if account.is_some() || left.is_some() { px(7.) + wide(Style::Quiet, "·") } else { 0 }
+        + if account.is_some() { px(7.) + wide(Style::Quiet, "·") } else { 0 }
         + account.map_or(0, |a| px(7.) + wide(Style::Quiet, a))
         + if left.is_some() { px(7. + 14.) } else { 0 }
         + if locked { 0 } else { px(7. + 10.) };
@@ -586,7 +592,7 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
     if let Some(effort) = effort {
         word(p, effort, c.secondary, &mut x);
     }
-    if account.is_some() || left.is_some() {
+    if account.is_some() {
         word(p, "·", c.tertiary, &mut x);
     }
     if let Some(account) = account {
@@ -668,5 +674,33 @@ mod tests {
         assert_eq!(c.menu.as_ref().unwrap().items.len(), 1);
         assert!(c.accept());
         assert_eq!(c.text(), "/compact ");
+    }
+
+    #[test]
+    fn a_ring_with_no_account_follows_the_name_with_no_dot_and_the_chip_ends_after_its_arrow() {
+        let options = J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", "Claude Code")]));
+        let c = Composer::new(None);
+        // The words drawn in the model's chip, and how far it goes on after
+        // its arrow, in pixels.
+        let chip = |account: &str| {
+            let mut marks = Vec::new();
+            let mut p = Paint { marks: &mut marks, scale: 2. };
+            let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((40., crate::app::marks::Tone::Plain)) };
+            let shown = Shown { queued: vec![], thumbs: vec![], queue_most: 0, held: None, fresh: true, can_send: false, stop: false, options: &options, full: None, lost: None, placeholder: "", who: Some(who) };
+            let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
+            let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false);
+            let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;
+            let inside = |x: i32| x >= r.x && x < r.x + r.width;
+            let words: Vec<String> = marks.iter().filter_map(|m| if let Mark::Label { text, x, .. } = m { inside(*x).then(|| text.to_string()) } else { None }).collect();
+            let arrow = marks.iter().filter_map(|m| if let Mark::Icon { icon: Icon::Down, x, side, .. } = m { inside(*x).then(|| x + i32::from(*side)) } else { None }).next_back().unwrap();
+            (words, r.x + r.width - arrow)
+        };
+        // An account: its name after a dot, then the ring.
+        let (words, named) = chip("Work");
+        assert_eq!(words, ["Claude Code", "·", "Work"]);
+        // None: the ring after the name, no dot, and no room kept for one.
+        let (words, alone) = chip("");
+        assert_eq!(words, ["Claude Code"]);
+        assert!((alone - named).abs() <= 2, "{alone} {named}");
     }
 }

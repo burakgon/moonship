@@ -11,9 +11,11 @@ use crate::app::{conversations::Conversation, talk::composer::Dock};
 const COLUMN: f64 = 640.;
 const SIDE: f64 = 28.;
 const MARGIN: f64 = 16.;
-/// How far down the headline stands where there is room: so much of the
-/// main area.
-const TOP: f64 = 0.12;
+/// How far down the middle of the composer stands where there is room, as
+/// it is with nothing written: so much of the main area. What is written
+/// grows down from there: the conversations under it give way, and the
+/// headline rises only once none is left and the page still does not fit.
+pub(super) const MIDDLE: f64 = 0.40;
 /// The headline's row, and what parts it from the composer.
 const LEAD: f64 = 30.;
 const LEAD_GAP: f64 = 20.;
@@ -27,9 +29,11 @@ const HEAD: f64 = 16.;
 const HEAD_GAP: f64 = 6.;
 const RECENT: f64 = 36.;
 const RECENT_MOST: usize = 3;
+/// What parts the key of a Terminal from the row over it.
+const SHELL_GAP: f64 = 6.;
 /// What the heading's link says.
 const ALL: &str = "All conversations ⌘Y";
-/// What the foot of the page says where the computer has no project yet:
+/// What the page says under its row where the computer has no project yet:
 /// the key that opens a Terminal, as the menus give it on this computer.
 fn shell_says() -> String {
     let key = crate::app::menus::APP.iter().flat_map(|menu| menu.items.iter()).find_map(|item| match *item {
@@ -113,6 +117,10 @@ impl NewWorkspace {
         if self.agent.is_empty() {
             return J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", "Terminal only")]));
         }
+        // Signed out, it names the profile: no model of it can be used.
+        if let Some(profile) = self.signed_out() {
+            return J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", profile.title.as_str())]));
+        }
         let chosen = self.chosen();
         let models = self.connection.models(&self.agent).filter(|_| self.models);
         let model = models.and_then(|models| models.iter().find(|m| !chosen.model.is_empty() && m.id == chosen.model).map(|m| m.label.clone()));
@@ -125,6 +133,9 @@ impl NewWorkspace {
     /// Who the start is held by, as a chat's chip says it: the agent, the
     /// account's own name and what its plan has left, where known.
     fn who(&self) -> Option<Who<'_>> {
+        if let Some(profile) = self.signed_out() {
+            return Some(Who { agent: profile.agent, account: "Sign in", left: None });
+        }
         if let Some(profile) = self.chosen_profile() {
             let told = self.connection.reading(&profile.id);
             let left = told.as_ref().and_then(crate::app::new_tab::shown_window).map(crate::app::new_tab::left_of);
@@ -172,13 +183,9 @@ impl NewWorkspace {
         Some(format!("Return with nothing typed just opens {}", title(&self.agent)))
     }
 
-    /// The account's own arguments and this start's after them, where
-    /// there are some.
+    /// The profile's own arguments, where it has some.
     fn arguments(&self) -> Option<String> {
-        let own = self.chosen_profile().map_or("", |profile| profile.arguments.trim());
-        let this = if self.agent.is_empty() { "" } else { self.arguments.trim() };
-        let both = [own, this].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ");
-        Some(both).filter(|both| !both.is_empty())
+        self.chosen_profile().map(|profile| profile.arguments.trim().to_owned()).filter(|own| !own.is_empty())
     }
 
     /// What the place's room says: where the work goes, or that the folder
@@ -204,6 +211,7 @@ impl NewWorkspace {
         let wide = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
         let column = Rect { x: area.x + (area.width - px(wide)) / 2, y: area.y, width: px(wide), height: area.height };
         let card = self.composer.card_height(wide, scale);
+        let empty = Composer::new(None).card_height(wide, scale);
         // The row: the branch, the setup's line, the profile's arguments,
         // and at its end what Return does or what went wrong; that goes on
         // a line of its own where the rest leaves it no room.
@@ -223,13 +231,17 @@ impl NewWorkspace {
         let row = if wraps { 2. * ROW } else { ROW };
         let field = self.editing().map(|editor| f64::from(editor.height(px(wide), scale)) / scale).map(|h| h.clamp(28., 5. * 18. + 10.));
         let below = field.map_or(0., |h| 10. + h);
-        let shown = self.recent(bar).len();
         let recent = |n: usize| if n == 0 { 0. } else { RECENT_GAP + HEAD + HEAD_GAP + n as f64 * RECENT };
         let whole = LEAD + LEAD_GAP + card + ROW_GAP + row + below;
-        // Low, the conversations give way first.
-        let shown = if whole + recent(shown) > high - 2. * MARGIN { 0 } else { shown };
+        let anchor = (high * MIDDLE - (LEAD + LEAD_GAP + empty / 2.)).max(MARGIN);
+        // Low, the conversations give way first, the last of them first.
+        let mut shown = self.recent(bar).len();
+        while shown > 0 && anchor + whole + recent(shown) > high - MARGIN {
+            shown -= 1;
+        }
         let total = whole + recent(shown);
-        let mut top = (high * TOP).max(MARGIN);
+        // Lower still, the headline rises as far as the margin.
+        let mut top = anchor;
         if top + total > high - MARGIN {
             top = (high - MARGIN - total).max(MARGIN);
         }
@@ -297,8 +309,9 @@ impl NewWorkspace {
         });
         let mut chips = vec![(Part::Project, project), (Part::Agent, hit(Press::Model))];
         chips.extend(placed.then_some((Part::Place, branch)));
-        let shell = Rect { x: column.x, y: area.y + area.height - px(MARGIN + ROW), width: column.width, height: px(ROW) };
-        let shell = (self.source.is_none() && bar.projects.workspaces.is_empty() && most == 0 && y + px(total + MARGIN) <= shell.y).then_some(shell);
+        // Without a project, under the row, the key of a Terminal.
+        let shell = Rect { x: column.x, y: row_y + px(row + below + SHELL_GAP), width: column.width, height: px(ROW) };
+        let shell = (self.source.is_none() && bar.projects.workspaces.is_empty() && shell.y + shell.height + px(MARGIN) <= area.y + area.height).then_some(shell);
         Form {
             area,
             column,

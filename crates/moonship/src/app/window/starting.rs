@@ -33,6 +33,8 @@ pub(super) struct Starting {
     files: Vec<String>,
     /// The profile chosen on it by hand, the same: it comes back with them.
     chosen: Option<String>,
+    /// The profile whose sign-in a Return on it opened, signed out then.
+    signing: Option<String>,
     starts: Vec<Start>,
     count: u64,
     /// Tells the window the Terminal of the one it waits for.
@@ -176,7 +178,8 @@ impl Viewer {
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
         let chosen = self.starting.chosen.take();
-        self.starting.card = Some(NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen));
+        let card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen);
+        self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
         self.pressed = None;
         view.request_frame();
@@ -474,9 +477,9 @@ impl Viewer {
         true
     }
 
-    /// The agent, its account, model and effort, and this start's
-    /// arguments: the chip of the page's composer opens the agent picker in
-    /// *choose* under it, on what the page has chosen, for its computer.
+    /// The agent, its account, model and effort: the chip of the page's
+    /// composer opens the agent picker in *choose* under it, on what the
+    /// page has chosen, for its computer.
     fn pick_agent(&mut self, view: View, chip: Rect) {
         let Some(card) = &self.starting.card else { return };
         let (connection, chosen) = (card.connection.clone(), card.chosen());
@@ -502,6 +505,16 @@ impl Viewer {
         if self.starting.card.is_some() {
             self.close_page_picker(view);
         }
+        // A profile its computer read as signed out could only fail: its
+        // sign-in opens as the Agents page opens it, and what is written
+        // waits on the page for it.
+        if let Some((computer, profile)) = self.starting.card.as_ref().and_then(|card| Some((card.connection.name().to_owned(), card.signed_out()?.clone()))) {
+            self.starting.signing = Some(profile.id.clone());
+            self.put_card_away(view);
+            self.sign_in_on(view, &computer, &profile);
+            return;
+        }
+        self.starting.signing = None;
         // Without a project, Return asks for its folder first; while that
         // is read, it waits, and starts once it is.
         if let Some(card) = self.starting.card.as_mut().filter(|card| card.source.is_none()) {
@@ -545,26 +558,13 @@ impl Viewer {
         let tab = (order.place == Place::Folder && order.files.is_empty() && (order.words.trim().is_empty() || !bar.projects.named_workspaces))
             .then(|| bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned())
             .flatten();
-        // A computer of before 0.27 is told no arguments for a new
-        // workspace, nor is an agent of before profiles: they are never
-        // dropped unsaid. A tab of a profile in the project's folder takes
-        // them there too.
-        let untaken = card.arguments_untaken(self.fleet.older(card.connection.name()));
-        if !order.arguments.is_empty() && (profile.is_none() || untaken.is_some() && tab.is_none()) {
-            let mut card = card;
-            let says = untaken.map_or_else(|| "Arguments for one start go with a profile of an agent: choose one in the picker, or take them out there.".into(), |untaken| format!("{untaken}: take them out in the picker, or start a tab in the project folder."));
-            card.refused(says);
-            self.starting.card = Some(card);
-            view.request_frame();
-            return;
-        }
         if let Some(ws) = tab {
             native::set_pointer(Pointer::Arrow);
             view.tool_tip(None);
             view.request_frame();
             if let Some(profile) = profile {
                 let model = if order.default || !order.choice.model.is_empty() { (order.choice.model.as_str(), order.choice.effort.as_str()) } else { (profile.model.as_str(), profile.effort.as_str()) };
-                return self.open_profile_with(view, Some(ws), &profile, order.chat, model, &order.arguments);
+                return self.open_profile_in(view, Some(ws), &profile, order.chat, model);
             }
             return match agents::Agent::named(order.agent.strip_prefix("chat:").unwrap_or(&order.agent)) {
                 Some(agent) => self.open_agent_in(view, Some(ws), agent, Some(order.chat)),

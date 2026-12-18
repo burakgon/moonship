@@ -106,7 +106,6 @@ struct Directory {
     conversations: bool,
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
-    start_arguments: bool,
     last_start: Option<super::new_tab::LastStart>,
 }
 
@@ -274,8 +273,6 @@ fn decode(body: &str) -> Option<Directory> {
         profiles: super::new_tab::profiles(&root),
         // Since 0.26: it tells the version of each profile's agent.
         versions: says("agentVersions"),
-        // Since 0.27: a new workspace takes arguments of its start.
-        start_arguments: says("startArguments"),
         // Since 0.27: what each project was last started with.
         last_start: super::new_tab::LastStart::read(&root),
         agents,
@@ -363,9 +360,6 @@ pub struct Projects {
     pub profiles: Option<Vec<super::new_tab::Profile>>,
     /// The computer tells the version of each profile's agent: since 0.26.
     pub versions: bool,
-    /// A new workspace there starts its agent with arguments of that start
-    /// alone, after the account's own: since 0.27.
-    pub start_arguments: bool,
     /// What each project, and the computer, was last started with: since
     /// 0.27.
     pub last_start: Option<super::new_tab::LastStart>,
@@ -634,7 +628,6 @@ impl Projects {
                         self.conversations = rows.conversations;
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
-                        self.start_arguments = rows.start_arguments;
                         self.last_start = rows.last_start;
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;

@@ -202,7 +202,8 @@ fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     let mut app = orbit(&host);
     let head = git(&host, &["rev-parse", "HEAD"]);
     new_card(&mut app);
-    assert!(app.scene().contains("Describe a task for Claude Code"), "{}", app.scene());
+    // The empty field says what to write, and that "@" names a file.
+    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Describe a task for Claude Code. @ names a file")), "{}", app.scene());
     until(|| chip(&mut app, "place") == "New branch from main");
     maybe_save_frame(&mut app, &host.0, "new-workspace");
     app.ask("commit Make the retry test wait for the server instead of sleeping");
@@ -612,6 +613,131 @@ fn words_go_along_to_a_project_of_another_computer() {
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
 }
 
+/// What the end of the row under the composer says, and whether that is
+/// something gone wrong.
+fn note_of(app: &mut App) -> Option<(String, String)> {
+    app.scene().lines().find_map(|line| {
+        let mut words = line.strip_prefix("new-note ")?.splitn(6, ' ');
+        let kind = words.next()?.to_owned();
+        Some((kind, words.nth(4)?.to_owned()))
+    })
+}
+
+#[test]
+fn return_with_a_profile_signed_out_opens_its_sign_in_keeps_the_words_and_starts_as_ever_once_it_is_signed_in() {
+    let host = Client::new();
+    // Claude Code that tells, as it does, that it is signed in or not.
+    install_in(&host, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    std::fs::write(host.0.join("signed-out"), "").unwrap();
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    let signing = "Finish the sign-in in its Terminal, then press Return";
+    for (n, form) in ["As a Chat", "In a Terminal"].into_iter().enumerate() {
+        new_card(&mut app);
+        pick(&mut app, "agent", form);
+        // The chip names it and, quietly, that it is to sign in; the row
+        // says what Return does, and once it did, that it did.
+        until(|| chip(&mut app, "agent") == "Claude Code · Sign in");
+        let says = if n == 0 { "Not signed in: Return opens its sign-in" } else { signing };
+        assert_eq!(note_of(&mut app), Some(("plain".into(), says.into())), "{form}");
+        if words(&mut app).is_empty() {
+            app.ask("commit Fix the login");
+        }
+        let before = tabs(&host);
+        app.ask(RETURN);
+        // Its sign-in opens in a Terminal in front, as the Agents page
+        // opens it; nothing is made of the words.
+        until(|| tabs(&host) == before + 1 && !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
+        assert!(app.row("local.Fix_the_login").is_none(), "{form}: {}", app.scene());
+        // Back on the page: the words, and what was done.
+        new_card(&mut app);
+        assert_eq!(words(&mut app), "Fix the login", "{form}");
+        until(|| note_of(&mut app).is_some_and(|(kind, says)| kind == "plain" && says == signing));
+        app.ask(ESCAPE);
+        until(|| !app.scene().contains("new-workspace page "));
+    }
+    // Signed in, which made its folder: the page reads it anew, and Return
+    // starts as ever, with the words.
+    std::fs::remove_file(host.0.join("signed-out")).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude")).unwrap();
+    new_card(&mut app);
+    until(|| !chip(&mut app, "agent").ends_with("Sign in"));
+    assert!(note_of(&mut app).is_none_or(|(_, says)| !says.contains("sign")), "{}", app.scene());
+    assert_eq!(words(&mut app), "Fix the login");
+    app.ask(RETURN);
+    until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
+}
+
+#[test]
+fn a_fresh_reading_asked_for_while_one_is_being_read_is_read_again_once_that_one_ends() {
+    let host = Client::new();
+    // Claude Code that is slow to tell its plan, with each time it is asked.
+    install_in(&host, ".local/bin/claude.stand-in", include_str!("../usage/claude.sh"));
+    install_in(&host, ".local/bin/claude", "#!/bin/sh\necho \"$*\" >> \"$HOME/asked\"\nexec \"$0.stand-in\" \"$@\"\n");
+    std::fs::write(host.0.join("signed-out"), "").unwrap();
+    std::fs::write(host.0.join("slow"), "").unwrap();
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    let readings = || std::fs::read_to_string(host.0.join("asked")).unwrap_or_default().lines().filter(|line| line.contains("--setting-sources")).count();
+    new_card(&mut app);
+    until(|| chip(&mut app, "agent") == "Claude Code · Sign in");
+    assert_eq!(readings(), 1);
+    // Read as signed out, the page asks anew as it opens; and opened once
+    // more while that is read, it is asked once more after.
+    app.ask(ESCAPE);
+    until(|| !app.scene().contains("new-workspace page "));
+    new_card(&mut app);
+    until(|| readings() == 2);
+    app.ask(ESCAPE);
+    until(|| !app.scene().contains("new-workspace page "));
+    new_card(&mut app);
+    until(|| readings() == 3);
+}
+
+#[test]
+fn a_computer_that_cannot_tell_who_is_signed_in_starts_its_agent_as_before() {
+    // Where Claude Code is signed out over there: a computer of now says
+    // so, and one of 0.24, which has no profiles, cannot.
+    let mut told_in = std::time::Duration::ZERO;
+    for earlier in [false, true] {
+        let pair = if earlier { Pair::earlier("0.24") } else { Pair::new() };
+        install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+        std::fs::write(pair.there.0.join("signed-out"), "").unwrap();
+        terminal_in(&pair.there, "Atlas", "There");
+        let mut app = orbit(&pair.here);
+        pair.run(&["bridge", "connect", "studio"]);
+        see(&mut app, "\nworkspace studio.Atlas ");
+        new_card(&mut app);
+        app.ask("commit Look at it there");
+        app.click("chip project");
+        app.choose("Atlas");
+        until(|| chip(&mut app, "project") == "Atlas");
+        let chosen = std::time::Instant::now();
+        let tabs = pair.there.ok(&["layout"]).matches("tab ").count();
+        if earlier {
+            // Thrice as long as the one of now took to tell it.
+            std::thread::sleep(told_in * 3);
+            assert_eq!(chip(&mut app, "agent"), "Claude Code");
+            assert!(note_of(&mut app).is_none_or(|(_, says)| !says.contains("sign")), "{}", app.scene());
+            app.ask(RETURN);
+            until(|| app.row("studio.Look_at_it_there").is_some_and(|row| row.front));
+        } else {
+            until(|| chip(&mut app, "agent") == "Claude Code · Sign in");
+            told_in = chosen.elapsed().max(std::time::Duration::from_millis(300));
+            app.ask(RETURN);
+            until(|| pair.there.ok(&["layout"]).matches("tab ").count() == tabs + 1 && !app.scene().contains("new-workspace page "));
+            assert!(app.row("studio.Look_at_it_there").is_none(), "{}", app.scene());
+        }
+    }
+}
+
 #[test]
 fn a_small_window_shows_the_whole_card() {
     let host = Client::new();
@@ -870,6 +996,7 @@ fn started(host: &Client) -> String {
 fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_as_a_chat() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
     install_in(&host, ".local/bin/codex", AGENT);
     github_fixture(&host);
     git(&host, &["commit", "-qm", "First", "--allow-empty"]);
@@ -948,6 +1075,7 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
 fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_model_chosen() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
     install_in(&host, ".local/bin/codex", AGENT);
     // Work's own program tells what its plan has left, and what it was
     // started with.
@@ -1022,6 +1150,8 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     let set_up = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
     until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
     until(|| !app.scene().contains("new-workspace page "));
+    // Its row is listed before the rows are counted below.
+    until(|| app.row("local.--fix_it_again").is_some());
     // It names a model again, for the same in the project's folder.
     host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
     host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
@@ -1132,6 +1262,7 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
 fn a_chat_started_from_the_card_gets_its_pictures_and_files_with_its_first_message() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
     install_in(&host, ".local/bin/codex", AGENT);
     github_fixture(&host);
     git(&host, &["commit", "-qm", "First", "--allow-empty"]);
@@ -1337,14 +1468,18 @@ fn first_run(host: &Client) -> App {
 fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which_is_a_project_then() {
     let host = Client::new();
     let mut app = first_run(&host);
-    // Nothing was started, nothing was made a project; the page's foot
-    // says where a shell is.
+    // Nothing was started, nothing was made a project; under the row of
+    // the composer, in the middle of its column, the page says where a
+    // shell is.
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = app.scene();
     assert!(!scene.contains("\npane ") && !scene.contains("\nbutton start-folder "), "{scene}");
     // The key as the menus have it on this computer.
     let (says, key) = if cfg!(target_os = "macos") { ("⌘T", "11 100000 74 74 54") } else { ("Ctrl+Shift+T", "11 60000 14 74 54") };
     assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(&format!(" {says} opens a Terminal in your home folder"))), "{scene}");
+    let ([x, y, w, _], [cx, cy, cw, ch]) = (rect_of(&scene, "new-shell page "), rect_of(&scene, "new-composer page "));
+    // Nearer the composer's foot than half of its height.
+    assert!((x, w) == (cx, cw) && y > cy + ch && y - (cy + ch) < ch / 2, "{scene}");
     assert_eq!(host.ok(&["layout"]), "");
     assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
     // That key, as the keyboard sends it: the shell in the home folder,
@@ -1372,6 +1507,7 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     // No project: no place, no "@", nothing recent; Return asks for a folder.
     let scene = app.scene();
     assert!(!scene.contains("\nchip place ") && !scene.contains("\nnew-recent") && scene.contains(" Return asks for the folder to start in\n"), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Describe a task for Claude Code")), "{scene}");
     assert_eq!(chip(&mut app, "agent"), "Claude Code");
     app.ask("commit Fix the login @");
     assert!(!app.scene().contains("\nnew-menu"), "{}", app.scene());
@@ -1768,6 +1904,7 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
 fn a_chat_on_another_computer_gets_its_pictures_and_files_with_its_first_message() {
     let pair = Pair::new();
     install_in(&pair.there, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&pair.there);
     terminal_in(&pair.there, "Atlas", "There");
     let atlas = pair.there.0.join("Atlas").canonicalize().unwrap();
     std::fs::write(pair.there.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, atlas.display())).unwrap();
@@ -1840,6 +1977,16 @@ fn an_at_written_before_the_branches_are_read_names_files_once_they_are() {
     until(|| named(&mut app) == ["login.rs"]);
 }
 
+/// Claude Code as installed on `host`, signed in: the chat's stand-in tells
+/// no account, and its computer reads that as signed out. Asked what its
+/// plan has left, it answers as the plan's own stand-in does, signed in
+/// unless `signed-out` is there.
+fn signed_in(host: &Client) {
+    install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
+    std::fs::rename(host.0.join(".local/bin/claude"), host.0.join(".local/bin/claude.chat")).unwrap();
+    install_in(host, ".local/bin/claude", "#!/bin/sh\ncase \" $* \" in *\" --setting-sources \"*) exec \"$HOME/usage-claude\" \"$@\";; esac\nexec \"$HOME/.local/bin/claude.chat\" \"$@\"\n");
+}
+
 /// The computer the design shows, made up: Orbit, a repository with one
 /// commit and a Terminal in it; Claude Code as installed and as Work, an
 /// account that adds `--chrome`; Codex and Antigravity; three
@@ -1853,8 +2000,9 @@ fn as_designed(host: &Client) {
         install_in(host, name, &format!("#!/bin/sh\nexec \"$HOME/.local/bin/{name}\" \"$@\"\n"));
     }
     std::fs::create_dir_all(host.0.join("config")).unwrap();
-    // Work's program tells what its plan has left.
-    install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
+    // Work's program tells what its plan has left; and so does Claude Code
+    // as installed, signed in as the design has it.
+    signed_in(host);
     std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
     std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     // Asked about Claude Code's hook before, and answered.
@@ -1877,6 +2025,7 @@ fn as_designed(host: &Client) {
 fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
     install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
@@ -1939,46 +2088,18 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
     }
 }
 
-#[test]
-fn a_computer_of_before_takes_no_arguments_of_a_start_for_a_new_workspace_and_makes_nothing() {
-    for earlier in [false, true] {
-        let pair = if earlier { Pair::earlier("0.26") } else { Pair::new() };
-        install_in(&pair.there, ".local/bin/claude", "#!/bin/sh\necho \"$*\" > \"$HOME/claude.args\"\nexec /bin/cat\n");
-        github_fixture(&pair.there);
-        git(&pair.there, &["commit", "-qm", "First", "--allow-empty"]);
-        let added = pair.there.ok(&["projects", "add", pair.there.0.join("Orbit").to_str().unwrap()]);
-        let id = added.split_once(r#""id":""#).unwrap().1.split('"').next().unwrap().to_owned();
-        let list = || pair.run(&["--on", "studio", "projects", "list"]);
-        let before = list();
-        // Its list says whether it takes them.
-        assert_eq!(before.contains(r#""startArguments":true"#), !earlier, "{before}");
-        let out = pair.here.command(&["--on", "studio", "projects", "create", &id, "Fix", "--agent", "agent:claude", "--arguments", "--verbose", "--task", "Fix it"]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
-        if !earlier {
-            assert!(out.status.success(), "{out:?}");
-            until(|| std::fs::read_to_string(pair.there.0.join("claude.args")).is_ok_and(|args| args == "--verbose -- Fix it\n"));
-            continue;
-        }
-        // One of before does not know the option: it says how it is
-        // used, and makes no branch, no folder, no card and no Terminal.
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success() && said.contains("Use projects create ID NAME"), "{out:?}");
-        assert_eq!(git(&pair.there, &["branch", "--format=%(refname:short)"]).trim(), "main");
-        assert!(!pair.there.0.join("Moonship Workspaces").exists());
-        assert_eq!(list(), before);
-        assert!(!pair.there.0.join("claude.args").exists());
-    }
-}
-
 /// The page in the window that `as_designed` made up, `width` by
-/// `height`, with its recent conversations listed.
+/// `height`, once it listed its recent conversations: in a window high
+/// enough for them, which a low one then gives way.
 fn designed_page(host: &Client, width: u32, height: u32) -> App {
     as_designed(host);
     let mut app = App::start(host, &["app", "--control"]);
-    app.ask(&format!("resize {width} {height}"));
+    app.ask(&format!("resize {width} {}", height.max(850)));
     see(&mut app, "\nworkspace local.Orbit ");
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     until(|| app.scene().contains("\nnew-recent 2 "));
+    app.ask(&format!("resize {width} {height}"));
     app
 }
 
@@ -2282,4 +2403,104 @@ fn pictures_of_the_page() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     shoot(&mut app, "reading");
     drop(held);
+    drop(app);
+    // A profile its computer read as signed out, with words written; and
+    // the page once more after Return opened its sign-in.
+    let host = Client::new();
+    as_designed(&host);
+    std::fs::write(host.0.join("signed-out"), "").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1360 850");
+    see(&mut app, "\nworkspace local.Orbit ");
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace page ");
+    ready(&mut app);
+    pick(&mut app, "agent", "Claude Code · Work");
+    until(|| chip(&mut app, "agent").ends_with(" · Sign in"));
+    app.ask("commit Make the retry test wait for the upload to end");
+    shoot(&mut app, "signed-out");
+    app.ask(RETURN);
+    until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
+    app.ask("command 81");
+    see(&mut app, " Finish the sign-in in its Terminal, then press Return\n");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    shoot(&mut app, "signing-in");
+}
+
+#[test]
+#[ignore = "pictures, made by hand: MOONSHIP_PAGE_PICTURES=<folder> cargo test --test bridges -- --ignored pictures_of_where_the_page_stands"]
+fn pictures_of_where_the_page_stands() {
+    let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") else { return };
+    let folder = std::path::PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let shoot = |app: &mut App, name: &str| {
+        app.ask("appearance dark");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        app.ask("theme oled");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        app.ask(&format!("frame {}", folder.join(format!("oled-{name}.png")).display()));
+        std::fs::write(folder.join(format!("oled-{name}.txt")), app.scene()).unwrap();
+    };
+    for (width, height) in [(980, 610), (1600, 1000)] {
+        // As the design shows it.
+        let host = Client::new();
+        as_designed(&host);
+        let mut app = App::start(&host, &["app", "--control"]);
+        app.ask(&format!("resize {width} {height}"));
+        see(&mut app, "\nworkspace local.Orbit ");
+        app.click("button new-workspace");
+        see(&mut app, "new-workspace page ");
+        until(|| app.scene().contains("\nnew-recent 2 "));
+        until(|| chip(&mut app, "place") == "New branch from main");
+        pick(&mut app, "agent", "Claude Code · Work");
+        pick(&mut app, "agent", "Haiku 5.5");
+        pick(&mut app, "agent", "High");
+        until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · High");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        shoot(&mut app, &format!("new-{width}x{height}"));
+        // The picker and the menu of "@" under the composer where it stands.
+        picker(&mut app);
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        shoot(&mut app, &format!("picker-{width}x{height}"));
+        close_picker(&mut app);
+        app.ask("commit Look at @");
+        until(|| app.scene().contains("\nnew-menu"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        shoot(&mut app, &format!("at-{width}x{height}"));
+        drop(app);
+        // A project with no conversation yet.
+        let host = Client::new();
+        as_designed(&host);
+        for home in [".claude", ".claude-work", ".codex"] {
+            let _ = std::fs::remove_dir_all(host.0.join(home).join(if home == ".codex" { "sessions" } else { "projects" }));
+        }
+        let mut app = App::start(&host, &["app", "--control"]);
+        app.ask(&format!("resize {width} {height}"));
+        see(&mut app, "\nworkspace local.Orbit ");
+        app.ask("command 81");
+        see(&mut app, "new-workspace page ");
+        until(|| chip(&mut app, "place") == "New branch from main");
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        shoot(&mut app, &format!("no-recent-{width}x{height}"));
+        drop(app);
+    }
+    // Narrow, the row with what Return does while a profile is signed in.
+    let host = Client::new();
+    as_designed(&host);
+    std::fs::write(host.0.join("signed-out"), "").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 980 610");
+    see(&mut app, "\nworkspace local.Orbit ");
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace page ");
+    until(|| chip(&mut app, "place") == "New branch from main");
+    pick(&mut app, "agent", "Claude Code · Work");
+    until(|| chip(&mut app, "agent").ends_with(" · Sign in"));
+    app.ask("commit Make the retry test wait for the upload to end");
+    app.ask(RETURN);
+    until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
+    app.ask("command 81");
+    see(&mut app, " Finish the sign-in in its Terminal, then press Return\n");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    shoot(&mut app, "signing-in-980x610");
 }
