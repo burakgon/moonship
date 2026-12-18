@@ -657,8 +657,15 @@ impl Agents {
             parts.push((Part::Plus(Spot::AddVariable, words.to_owned()), at));
         }
         if let Some(variable) = &self.variable {
-            let at = Rect { x: row.x, y: *y + (px(SET) - px(CONTROL)) / 2, width: row.width, height: px(CONTROL) };
-            *y += px(SET);
+            // In the row itself where it has no chip; else under them.
+            let at = match names.is_empty() {
+                true => Rect { x: row.x, y: row.y + (row.height - px(CONTROL)) / 2, width: row.width, height: px(CONTROL) },
+                false => {
+                    let at = Rect { x: row.x, y: *y + (px(SET) - px(CONTROL)) / 2, width: row.width, height: px(CONTROL) };
+                    *y += px(SET);
+                    at
+                }
+            };
             let value_x = match &variable.named {
                 Some(name) => {
                     let w = (wide(Style::Code, name, scale) + px(18.)).min(row.width / 2);
@@ -849,6 +856,12 @@ impl Agents {
                 }
             }
             let row = set(&mut parts, &mut y, "Sign-in");
+            // One that signs in by itself, on a key, has no choice: the
+            // row says so in the detail's words.
+            if !own {
+                entries.clear();
+                parts.push((Part::Words(format!("As {} signs in by itself", adding.agent.title()), Ink::Label, Style::Quiet), row));
+            }
             // Each as wide as its words and 20 points; where they do not
             // all fit, the room between the words shrinks, to 8 points,
             // then all of them alike.
@@ -859,7 +872,9 @@ impl Agents {
             let natural = texts.iter().sum::<i32>() + pad * count;
             let widths: Vec<i32> = texts.iter().map(|text| if natural <= inner { text + pad } else { (text + pad) * inner / natural.max(1) }).collect();
             let ground = centred(row, widths.iter().sum::<i32>() + px(4.), 28.);
-            parts.push((Part::Ground, ground));
+            if !entries.is_empty() {
+                parts.push((Part::Ground, ground));
+            }
             let mut sx = ground.x + px(2.);
             let mut widths = widths.into_iter();
             for (who, words) in &entries {
@@ -2255,6 +2270,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn another_agent_in_the_form_takes_its_own_usual_sign_in_and_one_on_a_key_has_no_choice() {
+        let mut page = lab();
+        page.sections[0].setup = true;
+        page.begin_add();
+        page.choose_agent(Agent::Claude);
+        page.choose_sign_in(crate::app::agents::FOLDER);
+        page.choose_agent(Agent::Codex);
+        let described = page.describe((2720, 1700), 2.);
+        assert!(described.contains(" chosen | Codex's\n") && !described.contains("agents-field new-home"), "{described}");
+        page.choose_agent(Agent::Pi);
+        let described = page.describe((2720, 1700), 2.);
+        assert!(!described.contains("agents-new-sign-in"), "{described}");
+        assert!(described.contains(" | As Pi signs in by itself\n") && described.contains(" | Pi signs in with a key of its own: give it under Environment.\n"), "{described}");
     }
 
     #[test]

@@ -281,6 +281,30 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     app.ask("commit ~/.claude-work");
     holds(&mut app, "button agents-form-add ", " | Add profile");
     picture(&mut app, &dir, &named("agents-form-folder"));
+    // Esc once on a form half filled: it asks.
+    send_key(&mut app, ESCAPE, 0);
+    holds(&mut app, "agents-says local.", " | Esc again leaves it, and what was typed.");
+    picture(&mut app, &dir, &named("agents-form-escape"));
+    // A variable being typed: its value as it is typed, then its name
+    // alone.
+    app.click("button agents-add-variable local.claude@work");
+    holds(&mut app, "agents-field variable-name ", " focused");
+    app.ask("commit HTTPS_PROXY");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-field variable ", " focused");
+    app.ask("commit http://proxy:3128");
+    holds(&mut app, "agents-field variable ", " | http://proxy:3128");
+    picture(&mut app, &dir, &named("agents-form-variable"));
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
+    // Codex chosen, whose usual sign-in has no name of its own, and Pi,
+    // which has no sign-in of its own.
+    app.click("button agents-new-agent local.codex");
+    holds(&mut app, "button agents-new-agent local.codex ", " chosen ");
+    picture(&mut app, &dir, &named("agents-form-codex"));
+    app.click("button agents-new-agent local.pi");
+    holds(&mut app, "button agents-new-agent local.pi ", " chosen ");
+    picture(&mut app, &dir, &named("agents-form-pi"));
     leave_form(&mut app);
     app.click("agents-account local.claude@work");
     settled(&mut app);
@@ -313,6 +337,19 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     app.ask("resize 1360 850");
     until(|| !app.scene().contains("\nagents page "));
     picture(&mut app, &dir, &named("bar"));
+    // Right after Add and sign in…: the page goes, and the agent starts in
+    // a Terminal to sign in, as Sign in… starts it.
+    open_page(&mut app);
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-new ");
+    app.ask("commit Solo");
+    app.click("button agents-new-sign-in local.own");
+    let add = line(&mut app, "button agents-form-add ");
+    assert!(add.ends_with(" | Add and sign in…"), "{add}");
+    app.click(&add.split(' ').take(3).collect::<Vec<_>>().join(" "));
+    until(|| !app.scene().contains("\nagents page "));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    picture(&mut app, &dir, &named("agents-signing-in"));
     drop(app);
     // The form on a computer of before 0.27.
     let pair = Pair::earlier("0.26");
@@ -1286,13 +1323,18 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-field new-arguments ", " focused");
     app.ask("commit --verbose");
-    // A variable, its value never shown.
+    // A variable: its value as it is typed, in the Environment row while
+    // it has no chip; from Return on, its name alone.
     app.click("button agents-add-variable local.claude@work");
     holds(&mut app, "agents-field variable-name ", " focused");
+    let environment = place(&line(&mut app, "agents-field variable-name "));
     app.ask("commit HTTPS_PROXY");
     send_key(&mut app, RETURN, 0);
     app.ask("commit http://proxy:3128");
+    holds(&mut app, "agents-field variable ", " | http://proxy:3128");
     send_key(&mut app, RETURN, 0);
+    let chip = place(&line(&mut app, "button agents-chip local.claude@work HTTPS_PROXY "));
+    assert!((chip[1] + chip[3] / 2 - environment[1] - environment[3] / 2).abs() <= 2, "{chip:?} {environment:?}");
     holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
     // A model by the picker's rules.
     app.click("agents-select new-model");

@@ -1555,6 +1555,8 @@ impl Agents {
                 adding.model.clear();
                 adding.effort.clear();
                 adding.sign_in = first;
+                // A folder one agent signs in with is not another's.
+                adding.folder = false;
             }
             adding.agent = agent;
             adding.own = has_login(agent) && !setup;
