@@ -5071,8 +5071,10 @@ final class Flows: XCTestCase {
         // The profile's own arguments, on its row (0.27).
         XCTAssertTrue(holds(work, "--chrome"), work.debugDescription)
         XCTAssertTrue(holds(element("picker-account-pi"), "own key"), app.debugDescription)
-        // A profile of Work's sign-in has a row, and Work's reading.
-        XCTAssertTrue(holds(element("picker-account-claude@second"), "Week 81% left"), app.debugDescription)
+        // A profile of Work's sign-in has a row, and Work's reading (MS_TEST_SECOND=1).
+        if ProcessInfo.processInfo.environment["MS_TEST_SECOND"] == "1" {
+            XCTAssertTrue(holds(element("picker-account-claude@second"), "Week 81% left"), app.debugDescription)
+        }
         // Terminal only starts with nothing of an agent's.
         button("picker-terminal").tap()
         XCTAssertFalse(element("new-tab-arguments").exists || element("new-tab-model").exists, app.debugDescription)
@@ -5129,44 +5131,28 @@ final class Flows: XCTestCase {
     }
 
     /// What was last started (0.27): a start made on the computer is what
-    /// Return under "+" opens and what New workspace opens with, profile and
-    /// place, after the phone's next list; a start made here is what the
-    /// computer's list then says (MS_TEST_PROFILES=1, MS_TEST_PROJECTS=1 and
-    /// a program that notes starts, MS_TEST_LAST_START=1).
-    func testWhatWasLastStartedOnTheComputerOpensHereAndAStartHereIsNotedThere() throws {
-        try startProfiles()
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["MS_TEST_PROJECTS"] == "1", environment["MS_TEST_LAST_START"] == "1" else {
-            throw XCTSkip("Use the projects fixture and a program that notes starts (MS_TEST_PROJECTS=1, MS_TEST_LAST_START=1).")
-        }
-        // On the computer, as from its CLI: Claude Code · Work in the project's folder.
-        XCTAssertTrue(computer("share-projects 'From the computer' agent:claude@work", shows: "found=shared"))
-        // Return under "+" opens it.
-        button("workspace-new-tab").tap()
-        let work = element("new-tab-profile-claude@work")
-        XCTAssertTrue(work.waitForExistence(timeout: 8), app.debugDescription)
-        openAgents(as: "Terminal")
-        sleep(2)
-        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
-        XCTAssertTrue(work.waitForNonExistence(timeout: 10), app.debugDescription)
-        let grid = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
-        ).firstMatch
-        XCTAssertTrue(holds(grid, "Stand-in Claude Code in a terminal"), app.debugDescription)
-        XCTAssertTrue(computer("[ $(grep -c work-home ~/started) = 2 ] && echo found=two", shows: "found=two"))
-        // New workspace opens with that profile, in the project's folder.
+    /// New workspace opens with, profile and place, after the phone's next
+    /// list; a start made here is what the computer's list then says
+    /// (MS_TEST_PROFILES=1, MS_TEST_PROJECTS=1 and a program that notes
+    /// starts, MS_TEST_LAST_START=1).
+    func testNewWorkspaceOpensWithWhatWasLastStartedAndAStartHereIsNoted() throws {
+        try startLastStarted()
+        // On the computer, as from its CLI: Claude Code in the project's folder.
+        XCTAssertTrue(computer("share-projects 'From the computer' claude", shows: "found=shared"))
+        // New workspace opens with that profile and that place; this phone
+        // has started nothing, so it would open with a Terminal only.
         showList()
         button("new-workspace").tap()
         let field = element("new-workspace-task")
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
         let chip = element("new-workspace-agent")
-        XCTAssertTrue(labelled(chip, "Claude Code · Work"), chip.debugDescription)
+        XCTAssertTrue(labelled(chip, "Claude Code", exactly: true), chip.debugDescription)
         let place = element("new-workspace-branch")
         XCTAssertTrue(labelled(place, "project folder"), place.debugDescription)
         capture("New workspace, as last started", fold: false)
-        // Started here: Claude Code as it is, on a branch of its own.
-        chooseWorkspaceAgent("claude")
-        XCTAssertEqual(chip.label, "Claude Code")
+        // Started here: Work, on a branch of its own.
+        chooseWorkspaceAgent("claude@work")
+        XCTAssertTrue(labelled(chip, "Claude Code · Work", exactly: true), chip.debugDescription)
         place.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New branch from'")).firstMatch.tap()
         XCTAssertTrue(labelled(place, "New branch from"), place.debugDescription)
@@ -5176,7 +5162,50 @@ final class Flows: XCTestCase {
         button("start-workspace").tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 3))
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 25), app.debugDescription)
-        XCTAssertTrue(computer("sleep 1; last-start claude branch", shows: "found=noted"))
+        XCTAssertTrue(
+            computer(
+                "sleep 1; last-start claude@work branch; find ~ -maxdepth 5 -name '*.started' -exec cat {} +",
+                shows: "found=noted"))
+    }
+
+    /// Return under "+" opens the profile the project was last started
+    /// with, the second row here (as the testing program above).
+    func testReturnUnderPlusOpensWhatTheProjectWasLastStartedWith() throws {
+        try startLastStarted()
+        XCTAssertTrue(computer("share-projects 'From the computer' agent:claude@work", shows: "found=shared"))
+        // The phone's list says it once New workspace opens with it.
+        showList()
+        button("new-workspace").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(labelled(element("new-workspace-agent"), "Claude Code · Work", exactly: true), app.debugDescription)
+        // Put away unstarted.
+        putAway(above: field, until: field)
+        XCTAssertFalse(field.exists, app.debugDescription)
+        openShellWorkspace()
+        connectSimulatedKeyboard()
+        button("workspace-new-tab").tap()
+        let work = element("new-tab-profile-claude@work")
+        XCTAssertTrue(work.waitForExistence(timeout: 8), app.debugDescription)
+        openAgents(as: "Terminal")
+        capture("Plus, as last started", fold: false)
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        let gone = work.waitForNonExistence(timeout: 10)
+        capture("After Return", fold: false)
+        XCTAssertTrue(gone, app.debugDescription)
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(holds(grid, "Stand-in Claude Code in a terminal"), app.debugDescription)
+        XCTAssertTrue(computer("[ $(grep -c work-home ~/started) = 2 ] && echo found=two", shows: "found=two"))
+    }
+
+    private func startLastStarted() throws {
+        try startProfiles()
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["MS_TEST_PROJECTS"] == "1", environment["MS_TEST_LAST_START"] == "1" else {
+            throw XCTSkip("Use the projects fixture and a program that notes starts (MS_TEST_PROJECTS=1, MS_TEST_LAST_START=1).")
+        }
     }
 
     /// Back from a start asked first to the list of "+": the back button
@@ -5190,11 +5219,23 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
-    /// Waits until an element's name holds these words.
-    @discardableResult private func labelled(_ element: XCUIElement, _ words: String, timeout: TimeInterval = 20) -> Bool {
-        XCTWaiter().wait(
-            for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", words), object: element)],
-            timeout: timeout) == .completed
+    /// Puts a sheet away by a drag from its grabber, just above `top`, one
+    /// detent at a time, until `shown` is gone.
+    private func putAway(above top: XCUIElement, until shown: XCUIElement) {
+        for _ in 0..<4 where shown.exists {
+            top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -24))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+            _ = shown.waitForNonExistence(timeout: 2)
+        }
+    }
+
+    /// Waits until an element's name holds these words, or is them.
+    @discardableResult private func labelled(
+        _ element: XCUIElement, _ words: String, exactly: Bool = false, timeout: TimeInterval = 20
+    ) -> Bool {
+        let predicate = NSPredicate(format: exactly ? "label == %@" : "label CONTAINS %@", words)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout)
+            == .completed
     }
 
     /// A chat's chip names the profile it runs in, with what its plan has
@@ -5232,8 +5273,12 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(rings, "Claude Code · Work, Week 81% left"), rings.debugDescription)
         XCTAssertTrue(holds(rings, "Claude Code, Week 24% left"), rings.debugDescription)
         XCTAssertTrue(holds(rings, "Codex, Week used up"), rings.debugDescription)
-        // Second signs in as Work does: one reading, one ring (0.27).
-        XCTAssertFalse((rings.value as? String ?? "").contains("Second"), rings.debugDescription)
+        // Second signs in as Work does: one reading, one ring (0.27;
+        // MS_TEST_SECOND=1, and a program that says whose reading is whose).
+        if ProcessInfo.processInfo.environment["MS_TEST_SECOND"] == "1" {
+            let said = rings.value as? String ?? ""
+            XCTAssertTrue(!said.contains("Second") && said.components(separatedBy: "; ").count == 3, said)
+        }
         capture("The list's rings", fold: false)
         rings.tap()
         XCTAssertTrue(element("usage-claude@work").waitForExistence(timeout: 5), app.debugDescription)
@@ -5304,11 +5349,9 @@ final class Flows: XCTestCase {
         rings.tap()
         XCTAssertTrue(element("usage-claude@work").waitForExistence(timeout: 5), app.debugDescription)
         capture(name + ", usage", fold: false)
-        // By its title: at the largest type a swipe goes to the lower detent first.
-        for _ in 0..<3 where element("usage-claude@work").exists {
-            element("usage-age").swipeDown(velocity: .fast)
-            _ = element("usage-claude@work").waitForNonExistence(timeout: 2)
-        }
+        // By its grabber: at the largest type it goes to the lower detent
+        // first, and on a small phone a swipe in it scrolls.
+        putAway(above: element("usage-age"), until: element("usage-claude@work"))
         XCTAssertTrue(element("usage-claude@work").waitForNonExistence(timeout: 5), app.debugDescription)
         // A new workspace: the chip, and its picker.
         button("new-workspace").tap()

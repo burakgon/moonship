@@ -156,8 +156,11 @@ if [[ "${MS_TEST_PROFILES:-}" == 1 || "${MS_TEST_PROFILES:-}" == 2 ]]; then
         # of its own, with no models.
         rm "$dir/work-home/signed-out"
         printf 'arguments = --chrome\n' >>"$dir/config/profiles"
-        # A second profile of Work's sign-in: one plan reading with it.
-        printf '[claude@second]\nname = Second\nhome = %s/work-home\n' "$dir" >>"$dir/config/profiles"
+        # MS_TEST_SECOND=1: a second profile of Work's sign-in, one plan
+        # reading with it.
+        if [[ "${MS_TEST_SECOND:-}" == 1 ]]; then
+            printf '[claude@second]\nname = Second\nhome = %s/work-home\n' "$dir" >>"$dir/config/profiles"
+        fi
         at() { date -u -v+"$1" +%Y-%m-%dT%H:%M:00+00:00; }
         printf '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"pro","rate_limits_available":true,"rate_limits":{"limits":[{"kind":"five_hour","group":"session","percent":10,"resets_at":"%s","scope":null,"is_active":false},{"kind":"weekly_all","group":"weekly","percent":19,"resets_at":"%s","scope":null,"is_active":true},{"kind":"weekly_scoped","group":"weekly","percent":6,"resets_at":"%s","scope":{"model":{"display_name":"Opus"}},"is_active":false},{"kind":"monthly_all","group":"monthly","percent":71,"scope":null,"is_active":false}]}}}}\n' \
             "$(at 3H)" "$(at 4d)" "$(at 4d)" >"$dir/work-home/usage"
@@ -180,15 +183,17 @@ echo "shared" "$2" | sed 's/^/found=/'
 SHARE
     cat >"$dir/.local/bin/last-start" <<'LAST'
 #!/bin/sh
-# last-start PROFILE PLACE: found=noted where the row of ~/Projects says so.
-moonship projects list | python3 -I -c 'import json, os, sys
+# last-start PROFILE PLACE: found=noted where the row of ~/Projects' own
+# folder says so; what each row says otherwise. From the Core's own
+# projects file, which a Terminal's shell is not told of.
+MOONSHIP_RESTORE="$HOME/state/restore" moonship projects list | python3 -I -c 'import json, os, sys
 folder = os.path.realpath(os.environ["HOME"] + "/Projects")
 whole = json.load(sys.stdin)
 whole = whole.get("workspaceCatalog", whole)
-rows = [w for w in whole["workspaces"] if os.path.realpath(w["folder"]) == folder and w["folder"] == w["root"]]
-last = next((w["lastStart"] for w in rows if "lastStart" in w), None)
-print("last", json.dumps(last))
-if last == {"profile": sys.argv[1], "place": sys.argv[2]}: print("found=noted")' "$@"
+said = [(w.get("name"), w["folder"], w.get("root"), w["lastStart"]) for w in whole["workspaces"] if "lastStart" in w]
+print("computer", json.dumps(whole.get("lastStart")), "rows", json.dumps(said))
+own = [w for w in whole["workspaces"] if os.path.realpath(w["folder"]) == folder == os.path.realpath(w.get("root", w["folder"]))]
+if any(w.get("lastStart") == {"profile": sys.argv[1], "place": sys.argv[2]} for w in own): print("found=noted")' "$@"
 LAST
     chmod 700 "$dir/.local/bin/share-projects" "$dir/.local/bin/last-start"
     fixture_path="$dir/.local/bin:"

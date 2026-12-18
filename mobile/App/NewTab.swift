@@ -30,6 +30,15 @@ struct NewTabSheet: View {
             ScrollView {
                 list.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
+            // Return on a keyboard opens what the project was last started
+            // with, as under "+" on the computer: only where the computer
+            // says it, also once its list comes after the sheet is up;
+            // else the keyboard stays where it is.
+            .background {
+                ReturnKey(active: path.isEmpty && lastStarted != nil) {
+                    if let profile = lastStarted { press(profile) }
+                }
+            }
             .scrollBounceBehavior(.basedOnSize)
             .scrollEdgeEffectHidden(true, for: .all)
             .toolbar(.hidden, for: .navigationBar)
@@ -69,10 +78,7 @@ struct NewTabSheet: View {
             if host.profile.mode == .moonship {
                 heading
                 if let profiles = host.agentProfiles {
-                    // Return on a keyboard opens what the project was last
-                    // started with, as under "+" on the computer.
-                    let last = host.lastStarted(in: host.selectedTerminal?.workspaceFolder).profile
-                    ForEach(profiles) { row($0, first: $0.id == last) }
+                    ForEach(profiles) { row($0) }
                 } else {
                     ForEach(host.installedAgents, id: \.self) { agent in
                         plain(
@@ -151,20 +157,31 @@ struct NewTabSheet: View {
         .buttonStyle(.plain).accessibilityIdentifier(id)
     }
 
+    /// The profile the project in front was last started with, where the
+    /// computer says it and it is still there.
+    private var lastStarted: AgentProfile? {
+        let id = host.lastStarted(in: host.selectedTerminal?.workspaceFolder).profile
+        return host.agentProfiles?.first { $0.id == id }
+    }
+
+    /// A press on a profile's row: it opens at once, as the control says.
+    private func press(_ profile: AgentProfile) {
+        close(nil)
+        host.openAgent(words: AgentStarts.press(profile, chat: chat, canChat: host.canChat(profile.agent)))
+    }
+
     /// An account: its tile, the agent's name and the account's, under them
     /// what a press starts; at its end what its plan has left, and the
     /// button that asks first. At the largest sizes what is left goes under
     /// the name; the button stays a press of its own.
-    private func row(_ profile: AgentProfile, first: Bool) -> some View {
+    private func row(_ profile: AgentProfile) -> some View {
         let words = NewTabRow(profile, plan: host.plans[profile.id], models: host.modelLists[profile.agent])
         let left = host.planLeft(profile)
         let tall = type.isAccessibilitySize
         let off = host.plans[profile.id]?.problem == .signedOut
-        let canChat = host.canChat(profile.agent)
         return HStack(spacing: 0) {
             Button {
-                close(nil)
-                host.openAgent(words: AgentStarts.press(profile, chat: chat, canChat: canChat))
+                press(profile)
             } label: {
                 HStack(spacing: 14) {
                     AgentTile(agent: profile.agent, size: 30 * size.signs).opacity(off ? 0.5 : 1)
@@ -186,8 +203,6 @@ struct NewTabSheet: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            // Only while the list is in front: a form asked first is not bypassed.
-            .keyboardShortcut(first && path.isEmpty ? .defaultAction : nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: profile.title))
             .accessibilityValue(
@@ -328,6 +343,53 @@ struct AskedFirst: View {
                 refusal = ChatWords.local(said)
                 sending = false
             }
+        }
+    }
+}
+
+/// Return on a hardware keyboard in a sheet that has no field: the sheet's
+/// own first responder while it is active, so that the key is the sheet's
+/// and not a line in the Terminal under it. It draws nothing.
+private struct ReturnKey: UIViewRepresentable {
+    let active: Bool
+    let press: () -> Void
+
+    func makeUIView(context: Context) -> Catcher { Catcher() }
+
+    func updateUIView(_ view: Catcher, context: Context) {
+        view.press = press
+        view.active = active
+    }
+
+    final class Catcher: UIView {
+        var press: () -> Void = {}
+        var active = false {
+            didSet { if active != oldValue { take() } }
+        }
+
+        override var canBecomeFirstResponder: Bool { active }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            take()
+        }
+
+        private func take() {
+            if active, window != nil, !isFirstResponder {
+                becomeFirstResponder()
+            } else if !active, isFirstResponder {
+                resignFirstResponder()
+            }
+        }
+
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let plain = presses.contains { press in
+                guard let key = press.key else { return false }
+                return [.keyboardReturnOrEnter, .keypadEnter].contains(key.keyCode)
+                    && key.modifierFlags.isDisjoint(with: [.command, .shift, .alternate, .control])
+            }
+            guard active, plain else { return super.pressesBegan(presses, with: event) }
+            press()
         }
     }
 }

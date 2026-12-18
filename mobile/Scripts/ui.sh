@@ -55,6 +55,9 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
     if [[ "${MS_TEST_PROFILES:-}" == 1 || "${MS_TEST_PROFILES:-}" == 2 ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_PROFILES -string "$MS_TEST_PROFILES" "$tests"
     fi
+    if [[ "${MS_TEST_SECOND:-}" == 1 ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_SECOND -string 1 "$tests"
+    fi
     # The program notes what each project was last started with (0.27).
     if [[ "${MS_TEST_LAST_START:-}" == 1 ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_LAST_START -string 1 "$tests"
