@@ -2039,7 +2039,9 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     let arguments = |app: &mut App, said: &str| app.scene().lines().any(|l| l.starts_with("new-arguments page ") && l.ends_with(&format!(" {said}")));
-    let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
+    // What the agent was started with: a reading of its plan that comes
+    // after it would leave its own words in claude.args.
+    let args = || std::fs::read_to_string(host.0.join("claude.started")).unwrap_or_default();
     // The account's own, which stand under the composer; a press on them
     // opens the picker again. Nothing is typed in it.
     let typed = |app: &mut App| {
@@ -2076,8 +2078,7 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
         }
         let words = format!("Fix the build {n}");
         app.ask(&format!("commit {words}"));
-        // What the agent's list of models was asked with is no start.
-        let _ = std::fs::remove_file(host.0.join("claude.args"));
+        let _ = std::fs::remove_file(host.0.join("claude.started"));
         app.ask(RETURN);
         until(|| args().contains("--chrome"));
         let started = args();

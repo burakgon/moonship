@@ -864,7 +864,8 @@ fn a_start_from_the_wide_picker_changes_nothing_of_its_profile_and_what_its_comp
         until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
         widen_on(app, "Claude Code · Work");
     };
-    let args = || std::fs::read_to_string(there.0.join("claude.args")).unwrap_or_default();
+    // What the agent was started with, not a reading of its plan after it.
+    let args = || std::fs::read_to_string(there.0.join("claude.started")).unwrap_or_default();
 
     // Default: it starts with neither and with its own arguments, as the
     // line said, and the profile names neither once it is there.
