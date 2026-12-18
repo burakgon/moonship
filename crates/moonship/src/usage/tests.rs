@@ -342,6 +342,51 @@ fn the_window_shown_beside_a_start_is_the_fullest_of_those_that_count_its_model(
 }
 
 #[test]
+fn a_reading_is_kept_by_who_is_signed_in_where_the_agent_keeps_its_login() {
+    let dir = std::env::temp_dir().join(format!("ms-usage-login-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (home, work) = (dir.join("home"), dir.join("work"));
+    for folder in [home.join(".codex"), home.join(".gemini/antigravity-cli"), work.clone()] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect::<Vec<_>>();
+    let of = |agent: Agent, pairs: &[(&str, &str)]| login(agent, &env(pairs), Some(&home));
+    let signed = |file: &Path, account: &str| std::fs::write(file, format!(r#"{{"numStartups":7,"oauthAccount":{{"accountUuid":"{account}","emailAddress":"x"}},"projects":{{}}}}"#)).unwrap();
+    // Nobody signed in, or settings that say nothing: no word, as before.
+    assert_eq!(of(Agent::Claude, &[]), "");
+    std::fs::write(home.join(".claude.json"), "{ not json").unwrap();
+    assert_eq!(of(Agent::Claude, &[]), "");
+    // Claude Code: the account its settings name, in the home it is told.
+    signed(&home.join(".claude.json"), "one");
+    signed(&work.join(".claude.json"), "two");
+    let there = work.to_str().unwrap();
+    assert_eq!(of(Agent::Claude, &[]), "one");
+    assert_eq!(of(Agent::Claude, &[("CLAUDE_CONFIG_DIR", there)]), "two");
+    assert_eq!(of(Agent::Claude, &[("HOME", there)]), "two");
+    assert_eq!(of(Agent::Claude, &[("CLAUDE_CONFIG_DIR", "relative")]), "one");
+    // Written again by a Claude Code that runs, the same account is the same word.
+    std::fs::write(home.join(".claude.json"), r#"{"oauthAccount":{"accountUuid":"one"},"numStartups":8}"#).unwrap();
+    assert_eq!(of(Agent::Claude, &[]), "one");
+    // The others: when the file of their login was written, never what it holds.
+    for (agent, file, pairs) in [
+        (Agent::Codex, home.join(".codex/auth.json"), vec![]),
+        (Agent::Codex, work.join("auth.json"), vec![("CODEX_HOME", there)]),
+        (Agent::Antigravity, home.join(".gemini/antigravity-cli/antigravity-oauth-token"), vec![]),
+    ] {
+        assert_eq!(of(agent, &pairs), "", "{agent:?}");
+        std::fs::write(&file, "secret").unwrap();
+        let first = of(agent, &pairs);
+        assert!(!first.is_empty() && !first.contains("secret"), "{first}");
+        assert_eq!(of(agent, &pairs), first);
+        std::fs::write(&file, "another").unwrap();
+        assert_ne!(of(agent, &pairs), first);
+    }
+    // An agent whose plan Moonship does not read.
+    assert_eq!(of(Agent::Pi, &[]), "");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn what_was_read_is_told_again_for_minutes_and_a_reading_that_failed_for_less() {
     assert!(young(1000, 701, true) && !young(1000, 700, true));
     assert!(young(1000, 956, false) && !young(1000, 955, false));

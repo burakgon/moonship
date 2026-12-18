@@ -251,10 +251,35 @@ fn runs(profile: &str) -> Result<Runs, String> {
     Ok(Runs { agent, program, model, env })
 }
 
+/// What changes when another account signs in where `agent` keeps its
+/// login with `env` added to an environment whose home is `home`, so that
+/// what one account had left is never told of the next: for Claude Code the
+/// account its own settings name, for the others when the file of their
+/// login was last written. That file is never opened, and the word is only
+/// a part of the number a reading is kept by.
+fn login(agent: Agent, env: &[(String, String)], home: Option<&Path>) -> String {
+    let last = |name: &str| env.iter().rev().find(|(known, _)| known == name).map(|(_, value)| PathBuf::from(value)).filter(|folder| folder.is_absolute());
+    let home = || last("HOME").or_else(|| home.map(Path::to_owned));
+    let written = |file: PathBuf| std::fs::metadata(file).map(|file| format!("{:?} {}", file.modified().ok(), file.len())).unwrap_or_default();
+    let stamp = match agent {
+        // Its settings are written all day; who is signed in is said in them.
+        Agent::Claude => last("CLAUDE_CONFIG_DIR").or_else(home).and_then(|folder| {
+            let file = folder.join(".claude.json");
+            let text = std::fs::metadata(&file).ok().filter(|file| file.len() < 64 << 20).and_then(|_| std::fs::read_to_string(&file).ok())?;
+            Some(J::parse_agent(&text)?.get("oauthAccount")?.str("accountUuid")?.to_owned())
+        }),
+        Agent::Codex => last("CODEX_HOME").or_else(|| Some(home()?.join(".codex"))).map(|folder| written(folder.join("auth.json"))),
+        Agent::Antigravity => home().map(|home| written(home.join(".gemini/antigravity-cli/antigravity-oauth-token"))),
+        _ => None,
+    };
+    stamp.unwrap_or_default()
+}
+
 /// What the plan behind `profile` has left on this computer, as `answer`
 /// writes it. What was read in the last minutes is told again unless
 /// `fresh`; it is kept by what runs the agent, its program and what its
-/// environment adds, so that two profiles of one account are one reading.
+/// environment adds, so that two profiles of one account are one reading,
+/// and by who is signed in there, so that another account is another.
 /// Blocks for seconds, as `read`.
 pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     use std::os::unix::fs::DirBuilderExt;
@@ -274,7 +299,8 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     }
     // A variable may be a key: the file is named by a number of them.
     let mut key = 0xcbf2_9ce4_8422_2325_u64;
-    let parts = [runs.agent.name(), &runs.program].into_iter().chain(runs.env.iter().flat_map(|(name, value)| [name.as_str(), value.as_str()]));
+    let login = login(runs.agent, &runs.env, std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()).as_deref());
+    let parts = [runs.agent.name(), &runs.program, &login].into_iter().chain(runs.env.iter().flat_map(|(name, value)| [name.as_str(), value.as_str()]));
     for byte in parts.flat_map(|part| part.bytes().chain([0])) {
         key = (key ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }

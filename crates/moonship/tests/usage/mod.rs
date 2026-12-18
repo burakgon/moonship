@@ -151,6 +151,19 @@ fn a_profile_is_asked_by_its_own_program_in_its_own_home_and_what_was_read_is_ke
     let lines = asked(&ms, &["--kept"]);
     assert!(lines.starts_with("Claude Code         Max  week 24% left, resets ") && lines.contains("\nClaude Code · Work  Max  week 24% left, resets "), "{lines}");
     assert_eq!(homes().len(), 5);
+    // Another account signs in in the same home: what the first had left
+    // is not told of it, and each account's own reading is kept for minutes.
+    let signed = |account: &str| std::fs::write(ms.dir.join("home/.claude.json"), format!(r#"{{"oauthAccount":{{"accountUuid":"{account}"}}}}"#)).unwrap();
+    for (account, read) in [("one", 6), ("one", 6), ("two", 7), ("two", 7), ("one", 7)] {
+        signed(account);
+        asked(&ms, &["--json", "--kept", "claude"]);
+        assert_eq!(homes().len(), read, "{account}: {:?}", homes());
+    }
+    // Signed out again, what was read before anybody signed in will do.
+    std::fs::remove_file(ms.dir.join("home/.claude.json")).unwrap();
+    asked(&ms, &["--json", "--kept", "claude"]);
+    assert_eq!(homes().len(), 7);
+    assert_eq!(homes().iter().filter(|home| **home == work).count(), 3);
     ms.ok(&["close", &terminal]);
     nothing_left(&ms);
 }
