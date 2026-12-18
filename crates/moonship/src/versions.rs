@@ -620,6 +620,10 @@ pub fn and(titles: &[String]) -> String {
 /// `profiles`, one after another: `update:codex,pi@work`.
 pub const UPDATE: &str = "update:";
 
+/// The title an update's Terminal takes once its updates ended, while it
+/// waits for Return: its name stays what the person sees.
+pub const ENDED: &str = "Update ended";
+
 /// What a Core runs for `update:codex,pi`, its own program `exe` updating
 /// those profiles' agents in a Terminal the person sees, and the
 /// Terminal's name: "Update Codex and Pi". None for any other start.
@@ -782,6 +786,9 @@ fn here(ids: &[&str], releases: Option<&str>) {
         }
     }
     println!();
+    // Its work is over, however it went: the title tells a window that
+    // it only waits for Return now, and updates nothing.
+    print!("\x1b]2;{ENDED}\x07");
     println!("Press Return to close.");
     let _ = std::io::stdin().read_line(&mut String::new());
 }

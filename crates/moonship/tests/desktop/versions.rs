@@ -184,6 +184,39 @@ fn a_row_that_is_behind_is_updated_in_a_terminal_in_front_and_then_tells_the_new
 }
 
 #[test]
+fn an_update_that_failed_is_over_while_its_terminal_still_waits_for_return() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    app.ask("focus in");
+    bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    std::fs::write(host.0.join("update-asks"), "").unwrap();
+    std::fs::write(host.0.join("update-fails"), "").unwrap();
+    let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
+    shows(&host, &id, "Update now? [y/N]");
+    bar_says(&mut app, None);
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 · Updating…");
+    // Its updater fails. The Terminal tells so and waits for Return, but
+    // the update is over: the row is behind again with its button, and the
+    // bar counts it again, while the Terminal stays open.
+    host.ok(&["write", &id, "y\r"]);
+    shows(&host, &id, "Press Return to close.");
+    assert!(screen(&host, &id).contains("The update did not finish (exit 1)."), "{}", screen(&host, &id));
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    see(&mut app, "\nbutton agents-update local.codex ");
+    assert!(!app.scene().contains("agents-updating local.codex"), "{}", app.scene());
+    bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
+    assert!(tabs(&host).contains(&id), "{:?}", tabs(&host));
+    host.ok(&["write", &id, "\r"]);
+    host.run(&["wait", &id]);
+    assert_eq!(updates(&host.0), [format!("codex update codex={}/.codex note=none", host.0.display())]);
+    answered(&host);
+}
+
+#[test]
 fn a_command_that_is_the_persons_is_copied_as_it_is_told() {
     let host = Client::new();
     pi(&host.0);
