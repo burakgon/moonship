@@ -61,8 +61,8 @@ done
 /// Antigravity, signed out: it lists no model and tells no plan.
 const AGY: &str = "#!/bin/sh\ncase \"$1\" in --version) echo 1.6.0; exit 0;; models) exit 1;; usage) echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1;; esac\nexec cat\n";
 
-/// The lab on `home`, as the clock says `now`: Claude Code 12% left and
-/// Work 81%, both current; Codex 59% and behind, which Moonship updates;
+/// The lab on `home`, as the clock says `now`: Claude Code's Personal 12%
+/// left and Work 81%, both current; Codex 59% and behind, which Moonship updates;
 /// Pi on its own key and behind, whose command is the person's; Antigravity
 /// signed out; OpenCode not installed.
 fn lab(home: &Path, now: u64) {
@@ -89,7 +89,7 @@ fn lab(home: &Path, now: u64) {
     program(&home.join(".local/bin/agy"), AGY);
     std::fs::create_dir_all(home.join(".config/moonship/homes/claude-work")).unwrap();
     std::fs::create_dir_all(home.join("config")).unwrap();
-    let profiles = "[claude]\nenvironment = USED=88\n\n[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nenvironment = USED=19\nmodel = claude-opus-5-5\neffort = high\narguments = --chrome\n";
+    let profiles = "[claude]\nname = Personal\nenvironment = USED=88\n\n[claude@work]\nname = Work\nhome = ~/.config/moonship/homes/claude-work\nenvironment = USED=19\nmodel = claude-opus-5-5\neffort = high\narguments = --chrome\n";
     std::fs::write(home.join("config/profiles"), profiles).unwrap();
 }
 
@@ -256,6 +256,15 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     picture(&mut app, &dir, &named("bar"));
 }
 
+/// Writes `value` in place of what Arguments has, and keeps it with
+/// Return.
+fn keep_arguments(app: &mut App, value: &str) {
+    app.click("agents-field arguments");
+    app.ask("command 21");
+    app.ask(&format!("commit {value}"));
+    send_key(app, RETURN, 0);
+}
+
 /// The windows of `profile` the page shows, as the seam tells them: what
 /// each has left, its pace where it has one, and when it starts anew.
 fn windows(app: &mut App, start: &str) -> Vec<String> {
@@ -281,7 +290,7 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
         format!("{}{}", words[1], if line.contains(" pressed") { " pressed" } else { "" })
     }).collect();
     assert_eq!(blocks, ["local.claude", "local.claude@work pressed", "local.codex"], "{}", app.scene());
-    assert!(line(&mut app, "usage-block local.claude ").ends_with(" | Claude Code | Max"), "{}", app.scene());
+    assert!(line(&mut app, "usage-block local.claude ").ends_with(" | Claude Code · Personal | Max"), "{}", app.scene());
     assert!(line(&mut app, "usage-block local.codex ").ends_with(" | Codex | Plus"), "{}", app.scene());
     // Each window as the page says it, with its pace by the clock.
     let work = windows(&mut app, "usage-window local.claude@work ");
@@ -388,6 +397,25 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     app.ask("commit --chrome --verbose");
     app.click("agents-account local.claude@work");
     until(|| profiles_file(&host.0).contains("\narguments = --chrome --verbose\n"));
+    // Typed as a Turkish Q keyboard sends them: { } and $ with Option, and
+    // ^ with its dead key.
+    app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    app.click("agents-field arguments");
+    app.ask("command 21");
+    app.ask("commit --append-system-prompt=");
+    for (code, typed, base) in [(0x1a, "{", "7"), (0x15, "$", "4"), (0x1d, "}", "0")] {
+        for kind in ["down", "up"] {
+            let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+            app.ask(&format!("key {kind} {code:x} {:x} {} {} {}", 1 << 19, hex(typed), hex(base), hex(base)));
+        }
+    }
+    app.ask("mark 1 ^");
+    app.ask("commit ^");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\narguments = --append-system-prompt={$}^\n"));
+    holds(&mut app, "agents-field arguments ", " | --append-system-prompt={$}^");
+    keep_arguments(&mut app, "--chrome --verbose");
+    until(|| profiles_file(&host.0).contains("\narguments = --chrome --verbose\n"));
     // Esc puts back what the field had, and leaves it, before the page.
     app.click("agents-field arguments");
     app.ask("commit  --typo");
@@ -483,7 +511,9 @@ fn update_all_asks_first_while_an_agent_is_at_work_and_each_version_says_its_sta
     see(&mut app, "\nbutton agents-copy local.pi ");
     assert!(!app.scene().contains("\nbutton agents-update local.pi "), "{}", app.scene());
     app.click("agents-missing local.opencode");
-    see(&mut app, "\nagents-says local.opencode | OpenCode is not installed on this Mac.");
+    let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    see(&mut app, &format!("\nagents-says local.opencode | OpenCode is not installed on {place}."));
+    assert_eq!(state(&mut app, "local.opencode", "agents-missing"), " | not installed");
     // Update 1 agent: Codex alone, for Pi's command is the person's.
     reads(&mut app, "button agents-update-all local ", " | Update 1 agent");
     // A Codex at work: asked first.

@@ -142,6 +142,9 @@ enum Part {
     /// A window of the chosen account's reading, by its place.
     Window(usize),
     Label(String),
+    /// The version at the top of the detail, and what is said of it.
+    Version(String),
+    State(String, Ink),
     Button(Spot, String, Look),
     Field(Control, &'static str),
     Select(Control, String, Option<Agent>),
@@ -249,7 +252,9 @@ impl Layout {
 
     /// Where a row's Sign in… stands, where its account is signed out.
     fn row_sign_in(&self, page: &Agents, id: &str, r: Rect) -> Option<Rect> {
-        if self.tiles || !matches!(page.reading(id), Some(Told::Problem(Problem::SignedOut))) {
+        // In a list narrowed, the row's name keeps the room: the detail
+        // has the button.
+        if self.tiles || self.list.width < self.px(LIST) || !matches!(page.reading(id), Some(Told::Problem(Problem::SignedOut))) {
             return None;
         }
         let (w, h) = (self.button_wide("Sign in…"), self.px(24.));
@@ -267,6 +272,15 @@ impl Layout {
     fn button_wide(&self, words: &str) -> i32 {
         wide(Style::Entry, words, self.scale()) + self.px(22.)
     }
+}
+
+/// `path` as it fits in `room`: whole, or its last parts after "…/".
+fn fit_path(path: &str, style: Style, room: i32, scale: f64) -> String {
+    if wide(style, path, scale) <= room {
+        return path.to_owned();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..parts.len()).map(|from| format!("…/{}", parts[from..].join("/"))).find(|short| wide(style, short, scale) <= room).unwrap_or_else(|| path.to_owned())
 }
 
 fn wide(style: Style, text: &str, scale: f64) -> i32 {
@@ -335,6 +349,28 @@ impl Agents {
         };
         let version = section.end(profile).words();
         [how, version].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// A row's second line, then in fewer words for where the whole has
+    /// no room: the version alone, then the installed one alone, as the
+    /// row's dot tells there is a newer.
+    fn second_lines(&self, section: &Section, pick: &Pick) -> Vec<String> {
+        let mut lines = vec![self.second_line(section, pick)];
+        match pick {
+            Pick::Missing(_) => lines.push("Not installed".to_owned()),
+            Pick::Profile(id) => {
+                let Some(profile) = section.profile(id) else { return lines };
+                let end = section.end(profile);
+                let version = end.words();
+                if !version.is_empty() {
+                    lines.push(version);
+                }
+                if let End::Behind { installed, .. } = end {
+                    lines.push(installed);
+                }
+            }
+        }
+        lines
     }
 
     /// What stands at a row's end: what is left of the window its computer
@@ -507,14 +543,23 @@ impl Agents {
             end -= w + px(10.);
         }
         if !program.is_empty() {
-            // How it was installed is short, and kept: a long path gives way.
-            let how = if how.is_empty() { String::new() } else { format!("· {how}") };
-            let how_w = if how.is_empty() { 0 } else { (wide(Style::Message, &how, scale) + px(8.)).min((end - line.x).max(0) / 2) };
-            let path_w = wide(Style::Mono, &program, scale).min((end - line.x - how_w).max(0));
-            parts.push((Part::Words(program, Ink::Tertiary, Style::Mono), Rect { width: path_w, ..line }));
-            if !how.is_empty() {
-                let x = line.x + path_w + px(8.);
-                parts.push((Part::Words(how, Ink::Tertiary, Style::Message), Rect { x, width: (how_w - px(8.)).max(0), ..line }));
+            // How it was installed is short, and kept whole: a long path
+            // gives way to its last parts, and where too little is left of
+            // it, goes.
+            let room = (end - line.x).max(0);
+            let dotted = if how.is_empty() { String::new() } else { format!("· {how}") };
+            let how_w = if how.is_empty() { 0 } else { wide(Style::Message, &dotted, scale) + px(8.) };
+            if room - how_w >= px(90.) {
+                let program = fit_path(&program, Style::Mono, room - how_w, scale);
+                let path_w = wide(Style::Mono, &program, scale).min(room - how_w);
+                parts.push((Part::Words(program, Ink::Tertiary, Style::Mono), Rect { width: path_w, ..line }));
+                if !how.is_empty() {
+                    parts.push((Part::Words(dotted, Ink::Tertiary, Style::Message), Rect { x: line.x + path_w + px(8.), width: how_w - px(8.), ..line }));
+                }
+            } else if !how.is_empty() {
+                let mut how = how.to_owned();
+                how[..1].make_ascii_uppercase();
+                parts.push((Part::Words(how, Ink::Tertiary, Style::Message), Rect { width: room, ..line }));
             }
         }
         parts
@@ -525,9 +570,15 @@ impl Agents {
         let px = |n: f64| (n * scale).round() as i32;
         let mut parts: Vec<(Part, Rect)> = Vec::new();
         let mut y = r.y;
-        // As wide as its widest label, where there is room for that.
-        let widest = ["Name", "Sign-in", "Model and effort", "Arguments", "Agent"].iter().map(|label| wide(Style::Quiet, label, scale)).max().unwrap_or(0);
-        let label_w = (widest + px(12.)).clamp(px(80.), px(140.)).min(px((f64::from(r.width) / scale * 0.3).max(80.)));
+        // 140 points, as the mock-up's; where a quarter of the detail is
+        // less, as wide as its widest label while that is under a third.
+        let quarter = f64::from(r.width) / scale * 0.25;
+        let label_w = if quarter >= 140. {
+            px(140.)
+        } else {
+            let widest = ["Name", "Sign-in", "Model and effort", "Arguments", "Agent"].iter().map(|label| wide(Style::Quiet, label, scale)).max().unwrap_or(0);
+            (widest + px(4.)).max(px(quarter.max(80.))).min(px((quarter * 4. / 3.).max(80.)))
+        };
         let value_x = r.x + label_w + px(12.);
         let value_w = (r.x + r.width - value_x).max(0);
         // A row of the account's settings: its label, and where its value
@@ -597,7 +648,7 @@ impl Agents {
         let profile = match &self.chosen {
             Some(Pick::Missing(agent)) => {
                 let state = Rect { x: r.x + r.width - wide(Style::Entry, MISSING, scale), y, width: wide(Style::Entry, MISSING, scale), height: px(TILE) };
-                parts.push((Part::Words(MISSING.to_owned(), Ink::Tertiary, Style::Entry), state));
+                parts.push((Part::State(MISSING.to_owned(), Ink::Tertiary), state));
                 top(&mut parts, &mut y, Some(*agent), true, agent.title().to_owned(), String::new(), state.x);
                 y += px(10.);
                 line(&mut parts, &mut y, r.x, format!("{} is not installed on {}.", agent.title(), section.place()), Ink::Secondary);
@@ -615,8 +666,17 @@ impl Agents {
             (spot, words)
         });
         let act_w = act.as_ref().map_or(0, |(_, words)| button_w(words) + px(10.));
-        let state_w = state.as_ref().map_or(0, |(words, _)| wide(Style::Entry, words, scale) + px(10.));
-        let version_w = if version.is_empty() { 0 } else { wide(Style::Entry, &version, scale) };
+        let mut state_w = state.as_ref().map_or(0, |(words, _)| wide(Style::Entry, words, scale) + px(10.));
+        let mut version_w = if version.is_empty() { 0 } else { wide(Style::Entry, &version, scale) };
+        // Where even a line of their own has no room for both, the version
+        // as the list says it, `2.1.352 → 2.1.360`.
+        let (mut version, mut state) = (version, state);
+        if act_w + state_w + version_w > r.width - px(TILE + 12.) && matches!(section.end(&profile), End::Behind { .. }) {
+            version = section.end(&profile).words();
+            version_w = wide(Style::Entry, &version, scale);
+            state = None;
+            state_w = 0;
+        }
         // Beside the name where the name keeps 90 points; else on a line of
         // their own under it, whole.
         let after = r.x + px(TILE + 12.);
@@ -632,12 +692,12 @@ impl Agents {
         if let Some((words, ink)) = state {
             let w = state_w - px(10.);
             if right - w >= least {
-                parts.push((Part::Words(words, ink, Style::Entry), Rect { x: right - w, y: line_y, width: w, height: line_h }));
+                parts.push((Part::State(words, ink), Rect { x: right - w, y: line_y, width: w, height: line_h }));
                 right -= w + px(10.);
             }
         }
         if !version.is_empty() && right - version_w >= least {
-            parts.push((Part::Words(version, Ink::Secondary, Style::Entry), Rect { x: right - version_w, y: line_y, width: version_w, height: line_h }));
+            parts.push((Part::Version(version), Rect { x: right - version_w, y: line_y, width: version_w, height: line_h }));
             right -= version_w;
         }
         top(&mut parts, &mut y, Some(profile.agent), false, profile.agent.title().to_owned(), profile.name.clone(), if wrap { r.x + r.width } else { right });
@@ -717,10 +777,13 @@ impl Agents {
             }
         }
         let title = profile.agent.title();
-        let words = match (has_login(profile.agent), profile.home.is_empty(), own) {
-            (true, false, _) => format!("Its own, kept apart from {title}"),
-            (true, true, false) => format!("The same as {title}"),
-            _ => format!("As {title} signs in by itself"),
+        // The sign-in it would otherwise share is that of the agent's own
+        // account, by its name where it has one.
+        let usual = section.profile(profile.agent.name()).filter(|usual| usual.id != profile.id && !usual.name.is_empty()).map_or(title, |usual| usual.name.as_str());
+        let (words, short) = match (has_login(profile.agent), profile.home.is_empty(), own) {
+            (true, false, _) => (format!("Its own, kept apart from {usual}"), "Its own"),
+            (true, true, false) => (format!("The same as {usual}"), "Shared"),
+            _ => (format!("As {title} signs in by itself"), "By itself"),
         };
         let row = set(&mut parts, &mut y, "Sign-in");
         // Where its limits already ask it to sign in, that is the one way.
@@ -732,19 +795,23 @@ impl Agents {
             parts.push((Part::Button(Spot::SignIn(profile.id.clone()), again.to_owned(), Look::Plain), Rect { x: end - again_w, y: row.y + (row.height - px(CONTROL)) / 2, width: again_w, height: px(CONTROL) }));
             end -= again_w + px(12.);
         }
-        parts.push((Part::Words(words, Ink::Label, Style::Quiet), Rect { width: (end - row.x).max(0), ..row }));
+        // Where the sentence has no room, its first words.
+        let room = (end - row.x).max(0);
+        let words = if wide(Style::Quiet, &words, scale) > room { short.to_owned() } else { words };
+        parts.push((Part::Words(words, Ink::Label, Style::Quiet), Rect { width: room, ..row }));
         if has_login(profile.agent) {
             let row = set(&mut parts, &mut y, "");
             let (spot, button, folder) = match profile.home.is_empty() {
                 true => (Spot::OwnLogin(profile.id.clone()), "Give it its own…".to_owned(), home_for(&profile.id)),
-                false => (Spot::SharedLogin(profile.id.clone()), format!("Use {title}'s"), profile.home.clone()),
+                false => (Spot::SharedLogin(profile.id.clone()), format!("Use {usual}'s"), profile.home.clone()),
             };
             let shown = self.on_its_way(Control::Home).map(str::to_owned);
             let w = button_w(&button).min(row.width);
             let b = centred(row, w, CONTROL);
             parts.push((Part::Button(spot, button, if profile.home.is_empty() { Look::Plain } else { Look::Quiet }), b));
             let folder = shown.filter(|shown| !shown.is_empty()).unwrap_or(folder);
-            parts.push((Part::Words(folder, Ink::Tertiary, Style::Code), Rect { x: b.x + w + px(10.), width: (row.x + row.width - b.x - w - px(10.)).max(0), ..row }));
+            let room = (row.x + row.width - b.x - w - px(10.)).max(0);
+            parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x: b.x + w + px(10.), width: room, ..row }));
         }
         if let Some(why) = self.refusal(Control::Home) {
             line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
@@ -770,7 +837,13 @@ impl Agents {
             }
         }
         let row = set(&mut parts, &mut y, "Arguments");
-        parts.push((Part::Field(Control::Arguments, "--chrome"), centred(row, row.width, CONTROL)));
+        // An example of the agent's own where it has one.
+        let example = match profile.agent {
+            Agent::Claude => "--chrome",
+            Agent::Codex => "--search",
+            _ => "",
+        };
+        parts.push((Part::Field(Control::Arguments, example), centred(row, row.width, CONTROL)));
         if let Some(why) = self.refusal(Control::Arguments).or(self.refusal(Control::Remove)) {
             line(&mut parts, &mut y, value_x, why.to_owned(), Ink::Blocked);
         }
@@ -1178,7 +1251,9 @@ impl Agents {
                     p.text(first, &account, Style::Quiet, Align::Start, if dim { c.tertiary } else { c.label });
                 }
             }
-            p.text(second, &self.second_line(section, pick), Style::Message, Align::Start, c.tertiary);
+            let lines = self.second_lines(section, pick);
+            let said = lines.iter().find(|said| wide(Style::Message, said, scale) <= second.width).or(lines.last()).cloned().unwrap_or_default();
+            p.text(second, &said, Style::Message, Align::Start, c.tertiary);
         }
         p.marks.push(Mark::Clip(None));
         if let Some(r) = layout.add {
@@ -1215,6 +1290,8 @@ impl Agents {
                     }
                 }
                 Part::Words(words, ink, style) => p.text(*r, &visible(words), *style, Align::Start, ink_of(*ink, theme)),
+                Part::Version(words) => p.text(*r, words, Style::Entry, Align::Start, c.secondary),
+                Part::State(words, ink) => p.text(*r, words, Style::Entry, Align::Start, ink_of(*ink, theme)),
                 Part::Caption(words) => p.text(*r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
                 Part::Window(at) => {
                     if let Some(Told::Left(usage, _)) = &told
@@ -1360,10 +1437,24 @@ impl Agents {
             let _ = writeln!(out, "agents-question remove {computer}.{id} | Remove {title}?");
         } else if let Some(profile) = self.chosen_profile() {
             let _ = writeln!(out, "agents-detail {name} | {}", profile.title);
-            let (version, state, _) = version_parts(section, profile);
-            if !version.is_empty() || state.is_some() {
-                let _ = writeln!(out, "agents-version {name} | {version} | {}", state.map(|(words, _)| words).unwrap_or_default());
-            }
+        }
+        // The version and what is said of it as they are laid out: none
+        // that has no room.
+        let version = layout.parts.iter().find_map(|(part, r)| match part {
+            Part::Version(words) => Some((words.as_str(), *r)),
+            _ => None,
+        });
+        let state = layout.parts.iter().find_map(|(part, r)| match part {
+            Part::State(words, _) => Some((words.as_str(), *r)),
+            _ => None,
+        });
+        if version.is_some() || state.is_some() {
+            let r = match (version, state) {
+                (Some((_, a)), Some((_, b))) => Rect { x: a.x.min(b.x), y: a.y.min(b.y), width: (a.x + a.width).max(b.x + b.width) - a.x.min(b.x), height: (a.y + a.height).max(b.y + b.height) - a.y.min(b.y) },
+                (Some((_, r)), None) | (None, Some((_, r))) => r,
+                (None, None) => unreachable!(),
+            };
+            let _ = writeln!(out, "agents-version {name} {r} | {} | {}", version.map_or("", |(words, _)| words), state.map_or("", |(words, _)| words));
         }
         let told = self.chosen_id().and_then(|id| self.reading(id));
         let clock = (limits::now(), new_tab::offset());
@@ -1384,7 +1475,7 @@ impl Agents {
                     };
                     let _ = writeln!(out, "agents-{kind} {name} | {words}");
                 }
-                Part::Label(_) | Part::Rule | Part::Tile(..) | Part::Name(..) => {}
+                Part::Label(_) | Part::Rule | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
                 Part::Button(spot, words, _) => {
                     let pressed = if self.waits(spot) { " pressed" } else if self.was_copied(spot) { " copied" } else { "" };
                     let _ = writeln!(out, "button agents-{} {name} {r}{pressed}{} | {words}", spot.word(), focused(spot));
@@ -1566,5 +1657,19 @@ mod tests {
         assert!(described.contains("\nbutton agents-row-sign-in local.agy "), "{described}");
         assert!(described.contains("\nbutton agents-update-all local ") && described.contains(" | Update 1 agent\n"), "{described}");
         assert!(described.contains("\nagents-tab studio ") && described.contains("\nagents-missing local.opencode "), "{described}");
+        // In fewer words where the row has no room, the last the shortest.
+        let lines = |pick: Pick| page.second_lines(section, &pick);
+        assert_eq!(lines(Pick::Profile("codex".into())), ["Plus · 0.178.0 → 0.179.0", "0.178.0 → 0.179.0", "0.178.0"]);
+        assert_eq!(lines(Pick::Missing(Agent::OpenCode))[1], "Not installed");
+    }
+
+    #[test]
+    fn a_path_without_room_keeps_its_last_parts() {
+        let path = "~/.config/moonship/homes/claude-work";
+        let whole = wide(Style::Code, path, 2.);
+        assert_eq!(fit_path(path, Style::Code, whole, 2.), path);
+        let short = fit_path(path, Style::Code, whole - 2, 2.);
+        assert!(short.starts_with("…/") && short.ends_with("/homes/claude-work") && wide(Style::Code, &short, 2.) < whole, "{short}");
+        assert_eq!(fit_path(path, Style::Code, wide(Style::Code, "…/claude-work", 2.), 2.), "…/claude-work");
     }
 }

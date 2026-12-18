@@ -478,12 +478,12 @@ fn place(scene: &str, start: &str) -> Option<[i32; 4]> {
 #[track_caller]
 fn apart(scene: &str, profile: &str) {
     let page = place(scene, "agents page ").unwrap();
-    let parts: Vec<(&str, [i32; 4])> = ["agents-account", "button agents-sign-in", "button agents-update", "button agents-copy", "agents-field name", "agents-select model"]
+    let parts: Vec<(&str, [i32; 4])> = ["agents-account", "agents-version", "button agents-sign-in", "button agents-update", "button agents-copy", "agents-field name", "agents-select model"]
         .into_iter()
         .filter_map(|kind| Some((kind, place(scene, &format!("{kind} {profile} ")).or_else(|| place(scene, &format!("{kind} ")))?)))
         .filter(|(_, r)| r[2] > 0)
         .collect();
-    assert!(parts.len() >= 3, "{scene}");
+    assert!(parts.len() >= 4 && parts.iter().any(|(kind, _)| *kind == "agents-version"), "{scene}");
     for (at, (kind, r)) in parts.iter().enumerate() {
         assert!(r[0] >= page[0] && r[1] >= page[1] && r[0] + r[2] <= page[0] + page[2] && r[1] + r[3] <= page[1] + page[3], "{kind} out of the page: {scene}");
         for (other, o) in &parts[at + 1..] {
@@ -508,8 +508,10 @@ fn the_version_and_its_button_stay_whole_and_nothing_overlaps_on_the_narrowest_p
         until(|| place(&app.scene(), "agents page ").is_some_and(|page| page[2] <= 2 * width));
         let scene = app.scene();
         apart(&scene, "local.claude");
-        // The version and its button, whole.
-        assert_eq!(version_of(&mut app, "local.claude"), "2.1.352 | 2.1.360 is out", "{scene}");
+        // The version and its button, whole: the newest said apart, or
+        // after an arrow as the list says it where there is no room.
+        let said = version_of(&mut app, "local.claude");
+        assert!(said == "2.1.352 | 2.1.360 is out" || said == "2.1.352 → 2.1.360 | ", "{said:?} {scene}");
         see(&mut app, "\nbutton agents-update local.claude ");
     }
     answered(&host);
