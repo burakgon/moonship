@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "desktop"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "macos",
 ]
 
 [[package]]
 name = "macos"
-version = "0.24.0"
+version = "0.25.0"
 
 [[package]]
 name = "moonship"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "desktop",
  "vt",
@@ -23,11 +23,11 @@ dependencies = [
 
 [[package]]
 name = "moonship-mobile"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "vt",
 ]
 
 [[package]]
 name = "vt"
-version = "0.24.0"
+version = "0.25.0"
