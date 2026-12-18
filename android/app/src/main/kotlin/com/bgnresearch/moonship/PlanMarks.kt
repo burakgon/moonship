@@ -214,9 +214,12 @@ internal fun AgentTile(program: AgentProgram?, size: Dp = 30.dp, modifier: Modif
     }
     Box(modifier.size(size).clip(RoundedCornerShape(size * radius)).background(ground).clearAndSetSemantics {},
         contentAlignment = Alignment.Center) {
-        if (program == null) Text(">_", color = glyph, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
-            fontSize = with(LocalDensity.current) { (size * .4f).toSp() }, maxLines = 1, softWrap = false)
-        else MakerMark(program, size * sign, glyph)
+        if (program == null) {
+            // Its line as tall as the sign, also at the largest text sizes, so that it stays in the middle of the tile.
+            val type = with(LocalDensity.current) { (size * .4f).toSp() }
+            Text(">_", color = glyph, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
+                fontSize = type, lineHeight = type, maxLines = 1, softWrap = false)
+        } else MakerMark(program, size * sign, glyph)
     }
 }
 
