@@ -156,6 +156,11 @@ pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
     }
 }
 
+/// What a profile's plan has left, in a row's words, as read last.
+pub fn left(connection: &super::connection::Connection, profile: &str) -> Option<String> {
+    connection.reading(profile).and_then(|told| row_end(&told, now(), offset())).map(|(words, _)| words)
+}
+
 /// What a profile starts with, as the agent's list of models calls it:
 /// `Fable 5.2 · High`; nothing where it names neither.
 pub fn starts_with(model: &str, effort: &str, models: Option<&[Model]>) -> String {
@@ -170,7 +175,9 @@ pub fn starts_with(model: &str, effort: &str, models: Option<&[Model]>) -> Strin
 /// arguments of this start as one line as it was typed, which the
 /// computer that runs the agent splits.
 pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, line: &str) -> Vec<String> {
-    let mut argv = vec![format!("{}:{}", if chat { "chat" } else { "agent" }, profile.id)];
+    // A chat is named by the agent's chat name: `chat:antigravity@x`.
+    let slug = profile.id.find('@').map_or("", |at| &profile.id[at..]);
+    let mut argv = vec![if chat { format!("chat:{}{slug}", profile.agent.chat_name()) } else { format!("agent:{}", profile.id) }];
     if !model.is_empty() && (model != profile.model || effort != profile.effort) {
         argv.extend(["--model".to_owned(), model.to_owned()]);
         if !effort.is_empty() {
@@ -725,7 +732,7 @@ impl NewTab {
         let Some(profile) = self.offers.profile(options.at) else { return vec![] };
         let Some(models) = self.models(profile.agent) else { return vec![] };
         match line {
-            Line::Model => std::iter::once(("The agent's own choice".to_owned(), options.model.is_empty(), String::new()))
+            Line::Model => std::iter::once(("Default".to_owned(), options.model.is_empty(), String::new()))
                 .chain(models.iter().map(|m| (m.label.clone(), m.id == options.model, m.id.clone())))
                 .collect(),
             Line::Effort => {
@@ -1135,9 +1142,9 @@ impl NewTab {
     fn value_says(&self, options: &Options, line: Line, models: Option<&[Model]>) -> String {
         let model = models.and_then(|models| models.iter().find(|m| m.id == options.model));
         match line {
-            Line::Model if options.model.is_empty() => "The agent's own choice".into(),
+            Line::Model if options.model.is_empty() => "Default".into(),
             Line::Model => model.map_or_else(|| options.model.clone(), |m| m.label.clone()),
-            Line::Effort if options.model.is_empty() => "The agent's own choice".into(),
+            Line::Effort if options.model.is_empty() => "Default".into(),
             Line::Effort if options.effort.is_empty() => "Default".into(),
             Line::Effort => effort_label(&options.effort),
             _ => String::new(),
@@ -1353,6 +1360,11 @@ mod tests {
     fn a_start_says_the_model_and_effort_only_where_they_are_not_the_profiles_and_its_arguments_after_dashes() {
         let [own, work] = [profile("claude", "Claude Code", "claude-fable-5-2", "high"), profile("claude@work", "Claude Code · Work", "", "")];
         assert_eq!(start_words(&own, true, "", "", ""), ["chat:claude"]);
+        // A chat is named by the agent's chat name, a profile's name after it.
+        let [agy, fast] = [profile("agy", "Antigravity", "", ""), profile("agy@fast", "Antigravity · Fast", "", "")];
+        assert_eq!(start_words(&agy, true, "flash", "low", ""), ["chat:antigravity", "--model", "flash", "--effort", "low"]);
+        assert_eq!(start_words(&fast, true, "", "", ""), ["chat:antigravity@fast"]);
+        assert_eq!(start_words(&fast, false, "", "", ""), ["agent:agy@fast"]);
         assert_eq!(start_words(&own, false, "claude-fable-5-2", "high", " "), ["agent:claude"]);
         assert_eq!(start_words(&own, false, "claude-fable-5-2", "low", ""), ["agent:claude", "--model", "claude-fable-5-2", "--effort", "low"]);
         // An effort of none is the model alone.

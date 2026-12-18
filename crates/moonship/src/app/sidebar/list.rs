@@ -603,8 +603,7 @@ impl Bar {
         // One that said nothing is told of by its own name, if the row does
         // not say that already.
         if line == name || line.is_empty() {
-            let agent = self.facts.get(&id).and_then(|facts| crate::app::new_workspace::agent_title(facts.agent()));
-            line = agent.filter(|agent| *agent != name).unwrap_or_default().to_owned();
+            line = self.agent_named(id).filter(|agent| *agent != name).unwrap_or_default().to_owned();
         }
         Agent { terminal: id, icon: self.kind(id), name, shared: 0, line, age: self.age(id), state, inferred: self.guessed(id) }
     }
@@ -1055,8 +1054,10 @@ impl Bar {
                 }
                 Kind::Add(..) => format!("Start something in {}", self.list.entry(place.kind)?.1.project),
                 Kind::Agent(_, _, at) => {
+                    // The profile it runs in, where the row does not say it.
                     let agent = self.list.entry(place.kind)?.1.agents.get(at)?;
-                    if agent.line.is_empty() { agent.name.clone() } else { format!("{} · {}", agent.name, agent.line) }
+                    let profile = self.profile_title(agent.terminal).filter(|title| agent.name != *title && agent.line != *title).unwrap_or_default();
+                    [agent.name.as_str(), &agent.line, profile].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
                 Kind::Helper(_, _, at) => {
                     let helper = self.list.entry(place.kind)?.1.helpers.get(at)?;
@@ -1341,8 +1342,7 @@ impl Bar {
 
     /// The agent in a Terminal by its own name, not by its tab's.
     fn worker(&self, id: u32) -> String {
-        let agent = self.facts.get(&id).and_then(|facts| crate::app::new_workspace::agent_title(facts.agent()));
-        agent.map_or_else(|| self.name(id).into_owned(), str::to_owned)
+        self.agent_named(id).map_or_else(|| self.name(id).into_owned(), str::to_owned)
     }
 
     /// Where the name of a workspace of the computer in front stands.

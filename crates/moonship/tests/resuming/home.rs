@@ -51,10 +51,15 @@ pub fn agent(home: &Path, name: &str) {
 }
 
 /// What the stand-ins were started with, and where: not what a window asks
-/// of them, their models and what their plans have left.
+/// of them, their models and what their plans have left, known by the
+/// words those asks are made with, wherever they ran.
 pub fn started(home: &Path) -> String {
     let all = fs::read_to_string(home.join("started")).unwrap_or_default();
-    let asked = |line: &&str| line.rsplit_once(" in ").is_some_and(|(_, folder)| folder == "/" || folder.contains("/usage-"));
+    let asked = |line: &&str| {
+        line.starts_with("claude -p ") && line.contains(" --no-session-persistence ")
+            || line.starts_with("codex app-server")
+            || line.starts_with("agy usage --json")
+    };
     all.lines().filter(|line| !asked(line)).map(|line| format!("{line}\n")).collect()
 }
 

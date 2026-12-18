@@ -311,7 +311,12 @@ impl Bar {
             Tab::Panes(ids) => {
                 let folder = self.works_in(ids[0]).map(|folder| self.abbreviate(folder)).unwrap_or_default();
                 let title = self.tab_title(&item.tab);
-                Some(if folder.is_empty() { title } else { Cow::Owned(format!("{title} · {folder}")) })
+                // The profile it runs in, where the title does not say it.
+                let profile = self.profile_title(ids[0]).filter(|profile| !title.contains(profile)).unwrap_or_default();
+                if folder.is_empty() && profile.is_empty() {
+                    return Some(title);
+                }
+                Some(Cow::Owned([title.as_ref(), profile, &folder].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")))
             }
             Tab::File(_) => self.document_tip(x, y).map(Cow::Borrowed),
         }

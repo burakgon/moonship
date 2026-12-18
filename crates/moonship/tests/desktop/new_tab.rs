@@ -148,12 +148,12 @@ fn the_options_start_one_with_its_own_model_effort_and_arguments_and_say_what_wa
     see(&mut app, "\nnew-tab-head back ");
     assert!(line(&mut app, "new-tab-head back ").ends_with(" Claude Code | "), "{}", app.scene());
     // A profile that names no model leaves it to the agent: so does the effort.
-    reads(&mut app, "new-tab-line model ", "focused | The agent's own choice");
-    reads(&mut app, "new-tab-line effort ", " off | The agent's own choice");
+    reads(&mut app, "new-tab-line model ", "focused | Default");
+    reads(&mut app, "new-tab-line effort ", " off | Default");
     assert!(line(&mut app, "new-tab-arguments field ").contains(" | "), "{}", app.scene());
     // The models of the agent's list, under the value.
     app.click("new-tab-line model");
-    assert_eq!(app.menu(), ["The agent's own choice", "Haiku 5.5"]);
+    assert_eq!(app.menu(), ["Default", "Haiku 5.5"]);
     app.choose("Haiku 5.5");
     reads(&mut app, "new-tab-line model ", "| Haiku 5.5");
     reads(&mut app, "new-tab-line effort ", " | Default");
@@ -293,4 +293,30 @@ fn a_computer_of_before_profiles_starts_its_agents_as_it_always_did() {
     app.pick("Codex");
     let orbit = pair.there.0.join("Orbit").canonicalize().unwrap();
     until(|| started(&pair.there.0).lines().any(|line| line.starts_with("codex ") && line.ends_with(&format!(" in {}", orbit.display()))));
+}
+
+#[test]
+fn a_row_of_an_agent_in_a_profile_says_the_profiles_title_where_it_says_the_agents() {
+    let host = Client::new();
+    let mut app = window(&host);
+    let out = host.command(&["open", "--", "agent:claude@work"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let row = |app: &mut App| line(app, &format!("agent local.{id} "));
+    // Told nothing yet, it goes by the profile's title.
+    until(|| row(&mut app).ends_with(" Claude Code · Work | "));
+    // Named, its second line says the profile, and so does what is told of
+    // the row and of its tab under the pointer.
+    host.ok(&["rename", &id, "Fix"]);
+    until(|| row(&mut app).ends_with(" Fix | Claude Code · Work"));
+    let place = row(&mut app);
+    let at: Vec<i32> = place.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    app.ask(&format!("mouse move 0 {} {}", at[0] + at[2] / 2, at[1] + at[3] / 2));
+    assert_eq!(app.ask("tip").trim(), "ok Fix · Claude Code · Work");
+    // An agent in its own profile is told of as it always was.
+    let own = host.command(&["open", "--", "agent:codex"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    let own = String::from_utf8(own.stdout).unwrap().trim().to_owned();
+    host.ok(&["rename", &own, "Plan"]);
+    until(|| line(&mut app, &format!("agent local.{own} ")).ends_with(" Plan | Codex"));
+    maybe_save_frame(&mut app, &host.0, "sidebar-profile");
 }

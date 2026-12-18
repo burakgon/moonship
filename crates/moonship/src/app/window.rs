@@ -2733,8 +2733,9 @@ impl Viewer {
         let program = self.program_for(agent.chat_name(), chat);
         let Some(bar) = &self.bar else { return };
         let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
-        // The model and effort chosen on the card for this agent here.
-        let choice = if bar.projects.agent_models { self.connection.told(agent.name()) } else { Default::default() };
+        // The model and effort chosen on the card for this agent on an
+        // earlier computer: one with profiles starts it as its profile says.
+        let choice = if bar.projects.agent_models && bar.projects.profiles.is_none() { self.connection.told(agent.name()) } else { Default::default() };
         if program.starts_with("chat:") {
             // The computer makes its own chat program of the one word.
             argv = vec![program];
@@ -2749,6 +2750,24 @@ impl Viewer {
         }
         if let Some(request) = self.agent_request(workspace, argv, start, env) {
             self.start_terminal(view, request, Some(agent.title()));
+        }
+    }
+
+    /// Opens a profile in a tab of its own, in the workspace given or the
+    /// one in front, as a chat or in a Terminal, with the model and effort
+    /// of `choice` where it names one; the one started last once its
+    /// computer said yes.
+    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, choice: &crate::models::Choice) {
+        let Some(bar) = &self.bar else { return };
+        let workspace = workspace.or_else(|| bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned());
+        let (_, start, env) = self.connection.shell(&self.settings);
+        let mut argv = super::new_tab::start_words(profile, chat, "", "", "");
+        argv.extend(crate::chat::told(choice));
+        let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
+        self.set_aside();
+        let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
+        if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
+            self.opening_failed(view, "Could not open terminal.");
         }
     }
 
@@ -3851,6 +3870,8 @@ impl Viewer {
             },
             ["badge"] => reply_text(&if self.badge > 0 { self.badge.to_string() } else { String::new() }),
             ["text-cursor"] => reply_text(&view.text_cursor().map(|pixels| pixels.to_string()).join(" ")),
+            // What is told of what the pointer rests on in the list and the tabs.
+            ["tip"] => reply_text(&self.bar.as_ref().and_then(Bar::tip).unwrap_or_default()),
             ["pointer"] => reply_text(match self.pointer {
                 Pointer::Arrow => "arrow",
                 Pointer::Text => "text",
