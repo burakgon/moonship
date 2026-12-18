@@ -1194,8 +1194,18 @@ impl AgentPicker {
             (true, true) => agent_high + options_high + px(ARGUMENTS),
         };
         let natural = px(FIND) + middle + px(FOOT);
-        // Four rows of its list in sight, under the head and over the foot.
-        let least = (px(FIND) + px(PAD) + heading + px(ROW + GAP) * 4 + px(FOOT)).min(natural);
+        // Four rows of its list in sight, with a rule among them where
+        // there is one, under the head and over the foot.
+        let four: i32 = lines
+            .iter()
+            .scan(0, |rows, line| {
+                (*rows < 4).then(|| {
+                    *rows += i32::from(matches!(line, Line::Row(_) | Line::Missing));
+                    tall(line)
+                })
+            })
+            .sum();
+        let least = (px(FIND) + px(PAD) + heading + four + px(FOOT)).min(natural);
         let (y, most) = self.place(natural, least, size, scale);
         // While a filter is typed, as high as what it found, its top where
         // it is.

@@ -18,6 +18,12 @@ const UP: u16 = 0x7e;
 /// Work, signed in in a folder of its own, whose program tells what its
 /// plan has left and which adds an argument of its own, and Codex.
 fn window(host: &Client) -> App {
+    set_up(host);
+    start(host)
+}
+
+/// The computer of `window`: Claude Code with Work, Codex, a Terminal.
+fn set_up(host: &Client) {
     claude(&host.0);
     agent(&host.0, "codex");
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
@@ -26,6 +32,9 @@ fn window(host: &Client) -> App {
     std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     std::fs::write(host.0.join("config/profiles"), work).unwrap();
     terminal_in(host, "Orbit", "Shell");
+}
+
+fn start(host: &Client) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
@@ -175,8 +184,11 @@ fn long_and_keys(host: &Client) {
 #[test]
 fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doors_open_agents_on_it() {
     let host = Client::new();
-    let mut app = window(&host);
+    // Written before the window lists its computer's profiles: an open
+    // picker is told them anew only with the list, which nothing here asks.
+    set_up(&host);
     long_and_keys(&host);
+    let mut app = start(&host);
     choose(&mut app, "claude@work claude-haiku-5-5 high");
     until(|| rows(&mut app).iter().any(|row| row == "Codex · Keys"));
     // Work: its arguments in a word, whole; at the end of the line Edit
@@ -619,7 +631,7 @@ fn told_through(app: &mut App, size: [i32; 2]) -> (std::collections::BTreeSet<St
     const MIDDLE: [&str; 6] = ["pick ", "picker-model ", "picker-effort ", "button picker-add ", "picker-starts line ", "button picker-edit "];
     const FOOT: [&str; 4] = ["button picker-open ", "button picker-agents ", "picker-open-as ", "picker-find field "];
     let mut told = std::collections::BTreeSet::new();
-    let mut scrolled = None;
+    let mut scrolled = false;
     loop {
         let scene = app.scene();
         let head = scene.lines().find(|l| l.starts_with("agent-picker ")).unwrap_or_else(|| panic!("no picker: {scene}"));
@@ -641,13 +653,15 @@ fn told_through(app: &mut App, size: [i32; 2]) -> (std::collections::BTreeSet<St
                 told.insert(format!("{} {}", words[..2].join(" "), words[6..].join(" ")));
             }
         }
-        let Some((band, now, most)) = scroll else { return (told, false) };
+        let Some((band, now, most)) = scroll else { return (told, scrolled) };
         if now == most {
             return (told, true);
         }
-        assert_ne!(scrolled.as_ref(), Some(&now), "the wheel moved nothing: {scene}");
-        scrolled = Some(now);
+        scrolled = true;
         app.ask(&format!("wheel {} {} -1", band[0] + band[2] / 2, band[1] + band[3] / 2));
+        // Until the wheel moved it: what a reading told can move the card
+        // between the scene read and the wheel.
+        until(|| app.scene().lines().find(|l| l.starts_with("picker-scroll ")).is_none_or(|l| l.split(' ').nth(1) != Some(now.as_str())));
     }
 }
 
