@@ -365,7 +365,7 @@ fn the_agents_card_lists_each_profile_with_its_plan_and_changes_them_on_their_co
     app.click("button new-tab-agents");
     see(&mut app, "\nagents card ");
     assert!(!app.scene().contains("\nnew-tab "));
-    reads(&mut app, "agents-section local ", " | This Mac");
+    reads(&mut app, "agents-section local ", if cfg!(target_os = "macos") { " | This Mac" } else { " | This computer" });
     // The plan and every window, in the same words as the start card's.
     until(|| line(&mut app, "agents-row local.claude@work ").contains(" | Claude Code · Work | Max · Week 24% left · Fable week 14% left · resets "));
     reads(&mut app, "agents-row local.claude ", " | Claude Code | signed out");

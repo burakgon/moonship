@@ -12,7 +12,8 @@ impl Viewer {
         if self.agents_card.take().is_some() {
             return;
         }
-        let here = if cfg!(target_os = "macos") { "This Mac" } else { "This Computer" };
+        // As the list calls it.
+        let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
         let title = |name: &str| if name == "local" { here.to_owned() } else { name.to_owned() };
         let section = |connection: &Connection, bar: &Bar| {
             let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
