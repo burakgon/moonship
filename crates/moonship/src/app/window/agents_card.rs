@@ -26,7 +26,7 @@ impl Viewer {
             }
         }
         sections.sort_by_key(|section| section.computer != "local");
-        self.new_tab_card = None;
+        self.agent_picker = None;
         self.finding = None;
         self.screen = None;
         self.agents_card = Some(Agents::open(sections, &view.waker()));

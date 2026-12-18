@@ -14,19 +14,17 @@ use crate::agents::Agent;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Plain,
-    Dim,
     Warning,
     Error,
 }
 
 /// The ink of a ring or a meter in a tone: the secondary colour, the
-/// tertiary, the "blocked" colour where little is left and the "error"
+/// "blocked" colour where little is left and the "error"
 /// colour where nothing is.
 pub fn stroke(tone: Tone, theme: &Theme) -> Rgb {
     let c = &theme.chrome;
     match tone {
         Tone::Plain => c.secondary,
-        Tone::Dim => c.tertiary,
         Tone::Warning => c.status[2],
         Tone::Error => c.status[4],
     }

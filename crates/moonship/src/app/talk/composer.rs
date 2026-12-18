@@ -448,11 +448,8 @@ impl Composer {
         let held = (account.is_some() || left.is_some()).then(|| text::wide(Style::Quiet, "·") + account.map_or(0., |a| 7. + text::wide(Style::Quiet, a)) + if left.is_some() { 7. + 14. } else { 0. });
         let model_chip_w = |name: &str, effort: Option<&str>, with_held: bool| {
             let arrow = if model_arrow > 0. { 7. + 10. } else { 0. };
-            // Each word is drawn a pixel and a half wider at most than it
-            // measures, as it is rounded: room for that, or a short name
-            // such as "Codex" is cut.
-            let words = 1. + f64::from(u8::from(effort.is_some())) + if with_held && held.is_some() { 1. + f64::from(u8::from(account.is_some())) } else { 0. };
-            8. + if who.is_some() { 16. + 7. } else { 0. } + text::wide(Style::Quiet, name) + effort.map_or(0., |e| 7. + text::wide(Style::Quiet, e)) + held.filter(|_| with_held).map_or(0., |w| 7. + w) + arrow + 8. + words * 1.5 / scale
+            // A point to spare for the rounding of each word to pixels.
+            9. + if who.is_some() { 16. + 7. } else { 0. } + text::wide(Style::Quiet, name) + effort.map_or(0., |e| 7. + text::wide(Style::Quiet, e)) + held.filter(|_| with_held).map_or(0., |w| 7. + w) + arrow + 8.
         };
         let model_name = model_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
         let mode_name = mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
@@ -555,7 +552,9 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
     let c = &t.chrome;
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
-    let wide = |style: Style, words: &str| px(text::wide(style, words)) + 1;
+    // As wide as the chip's width counts them, so that a name that fits is
+    // not cut; each drawn a pixel wider, so that no letter is.
+    let wide = |style: Style, words: &str| px(text::wide(style, words));
     p.fill(r, 8., if lit && !locked { tint(c.label, 0x1c) } else { c.tile });
     let mut x = r.x + px(8.);
     if let Some(who) = who {
@@ -572,12 +571,12 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
         + if left.is_some() { px(7. + 14.) } else { 0 }
         + if locked { 0 } else { px(7. + 10.) };
     let name_w = wide(Style::Quiet, name).min(r.x + r.width - px(8.) - after - x).max(px(10.));
-    p.text(Rect { x, width: name_w, ..r }, name, Style::Quiet, Align::Start, if locked { c.secondary } else { c.label });
+    p.text(Rect { x, width: name_w + 1, ..r }, name, Style::Quiet, Align::Start, if locked { c.secondary } else { c.label });
     x += name_w;
     let word = |p: &mut Paint<'_, '_>, words: &str, ink: [u8; 3], x: &mut i32| {
         *x += px(7.);
         let w = wide(Style::Quiet, words);
-        p.text(Rect { x: *x, width: w, ..r }, words, Style::Quiet, Align::Start, ink);
+        p.text(Rect { x: *x, width: w + 1, ..r }, words, Style::Quiet, Align::Start, ink);
         *x += w;
     };
     if let Some(effort) = effort {
