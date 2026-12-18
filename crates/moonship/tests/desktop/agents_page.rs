@@ -319,6 +319,14 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     picture(&mut app, &dir, &named("agents-form-earlier"));
 }
 
+/// What of the page holds the focus: its kind and its name.
+fn focus_of(app: &mut App) -> String {
+    let scene = app.scene();
+    let line = scene.lines().find(|line| (line.starts_with("agents-") || line.starts_with("button agents-")) && line.split(" | ").next().is_some_and(|head| head.ends_with(" focused") || head.contains(" focused "))).unwrap_or_default();
+    let words: Vec<&str> = line.trim_start_matches("button ").split(' ').take(2).collect();
+    words.join(" ")
+}
+
 /// Leaves the form: Esc asks once where something was typed.
 #[track_caller]
 fn leave_form(app: &mut App) {
@@ -1177,6 +1185,32 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     holds(&mut app, "button agents-form-add local", " | Add and sign in…");
     app.click("button agents-new-sign-in local.claude@work");
     holds(&mut app, "agents-says local.claude@work ", " | Uses the plan Work is signed in to.");
+    // Tab goes through it in the order it is drawn, and Shift-Tab back.
+    app.click("agents-field add");
+    let mut order = vec![focus_of(&mut app)];
+    for _ in 0..9 {
+        send_key(&mut app, TAB, 0);
+        order.push(focus_of(&mut app));
+    }
+    let drawn = [
+        "agents-field add",
+        "agents-new-sign-in local.claude",
+        "agents-new-sign-in local.claude@work",
+        "agents-new-sign-in local.own",
+        "agents-field new-program",
+        "agents-select new-model",
+        "agents-field new-arguments",
+        "agents-add-variable local.claude@work",
+        "agents-form-cancel local.claude@work",
+        "agents-form-add local.claude@work",
+    ];
+    assert_eq!(order, drawn, "{}", app.scene());
+    send_key(&mut app, TAB, 0x20000);
+    assert_eq!(focus_of(&mut app), "agents-form-cancel local.claude@work", "{}", app.scene());
+    // Before the name, the agents.
+    app.click("agents-field add");
+    send_key(&mut app, TAB, 0x20000);
+    assert_eq!(focus_of(&mut app), "agents-new-agent local.agy", "{}", app.scene());
     // Return goes on: the program, then its arguments.
     app.click("agents-field add");
     send_key(&mut app, RETURN, 0);
