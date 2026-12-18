@@ -393,3 +393,27 @@ fn what_was_read_is_told_again_for_minutes_and_a_reading_that_failed_for_less() 
     // A clock set back makes nothing old.
     assert!(young(100, 200, true));
 }
+
+#[test]
+fn a_reading_is_kept_by_the_folder_and_every_other_variable_whatever_program_runs_it() {
+    let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect::<Vec<_>>();
+    let work = kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/work"), ("NOTE", "x")]), "one");
+    // Their order aside, the last of a name winning; HOME and the home's
+    // own variable are the folder, not counted twice.
+    assert_eq!(kept_as(Agent::Claude, &env(&[("NOTE", "y"), ("NOTE", "x"), ("CLAUDE_CONFIG_DIR", "/homes/work")]), "one"), work);
+    assert_eq!(kept_as(Agent::Claude, &env(&[("HOME", "/far"), ("CLAUDE_CONFIG_DIR", "/homes/work"), ("NOTE", "x")]), "one"), work);
+    // Another variable may change who pays: another reading.
+    assert_ne!(kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/work")]), "one"), work);
+    assert_ne!(kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/work"), ("NOTE", "x"), ("ANTHROPIC_API_KEY", "k")]), "one"), work);
+    assert_ne!(kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/work"), ("NOTE", "z")]), "one"), work);
+    // Another folder, another account signed in there, another agent.
+    assert_ne!(kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/other"), ("NOTE", "x")]), "one"), work);
+    assert_ne!(kept_as(Agent::Claude, &env(&[("CLAUDE_CONFIG_DIR", "/homes/work"), ("NOTE", "x")]), "two"), work);
+    assert_ne!(kept_as(Agent::Codex, &env(&[("CODEX_HOME", "/homes/work"), ("NOTE", "x")]), "one"), work);
+    // The agent's usual folder, also where HOME moves it.
+    assert_eq!(kept_as(Agent::Claude, &[], "one"), kept_as(Agent::Claude, &[], "one"));
+    assert_ne!(kept_as(Agent::Claude, &env(&[("HOME", "/far")]), "one"), kept_as(Agent::Claude, &[], "one"));
+    // An agent with no folder of its own: its HOME, and the same rule.
+    assert_ne!(kept_as(Agent::Antigravity, &env(&[("KEY", "a")]), ""), kept_as(Agent::Antigravity, &env(&[("KEY", "b")]), ""));
+    assert_ne!(kept_as(Agent::Antigravity, &env(&[("HOME", "/a")]), ""), kept_as(Agent::Antigravity, &env(&[("HOME", "/b")]), ""));
+}

@@ -110,7 +110,7 @@ pub enum Outcome {
     /// The models of the chosen account, and its efforts.
     Models(Rect),
     Efforts(Rect),
-    SignIn(usize, Profile),
+    SignIn(usize, Box<Profile>),
 }
 
 /// The ink of words.
@@ -921,7 +921,7 @@ impl Agents {
             }
             Spot::RowSignIn(id) | Spot::SignIn(id) => {
                 if let Some(profile) = self.section().and_then(|s| s.profile(&id)).cloned() {
-                    return Outcome::SignIn(section, profile);
+                    return Outcome::SignIn(section, Box::new(profile));
                 }
             }
             Spot::Add => {

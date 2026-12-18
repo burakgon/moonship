@@ -76,7 +76,7 @@ What cannot work is said under the field before anything starts: an open quote, 
 
 From then on it stands beside the first wherever you choose an agent, each with its own plan, so you see which account has room before you start. A row in the list says which account its agent runs in, and so does its tab when you point at it. **Resume a Conversation…** lists the conversations of both, and each goes on in its own.
 
-Moonship holds no key of yours and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, and never changes accounts by itself. **Refresh** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
+Moonship holds no key of yours and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, asks once for profiles that share a sign-in and add the same variables, and never changes accounts by itself. **Refresh** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
 
 A profile can also name another program for its agent, and variables for its environment. It is a few lines of `~/.config/moonship/profiles` on the computer that runs the agent. **Open Profiles File** shows them, and `moonship profiles` reads and changes them:
 
@@ -96,6 +96,10 @@ home = ~/.config/moonship/homes/claude-work
 | With a model, an effort and arguments | `moonship open -- agent:claude@work --model opus --effort high --arguments '--add-dir ../shared'` |
 | The same in a new workspace | `moonship projects create WORKSPACE "Shared" --agent agent:claude@work --model opus --arguments '--add-dir ../shared'` |
 | The same profile as a chat | `moonship open -- chat:claude@work` |
+| Make a profile whole at once | `moonship profiles add claude Nightly program ~/bin/claude-nightly sign-in own model opus` |
+| Make one like another, but for what you say | `moonship profiles add claude "Work 2" like claude@work effort high` |
+| Sign in apart, or as another profile does | `moonship profiles set claude@work sign-in own`, `… sign-in claude@personal` |
+| Add or replace one variable, or take it away | `moonship profiles set claude@work variable HTTPS_PROXY=http://proxy:3128`, `… variable HTTPS_PROXY` |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 
 ### Keep them current

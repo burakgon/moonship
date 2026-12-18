@@ -275,12 +275,42 @@ fn login(agent: Agent, env: &[(String, String)], home: Option<&Path>) -> String 
     stamp.unwrap_or_default()
 }
 
+/// The number a reading of what `agent`'s plan has left is kept by, where
+/// `env` is added to its environment and `login` is who is signed in there:
+/// the folder its agent keeps its own in (its home's variable or `HOME`),
+/// and every other variable it adds, by name and value, the last of a name
+/// winning and their order aside: one may change who pays, as a key of its
+/// own. Whatever program runs it, and how it starts, never matter: two
+/// profiles of one folder that add the same are one reading.
+pub fn kept_as(agent: Agent, env: &[(String, String)], login: &str) -> u64 {
+    let home = crate::profiles::home_variable(agent);
+    let last = |name: &str| env.iter().rev().find(|(known, _)| known == name).map(|(_, value)| value.clone());
+    let folder = match home {
+        Some(_) => crate::profiles::kept_by(agent, env).map(|folder| folder.to_string_lossy().into_owned()),
+        None => last("HOME"),
+    };
+    let mut others: Vec<(&str, String)> = Vec::new();
+    for (name, _) in env.iter().filter(|(name, _)| name != "HOME" && Some(name.as_str()) != home) {
+        if !others.iter().any(|(known, _)| known == name) {
+            others.push((name, last(name).unwrap_or_default()));
+        }
+    }
+    others.sort();
+    let mut key = 0xcbf2_9ce4_8422_2325_u64;
+    let parts = [agent.name(), folder.as_deref().unwrap_or_default(), login].into_iter().chain(others.iter().flat_map(|(name, value)| [*name, value.as_str()]));
+    for byte in parts.flat_map(|part| part.bytes().chain([0])) {
+        key = (key ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    key
+}
+
 /// What the plan behind `profile` has left on this computer, as `answer`
 /// writes it. What was read in the last minutes is told again unless
-/// `fresh`; it is kept by what runs the agent, its program and what its
-/// environment adds, so that two profiles of one account are one reading,
-/// and by who is signed in there, so that another account is another.
-/// Blocks for seconds, as `read`.
+/// `fresh`; it is kept as `kept_as` says, so that two profiles of one
+/// folder that add the same are one reading, and by who is signed in there,
+/// so that another account is another. What went wrong with a program of
+/// its own is told only of a profile that runs that program. Blocks for
+/// seconds, as `read`.
 pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     use std::os::unix::fs::DirBuilderExt;
     let runs = runs(profile)?;
@@ -304,17 +334,19 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
         return Ok(answer(now(), &ask(), &runs.model));
     }
     // A variable may be a key: the file is named by a number of them.
-    let mut key = 0xcbf2_9ce4_8422_2325_u64;
     let login = login(runs.agent, &runs.env, std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()).as_deref());
-    let parts = [runs.agent.name(), &runs.program, &login].into_iter().chain(runs.env.iter().flat_map(|(name, value)| [name.as_str(), value.as_str()]));
-    for byte in parts.flat_map(|part| part.bytes().chain([0])) {
-        key = (key ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
-    }
+    let key = kept_as(runs.agent, &runs.env, &login);
     let (file, asking) = (folder.join(format!("{key:016x}")), folder.join(format!("{key:016x}.asking")));
+    // Read, with the program that was asked: what went wrong with that one,
+    // or what it could not tell, is not the sign-in's, and is told only of
+    // a profile that runs it.
     let kept = || {
         let text = std::fs::read_to_string(&file).ok()?;
-        let (read, told) = text.split_once('\n')?;
-        Some((read.parse::<u64>().ok()?, Usage::parse(told).map(Ok).or_else(|| Problem::parse(told).map(Err))?))
+        let (read, rest) = text.split_once('\n')?;
+        let (program, told) = rest.split_once('\n')?;
+        let told = Usage::parse(told).map(Ok).or_else(|| Problem::parse(told).map(Err))?;
+        let fits = !matches!(told, Err(Problem::Failed(_) | Problem::Unsupported)) || program == runs.program;
+        fits.then_some((read.parse::<u64>().ok()?, told))
     };
     let began = std::time::SystemTime::now();
     if !fresh && let Some((read, told)) = kept().filter(|(read, told)| young(now(), *read, told.is_ok())) {
@@ -350,7 +382,7 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     let told = ask();
     // Its time is when it was told: who waited for it began before.
     let read = now();
-    let text = format!("{read}\n{}", match &told {
+    let text = format!("{read}\n{}\n{}", runs.program, match &told {
         Ok(usage) => usage.json(),
         Err(problem) => problem.json(),
     });
