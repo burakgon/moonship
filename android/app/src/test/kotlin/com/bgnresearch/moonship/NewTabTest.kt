@@ -3,8 +3,11 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.AgentModel
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.PlanReading
 import com.bgnresearch.moonship.bridge.PlanWindow
+import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.io.File
 import java.util.Locale
 import java.util.TimeZone
@@ -38,8 +41,8 @@ class NewTabTest {
     private val models = listOf(AgentModel("opus", "Opus", "high", listOf("low", "high", "xhigh")), AgentModel("haiku", "Haiku", "", listOf("low")),
         AgentModel("sonnet", "Sonnet", "", emptyList()))
 
-    private fun options(profile: AgentProfile, chat: Boolean = false, chosen: ModelPick? = null, models: Boolean = true, arguments: String = "") =
-        AgentStarts.options(profile, chat, chosen ?: AgentStarts.own(profile, models), models, arguments)
+    private fun options(profile: AgentProfile, chat: Boolean = false, chosen: ModelPick? = null, models: Boolean = true) =
+        AgentStarts.options(profile, chat, chosen ?: AgentStarts.own(profile, models), models)
 
     @Test fun theOptionsSayOnlyWhatWasChanged() {
         // Unchanged: the profile's own model and effort are used.
@@ -64,17 +67,13 @@ class NewTabTest {
         assertEquals(listOf("agent:codex", "--model", "gpt-5"), options(codex, chosen = ModelPick("gpt-5")))
     }
 
-    @Test fun argumentsGoAsTheOneLineTypedAndAChatTakesThemOnlyWithClaudeCode() {
-        assertEquals(listOf("agent:claude@work", "--arguments", "--add-dir '/a b'"), options(work, arguments = "  --add-dir '/a b' "))
-        assertEquals(listOf("agent:claude@work", "--model", "haiku", "--effort", "low", "--arguments", "--resume x"),
-            options(work, chosen = ModelPick("haiku", "low"), arguments = "--resume x"))
-        assertEquals(listOf("chat:claude@work", "--arguments", "--chrome"), options(work, chat = true, arguments = "--chrome"))
-        assertEquals(listOf("chat:codex"), options(codex, chat = true, arguments = "--search"))
-        assertEquals(listOf("agent:codex", "--arguments", "--search"), options(codex, arguments = "--search"))
-        assertEquals(listOf("agent:claude@work"), options(work, arguments = "   "))
-        // Back to Default with arguments: both said, and the computer refuses beside it.
-        assertEquals(listOf("agent:claude@work", "--model", "", "--arguments", "--resume x"),
-            options(work, chosen = ModelPick(), arguments = "--resume x"))
+    /** Arguments are the profile's (0.27): a start asked first says none, whatever the profile has, as a chat or not. */
+    @Test fun aStartAskedFirstSendsNoArguments() {
+        assertEquals(listOf("agent:claude@work", "--model", "haiku", "--effort", "low"), options(work, chosen = ModelPick("haiku", "low")))
+        assertEquals(listOf("chat:claude@work"), options(work, chat = true))
+        assertEquals(listOf("agent:claude@work", "--model", ""), options(work, chosen = ModelPick()))
+        for (chat in listOf(true, false)) for (profile in listOf(claude, work, agyWork, codex, pi))
+            assertEquals(false, "--arguments" in options(profile, chat))
     }
 
     @Test fun theEffortGoesWithTheModelAsWhereAWorkspaceIsMade() {
@@ -108,23 +107,78 @@ class NewTabTest {
         assertEquals(ModelPick("flash"), AgentStarts.pick(list, ModelPick(), "flash", AgentProgram.Codex))
         // Said as chosen: both words.
         assertEquals(listOf("agent:agy@work", "--model", "flash", "--effort", "low"),
-            AgentStarts.options(agyWork, false, AgentStarts.pick(list, ModelPick(), "flash", AgentProgram.Antigravity), true, ""))
+            AgentStarts.options(agyWork, false, AgentStarts.pick(list, ModelPick(), "flash", AgentProgram.Antigravity), true))
     }
 
-    /** A row's second line: there for an agent whose plan is asked or a profile that names a model; the model as its id
-     * until the models list names it. */
-    @Test fun aRowHasASecondLineWhereItsPlanIsAskedOrItNamesAModel() {
-        assertEquals(true, AgentStarts.secondLine(claude))
-        assertEquals(true, AgentStarts.secondLine(agyWork))
-        assertEquals(true, AgentStarts.secondLine(AgentProfile("codex", "codex", "Codex")))
-        assertEquals(false, AgentStarts.secondLine(pi))
-        assertEquals(false, AgentStarts.secondLine(AgentProfile("opencode", "opencode", "OpenCode")))
-        assertEquals(true, AgentStarts.secondLine(AgentProfile("pi@fast", "pi", "Pi · Fast", model = "openai/gpt-5")))
+    /** Under a profile's name, what a press starts: its model and effort, the model as its id until the models list names it,
+     * "Default" where it names none, and "Not signed in" where it cannot start. */
+    @Test fun aRowSaysTheProfilesArgumentsAfterWhatAPressStarts() {
+        val plain = AgentProfile("claude@work", "claude", "Claude Code · Work", "Work")
+        assertEquals("Default", AgentStarts.withArguments("Default", plain))
+        val chrome = AgentProfile("claude@work", "claude", "Claude Code · Work", "Work", arguments = " --chrome ")
+        assertEquals("Default · --chrome", AgentStarts.withArguments("Default", chrome))
+        assertEquals("Haiku 5.5 · Low · --chrome", AgentStarts.withArguments("Haiku 5.5 · Low", chrome))
+    }
+
+    @Test fun aRowSaysWhatAPressStarts() {
         assertEquals("opus · High", AgentStarts.startsWith(work, null))
         assertEquals("Opus · High", AgentStarts.startsWith(work, models))
         assertEquals("gpt-5 · Low", AgentStarts.startsWith(codex, models))
         assertEquals("", AgentStarts.startsWith(claude, models))
         assertEquals("", AgentStarts.startsWith(pi, models))
+        assertEquals("Opus · High", AgentStarts.pressStarts(work, null, models, english))
+        assertEquals("Default", AgentStarts.pressStarts(claude, null, models, english))
+        assertEquals("Varsayılan", AgentStarts.pressStarts(pi, null, null, turkish))
+        val out = PlanReading.of("""{"read":1,"problem":"signed out","why":""}""")
+        assertEquals("Not signed in", AgentStarts.pressStarts(work, out, models, english))
+        assertEquals("Giriş yapılmadı", AgentStarts.pressStarts(claude, out, models, turkish))
+        // TalkBack: the plan in 0.25's words, then what a press starts.
+        assertEquals("Week 81% left, Opus · High", AgentStarts.spoken("Week 81% left", PlanLeft.Share(81, PlanInk.Second), "Opus · High"))
+        assertEquals("Its own key, Default", AgentStarts.spoken(null, PlanLeft.Said("Its own key"), "Default"))
+        assertEquals("Default", AgentStarts.spoken(null, PlanLeft.None, "Default"))
+    }
+
+    /** The menus of "Starts with": Default first, then the agent's models and one it does not have; the efforts of the model
+     * chosen, none where it has none, and no Model row for an agent with no models and a profile that names none. */
+    @Test fun startsWithOffersDefaultFirstAndTheEffortsOfTheModelChosen() {
+        val choices = ProfileChoices(work, models, "Default")
+        assertEquals(listOf("", "opus", "haiku", "sonnet"), choices.modelItems(ModelPick("opus", "high")).map { it.id })
+        assertEquals("Default", choices.modelItems(ModelPick())[0].title)
+        assertEquals(listOf("", "low", "high", "xhigh"), choices.effortItems(ModelPick("opus", "high")).map { it.id })
+        assertEquals(listOf("High", "Opus", "Default"), listOf(choices.effortItems(ModelPick("opus"))[2].title, choices.modelValue(ModelPick("opus")),
+            choices.effortValue(ModelPick("opus"))))
+        // No efforts for a model without them, nor for Default.
+        assertEquals(emptyList<MenuChoice>(), choices.effortItems(ModelPick("sonnet")))
+        assertEquals(emptyList<MenuChoice>(), choices.effortItems(ModelPick()))
+        // A model the agent does not list, as its id.
+        assertEquals(listOf("", "opus", "haiku", "sonnet", "gone"), ProfileChoices(work.copy(model = "gone"), models, "Default")
+            .modelItems(ModelPick("gone")).map { it.id })
+        assertEquals("gone", choices.modelValue(ModelPick("gone")))
+        // Until the list is here the agent is taken to have models; an empty list and no model of its own: no Model row.
+        assertEquals(true, ProfileChoices(pi, null, "Default").showsModel)
+        assertEquals(false, ProfileChoices(pi, emptyList(), "Default").showsModel)
+        assertEquals(true, ProfileChoices(pi.copy(model = "openai/gpt-5"), emptyList(), "Default").showsModel)
+        // Another model takes its effort by 0.25's rule.
+        assertEquals(ModelPick("haiku", "low"), choices.choosing("haiku", ModelPick("opus", "low")))
+    }
+
+    /** What a form opens with: the project's last profile and place where that profile is still there, else the computer's,
+     * else as before. "" is a Terminal only, and always there. */
+    @Test fun aFormOpensWithWhatTheProjectOrTheComputerWasLastStartedWith() {
+        fun row(folder: String, root: String, last: LastStart?) = WorkspaceInfo(folder, "p", root, "p", folder, "", emptyList(), lastStart = last)
+        val rows = listOf(row("/p", "/p", LastStart("claude@work", LastStart.Place.Branch)), row("/p/.worktrees/x", "/p", null),
+            row("/q", "/q", LastStart("claude@gone", LastStart.Place.Folder)), row("/r", "/r", LastStart("", LastStart.Place.Folder)),
+            row("/s", "/s", null))
+        val listing = ProjectListing(rows, profiles = listOf(claude, work, codex), lastStart = LastStart("codex"))
+        assertEquals(LastStarted("claude@work", LastStart.Place.Branch), LastStarted.of(listing, "/p"))
+        // A profile that is gone: the computer's, the place still the project's.
+        assertEquals(LastStarted("codex", LastStart.Place.Folder), LastStarted.of(listing, "/q"))
+        assertEquals(LastStarted("", LastStart.Place.Folder), LastStarted.of(listing, "/r"))
+        assertEquals(LastStarted("codex"), LastStarted.of(listing, "/s"))
+        assertEquals(LastStarted("codex"), LastStarted.of(listing, null))
+        // The computer's own gone too, or a computer that notes no starts: as before.
+        assertEquals(LastStarted(), LastStarted.of(ProjectListing(rows, profiles = listOf(claude), lastStart = LastStart("codex")), "/s"))
+        assertEquals(LastStarted(), LastStarted.of(ProjectListing(rows, profiles = null, lastStart = LastStart("codex")), "/p"))
     }
 
     private fun week(used: Double, scope: String = "", kind: PlanWindow.Kind = PlanWindow.Kind.Week, resets: Long? = null) =

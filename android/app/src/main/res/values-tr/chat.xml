@@ -131,4 +131,10 @@
         <item quantity="one">%d resim daha</item>
         <item quantity="other">%d resim daha</item>
     </plurals>
+    <!-- A chat's mode in one word, where its whole words do not fit beside the model's chip. -->
+    <string name="chat_mode_ask">Sor</string>
+    <string name="chat_mode_edit">Düzenle</string>
+    <string name="chat_mode_plan">Plan</string>
+    <string name="chat_mode_auto">Otomatik</string>
+    <string name="chat_mode_bypass">Atla</string>
 </resources>

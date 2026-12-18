@@ -3,9 +3,11 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.AgentModel
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.ModelCatalog
 import com.bgnresearch.moonship.bridge.PlanReading
 import com.bgnresearch.moonship.bridge.PlanWindow
+import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
 import java.text.SimpleDateFormat
@@ -51,6 +53,11 @@ internal object PlanWords {
         if (reading == null) return null
         if (reading.problem == PlanReading.Problem.SignedOut) return words(R.string.plan_signed_out, emptyArray()) to PlanInk.Third
         val window = reading.shown ?: return null
+        return words(window, words)
+    }
+
+    /** A window in the row's words: "Week 24% left", "Week used up". */
+    fun words(window: PlanWindow, words: Words): Pair<String, PlanInk> {
         val name = name(window, words)
         if (window.usedUp) return words(R.string.plan_used_up, arrayOf(name)) to PlanInk.Failed
         return words(R.string.plan_left, arrayOf<Any>(name, window.left)) to ink(window)
@@ -69,9 +76,10 @@ internal object PlanWords {
 }
 
 /** When a window starts anew, in the phone's zone and words: today's as the time alone, this week's with its day, a later one
- * as its date. In Turkish with the ending the time or the month is read with: `Cmt 00:00'da`. */
+ * as its date. In Turkish with the ending the time or the month is read with, `Cmt 00:00'da`, where [ending]: a limit's row
+ * says the time alone. */
 internal object ResetWords {
-    fun at(seconds: Long, nowMillis: Long, zone: TimeZone, locale: Locale, hours24: Boolean): String {
+    fun at(seconds: Long, nowMillis: Long, zone: TimeZone, locale: Locale, hours24: Boolean, ending: Boolean = true): String {
         val turkish = locale.language == "tr"
         val then = Calendar.getInstance(zone, locale).apply { timeInMillis = seconds * 1000 }
         val today = Calendar.getInstance(zone, locale).apply { timeInMillis = nowMillis }
@@ -86,10 +94,10 @@ internal object ResetWords {
             else -> "d MMM"
         }
         val words = SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(Date(seconds * 1000))
-        if (!turkish) return words
-        val ending = if (days > 6) MONTHS[then.get(Calendar.MONTH)]
+        if (!turkish || !ending) return words
+        val end = if (days > 6) MONTHS[then.get(Calendar.MONTH)]
             else read(then.get(Calendar.MINUTE).takeIf { it != 0 } ?: then.get(Calendar.HOUR_OF_DAY))
-        return "$words'$ending"
+        return "$words'$end"
     }
 
     private val MONTHS = listOf("ta", "ta", "ta", "da", "ta", "da", "da", "ta", "de", "de", "da", "ta")
@@ -135,15 +143,10 @@ internal object AgentStarts {
         else -> emptyList()
     }
 
-    /** A chat with another agent than Claude Code takes no arguments. */
-    fun takesArguments(profile: AgentProfile, chat: Boolean) = !chat || profile.program == AgentProgram.Claude
-
-    /** Start from the options: the profile, what was changed of the model and effort, and the arguments as typed. */
-    fun options(profile: AgentProfile, chat: Boolean, chosen: ModelPick, models: Boolean, arguments: String): List<String> {
-        val line = arguments.trim()
-        return listOf(program(profile, chat)) + choice(profile, chosen, models) +
-            if (line.isEmpty() || !takesArguments(profile, chat)) emptyList() else listOf("--arguments", line)
-    }
+    /** Start where it is asked first: the profile, and what was changed of the model and effort. Arguments are the
+     * profile's: a start says none of its own (0.27). */
+    fun options(profile: AgentProfile, chat: Boolean, chosen: ModelPick, models: Boolean): List<String> =
+        listOf(program(profile, chat)) + choice(profile, chosen, models)
 
     /** The model, and the effort that goes with it, once the person chose [id]: the effort chosen where that model has it,
      * else Default. Antigravity names each level of a model as a model of its own, so one level is always said there: the
@@ -166,8 +169,84 @@ internal object AgentStarts {
         return (listOf(model) + listOfNotNull(profile.effort.takeIf { it.isNotEmpty() }?.let(::effortName))).joinToString(" · ")
     }
 
-    /** Whether a profile's row has a second line: where its plan is asked, or it names a model. */
-    fun secondLine(profile: AgentProfile) = profile.program in PLANNED || profile.model.isNotEmpty()
+    /** What a press on a profile's row starts, under its name: the model and effort, or the agent's own choice, "Default";
+     * "Not signed in" where it cannot start. */
+    fun pressStarts(profile: AgentProfile, reading: PlanReading?, models: List<AgentModel>?, words: Words): String = when {
+        reading?.problem == PlanReading.Problem.SignedOut -> words(R.string.not_signed_in, emptyArray())
+        profile.model.isEmpty() -> words(R.string.new_tab_default, emptyArray())
+        else -> startsWith(profile, models)
+    }
+
+    /** A row's second line: what a press starts, then the profile's own arguments, which go with every start; nothing more
+     * where it has none. */
+    fun withArguments(starts: String, profile: AgentProfile): String {
+        val arguments = profile.arguments.trim()
+        return if (arguments.isEmpty()) starts else if (starts.isEmpty()) arguments else "$starts · $arguments"
+    }
+
+    /** What TalkBack hears of a profile's row after its title: the plan in 0.25's words or the short ones, then what a press
+     * starts. */
+    fun spoken(plan: String?, left: PlanLeft, starts: String) =
+        listOfNotNull(plan ?: (left as? PlanLeft.Said)?.words, starts.ifEmpty { null }).joinToString(", ")
+}
+
+/** The model and effort a start of a profile can name, as 0.25's options offered them: Default first, then the agent's list
+ * and a model it does not have; the efforts of the model chosen, with Default where the agent has one. */
+internal class ProfileChoices(val profile: AgentProfile, private val list: List<AgentModel>?, private val default: String) {
+    private val models get() = list.orEmpty()
+    /** Whether the agent has models to choose: until its list is here, it is taken to have. */
+    val hasModels get() = list?.isNotEmpty() ?: true
+    /** No Model row for an agent with no models to choose and a profile that names none. */
+    val showsModel get() = hasModels || profile.model.isNotEmpty()
+
+    fun modelItems(chosen: ModelPick): List<MenuChoice> {
+        val items = mutableListOf(MenuChoice("", default))
+        items += models.map { MenuChoice(it.id, it.title) }
+        for (id in listOf(profile.model, chosen.id)) if (id.isNotEmpty() && items.none { it.id == id }) items += MenuChoice(id, id)
+        return items
+    }
+
+    fun effortItems(chosen: ModelPick): List<MenuChoice> {
+        val model = models.firstOrNull { it.id == chosen.id }?.takeIf { it.efforts.isNotEmpty() } ?: return emptyList()
+        val none = if (AgentStarts.effortDefault(profile.program, model)) listOf(MenuChoice("", default)) else emptyList()
+        return none + model.efforts.map { MenuChoice(it, effortName(it)) }
+    }
+
+    fun modelValue(chosen: ModelPick) = if (chosen.id.isEmpty()) default else models.firstOrNull { it.id == chosen.id }?.title ?: chosen.id
+    fun effortValue(chosen: ModelPick) = if (chosen.effort.isEmpty()) default else effortName(chosen.effort)
+
+    /** Another model: the effort that goes with it by 0.25's rule. */
+    fun choosing(id: String, chosen: ModelPick) = AgentStarts.pick(models, chosen, id, profile.program)
+}
+
+/** One choice of a menu: what it is, and what it says. */
+internal data class MenuChoice(val id: String, val title: String)
+
+/** What a form opens with where nothing was chosen in it (0.27): what the project was last started with, where that profile
+ * is still there; else what the computer last started at all; none, as before, where the computer does not say. */
+internal data class LastStarted(
+    /** A profile's id; "" for a Terminal only. */
+    val profile: String? = null,
+    /** Where the project's last new workspace was made. */
+    val place: LastStart.Place? = null,
+) {
+    companion object {
+        /** [root] is the project's folder. */
+        fun of(listing: ProjectListing, root: String?): LastStarted {
+            val profiles = listing.profiles ?: return LastStarted()
+            fun there(id: String) = id.isEmpty() || profiles.any { it.id == id }
+            val own = root?.let { listing.workspaces.firstOrNull { row -> row.folder == it && row.lastStart != null }?.lastStart }
+            val profile = own?.profile?.takeIf(::there) ?: listing.lastStart?.profile?.takeIf(::there)
+            return LastStarted(profile, own?.place)
+        }
+    }
+}
+
+/** What a start in [folder]'s project opens with, by what the computer noted of its starts. */
+internal fun Computer.lastStarted(folder: String?): LastStarted {
+    val listing = projects.listing
+    val root = folder?.let { listing.workspaces.firstOrNull { row -> row.folder == it }?.root ?: it }
+    return LastStarted.of(listing, root)
 }
 
 /** The profiles "+" offers: of the agents installed there, in the computer's order; none from a computer of before them. */
@@ -191,17 +270,37 @@ internal suspend fun Computer.readProfiles() {
     AgentProfile.answer(text)?.let(projects::profilesRead)
 }
 
-/** Asks what each plan of Claude Code, Codex and Antigravity has left, each on a channel of its own, and keeps each
- * reading; ends when the last is answered. */
-internal suspend fun Computer.readPlans() = coroutineScope {
-    val asked = agentProfiles.orEmpty().filter { it.program in PLANNED }.map { it.id }
-    for (id in asked) launch {
-        val reading = said(Request.usage(id))?.let(PlanReading::of) ?: return@launch
-        plans[id] = reading
+/** Asks what the plan of each profile has left, once for profiles that are one reading, each on a channel of its own:
+ * [fresh], or a reading of the last five minutes. Ends when the last is answered. Pi and OpenCode are told at once that they
+ * tell none. Asked only while the computer is connected. */
+internal suspend fun Computer.readPlans(fresh: Boolean = false) = coroutineScope {
+    if (!interactive) return@coroutineScope
+    for (id in agentProfiles.orEmpty().map { it.usageOf }.distinct()) launch { readPlan(id, fresh) }
+}
+
+/** The plan of one reading, by the id of its first profile. While it is asked, [Computer.askingPlans] holds it; a reading
+ * that cannot be had leaves the last one standing. */
+internal suspend fun Computer.readPlan(id: String, fresh: Boolean = false) {
+    if (!fresh && askingPlans.containsKey(id)) return
+    askingPlans[id] = (askingPlans[id] ?: 0) + 1
+    try {
+        val reading = said(Request.usage(id, fresh))?.let(PlanReading::of) ?: return
+        plans[id] = PlanReading.kept(plans[id], reading)
+    } finally {
+        val left = (askingPlans[id] ?: 1) - 1
+        if (left > 0) askingPlans[id] = left else askingPlans.remove(id)
     }
 }
 
-private val PLANNED = setOf(AgentProgram.Claude, AgentProgram.Codex, AgentProgram.Antigravity)
+/** What a profile's plan had left when last read: the reading it is one with. */
+internal fun Computer.reading(profile: AgentProfile) = plans[profile.usageOf]
+
+/** What a profile's row shows of its plan now. */
+internal fun Computer.planLeft(profile: AgentProfile, words: Words) =
+    PlanLeft.of(reading(profile), profile.program, askingPlans.containsKey(profile.usageOf), words)
+
+/** The computer's clock now, in seconds since 1970; this phone's where the computer has not told its own. */
+internal val Computer.clockNow: Long get() = System.currentTimeMillis() / 1000 + (clockOffset ?: 0L)
 
 /** The models of an agent, asked once a connection. */
 internal suspend fun Computer.readModels(program: AgentProgram) {

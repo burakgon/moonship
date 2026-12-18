@@ -1,7 +1,7 @@
 #!/bin/sh
 # Claude Code for the flows of profiles (run.py's profiles=yes): tells what its plan has left, as the real one answers
-# `get_usage`, signed out where its home has a file `signed-out`; any other start is written down in $HOME/started with its
-# home, and goes on as the engine's chat stand-in.
+# `get_usage`, signed out where its home has a file `signed-out`, else as its file `usage` says where it has one; any other
+# start is written down in $HOME/started with its home, and goes on as the engine's chat stand-in.
 home=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 case " $* " in
 *" --setting-sources "*)
@@ -16,6 +16,8 @@ case " $* " in
         *'"get_usage"'*)
             if [ -e "$home/signed-out" ]; then
                 echo '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":null,"rate_limits_available":false,"rate_limits":null}}}'
+            elif [ -e "$home/usage" ]; then
+                cat "$home/usage"
             else
                 echo '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":null,"limits":[{"kind":"weekly_all","group":"weekly","percent":76,"resets_at":"2026-12-26T21:00:00+00:00","scope":null,"is_active":true},{"kind":"weekly_scoped","group":"weekly","percent":86,"resets_at":"2026-12-26T21:00:00+00:00","scope":{"model":{"display_name":"Fable"}},"is_active":false}]}}}}'
             fi ;;

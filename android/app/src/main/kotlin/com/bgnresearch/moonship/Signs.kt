@@ -51,6 +51,9 @@ internal enum class S(val stroke: List<String>, val fill: List<String> = emptyLi
     Plus(listOf("M8 3.2v9.6", "M3.2 8h9.6")),
     Search(listOf("M11.2 7.1a4.1 4.1 0 1 1-8.2 0a4.1 4.1 0 1 1 8.2 0Z", "M10.2 10.2 13.2 13.2")),
     Back(listOf("m9.4 4.8-3.2 3.2 3.2 3.2")),
+    /** A menu's value: it opens a list up or down. */
+    UpDown(listOf("m5.4 6.4 2.6-2.6 2.6 2.6", "m5.4 9.6 2.6 2.6 2.6-2.6")),
+    Refresh(listOf("M13 8a5 5 0 1 1-1.6-3.7", "M13 3v2.8h-2.8")),
     Panel(listOf("M4.6 3h6.8a2.4 2.4 0 0 1 2.4 2.4v5.2a2.4 2.4 0 0 1-2.4 2.4H4.6a2.4 2.4 0 0 1-2.4-2.4V5.4A2.4 2.4 0 0 1 4.6 3Z", "M9.6 3v10")),
 }
 

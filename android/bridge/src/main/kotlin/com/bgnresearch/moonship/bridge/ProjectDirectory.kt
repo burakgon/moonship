@@ -15,7 +15,34 @@ data class WorkspaceInfo(
     val git: Boolean = branch.isNotEmpty() || root != folder,
     val shared: Boolean = false,
     val deletable: Boolean = false,
+    /** On the row of a project's own folder (0.27): what the project was last started with. */
+    val lastStart: LastStart? = null,
 )
+
+/** What a project, or the whole computer, was last started with (0.27): the profile, "" for a Terminal only, and for a new
+ * workspace the place. Each none where the computer does not say it. */
+data class LastStart(val profile: String? = null, val place: Place? = null) {
+    enum class Place {
+        /** A workspace on a branch of its own. */
+        Branch,
+        /** In the project's folder. */
+        Folder,
+    }
+
+    companion object {
+        /** A word it does not know is left unread, never the list. */
+        fun of(item: Any?): LastStart? {
+            val json = item as? JSONObject ?: return null
+            val profile = (json.opt("profile") as? String)?.takeIf { it.isEmpty() || it.safeLabel(256) && it.none(Char::isWhitespace) }
+            val place = when (json.opt("place")) {
+                "branch" -> Place.Branch
+                "folder" -> Place.Folder
+                else -> null
+            }
+            return LastStart(profile, place)
+        }
+    }
+}
 
 class ProjectListing(
     val workspaces: List<WorkspaceInfo>,
@@ -30,7 +57,13 @@ class ProjectListing(
     /** The agents as they are set up there (0.25), in its order; none from a computer of before profiles, where agents
      * start as they always did. */
     val profiles: List<AgentProfile>? = null,
+    /** The profile last started on the computer at all (0.27); none from a computer that does not note starts. */
+    val lastStart: LastStart? = null,
 ) {
+    /** The same list with other rows or profiles: all else it told stays. */
+    fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles) = ProjectListing(
+        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart)
+
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
         for (workspace in workspaces) for (id in workspace.terminals) verify(put(id, workspace) == null)
@@ -174,14 +207,15 @@ private fun JSONObject.listing(): ProjectListing {
                 },
                 if (has("git")) get("git") as? Boolean ?: throw LinkException(Failure.Invalid)
                 else branch.isNotEmpty() || root != folder,
-                enabled("shared"), enabled("deletable"),
+                enabled("shared"), enabled("deletable"), LastStart.of(opt("lastStart")),
             )
         }
     }
     val tasks = enabled("workspaceTasks")
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
         if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
-        enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null)
+        enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null,
+        LastStart.of(opt("lastStart")))
 }
 
 private fun JSONObject.programs(field: String): List<String> {

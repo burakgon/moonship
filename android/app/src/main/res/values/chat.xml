@@ -131,4 +131,10 @@
         <item quantity="one">%d more picture</item>
         <item quantity="other">%d more pictures</item>
     </plurals>
+    <!-- A chat's mode in one word, where its whole words do not fit beside the model's chip. -->
+    <string name="chat_mode_ask">Ask</string>
+    <string name="chat_mode_edit">Edit</string>
+    <string name="chat_mode_plan">Plan</string>
+    <string name="chat_mode_auto">Auto</string>
+    <string name="chat_mode_bypass">Bypass</string>
 </resources>
