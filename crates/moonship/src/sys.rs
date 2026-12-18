@@ -852,6 +852,21 @@ mod tests {
     }
 
     #[test]
+    fn now_is_told_on_the_clock_of_a_process_s_start() {
+        // Linux tells both to the hundredth of a second; one tick more.
+        const TICK: u64 = 10_000;
+        for _ in 0..20 {
+            let before = now();
+            let mut child = std::process::Command::new("/bin/sleep").arg("1").spawn().unwrap();
+            let started = process(child.id() as Pid).unwrap().started;
+            let after = now();
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(before <= started + TICK && started <= after + TICK, "{before} {started} {after}");
+        }
+    }
+
+    #[test]
     fn a_process_s_environment_tells_its_variables_by_their_whole_names() {
         let kept = b"HOMER=simpson\0HOME=/home/ada\0EMPTY=\0\0LATER=no\0";
         assert_eq!(variable_in(kept, "HOME").as_deref(), Some(&b"/home/ada"[..]));

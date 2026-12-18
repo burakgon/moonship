@@ -199,6 +199,39 @@ fn a_row_that_is_behind_is_updated_in_a_terminal_in_front_and_then_tells_the_new
 }
 
 #[test]
+fn an_update_that_failed_is_over_while_its_terminal_still_waits_for_return() {
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    let mut app = window(&host);
+    app.ask("focus in");
+    bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    std::fs::write(host.0.join("update-asks"), "").unwrap();
+    std::fs::write(host.0.join("update-fails"), "").unwrap();
+    let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
+    shows(&host, &id, "Update now? [y/N]");
+    bar_says(&mut app, None);
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 · Updating…");
+    // Its updater fails. The Terminal tells so and waits for Return, but
+    // the update is over: the row is behind again with its button, and the
+    // bar counts it again, while the Terminal stays open.
+    host.ok(&["write", &id, "y\r"]);
+    shows(&host, &id, "Press Return to close.");
+    assert!(screen(&host, &id).contains("The update did not finish (exit 1)."), "{}", screen(&host, &id));
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.178.0 → 0.179.0");
+    see(&mut app, "\nbutton agents-update local.codex ");
+    assert!(!app.scene().contains("agents-updating local.codex"), "{}", app.scene());
+    bar_says(&mut app, Some((1, "Codex 0.178.0 → 0.179.0")));
+    assert!(tabs(&host).contains(&id), "{:?}", tabs(&host));
+    host.ok(&["write", &id, "\r"]);
+    host.run(&["wait", &id]);
+    assert_eq!(updates(&host.0), [format!("codex update codex={}/.codex note=none", host.0.display())]);
+    answered(&host);
+}
+
+#[test]
 fn a_command_that_is_the_persons_is_copied_as_it_is_told() {
     let host = Client::new();
     pi(&host.0);
@@ -584,18 +617,26 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     // The other's update fails: none is left while it runs, and once it
-    // ended, the bar counts it again as it is still behind, by itself.
+    // ended, the bar counts it again as it is still behind, by itself,
+    // though its Terminal still waits for Return. It asks first, so that
+    // it runs for as long as the bar is looked at: one that fails at once
+    // is over at once.
     std::fs::write(host.0.join("update-fails"), "").unwrap();
+    std::fs::write(host.0.join("update-asks"), "").unwrap();
     app.click("foot-updates updates");
     see(&mut app, "\nagents page ");
     let id = opened(&mut app, &host, "button agents-update local.claude", "Update Claude Code");
+    shows(&host, &id, "Update now? [y/N]");
     bar_says(&mut app, None);
+    host.ok(&["write", &id, "y\r"]);
     shows(&host, &id, "Press Return to close.");
+    bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
     host.ok(&["write", &id, "\r"]);
     host.run(&["wait", &id]);
     bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
     // Once more, as it goes: none is left, and the bar says nothing.
     std::fs::remove_file(host.0.join("update-fails")).unwrap();
+    std::fs::remove_file(host.0.join("update-asks")).unwrap();
     app.click("foot-updates updates");
     see(&mut app, "\nagents page ");
     let id = opened(&mut app, &host, "button agents-update local.claude", "Update Claude Code");

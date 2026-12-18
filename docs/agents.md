@@ -103,9 +103,9 @@ home = ~/.config/moonship/homes/claude-work
 
 ### Keep them current
 
-The Agents page shows under each profile the version of its agent. One that is behind shows the newest beside it, `0.178.0 → 0.179.0`, and **Update** when it is chosen. That opens a tab named for it, such as “Update Codex”, in front, in the workspace you work in on the computer that runs the agent. While it runs, the row says **Updating…**; once the new version is there, the row shows it, even while the tab still waits for Return. If agents of that program are at work when you press it, Moonship asks first and tells how many. Where the command is yours to run, **Copy Command** copies it. Where the agent is updated by its app or by Nix, the row shows its versions alone. **Update 2 agents** at the top, with as many as are behind, updates on the computer shown every agent Moonship can, each program once, one after another in one tab. The page asks when it opens and keeps the newest of each for an hour; **Refresh** asks again. A computer with a Moonship older than 0.26 shows no versions, and one with no agent says so.
+The Agents page shows under each profile the version of its agent. One that is behind shows the newest beside it, `0.178.0 → 0.179.0`, and **Update** when it is chosen. That opens a tab named for it, such as “Update Codex”, in front, in the workspace you work in on the computer that runs the agent. While it runs, the row says **Updating…**; once it ended, the row shows the version that is there then, even while the tab still waits for Return: the new one, or the one before with **Update** again where the update failed. If agents of that program are at work when you press it, Moonship asks first and tells how many. Where the command is yours to run, **Copy Command** copies it. Where the agent is updated by its app or by Nix, the row shows its versions alone. **Update 2 agents** at the top, with as many as are behind, updates on the computer shown every agent Moonship can, each program once, one after another in one tab. The page asks when it opens and keeps the newest of each for an hour; **Refresh** asks again. A computer with a Moonship older than 0.26 shows no versions, and one with no agent says so.
 
-`moonship agents versions` tells, for each agent on the computer, the version installed, the newest that the way it was installed brings, and the command that brings it. It asks the agent's own program for its version, and the one place that tells the newest for that way: the agent's own channel, npm or Homebrew. Nothing else is sent, and `agent-updates = off` in the settings stops it.
+`moonship agents versions` tells, for each agent on the computer, the version installed, the newest that the way it was installed brings, and the command that brings it. It asks the agent's own program for its version, and the one place that tells the newest for that way: the agent's own channel, npm or Homebrew. Nothing else is sent. `agent-updates = off` in a computer's settings stops it there and only there: another computer asks as its own settings say, also when its agents show in this computer's window.
 
 `moonship agents update codex` runs that command in a new Terminal on that computer, where you see all of it and answer what it asks. When it ends, the Terminal says which version is there now. `--all` updates every agent that is behind, each program once. An agent at work is left alone unless you add `--anyway`. Moonship does not run an update that would need a password, such as npm in a folder only the system may write, or that belongs to mise: it shows the command for you to run. Nix and an app update their own.
 
@@ -114,6 +114,18 @@ The Agents page shows under each profile the version of its agent. One that is b
 | See which agents are behind | `moonship agents versions` |
 | Update one, or all | `moonship agents update codex`, `moonship agents update --all` |
 | On another computer | `moonship --on studio agents update --all` |
+
+### What is left, all the time
+
+A quiet bar along the window’s bottom is about the computer in front: what each of your plans has left, how many agents can be updated, how many development servers run there, and a cup while the computer is kept awake. A plan that runs low turns amber, one that is used up red; rest the pointer on it to see when it starts anew. A press on a plan, or on the agents to update, opens the **Agents…** card. A piece with nothing to say is not there, and a narrow window gathers the plans with most left into one, `+2`.
+
+The bar asks only while the window is in front, and nothing that the cards do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away; Computers and Settings then stand at the foot of the list.
+
+### Awake while they work
+
+While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. The display still turns off, and closing the lid still sends the computer to sleep. An agent that waits for your answer lets it sleep: the question is there when it wakes.
+
+**Keep awake while agents work** in Settings, the cup in the bar, or `awake = off` turns it off. Each computer follows its own setting.
 
 ## Set your agents up
 
