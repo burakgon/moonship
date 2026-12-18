@@ -164,6 +164,12 @@ fn a_row_that_is_behind_is_updated_in_a_terminal_in_front_and_then_tells_the_new
     let before = asked();
     std::thread::sleep(std::time::Duration::from_secs(7));
     assert_eq!(asked(), before);
+    // Opened again, the Terminal still waiting: the same.
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents card "));
+    open_card(&mut app);
+    row_ends(&mut app, "local.codex", " | Codex |  | 0.179.0");
+    assert!(!app.scene().contains("agents-updating local.codex"), "{}", app.scene());
     // Ended, and the card opened again: the same.
     host.ok(&["write", &id, "\r"]);
     host.run(&["wait", &id]);

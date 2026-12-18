@@ -512,13 +512,38 @@ fn an_agent_at_work_is_updated_only_when_the_person_says_so() {
     answered(&ms);
 }
 
+/// What the Core tells of Terminal `id`, as `moonship sidebar` prints it:
+/// `terminal`, its id, its name or title, its program, how it ended, its
+/// agent's status, kind and app, and on.
+fn facts_of(ms: &Moonship, id: &str) -> Vec<String> {
+    let follower = ms.follow();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let message = follower.next();
+        if let Some(line) = message.lines().find(|line| line.starts_with(&format!("terminal {id}\t"))) {
+            return line.replacen(' ', "\t", 1).split('\t').map(str::to_owned).collect();
+        }
+        assert!(Instant::now() < deadline, "{message}");
+    }
+}
+
 #[test]
 fn an_update_that_was_running_comes_back_as_a_shell_after_a_reboot_and_runs_nothing() {
     let ms = updatables();
     std::fs::write(ms.dir.join("home/update-asks"), "").unwrap();
     let id = started(&ms, &["codex"], "Codex");
     ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.ends_with("Update now? [y/N]")));
+    // As the window knows an update's Terminal: named for it, running
+    // Moonship's own program, and no agent.
+    let facts = facts_of(&ms, &id);
+    assert_eq!((facts[2].as_str(), facts[3].as_str(), facts[4].as_str(), facts[7].as_str()), ("Update Codex", "moonship", "-", "-"), "{facts:?}");
     assert_eq!(after_reboot(&ms), ["shell"]);
     // Its updater ended with it, and nothing started it again.
     assert_eq!(runs(&ms).iter().filter(|line| line.starts_with("codex update")).count(), 1, "{:?}", runs(&ms));
+    // The shell that came back keeps the name, but runs no update: the
+    // window does not take it for one.
+    let restored = sidebar_rows(&ms);
+    let facts = facts_of(&ms, &restored[0]);
+    assert_eq!(facts[2], "Update Codex", "{facts:?}");
+    assert!(facts[3] != "moonship" && facts[4] == "-", "{facts:?}");
 }
