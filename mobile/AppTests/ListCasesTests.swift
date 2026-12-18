@@ -174,6 +174,18 @@ private final class ListCasesMarker {}
         #expect(try found("") == ["project orbit", "project atlas", "agent Limits for four routes"])
     }
 
+    /// Ages go by the computer's clock: how far it is from the phone's is
+    /// taken when a Sidebar comes, and a computer before 0.24 has none.
+    @Test func agesGoByTheComputersClockAsItCame() {
+        let phone = Date(timeIntervalSince1970: 1_000)
+        #expect(Computer.offset(0, at: phone, kept: nil) == nil)
+        #expect(Computer.offset(0, at: phone, kept: 30) == nil)
+        #expect(Computer.offset(1_030, at: phone, kept: nil) == 30)
+        // A Sidebar a second on its way does not move the clock.
+        #expect(Computer.offset(1_031, at: phone, kept: 30) == 30)
+        #expect(Computer.offset(1_090, at: phone, kept: 30) == 90)
+    }
+
     @Test func theListShowsWhatTheCasesSay() throws {
         let cases = try Self.cases()
         #expect(cases.count > 5)
