@@ -779,6 +779,7 @@ mod tests {
         foot.lay_out((1400, 800), 1., Some(284));
         let laid = foot.laid().clone();
         let (updates, servers) = (laid.updates.unwrap(), laid.servers.unwrap());
+        assert_eq!(foot.updates_word(), "2 updates");
         // As far before the servers' words as those are before the cup, and
         // the chips all standing before them.
         assert_eq!(updates.x + updates.width - 7, servers.x + 7 - 14);
@@ -794,6 +795,7 @@ mod tests {
         foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into()]);
         foot.lay_out((1400, 800), 1., Some(284));
         assert!(said_of(&foot).contains(" 1 Codex 0.178.0 → 0.179.0\n"));
+        assert_eq!(foot.updates_word(), "1 update");
         let four: Vec<String> = ["A 1.0.0 → 1.0.1", "B 1.0.0 → 1.0.1", "C 1.0.0 → 1.0.1", "D 1.0.0 → 1.0.1"].map(String::from).to_vec();
         foot.tell_updates(four);
         assert_eq!(foot.tip(Piece::Updates).unwrap(), "A 1.0.0 → 1.0.1, B 1.0.0 → 1.0.1, C 1.0.0 → 1.0.1, …");

@@ -530,6 +530,9 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
     let host = Client::new();
     claude(&host.0, "2.1.352", "2.1.360");
     codex(&host.0, "0.178.0", "0.179.0");
+    // Pi is behind too, but its command is the person's to run: Update All
+    // brings it not, and the bar counts it not.
+    pi(&host.0);
     // A second profile of Claude Code runs the same program: one update.
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/profiles"), "[claude@work]\nname = Work\n").unwrap();

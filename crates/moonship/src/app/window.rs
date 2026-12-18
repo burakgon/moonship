@@ -2329,7 +2329,7 @@ impl Viewer {
         // The bar's count of this computer's updates goes at once where
         // they are turned off, and is asked for where they are turned on.
         if updates {
-            let ids = self.bar.as_ref().filter(|bar| bar.projects.ready && bar.projects.versions).and_then(|bar| bar.projects.profiles.as_ref()).map(|profiles| profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>());
+            let ids = self.bar.as_ref().filter(|bar| bar.foot.on && bar.projects.ready && bar.projects.versions).and_then(|bar| bar.projects.profiles.as_ref()).map(|profiles| profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>());
             if let Some(ids) = ids.filter(|_| self.key && self.settings.agent_updates && !self.connection.remote()) {
                 self.connection.ask_versions(&ids, &view.waker(), false);
             }

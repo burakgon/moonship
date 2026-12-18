@@ -151,6 +151,13 @@ fn with_the_bar_off_the_sidebars_foot_is_as_it_was_and_nothing_is_asked() {
     assert_eq!((computers[1] + computers[3] / 2, settings[1] + settings[3] / 2, settings[2]), (1600 - 48, 1600 - 48, 60));
     let card = rect_of(&scene, "card window ");
     assert_eq!(card[1] + card[3], 1600 - 12, "{scene}");
+    // The updates of agents turned off and on again: no version is asked
+    // for a bar that is not there.
+    std::fs::write(host.0.join("config/settings"), "bar = off\nagent-updates = off\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::fs::write(host.0.join("config/settings"), "bar = off\nagent-updates = check\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(!host.0.join("r/versions").exists());
     // Turned on, it is there at once, and asks.
     std::fs::write(host.0.join("config/settings"), "bar = on\n").unwrap();
     until(|| chips(&mut app).len() == 3);
