@@ -49,6 +49,7 @@ impl Core {
         self.layout.set_program(id, agent.name().into());
         self.layout.launches.record(&tab, id);
         self.keep_layout_now();
+        self.note_tab(id, Some(through.unwrap_or_else(|| agent.name().to_owned())));
         Ok(id)
     }
 }

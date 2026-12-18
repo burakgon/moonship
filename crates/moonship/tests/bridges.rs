@@ -129,7 +129,8 @@ if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions profileSetup sig
 # profile is made of a name alone, and is given no sign-in by another's name
 # nor one variable alone: those words are refused, and the answer tells not
 # that they are known, nor whose sign-in or reading each profile shares.
-if ($version eq "0.26") { @asks = (); @tells = qw(startArguments profileSetup signIn usageOf) }
+# Nor does it note what each project was last started with.
+if ($version eq "0.26") { @asks = (); @tells = qw(startArguments profileSetup signIn usageOf lastStart) }
 # Before 0.26 a Core tells not whether it keeps its computer awake: the
 # flag that ends its Sidebar while it does, 4 bytes before the end of a
 # reply 13, is told as not, in each channel's stream of replies.

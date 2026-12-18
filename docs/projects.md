@@ -257,7 +257,7 @@ moonship projects resume AGENT ID [chat]
   with `chat:` before its name. They change none of the agent's settings.
   `list` says `"agentModels":true` where the computer takes them.
 - `--arguments` adds a line of arguments to this start alone, after the
-  ones the account always has, for an agent named as a profile is
+  ones the profile always has, for an agent named as a profile is
   (`agent:claude@work`, `chat:claude`). The computer splits it as a shell
   does. What a tab would refuse, such as `--resume` or an open quote, is
   refused the same way before anything is made. `list` says
@@ -272,6 +272,15 @@ moonship projects resume AGENT ID [chat]
   own command ticked, and `--clear` goes back to what the project proposes.
   `list` has the same as `setup` on the row of a project’s own folder, and
   `"setups":true` where the computer runs them.
+- `list` says on the row of a project’s own folder what it was last
+  started with: `"lastStart":{"profile":"claude@work","place":"branch"}`,
+  the profile’s id (`""` for a Terminal only) and, for a new workspace,
+  `branch` or `folder`, each once it is known. Once for the computer it says
+  the profile last started there, or `"lastStart":{}` before the first; a
+  computer that does not say it keeps no such note. A new workspace notes
+  both, a tab with an agent its profile alone; restoring Terminals,
+  resuming a conversation, a Helper and a shell note nothing. The note is
+  kept beside the projects’ own file and outlives the Core.
 - `files` lists the project’s files, one to a line: in its folder, or as
   they are on the branch of a key from `bases`. The card’s @ reads them.
 - `upload` begins a file for an agent on that computer, at most 50 MB, and
