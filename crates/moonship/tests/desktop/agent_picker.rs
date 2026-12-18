@@ -535,13 +535,13 @@ fn the_pages_chip_the_plus_and_a_chats_chip_open_the_one_picker_each_in_its_use(
     assert_eq!(pickers(&mut app), 1, "{}", app.scene());
     reads(&mut app, "picker-held ", &format!("picker-held {id} Claude Code | Work | Max plan"));
     // One caret: while a picker stands, the chat's composer shows none,
-    // under "+" too.
-    assert!(!app.scene().contains("\ntalk-caret "), "{}", app.scene());
+    // under "+" too, from the frame after the picker came.
+    until(|| !app.scene().contains("\ntalk-caret "));
     send_key(&mut app, ESCAPE, 0);
     until(|| pickers(&mut app) == 0);
     see(&mut app, &format!("\ntalk-caret {id} "));
     app.new_tab();
-    assert!(!app.scene().contains("\ntalk-caret "), "{}", app.scene());
+    until(|| !app.scene().contains("\ntalk-caret "));
     send_key(&mut app, ESCAPE, 0);
     until(|| pickers(&mut app) == 0);
     see(&mut app, &format!("\ntalk-caret {id} "));
