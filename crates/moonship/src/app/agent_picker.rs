@@ -2172,15 +2172,10 @@ impl AgentPicker {
             }
             x = seg.x + seg.width + p.px(16.);
         }
-        // Who is chosen under the composer, and what each window of its
-        // plan has left.
+        // What each window of the plan of the account in front has left,
+        // with no name: the row in front says whose it is, under the
+        // composer as under "+".
         if let Some(profile) = self.account(self.at).filter(|_| self.columns()) {
-            if !self.opens() {
-                let who = if profile.name.is_empty() { profile.agent.title() } else { profile.name.as_str() };
-                let wide = p.px(Style::Message.wide(who)) + 1;
-                p.text(Rect { x, width: wide.min(stop - x), ..foot }, who, Style::Message, Align::Start, c.label);
-                x += wide + p.px(16.);
-            }
             draw_meters(p, theme, Rect { x, width: stop - x, ..foot }, self.connection.reading(&profile.id).as_ref());
         }
         if let Some(r) = layout.agents {
