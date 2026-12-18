@@ -1768,17 +1768,29 @@ mod tests {
         assert!(form.dock.card.height > empty && form.lead == lead, "{} {:?}", form.dock.card.height, form.lead);
         card.composer.set("");
         // Lower, the conversations give way, the last of them first, and
-        // the headline stays where it is with none.
+        // the headline stands where it stands with none.
         let low = |height: i32| Room { area: Rect { height, ..room().area }, ..room() };
-        card.recent.rows.clear();
-        let alone = card.form(&bar, low(760)).lead;
-        card.recent.rows = (1..=3).map(talk).collect();
-        let form = card.form(&bar, low(760));
-        assert_eq!((form.lead, form.recent.as_ref().map(|r| r.rows.len())), (alone, Some(2)));
-        // Lower still, none of them is shown, the headline rises toward
-        // the margin, and nothing is cut.
-        let form = card.form(&bar, low(500));
-        assert!(form.recent.is_none() && form.lead.y < alone.y && form.most == 0, "{:?}", form.lead);
+        let mut fewer = false;
+        for height in (500..=1500).rev().step_by(10) {
+            card.recent.rows.clear();
+            let alone = card.form(&bar, low(height));
+            card.recent.rows = (1..=3).map(talk).collect();
+            let form = card.form(&bar, low(height));
+            let rows = form.recent.as_ref().map_or(0, |r| r.rows.len());
+            assert_eq!(form.lead, alone.lead, "{height}");
+            fewer |= (1..3).contains(&rows);
+        }
+        assert!(fewer);
+        // Lower still, the headline rises toward the margin; written to
+        // the most, the composer pushes it up before anything under the
+        // composer leaves the page.
+        assert!(card.form(&bar, low(500)).lead.y < lead.y);
+        card.composer.set(&["A line"; 12].join("\n"));
+        for height in (720..=1500).rev().step_by(10) {
+            let form = card.form(&bar, low(height));
+            let bottom = low(height).area.y + low(height).area.height;
+            assert!(form.most == 0 && form.note.y + form.note.height <= bottom, "{height}: {:?} {}", form.note, form.most);
+        }
     }
 
     #[test]

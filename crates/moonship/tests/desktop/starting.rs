@@ -2085,15 +2085,17 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
 }
 
 /// The page in the window that `as_designed` made up, `width` by
-/// `height`, with its recent conversations listed.
+/// `height`, once it listed its recent conversations: in a window high
+/// enough for them, which a low one then gives way.
 fn designed_page(host: &Client, width: u32, height: u32) -> App {
     as_designed(host);
     let mut app = App::start(host, &["app", "--control"]);
-    app.ask(&format!("resize {width} {height}"));
+    app.ask(&format!("resize {width} {}", height.max(850)));
     see(&mut app, "\nworkspace local.Orbit ");
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     until(|| app.scene().contains("\nnew-recent 2 "));
+    app.ask(&format!("resize {width} {height}"));
     app
 }
 

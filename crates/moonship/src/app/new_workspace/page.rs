@@ -13,7 +13,8 @@ const SIDE: f64 = 28.;
 const MARGIN: f64 = 16.;
 /// How far down the middle of the composer stands where there is room, as
 /// it is with nothing written: so much of the main area. What is written
-/// grows down from there; the headline does not move.
+/// grows down from there: the conversations under it give way, and the
+/// headline rises only once none is left and the page still does not fit.
 pub(super) const MIDDLE: f64 = 0.40;
 /// The headline's row, and what parts it from the composer.
 const LEAD: f64 = 30.;
@@ -239,13 +240,10 @@ impl NewWorkspace {
             shown -= 1;
         }
         let total = whole + recent(shown);
-        // Lower still, the headline rises as far as the margin, as it
-        // would with nothing written: what is written and the files grow
-        // down, and the page scrolls to them.
-        let still = whole - card + empty;
+        // Lower still, the headline rises as far as the margin.
         let mut top = anchor;
-        if top + still > high - MARGIN {
-            top = (high - MARGIN - still).max(MARGIN);
+        if top + total > high - MARGIN {
+            top = (high - MARGIN - total).max(MARGIN);
         }
         let most = px((top + total + MARGIN - high).max(0.));
         let shift = px(self.scrolled).clamp(0, most);
