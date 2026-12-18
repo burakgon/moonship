@@ -599,18 +599,26 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     // The other's update fails: none is left while it runs, and once it
-    // ended, the bar counts it again as it is still behind, by itself.
+    // ended, the bar counts it again as it is still behind, by itself,
+    // though its Terminal still waits for Return. It asks first, so that
+    // it runs for as long as the bar is looked at: one that fails at once
+    // is over at once.
     std::fs::write(host.0.join("update-fails"), "").unwrap();
+    std::fs::write(host.0.join("update-asks"), "").unwrap();
     app.click("foot-updates updates");
     see(&mut app, "\nagents card ");
     let id = opened(&mut app, &host, "button agents-update local.claude", "Update Claude Code");
+    shows(&host, &id, "Update now? [y/N]");
     bar_says(&mut app, None);
+    host.ok(&["write", &id, "y\r"]);
     shows(&host, &id, "Press Return to close.");
+    bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
     host.ok(&["write", &id, "\r"]);
     host.run(&["wait", &id]);
     bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
     // Once more, as it goes: none is left, and the bar says nothing.
     std::fs::remove_file(host.0.join("update-fails")).unwrap();
+    std::fs::remove_file(host.0.join("update-asks")).unwrap();
     app.click("foot-updates updates");
     see(&mut app, "\nagents card ");
     let id = opened(&mut app, &host, "button agents-update local.claude", "Update Claude Code");
