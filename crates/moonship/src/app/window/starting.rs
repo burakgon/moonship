@@ -351,7 +351,7 @@ impl Viewer {
             view.tool_tip(None);
             view.request_frame();
             if let Some(profile) = profile {
-                return self.open_profile_in(view, Some(ws), &profile, order.chat, &order.choice);
+                return self.open_profile_in(view, Some(ws), &profile, order.chat, &order.choice, order.first);
             }
             return match agents::Agent::named(order.agent.strip_prefix("chat:").unwrap_or(&order.agent)) {
                 Some(agent) => self.open_agent_in(view, Some(ws), agent, Some(order.chat)),

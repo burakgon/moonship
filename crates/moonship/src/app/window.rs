@@ -2762,7 +2762,9 @@ impl Viewer {
     /// one in front, as a chat or in a Terminal, with the model and effort
     /// of `choice` where it names one; the one started last once its
     /// computer said yes.
-    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, choice: &crate::models::Choice) {
+    /// `first` are changes of the profile its computer makes before, each
+    /// answered: where one is refused, nothing opens and it says why.
+    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, choice: &crate::models::Choice, first: Vec<Vec<String>>) {
         let Some(bar) = &self.bar else { return };
         let workspace = workspace.or_else(|| bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned());
         let (_, start, env) = self.connection.shell(&self.settings);
@@ -2771,8 +2773,22 @@ impl Viewer {
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.set_aside();
         let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
-        if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
-            self.opening_failed(view, "Could not open terminal.");
+        if first.is_empty() {
+            if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
+                self.opening_failed(view, "Could not open terminal.");
+            }
+            return;
+        }
+        let (route, requests, waker) = (self.connection.clone(), self.requests.clone(), view.waker());
+        let sent = std::thread::Builder::new().name("profiles".into()).spawn(move || {
+            match first.iter().find_map(|words| route.profiles(words).err()) {
+                Some(reason) => drop(answer.send(Err(reason))),
+                None => drop(requests.send((request, Some(Asker::Opened(answer))))),
+            }
+            waker.wake();
+        });
+        if sent.is_err() {
+            self.opening_failed(view, "Could not change the profile.");
         }
     }
 

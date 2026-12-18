@@ -7,7 +7,7 @@ use super::{
     connection::Connection,
     glyphs::Style,
     icons::Icon,
-    new_tab::{self, Profile, Told},
+    new_tab::{self, Profile, Told, Tone},
     picker,
     projects::{array, number, text},
     renderer::{Align, Mark},
@@ -71,18 +71,29 @@ pub fn problems(body: &str, root: &crate::json::Value) -> Vec<String> {
     array(root, "profileProblems").map(|all| all.iter().filter_map(said).collect()).unwrap_or_default()
 }
 
-/// What a row says after its title: the plan and every window, or that it
-/// is signed out; nothing where nothing was read.
-pub fn row_words(told: Option<&Told>, now: u64, offset: i64) -> String {
-    match told {
-        Some(Told::Left(usage, show)) => {
-            let windows = new_tab::windows_words(usage, *show, now, offset);
-            [usage.plan.as_str(), &windows].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")
-        }
-        Some(Told::Problem(Problem::SignedOut)) => "signed out".into(),
-        _ => String::new(),
-    }
+/// What a row says after its title: the plan, then every window in its
+/// own tone, or that it is signed out; nothing where nothing was read.
+pub fn row_parts(told: Option<&Told>, now: u64, offset: i64) -> Vec<(String, Tone)> {
+    let mut parts = match told {
+        Some(Told::Left(usage, _)) if !usage.plan.is_empty() => vec![(usage.plan.clone(), Tone::Plain)],
+        _ => Vec::new(),
+    };
+    parts.extend(told.map(|told| new_tab::head_parts(told, now, offset)).unwrap_or_default());
+    parts
 }
+
+/// The same as words alone.
+pub fn row_words(told: Option<&Told>, now: u64, offset: i64) -> String {
+    row_parts(told, now, offset).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · ")
+}
+
+/// The face of what is typed in a form: fixed-width for arguments and a
+/// path alone.
+fn face(change: Option<Change>) -> Style {
+    if matches!(change, Some(Change::Arguments | Change::Login)) { Style::Code } else { Style::Body }
+}
+
+const FILE: &str = "Open Profiles File";
 
 /// Whether an agent can have a login of its own: a home Moonship gives it.
 pub fn has_login(agent: Agent) -> bool {
@@ -414,7 +425,7 @@ impl Agents {
             let add = wide(Style::Tab, "Add a Profile…", scale) + px(24.);
             spots.push((Spot::Add(at), Rect { x, y: y + px(6.), width: add, height: px(28.) }));
             if !section.file.is_empty() {
-                let open = wide(Style::Tab, "Open", scale) + px(24.);
+                let open = wide(Style::Tab, FILE, scale) + px(24.);
                 spots.push((Spot::File, Rect { x: end - open, y: y + px(6.), width: open, height: px(28.) }));
             }
             y += px(FOOT);
@@ -435,19 +446,36 @@ impl Agents {
             lines.push((form.section, "Its lines go from the profiles file. A folder of its own login stays.".into(), Rect { x, y, width: inner, height: px(LINE) }));
             y += px(30.);
         }
-        let checked = matches!(form.change, Some(Change::Login)) || form.change.is_none() && has_login(form.agent);
-        if checked {
-            let label = if form.change.is_none() { "Its own login" } else { "A login of its own" };
-            spots.push((Spot::Check, Rect { x, y, width: wide(Style::Note, label, scale) + px(30.), height: px(26.) }));
-            y += px(34.);
-        }
-        if matches!(form.change, Some(Change::Rename | Change::Arguments | Change::Login) | None) {
+        if form.change.is_none() {
+            // Its name, what its computer refused of it, then its own login
+            // with what that does right under it.
             spots.push((Spot::Field, Rect { x, y, width: inner, height: px(34.) }));
             y += px(40.);
+            if let Some(problem) = &form.problem {
+                lines.push((form.section, problem.clone(), Rect { x, y: y - px(2.), width: inner, height: px(36.) }));
+                y += px(40.);
+            }
+            if has_login(form.agent) {
+                spots.push((Spot::Check, Rect { x, y, width: wide(Style::Note, "Its own login", scale) + px(30.), height: px(26.) }));
+                y += px(28.);
+            }
+            let (says, _) = self.form_note(form);
+            let indent = if has_login(form.agent) { px(28.) } else { 0 };
+            lines.push((form.section, says, Rect { x: x + indent, y, width: inner - indent, height: px(36.) }));
+            y += px(44.);
+        } else {
+            if form.change == Some(Change::Login) {
+                spots.push((Spot::Check, Rect { x, y, width: wide(Style::Note, "A login of its own", scale) + px(30.), height: px(26.) }));
+                y += px(34.);
+            }
+            if matches!(form.change, Some(Change::Rename | Change::Arguments | Change::Login)) {
+                spots.push((Spot::Field, Rect { x, y, width: inner, height: px(34.) }));
+                y += px(40.);
+            }
+            // What is said under the field: two lines.
+            lines.push((form.section, self.form_says(form).0, Rect { x, y, width: inner, height: px(36.) }));
+            y += px(40.);
         }
-        // What is said under the field: two lines.
-        lines.push((form.section, String::new(), Rect { x, y, width: inner, height: px(36.) }));
-        y += px(40.);
         let save = wide(Style::Heading, form_save(form), scale) + px(36.);
         let back = wide(Style::Tab, "Cancel", scale) + px(28.);
         spots.push((Spot::Save, Rect { x: x + inner - save, y, width: save, height: px(30.) }));
@@ -584,7 +612,7 @@ impl Agents {
                             let r = layout.rect(&Spot::Field).unwrap_or_default();
                             let pad = (10. * scale).round() as i32;
                             let field = Rect { x: r.x + pad, width: r.width - 2 * pad, ..r };
-                            form.field.locate_in(Style::Code, mouse.x, field, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
+                            form.field.locate_in(face(form.change), mouse.x, field, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
                         }
                         _ => {}
                     },
@@ -642,16 +670,16 @@ impl Agents {
                 let hint = match form.change {
                     Some(Change::Arguments) => "Added to its command, as in a shell",
                     Some(Change::Login) if !on => "Its usual home",
-                    None => "Its name, as Work",
+                    None => "Name, as Work",
                     _ => "",
                 };
-                if let Some(at) = form.field.paint_in(Style::Code, &mut p, theme, field, form.focus == Spot::Field && on, hint) {
+                if let Some(at) = form.field.paint_in(face(form.change), &mut p, theme, field, form.focus == Spot::Field && on, hint) {
                     caret = at;
                 }
             }
-            let (says, warn) = self.form_says(form);
             for (_, said, r) in &layout.lines {
-                let (text, ink) = if said.is_empty() { (says.as_str(), if warn { theme.status_label("error") } else { c.secondary }) } else { (said.as_str(), c.secondary) };
+                let warn = form.problem.as_ref() == Some(said);
+                let (text, ink) = (said.as_str(), if warn { theme.status_label("error") } else { c.secondary });
                 let rows = super::multiline::wrap(text, f64::from(r.width) / scale, |t| Style::Note.wide(t));
                 for (n, range) in rows.into_iter().take(2).enumerate() {
                     p.text(Rect { y: r.y + n as i32 * p.px(17.), height: p.px(17.), ..*r }, &text[range], Style::Note, Align::Start, ink);
@@ -693,8 +721,8 @@ impl Agents {
             let start = x + p.px(TITLE);
             let more = layout.rect(&Spot::More(at, profile.id.clone())).unwrap_or(r);
             let end = layout.rect(&Spot::SignIn(at, profile.id.clone())).unwrap_or(more).x - p.px(10.);
-            let words = row_words(section.connection.reading(&profile.id).as_ref(), now, offset);
-            p.text(Rect { x: start, width: (end - start).max(0), ..r }, &words, Style::Note, Align::Start, c.secondary);
+            let parts = row_parts(section.connection.reading(&profile.id).as_ref(), now, offset);
+            new_tab::paint_parts(&mut p, Rect { x: start, width: (end - start).max(0), ..r }, &parts, false, theme);
             if let Some(b) = layout.rect(&Spot::SignIn(at, profile.id.clone())) {
                 button(&mut p, b, Change::SignIn.label(), &Spot::SignIn(at, profile.id.clone()), false, false);
             }
@@ -712,10 +740,10 @@ impl Agents {
             match spot {
                 Spot::Add(_) => button(&mut p, *r, "Add a Profile…", spot, false, false),
                 Spot::File => {
-                    let label = "profiles file";
-                    let w = wide(Style::Note, label, scale);
-                    p.text(Rect { x: r.x - p.px(10.) - w, width: w, ..*r }, label, Style::Note, Align::End, c.tertiary);
-                    button(&mut p, *r, "Open", spot, false, false);
+                    if lit(spot) {
+                        p.fill(*r, 9., tint(c.label, 0x14));
+                    }
+                    p.text(*r, FILE, Style::Tab, Align::Center, c.secondary);
                 }
                 _ => {}
             }
@@ -740,9 +768,14 @@ impl Agents {
     /// What is said under the field: what its computer refused, else what
     /// the form does.
     fn form_says(&self, form: &Form) -> (String, bool) {
-        if let Some(problem) = &form.problem {
-            return (problem.clone(), true);
+        match &form.problem {
+            Some(problem) => (problem.clone(), true),
+            None => self.form_note(form),
         }
+    }
+
+    /// What the form does.
+    fn form_note(&self, form: &Form) -> (String, bool) {
         let says = match form.change {
             Some(Change::Arguments) => "Added to the agent's command at each start of it.".to_owned(),
             Some(Change::Login) if form.own => "It signs in on its own there, apart from the agent's usual home.".to_owned(),
@@ -821,15 +854,16 @@ impl Agents {
 fn form_height(form: &Form) -> f64 {
     let mut height = 4. + 40. + 40.;
     if form.change.is_none() {
-        height += 40.;
+        height += 40. + 40. + 4. + if form.problem.is_some() { 40. } else { 0. } + if has_login(form.agent) { 28. } else { 0. };
+        return height;
     }
     if form.change == Some(Change::Remove) {
         height += 30.;
     }
-    if form.change == Some(Change::Login) || form.change.is_none() && has_login(form.agent) {
+    if form.change == Some(Change::Login) {
         height += 34.;
     }
-    if matches!(form.change, Some(Change::Rename | Change::Arguments | Change::Login) | None) {
+    if matches!(form.change, Some(Change::Rename | Change::Arguments | Change::Login)) {
         height += 40.;
     }
     height

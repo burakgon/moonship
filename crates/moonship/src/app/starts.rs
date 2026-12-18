@@ -166,6 +166,11 @@ fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
 /// another: nothing was made then. An earlier Moonship does not fetch the
 /// `latest` commit, nor is a workspace `named` there.
 fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
+    // The profile as it starts, each change answered: nothing is made where
+    // one is refused.
+    for words in &order.first {
+        connection.profiles(words)?;
+    }
     let key = match order.place {
         Place::Folder => None,
         _ => {

@@ -134,7 +134,7 @@ impl Viewer {
             return;
         }
         self.set_aside();
-        self.open_profile_in(view, None, &profile, false, &Default::default());
+        self.open_profile_in(view, None, &profile, false, &Default::default(), Vec::new());
     }
 
     /// Opens this computer's file of profiles in the editor the system has

@@ -111,6 +111,9 @@ pub struct Order {
     pub chat: bool,
     /// The model and effort the agent is told at its start.
     pub choice: Choice,
+    /// What is changed of the profile first, each answered before it
+    /// starts: a model and effort it names, back to the agent's default.
+    pub first: Vec<Vec<String>>,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
 }
@@ -426,6 +429,7 @@ impl NewWorkspace {
                 None if self.models && !self.agent.is_empty() && self.profiles.is_none() => self.connection.told(&self.agent),
                 None => Choice::default(),
             },
+            first: self.chosen_profile().map(|profile| super::new_tab::changes_first(profile, &self.choice.model, None)).unwrap_or_default(),
             files: self.paths(),
         }
     }
@@ -981,11 +985,9 @@ impl NewWorkspace {
         let (Some(profile), Some(models)) = (self.chosen_profile(), self.connection.models(&self.agent).filter(|models| self.models && !models.is_empty())) else { return lines };
         let chosen = &self.choice;
         lines.extend([Line::Rule, Line::Heading("Model".into())]);
-        // A model of none, the agent's default, is one only while the
-        // profile names none: the words of a start cannot say it.
-        if profile.model.is_empty() {
-            lines.push(Line::Choice("Default".into(), chosen.model.is_empty(), Change::Model(String::new())));
-        }
+        // The agent's default: where the profile names a model, it is
+        // changed first, as the start card does.
+        lines.push(Line::Choice("Default".into(), chosen.model.is_empty(), Change::Model(String::new())));
         lines.extend(models.iter().map(|m| Line::Choice(m.label.clone(), m.id == chosen.model, Change::Model(m.id.clone()))));
         if let Some(model) = models.iter().find(|m| m.id == chosen.model && !m.efforts.is_empty()) {
             lines.extend([Line::Rule, Line::Heading("Effort".into())]);

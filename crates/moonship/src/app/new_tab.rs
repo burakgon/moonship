@@ -137,25 +137,73 @@ pub fn row_end(told: &Told, now: u64, offset: i64) -> Option<(String, Tone)> {
     }
 }
 
-/// Every window of a plan in words, the one shown first; when one starts
-/// anew is said once after those with little left that start anew
-/// together: `Fable week 14% left · Week 24% left · resets Sat 00:00`.
-pub fn windows_words(usage: &Usage, show: Option<usize>, now: u64, offset: i64) -> String {
+/// Every window of a plan in words, each in its own tone, the one shown
+/// first. A window with little left says when it starts anew right after
+/// it; where every one that says so starts anew at the same moment, and
+/// they stand together, it is said once, after the last of them:
+/// `Fable week 14% left · Week 24% left · resets Sat 00:00`.
+pub fn reading(usage: &Usage, show: Option<usize>, now: u64, offset: i64) -> Vec<(String, Tone)> {
     let first = show.and_then(|at| usage.windows.get(at));
     let rest = usage.windows.iter().enumerate().filter(|(at, _)| Some(*at) != show.filter(|_| first.is_some())).map(|(_, window)| window);
     let order: Vec<_> = first.into_iter().chain(rest).collect();
-    let together = |at: usize| order.get(at + 1).is_some_and(|next| low(next) && next.resets == order[at].resets);
-    order.iter().enumerate().map(|(at, window)| window_words(window, !together(at), now, offset).0).collect::<Vec<_>>().join(" · ")
+    let resetting: Vec<usize> = (0..order.len()).filter(|&at| low(order[at]) && order[at].resets.is_some()).collect();
+    let once = resetting.len() > 1 && resetting.windows(2).all(|pair| pair[1] == pair[0] + 1 && order[pair[1]].resets == order[pair[0]].resets);
+    let mut parts = Vec::new();
+    for (at, window) in order.iter().enumerate() {
+        parts.push(window_words(window, !once, now, offset));
+        if let Some(when) = window.resets.filter(|_| once && resetting.last() == Some(&at)) {
+            let tone = if resetting.iter().any(|&at| order[at].used >= 100.0) { Tone::Error } else { Tone::Warning };
+            parts.push((format!("resets {}", crate::usage::when(when, now, offset)), tone));
+        }
+    }
+    parts
+}
+
+/// The ink of a tone, in the card's own colours.
+pub fn ink(tone: Tone, theme: &Theme) -> Rgb {
+    let c = &theme.chrome;
+    match tone {
+        Tone::Plain => c.secondary,
+        Tone::Dim => c.tertiary,
+        Tone::Warning => theme.status_label("blocked"),
+        Tone::Error => theme.status_label("error"),
+    }
+}
+
+/// Draws words in a row, each part in its tone and the dots between them
+/// plain, from the left of `r` or ending at its right; what does not fit
+/// is cut.
+pub fn paint_parts(p: &mut Paint<'_, '_>, r: Rect, parts: &[(String, Tone)], end: bool, theme: &Theme) {
+    const DOT: &str = " · ";
+    let scale = p.scale;
+    let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+    let all: i32 = parts.iter().map(|(words, _)| wide(words)).sum::<i32>() + wide(DOT) * (parts.len() as i32 - 1).max(0);
+    let mut x = if end { (r.x + r.width - all).max(r.x) } else { r.x };
+    let stop = r.x + r.width;
+    for (at, (words, tone)) in parts.iter().enumerate() {
+        for (text, tone) in [(DOT, Tone::Plain)].into_iter().filter(|_| at > 0).chain([(words.as_str(), *tone)]) {
+            if x >= stop {
+                return;
+            }
+            p.text(Rect { x, width: stop - x, ..r }, text, Style::Note, Align::Start, ink(tone, theme));
+            x += wide(text);
+        }
+    }
 }
 
 /// What the options' head says of a profile's plan: its windows, or
 /// `signed out`.
-pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
+pub fn head_parts(told: &Told, now: u64, offset: i64) -> Vec<(String, Tone)> {
     match told {
-        Told::Problem(Problem::SignedOut) => "signed out".into(),
-        Told::Problem(_) => String::new(),
-        Told::Left(usage, show) => windows_words(usage, *show, now, offset),
+        Told::Problem(Problem::SignedOut) => vec![("signed out".into(), Tone::Plain)],
+        Told::Problem(_) => Vec::new(),
+        Told::Left(usage, show) => reading(usage, *show, now, offset),
     }
+}
+
+/// The same as words alone.
+pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
+    head_parts(told, now, offset).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · ")
 }
 
 /// What a profile's plan has left, in a row's words, as read last.
@@ -972,12 +1020,7 @@ impl NewTab {
                 let Some(profile) = self.offers.profile(at) else { return plain(Icon::Agent, String::new()) };
                 let models = self.models(profile.agent);
                 let left = self.connection.reading(&profile.id).and_then(|told| row_end(&told, now(), offset()));
-                let ink = left.as_ref().map(|(_, tone)| match tone {
-                    Tone::Plain => c.secondary,
-                    Tone::Dim => c.tertiary,
-                    Tone::Warning => theme.status_label("blocked"),
-                    Tone::Error => theme.status_label("error"),
-                });
+                let ink = left.as_ref().map(|(_, tone)| ink(*tone, theme));
                 Item {
                     face: Face::Icon(Icon::agent(profile.agent.name())),
                     name: profile.title.as_str().into(),
@@ -1050,10 +1093,10 @@ impl NewTab {
         let title = (Style::Title.wide(&profile.title) * scale).ceil() as i32 + 1;
         let end = page.card.x + page.card.width - p.px(18.);
         p.text(Rect { x, width: title.min(end - x), ..page.head }, &profile.title, Style::Title, Align::Start, c.label);
-        let windows = self.connection.reading(&profile.id).map(|told| head_words(&told, now(), offset())).unwrap_or_default();
+        let parts = self.connection.reading(&profile.id).map(|told| head_parts(&told, now(), offset())).unwrap_or_default();
         let room = end - x - title - p.px(16.);
         if room > p.px(40.) {
-            p.text(Rect { x: end - room, width: room, ..page.head }, &windows, Style::Note, Align::End, c.secondary);
+            paint_parts(&mut p, Rect { x: end - room, width: room, ..page.head }, &parts, true, theme);
         }
         let rule = p.px(0.5).max(1);
         p.fill(Rect { y: page.head.y + page.head.height - rule, height: rule, ..page.head }, 0., c.rule);
@@ -1110,12 +1153,7 @@ impl NewTab {
         // Under the field: what is wrong, what cannot be, or what the
         // profile adds already, on as many rows as it takes.
         let (says, tone) = self.says(options);
-        let ink = match tone {
-            Tone::Error => theme.status_label("error"),
-            Tone::Warning => theme.status_label("blocked"),
-            Tone::Plain => c.secondary,
-            Tone::Dim => c.tertiary,
-        };
+        let ink = ink(tone, theme);
         let says = visible(&says);
         for (at, row) in super::multiline::wrap(&says, f64::from(page.note.width) / scale, |text| Style::Note.wide(text)).into_iter().take(4).enumerate() {
             let r = Rect { y: page.note.y + p.px(NOTE - 6.) * at as i32, height: p.px(NOTE) - p.px(4.), ..page.note };
@@ -1363,6 +1401,36 @@ mod tests {
         assert_eq!(head_words(&Told::Left(week, Some(2)), now, east), "5 hours 97% left · Week 24% left · Fable week 14% left · resets Fri 21:00");
         let up = usage(&[(Kind::Month, "GPT-6", 100., None), (Kind::Other, "", 10., None)]);
         assert_eq!(head_words(&Told::Left(up, None), now, east), "GPT-6 month used up · Limit 90% left");
+    }
+
+    #[test]
+    fn each_window_reads_in_its_own_tone_and_says_when_it_starts_anew_after_itself_or_once_for_all() {
+        // Thursday 2026-12-17 12:00 UTC, in a zone three hours east.
+        let (now, east) = (1_797_508_800, 3 * 3600);
+        let (friday, evening) = (now + 30 * 3600, now + 6 * 3600);
+        let read = |windows: &[(Kind, &str, f32, Option<u64>)]| reading(&usage(windows), None, now, east);
+        let part = |words: &str, tone| (words.to_owned(), tone);
+        // None low: nothing says when it starts anew.
+        assert_eq!(read(&[(Kind::Week, "", 40., Some(friday)), (Kind::FiveHours, "", 3., Some(evening))]), [part("Week 60% left", Tone::Plain), part("5 hours 97% left", Tone::Plain)]);
+        // One low: it says so right after itself, in its tone.
+        assert_eq!(read(&[(Kind::Week, "", 40., Some(friday)), (Kind::Week, "Fable", 86., Some(friday))]), [part("Week 60% left", Tone::Plain), part("Fable week 14% left · resets Fri 21:00", Tone::Warning)]);
+        // Two low that start anew at the same moment: once, after both.
+        assert_eq!(
+            read(&[(Kind::Week, "", 76., Some(friday)), (Kind::Week, "Fable", 86., Some(friday)), (Kind::FiveHours, "", 3., None)]),
+            [part("Week 24% left", Tone::Warning), part("Fable week 14% left", Tone::Warning), part("resets Fri 21:00", Tone::Warning), part("5 hours 97% left", Tone::Plain)]
+        );
+        // Two low that start anew at different moments: each after itself.
+        assert_eq!(
+            read(&[(Kind::FiveHours, "", 90., Some(evening)), (Kind::Week, "", 100., Some(friday))]),
+            [part("5 hours 10% left · resets 21:00", Tone::Warning), part("Week used up · resets Fri 21:00", Tone::Error)]
+        );
+        // The same moment, but a window with more left between them: each.
+        assert_eq!(
+            read(&[(Kind::Week, "", 76., Some(friday)), (Kind::FiveHours, "", 3., Some(evening)), (Kind::Week, "Fable", 100., Some(friday))]),
+            [part("Week 24% left · resets Fri 21:00", Tone::Warning), part("5 hours 97% left", Tone::Plain), part("Fable week used up · resets Fri 21:00", Tone::Error)]
+        );
+        let up = read(&[(Kind::Week, "", 100., Some(friday)), (Kind::Week, "Fable", 90., Some(friday))]);
+        assert_eq!(up.last(), Some(&part("resets Fri 21:00", Tone::Error)));
     }
 
     #[test]

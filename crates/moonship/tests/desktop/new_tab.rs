@@ -390,6 +390,11 @@ fn the_agents_card_lists_each_profile_with_its_plan_and_changes_them_on_their_co
     see(&mut app, "\nagents form add ");
     reads(&mut app, "agents-agent ", " | Claude Code");
     reads(&mut app, "agents-check ", " on");
+    // The agent, its name in the field that has the focus, then its own
+    // login: one under the other.
+    let top = |app: &mut App, start: &str| line(app, start).split(' ').nth(2).and_then(|y| y.parse::<i32>().ok()).unwrap();
+    assert!(line(&mut app, "agents-field ").contains(" focused "), "{}", app.scene());
+    assert!(top(&mut app, "agents-agent ") < top(&mut app, "agents-field ") && top(&mut app, "agents-field ") < top(&mut app, "agents-check "), "{}", app.scene());
     app.click("agents-agent");
     assert_eq!(app.menu(), ["Claude Code", "Codex"]);
     app.choose("Claude Code");
