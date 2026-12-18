@@ -327,3 +327,43 @@ impl Popover {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::profile;
+    use super::*;
+    use crate::agents::Agent;
+    use crate::usage::{Kind, Usage, Window};
+
+    #[test]
+    fn the_pressed_chips_block_stays_in_sight_as_readings_above_it_come_until_the_person_scrolls() {
+        let window = |used| Window { kind: Kind::Week, scope: String::new(), used, resets: None, binds: false };
+        let left = |used| Some(Told::Left(Usage { plan: "Max".into(), windows: vec![window(used), window(used), window(used)] }, Some(1)));
+        let ids = ["claude", "claude@a", "claude@b", "claude@c", "claude@d", "claude@e"];
+        let connection = Connection::default();
+        let profiles: Vec<Profile> = ids.iter().map(|id| profile(id, Agent::Claude, &format!("~/{id}"))).collect();
+        // Only the pressed one read as it opens.
+        connection.keep("claude@e", left(70.), None);
+        let (size, scale) = ((1360, 620), 1.);
+        let mut popover = Popover::new("local".into(), "This Mac".into(), connection.clone(), profiles, Some("claude@e".into()), Rect { x: 600, y: 590, width: 80, height: 26 }, 590);
+        popover.reveal(size, scale);
+        let seen = |popover: &Popover| {
+            let layout = popover.lay_out(size, scale);
+            let (_, r) = layout.blocks.iter().find(|(id, _)| id == "claude@e").cloned().unwrap();
+            r.y >= layout.view.y && r.y + r.height <= layout.view.y + layout.view.height
+        };
+        assert!(seen(&popover));
+        // Those above it are read: it is kept in sight.
+        for id in &ids[..5] {
+            connection.keep(id, left(30.), None);
+        }
+        assert!(!seen(&popover));
+        popover.keep(size, scale);
+        assert!(seen(&popover) && popover.top > 0.);
+        // Scrolled to the top by the person, it stays there.
+        popover.top = 0.;
+        popover.scrolled = true;
+        popover.keep(size, scale);
+        assert!(popover.top == 0. && !seen(&popover));
+    }
+}

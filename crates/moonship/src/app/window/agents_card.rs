@@ -52,8 +52,10 @@ impl Viewer {
             return;
         }
         let mut sections = Vec::new();
-        if let Some(bar) = &self.bar {
-            sections.push(section(&self.connection, bar));
+        match &self.bar {
+            Some(bar) => sections.push(section(&self.connection, bar)),
+            // Its list not come yet: read as it comes.
+            None => sections.push(unread(&self.connection)),
         }
         let routes = self.fleet.routes();
         let mut others: Vec<Section> = Vec::new();
@@ -341,14 +343,22 @@ impl Viewer {
 /// The tab of the Agents page of the computer of `connection`, whose list
 /// is `bar`.
 pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
-    // As the list calls it.
-    let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
-    let title = if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() };
     let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
-    let mut section = Section::new(connection.name().to_owned(), title, connection.clone(), profiles);
+    let mut section = unread(connection);
+    section.profiles = profiles;
     section.versions = bar.projects.ready && bar.projects.versions;
     section.unread = !bar.projects.ready;
     section.updating = updates_in(bar);
+    section
+}
+
+/// The tab of the computer of `connection` before its list is read.
+fn unread(connection: &Connection) -> Section {
+    // As the list calls it.
+    let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+    let title = if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() };
+    let mut section = Section::new(connection.name().to_owned(), title, connection.clone(), None);
+    section.unread = true;
     section
 }
 

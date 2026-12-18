@@ -12,7 +12,7 @@ use super::super::{
     text_field::visible,
     theme::{Rgb, Theme},
 };
-use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, EARLIER, End, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
+use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, End, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
 use crate::agents::Agent;
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
@@ -1571,7 +1571,7 @@ impl Agents {
         p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., c.rule);
         let Some(section) = self.section() else { return caret };
         if let Some(r) = layout.earlier {
-            p.text(r, EARLIER, Style::Quiet, Align::Start, c.secondary);
+            p.text(r, &Agents::without_profiles(section), Style::Quiet, Align::Start, c.secondary);
             return caret;
         }
         p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., c.rule);
@@ -1870,7 +1870,8 @@ impl Agents {
             let _ = writeln!(out, "button agents-update-all {computer} {r}{}{} | {words}", if self.waits(&Spot::UpdateAll) { " pressed" } else { "" }, focused(&Spot::UpdateAll));
         }
         if layout.earlier.is_some() {
-            let _ = writeln!(out, "agents-earlier {computer} | {EARLIER}");
+            let what = if section.unread { "agents-reading" } else { "agents-earlier" };
+            let _ = writeln!(out, "{what} {computer} | {}", Agents::without_profiles(section));
             return out;
         }
         let ends = |profile: &Profile| -> String {

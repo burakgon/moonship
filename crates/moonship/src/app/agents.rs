@@ -794,14 +794,31 @@ impl Agents {
     /// before it had: its profiles, none on a computer of before 0.25, and
     /// whether it tells versions. Asked then, as the page asks as it opens.
     pub fn read_late(&mut self, computer: &str, profiles: Option<Vec<Profile>>, versions: bool, waker: &Waker) {
-        let Some(at) = self.sections.iter().position(|section| section.unread && section.computer == computer) else { return };
+        if self.fill_late(computer, profiles, versions) {
+            self.ask(waker, false);
+        }
+    }
+
+    /// The tab of `computer` given what its list told, where it waited for
+    /// it: whether it did.
+    fn fill_late(&mut self, computer: &str, profiles: Option<Vec<Profile>>, versions: bool) -> bool {
+        let Some(at) = self.sections.iter().position(|section| section.unread && section.computer == computer) else { return false };
         let section = &mut self.sections[at];
         section.unread = false;
         section.profiles = profiles;
         section.versions = versions;
-        self.ask(waker, false);
         self.keep_chosen();
         self.refill_all();
+        true
+    }
+
+    /// What the page says of a tab that has no profiles: its computer is
+    /// of before 0.25, or its list is not read yet.
+    pub fn without_profiles(section: &Section) -> String {
+        match section.unread {
+            true => format!("Reading the agents of {}…", section.place()),
+            false => EARLIER.to_owned(),
+        }
     }
 
     /// Asks anew, as read lately, the versions on the computer of
@@ -1657,6 +1674,28 @@ fn send(connection: Connection, words: Vec<Vec<String>>, home: bool, waker: Wake
 mod tests {
     use super::*;
     use crate::app::new_tab::Told;
+
+    #[test]
+    fn a_tab_that_waited_for_its_computers_list_takes_what_it_told_and_says_it_is_reading_till_then() {
+        let mut unread = Section::new("local".into(), "This Mac".into(), Connection::default(), None);
+        unread.unread = true;
+        let mut page = Agents::new(vec![unread], Show::First);
+        assert_eq!(Agents::without_profiles(&page.sections[0]), "Reading the agents of this Mac…");
+        // Another computer's list says nothing of this one.
+        assert!(!page.fill_late("studio", Some(vec![profile("claude", Agent::Claude, "")]), true));
+        assert!(page.fill_late("local", Some(vec![profile("claude", Agent::Claude, ""), profile("claude@work", Agent::Claude, "~/w")]), true));
+        let section = &page.sections[0];
+        assert!(!section.unread && section.versions && section.profiles.as_ref().is_some_and(|profiles| profiles.len() == 2));
+        assert_eq!(page.chosen_id(), Some("claude"));
+        // Once: what it holds then is the page's.
+        assert!(!page.fill_late("local", None, false));
+        // One whose list came without profiles is of before 0.25.
+        let mut unread = Section::new("studio".into(), "studio".into(), Connection::default(), None);
+        unread.unread = true;
+        let mut page = Agents::new(vec![unread], Show::First);
+        assert!(page.fill_late("studio", None, false));
+        assert_eq!(Agents::without_profiles(&page.sections[0]), EARLIER);
+    }
 
     pub(super) fn profile(id: &str, agent: Agent, home: &str) -> Profile {
         let name = id.split_once('@').map(|(_, name)| name.to_owned()).unwrap_or_default();
