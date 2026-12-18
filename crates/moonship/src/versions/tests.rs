@@ -438,3 +438,36 @@ fn a_person_reads_the_newest_or_what_is_in_the_way_and_the_command_to_run() {
     assert_eq!(row(r#"{"installed":"2.1.0","newest":"2.1.352","state":"behind","method":"other","runs":false}"#), ["2.1.0", "2.1.352", "update it the way it was installed"]);
     assert_eq!(row(r#"{"installed":"2.1.0","newest":"2.1.0","state":"current","method":"nix","runs":false}"#), ["2.1.0", "current", ""]);
 }
+
+#[test]
+fn an_update_terminal_is_moonship_updating_the_profiles_named_and_is_named_for_them() {
+    let known = [("codex".to_owned(), "Codex".to_owned()), ("pi@work".to_owned(), "Pi · Work".to_owned()), ("claude".to_owned(), "Claude Code".to_owned())];
+    let (argv, name) = updating("/Applications/Moonship.app/Contents/MacOS/moonship", "codex,pi@work", &known).unwrap();
+    assert_eq!(argv, ["/Applications/Moonship.app/Contents/MacOS/moonship", "agents", "update", "--here", "--", "codex", "pi@work"]);
+    assert_eq!(name, "Update Codex and Pi · Work");
+    assert_eq!(updating("/x/moonship", "claude,codex,pi@work", &known).unwrap().1, "Update Claude Code, Codex and Pi · Work");
+    assert_eq!(updating("/x/moonship", "codex,nobody", &known), Err("There is no profile called nobody on this computer.".to_owned()));
+    assert_eq!(updating("/x/moonship", "", &known), Err("Name the profiles whose agents to update.".to_owned()));
+    // Any other start is not one.
+    assert_eq!(program_of("/x/moonship", &["codex".to_owned()]), None);
+    assert_eq!(program_of("/x/moonship", &["update:codex".to_owned(), "--yolo".to_owned()]), None);
+}
+
+#[test]
+fn what_moonship_does_not_update_is_told_with_why() {
+    let not = |text: &str| not_updated("Codex", &J::parse(text).unwrap());
+    assert_eq!(not(r#"{"program":"/x/codex","installed":"0.178.0","state":"behind","command":"/x/codex update","runs":true}"#), None);
+    // Unknown, it may be updated: what is in the way may be the network.
+    assert_eq!(not(r#"{"program":"/x/codex","installed":"0.178.0","state":"unknown","command":"/x/codex update","runs":true}"#), None);
+    assert_eq!(not(r#"{"program":"/x/codex","installed":"0.179.0","state":"current","command":"/x/codex update","runs":true}"#).as_deref(), Some("Codex is current: 0.179.0."));
+    assert_eq!(not(r#"{"state":"missing","said":"Codex is not installed.","runs":false}"#).as_deref(), Some("Codex is not installed."));
+    assert_eq!(not(r#"{"program":"/x/codex","state":"behind","method":"app","runs":false}"#).as_deref(), Some("Codex is updated by its app."));
+    assert_eq!(not(r#"{"program":"/x/codex","state":"behind","method":"nix","runs":false}"#).as_deref(), Some("Codex is updated by Nix."));
+    assert_eq!(not(r#"{"program":"/x/codex","state":"behind","method":"other","runs":false}"#).as_deref(), Some("Moonship has no command that updates Codex: update it the way it was installed."));
+    assert_eq!(
+        not(r#"{"program":"/x/codex","state":"behind","method":"npm","command":"npm install -g --prefix /usr/local --allow-scripts=@openai/codex @openai/codex@latest","runs":false}"#).as_deref(),
+        Some("Codex is updated with `npm install -g --prefix /usr/local --allow-scripts=@openai/codex @openai/codex@latest`, which Moonship leaves to you: run it in a Terminal.")
+    );
+    assert_eq!(not(r#"{"state":"unknown","said":"There is no profile called codex@x on this computer.","runs":false}"#).as_deref(), Some("There is no profile called codex@x on this computer."));
+    assert_eq!(and(&[]), "");
+}

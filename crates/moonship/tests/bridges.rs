@@ -131,7 +131,7 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AGENT_RELEASES='{remote}/releases' '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AGENT_RELEASES='{remote}/releases' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
         here.ok(&["bridge", "add", "studio", "dev@studio"]);
@@ -260,8 +260,9 @@ fn install_codex(host: &Client) {
     std::fs::create_dir_all(old.parent().unwrap()).unwrap();
     let new = release("0.179.0");
     let script = |version: &str| format!(
-        "#!/bin/sh\necho \"$* $CODEX_HOME\" >> \"$HOME/codex.log\"\ncase $1 in --version) echo 'codex-cli {version}' ;; update) mkdir -p '{}' && cp \"$0.next\" '{}' && ln -sfn releases/0.179.0-aarch64-apple-darwin \"$CODEX_HOME/packages/standalone/current\" && echo 'Updated Codex to 0.179.0.' ;; *) exit 3 ;; esac\n",
+        "#!/bin/sh\necho \"$* $CODEX_HOME\" >> \"$HOME/codex.log\"\ncase $1 in --version) echo 'codex-cli {version}' ;; update) mkdir -p '{}' && cp '{}' '{}' && ln -sfn releases/0.179.0-aarch64-apple-darwin \"$CODEX_HOME/packages/standalone/current\" && echo 'Updated Codex to 0.179.0.' ;; *) exit 3 ;; esac\n",
         new.parent().unwrap().display(),
+        old.with_extension("next").display(),
         new.display()
     );
     std::fs::write(&old, script("0.178.0")).unwrap();
@@ -296,6 +297,25 @@ fn the_versions_of_another_computers_agents_are_read_there_and_an_earlier_one_is
     assert_eq!(pair.there.ok(&["agents", "versions", "--json", "codex"]), told);
     assert!(!pair.here.0.join("r/versions").exists());
     assert_eq!(pair.run(&["--on", "studio", "agents", "versions"]), format!("Codex  0.178.0  0.179.0  {there}/.local/bin/codex update\n"));
+
+    // Updated from here, in a Terminal over there, where that computer's
+    // Terminals start, which its person sees.
+    let said = pair.run(&["--on", "studio", "agents", "update", "codex"]);
+    let id = said.strip_prefix("Updating Codex in terminal ").and_then(|rest| rest.strip_suffix(" on studio.\n")).unwrap_or_else(|| panic!("{said}")).to_owned();
+    until(|| pair.there.ok(&["read", &id]).lines().any(|row| row == "Press Return to close."));
+    let screen: String = pair.there.ok(&["read", &id]).lines().map(|row| row.replace(' ', "")).collect();
+    let wanted: String = ["Updating Codex from 0.178.0:".to_owned(), format!("CODEX_HOME={there}/.codex {there}/.local/bin/codex update"), "Updated Codex to 0.179.0.".into(), "Codex is now 0.179.0.".into(), "Press Return to close.".into()].iter().map(|row| row.replace(' ', "")).collect();
+    assert_eq!(screen, wanted);
+    pair.there.ok(&["write", &id, "\r"]);
+    assert_eq!(std::fs::read_to_string(pair.there.0.join("codex.log")).unwrap(), format!("--version \nupdate {there}/.codex\n--version \n"));
+    assert!(pair.run(&["--on", "studio", "agents", "versions", "--json", "codex"]).contains(r#""installed":"0.179.0","newest":"0.179.0","state":"current""#));
+    // Every address it read was the stand-in's: none asked the network,
+    // which the proxy over there keeps from answering.
+    for kept in std::fs::read_dir(pair.there.0.join("r/versions")).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with('n')) {
+        let text = std::fs::read_to_string(kept.path()).unwrap();
+        assert!(text.ends_with('\t'), "{text}");
+    }
+    assert!(!pair.here.0.join("codex.log").exists());
     drop(pair);
 
     // A computer of before is never sent what it does not know: it says
@@ -303,7 +323,7 @@ fn the_versions_of_another_computers_agents_are_read_there_and_an_earlier_one_is
     for version in ["0.25", "0.24"] {
         let earlier = Pair::earlier(version);
         install_codex(&earlier.there);
-        for args in [&["--on", "studio", "agents", "versions"][..], &["--on", "studio", "agents", "versions", "--json", "codex"]] {
+        for args in [&["--on", "studio", "agents", "versions"][..], &["--on", "studio", "agents", "versions", "--json", "codex"], &["--on", "studio", "agents", "update", "codex"], &["--on", "studio", "agents", "update", "--all"]] {
             let out = earlier.here.command(args).env("PATH", format!("{}:/usr/bin:/bin", earlier.here.0.display())).output().unwrap();
             assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("older and tells no versions of its agents"), "{version} {args:?}: {out:?}");
         }
@@ -311,6 +331,7 @@ fn the_versions_of_another_computers_agents_are_read_there_and_an_earlier_one_is
         assert!(!asked.lines().any(|tag| tag == "65"), "{version}: {asked}");
         assert!(!earlier.there.0.join("codex.log").exists());
         assert!(earlier.run(&["--on", "studio", "agents"]).contains("codex"));
+        assert!(earlier.there.ok(&["layout"]).is_empty(), "{}", earlier.there.ok(&["layout"]));
     }
 }
 

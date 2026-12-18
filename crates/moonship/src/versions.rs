@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use way::{Here, Way};
 
+pub use newest::STAND_IN;
+
 /// How long `PROGRAM --version` has to answer, and the most it may say.
 const LIMIT: Duration = Duration::from_secs(10);
 const MOST: usize = 4096;
@@ -537,6 +539,225 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         println!("{}", line.trim_end());
     }
     Ok(())
+}
+
+/// The profiles of this computer, each with its title.
+fn titles() -> Vec<(String, String)> {
+    crate::profiles::read().offered(&crate::agents::OFFERED).iter().map(|profile| (profile.id(), profile.title())).collect()
+}
+
+/// "Codex", "Codex and Pi", "Claude Code, Codex and Pi".
+fn and(titles: &[String]) -> String {
+    match titles {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The word that asks a Core for a Terminal that updates the agents of
+/// `profiles`, one after another: `update:codex,pi@work`.
+const UPDATE: &str = "update:";
+
+/// What a Core runs for `update:codex,pi`, its own program `exe` updating
+/// those profiles' agents in a Terminal the person sees, and the
+/// Terminal's name: "Update Codex and Pi". None for any other start.
+pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<(Vec<String>, String), String>> {
+    let [word] = argv else { return None };
+    let ids = word.strip_prefix(UPDATE)?;
+    Some(updating(exe, ids, &titles()))
+}
+
+/// The same of `ids`, the profiles `known` of this computer with their titles.
+fn updating(exe: &str, ids: &str, known: &[(String, String)]) -> Result<(Vec<String>, String), String> {
+    if ids.is_empty() {
+        return Err("Name the profiles whose agents to update.".into());
+    }
+    let mut named = Vec::new();
+    for id in ids.split(',') {
+        match known.iter().find(|(known, _)| known == id) {
+            Some((_, title)) => named.push(title.clone()),
+            None => return Err(format!("There is no profile called {id} on this computer.")),
+        }
+    }
+    let argv = [exe, "agents", "update", "--here", "--"].into_iter().map(str::to_owned).chain(ids.split(',').map(str::to_owned)).collect();
+    Ok((argv, format!("Update {}", and(&named))))
+}
+
+/// What a person is told of a reading that Moonship will not update, or
+/// none where it would.
+fn not_updated(title: &str, told: &J) -> Option<String> {
+    let installed = told.str("installed").unwrap_or_default();
+    let command = told.str("command").unwrap_or_default();
+    match told.str("state").unwrap_or_default() {
+        "missing" => Some(format!("{title} is not installed.")),
+        "current" => Some(format!("{title} is current: {installed}.")),
+        _ if command.is_empty() => Some(match told.str("method").unwrap_or_default() {
+            "app" => format!("{title} is updated by its app."),
+            "nix" => format!("{title} is updated by Nix."),
+            _ if told.str("program").is_none() => told.str("said").map_or_else(|| format!("{title} could not be read."), str::to_owned),
+            _ => format!("Moonship has no command that updates {title}: update it the way it was installed."),
+        }),
+        _ if !told.flag("runs") => Some(format!("{title} is updated with `{command}`, which Moonship leaves to you: run it in a Terminal.")),
+        _ => None,
+    }
+}
+
+/// `moonship agents update PROFILE… [--anyway]`, `--all`: starts, in a
+/// Terminal on the computer chosen, the updates of the agents of the
+/// profiles named, or of all that are behind and that Moonship can
+/// update, each program once; and prints what it started, or why not.
+pub fn update(args: &[&str]) -> Result<(), String> {
+    use crate::wire::{Reply, Request};
+    if let Some(["--", ids @ ..] | ids) = args.strip_prefix(&["--here"]) {
+        here(ids);
+        return Ok(());
+    }
+    let (all, anyway) = (args.contains(&"--all"), args.contains(&"--anyway"));
+    let names: Vec<&str> = args.iter().filter(|arg| !matches!(**arg, "--all" | "--anyway")).copied().collect();
+    if names.iter().any(|name| name.starts_with('-')) || all != names.is_empty() {
+        return Err(USAGE.into());
+    }
+    let remote = crate::bridge::selected().map(|computer| computer.name.clone());
+    let wanted = named(&names, &profiles(remote.is_some())?)?;
+    let answers = asked(&wanted, remote.is_some(), false);
+    let place = remote.as_ref().map_or_else(|| "this computer".to_owned(), |name| name.clone());
+    // Each to update: its profile, title, program and agents at work.
+    let mut chosen: Vec<(String, String, String, usize)> = Vec::new();
+    let mut refused: Vec<String> = Vec::new();
+    for ((id, title), told) in wanted.iter().zip(&answers) {
+        let Some(told) = J::parse(told) else {
+            refused.push(format!("{title}: that computer said nothing Moonship reads."));
+            continue;
+        };
+        let why = not_updated(title, &told);
+        if all {
+            if why.is_some() || told.str("state") != Some("behind") {
+                continue;
+            }
+        } else if let Some(why) = why {
+            refused.push(why);
+            continue;
+        }
+        // Two profiles that run one program update it once.
+        let program = told.str("program").unwrap_or_default().to_owned();
+        if !chosen.iter().any(|(_, _, known, _)| *known == program) {
+            chosen.push((id.clone(), title.clone(), program, told.num("busy").map_or(0, |busy| busy as usize)));
+        }
+    }
+    if !anyway {
+        chosen.retain(|(id, _, _, busy)| {
+            let agent = crate::profiles::named(id).map_or("", |(agent, _)| agent.title());
+            match busy {
+                0 => true,
+                1 => {
+                    refused.push(format!("1 {agent} agent is at work on {place}: add --anyway to update while it runs."));
+                    false
+                }
+                n => {
+                    refused.push(format!("{n} {agent} agents are at work on {place}: add --anyway to update while they run."));
+                    false
+                }
+            }
+        });
+    }
+    if all && chosen.is_empty() && refused.is_empty() {
+        println!("Every agent on {place} that Moonship can update is current.");
+        return Ok(());
+    }
+    if !chosen.is_empty() {
+        let ids: Vec<&str> = chosen.iter().map(|(id, ..)| id.as_str()).collect();
+        let titles: Vec<String> = chosen.iter().map(|(_, title, ..)| title.clone()).collect();
+        // Here, in the person's home folder with what this shell has; on
+        // another computer, where its own Terminals start.
+        let (cwd, env) = match remote {
+            Some(_) => (String::new(), Vec::new()),
+            None => (
+                std::env::var("HOME").unwrap_or_default(),
+                std::env::vars().filter(|(name, _)| name != "MOONSHIP_TERMINAL").map(|(name, value)| format!("{name}={value}")).collect(),
+            ),
+        };
+        match crate::cli::ask(&Request::Open { argv: vec![format!("{UPDATE}{}", ids.join(","))], cwd, env }) {
+            Ok(Reply::Opened { id }) => println!("Updating {} in terminal {id}{}.", and(&titles), remote.as_ref().map_or_else(String::new, |name| format!(" on {name}"))),
+            Ok(Reply::Failed { reason }) => refused.push(reason),
+            Ok(_) => refused.push("The Core did not open a Terminal.".into()),
+            Err(e) => refused.push(e.to_string()),
+        }
+    }
+    match refused.is_empty() {
+        true => Ok(()),
+        false => Err(refused.join("\n")),
+    }
+}
+
+/// In the Terminal opened for them: updates the agents of `ids` one after
+/// another, each command shown before it runs, with the Terminal's input
+/// and output, so that what it asks is the person's to answer; tells after
+/// each what version is there now, and waits for Return.
+fn here(ids: &[&str]) {
+    let titles = titles();
+    for (at, id) in ids.iter().enumerate() {
+        if at > 0 {
+            println!();
+        }
+        let title = titles.iter().find(|(known, _)| known == id).map_or_else(|| (*id).to_owned(), |(_, title)| title.clone());
+        if let Err(why) = update_here(id, &title) {
+            println!("{why}");
+        }
+    }
+    println!();
+    println!("Press Return to close.");
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+/// Runs the update of one profile's agent here, and tells how it ended.
+fn update_here(id: &str, title: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::DirBuilderExt;
+    let runs = crate::usage::runs(id)?;
+    let runtime = crate::runtime::Runtime::locate();
+    let folder = runtime.dir.join("versions");
+    let kept = runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).is_ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
+    let stand_in = std::env::var(newest::STAND_IN).ok().filter(|folder| folder.starts_with('/'));
+    let places = Places { kept: kept.then_some(folder.as_path()), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in: stand_in.as_deref() };
+    let before = read(id, &runs, &places, false);
+    let told = J::parse(&before.json()).unwrap_or_else(J::obj);
+    let way = before.way.as_ref().filter(|way| way.runs && !way.words.is_empty()).ok_or_else(|| not_updated(title, &told).unwrap_or_else(|| format!("Moonship does not update {title}.")))?;
+    let shown: Vec<String> = way.env.iter().map(|(name, value)| format!("{name}={}", crate::profiles::join(std::slice::from_ref(value)))).collect();
+    println!("Updating {title}{}:", before.installed.as_ref().map_or_else(String::new, |installed| format!(" from {installed}")));
+    println!("{}", [shown.join(" "), way.command()].join(" ").trim_start());
+    let _ = std::io::stdout().flush();
+    // The profile's environment, as its agent starts with it, and the home
+    // of the install its updater installs into.
+    let mut env = runs.env.clone();
+    env.extend(way.env.iter().cloned());
+    let mut command = crate::usage::command(Path::new(&way.words[0]), &env);
+    command.args(&way.words[1..]);
+    crate::sys::interrupt_in_child(&mut command);
+    // Ctrl-C is the update's to end; then what it did is told.
+    crate::sys::ignore_interrupt(true);
+    let status = command.status();
+    crate::sys::ignore_interrupt(false);
+    println!();
+    let status = status.map_err(|e| format!("{} could not be started: {e}.", way.words[0]))?;
+    if !status.success() {
+        use std::os::unix::process::ExitStatusExt;
+        return Err(match (status.code(), status.signal()) {
+            (Some(code), _) => format!("The update did not finish (exit {code})."),
+            (None, Some(signal)) => format!("The update did not finish (stopped by signal {signal})."),
+            _ => "The update did not finish.".to_owned(),
+        });
+    }
+    let after = read(id, &runs, &places, true);
+    match (&before.installed, &after.installed) {
+        (_, None) => Err(after.said.unwrap_or_else(|| format!("Moonship could not read the version of {title}."))),
+        (Some(was), Some(now)) if was == now => Err(format!("{title} is still {now}.")),
+        (_, Some(now)) => {
+            println!("{title} is now {now}.");
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]

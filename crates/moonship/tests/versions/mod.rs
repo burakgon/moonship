@@ -78,9 +78,34 @@ fn installed() -> Moonship {
     ms
 }
 
+/// `moonship ARGS`, within two minutes, through a proxy that is not there:
+/// an address asked of the network, not of the stand-ins, fails the test.
+/// The Terminals it opens have it too.
+fn guarded(ms: &Moonship, args: &[&str]) -> Output {
+    let mut command = ms.command(args);
+    for proxy in ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] {
+        command.env(proxy, "http://127.0.0.1:9");
+    }
+    let child = command.env_remove("no_proxy").env_remove("NO_PROXY").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let pid = child.id().to_string();
+    let (send, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send(child.wait_with_output()));
+    done.recv_timeout(Duration::from_secs(120)).unwrap_or_else(|_| {
+        let _ = Command::new("kill").args(["-9", &pid]).status();
+        panic!("`moonship {}` did not end within two minutes", args.join(" "));
+    }).unwrap()
+}
+
+/// The same, which must succeed: what it printed.
+fn ok(ms: &Moonship, args: &[&str]) -> String {
+    let out = guarded(ms, args);
+    assert!(out.status.success(), "`moonship {}` failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
 /// What `moonship agents versions ARGS` prints, which must succeed.
 fn versions(ms: &Moonship, args: &[&str]) -> String {
-    ms.ok(&[&["agents", "versions"], args].concat())
+    ok(ms, &[&["agents", "versions"], args].concat())
 }
 
 /// Each line of JSON without the time it was read at, which is checked to
@@ -174,9 +199,9 @@ fn each_agent_is_told_with_the_newest_its_way_of_installing_brings_and_the_comma
     assert!(ms.ok(&["agents"]).lines().any(|line| line == "program\tcodex\tavailable"), "{}", ms.ok(&["agents"]));
     assert!(!ms.ok(&["agents", "--json"]).contains("\"newest\""));
     // What is no agent's, and what is no word of the command, are refused.
-    let out = ms.run(&["agents", "versions", "--bogus"]);
+    let out = guarded(&ms, &["agents", "versions", "--bogus"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("moonship agents versions [--json]"), "{out:?}");
-    let out = ms.run(&["agents", "versions", "nobody@here"]);
+    let out = guarded(&ms, &["agents", "versions", "nobody@here"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("no agent called nobody@here"), "{out:?}");
 }
 
@@ -273,4 +298,230 @@ fn with_agent_updates_off_no_address_is_asked() {
     );
     assert!(!std::fs::read_dir(ms.dir.join("run/versions")).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with('n')));
     assert!(ms.ok(&["settings"]).contains("agent-updates = off"), "{}", ms.ok(&["settings"]));
+}
+
+/// A stand-in at `path` that tells `version` and whose `update` puts the
+/// next version in its own place, as Codex's and Claude Code's updaters
+/// do; it asks first where `$HOME/update-asks` is, fails where
+/// `$HOME/update-fails` is, and does nothing where `$HOME/update-idle` is.
+fn updatable(ms: &Moonship, path: &str, says: &str, version: &str, next: &str) -> PathBuf {
+    let file = ms.dir.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let real = file.display();
+    let pattern = version.replace('.', "\\.");
+    let script = format!(
+        r#"#!/bin/sh
+echo "${{0##*/}} $* codex=${{CODEX_HOME-none}} note=${{NOTE-none}}" >> "$HOME/versions.log"
+case $1 in
+--version) echo '{says}' ;;
+update)
+  if [ -e "$HOME/update-asks" ]; then printf 'Update now? [y/N] '; read answer; [ "$answer" = y ] || exit 1; fi
+  if [ -e "$HOME/update-fails" ]; then echo 'The download failed.'; exit 1; fi
+  [ -e "$HOME/update-idle" ] && exit 0
+  sed 's/{pattern}/{next}/' '{real}' > '{real}.new' && chmod 755 '{real}.new' && mv -f '{real}.new' '{real}' && echo 'Updated to {next}.' ;;
+*) exit 3 ;;
+esac
+"#
+    );
+    write_program(&file, script.as_bytes());
+    file
+}
+
+/// `installed()` with updaters: Claude Code and Codex update themselves,
+/// Pi's npm puts the newest in its prefix. Antigravity is current.
+fn updatables() -> Moonship {
+    let ms = installed();
+    antigravity(&ms, r#"{"version":"1.6.0"}"#);
+    updatable(&ms, "home/.local/share/claude/versions/2.1.352", "2.1.352 (Claude Code)", "2.1.352", "2.1.360");
+    updatable(&ms, "home/.codex/packages/standalone/releases/0.178.0-aarch64-apple-darwin/bin/codex", "codex-cli 0.178.0", "0.178.0", "0.179.0");
+    let cli = ms.dir.join("npm/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+    let npm = format!(
+        "#!/bin/sh\necho \"npm $*\" >> \"$HOME/versions.log\"\n[ \"$*\" = 'install -g --prefix {real}/npm --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest' ] || exit 2\nsed 's/1\\.9\\.0/1.10.0/' '{cli}' > '{cli}.new' && chmod 755 '{cli}.new' && mv -f '{cli}.new' '{cli}' && echo 'changed 1 package'\n",
+        real = std::fs::canonicalize(&ms.dir).unwrap().display(),
+        cli = std::fs::canonicalize(&cli).unwrap().display(),
+    );
+    write_program(&ms.dir.join("bin/npm"), npm.as_bytes());
+    ms
+}
+
+/// Every address kept answered when it was last asked: none asked the
+/// network, which the proxy keeps from answering.
+fn answered(ms: &Moonship) {
+    let kept = std::fs::read_dir(ms.dir.join("run/versions")).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with('n'));
+    for file in kept {
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        assert!(text.lines().nth(1).is_some_and(|told| told.ends_with('\t')), "{text}");
+    }
+}
+
+/// The number of the Terminal that `moonship agents update ARGS` said it
+/// started.
+fn started(ms: &Moonship, args: &[&str], what: &str) -> String {
+    let said = ok(ms, &[&["agents", "update"], args].concat());
+    let id = said.strip_prefix(&format!("Updating {what} in terminal ")).and_then(|rest| rest.strip_suffix(".\n")).unwrap_or_else(|| panic!("{said}"));
+    id.to_owned()
+}
+
+/// Rows as one text without the spaces, which a row that wraps a long
+/// line may have lost at its end.
+fn text(rows: &[impl AsRef<str>]) -> String {
+    rows.iter().map(|row| row.as_ref().replace(' ', "")).collect()
+}
+
+/// What Terminal `id` shows once it asks for Return, and its end after it.
+fn finished(ms: &Moonship, id: &str) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let screen = loop {
+        let screen = ms.ok(&["read", id]);
+        if screen.lines().any(|row| row == "Press Return to close.") {
+            break screen;
+        }
+        assert!(Instant::now() < deadline, "the update never ended:\n{screen}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    ms.ok(&["write", id, "\r"]);
+    assert_eq!(ms.exit_code(id), Some(0));
+    screen.lines().map(str::trim_end).filter(|row| !row.is_empty()).map(str::to_owned).collect()
+}
+
+/// What `moonship agents update ARGS` refuses with.
+fn refused(ms: &Moonship, args: &[&str]) -> String {
+    let out = guarded(ms, &[&["agents", "update"], args].concat());
+    assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn an_update_runs_in_a_terminal_the_person_sees_and_tells_the_version_it_brought() {
+    let ms = updatables();
+    let dir = ms.dir.display().to_string();
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/profiles"), "[codex]\nenvironment = NOTE=mine\n").unwrap();
+    let id = started(&ms, &["codex"], "Codex");
+    assert!(facts_line(&ms, &id).starts_with(&format!("terminal {id}\tUpdate Codex\t")), "{}", facts_line(&ms, &id));
+    assert_eq!(
+        text(&finished(&ms, &id)),
+        text(&[
+            "Updating Codex from 0.178.0:".to_owned(),
+            format!("CODEX_HOME={dir}/home/.codex {dir}/bin/codex update"),
+            "Updated to 0.179.0.".to_owned(),
+            "Codex is now 0.179.0.".to_owned(),
+            "Press Return to close.".to_owned(),
+        ])
+    );
+    // With the profile's environment and the home of its install; and it
+    // was read anew after.
+    let ran = runs(&ms);
+    assert!(ran.contains(&format!("codex update codex={dir}/home/.codex note=mine")), "{ran:?}");
+    assert!(versions(&ms, &["--json", "codex"]).contains(r#""installed":"0.179.0","newest":"0.179.0","state":"current""#));
+    // Current, it is not updated again.
+    assert_eq!(refused(&ms, &["codex"]), "moonship: Codex is current: 0.179.0.\n");
+
+    // One that fails says so.
+    std::fs::write(ms.dir.join("home/update-fails"), "").unwrap();
+    let id = started(&ms, &["claude"], "Claude Code");
+    let screen = text(&finished(&ms, &id));
+    assert!(screen.ends_with(&text(&["update", "The download failed.", "The update did not finish (exit 1).", "Press Return to close."])), "{screen}");
+    std::fs::remove_file(ms.dir.join("home/update-fails")).unwrap();
+    // One that ends well and changes nothing says that.
+    std::fs::write(ms.dir.join("home/update-idle"), "").unwrap();
+    let id = started(&ms, &["claude"], "Claude Code");
+    let screen = text(&finished(&ms, &id));
+    assert!(screen.ends_with(&text(&["update", "Claude Code is still 2.1.352.", "Press Return to close."])), "{screen}");
+    std::fs::remove_file(ms.dir.join("home/update-idle")).unwrap();
+    // What it asks is the person's to answer, in its Terminal.
+    std::fs::write(ms.dir.join("home/update-asks"), "").unwrap();
+    let id = started(&ms, &["claude"], "Claude Code");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.ends_with("Update now? [y/N]")));
+    ms.ok(&["write", &id, "y\r"]);
+    let screen = text(&finished(&ms, &id));
+    assert!(screen.ends_with(&text(&["update", "Update now? [y/N] y", "Updated to 2.1.360.", "Claude Code is now 2.1.360.", "Press Return to close."])), "{screen}");
+    answered(&ms);
+}
+
+#[test]
+fn what_moonship_does_not_run_is_refused_with_the_command_that_does_it() {
+    let ms = updatables();
+    let dir = ms.dir.display().to_string();
+    // Codex as mise installed it, and as its app holds it.
+    agent(&ms, "home/.local/share/mise/installs/npm-openai-codex/0.178.0/lib/node_modules/@openai/codex/bin/codex.js", "echo 'codex-cli 0.178.0'");
+    agent(&ms, "Applications/ChatGPT.app/Contents/Resources/codex", "echo 'codex-cli 0.177.0'");
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(
+        ms.dir.join("config/profiles"),
+        format!("[codex@mise]\nname = Mise\nprogram = {dir}/home/.local/share/mise/installs/npm-openai-codex/0.178.0/lib/node_modules/@openai/codex/bin/codex.js\n\n[codex@app]\nname = App\nprogram = {dir}/Applications/ChatGPT.app/Contents/Resources/codex\n\n[opencode@gone]\nname = Gone\nprogram = {dir}/nowhere/opencode\n"),
+    )
+    .unwrap();
+    assert_eq!(refused(&ms, &["codex@mise"]), "moonship: Codex · Mise is updated with `mise upgrade codex`, which Moonship leaves to you: run it in a Terminal.\n");
+    assert_eq!(refused(&ms, &["codex@app"]), "moonship: Codex · App is updated by its app.\n");
+    assert_eq!(refused(&ms, &["opencode@gone"]), "moonship: OpenCode · Gone is not installed.\n");
+    assert_eq!(refused(&ms, &["opencode"]), "moonship: OpenCode is current: 2.5.1.\n");
+    assert!(refused(&ms, &[]).contains("moonship agents update --all"));
+    assert!(refused(&ms, &["--all", "codex"]).contains("moonship agents update --all"));
+    // Nothing was opened, nothing updated.
+    assert_eq!(sidebar_rows(&ms), Vec::<String>::new());
+    assert!(runs(&ms).iter().all(|line| line.contains(" --version ")), "{:?}", runs(&ms));
+}
+
+#[test]
+fn all_updates_one_program_once_in_one_terminal_after_another() {
+    let ms = updatables();
+    let real = std::fs::canonicalize(&ms.dir).unwrap().display().to_string();
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/profiles"), "[codex@work]\nname = Work\n").unwrap();
+    // Antigravity tells no newest, OpenCode is current: neither is updated.
+    let id = started(&ms, &["--all"], "Claude Code, Codex and Pi");
+    assert!(facts_line(&ms, &id).starts_with(&format!("terminal {id}\tUpdate Claude Code, Codex and Pi\t")), "{}", facts_line(&ms, &id));
+    let dir = ms.dir.display().to_string();
+    assert_eq!(
+        text(&finished(&ms, &id)),
+        text(&[
+            "Updating Claude Code from 2.1.352:".to_owned(),
+            format!("{dir}/bin/claude update"),
+            "Updated to 2.1.360.".to_owned(),
+            "Claude Code is now 2.1.360.".to_owned(),
+            "Updating Codex from 0.178.0:".to_owned(),
+            format!("CODEX_HOME={dir}/home/.codex {dir}/bin/codex update"),
+            "Updated to 0.179.0.".to_owned(),
+            "Codex is now 0.179.0.".to_owned(),
+            "Updating Pi from 1.9.0:".to_owned(),
+            format!("npm install -g --prefix {real}/npm --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest"),
+            "changed 1 package".to_owned(),
+            "Pi is now 1.10.0.".to_owned(),
+            "Press Return to close.".to_owned(),
+        ])
+    );
+    let ran = runs(&ms);
+    for updated in ["claude update", "codex update", "npm install"] {
+        assert_eq!(ran.iter().filter(|line| line.starts_with(updated)).count(), 1, "{updated}: {ran:?}");
+    }
+    assert!(ran.iter().all(|line| !line.starts_with("agy update") && !line.starts_with("opencode upgrade") && !line.starts_with("brew")), "{ran:?}");
+    // Then there is nothing left to do.
+    assert_eq!(ok(&ms, &["agents", "update", "--all"]), "Every agent on this computer that Moonship can update is current.\n");
+    // As the stand-ins told it, read anew in that Terminal.
+    let told = versions(&ms, &["--json", "claude", "codex", "pi"]);
+    for newest in ["2.1.360", "0.179.0", "1.10.0"] {
+        assert!(told.contains(&format!(r#""installed":"{newest}","newest":"{newest}","state":"current""#)), "{told}");
+    }
+    answered(&ms);
+}
+
+#[test]
+fn an_agent_at_work_is_updated_only_when_the_person_says_so() {
+    let ms = updatables();
+    // Codex at work in a Terminal, as its hooks tell it.
+    let working = ms.open(&["sh", "-c", r"printf '\033]7501;state=working:app=codex\033\\'; read x"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !versions(&ms, &["--json", "codex"]).contains(r#""busy":1"#) {
+        assert!(Instant::now() < deadline, "{}", versions(&ms, &["--json", "codex"]));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(refused(&ms, &["codex"]), "moonship: 1 Codex agent is at work on this computer: add --anyway to update while it runs.\n");
+    assert_eq!(sidebar_rows(&ms), std::slice::from_ref(&working));
+    // Others are not held by it.
+    assert!(versions(&ms, &["--json", "pi"]).contains(r#""busy":0"#));
+    let id = started(&ms, &["codex", "--anyway"], "Codex");
+    assert!(text(&finished(&ms, &id)).contains(&text(&["Codex is now 0.179.0."])));
+    ms.ok(&["write", &working, "\r"]);
+    answered(&ms);
 }

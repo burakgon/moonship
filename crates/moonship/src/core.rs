@@ -2286,6 +2286,10 @@ impl Core {
         let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
         let chat = crate::chat::program_of(exe, argv).transpose().map_err(io::Error::other)?;
         let argv = chat.as_deref().unwrap_or(argv);
+        // `update:codex,pi`: their agents updated in a Terminal the person
+        // sees, named for them.
+        let update = crate::versions::program_of(exe, argv).transpose().map_err(io::Error::other)?;
+        let argv = update.as_ref().map_or(argv, |(argv, _)| &argv[..]);
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
@@ -2388,6 +2392,9 @@ impl Core {
         match parent {
             Some(parent) => self.layout.add_helper(id, parent),
             None => self.layout.add(id),
+        }
+        if let Some((_, name)) = &update {
+            let _ = self.layout.rename(id, name);
         }
         Ok(id)
     }
@@ -2865,8 +2872,11 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     // What a profile gave the opener's Terminal is that Terminal's: a
     // Helper is given its own, or none.
     let theirs: Vec<String> = base.iter().find(|(k, _)| k == crate::profiles::KEEP).map(|(_, names)| names.split(',').map(str::to_owned).collect()).unwrap_or_default();
+    // What stands in for the network where the agents' newest versions are
+    // told goes on to the Terminals that update them, in tests.
+    let ours = |k: &str| k.starts_with("MOONSHIP_") && k != crate::versions::STAND_IN;
     let mut env: Vec<(String, String)> =
-        base.into_iter().filter(|(k, _)| !foreign(k) && !OURS.contains(&k.as_str()) && !k.starts_with("MOONSHIP_") && !theirs.contains(k)).collect();
+        base.into_iter().filter(|(k, _)| !foreign(k) && !OURS.contains(&k.as_str()) && !ours(k) && !theirs.contains(k)).collect();
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Moonship".into()));

@@ -97,6 +97,18 @@ home = ~/.config/moonship/homes/claude-work
 | The same profile as a chat | `moonship open -- chat:claude@work` |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 
+### Keep them current
+
+`moonship agents versions` tells, for each agent on the computer, the version installed, the newest that the way it was installed brings, and the command that brings it. It asks the agent's own program for its version, and the one place that tells the newest for that way: the agent's own channel, npm or Homebrew. Nothing else is sent, and `agent-updates = off` in the settings stops it.
+
+`moonship agents update codex` runs that command in a new Terminal on that computer, where you see all of it and answer what it asks. When it ends, the Terminal says which version is there now. `--all` updates every agent that is behind, each program once. An agent at work is left alone unless you add `--anyway`. Moonship does not run an update that would need a password, such as npm in a folder only the system may write, or that belongs to mise: it shows the command for you to run. Nix and an app update their own.
+
+| To | Run |
+|---|---|
+| See which agents are behind | `moonship agents versions` |
+| Update one, or all | `moonship agents update codex`, `moonship agents update --all` |
+| On another computer | `moonship --on studio agents update --all` |
+
 ## Set your agents up
 
 **Set Up Agents…** in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
