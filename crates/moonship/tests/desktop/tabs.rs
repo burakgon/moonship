@@ -476,6 +476,27 @@ fn an_agent_from_the_plus_shows_with_the_other_tabs_before_the_list_of_projects_
     orbit_keeps(&mut app, &["1", "2", "3"]);
 }
 
+/// One started from the options of the "+" card, which stays until its
+/// computer said yes.
+#[test]
+fn an_agent_from_the_options_of_the_plus_shows_with_the_other_tabs_before_the_list_of_projects_came() {
+    let (pair, held) = Pair::holding();
+    crate::made_up::agent(&pair.there.0, "codex");
+    let mut app = orbit_there(&pair);
+    until(|| app.new_tab().first().is_some_and(|row| row == "Codex"));
+    send_key(&mut app, 0x30, 0);
+    see(&mut app, "\nnew-tab options ");
+    held.hold(&["answers", "listing"]);
+    send_key(&mut app, 0x24, 0);
+    opened_behind(&pair, &mut app);
+    held.release(&["answers"]);
+    until(|| panes(&mut app) == ["3"]);
+    orbit_keeps(&mut app, &["1", "2", "3"]);
+    held.release(&["listing"]);
+    until(|| !app.scene().contains("\nopening "));
+    orbit_keeps(&mut app, &["1", "2", "3"]);
+}
+
 /// A list of projects asked before the new Terminal was there comes after
 /// the window learned its number: the Terminal stays where the window asked
 /// for it until a list asked since tells of it.
