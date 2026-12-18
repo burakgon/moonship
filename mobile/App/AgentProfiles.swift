@@ -194,27 +194,30 @@ enum ResetWords {
     }
 }
 
-/// What a profile's row says under its name.
+/// What a profile's row says: under its name what a press starts, at its
+/// end what the plan has left (`PlanLeft`), and to VoiceOver that plan in
+/// 0.25's words.
 struct NewTabRow: Equatable {
-    /// Whether the row has a second line: where the plan is asked, or the
-    /// profile names a model. Without one the name stands in the middle.
-    let second: Bool
-    /// What the plan has left, first, in its ink; none until it is read.
+    /// What the plan has left in 0.25's words, in its ink; none until it is
+    /// read.
     let plan: (words: String, ink: PlanInk)?
-    /// Then the model and effort, which give way to the plan.
+    /// The model and effort the profile names; empty where it names none.
     let model: String
+    /// Under the name: what a press starts, the model and effort or the
+    /// agent's own choice, "Default"; "Not signed in" where it cannot start.
+    let starts: String
 
     static func == (a: Self, b: Self) -> Bool {
-        a.second == b.second && a.plan?.words == b.plan?.words && a.plan?.ink == b.plan?.ink && a.model == b.model
+        a.plan?.words == b.plan?.words && a.plan?.ink == b.plan?.ink && a.model == b.model && a.starts == b.starts
     }
-
-    /// The agents whose plans are asked.
-    static let planned: Set<String> = ["claude", "codex", "agy"]
 
     init(_ profile: AgentProfile, plan: PlanReading?, models: [ModelChoice]?, bundle: Bundle = .main) {
         self.plan = PlanWords.row(plan, bundle: bundle)
         model = Self.model(profile, models: models)
-        second = Self.planned.contains(profile.agent) || !profile.model.isEmpty
+        starts =
+            plan?.problem == .signedOut
+            ? String(localized: "Not signed in", bundle: bundle)
+            : model.isEmpty ? String(localized: "Default", bundle: bundle) : model
     }
 
     /// `Model · Effort` as the models list calls them; the model's own id
@@ -225,8 +228,9 @@ struct NewTabRow: Equatable {
         return ([name] + (profile.effort.isEmpty ? [] : [EffortWords.name(profile.effort)])).joined(separator: " · ")
     }
 
-    /// The words of the second line, the plan first.
-    var words: String { [plan?.words ?? "", model].filter { !$0.isEmpty }.joined(separator: " · ") }
+    /// What VoiceOver says after the title: the plan, then what a press
+    /// starts.
+    var words: String { [plan?.words ?? "", starts].filter { !$0.isEmpty }.joined(separator: ", ") }
 }
 
 /// The efforts as the window's card names them.
@@ -266,14 +270,10 @@ enum AgentStarts {
     /// effort only where the person changed one of them there (both then,
     /// or the model alone where the effort is Default). Back to the agent's
     /// own choice is `--model ""`: the computer starts it with neither, and
-    /// the profile forgets both once the Terminal is there.
-    static func options(
-        _ profile: AgentProfile, chat: Bool, chosen: ModelSelection, models: Bool, arguments: String
-    ) -> [String] {
-        var words = [program(profile, chat: chat)] + choice(profile, chosen: chosen, models: models)
-        let line = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !line.isEmpty, !chat || profile.agent == "claude" { words += ["--arguments", line] }
-        return words
+    /// the profile forgets both once the Terminal is there. Arguments are
+    /// the profile's: a start says none of its own (0.27).
+    static func options(_ profile: AgentProfile, chat: Bool, chosen: ModelSelection, models: Bool) -> [String] {
+        [program(profile, chat: chat)] + choice(profile, chosen: chosen, models: models)
     }
 
     /// What a start says of the model and effort: nothing where they are
@@ -344,6 +344,12 @@ extension Computer {
         // One signed out lists none: asked again the next time.
         let list = ModelChoice.parse(text)
         if !list.isEmpty { modelLists[agent] = list }
+        if list.isEmpty { listedNone.insert(agent) } else { listedNone.remove(agent) }
+    }
+
+    /// An agent's models: none where it listed none, nil until it was asked.
+    func models(of agent: String) -> [ModelChoice]? {
+        modelLists[agent] ?? (listedNone.contains(agent) ? [] : nil)
     }
 
     /// The words of a request answered with text; none where it failed.
@@ -365,5 +371,48 @@ extension Computer {
             let title = projects.profiles?.first { $0.id == named }?.title ?? AgentProfile(id: named, agent: "").slug
             return title.isEmpty ? nil : title
         }
+    }
+}
+
+/// What a form opens with where nothing was chosen in it (0.27): what the
+/// project was last started with, where that profile is still there; else
+/// what the computer last started at all; nil, as before, where the
+/// computer does not say.
+struct LastStarted: Equatable {
+    /// A profile's id; "" for a Terminal only.
+    var profile: String?
+    /// The place of the project's last new workspace.
+    var place: StartPlace?
+
+    init(profile: String? = nil, place: StartPlace? = nil) {
+        self.profile = profile
+        self.place = place
+    }
+
+    /// `root` is the project's folder.
+    init(_ catalog: ProjectCatalog?, root: String?, profiles: [AgentProfile]?) {
+        guard let catalog, let profiles else { return }
+        let there = { (id: String) in id.isEmpty || profiles.contains { $0.id == id } }
+        let own = root.flatMap { root in
+            catalog.workspaces.first { $0.folder.utf8.elementsEqual(root.utf8) && $0.lastStart != nil }?.lastStart
+        }
+        if let id = own?.profile, there(id) {
+            profile = id
+        } else if let id = catalog.lastStart?.profile, there(id) {
+            profile = id
+        }
+        place = own?.place.map { $0 == .folder ? StartPlace.folder : .main }
+    }
+}
+
+extension Computer {
+    /// What a start in `folder`'s project opens with, by what the computer
+    /// noted of its starts.
+    func lastStarted(in folder: String?) -> LastStarted {
+        let catalog = projects.catalog
+        let root = folder.map { folder in
+            catalog?.workspaces.first { $0.folder.utf8.elementsEqual(folder.utf8) }?.root ?? folder
+        }
+        return LastStarted(catalog, root: root, profiles: agentProfiles)
     }
 }

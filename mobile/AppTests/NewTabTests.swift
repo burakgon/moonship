@@ -121,11 +121,11 @@ import Testing
     @Test func theOptionsSendTheModelAndEffortOnlyWhereThePersonChangedThem() {
         let own = AgentStarts.own(work, models: true)
         #expect(own == ModelSelection(id: "claude-haiku-5-5", effort: "high"))
-        func words(_ profile: AgentProfile, chat: Bool = false, _ chosen: ModelSelection, models: Bool = true, _ line: String = "") -> [String] {
-            AgentStarts.options(profile, chat: chat, chosen: chosen, models: models, arguments: line)
+        func words(_ profile: AgentProfile, chat: Bool = false, _ chosen: ModelSelection, models: Bool = true) -> [String] {
+            AgentStarts.options(profile, chat: chat, chosen: chosen, models: models)
         }
-        // Unchanged: the profile's own are used.
-        #expect(words(work, own, "  ") == ["agent:claude@work"])
+        // Unchanged: the profile's own are used, its arguments too, unsaid.
+        #expect(words(work, own) == ["agent:claude@work"])
         // Another model: both words, or the model alone at Default effort.
         #expect(
             words(work, ModelSelection(id: "claude-opus-5-5", effort: "max"))
@@ -148,32 +148,30 @@ import Testing
         #expect(
             words(AgentProfile(id: "pi", agent: "pi"), ModelSelection(effort: "high"), models: false)
                 == ["agent:pi", "--model", "", "--effort", "high"])
-        // Arguments as one line, as typed; a chat takes them with Claude Code alone.
-        #expect(words(work, own, " --add-dir '/a b' ") == ["agent:claude@work", "--arguments", "--add-dir '/a b'"])
-        #expect(words(work, chat: true, own, "--add-dir x") == ["chat:claude@work", "--arguments", "--add-dir x"])
-        #expect(words(agyWork, chat: true, ModelSelection(), "--x") == ["chat:antigravity@work"])
         // Where a workspace is made: the same words after the agent, Default too.
         #expect(AgentStarts.choice(work, chosen: ModelSelection(id: "claude-opus-5-5"), models: true) == ["--model", "claude-opus-5-5"])
         #expect(AgentStarts.choice(work, chosen: own, models: true) == [])
         #expect(AgentStarts.choice(work, chosen: ModelSelection(), models: true) == ["--model", ""])
     }
 
-    @Test func aRowSaysThePlanFirstThenTheModelAndOneWithoutEitherHasNoSecondLine() {
+    @Test func aRowSaysWhatAPressStartsAndToVoiceOverThePlanFirst() {
         let models = [ModelChoice(id: "claude-haiku-5-5", title: "Haiku 5.5", standard: "high", efforts: ["low", "high"])]
         let reading = PlanReading(json: #"{"read":1,"windows":[{"kind":"week","used":76}],"show":0}"#)
-        // A model and a plan: the plan first, in its ink, then the model.
+        // A model and a plan: under the name the model; to VoiceOver the plan first, in 0.25's words.
         let row = NewTabRow(work, plan: reading, models: models, bundle: english)
-        #expect(row.second && row.plan?.words == "Week 24% left" && row.plan?.ink == .waiting)
-        #expect(row.model == "Haiku 5.5 · High" && row.words == "Week 24% left · Haiku 5.5 · High")
+        #expect(row.plan?.words == "Week 24% left" && row.plan?.ink == .waiting)
+        #expect(row.starts == "Haiku 5.5 · High" && row.words == "Week 24% left, Haiku 5.5 · High")
         // Until the models list is here, the model's own id: nothing moves when it comes.
-        #expect(NewTabRow(work, plan: reading, models: nil, bundle: english).words == "Week 24% left · claude-haiku-5-5 · High")
-        // A plan that is asked keeps its line, blank until it is read.
+        #expect(NewTabRow(work, plan: reading, models: nil, bundle: english).starts == "claude-haiku-5-5 · High")
+        // A profile that names no model starts the agent's own choice.
         let codex = NewTabRow(AgentProfile(id: "codex", agent: "codex"), plan: nil, models: nil, bundle: english)
-        #expect(codex.second && codex.words.isEmpty)
-        // A plan never asked and no model: no second line, the name in the middle.
-        let pi = NewTabRow(AgentProfile(id: "pi", agent: "pi"), plan: nil, models: nil, bundle: english)
-        #expect(!pi.second && pi.words.isEmpty)
-        #expect(NewTabRow(AgentProfile(id: "pi", agent: "pi", model: "a/b"), plan: nil, models: nil).second)
+        #expect(codex.starts == "Default" && codex.model.isEmpty && codex.words == "Default")
+        let tr = try? turkish
+        #expect(NewTabRow(AgentProfile(id: "pi", agent: "pi"), plan: nil, models: nil, bundle: tr ?? english).starts == "Varsayılan")
+        // One signed out cannot start: it says so in place of the model.
+        let out = PlanReading(json: #"{"read":1,"problem":"signed out","why":""}"#)
+        #expect(NewTabRow(work, plan: out, models: models, bundle: english).starts == "Not signed in")
+        #expect(NewTabRow(work, plan: out, models: models, bundle: tr ?? english).starts == "Giriş yapılmadı")
     }
 
     @Test func antigravityAlwaysSaysALevelAndTheOthersMayLeaveItToTheirModel() {
@@ -196,7 +194,7 @@ import Testing
         #expect(ModelSelection().choosing("gemini-neon", in: agy, agent: "claude") == ModelSelection(id: "gemini-neon"))
         // So a start of Antigravity says the model and its level.
         #expect(
-            AgentStarts.options(agyWork, chat: true, chosen: ModelSelection().choosing("gemini-neon", in: agy, agent: "agy"), models: true, arguments: "")
+            AgentStarts.options(agyWork, chat: true, chosen: ModelSelection().choosing("gemini-neon", in: agy, agent: "agy"), models: true)
                 == ["chat:antigravity@work", "--model", "gemini-neon", "--effort", "high"])
     }
 

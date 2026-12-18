@@ -198,9 +198,11 @@ struct PlanRing: View {
         let line = size * 2.6 / 16
         let across = size * 12 / 16
         switch left {
-        case .share(_, let ink):
+        case .share(let percent, let ink):
             ZStack {
-                Circle().stroke(Ink.rule, lineWidth: line)
+                // Used up: no arc, the track itself in the ink of the words,
+                // so that it is never taken for a reading on its way.
+                Circle().stroke(percent <= 0 ? ink.color.opacity(0.55) : Ink.rule, lineWidth: line)
                 Circle().trim(from: 0, to: left.share ?? 0)
                     .stroke(ink.color, style: StrokeStyle(lineWidth: line, lineCap: .round))
                     .rotationEffect(.degrees(-90))

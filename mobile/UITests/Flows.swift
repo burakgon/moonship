@@ -4769,11 +4769,19 @@ final class Flows: XCTestCase {
 
     // MARK: "+" of 0.25: profiles (MS_TEST_PROFILES=1)
 
-    private func startProfiles(turkish: Bool = false, large: Bool = false) throws {
-        guard ProcessInfo.processInfo.environment["MS_TEST_PROFILES"] == "1" else {
-            throw XCTSkip("Use the profiles' stand-ins (MS_TEST_PROFILES=1).")
+    private func startProfiles(turkish: Bool = false, large: Bool = false, plans: String = "1") throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_PROFILES"] == plans else {
+            throw XCTSkip("Use the profiles' stand-ins (MS_TEST_PROFILES=\(plans)).")
         }
         try start(turkish: turkish, large: large)
+    }
+
+    /// Waits until a control can be used: a menu of models once their list
+    /// is here.
+    @discardableResult private func enabled(_ element: XCUIElement, timeout: TimeInterval = 20) -> Bool {
+        XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)],
+            timeout: timeout) == .completed
     }
 
     /// Waits until an element's value holds these words.
@@ -4863,66 +4871,45 @@ final class Flows: XCTestCase {
         XCTAssertTrue(computer("grep work-home ~/started | grep -q stream-json && echo found=chat", shows: "found=chat"))
     }
 
-    /// The options start one with its own model, effort and arguments, which
-    /// the profile keeps; a refused start leaves the sheet with the reason;
-    /// back to Default starts it with neither, and the profile names neither.
+    /// The options start one with its own model and effort, which the
+    /// profile keeps; back to Default starts it with neither, and the
+    /// profile names neither. Arguments are the profile's: nothing is typed
+    /// there (0.27).
     func testTheOptionsStartOneWithAModelEffortAndArgumentsAndGoBackToDefault() throws {
         try startProfiles()
         options("claude@work")
         XCTAssertTrue(app.staticTexts["Signed out on this computer. Start it in a Terminal to sign in."].exists)
-        let field = element("new-tab-arguments")
-        field.tap()
-        field.typeText("--resume x")
-        button("new-tab-start").tap()
-        let refusal = element("new-tab-refusal")
-        XCTAssertTrue(refusal.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(refusal.label.contains("picks the conversation"), refusal.label)
-        capture("Refused", fold: false)
-        XCTAssertTrue(button("new-tab-start").isEnabled)
-        // Another model and effort, and arguments with a space in a quote.
-        field.tap()
-        field.buttons.firstMatch.tap()
-        field.typeText("--add-dir '/a b'")
-        XCTAssertEqual(field.value as? String, "--add-dir '/a b'")
+        XCTAssertFalse(app.textFields.firstMatch.exists, app.debugDescription)
+        XCTAssertTrue(enabled(element("new-tab-model")), app.debugDescription)
         choose("new-tab-model", "Haiku 5.5")
         choose("new-tab-effort", "Low")
         openAs("Chat")
         capture("Options", fold: false)
         button("new-tab-start").tap()
-        XCTAssertTrue(field.waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 15), app.debugDescription)
         firstMessage()
         XCTAssertTrue(
             computer(
-                "grep work-home ~/started | grep -q -e \"--add-dir /a b.*--model claude-haiku-5-5 --effort low\" && echo found=all",
+                "grep work-home ~/started | grep -q -e '--model claude-haiku-5-5 --effort low' && echo found=all",
                 shows: "found=all"))
-        XCTAssertTrue(computer("grep -q resume ~/started || echo found=none", shows: "found=none"))
+        XCTAssertTrue(computer("grep -q -e --arguments -e resume ~/started || echo found=none", shows: "found=none"))
         // The profile's own from now on.
         button("workspace-new-tab").tap()
-        XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "Haiku 5.5 · Low"), app.debugDescription)
-        // Back to the agent's own choice, refused for its arguments: the
-        // profile keeps its model.
+        XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "signed out"), app.debugDescription)
         button("new-tab-options-claude@work").tap()
+        XCTAssertTrue(holds(element("new-tab-model"), "Haiku 5.5"), app.debugDescription)
+        XCTAssertTrue(holds(element("new-tab-effort"), "Low"), app.debugDescription)
+        // Back to the agent's own choice: the start alone takes it back, in a Terminal.
         choose("new-tab-model", "Default")
         XCTAssertFalse(element("new-tab-effort").exists)
-        let again = element("new-tab-arguments")
-        again.tap()
-        again.typeText("--resume x")
-        button("new-tab-start").tap()
-        XCTAssertTrue(element("new-tab-refusal").waitForExistence(timeout: 15), app.debugDescription)
-        app.navigationBars["Claude Code · Work"].buttons.firstMatch.tap()
-        XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "Haiku 5.5 · Low"), app.debugDescription)
-        // And then said: the start alone takes it back, in a Terminal.
-        button("new-tab-options-claude@work").tap()
-        choose("new-tab-model", "Default")
         openAs("Terminal")
         button("new-tab-start").tap()
         XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(computer("grep work-home ~/started | tail -1 | grep -q -e --model -e --effort || echo found=neither", shows: "found=neither"))
         XCTAssertTrue(computer("grep -q -e model -e effort ~/config/profiles || echo found=unnamed", shows: "found=unnamed"))
         button("workspace-new-tab").tap()
-        let work = element("new-tab-profile-claude@work")
-        XCTAssertTrue(holds(work, "signed out"), work.debugDescription)
-        XCTAssertFalse((work.value as? String ?? "").contains("Haiku"), work.debugDescription)
+        button("new-tab-options-claude@work").tap()
+        XCTAssertTrue(holds(element("new-tab-model"), "Default"), app.debugDescription)
     }
 
     /// A workspace made with a profile and a model starts through that
@@ -5035,6 +5022,30 @@ final class Flows: XCTestCase {
         ).firstMatch
         XCTAssertTrue(holds(grid, "Stand-in Codex in a terminal"), app.debugDescription)
         XCTAssertTrue(computer("grep -q '^codex ' ~/started && echo found=codex", shows: "found=codex"))
+    }
+
+    // MARK: One chip, one picker (0.27)
+
+    /// Asked first: Open starts a Terminal of the profile with the model
+    /// chosen there (MS_TEST_PROFILES=1).
+    func testAskedFirstOpensATerminalWithTheModelChosen() throws {
+        try startProfiles()
+        options("claude")
+        XCTAssertTrue(element("new-tab-plan").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Max plan"].exists, app.debugDescription)
+        XCTAssertTrue(enabled(element("new-tab-model")), app.debugDescription)
+        choose("new-tab-model", "Haiku 5.5")
+        openAs("Terminal")
+        capture("Asked first", fold: false)
+        button("new-tab-start").tap()
+        XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 15), app.debugDescription)
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(holds(grid, "Stand-in Claude Code in a terminal"), app.debugDescription)
+        XCTAssertTrue(
+            computer(
+                "grep -e '--model claude-haiku-5-5' ~/started | grep -q '/.claude$' && echo found=model", shows: "found=model"))
     }
 
     /// Text in view whose words contain these.

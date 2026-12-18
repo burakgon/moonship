@@ -2,9 +2,9 @@ import MoonshipBridge
 import SwiftUI
 import UIKit
 
-/// "+": what a new tab can be on a computer. A Terminal, then each agent as
-/// it is set up there, with what its plan has left, started at once by a
-/// press or with options of one start; then Resume… and the Browser.
+/// "+": what a new tab can be on a computer. Each account of each agent,
+/// with what a press starts and what its plan has left, started at once by
+/// a press or asked first; then a Terminal, Resume… and the Browser.
 struct NewTabSheet: View {
     let host: Computer
     /// In a popover from "+", as on an iPad: this wide, never wider than
@@ -20,6 +20,8 @@ struct NewTabSheet: View {
     @AppStorage("new-tab-chat") private var chat = true
     @State private var path = [String]()
     @State private var height: CGFloat = 0
+    /// How tall the page of a start asked first is.
+    @State private var asked: CGFloat = 0
 
     private var size: ListMetrics { ListMetrics(beside: false, scale: scale) }
 
@@ -33,13 +35,16 @@ struct NewTabSheet: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
                 if let profile = host.agentProfiles?.first(where: { $0.id == id }) {
-                    NewTabOptions(host: host, profile: profile, listChat: chat) { close(nil) }
+                    AskedFirst(host: host, profile: profile, listChat: chat, height: $asked) { close(nil) }
                 }
             }
             .background(theme.raisedSheet)
         }
-        .frame(width: popover, height: popover != nil ? (path.isEmpty ? min(height, 680) : 640) : nil)
-        .presentationDetents(path.isEmpty ? [.height(max(height + 24, 120))] : [.large])
+        .onChange(of: path) { if path.isEmpty { asked = 0 } }
+        .frame(
+            width: popover,
+            height: popover != nil ? (path.isEmpty ? min(height, 680) : min(max(asked + SheetFit.bar, 320), 680)) : nil)
+        .presentationDetents(path.isEmpty ? [.height(max(height + 24, 120))] : SheetFit.detents(asked))
         .presentationDragIndicator(.visible)
         .presentationBackground(theme.raisedSheet)
         .presentationCompactAdaptation(.sheet)
@@ -61,25 +66,31 @@ struct NewTabSheet: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
-            plain("new-tab-terminal", Text("Terminal"), sign: Image(systemName: "apple.terminal")) {
-                close(nil)
-                fleet.newTerminal(on: host)
-            }
             if host.profile.mode == .moonship {
                 heading
                 if let profiles = host.agentProfiles {
-                    ForEach(profiles) { row($0) }
+                    // Return on a keyboard opens what the project was last
+                    // started with, as under "+" on the computer.
+                    let last = host.lastStarted(in: host.selectedTerminal?.workspaceFolder).profile
+                    ForEach(profiles) { row($0, first: $0.id == last) }
                 } else {
                     ForEach(host.installedAgents, id: \.self) { agent in
                         plain(
                             "new-tab-agent-" + agent, Text(verbatim: AgentName.title(agent)),
-                            sign: ListMark(program: agent, size: size.mark)
+                            sign: AgentTile(agent: agent, size: 30 * size.signs), weight: .medium
                         ) {
                             close(nil)
                             host.openAgent(words: AgentStarts.earlier(agent, chat: chat, canChat: host.canChat(agent)))
                         }
                     }
                 }
+                Rectangle().fill(Ink.rule).frame(height: 1).padding(.horizontal, 20).padding(.vertical, 6)
+            }
+            plain("new-tab-terminal", Text("Terminal"), sign: Image(systemName: "apple.terminal")) {
+                close(nil)
+                fleet.newTerminal(on: host)
+            }
+            if host.profile.mode == .moonship {
                 if host.resumes {
                     plain("new-tab-resume", Text("Resume a conversation…"), sign: Image(systemName: "clock.arrow.circlepath")) {
                         close { fleet.panel = .resume(host.id) }
@@ -90,7 +101,7 @@ struct NewTabSheet: View {
                 }
             }
         }
-        .padding(.top, popover != nil ? 8 : 18).padding(.bottom, 8)
+        .padding(.top, popover != nil ? 8 : 14).padding(.bottom, 8)
     }
 
     /// Agents, and how they open from here where one of them can be a chat.
@@ -106,11 +117,11 @@ struct NewTabSheet: View {
                 if host.chatsFromPlus { form }
             }
         }
-        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
+        .padding(.horizontal, 20).padding(.bottom, 4)
     }
 
     private var title: some View {
-        Text("Agents").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+        Text("Agents").font(.footnote.weight(.semibold)).tracking(0.5).textCase(.uppercase).foregroundStyle(Ink.tertiary)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -125,14 +136,14 @@ struct NewTabSheet: View {
 
     /// A row of one line: a sign in the list's column, and its name.
     private func plain(
-        _ id: String, _ name: Text, sign: some View, action: @escaping () -> Void
+        _ id: String, _ name: Text, sign: some View, weight: Font.Weight = .regular, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 0) {
                 sign.font(.system(size: 17 * size.signs)).foregroundStyle(Ink.secondary)
                     .frame(width: size.column, height: size.mark)
-                name.font(.system(size: size.name, weight: .medium)).foregroundStyle(.primary)
-                    .lineLimit(type.isAccessibilitySize ? 2 : 1).padding(.leading, size.gap)
+                name.font(.system(size: 17 * scale, weight: weight)).foregroundStyle(.primary)
+                    .lineLimit(type.isAccessibilitySize ? 2 : 1).padding(.leading, 14)
                 Spacer(minLength: 8)
             }
             .padding(.horizontal, 20).frame(minHeight: 52 * scale).contentShape(.rect)
@@ -140,248 +151,168 @@ struct NewTabSheet: View {
         .buttonStyle(.plain).accessibilityIdentifier(id)
     }
 
-    /// A profile: its mark and title, what it starts with and what its plan
-    /// has left, and its options at the end. A reading that comes later
-    /// moves nothing: the row is as high with words under it as without.
-    private func row(_ profile: AgentProfile) -> some View {
+    /// An account: its tile, the agent's name and the account's, under them
+    /// what a press starts; at its end what its plan has left, and the
+    /// button that asks first. At the largest sizes what is left goes under
+    /// the name; the button stays a press of its own.
+    private func row(_ profile: AgentProfile, first: Bool) -> some View {
         let words = NewTabRow(profile, plan: host.plans[profile.id], models: host.modelLists[profile.agent])
-        let model = words.model
-        let plan = words.plan
+        let left = host.planLeft(profile)
         let tall = type.isAccessibilitySize
+        let off = host.plans[profile.id]?.problem == .signedOut
         let canChat = host.canChat(profile.agent)
         return HStack(spacing: 0) {
             Button {
                 close(nil)
                 host.openAgent(words: AgentStarts.press(profile, chat: chat, canChat: canChat))
             } label: {
-                HStack(spacing: 0) {
-                    ListMark(program: profile.agent, size: size.mark).foregroundStyle(Ink.secondary)
-                        .frame(width: size.column)
+                HStack(spacing: 14) {
+                    AgentTile(agent: profile.agent, size: 30 * size.signs).opacity(off ? 0.5 : 1)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: profile.title).font(.system(size: size.name, weight: .medium))
-                            .foregroundStyle(.primary).lineLimit(tall ? 2 : 1)
-                        let line = Font.system(size: size.line)
-                        if words.second && tall {
-                            // A line each, the plan first: it never gives way.
-                            Text(verbatim: plan?.words ?? " ").font(line).foregroundStyle(plan?.ink.color ?? Ink.secondary)
-                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                            if !model.isEmpty {
-                                Text(verbatim: model).font(line).foregroundStyle(Ink.secondary).lineLimit(1)
-                            }
-                        } else if words.second {
-                            // Under the name: what the plan has left, then the
-                            // model, which gives way. Blank until it is read.
-                            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                                if let plan {
-                                    Text(verbatim: plan.words).foregroundStyle(plan.ink.color).lineLimit(1)
-                                        .fixedSize().layoutPriority(1)
-                                }
-                                Text(verbatim: model.isEmpty ? " " : (plan == nil ? "" : " · ") + model)
-                                    .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.tail)
-                                Spacer(minLength: 0)
-                            }
-                            .font(line)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: 7) { names(profile) }
+                            VStack(alignment: .leading, spacing: 0) { names(profile) }
                         }
+                        .opacity(off ? 0.5 : 1)
+                        Text(verbatim: words.starts).font(.system(size: size.line)).foregroundStyle(Ink.secondary)
+                            .lineLimit(tall ? 2 : 1)
+                        if tall { PlanShare(left: left, ring: 18 * size.signs).padding(.top, 4) }
                     }
-                    .padding(.leading, size.gap)
+                    Spacer(minLength: 8)
+                    if !tall { PlanShare(left: left, ring: 18 * size.signs) }
                 }
-                .padding(.leading, 20).frame(maxWidth: .infinity, minHeight: 60 * scale, alignment: .leading)
+                .padding(.leading, 20).padding(.vertical, tall ? 8 : 0)
+                .frame(maxWidth: .infinity, minHeight: 60 * scale, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            // Only while the list is in front: a form asked first is not bypassed.
+            .keyboardShortcut(first && path.isEmpty ? .defaultAction : nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: profile.title))
-            .accessibilityValue(Text(verbatim: [plan?.words ?? "", model].filter { !$0.isEmpty }.joined(separator: ", ")))
+            .accessibilityValue(
+                Text(verbatim: [words.plan == nil ? left.spoken : nil, words.words].compactMap { $0 }.joined(separator: ", ")))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("new-tab-profile-" + profile.id)
             Button {
                 path.append(profile.id)
             } label: {
-                Image(systemName: "slider.horizontal.3").font(.system(size: 16 * size.signs))
-                    .foregroundStyle(Ink.tertiary).frame(width: 44).frame(maxHeight: .infinity).contentShape(.rect)
+                Image(systemName: "slider.horizontal.3").font(.system(size: 17 * size.signs))
+                    .foregroundStyle(Ink.secondary).frame(width: 44).frame(maxHeight: .infinity).contentShape(.rect)
             }
-            .buttonStyle(.plain).padding(.trailing, 8)
+            .buttonStyle(.plain).padding(.leading, 4).padding(.trailing, 10)
             .accessibilityLabel("Options for \(profile.title)")
             .accessibilityIdentifier("new-tab-options-" + profile.id)
         }
-        .frame(height: tall ? nil : 60 * scale)
+        .fixedSize(horizontal: false, vertical: tall)
+    }
+
+    /// The agent's name, and the account's after it in the second ink.
+    @ViewBuilder private func names(_ profile: AgentProfile) -> some View {
+        Text(verbatim: AgentName.title(profile.agent)).font(.system(size: 17 * scale, weight: .medium))
+            .foregroundStyle(.primary).lineLimit(1)
+        if !profile.account.isEmpty {
+            Text(verbatim: profile.account).font(.system(size: 17 * scale)).foregroundStyle(Ink.secondary).lineLimit(1)
+        }
     }
 }
 
-/// The options of one start of a profile: its plan window by window, a
-/// model and an effort, a chat or a Terminal, and arguments of its own.
-struct NewTabOptions: View {
+/// Asked first: one start of a profile with a model and an effort of its
+/// own, the profile's arguments, its plan window by window, and Open, as a
+/// chat or in a Terminal.
+struct AskedFirst: View {
     let host: Computer
     let profile: AgentProfile
     let listChat: Bool
+    /// How tall the page is, words and foot, for the sheet to be.
+    @Binding var height: CGFloat
     let done: () -> Void
     @Environment(\.theme) private var theme
     @State private var chosen: ModelSelection
     @State private var chat: Bool
-    @State private var arguments = ""
     @State private var sending = false
     @State private var refusal: String?
+    @State private var words: CGFloat = 0
+    @State private var footing: CGFloat = 0
 
-    init(host: Computer, profile: AgentProfile, listChat: Bool, done: @escaping () -> Void) {
+    init(host: Computer, profile: AgentProfile, listChat: Bool, height: Binding<CGFloat>, done: @escaping () -> Void) {
         self.host = host
         self.profile = profile
         self.listChat = listChat
+        _height = height
         self.done = done
         _chosen = State(initialValue: AgentStarts.own(profile, models: true))
         _chat = State(initialValue: listChat && host.canChat(profile.agent))
     }
 
-    private var models: [ModelChoice] { host.modelLists[profile.agent] ?? [] }
-    private var hasModels: Bool { host.modelLists[profile.agent].map { !$0.isEmpty } ?? true }
-    /// The model chosen, as the list has it.
-    private var model: ModelChoice? { models.first { $0.id == chosen.id } }
-    /// A chat of an agent other than Claude Code takes no arguments.
-    private var takesArguments: Bool { !chat || profile.agent == "claude" }
+    private var choices: ProfileChoices { ProfileChoices(profile: profile, list: host.models(of: profile.agent)) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                plan
-                line("Model") {
-                    Picker("Model", selection: modelChoice) {
-                        Text("Default").tag("")
-                        ForEach(models) { Text(verbatim: $0.title).tag($0.id) }
-                        if !profile.model.isEmpty, !models.contains(where: { $0.id == profile.model }) {
-                            Text(verbatim: profile.model).tag(profile.model)
-                        }
-                    }
-                    .accessibilityIdentifier("new-tab-model")
-                }
-                if let model, !model.efforts.isEmpty {
-                    line("Effort") {
-                        Picker("Effort", selection: $chosen.effort) {
-                            if ModelSelection.offersDefaultEffort(profile.agent) { Text("Default").tag("") }
-                            ForEach(model.efforts, id: \.self) { Text(verbatim: EffortWords.name($0)).tag($0) }
-                        }
-                        .accessibilityIdentifier("new-tab-effort")
-                    }
-                }
-                if host.canChat(profile.agent) {
-                    line("Open as") {
-                        Picker("Open as", selection: $chat) {
-                            Text("Chat").tag(true)
-                            Text("Terminal").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("new-tab-open-as")
-                    }
-                }
-                field
+                ProfileStartsWith(choices: choices, chosen: $chosen)
+                PlanSection(reading: host.plans[profile.id], agent: profile.agent, now: host.clockNow)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 20).padding(.bottom, 12)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                words = $0
+                height = words + footing
+            }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom) { start }
+        .safeAreaInset(edge: .bottom) { foot }
         .background(theme.raisedSheet)
         .navigationTitle(Text(verbatim: profile.title)).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // The tile and the names beside the way back, in place of a title in the middle.
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+            ToolbarItem(placement: .topBarLeading) { AccountHead(agent: profile.agent, account: profile.account) }
+                .sharedBackgroundVisibility(.hidden)
+        }
         .task { await host.readModels(profile.agent) }
-        // A refusal is of the words it was given.
-        .onChange(of: arguments) { refusal = nil }
+        // A refusal is of the start it was given.
+        .onChange(of: chosen) { refusal = nil }
     }
 
-    /// The model, and the effort that goes with it: where the workspace is
-    /// made, the same rule.
-    private var modelChoice: Binding<String> {
-        Binding(
-            get: { chosen.id },
-            set: { id in chosen = chosen.choosing(id, in: models, agent: profile.agent) })
-    }
-
-    @ViewBuilder private var plan: some View {
-        if let reading = host.plans[profile.id], reading.problem == .signedOut || reading.problem == nil && !reading.windows.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                if reading.problem == .signedOut {
-                    Text("Signed out on this computer. Start it in a Terminal to sign in.")
-                        .foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
-                } else if reading.problem == nil {
-                    if !reading.plan.isEmpty {
-                        Text(verbatim: reading.plan).foregroundStyle(Ink.tertiary)
-                    }
-                    ForEach(Array(PlanWords.ordered(reading).enumerated()), id: \.offset) { _, window in
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(verbatim: PlanWords.name(window)).foregroundStyle(.primary)
-                                Spacer(minLength: 12)
-                                Text(verbatim: PlanWords.left(window)).foregroundStyle(PlanWords.ink(window).color)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: PlanWords.name(window)).foregroundStyle(.primary)
-                                Text(verbatim: PlanWords.left(window)).foregroundStyle(PlanWords.ink(window).color)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-            .font(.subheadline).padding(.horizontal, 20).padding(.vertical, 12)
-            .accessibilityIdentifier("new-tab-plan")
-        }
-    }
-
-    /// A line of the page: its name, and the control at its end.
-    private func line(_ name: LocalizedStringKey, @ViewBuilder control: () -> some View) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack {
-                Text(name).foregroundStyle(.primary)
-                Spacer(minLength: 12)
-                control().fixedSize()
-            }
-            // At the largest sizes the control goes under its name, as wide as the page.
-            VStack(alignment: .leading, spacing: 4) {
-                Text(name).foregroundStyle(.primary)
-                control()
-            }
-            .padding(.vertical, 6)
-        }
-        .padding(.horizontal, 20).frame(minHeight: 52)
-    }
-
-    private var field: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Arguments").foregroundStyle(.primary)
-            PlainLineField(text: $arguments, placeholder: "--add-dir ../shared", enabled: takesArguments)
-                .frame(minHeight: 40).padding(.horizontal, 12)
-                .background(Ink.field.opacity(takesArguments ? 1 : 0.5), in: .rect(cornerRadius: 11))
-                .accessibilityLabel("Arguments").accessibilityIdentifier("new-tab-arguments")
-            if !takesArguments {
-                Text("A chat with \(AgentName.title(profile.agent)) takes no arguments.")
-                    .font(.footnote).foregroundStyle(Ink.tertiary).fixedSize(horizontal: false, vertical: true)
-            } else if !profile.arguments.isEmpty {
-                Text("After the profile's own: \(profile.arguments)").font(.footnote).foregroundStyle(Ink.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    /// Chat or Terminal where the agent can be a chat there, and Open: always
+    /// in sight, also with nothing changed.
+    private var foot: some View {
+        VStack(spacing: 12) {
+            // The computer's refusal, in its words: the sheet stays.
             if let refusal {
                 Text(verbatim: refusal).font(.footnote).foregroundStyle(Ink.failed)
-                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("new-tab-refusal")
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("new-tab-refusal")
             }
-        }
-        .padding(.horizontal, 20).padding(.top, 10)
-    }
-
-    private var start: some View {
-        Button(action: begin) {
-            Group {
-                if sending { ProgressView().tint(Ink.buttonLabel) } else { Text("Start") }
+            if host.canChat(profile.agent) {
+                Picker("Open as", selection: $chat) {
+                    Text("Chat").tag(true)
+                    Text("Terminal").tag(false)
+                }
+                .pickerStyle(.segmented).controlSize(.large)
+                .accessibilityIdentifier("new-tab-open-as")
             }
-            .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-            .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
+            Button(action: begin) {
+                Group {
+                    if sending { ProgressView().tint(Ink.buttonLabel) } else { Text("Open") }
+                }
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 18))
+            }
+            .buttonStyle(.plain).disabled(sending || !host.canInteract)
+            .accessibilityLabel("Open").accessibilityIdentifier("new-tab-start")
         }
-        .buttonStyle(.plain).disabled(sending || !host.canInteract)
-        .padding(.horizontal, 18).padding(.vertical, 10).background(theme.raisedSheet)
-        .accessibilityLabel("Start").accessibilityIdentifier("new-tab-start")
+        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 10).background(theme.raisedSheet)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            footing = $0
+            height = words + footing
+        }
     }
 
     private func begin() {
         let words = AgentStarts.options(
-            profile, chat: chat && host.canChat(profile.agent), chosen: chosen, models: hasModels,
-            arguments: takesArguments ? arguments : "")
+            profile, chat: chat && host.canChat(profile.agent), chosen: chosen, models: choices.hasModels)
         let folder = host.selectedTerminal?.workspaceFolder ?? ""
         sending = true
         refusal = nil
@@ -398,52 +329,5 @@ struct NewTabOptions: View {
                 sending = false
             }
         }
-    }
-}
-
-/// One line for words to pass on as they are typed: a fixed-width face,
-/// no correction, no capitals, no smart dashes or quotes.
-struct PlainLineField: UIViewRepresentable {
-    @Binding var text: String
-    let placeholder: String
-    let enabled: Bool
-
-    func makeUIView(context: Context) -> UITextField {
-        let field = UITextField()
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        field.smartQuotesType = .no
-        field.smartDashesType = .no
-        field.smartInsertDeleteType = .no
-        field.spellCheckingType = .no
-        field.inlinePredictionType = .no
-        field.textContentType = nil
-        field.keyboardType = .asciiCapable
-        field.returnKeyType = .done
-        field.clearButtonMode = .whileEditing
-        field.adjustsFontForContentSizeCategory = true
-        field.font = UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .monospacedSystemFont(ofSize: 15, weight: .regular))
-        field.placeholder = placeholder
-        // As wide as the page gives it, whatever its words.
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
-        field.addTarget(field, action: #selector(UIResponder.resignFirstResponder), for: .editingDidEndOnExit)
-        return field
-    }
-
-    func updateUIView(_ field: UITextField, context: Context) {
-        context.coordinator.text = $text
-        if field.markedTextRange == nil, field.text != text { field.text = text }
-        field.isEnabled = enabled
-        field.alpha = enabled ? 1 : 0.5
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
-
-    @MainActor final class Coordinator: NSObject {
-        var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
-        @objc func changed(_ field: UITextField) { text.wrappedValue = field.text ?? "" }
     }
 }

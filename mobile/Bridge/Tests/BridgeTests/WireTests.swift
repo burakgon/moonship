@@ -240,6 +240,28 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(AgentProfile.list(reading: "There is no profile") == nil)
 }
 
+@Test func aComputersListSaysWhatEachProjectAndTheComputerWereLastStartedWith() throws {
+    let before = try ProjectCatalog(reading: Data(
+        #"{"version":1,"workspaces":[{"id":"a","project":"Ay","root":"/Ay","name":"Ay","folder":"/Ay","branch":"","terminals":[]}],"agents":[]}"#.utf8))
+    #expect(before.lastStart == nil && before.workspaces[0].lastStart == nil)
+    let json = #"""
+        {"version":1,"workspaces":[
+        {"id":"a","project":"Ay","root":"/Ay","name":"Ay","folder":"/Ay","branch":"","terminals":[],"lastStart":{"profile":"claude@work","place":"branch"}},
+        {"id":"b","project":"Ay","root":"/Ay","name":"Fix","folder":"/w/fix","branch":"ms/fix","terminals":[]},
+        {"id":"c","project":"Su","root":"/Su","name":"Su","folder":"/Su","branch":"","terminals":[],"lastStart":{"profile":"","place":"folder"}},
+        {"id":"d","project":"Ot","root":"/Ot","name":"Ot","folder":"/Ot","branch":"","terminals":[],"lastStart":{"place":"elsewhere","more":1}}
+        ],"agents":[],"profiles":[],"lastStart":{"profile":"claude@work"}}
+        """#
+    let list = try ProjectCatalog(reading: Data(json.utf8))
+    #expect(list.lastStart == LastStart(profile: "claude@work"))
+    #expect(list.workspaces.map(\.lastStart) == [
+        LastStart(profile: "claude@work", place: .branch), nil, LastStart(profile: "", place: .folder), LastStart(),
+    ])
+    // Nothing started there yet, and inside the whole list.
+    let whole = #"{"version":1,"workspaces":[],"agents":[],"workspaceCatalog":{"version":1,"workspaces":[],"agents":[],"lastStart":{}}}"#
+    #expect(try ProjectCatalog(reading: Data(whole.utf8)).lastStart == LastStart())
+}
+
 @Test @MainActor func projectsIncludePlainFoldersWithNoTerminals() async throws {
     var sent = [Data]()
     let bridge = Bridge(send: { sent.append($0) }, stop: {})

@@ -30,6 +30,38 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     public var isGit: Bool { git ?? (!branch.isEmpty || !folder.utf8.elementsEqual(root.utf8)) }
     /// Other workspaces use the same folder, and so the same files.
     public var sharesFolder: Bool { shared == true }
+    /// On the row of a project's own folder (0.27): what the project was
+    /// last started with.
+    public let lastStart: LastStart?
+}
+
+/// What a project, or the whole computer, was last started with (0.27):
+/// the profile, "" for a Terminal only, and for a new workspace the place.
+/// Each is nil where the computer does not say it.
+public struct LastStart: Sendable, Equatable, Decodable {
+    public enum Place: String, Sendable {
+        /// A workspace on a branch of its own.
+        case branch
+        /// In the project's folder.
+        case folder
+    }
+
+    public let profile: String?
+    public let place: Place?
+
+    public init(profile: String? = nil, place: Place? = nil) {
+        self.profile = profile
+        self.place = place
+    }
+
+    private enum Key: String, CodingKey { case profile, place }
+
+    /// A word it does not know is left unread, not the list.
+    public init(from decoder: any Decoder) throws {
+        let keys = try decoder.container(keyedBy: Key.self)
+        profile = (try? keys.decodeIfPresent(String.self, forKey: .profile)) ?? nil
+        place = ((try? keys.decodeIfPresent(String.self, forKey: .place)) ?? nil).flatMap(Place.init(rawValue:))
+    }
 }
 
 protocol ProjectResponse: Decodable, Sendable {
@@ -55,9 +87,12 @@ public struct ProjectCatalog: ProjectResponse {
     /// The agents as they are set up there (0.25), in its order; nil from a
     /// computer of before profiles, where agents start as they always did.
     public private(set) var profiles: [AgentProfile]?
+    /// The profile last started on the computer at all (0.27); nil from a
+    /// computer that does not note starts.
+    public private(set) var lastStart: LastStart?
 
     private enum Key: String, CodingKey {
-        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles
+        case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -81,6 +116,7 @@ public struct ProjectCatalog: ProjectResponse {
         if list.contains(.profiles) {
             profiles = (try? list.decode(Lossy<AgentProfile>.self, forKey: .profiles))?.items ?? []
         }
+        lastStart = (try? list.decodeIfPresent(LastStart.self, forKey: .lastStart)) ?? nil
     }
 
     /// A catalog as a computer writes it, read for a connection of its own:

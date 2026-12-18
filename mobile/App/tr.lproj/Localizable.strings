@@ -1112,3 +1112,6 @@
 "%lld d ago" = "%lld gün önce";
 "%@ runs on its own key." = "%@ kendi anahtarıyla çalışır.";
 "%@ plan" = "%@ planı";
+"Starts with" = "Başlangıçta";
+"Not signed in" = "Giriş yapılmadı";
+"Arguments are the profile's. Change them in Agents, on a computer." = "Argümanlar profilindir. Bir bilgisayarda Ajanlar'da değiştirin.";

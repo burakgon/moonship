@@ -132,6 +132,8 @@ final class Computer: Identifiable {
     var askingPlans = Set<String>()
     /// Each agent's models as this computer last listed them, by agent.
     var modelLists = [String: [ModelChoice]]()
+    /// The agents that listed no models when last asked.
+    var listedNone = Set<String>()
     var errorCount = 0
     var health = ConnectionHealth()
     var firstScreenMs: Int?
