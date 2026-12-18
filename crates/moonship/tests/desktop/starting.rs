@@ -1185,6 +1185,36 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
 }
 
+#[test]
+fn a_page_that_is_open_says_and_starts_its_profile_as_it_is_set_up_since() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
+    install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    pick(&mut app, "agent", "Claude Code · Work");
+    assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
+    // Set up with a model from elsewhere while the page is open, as a
+    // start in another window does: the chip says so by itself.
+    host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
+    host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
+    until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · Low");
+    // And what starts is what it says.
+    pick(&mut app, "agent", "In a Terminal");
+    app.ask("commit --fix the build");
+    app.ask(RETURN);
+    let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
+    until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low -- --fix the build");
+}
+
 /// Chooses Work in the picker, as the window knows it once it has heard
 /// that the model and effort it names are Haiku 5.5 and Low. A page takes
 /// the profiles as the window last heard of them, and the window hears of

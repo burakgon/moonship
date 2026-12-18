@@ -779,6 +779,7 @@ impl AgentPicker {
         if untouched {
             self.at_set_up();
         }
+        self.keep_column();
         self.refind();
         new
     }
@@ -961,9 +962,25 @@ impl AgentPicker {
         self.at_set_up();
         if !matches!(row, Row::Account(_)) {
             self.column = Column::Agent;
-        } else if !self.columns_in_use().contains(&self.column) {
-            // The keys do not stay in a column this profile has nothing in.
+        }
+        self.keep_column();
+    }
+
+    /// The keys do not stay in a column that what is highlighted has
+    /// nothing in: they go back to its models, or to the list. A chat's
+    /// options are its own: there the arrows hold still.
+    fn keep_column(&mut self) {
+        if self.use_ != Use::Fixed && !self.columns_in_use().contains(&self.column) {
             self.column = if self.column == Column::Effort && !self.model_choices().is_empty() { Column::Model } else { Column::Agent };
+        }
+    }
+
+    /// Under the composer, what the page says is chosen now: its profile
+    /// was set up anew on its computer while the picker is open on it.
+    pub fn follow_chosen(&mut self, chosen: &Chosen) {
+        if self.use_ == Use::Choose && self.id_of(self.at) == chosen.profile {
+            (self.model, self.effort) = (chosen.model.clone(), chosen.effort.clone());
+            self.keep_column();
         }
     }
 
@@ -1522,6 +1539,16 @@ impl AgentPicker {
         }
     }
 
+    /// ← or → between the columns in use; nowhere where a chat told that
+    /// none of its options is open any more.
+    fn sideways(&mut self, by: isize) {
+        let columns = self.columns_in_use();
+        let at = columns.iter().position(|column| *column == self.column).unwrap_or(0) as isize;
+        if let Some(&to) = columns.get((at + by).clamp(0, columns.len().max(1) as isize - 1) as usize) {
+            self.column = to;
+        }
+    }
+
     /// ↑ or ↓ in the column that has the highlight: what it reaches is
     /// chosen at once.
     fn step(&mut self, by: isize) -> Outcome {
@@ -1712,10 +1739,7 @@ impl AgentPicker {
                 Outcome::Stay
             }
             (RIGHT | LEFT, 0) => {
-                let columns = self.columns_in_use();
-                let at = columns.iter().position(|column| *column == self.column).unwrap_or(0) as isize;
-                let by = if key.code == RIGHT { 1 } else { -1 };
-                self.column = columns[(at + by).clamp(0, columns.len() as isize - 1) as usize];
+                self.sideways(if key.code == RIGHT { 1 } else { -1 });
                 Outcome::Stay
             }
             // Nothing is typed but what is looked for.
@@ -2586,8 +2610,36 @@ mod tests {
                 let mut picker = AgentPicker::new(Connection::default(), Offers::default(), use_, Rect { x: 300, y: 100, width: 600, height: 40 });
                 picker.column = Column::Effort;
                 assert!(matches!(picker.step(by), Outcome::Stay));
+                // ← and → too: a chat with no option open has no column.
+                picker.sideways(by);
             }
         }
+    }
+
+    #[test]
+    fn a_profile_taken_away_under_the_open_picker_leaves_the_keys_on_the_list_and_the_page_tells_what_it_follows() {
+        let work = |model: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: "Claude Code · Work".into(), name: "Work".into(), arguments: String::new(), home: String::new(), model: model.into(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() };
+        let offers = |profiles: Vec<Profile>| Offers { profiles: Some(profiles), ..Offers::default() };
+        let mut picker = AgentPicker::new(Connection::default(), offers(vec![work("claude-haiku-5-5")]), Use::Open { wide: true }, Rect::default());
+        picker.at = Row::Account(0);
+        picker.at_set_up();
+        // The keys in its models, and it is removed in another window.
+        picker.column = Column::Model;
+        picker.take_listed(offers(vec![]));
+        assert!(picker.at == Row::Shell && picker.column == Column::Agent);
+        for by in [-1, 1] {
+            assert!(matches!(picker.step(by), Outcome::Stay));
+        }
+        // Under the composer, the page's profile set up anew: the picker
+        // open on it says what the page says, and nothing of another's.
+        let mut picker = AgentPicker::new(Connection::default(), offers(vec![work("claude-haiku-5-5")]), Use::Choose, Rect::default());
+        picker.at = Row::Account(0);
+        picker.at_set_up();
+        let chosen = |profile: &str, model: &str| Chosen { profile: Some(profile.to_owned()), model: model.into(), effort: String::new() };
+        picker.follow_chosen(&chosen("claude@work", "claude-opus-5-5"));
+        assert_eq!(picker.model, "claude-opus-5-5");
+        picker.follow_chosen(&chosen("claude@other", "claude-sonnet-5"));
+        assert_eq!(picker.model, "claude-opus-5-5");
     }
 
     #[test]

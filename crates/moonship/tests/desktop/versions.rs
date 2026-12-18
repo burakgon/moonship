@@ -603,10 +603,16 @@ fn the_bar_counts_each_program_behind_once_tells_what_would_change_and_follows_a
     app.click("foot-updates updates");
     see(&mut app, "\nagents page ");
     row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
-    // Codex updated from there: while its Terminal runs, one is left.
+    // Codex updated from there: while its Terminal runs, one is left. It
+    // asks first, so that the window sees it run: one that goes at once is
+    // over before the window has seen its Terminal.
+    std::fs::write(host.0.join("update-asks"), "").unwrap();
     let id = opened(&mut app, &host, "button agents-update local.codex", "Update Codex");
+    shows(&host, &id, "Update now? [y/N]");
     bar_says(&mut app, Some((1, "Claude Code 2.1.352 → 2.1.360")));
+    host.ok(&["write", &id, "y\r"]);
     shows(&host, &id, "Press Return to close.");
+    std::fs::remove_file(host.0.join("update-asks")).unwrap();
     // Once it ended, the bar follows what it brought by itself, and never
     // counts it again meanwhile.
     host.ok(&["write", &id, "\r"]);

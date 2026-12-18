@@ -680,6 +680,18 @@ impl Viewer {
         {
             view.request_frame();
         }
+        // A profile set up anew while the page is on it: the chip says what
+        // it starts with now, and so does the picker open under it.
+        if bar.projects.ready
+            && let Some(card) = &mut self.starting.card
+            && card.follow_profiles(bar.projects.profiles.as_deref())
+        {
+            let chosen = card.chosen();
+            if let Some(picker) = &mut self.agent_picker {
+                picker.follow_chosen(&chosen);
+            }
+            view.request_frame();
+        }
         let listed = match (self.starting.card.as_mut(), &self.bar) {
             (Some(card), Some(bar)) => card.take_listed(bar),
             _ => false,

@@ -311,11 +311,13 @@ while (<$s>) {{ if (/"re":"k1"/) {{ open my $f, '>', '{}'; print $f $_; close $f
     );
     let term = ms.open(&["perl", "-e", &script]);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !said.exists() {
+    // The file is there before its line is: the whole line is waited for.
+    let whole = || std::fs::read_to_string(&said).ok().filter(|answer| answer.ends_with('\n'));
+    while whole().is_none() {
         assert!(Instant::now() < deadline, "the program never answered: {} {:?}", ms.ok(&["read", &term]), std::fs::read_to_string(ms.dir.join("said.err")));
         std::thread::sleep(Duration::from_millis(50));
     }
-    let answer = std::fs::read_to_string(&said).unwrap();
+    let answer = whole().unwrap();
     assert!(answer.contains("may read, send and stop"), "{answer}");
     // The person, through Moonship's own program, may.
     ms.ok(&["chat", "answer", &id, "i4", "allow"]);

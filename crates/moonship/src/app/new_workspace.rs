@@ -470,6 +470,31 @@ impl NewWorkspace {
         self.profiles.as_ref()?.iter().find(|profile| profile.id == self.profile)
     }
 
+    /// Follows the profiles as its computer lists them now, `all`: the one
+    /// chosen starts as it is set up now and the chip says so, unless
+    /// another model or effort was chosen on this page. One that is gone
+    /// stays as it was shown: Return says that it is gone. Whether what
+    /// the chip says changed.
+    pub fn follow_profiles(&mut self, all: Option<&[Profile]>) -> bool {
+        let (Some(was), Some(all)) = (&self.profiles, all) else { return false };
+        let agents = &self.agents;
+        let listed = all.iter().filter(|profile| agents.iter().any(|name| name == profile.agent.name()));
+        if was.iter().eq(listed.clone()) {
+            return false;
+        }
+        let now: Vec<Profile> = listed.cloned().collect();
+        let set_up = |profiles: &[Profile]| profiles.iter().find(|profile| profile.id == self.profile).map(|profile| (profile.model.clone(), profile.effort.clone()));
+        let follows = match (set_up(was), set_up(&now)) {
+            (Some(_), None) => return false,
+            (Some(before), Some(since)) if before != since && before == (self.choice.model.clone(), self.choice.effort.clone()) => Some(since),
+            _ => None,
+        };
+        self.profiles = Some(now);
+        let Some((model, effort)) = follows else { return false };
+        self.choice = Choice { model, effort, ..Default::default() };
+        true
+    }
+
     /// With what was asked for before, and why it came to nothing.
     pub fn again(view: View, bar: &Bar, connection: Connection, order: Order, says: String) -> Self {
         let mut card = Self::open(view, bar, connection, Some(order.source), false, (order.words, order.files));
@@ -1904,6 +1929,55 @@ mod tests {
         card.connection.keep("claude", Some(Told::Left(crate::usage::Usage { plan: "Max".into(), windows: vec![] }, None)), None);
         assert!(card.signed_out().is_none());
         assert_eq!(card.label(Part::Agent), "Claude Code");
+    }
+
+    #[test]
+    fn a_profile_set_up_anew_while_the_page_is_open_starts_as_its_chip_then_says() {
+        let work = |model: &str, effort: &str, arguments: &str| Profile {
+            id: "claude@work".into(),
+            agent: Agent::Claude,
+            title: "Claude Code · Work".into(),
+            name: "Work".into(),
+            arguments: arguments.into(),
+            home: String::new(),
+            model: model.into(),
+            effort: effort.into(),
+            environment: vec![],
+            program: String::new(),
+            sign_in: String::new(),
+            usage_of: String::new(),
+        };
+        let mut card = card(true, true);
+        (card.agents, card.profiles) = (vec!["claude".into()], Some(vec![work("claude-opus-5-5", "high", "")]));
+        card.take_profile("claude@work".into());
+        let says = |card: &NewWorkspace| (card.choice.model.clone(), card.choice.effort.clone());
+        let sent = |card: &NewWorkspace| (card.order().choice.model, card.order().choice.effort, card.order().default);
+        assert_eq!(says(&card), ("claude-opus-5-5".into(), "high".into()));
+        // Told as it was: nothing changes.
+        assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "high", "")])));
+        // Another model since, from another window: the chip says it, and
+        // the start names nothing, which starts the profile as it is.
+        assert!(card.follow_profiles(Some(&[work("claude-sonnet-5", "", "")])));
+        assert_eq!(says(&card), ("claude-sonnet-5".into(), String::new()));
+        assert_eq!(sent(&card), (String::new(), String::new(), false));
+        // Something else of it: the chip says what it said.
+        assert!(!card.follow_profiles(Some(&[work("claude-sonnet-5", "", "--chrome")])));
+        assert_eq!(card.chosen_profile().map(|profile| profile.arguments.as_str()), Some("--chrome"));
+        // What was chosen on the page holds, and is what the start names.
+        card.choice = Choice { model: "claude-haiku-5-5".into(), effort: "low".into(), ..Default::default() };
+        assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "max", "--chrome")])));
+        assert_eq!(says(&card), ("claude-haiku-5-5".into(), "low".into()));
+        assert_eq!(sent(&card), ("claude-haiku-5-5".into(), "low".into(), false));
+        // Default chosen on the page, though the profile names a model
+        // since: the start says so itself.
+        card.choice = Choice::default();
+        assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "low", "--chrome")])));
+        assert_eq!(sent(&card), (String::new(), String::new(), true));
+        // Gone from its computer: the page stays as it was shown.
+        assert!(!card.follow_profiles(Some(&[])));
+        assert_eq!(card.chosen_profile().map(|profile| profile.id.as_str()), Some("claude@work"));
+        // A computer that tells no profiles: nothing to follow.
+        assert!(!card.follow_profiles(None));
     }
 
     #[test]
