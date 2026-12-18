@@ -76,7 +76,7 @@ What cannot work is said under the field before anything starts: an open quote, 
 
 From then on it stands beside the first wherever you choose an agent, each with its own plan, so you see which account has room before you start. A row in the list says which account its agent runs in, and so does its tab when you point at it. **Resume a Conversation…** lists the conversations of both, and each goes on in its own.
 
-Moonship holds no key of yours and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, asks once for profiles that share a sign-in, and never changes accounts by itself. **Refresh** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
+Moonship holds no key of yours and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, asks once for profiles that share a sign-in and add the same variables, and never changes accounts by itself. **Refresh** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
 
 A profile can also name another program for its agent, and variables for its environment. It is a few lines of `~/.config/moonship/profiles` on the computer that runs the agent. **Open Profiles File** shows them, and `moonship profiles` reads and changes them:
 

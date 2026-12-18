@@ -180,7 +180,7 @@ fn a_profile_is_asked_by_its_own_program_in_its_own_home_and_what_was_read_is_ke
 }
 
 #[test]
-fn two_profiles_of_one_sign_in_are_one_reading_whatever_program_and_variables_each_has_and_what_a_program_could_not_is_its_own() {
+fn two_profiles_of_one_folder_that_add_the_same_are_one_reading_whatever_program_each_runs_and_one_with_a_key_is_its_own() {
     let ms = stand_ins();
     let dir = ms.dir.display().to_string();
     std::fs::create_dir_all(ms.dir.join("other")).unwrap();
@@ -190,27 +190,39 @@ fn two_profiles_of_one_sign_in_are_one_reading_whatever_program_and_variables_ea
     std::fs::create_dir_all(ms.dir.join("config")).unwrap();
     std::fs::write(
         ms.dir.join("config/profiles"),
-        format!("[claude@work]\nname = Work\nhome = {dir}/homes/work\nenvironment = NOTE=x\n\n[claude@nightly]\nprogram = {dir}/other/claude-next\nhome = {dir}/homes/work\nenvironment = OTHER=y\nmodel = opus\n\n[claude@broken]\nprogram = {dir}/other/claude-broken\nhome = {dir}/homes/work\n"),
+        format!(
+            "[claude@work]\nname = Work\nhome = {dir}/homes/work\nenvironment = NOTE=x\n\n\
+             [claude@nightly]\nprogram = {dir}/other/claude-next\nhome = {dir}/homes/work\nenvironment = NOTE=x\nmodel = opus\narguments = --chrome\n\n\
+             [claude@key]\nhome = {dir}/homes/work\nenvironment = NOTE=x ANTHROPIC_API_KEY=k\n\n\
+             [claude@broken]\nprogram = {dir}/other/claude-broken\nhome = {dir}/homes/work\nenvironment = NOTE=x\n"
+        ),
     )
     .unwrap();
     let asked_in = || std::fs::read_to_string(ms.dir.join("home/claude.homes")).unwrap_or_default().lines().count();
+    // Whose folder each uses, and which it is one reading with.
+    let told = ms.ok(&["profiles", "--json"]);
+    for (id, sign_in, usage) in [("claude@work", "claude@work", "claude@work"), ("claude@nightly", "claude@work", "claude@work"), ("claude@key", "claude@work", "claude@key"), ("claude@broken", "claude@work", "claude@work")] {
+        assert!(told.contains(&format!(r#"{{"id":"{id}","#)) && told.contains(&format!(r#""signIn":"{sign_in}","usageOf":"{usage}"}}"#)), "{id}: {told}");
+        let at = told.find(&format!(r#"{{"id":"{id}","#)).unwrap();
+        assert!(told[at..].split_once('}').unwrap().0.ends_with(&format!(r#""signIn":"{sign_in}","usageOf":"{usage}""#)), "{id}: {told}");
+    }
     // Asked at once, as a window asks each: one asks, the other is told
-    // what it read.
+    // what it read; the one with a key of its own is asked apart.
     std::fs::create_dir_all(ms.dir.join("home")).unwrap();
     std::fs::write(ms.dir.join("home/slow"), "").unwrap();
-    let both = asked(&ms, &["--json", "claude@work", "claude@nightly"]);
+    let all = asked(&ms, &["--json", "claude@work", "claude@nightly", "claude@key"]);
     std::fs::remove_file(ms.dir.join("home/slow")).unwrap();
-    assert!(both.starts_with(r#"{"claude@work":{"plan":"Max","#) && both.contains(r#"},"claude@nightly":{"plan":"Max","#), "{both}");
-    assert_eq!(asked_in(), 1, "{both}");
-    // One after the other: what was read will do.
-    asked(&ms, &["--json", "--kept", "claude@nightly"]);
-    assert_eq!(asked_in(), 1);
+    assert!(all.starts_with(r#"{"claude@work":{"plan":"Max","#) && all.contains(r#"},"claude@nightly":{"plan":"Max","#) && all.contains(r#"},"claude@key":{"plan":"Max","#), "{all}");
+    assert_eq!(asked_in(), 2, "{all}");
+    // One after the other: what was read will do, for each its own.
+    asked(&ms, &["--json", "--kept", "claude@nightly", "claude@key"]);
+    assert_eq!(asked_in(), 2);
     // What went wrong with a program of its own is told of its profile alone.
     let broken = asked(&ms, &["--json", "claude@broken"]);
     assert!(broken.contains(r#"{"claude@broken":{"problem":"failed""#), "{broken}");
     let work = asked(&ms, &["--json", "--kept", "claude@work"]);
     assert!(work.contains(r#"{"claude@work":{"plan":"Max""#), "{work}");
-    assert_eq!(asked_in(), 2);
+    assert_eq!(asked_in(), 3);
     nothing_left(&ms);
 }
 

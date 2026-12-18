@@ -412,6 +412,14 @@ impl Profiles {
         offered.iter().find(|first| first.agent == profile.agent && first.keeps() == profile.keeps()).unwrap_or(profile)
     }
 
+    /// Which of `offered` a profile is one reading of its plan with: the
+    /// first that the reading's file is named the same for, by who is
+    /// signed in aside, which follows from the rest.
+    fn reads_as<'a>(offered: &'a [Profile], profile: &'a Profile) -> &'a Profile {
+        let kept = |profile: &Profile| crate::usage::kept_as(profile.agent, &profile.variables(), "");
+        offered.iter().find(|first| first.agent == profile.agent && kept(first) == kept(profile)).unwrap_or(profile)
+    }
+
     /// Every profile of the agents in `installed`, in the agents' order and
     /// each agent's as written: the one without a name first, also where
     /// the file says nothing of it.
@@ -992,9 +1000,9 @@ impl Profiles {
         let profiles: Vec<String> = offered.iter().map(|profile| {
             let names: Vec<String> = profile.variables().iter().skip(usize::from(profile.lives().is_some())).map(|(name, _)| quoted(name)).collect();
             format!(
-                r#"{{"id":{},"agent":{},"title":{},"name":{},"program":{},"home":{},"arguments":{},"environment":[{}],"model":{},"effort":{},"signIn":{}}}"#,
+                r#"{{"id":{},"agent":{},"title":{},"name":{},"program":{},"home":{},"arguments":{},"environment":[{}],"model":{},"effort":{},"signIn":{},"usageOf":{}}}"#,
                 quoted(&profile.id()), quoted(profile.agent.name()), quoted(&profile.title()), quoted(&profile.name), quoted(&profile.program), quoted(&profile.home),
-                quoted(&profile.arguments), names.join(","), quoted(&profile.model), quoted(&profile.effort), quoted(&Self::signs_in(&offered, profile).id())
+                quoted(&profile.arguments), names.join(","), quoted(&profile.model), quoted(&profile.effort), quoted(&Self::signs_in(&offered, profile).id()), quoted(&Self::reads_as(&offered, profile).id())
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
@@ -1650,7 +1658,7 @@ mod tests {
         assert_eq!((copy.environment.as_str(), copy.model.as_str(), copy.effort.as_str()), ("KEY=secret NOTE=x", "fable", "high"));
         // It signs in as the one it is like, which the answer says.
         let (_, both) = made(&text, "claude", "Work 2", &[("like", "claude@work")]).unwrap();
-        assert!(Profiles::parse(&both).json(&[Agent::Claude]).contains(r#""effort":"high","signIn":"claude@work"}"#));
+        assert!(Profiles::parse(&both).json(&[Agent::Claude]).contains(r#""effort":"high","signIn":"claude@work","usageOf":"claude@work"}"#));
         // Unless the request says otherwise; what it says comes after.
         let own = like(&[("sign-in", "own"), ("like", "claude@work"), ("variable", "NOTE"), ("model", "opus"), ("program", "")]);
         assert_eq!((own.home.as_str(), own.environment.as_str(), own.model.as_str(), own.program.as_str(), own.effort.as_str()), ("~/.config/moonship/homes/claude-work-2", "KEY=secret", "opus", "", "high"));

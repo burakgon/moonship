@@ -277,15 +277,27 @@ fn login(agent: Agent, env: &[(String, String)], home: Option<&Path>) -> String 
 
 /// The number a reading of what `agent`'s plan has left is kept by, where
 /// `env` is added to its environment and `login` is who is signed in there:
-/// its sign-in, the folder its agent keeps its own in, whatever program
-/// runs it and whatever else its environment adds, so that two profiles of
-/// one sign-in are one reading. Of an agent with no folder of its own, by
-/// all its environment adds: a variable may be the key it signs in with.
-fn kept_as(agent: Agent, env: &[(String, String)], login: &str) -> u64 {
+/// the folder its agent keeps its own in (its home's variable or `HOME`),
+/// and every other variable it adds, by name and value, the last of a name
+/// winning and their order aside: one may change who pays, as a key of its
+/// own. Whatever program runs it, and how it starts, never matter: two
+/// profiles of one folder that add the same are one reading.
+pub fn kept_as(agent: Agent, env: &[(String, String)], login: &str) -> u64 {
+    let home = crate::profiles::home_variable(agent);
+    let last = |name: &str| env.iter().rev().find(|(known, _)| known == name).map(|(_, value)| value.clone());
+    let folder = match home {
+        Some(_) => crate::profiles::kept_by(agent, env).map(|folder| folder.to_string_lossy().into_owned()),
+        None => last("HOME"),
+    };
+    let mut others: Vec<(&str, String)> = Vec::new();
+    for (name, _) in env.iter().filter(|(name, _)| name != "HOME" && Some(name.as_str()) != home) {
+        if !others.iter().any(|(known, _)| known == name) {
+            others.push((name, last(name).unwrap_or_default()));
+        }
+    }
+    others.sort();
     let mut key = 0xcbf2_9ce4_8422_2325_u64;
-    let folder = crate::profiles::kept_by(agent, env).map(|folder| folder.to_string_lossy().into_owned());
-    let all = if crate::profiles::home_variable(agent).is_none() { env } else { &[] };
-    let parts = [agent.name(), folder.as_deref().unwrap_or_default(), login].into_iter().chain(all.iter().flat_map(|(name, value)| [name.as_str(), value.as_str()]));
+    let parts = [agent.name(), folder.as_deref().unwrap_or_default(), login].into_iter().chain(others.iter().flat_map(|(name, value)| [*name, value.as_str()]));
     for byte in parts.flat_map(|part| part.bytes().chain([0])) {
         key = (key ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -294,8 +306,8 @@ fn kept_as(agent: Agent, env: &[(String, String)], login: &str) -> u64 {
 
 /// What the plan behind `profile` has left on this computer, as `answer`
 /// writes it. What was read in the last minutes is told again unless
-/// `fresh`; it is kept by the sign-in, as `kept_as` says, so that two
-/// profiles of one sign-in are one reading, and by who is signed in there,
+/// `fresh`; it is kept as `kept_as` says, so that two profiles of one
+/// folder that add the same are one reading, and by who is signed in there,
 /// so that another account is another. What went wrong with a program of
 /// its own is told only of a profile that runs that program. Blocks for
 /// seconds, as `read`.

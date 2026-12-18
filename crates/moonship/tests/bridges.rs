@@ -431,8 +431,8 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     pair.run(&["--on", "studio", "profiles", "set", "claude", "model", "fable"]);
     // Told as that computer tells them itself: a variable by its name alone.
     let told = pair.run(&["--on", "studio", "profiles", "--json"]);
-    assert!(told.contains(r#"{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"fable","effort":"","signIn":"claude"}"#), "{told}");
-    assert!(told.contains(r#"{"id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı","name":"İş hesabı","program":"","home":"","arguments":"--chrome --add-dir \"/a b\"","environment":["API_KEY"],"model":"","effort":"","signIn":"claude"}"#), "{told}");
+    assert!(told.contains(r#"{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"fable","effort":"","signIn":"claude","usageOf":"claude"}"#), "{told}");
+    assert!(told.contains(r#"{"id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı","name":"İş hesabı","program":"","home":"","arguments":"--chrome --add-dir \"/a b\"","environment":["API_KEY"],"model":"","effort":"","signIn":"claude","usageOf":"claude@is-hesabi"}"#), "{told}");
     assert!(!told.contains("secret") && told.contains(r#""profileProblems":[]"#), "{told}");
     assert_eq!(told, pair.there.ok(&["profiles", "--json"]));
     // Who lists that computer's agents has them with the rest.
@@ -458,7 +458,7 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     pair.run(&["--on", "studio", "profiles", "set", "claude@ikinci", "sign-in", "claude@is-hesabi"]);
     let told = pair.run(&["--on", "studio", "profiles", "--json"]);
     assert_eq!(told.matches(r#""home":"~/.config/moonship/homes/claude-is-hesabi","#).count(), 2, "{told}");
-    assert_eq!(told.matches(r#","signIn":"claude@is-hesabi"}"#).count(), 2, "{told}");
+    assert_eq!(told.matches(r#","signIn":"claude@is-hesabi","usageOf":"#).count(), 2, "{told}");
     let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@ikinci", "sign-in", "codex"]);
     assert!(why.contains("codex is a profile of Codex, not of Claude Code"), "{why}");
     pair.run(&["--on", "studio", "profiles", "remove", "claude@ikinci"]);
@@ -531,7 +531,7 @@ fn a_profile_is_made_whole_over_there_in_one_request_like_another_and_an_earlier
     assert_eq!(pair.run(&["--on", "studio", "profiles", "add", "claude", "Work 2", "like", "claude@work", "effort", "high"]), "claude@work-2\n");
     let told = pair.run(&["--on", "studio", "profiles", "--json"]);
     assert!(
-        told.contains(r#"{"id":"claude@work-2","agent":"claude","title":"Claude Code · Work 2","name":"Work 2","program":"~/.local/bin/claude-nightly","home":"~/.config/moonship/homes/claude-work","arguments":"","environment":["API_KEY"],"model":"opus","effort":"high","signIn":"claude@work"}"#),
+        told.contains(r#"{"id":"claude@work-2","agent":"claude","title":"Claude Code · Work 2","name":"Work 2","program":"~/.local/bin/claude-nightly","home":"~/.config/moonship/homes/claude-work","arguments":"","environment":["API_KEY"],"model":"opus","effort":"high","signIn":"claude@work","usageOf":"claude@work"}"#),
         "{told}"
     );
     assert!(!told.contains("secret"), "{told}");
