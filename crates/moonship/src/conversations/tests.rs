@@ -351,6 +351,10 @@ fn another_accounts_conversations_are_listed_with_the_profile_that_keeps_them_an
     let own = std::process::id();
     home.write(&format!("work/sessions/{own}.json"), &format!(r#"{{"pid":{own},"sessionId":"{TWO}","cwd":"/w","kind":"interactive","name":"x"}}"#));
     assert_eq!(listed().iter().map(|c| c.running).collect::<Vec<_>>(), [false, true]);
+    // Both run, each in its own account: neither folder unsays the other.
+    home.write(&format!("claude/sessions/{own}.json"), &format!(r#"{{"pid":{own},"sessionId":"{ONE}","cwd":"/w","kind":"interactive","name":"x"}}"#));
+    assert_eq!(listed().iter().map(|c| c.running).collect::<Vec<_>>(), [true, true]);
+    // One account naming the other's conversation says nothing of it.
     home.write(&format!("claude/sessions/{own}.json"), &format!(r#"{{"pid":{own},"sessionId":"{TWO}","cwd":"/w","kind":"interactive","name":"x"}}"#));
     std::fs::remove_file(work.join(format!("sessions/{own}.json"))).unwrap();
     assert_eq!(listed().iter().map(|c| c.running).collect::<Vec<_>>(), [false, false]);

@@ -144,6 +144,16 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     assert_eq!(profile(chat).as_deref(), Some("claude@work"));
     let at = |terminal: u64| format!(r#","terminal":{terminal}"#);
     until(|| host.ok(&["projects", "conversations"]) == all([&at(one), &at(two), &at(chat)]));
+    // The Core takes the profile from nobody's word alone: one that is
+    // none, or another agent's, is no way to go on.
+    assert_eq!(host.ok(&["profiles", "add", "codex", "Work"]), "codex@work");
+    let terminals = host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    for named in ["claude@gone", "codex@work"] {
+        let told = host.worker(&["resumed", "claude", TWO, &orbit, "through", named]).read();
+        assert!(String::from_utf8_lossy(&told).contains(&format!("There is no profile called {named} on this computer.")), "{:?}", String::from_utf8_lossy(&told));
+    }
+    assert_eq!(host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), terminals);
+    host.ok(&["profiles", "remove", "codex@work"]);
     // Its profile gone, the folder is read no longer: what it keeps is
     // not offered, and not found by one who still has its id.
     host.ok(&["close", &two.to_string()]);
