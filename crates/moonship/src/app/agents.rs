@@ -702,6 +702,8 @@ pub struct Agents {
     env: Vec<environment::Row>,
     values: Option<environment::Values>,
     env_removing: Option<usize>,
+    /// How many lines the last paste into a row left out.
+    env_left_out: usize,
     form_shown: Vec<String>,
     /// What was kept last, for Saved beside it, and when.
     saved: Option<(environment::Kept, Instant)>,
@@ -768,6 +770,7 @@ impl Agents {
             env: Vec::new(),
             values: None,
             env_removing: None,
+            env_left_out: 0,
             form_shown: Vec::new(),
             saved: None,
             focus: None,
@@ -1081,7 +1084,7 @@ impl Agents {
                             self.refused = None;
                             self.form_env_refusal(&why);
                             let at = self.env.iter().position(|row| row.refused.is_some()).unwrap_or_else(|| self.empty_row());
-                            Some(Spot::Field(Control::EnvName(at as u16)))
+                            Some(Spot::Field(Control::EnvName(environment::field_at(at))))
                         }
                         _ => self.focus.take(),
                     };
@@ -1166,6 +1169,7 @@ impl Agents {
             self.changing = false;
             self.env.clear();
             self.env_removing = None;
+            self.env_left_out = 0;
             self.finishing = self.finishing.take().filter(|id| Pick::Profile(id.clone()) == pick);
         }
         self.chosen = Some(pick);
@@ -1197,6 +1201,7 @@ impl Agents {
             if self.adding.is_none() {
                 self.env.clear();
                 self.env_removing = None;
+                self.env_left_out = 0;
                 if matches!(self.focus, Some(Spot::Field(_) | Spot::Eye(_) | Spot::Unset(_) | Spot::KeyRemove(_) | Spot::KeyKeep(_))) {
                     self.focus = None;
                 }

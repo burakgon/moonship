@@ -2331,3 +2331,30 @@ fn what_was_typed_for_a_profile_removed_elsewhere_is_not_kept_on_the_next_one() 
     settled(&mut app);
     assert!(!app.scene().contains("CARRIED"), "{}", app.scene());
 }
+
+#[test]
+fn a_paste_of_more_lines_than_rows_take_at_once_says_what_it_left_out_and_each_field_takes_what_a_typed_one_does() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
+    let many: Vec<String> = (0..250).map(|n| format!("V{n}=x")).collect();
+    app.ask(&format!("paste-lines {}", many.join(r"\n")));
+    holds(&mut app, "agents-refused ", " | The paste's other 50 lines were left out: 200 at most at once.");
+    assert_eq!(lines(&mut app, "agents-field env-name V").len(), 200);
+    // A value as long as a field takes, and cleaned as one pasted.
+    leave_form(&mut app);
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
+    app.ask(&format!("paste-lines LONG={}\\nTABBED=a\tb", "y".repeat(5000)));
+    holds(&mut app, "agents-field env-value TABBED ", " | a b");
+    let long = line(&mut app, "agents-field env-value LONG ");
+    assert_eq!(long.split(" | ").nth(1).map(str::len), Some(4096), "{}", long.len());
+}

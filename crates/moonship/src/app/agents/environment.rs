@@ -17,10 +17,20 @@ pub const DOTS: &str = "••••••••••••";
 /// What is said under the rows.
 pub const NOTE: &str = "Set for every start of this profile. Paste NAME=value or a whole .env file into a name.";
 const NO_NAME: &str = "A variable needs a name, as HTTPS_PROXY.";
+/// The most lines of a paste made rows at once.
+pub const MOST_PASTED: usize = 200;
 
 /// The number of a row's field, for a row past the 65,536th none.
 pub fn field_at(at: usize) -> u16 {
     u16::try_from(at).unwrap_or(u16::MAX)
+}
+
+/// What a field takes of `text`: as one typed or pasted into it is cut and
+/// cleaned.
+fn as_typed(text: &str) -> String {
+    let mut field = TextField::default();
+    field.insert(text, true);
+    field.value
 }
 /// How long Saved stands beside a field its computer took: as on every
 /// card.
@@ -468,10 +478,10 @@ impl Agents {
             if self.env[at].refused.is_some() || on_its_way.contains(&name) {
                 continue;
             }
-            if self.focus != Some(Spot::Field(Control::EnvName(at as u16))) && self.env[at].name.value != name {
+            if self.focus != Some(Spot::Field(Control::EnvName(field_at(at)))) && self.env[at].name.value != name {
                 self.env[at].name = TextField::new(name.clone(), false);
             }
-            if self.focus != Some(Spot::Field(Control::EnvValue(at as u16))) {
+            if self.focus != Some(Spot::Field(Control::EnvValue(field_at(at)))) {
                 let shown = self.known_value(&name).filter(|_| !self.secret(&name) || self.eye_open(&name)).unwrap_or_default();
                 if self.env[at].value.value != shown {
                     self.env[at].value = TextField::new(shown.clone(), false);
@@ -659,12 +669,14 @@ impl Agents {
     }
 
     /// Pasted into the name of the row `at`: `NAME=value` fills both of its
-    /// fields; several lines, a whole `.env`, make a row each, set at once.
-    /// Whether it was such a paste.
+    /// fields; several lines, a whole `.env`, make a row each, set at once,
+    /// `MOST_PASTED` at most. Whether it was such a paste.
     pub(super) fn paste_env(&mut self, at: usize, words: &str, waker: &Waker) -> bool {
         let Some(pairs) = pasted(words) else { return false };
-        // A line that names nothing and holds nothing is none.
-        let pairs: Vec<(String, String)> = pairs.into_iter().filter(|(name, value)| !name.is_empty() || !value.is_empty()).collect();
+        self.env_left_out = 0;
+        // As a field takes them; a line that names nothing and holds
+        // nothing is none.
+        let mut pairs: Vec<(String, String)> = pairs.into_iter().map(|(name, value)| (as_typed(&name).trim().to_owned(), as_typed(&value))).filter(|(name, value)| !name.is_empty() || !value.is_empty()).collect();
         if pairs.is_empty() {
             return true;
         }
@@ -690,6 +702,10 @@ impl Agents {
             self.grow_env(Control::EnvName(field_at(at)));
             self.focus = Some(Spot::Field(Control::EnvValue(field_at(at))));
             return true;
+        }
+        if pairs.len() > MOST_PASTED {
+            self.env_left_out = pairs.len() - MOST_PASTED;
+            pairs.truncate(MOST_PASTED);
         }
         // A name said twice is one variable, its value the last said.
         let mut once: Vec<(String, String)> = Vec::new();

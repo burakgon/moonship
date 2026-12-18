@@ -683,11 +683,11 @@ impl Agents {
             let value_at = Rect { x: value_left, width: field_w, ..line };
             let held = row.held.clone().unwrap_or_default();
             match (editable, self.name_editable(at)) {
-                (true, true) => parts.push((Part::Field(Control::EnvName(at as u16), "NAME".into()), name_at)),
+                (true, true) => parts.push((Part::Field(Control::EnvName(environment::field_at(at)), "NAME".into()), name_at)),
                 _ => parts.push((Part::Variable(held.clone()), name_at)),
             }
             if editable {
-                parts.push((Part::Field(Control::EnvValue(at as u16), "value".into()), value_at));
+                parts.push((Part::Field(Control::EnvValue(environment::field_at(at)), "value".into()), value_at));
             } else {
                 parts.push((Part::Variable(String::new()), value_at));
             }
@@ -726,6 +726,15 @@ impl Agents {
                 }
                 *y += px(16.) * lines.len() as i32 + px(2.);
             }
+        }
+        // What a paste left out, said under the rows.
+        if self.env_left_out > 0 {
+            let said = format!("The paste's other {} lines were left out: {} at most at once.", self.env_left_out, environment::MOST_PASTED);
+            let lines = lines_of(&said, Style::Note, value_w - px(10.), 2, scale);
+            for (n, said) in lines.iter().enumerate() {
+                parts.push((Part::Words(said.clone(), Ink::Blocked, Style::Note), Rect { x: value_x + px(10.), y: *y - px(3.) + px(16.) * n as i32, width: value_w - px(10.), height: px(16.) }));
+            }
+            *y += px(16.) * lines.len() as i32 + px(2.);
         }
         if editable {
             let lines = lines_of(environment::NOTE, Style::Note, value_w - px(10.), 2, scale);
@@ -1673,7 +1682,7 @@ impl Agents {
                         }
                         Some(control) if self.keep(control, &waker) => {
                             self.refill_env();
-                            self.focus = Some(Spot::Field(Control::EnvName(self.empty_row() as u16)));
+                            self.focus = Some(Spot::Field(Control::EnvName(environment::field_at(self.empty_row()))));
                         }
                         _ => {}
                     },
