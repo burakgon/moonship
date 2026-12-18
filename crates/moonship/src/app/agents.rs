@@ -1555,8 +1555,11 @@ impl Agents {
                 adding.model.clear();
                 adding.effort.clear();
                 adding.sign_in = first;
-                // A folder one agent signs in with is not another's.
+                // A folder one agent signs in with is not another's, nor
+                // its program or arguments: the name and variables stay.
                 adding.folder = false;
+                adding.program = TextField::default();
+                adding.arguments = TextField::default();
             }
             adding.agent = agent;
             adding.own = has_login(agent) && !setup;
@@ -1956,6 +1959,26 @@ mod tests {
         page.choose_agent(Agent::Codex);
         let adding = page.adding.as_ref().unwrap();
         assert!(adding.like.is_none() && adding.copied.is_empty() && adding.model.is_empty() && !adding.own);
+    }
+
+    #[test]
+    fn another_agent_in_the_form_starts_from_its_own_program_model_and_arguments_and_keeps_the_name_and_variables() {
+        let mut section = Section::new("local".into(), "This Mac".into(), Connection::default(), Some(vec![profile("claude", Agent::Claude, ""), profile("codex", Agent::Codex, "")]));
+        section.setup = true;
+        let mut page = Agents::new(vec![section], Show::First);
+        page.begin_add();
+        page.choose_agent(Agent::Claude);
+        let adding = page.adding.as_mut().unwrap();
+        adding.name = TextField::new("Nightly".into(), false);
+        adding.program = TextField::new("~/bin/claude-nightly".into(), false);
+        adding.arguments = TextField::new("--verbose".into(), false);
+        (adding.model, adding.effort) = ("claude-sonnet-5".into(), "high".into());
+        adding.added.push(("HTTPS_PROXY".into(), "http://proxy:3128".into()));
+        page.choose_sign_in(FOLDER);
+        page.choose_agent(Agent::Codex);
+        let adding = page.adding.as_ref().unwrap();
+        assert_eq!((adding.program.value.as_str(), adding.arguments.value.as_str(), adding.model.as_str(), adding.effort.as_str(), adding.folder), ("", "", "", "", false));
+        assert_eq!((adding.name.value.as_str(), adding.added.len(), adding.sign_in.as_str()), ("Nightly", 1, "codex"));
     }
 
     #[test]
