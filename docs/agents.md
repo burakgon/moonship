@@ -111,6 +111,18 @@ The **Agents…** card shows at the end of each row the version of its agent. On
 | Update one, or all | `moonship agents update codex`, `moonship agents update --all` |
 | On another computer | `moonship --on studio agents update --all` |
 
+### What is left, all the time
+
+A quiet bar along the window’s bottom is about the computer in front: what each of your plans has left, how many agents can be updated, how many development servers run there, and a cup while the computer is kept awake. A plan that runs low turns amber, one that is used up red; rest the pointer on it to see when it starts anew. A press on a plan, or on the agents to update, opens the **Agents…** card. A piece with nothing to say is not there, and a narrow window gathers the plans with most left into one, `+2`.
+
+The bar asks only while the window is in front, and nothing that the cards do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away; Computers and Settings then stand at the foot of the list.
+
+### Awake while they work
+
+While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. The display still turns off, and closing the lid still sends the computer to sleep. An agent that waits for your answer lets it sleep: the question is there when it wakes.
+
+**Keep awake while agents work** in Settings, the cup in the bar, or `awake = off` turns it off. Each computer follows its own setting.
+
 ## Set your agents up
 
 **Set Up Agents…** in the Moonship menu, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
