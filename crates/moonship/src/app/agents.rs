@@ -32,7 +32,7 @@ pub struct Section {
     pub problems: Vec<String>,
     /// This computer's file of profiles, as its Core named it.
     pub file: String,
-    asking: Option<mpsc::Receiver<Result<String, String>>>,
+    asking: Option<mpsc::Receiver<Answer>>,
 }
 
 impl Section {
@@ -100,9 +100,35 @@ pub fn has_login(agent: Agent) -> bool {
     matches!(agent, Agent::Claude | Agent::Codex)
 }
 
-/// The folder Moonship proposes for a profile's own login.
+/// The folder Moonship proposes for a profile's own login: by its agent
+/// and name, never one for two agents.
 pub fn home_for(id: &str) -> String {
-    format!("~/.config/moonship/homes/{}", id.split_once('@').map_or(id, |(_, slug)| slug))
+    format!("~/.config/moonship/homes/{}", id.replace('@', "-"))
+}
+
+/// Whether two homes are the same folder, as a file of profiles says them.
+fn same_folder(one: &str, other: &str) -> bool {
+    let bare = |home: &str| home.trim().trim_end_matches('/').to_owned();
+    !bare(one).is_empty() && bare(one) == bare(other)
+}
+
+/// The profile other than `id` whose home `home` is already.
+fn home_of<'a>(profiles: &'a [Profile], home: &str, id: &str) -> Option<&'a Profile> {
+    profiles.iter().find(|profile| profile.id != id && same_folder(&profile.home, home))
+}
+
+/// What is said of a folder that is another profile's home.
+fn taken(home: &str, profile: &Profile) -> String {
+    format!("{home} is the home of {} already: give it another folder.", profile.title)
+}
+
+/// What a form's computer answered: its list as told last, the id an add
+/// was told, and what it refused.
+#[derive(Default)]
+struct Answer {
+    body: Option<String>,
+    added: Option<String>,
+    refused: Option<String>,
 }
 
 /// What a ⋯ of a row offers, by what it changes.
@@ -153,7 +179,7 @@ pub struct Form {
     pub own: bool,
     focus: Spot,
     pub problem: Option<String>,
-    sending: Option<mpsc::Receiver<Result<String, String>>>,
+    sending: Option<mpsc::Receiver<Answer>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,7 +272,7 @@ impl Agents {
             let ids: Vec<String> = section.profiles.iter().flatten().map(|profile| profile.id.clone()).collect();
             section.connection.ask_usage(&ids, waker, fresh);
             if section.asking.is_none() {
-                section.asking = Some(send(section.connection.clone(), vec![vec![]], waker.clone()));
+                section.asking = Some(send(section.connection.clone(), vec![vec![]], false, waker.clone()));
             }
         }
     }
@@ -258,23 +284,29 @@ impl Agents {
             let Some(answer) = section.asking.as_ref().and_then(|rx| rx.try_recv().ok()) else { continue };
             section.asking = None;
             came = true;
-            if let Ok(body) = answer {
+            if let Some(body) = answer.body {
                 section.told(&body);
             }
         }
         let Some(form) = &mut self.form else { return came };
         let Some(answer) = form.sending.as_ref().and_then(|rx| rx.try_recv().ok()) else { return came };
         form.sending = None;
-        match answer {
-            // What it refuses stands under the field, in its words.
-            Err(why) => form.problem = Some(why),
-            Ok(body) => {
-                let section = &mut self.sections[form.section];
-                section.told(&body);
-                let ids: Vec<String> = section.profiles.iter().flatten().map(|profile| profile.id.clone()).collect();
-                section.connection.ask_usage(&ids, waker, false);
-                self.form = None;
+        let section = &mut self.sections[form.section];
+        if let Some(body) = &answer.body {
+            section.told(body);
+            let ids: Vec<String> = section.profiles.iter().flatten().map(|profile| profile.id.clone()).collect();
+            section.connection.ask_usage(&ids, waker, false);
+        }
+        match (answer.refused, answer.added) {
+            (None, _) => self.form = None,
+            // Added, but not given its own login: the form is that of its
+            // login now, and Save asks that again.
+            (Some(why), Some(added)) if form.change.is_none() => {
+                let field = TextField::new(home_for(&added), false);
+                *form = Form { change: Some(Change::Login), section: form.section, id: added, agent: form.agent, field, own: true, focus: Spot::Field, problem: Some(why), sending: None };
             }
+            // What it refuses stands under the field, in its words.
+            (Some(why), _) => form.problem = Some(why),
         }
         true
     }
@@ -323,7 +355,8 @@ impl Agents {
     }
 
     /// What the form sends its computer, in the words of `moonship
-    /// profiles`; `{added}` stands for the id an `add` is told.
+    /// profiles`, as typed; an add's own login is asked after, of the id it
+    /// was told.
     pub fn words(form: &Form) -> Result<Vec<Vec<String>>, String> {
         let set = |key: &str, value: &str| vec!["set".to_owned(), form.id.clone(), key.to_owned(), value.to_owned()];
         let value = form.field.value.trim();
@@ -337,13 +370,7 @@ impl Agents {
             Some(Change::Remove) => vec![vec!["remove".to_owned(), form.id.clone()]],
             Some(Change::SignIn) => vec![],
             None if value.is_empty() => return Err("A profile needs a name, as Work.".into()),
-            None => {
-                let mut words = vec![vec!["add".to_owned(), form.agent.name().to_owned(), value.to_owned()]];
-                if form.own && has_login(form.agent) {
-                    words.push(vec!["set".into(), "{added}".into(), "home".into(), "{home}".into()]);
-                }
-                words
-            }
+            None => vec![vec!["add".to_owned(), form.agent.name().to_owned(), value.to_owned()]],
         })
     }
 
@@ -352,12 +379,27 @@ impl Agents {
         if form.sending.is_some() {
             return;
         }
+        // A folder is the home of one profile alone.
+        let profiles = self.sections[form.section].profiles.as_deref().unwrap_or_default();
+        let value = form.field.value.trim();
+        let guess = format!("{}@{}", form.agent.name(), slug_of(value));
+        let (home, id) = match form.change {
+            Some(Change::Login) if form.own => (value.to_owned(), form.id.clone()),
+            // The id it is likely given; another, where that is someone's.
+            None if form.own && has_login(form.agent) && !profiles.iter().any(|profile| profile.id == guess) => (home_for(&guess), guess),
+            _ => (String::new(), String::new()),
+        };
+        if let Some(owner) = home_of(profiles, &home, &id) {
+            form.problem = Some(taken(&home, owner));
+            return;
+        }
         match Self::words(form) {
             Err(why) => form.problem = Some(why),
             Ok(words) => {
                 form.problem = None;
                 let connection = self.sections[form.section].connection.clone();
-                form.sending = Some(send(connection, words, waker.clone()));
+                let home = form.change.is_none() && form.own && has_login(form.agent);
+                form.sending = Some(send(connection, words, home, waker.clone()));
             }
         }
     }
@@ -780,7 +822,7 @@ impl Agents {
             Some(Change::Arguments) => "Added to the agent's command at each start of it.".to_owned(),
             Some(Change::Login) if form.own => "It signs in on its own there, apart from the agent's usual home.".to_owned(),
             Some(Change::Login) => "It uses the agent's usual home, and its sign-in.".to_owned(),
-            None if form.own && has_login(form.agent) => format!("It signs in on its own, in {}. Open it to sign in.", home_for(&format!("x@{}", slug_of(&form.field.value)))),
+            None if form.own && has_login(form.agent) => format!("It signs in on its own, in {}. Open it to sign in.", home_for(&format!("{}@{}", form.agent.name(), slug_of(&form.field.value)))),
             None => "It shares the agent's usual home and sign-in.".to_owned(),
             _ => String::new(),
         };
@@ -885,28 +927,47 @@ fn slug_of(name: &str) -> String {
 }
 
 /// Sends each of `words` to the computer as `Request::Profiles`, in turn,
-/// on a thread of its own; what the last answered, or what was refused.
-/// `{added}` and `{home}` stand for the id an `add` was told and the folder
-/// proposed for its own login.
-fn send(connection: Connection, words: Vec<Vec<String>>, waker: Waker) -> mpsc::Receiver<Result<String, String>> {
+/// each once the one before was answered yes, on a thread of its own. With
+/// `home`, the profile an add made is then given the folder proposed for
+/// its own login, where that is no other profile's.
+fn send(connection: Connection, words: Vec<Vec<String>>, home: bool, waker: Waker) -> mpsc::Receiver<Answer> {
     let (tx, rx) = mpsc::channel();
     let sent = std::thread::Builder::new().name("profiles".into()).spawn(move || {
-        let mut told = Err("Nothing was asked.".to_owned());
-        let mut added = String::new();
-        for words in words {
-            let words: Vec<String> = words.into_iter().map(|word| word.replace("{added}", &added).replace("{home}", &home_for(&added))).collect();
-            told = connection.profiles(&words);
-            match &told {
-                Ok(body) => added = crate::json::parse(body).and_then(|root| text(&root, "added")).unwrap_or(added),
-                Err(_) => break,
+        let mut answer = Answer::default();
+        let ask = |words: &[String], answer: &mut Answer| match connection.profiles(words) {
+            Ok(body) => {
+                if let Some(added) = crate::json::parse(&body).and_then(|root| text(&root, "added")) {
+                    answer.added = Some(added);
+                }
+                answer.body = Some(body);
+                true
+            }
+            Err(why) => {
+                answer.refused = Some(why);
+                false
+            }
+        };
+        let mut done = true;
+        for words in &words {
+            done = ask(words, &mut answer);
+            if !done {
+                break;
             }
         }
-        let _ = tx.send(told);
+        if let Some(added) = answer.added.clone().filter(|_| done && home) {
+            let folder = home_for(&added);
+            let listed = answer.body.as_deref().and_then(crate::json::parse).and_then(|root| new_tab::profiles(&root)).unwrap_or_default();
+            match home_of(&listed, &folder, &added) {
+                Some(owner) => answer.refused = Some(taken(&folder, owner)),
+                None => drop(ask(&["set".to_owned(), added, "home".to_owned(), folder], &mut answer)),
+            }
+        }
+        let _ = tx.send(answer);
         waker.wake();
     });
     if sent.is_err() {
         let (tx, failed) = mpsc::channel();
-        let _ = tx.send(Err("Could not ask the computer.".to_owned()));
+        let _ = tx.send(Answer { refused: Some("Could not ask the computer.".to_owned()), ..Answer::default() });
         return failed;
     }
     rx
@@ -944,7 +1005,13 @@ mod tests {
         assert_eq!(Change::of(&own), [Change::Arguments, Change::Login, Change::SignIn]);
         assert_eq!(Change::of(&work), [Change::Rename, Change::Arguments, Change::Login, Change::SignIn, Change::Remove]);
         assert_eq!(Change::of(&pi), [Change::Rename, Change::Arguments, Change::SignIn, Change::Remove]);
-        assert_eq!(home_for("claude@work"), "~/.config/moonship/homes/work");
+        assert_eq!(home_for("claude@work"), "~/.config/moonship/homes/claude-work");
+        assert_eq!(home_for("codex@work"), "~/.config/moonship/homes/codex-work");
+        let homed = |id: &str, home: &str| Profile { home: home.into(), ..profile(id, Agent::Claude, home) };
+        let listed = [homed("claude@work", "~/.config/moonship/homes/claude-work/"), homed("claude@x", "")];
+        assert_eq!(home_of(&listed, "~/.config/moonship/homes/claude-work", "claude@y").map(|p| p.id.as_str()), Some("claude@work"));
+        assert!(home_of(&listed, "~/.config/moonship/homes/claude-work", "claude@work").is_none());
+        assert!(home_of(&listed, "", "claude@y").is_none());
         let form = |change, value: &str, own| Form { change, section: 0, id: "claude@work".into(), agent: Agent::Claude, field: TextField::new(value.into(), false), own, focus: Spot::Field, problem: None, sending: None };
         let words = |change, value: &str, own| Agents::words(&form(change, value, own));
         let line = |words: &[&str]| vec![words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()];
@@ -955,7 +1022,9 @@ mod tests {
         assert_eq!(words(Some(Change::Login), "~/.config/moonship/homes/work", true), Ok(line(&["set", "claude@work", "home", "~/.config/moonship/homes/work"])));
         assert_eq!(words(Some(Change::Login), "~/kept", false), Ok(line(&["set", "claude@work", "home", ""])));
         assert_eq!(words(Some(Change::Remove), "", false), Ok(line(&["remove", "claude@work"])));
-        assert_eq!(words(None, "İş", true), Ok(vec![line(&["add", "claude", "İş"]).remove(0), line(&["set", "{added}", "home", "{home}"]).remove(0)]));
+        assert_eq!(words(None, "İş", true), Ok(line(&["add", "claude", "İş"])));
+        // What a person typed is sent as typed.
+        assert_eq!(words(Some(Change::Arguments), "--append-system-prompt 'see {home}'", false), Ok(line(&["set", "claude@work", "arguments", "--append-system-prompt 'see {home}'"])));
         assert_eq!(words(None, "İş", false), Ok(line(&["add", "claude", "İş"])));
         assert!(words(None, "", true).is_err());
     }

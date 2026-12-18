@@ -140,8 +140,10 @@ impl Viewer {
             Goal::Agent(agent, chat) => self.open_agent_as(view, agent, Some(chat)),
             Goal::Profile(id, chat) => {
                 let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()?.iter().find(|profile| profile.id == id).cloned());
-                if let Some(profile) = profile {
-                    self.open_profile_in(view, None, &profile, chat, &Default::default(), Vec::new());
+                // One that is gone is never another.
+                match profile {
+                    Some(profile) => self.open_profile_in(view, None, &profile, chat, (&profile.model, &profile.effort)),
+                    None => self.opening_failed(view, &gone(&id)),
                 }
             }
             Goal::Resume(route, conversation, chat) => self.resume_conversation(view, route, conversation, chat),
@@ -151,4 +153,9 @@ impl Viewer {
             }
         }
     }
+}
+
+/// What its computer says of a profile that is not there: in its own words.
+pub(super) fn gone(id: &str) -> String {
+    format!("There is no profile called {id} on this computer.")
 }

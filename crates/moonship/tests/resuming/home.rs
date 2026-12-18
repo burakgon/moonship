@@ -54,14 +54,28 @@ pub fn agent(home: &Path, name: &str) {
 /// of them, their models and what their plans have left, known by the
 /// words those asks are made with, wherever they ran.
 pub fn started(home: &Path) -> String {
-    let all = fs::read_to_string(home.join("started")).unwrap_or_default();
-    let asked = |line: &&str| {
-        line.starts_with("claude -p ") && line.contains(" --no-session-persistence ")
-            || line.starts_with("codex app-server")
-            || line.starts_with("agy usage --json")
-            || line.starts_with("agy models ")
-    };
-    all.lines().filter(|line| !asked(line)).map(|line| format!("{line}\n")).collect()
+    asked_out(&fs::read_to_string(home.join("started")).unwrap_or_default())
+}
+
+/// The lines of `started` but those of the window's asks, by their very
+/// words (`models.rs`, `usage/`).
+fn asked_out(all: &str) -> String {
+    const ASKS: [&str; 6] = [
+        "claude -p --verbose --input-format stream-json --output-format stream-json --no-session-persistence --tools ",
+        "claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources ",
+        "codex app-server --listen stdio:// in ",
+        "codex app-server in ",
+        "agy models in ",
+        "agy usage --json in ",
+    ];
+    all.lines().filter(|line| !ASKS.iter().any(|ask| line.starts_with(ask))).map(|line| format!("{line}\n")).collect()
+}
+
+#[test]
+fn what_the_stand_ins_were_started_with_hides_the_windows_asks_alone() {
+    let kept = "codex app-server daemon start in /h/Orbit\nclaude -p --output-format json --no-session-persistence --model x in /h\nclaude --resume 7a in /h/Atlas\n";
+    let asks = "claude -p --verbose --input-format stream-json --output-format stream-json --no-session-persistence --tools  --strict-mcp-config in /\nclaude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources  --strict-mcp-config in /\ncodex app-server --listen stdio:// in /\ncodex app-server in /\nagy models in /\nagy usage --json in /\n";
+    assert_eq!(asked_out(&format!("{asks}{kept}")), kept);
 }
 
 fn last_written(path: &Path, ms: u64) {

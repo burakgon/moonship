@@ -334,6 +334,14 @@ impl Viewer {
         // As a chat where the card says so and the computer can; a profile
         // in Moonship's words.
         let profile = bar_profile(self.bar.as_ref(), &order.profile);
+        // One that is gone is never another: the card stays, and says so.
+        if profile.is_none() && !order.profile.is_empty() {
+            let mut card = card;
+            card.refused(super::finding::gone(&order.profile));
+            self.starting.card = Some(card);
+            view.request_frame();
+            return;
+        }
         let program = match &profile {
             Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "", "").remove(0),
             None => self.program_for(&order.agent, Some(order.chat)),
@@ -351,7 +359,8 @@ impl Viewer {
             view.tool_tip(None);
             view.request_frame();
             if let Some(profile) = profile {
-                return self.open_profile_in(view, Some(ws), &profile, order.chat, &order.choice, order.first);
+                let model = if order.default || !order.choice.model.is_empty() { (order.choice.model.as_str(), order.choice.effort.as_str()) } else { (profile.model.as_str(), profile.effort.as_str()) };
+                return self.open_profile_in(view, Some(ws), &profile, order.chat, model);
             }
             return match agents::Agent::named(order.agent.strip_prefix("chat:").unwrap_or(&order.agent)) {
                 Some(agent) => self.open_agent_in(view, Some(ws), agent, Some(order.chat)),
