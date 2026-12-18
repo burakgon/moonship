@@ -127,8 +127,8 @@ fn kind(words: &[Option<&str>]) -> Kind {
 mod tests {
     use super::*;
 
-    /// What `get_usage` answered on 2026-12-18, in its shape, with made-up
-    /// numbers where they were the owner's.
+    /// What `get_usage` answered on 2026-12-18, in its shape and with the
+    /// numbers usage.md has.
     const MAX: &str = r#"{"subtype":"success","request_id":"usage","response":{"session":{"total_cost_usd":0,"model_usage":{}},"subscription_type":"max","rate_limits_available":true,
         "rate_limits":{"five_hour":null,"seven_day":{"utilization":76,"utilization_precise":75.3,"resets_at":"2026-12-18T21:00:00+00:00"},
         "limits":[{"kind":"weekly_all","group":"weekly","percent":76,"percent_precise":75.3,"severity":"warning","resets_at":"2026-12-18T21:00:00+00:00","scope":null,"is_active":true,"scope_key":"all"},
@@ -153,6 +153,15 @@ mod tests {
             Window { kind: Kind::Week, scope: "Fable".into(), used: 86.0, resets: at, binds: false },
         ]);
         assert_eq!(usage.tightest(), usage.windows.first());
+    }
+
+    #[test]
+    fn the_window_of_a_model_binds_when_claude_code_says_so() {
+        // As it said later that day: the model's week is the one it marks.
+        let text = MAX.replace(r#""is_active":true"#, r#""is_active":"was""#).replace(r#""is_active":false"#, r#""is_active":true"#);
+        let usage = answer(&text, &signed_in()).unwrap();
+        assert_eq!(usage.tightest().map(|window| (window.scope.as_str(), window.used, window.binds)), Some(("Fable", 86.0, true)));
+        assert_eq!(super::super::line(&usage, 1_797_595_200, 0), "Max  Fable week 14% left, resets 21:00  ·  week 24% left");
     }
 
     #[test]

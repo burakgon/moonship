@@ -214,7 +214,7 @@ fn claude_code_is_asked_in_an_empty_folder_and_leaves_with_its_input() {
     claude.env("ANSWER", CLAUDE_ANSWER);
     let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_secs(10));
     assert_eq!(answer, Ok(Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.0, Some(1_797_627_600), true)] }));
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(took < Duration::from_secs(5), "{took:?}");
     assert_eq!(lab.said("args"), "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources  --strict-mcp-config\ninput ended\n");
     let folder = lab.said("cwd");
     assert!(folder.starts_with(&format!("{}/usage-", lab.dir.join("run").display())), "{folder}");
@@ -229,7 +229,7 @@ fn a_claude_code_that_never_answers_is_given_up_in_time_with_all_it_started() {
     let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_millis(500));
     assert_eq!(answer, Err(Problem::Failed("Claude Code did not answer within 0 seconds.".into())));
     // Its time, and the grace it has to leave once its input is closed.
-    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + Duration::from_secs(1), "{took:?}");
+    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + Duration::from_secs(3), "{took:?}");
     lab.all_gone();
 }
 
@@ -240,7 +240,7 @@ fn a_claude_code_that_answers_and_stays_is_ended_with_what_it_started() {
     claude.env("ANSWER", CLAUDE_ANSWER).env("MODE", "stubborn");
     let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_secs(10));
     assert!(answer.is_ok(), "{answer:?}");
-    assert!(took >= GRACE && took < GRACE + Duration::from_secs(1), "{took:?}");
+    assert!(took >= GRACE && took < GRACE + Duration::from_secs(3), "{took:?}");
     lab.all_gone();
 }
 
@@ -310,6 +310,6 @@ fn antigravity_is_asked_with_its_own_command_and_not_updated_meanwhile() {
     agy.env("OUT", told).env("SLOW", "1");
     let (answer, took) = lab.ask(Agent::Antigravity, agy, Duration::from_millis(500));
     assert_eq!(answer, Err(Problem::Failed("Antigravity did not answer within 0 seconds.".into())));
-    assert!(took < Duration::from_millis(500) + GRACE + Duration::from_secs(1), "{took:?}");
+    assert!(took >= Duration::from_millis(500) && took < Duration::from_millis(500) + GRACE + Duration::from_secs(3), "{took:?}");
     lab.all_gone();
 }

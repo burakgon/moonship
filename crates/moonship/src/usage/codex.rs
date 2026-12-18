@@ -120,8 +120,10 @@ pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Resu
     let auth = server.ask(3, "getAuthStatus", Some(J::obj().with("includeToken", false).with("refreshToken", false)), until, limit)?.unwrap_or_default();
     match auth.str("authMethod") {
         None if auth.flag("requiresOpenaiAuth") => Err(Problem::SignedOut),
-        // A key has no plan, so no windows.
-        Some("apikey" | "apiKey") => Ok(Usage::default()),
+        // A key, or a provider that needs no sign-in to OpenAI, has no plan,
+        // so no windows (with a key 0.178 says "chatgpt authentication
+        // required to read rate limits").
+        None | Some("apikey" | "apiKey") => Ok(Usage::default()),
         _ => Err(Problem::Failed(format!("{TITLE} did not tell its limits (error {}).", error.num("code").unwrap_or_default()))),
     }
 }
@@ -167,8 +169,9 @@ fn of(limit: &J, scope: &str) -> Vec<Window> {
             Some(Window { kind, scope: scope.to_owned(), used: super::percent(window.num("usedPercent")?)?, resets: super::seconds(window.get("resetsAt")), binds: false })
         })
         .collect();
-    // A month's credits that a workspace gives one person.
-    if let Some(credits) = limit.get("individualLimit") {
+    // A month's credits that a workspace gives one person; none where they
+    // are unlimited (its schema says to ignore the percent then).
+    if let Some(credits) = limit.get("individualLimit").filter(|credits| credits.str("limit") != Some("unlimited")) {
         let used = credits.num("remainingPercent").and_then(|left| super::percent(100.0 - left));
         windows.extend(used.map(|used| Window { kind: Kind::Month, scope: scope.to_owned(), used, resets: super::seconds(credits.get("resetsAt")), binds: false }));
     }
@@ -179,7 +182,8 @@ fn of(limit: &J, scope: &str) -> Vec<Window> {
 mod tests {
     use super::*;
 
-    /// What 0.178 answered on 2026-12-18, in its shape, without the ids.
+    /// What 0.178 answered on 2026-12-18, as usage.md has it, without the
+    /// ids.
     const PRO: &str = r#"{"ordinaryUsageAllowed":false,
         "rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1797887892},"secondary":null,
                       "credits":{"hasCredits":true,"unlimited":false,"balance":"0"},"planType":"pro","rateLimitReachedType":"rate_limit_reached"},
@@ -196,9 +200,12 @@ mod tests {
         let read = usage(&J::parse(text).unwrap());
         assert_eq!(read.plan, "Plus");
         assert_eq!(read.windows.iter().map(|window| (window.kind, window.used, window.resets)).collect::<Vec<_>>(), [(Kind::Week, 12.3, None), (Kind::FiveHours, 3.0, Some(1_797_600_000))]);
-        let odd = r#"{"rateLimits":{"planType":"free","primary":{"usedPercent":50,"windowDurationMins":43200},"secondary":{"usedPercent":-5,"windowDurationMins":60},"individualLimit":{"remainingPercent":30,"resetsAt":1797600000}}}"#;
+        let odd = r#"{"rateLimits":{"planType":"free","primary":{"usedPercent":50,"windowDurationMins":43200},"secondary":{"usedPercent":-5,"windowDurationMins":60},"individualLimit":{"limit":"500","used":"350","remainingPercent":30,"resetsAt":1797600000}}}"#;
         let read = usage(&J::parse(odd).unwrap());
         assert_eq!(read.windows.iter().map(|window| (window.kind, window.used)).collect::<Vec<_>>(), [(Kind::Month, 50.0), (Kind::Other, 0.0), (Kind::Month, 70.0)]);
+        let unlimited = r#"{"rateLimits":{"planType":"self_serve_business_prolite","individualLimit":{"limit":"unlimited","used":"3","remainingPercent":100,"resetsAt":1797600000}}}"#;
+        assert_eq!(usage(&J::parse(unlimited).unwrap()), Usage { plan: "Self serve business prolite".into(), windows: Vec::new() });
+        assert_eq!(usage(&J::parse(r#"{"rateLimits":{"planType":"unknown"}}"#).unwrap()), Usage::default());
     }
 
     #[test]

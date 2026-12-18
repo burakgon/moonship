@@ -247,9 +247,14 @@ fn percent(used: f64) -> Option<f32> {
     used.is_finite().then(|| ((used.clamp(0.0, 100.0) * 10.0).round() / 10.0) as f32)
 }
 
-/// A plan as people write it: "max" is "Max".
+/// A plan as people write it: "max" is "Max", "edu_plus" "Edu plus"; one
+/// the agent does not know is none.
 fn plan(name: &str) -> String {
-    let mut chars = name.trim().chars();
+    let name = name.trim().replace('_', " ");
+    if name == "unknown" {
+        return String::new();
+    }
+    let mut chars = name.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
