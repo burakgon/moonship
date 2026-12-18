@@ -973,12 +973,26 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
             app.ask("key down 33 0 7f 7f 7f");
         }
         assert_eq!(words(&mut app), "");
+        // A card takes the profiles as the window last heard of them, and
+        // the window hears of a change on its computer with the next list
+        // of projects: Default says something only where the profile it
+        // knows names a model. Until it knows the one set above, the card is
+        // opened again.
         until(|| {
             app.click("chip agent");
-            app.menu().iter().any(|item| item.starts_with("Claude Code · Work"))
+            match work(&mut app) {
+                Some(item) => app.choose(&item),
+                None => {
+                    app.ask(ESCAPE);
+                }
+            }
+            let told = chip(&mut app, "agent") == "Work · Haiku 5.5 · Low";
+            if !told {
+                app.ask(ESCAPE);
+                new_card(&mut app);
+            }
+            told
         });
-        let item = work(&mut app).unwrap();
-        app.choose(&item);
         app.click("chip agent");
         app.choose(model);
         if let Some(effort) = effort {
