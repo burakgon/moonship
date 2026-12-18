@@ -424,6 +424,73 @@ fn another_computer_tells_what_its_plans_have_left() {
     assert!(!app.new_tab().iter().any(|row| row == "Browser"), "{}", app.scene());
 }
 
+/// The row "+" opens on, by its name, once it is opened anew.
+fn opens_on(app: &mut App) -> String {
+    app.new_tab();
+    rows(app).into_iter().find_map(|row| row.strip_prefix('*').map(str::to_owned)).unwrap_or_default()
+}
+
+#[test]
+fn the_plus_opens_on_the_profile_its_project_was_last_started_with_also_from_another_window() {
+    let host = Client::new();
+    let mut first = window(&host);
+    // Nothing started yet: the first profile. A press opens Work, and "+"
+    // opens on it next.
+    until(|| opens_on(&mut first) == "Claude Code");
+    first.pick("Claude Code · Work");
+    until(|| tabs(&host) == 2);
+    until(|| opens_on(&mut first) == "Claude Code · Work");
+    send_key(&mut first, ESCAPE, 0);
+    // A second window opens Codex in the same project. Its computer notes
+    // it, and once the first window's list has come, its "+" opens on
+    // Codex, though Work was the one started from it; Return opens it.
+    let mut second = App::start(&host, &["app", "--control"]);
+    second.ask("resize 1280 800");
+    until(|| second.row("local.Orbit").is_some_and(|row| row.front) && second.scene().contains("\nbutton new-tab "));
+    until(|| second.new_tab().iter().any(|row| row == "Codex"));
+    second.pick("Codex");
+    until(|| tabs(&host) == 3);
+    until(|| host.ok(&["projects", "list"]).contains(r#""lastStart":{"profile":"codex"}}"#));
+    until(|| opens_on(&mut first) == "Codex");
+    send_key(&mut first, RETURN, 0);
+    until(|| tabs(&host) == 4);
+    until(|| started(&host.0).lines().filter(|line| line.starts_with("codex ")).count() == 2);
+}
+
+#[test]
+fn under_the_plus_a_computer_of_before_its_notes_opens_on_the_profile_started_last_from_this_window() {
+    let pair = Pair::earlier("0.26");
+    let there = &pair.there;
+    claude(&there.0);
+    agent(&there.0, "codex");
+    std::fs::create_dir_all(there.0.join("config")).unwrap();
+    std::fs::write(there.0.join("config/profiles"), "[claude@work]\nname = Work\n").unwrap();
+    terminal_in(there, "Orbit", "Shell");
+    let tabs = || there.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    // It tells nothing of what was started there: the first profile, then
+    // the one this window started last.
+    until(|| opens_on(&mut app) == "Claude Code");
+    app.pick("Claude Code · Work");
+    until(|| tabs() == 2);
+    until(|| opens_on(&mut app) == "Claude Code · Work");
+    send_key(&mut app, ESCAPE, 0);
+    // A start of Codex made there, in a window of its own, is not one this
+    // window is told of.
+    let mut own = App::start(there, &["app", "--control"]);
+    own.ask("resize 1280 800");
+    until(|| own.row("local.Orbit").is_some_and(|row| row.front) && own.scene().contains("\nbutton new-tab "));
+    until(|| own.new_tab().iter().any(|row| row == "Codex"));
+    own.pick("Codex");
+    until(|| tabs() == 3);
+    assert!(there.ok(&["projects", "list"]).contains(r#""lastStart":{"profile":"codex"}}"#));
+    // Once this window shows the third tab, its list is of after it.
+    until(|| app.scene().lines().filter(|line| line.starts_with("tab ")).count() == 3);
+    assert_eq!(opens_on(&mut app), "Claude Code · Work");
+}
+
 #[test]
 fn a_computer_of_before_profiles_starts_its_agents_as_it_always_did() {
     let pair = Pair::earlier("0.24");

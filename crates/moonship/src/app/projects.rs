@@ -107,6 +107,7 @@ struct Directory {
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
     start_arguments: bool,
+    last_start: Option<super::new_tab::LastStart>,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -275,6 +276,8 @@ fn decode(body: &str) -> Option<Directory> {
         versions: says("agentVersions"),
         // Since 0.27: a new workspace takes arguments of its start.
         start_arguments: says("startArguments"),
+        // Since 0.27: what each project was last started with.
+        last_start: super::new_tab::LastStart::read(&root),
         agents,
     })
 }
@@ -341,6 +344,9 @@ pub struct Projects {
     /// A new workspace there starts its agent with arguments of that start
     /// alone, after the account's own: since 0.27.
     pub start_arguments: bool,
+    /// What each project, and the computer, was last started with: since
+    /// 0.27.
+    pub last_start: Option<super::new_tab::LastStart>,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -533,6 +539,7 @@ impl Projects {
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
                         self.start_arguments = rows.start_arguments;
+                        self.last_start = rows.last_start;
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;

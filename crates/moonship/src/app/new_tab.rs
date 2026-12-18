@@ -55,6 +55,39 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
     Some(listed.iter().filter_map(profile).take(64).collect())
 }
 
+/// What a computer says its starts were last made with, since 0.27: the
+/// profile of each project's last start, by the project's root, and of
+/// its last start at all. A computer of before says none of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastStart {
+    pub computer: Option<String>,
+    /// By the root of each project that says one: empty where its last
+    /// new workspace was a Terminal only.
+    pub projects: Vec<(String, String)>,
+}
+
+impl LastStart {
+    /// From `projects list`'s answer: none where it has no `lastStart`.
+    pub fn read(root: &Value) -> Option<Self> {
+        let computer = root.get("lastStart")?;
+        let projects = array(root, "workspaces")
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|row| Some((text(row, "root")?, text(row.get("lastStart")?, "profile")?)))
+            .collect();
+        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects })
+    }
+
+    /// The profile a start in the project at `root` opens on: the one
+    /// that project was last started with, where `profiles` still has it;
+    /// else the one the computer was; else none.
+    pub fn profile<'a>(&'a self, root: &str, profiles: &[Profile]) -> Option<&'a str> {
+        let listed = |id: &&str| profiles.iter().any(|profile| profile.id == *id);
+        let project = self.projects.iter().find(|(at, _)| at == root).map(|(_, id)| id.as_str());
+        project.filter(listed).or_else(|| self.computer.as_deref().filter(listed))
+    }
+}
+
 /// What a profile's plan has left, as its computer told it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Told {
@@ -248,6 +281,24 @@ mod tests {
         // installed says so.
         assert_eq!(profiles(&crate::json::parse(r#"{"version":1,"workspaces":[]}"#).unwrap()), None);
         assert_eq!(profiles(&crate::json::parse(r#"{"profiles":[]}"#).unwrap()), Some(vec![]));
+    }
+
+    #[test]
+    fn a_start_opens_on_the_profile_its_project_was_last_started_with_else_the_computers_while_it_is_there() {
+        let profiles = [profile("claude", "Claude Code", "", ""), profile("claude@work", "Claude Code · Work", "", ""), profile("codex", "Codex", "", "")];
+        let body = r#"{"version":1,"workspaces":[{"id":"a","root":"/orbit","folder":"/orbit","lastStart":{"profile":"claude@work","place":"branch"}},{"id":"b","root":"/orbit","folder":"/orbit/.w/b"},{"id":"c","root":"/moon","folder":"/moon","lastStart":{"profile":""}},{"id":"d","root":"/gone","folder":"/gone","lastStart":{"profile":"claude@old"}},{"id":"e","root":"/new","folder":"/new","lastStart":{"place":"folder"}}],"profiles":[],"lastStart":{"profile":"codex"}}"#;
+        let last = LastStart::read(&crate::json::parse(body).unwrap()).unwrap();
+        assert_eq!(last.profile("/orbit", &profiles), Some("claude@work"));
+        // A Terminal only, a profile no longer there, a project started
+        // only by its place and one never started: the computer's.
+        for root in ["/moon", "/gone", "/new", "/elsewhere"] {
+            assert_eq!(last.profile(root, &profiles), Some("codex"), "{root}");
+        }
+        assert_eq!(last.profile("/gone", &profiles[..2]), None);
+        // Nothing started there yet; and a computer of before 0.27.
+        let none = LastStart::read(&crate::json::parse(r#"{"version":1,"workspaces":[],"lastStart":{}}"#).unwrap()).unwrap();
+        assert_eq!((none.computer.as_deref(), none.profile("/orbit", &profiles)), (None, None));
+        assert_eq!(LastStart::read(&crate::json::parse(r#"{"version":1,"workspaces":[]}"#).unwrap()), None);
     }
 
     fn usage(windows: &[(Kind, &str, f32, Option<u64>)]) -> Usage {
