@@ -273,6 +273,8 @@ struct NewTabOptions: View {
         .background(theme.sheet)
         .navigationTitle(Text(verbatim: profile.title)).navigationBarTitleDisplayMode(.inline)
         .task { await host.readModels(profile.agent) }
+        // A refusal is of the words it was given.
+        .onChange(of: arguments) { refusal = nil }
     }
 
     /// The model, and the effort that goes with it: where the workspace is
