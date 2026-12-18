@@ -1232,10 +1232,35 @@ impl App {
     fn choose(&mut self, item: &str) {
         self.ask(&format!("context-choose {item}"));
     }
-    /// Opens a tab with what the "+" of the strip offers.
+    /// Opens a tab with what the "+" of the strip offers: a row of the card
+    /// it opens.
+    #[track_caller]
     fn add_tab(&mut self, item: &str) {
         self.click("button new-tab");
-        self.choose(item);
+        see(self, "\nnew-tab list ");
+        self.pick(item);
+    }
+    /// Opens the card "+" opens, anew where it shows already, and tells its
+    /// rows by their names.
+    #[track_caller]
+    fn new_tab(&mut self) -> Vec<String> {
+        if self.scene().contains("\nnew-tab ") {
+            self.ask("command 84");
+        }
+        // A press may first put away a question that came by itself.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        until(|| self.scene().contains("\nbutton new-tab "));
+        while !self.scene().contains("\nnew-tab list ") {
+            assert!(std::time::Instant::now() < deadline, "no card: {}", self.scene());
+            self.click("button new-tab");
+            for _ in 0..10 {
+                if self.scene().contains("\nnew-tab list ") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+        self.picks().iter().map(|row| row.trim_start_matches('*').split(" | ").next().unwrap_or_default().to_owned()).collect()
     }
     /// Shows the panel's files, and waits until one of them is there.
     #[track_caller]

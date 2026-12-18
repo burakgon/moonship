@@ -823,11 +823,8 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     until(|| host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count() == 1);
     let before = started(&host);
     // Once the window shows the new one.
-    until(|| {
-        app.click("button new-tab");
-        app.menu().iter().any(|item| item == "Claude Code")
-    });
-    app.choose("Claude Code");
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
+    app.pick("Claude Code");
     until(|| host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count() == 2);
     let chats: Vec<String> = host.ok(&["layout"]).lines().filter_map(|l| l.strip_prefix("chat ")).map(|l| l.split(' ').next().unwrap().to_owned()).collect();
     host.ok(&["chat", "send", &chats[1], "Hello"]);

@@ -1615,6 +1615,7 @@ fn branch(base: &Base) -> Item<'_> {
         name: if detached { "Current commit".into() } else { base.name.as_str().into() },
         aside: if detached { base.short.as_str().into() } else { "".into() },
         end: if base.detail == "Local branch" { "".into() } else { base.detail.as_str().into() },
+        ink: None,
         state: None,
     }
 }

@@ -99,9 +99,8 @@ fn the_plus_opens_a_terminal_in_the_workspaces_own_folder_even_after_cd() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some() && strip(&mut app) == ["1"]);
-    app.click("button new-tab");
-    assert_eq!(app.menu(), ["Terminal"]);
-    app.choose("Terminal");
+    assert_eq!(app.new_tab(), ["Terminal"]);
+    app.pick("Terminal");
     until(|| panes(&mut app) == ["2"] && strip(&mut app) == ["1", "2"]);
     assert_terminal_folder(&host, "2", "Orbit");
     // The folder the first one went to is no project of its own.
@@ -118,7 +117,9 @@ fn the_plus_opens_a_terminal_in_the_workspaces_own_folder_even_after_cd() {
 #[test]
 fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     let pair = Pair::new();
-    let agent = "#!/bin/sh\npwd -P > \"$HOME/agent-in\"\necho \"$MOONSHIP_TERMINAL\" >> \"$HOME/agent-started\"\nexec cat\n";
+    // The card asks the agents for their models and plans, with words: it
+    // starts them with none.
+    let agent = "#!/bin/sh\n[ $# -eq 0 ] || exit 1\npwd -P > \"$HOME/agent-in\"\necho \"$MOONSHIP_TERMINAL\" >> \"$HOME/agent-started\"\nexec cat\n";
     install_in(&pair.here, ".local/bin/claude", agent);
     install_in(&pair.there, ".local/bin/codex", agent);
     for host in [&pair.here, &pair.there] {
@@ -129,11 +130,8 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     until(|| app.row("studio.Orbit").is_some() && panes(&mut app) == ["1"]);
     // Codex can be a chat there, too; it starts as everybody does, in a
     // Terminal.
-    until(|| {
-        app.click("button new-tab");
-        app.menu() == ["Terminal", "Codex", "Resume a Conversation…", "As a Chat", "In a Terminal"]
-    });
-    app.choose("Codex");
+    until(|| app.new_tab() == ["Codex", "Terminal", "Resume a Conversation…"] && app.scene().contains("\nnew-tab-open-as chat "));
+    app.pick("Codex");
 
     until(|| panes(&mut app) == ["2"]);
     until(|| pair.there.0.join("agent-started").exists());
@@ -148,10 +146,7 @@ fn the_plus_starts_an_agent_of_the_computer_in_front_there_and_in_its_folder() {
     app.click("workspace local.Orbit");
     see(&mut app, "active-computer local ");
     // Claude Code can be a chat here: the form agents open in is under it.
-    until(|| {
-        app.click("button new-tab");
-        app.menu() == ["Terminal", "Claude Code", "Resume a Conversation…", "As a Chat", "In a Terminal"]
-    });
+    until(|| app.new_tab() == ["Claude Code", "Terminal", "Resume a Conversation…"] && app.scene().contains("\nnew-tab-open-as chat "));
 }
 
 #[test]
@@ -288,8 +283,7 @@ fn a_narrow_window_still_opens_another_tab_and_leads_to_the_list() {
     let mut app = four(&host);
     app.ask("resize 460 560");
     until(|| !app.scene().contains("\nworkspace "));
-    app.click("button new-tab");
-    app.choose("Terminal");
+    app.add_tab("Terminal");
     until(|| panes(&mut app) == ["5"]);
     // The list comes over the work, and goes once something is chosen.
     app.click("button sidebar");

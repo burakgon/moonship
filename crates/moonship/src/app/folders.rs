@@ -179,5 +179,5 @@ impl Folders {
 }
 
 fn item((name, git): &(String, bool)) -> Item<'_> {
-    Item { face: Face::Icon(Icon::Folder), name: name.as_str().into(), aside: "".into(), end: if *git { "Git".into() } else { "".into() }, state: None }
+    Item { face: Face::Icon(Icon::Folder), name: name.as_str().into(), aside: "".into(), end: if *git { "Git".into() } else { "".into() }, ink: None, state: None }
 }

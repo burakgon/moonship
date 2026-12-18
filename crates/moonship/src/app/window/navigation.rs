@@ -77,6 +77,7 @@ impl Viewer {
             || self.computers.is_some()
             || self.screen.is_some()
             || self.finding.is_some()
+            || self.new_tab_card.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()
             || self.notes.is_some()

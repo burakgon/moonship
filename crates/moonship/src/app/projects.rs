@@ -104,6 +104,7 @@ struct Directory {
     agent_models: bool,
     uploads: bool,
     conversations: bool,
+    profiles: Option<Vec<super::new_tab::Profile>>,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -266,6 +267,8 @@ fn decode(body: &str) -> Option<Directory> {
         uploads: says("uploads"),
         // Since 0.23: it lists its agents' conversations and resumes them.
         conversations: says("conversations"),
+        // Since 0.25: its agents as they were set up there.
+        profiles: super::new_tab::profiles(&root),
         agents,
     })
 }
@@ -324,6 +327,9 @@ pub struct Projects {
     /// The computer lists the conversations of its agents and resumes
     /// them: since 0.23.
     pub conversations: bool,
+    /// Its agents as they were set up there, its profiles: none from a
+    /// computer of before 0.25, which starts agents by their names.
+    pub profiles: Option<Vec<super::new_tab::Profile>>,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -513,6 +519,7 @@ impl Projects {
                         self.setups = rows.setups;
                         self.uploads = rows.uploads;
                         self.conversations = rows.conversations;
+                        self.profiles = rows.profiles;
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;

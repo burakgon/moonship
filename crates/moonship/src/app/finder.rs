@@ -518,10 +518,11 @@ impl Finder {
             name: entry.name.as_str().into(),
             aside: entry.aside.as_str().into(),
             end: entry.end.as_str().into(),
+            ink: None,
             state: theme.and_then(|(theme, step)| entry.state.icon(entry.inferred, step, theme)),
         };
         match self.rows[at] {
-            Row::Head(name) => Item { face: Face::None, name: name.into(), aside: "".into(), end: "".into(), state: None },
+            Row::Head(name) => Item { face: Face::None, name: name.into(), aside: "".into(), end: "".into(), ink: None, state: None },
             Row::Place(at) => entry(&self.places[at]),
             Row::Command(at) => entry(&self.commands[at]),
             Row::Conversation(at) => entry(&self.talks[at]),
@@ -531,12 +532,12 @@ impl Finder {
                     let end = if computer == "local" { String::new() } else { computer.to_owned() };
                     (format!("localhost:{}", server.port), server.runtime, end)
                 });
-                Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), state: None }
+                Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), ink: None, state: None }
             }
             Row::File(at) => {
                 let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(at)).map_or("", String::as_str);
                 let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-                Item { face: Face::Icon(Icon::File), name: name.into(), aside: folder.into(), end: "".into(), state: None }
+                Item { face: Face::Icon(Icon::File), name: name.into(), aside: folder.into(), end: "".into(), ink: None, state: None }
             }
         }
     }
@@ -741,12 +742,12 @@ fn aliases(command: Command) -> &'static str {
 }
 
 #[cfg(target_os = "linux")]
-fn shortcut(key: &str, held: usize) -> String {
+pub(super) fn shortcut(key: &str, held: usize) -> String {
     desktop::window::shortcut_label(key, held)
 }
 
 #[cfg(target_os = "macos")]
-fn shortcut(key: &str, held: usize) -> String {
+pub(super) fn shortcut(key: &str, held: usize) -> String {
     use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
     if key.is_empty() {
         return String::new();

@@ -41,6 +41,8 @@ mod search;
 mod servers;
 #[path = "shipping.rs"]
 mod shipping;
+#[path = "new_tab.rs"]
+mod new_tab;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "talking.rs"]

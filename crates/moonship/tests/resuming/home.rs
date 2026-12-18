@@ -50,9 +50,12 @@ pub fn agent(home: &Path, name: &str) {
     install(home, &format!(".local/bin/{name}"), AGENT);
 }
 
-/// What the stand-ins were started with, and where.
+/// What the stand-ins were started with, and where: not what a window asks
+/// of them, their models and what their plans have left.
 pub fn started(home: &Path) -> String {
-    fs::read_to_string(home.join("started")).unwrap_or_default()
+    let all = fs::read_to_string(home.join("started")).unwrap_or_default();
+    let asked = |line: &&str| line.rsplit_once(" in ").is_some_and(|(_, folder)| folder == "/" || folder.contains("/usage-"));
+    all.lines().filter(|line| !asked(line)).map(|line| format!("{line}\n")).collect()
 }
 
 fn last_written(path: &Path, ms: u64) {

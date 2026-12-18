@@ -14,6 +14,7 @@ mod card;
 mod changes;
 mod finder;
 mod folders;
+mod new_tab;
 mod new_workspace;
 mod starts;
 mod projects;
