@@ -68,6 +68,21 @@ impl Section {
         agents
     }
 
+    /// Its computer, as a sentence names it: "this Mac", or its name.
+    pub fn place(&self) -> String {
+        match self.computer.as_str() {
+            "local" if cfg!(target_os = "macos") => "this Mac".to_owned(),
+            "local" => "this computer".to_owned(),
+            name => name.to_owned(),
+        }
+    }
+
+    /// What stands where its rows would, where its computer told it has
+    /// no agent: then there is nothing to add a profile for.
+    fn no_agent(&self) -> Option<String> {
+        self.profiles.as_ref().filter(|profiles| profiles.is_empty()).map(|_| format!("No agent was found on {}.", self.place()))
+    }
+
     /// The ids of its profiles.
     fn ids(&self) -> Vec<String> {
         self.profiles.iter().flatten().map(|profile| profile.id.clone()).collect()
@@ -751,7 +766,8 @@ impl Agents {
                         None => px(LINE),
                         Some(profiles) => {
                             let rows: i32 = (0..profiles.len()).map(|n| self.place_row(at, n, 0, (x, end), list, scale, clock).0.rect.height).sum();
-                            rows + px(LINE) * section.problems.len() as i32 + self.foot(at, 0, (x, end), scale).1
+                            let none = if section.no_agent().is_some() { px(LINE) } else { 0 };
+                            rows + none + px(LINE) * section.problems.len() as i32 + self.foot(at, 0, (x, end), scale).1
                         }
                     };
                 }
@@ -783,6 +799,10 @@ impl Agents {
                 y += row.rect.height;
                 spots.append(&mut at_row);
                 rows.push(row);
+            }
+            if let Some(none) = section.no_agent() {
+                lines.push((at, none, Rect { x, y, width: inner, height: px(LINE) }));
+                y += px(LINE);
             }
             for problem in &section.problems {
                 lines.push((at, problem.clone(), Rect { x, y, width: inner, height: px(LINE) }));
@@ -879,18 +899,25 @@ impl Agents {
         let px = |v: f64| (v * scale).round() as i32;
         let section = &self.sections[at];
         let mut spots = Vec::new();
-        let add = Rect { x, y: y + px(6.), width: wide(Style::Tab, "Add a Profile…", scale) + px(24.), height: px(28.) };
-        spots.push((Spot::Add(at), add));
-        let mut taken = add.x + add.width;
+        let (top, mut taken) = (y + px(6.), x);
+        // A profile is added for an agent found there: none, no button.
+        if section.no_agent().is_none() {
+            let add = Rect { x, y: top, width: wide(Style::Tab, "Add a Profile…", scale) + px(24.), height: px(28.) };
+            spots.push((Spot::Add(at), add));
+            taken = add.x + add.width;
+        }
         if section.updatable().len() > 1 {
-            let all = Rect { x: taken + px(8.), y: add.y, width: wide(Style::Tab, UPDATE_ALL, scale) + px(24.), height: px(28.) };
+            let all = Rect { x: taken + px(8.), y: top, width: wide(Style::Tab, UPDATE_ALL, scale) + px(24.), height: px(28.) };
             taken = all.x + all.width;
             spots.push((Spot::UpdateAll(at), all));
+        }
+        if spots.is_empty() && section.file.is_empty() {
+            return (spots, 0);
         }
         let mut height = px(FOOT);
         if !section.file.is_empty() {
             let open = wide(Style::Tab, FILE, scale) + px(24.);
-            let mut file = Rect { x: end - open, y: add.y, width: open, height: px(28.) };
+            let mut file = Rect { x: end - open, y: top, width: open, height: px(28.) };
             if file.x < taken + px(8.) {
                 file.y += px(FOOT_LINE);
                 height += px(FOOT_LINE);
@@ -1239,8 +1266,13 @@ impl Agents {
             p.text(more, "⋯", Style::Tab, Align::Center, c.secondary);
         }
         for (at, said, r) in &layout.lines {
-            let earlier = self.sections[*at].profiles.is_none();
-            p.text(*r, said, Style::Note, Align::Start, if earlier { c.tertiary } else { theme.status_label("blocked") });
+            let section = &self.sections[*at];
+            let ink = match () {
+                _ if section.profiles.is_none() => c.tertiary,
+                _ if section.no_agent().as_ref() == Some(said) => c.secondary,
+                _ => theme.status_label("blocked"),
+            };
+            p.text(*r, said, Style::Note, Align::Start, ink);
         }
         for (spot, r) in &layout.spots {
             match spot {
@@ -1367,7 +1399,11 @@ impl Agents {
         }
         for (at, said, _) in &layout.lines {
             let section = &self.sections[*at];
-            let kind = if section.profiles.is_none() { "earlier" } else { "problem" };
+            let kind = match () {
+                _ if section.profiles.is_none() => "earlier",
+                _ if section.no_agent().as_ref() == Some(said) => "none",
+                _ => "problem",
+            };
             out += &format!("agents-{kind} {} | {said}\n", section.computer);
         }
         for (spot, r) in &layout.spots {
@@ -1565,6 +1601,20 @@ mod tests {
         let cut: String = fitted(&parts, (Style::Note.wide("Max · ") + Style::Note.wide("…")).ceil() as i32, 1.).iter().map(|(words, _)| words.as_str()).collect();
         assert_eq!(cut, "Max…");
         assert!(fitted(&parts, 1, 1.).is_empty());
+    }
+
+    #[test]
+    fn a_computer_with_no_agent_says_so_where_its_rows_would_be_and_offers_none_to_add() {
+        let section = Section::new("studio".into(), "studio".into(), Connection::default(), Some(vec![]));
+        let card = Agents { sections: vec![section], form: None, focus: None, hover: None, top: 0., copied: None, pressing: None, look: None };
+        let said = card.describe((1280, 800), 1.);
+        assert!(said.contains("\nagents-none studio | No agent was found on studio.\n"), "{said}");
+        assert!(!said.contains("button agents-add") && !said.contains("button agents-update-all"), "{said}");
+        // One of before 0.25 keeps its own line.
+        let earlier = Section::new("studio".into(), "studio".into(), Connection::default(), None);
+        let card = Agents { sections: vec![earlier], form: None, focus: None, hover: None, top: 0., copied: None, pressing: None, look: None };
+        let said = card.describe((1280, 800), 1.);
+        assert!(said.contains(&format!("\nagents-earlier studio | {EARLIER}\n")) && !said.contains("agents-none"), "{said}");
     }
 
     #[test]

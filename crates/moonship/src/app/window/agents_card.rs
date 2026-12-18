@@ -154,7 +154,7 @@ impl Viewer {
             return;
         }
         let label = format!("Update {}", crate::versions::and(&profiles.iter().map(|profile| profile.title.clone()).collect::<Vec<_>>()));
-        let place = if section.computer == "local" { if cfg!(target_os = "macos") { "this Mac".to_owned() } else { "this computer".to_owned() } } else { section.computer.clone() };
+        let place = section.place();
         // As many as each reading told, by agent: what they work on is not
         // claimed.
         let mut lines = Vec::new();

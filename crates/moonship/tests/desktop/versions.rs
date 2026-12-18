@@ -376,6 +376,18 @@ fn a_terminal_the_person_named_for_an_update_updates_nothing() {
 }
 
 #[test]
+fn a_computer_with_no_agent_says_so_and_offers_no_profile_to_add() {
+    let host = Client::new();
+    let mut app = window(&host);
+    open_card(&mut app);
+    let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    see(&mut app, &format!("\nagents-none local | No agent was found on {place}.\n"));
+    assert!(!app.scene().contains("button agents-add") && !app.scene().contains("\nagents-row "), "{}", app.scene());
+    // Its file of profiles is there to be opened still.
+    see(&mut app, "\nbutton agents-file ");
+}
+
+#[test]
 fn another_computer_tells_its_versions_and_updates_there_and_an_earlier_one_is_asked_none() {
     let pair = Pair::new();
     codex(&pair.there.0, "0.178.0", "0.179.0");
