@@ -1098,6 +1098,11 @@ mod tests {
         let levels = Profiles::parse("[agy]\nmodel = pro\neffort = high\n");
         assert_eq!(levels.start(&argv(&["agy"]), None, "").unwrap().unwrap().argv, ["agy", "--model", "pro-high", "--effort", "high"]);
         assert_eq!(levels.start(&argv(&["chat:antigravity"]), None, "").unwrap().unwrap().argv, ["chat:antigravity", "--model", "pro-high", "--effort", "high"]);
+        // A chat of one of its profiles is asked for by either of its names.
+        for word in ["chat:antigravity@fast", "chat:agy@fast"] {
+            let made = profiles.start(&argv(&[word]), None, "").unwrap().unwrap();
+            assert_eq!((made.id.as_str(), &made.argv), ("agy@fast", &argv(&["chat:antigravity", "--model", "flash-low"])), "{word}");
+        }
         // A chat takes them as a chat does.
         assert_eq!(start(&["chat:claude"]), ["chat:claude", "--model", "fable", "--effort", "high"]);
         assert_eq!(start(&["chat:codex@deep", "--first", "hello"]), ["chat:codex", "--model", "gpt-6", "--effort", "xhigh", "--first", "hello"]);

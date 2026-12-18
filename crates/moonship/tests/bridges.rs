@@ -200,6 +200,11 @@ fn what_a_plan_has_left_on_another_computer_is_asked_there_of_the_agents_own_pro
     install(&pair.there);
     assert_eq!(pair.run(&["--on", "studio", "profiles", "add", "claude", "Work"]), "claude@work\n");
     pair.run(&["--on", "studio", "profiles", "set", "claude@work", "home", "~/.claude-work"]);
+    // Nobody is signed in where no folder is yet: that one is not asked.
+    let told = pair.run(&["--on", "studio", "usage", "--json", "claude@work"]);
+    assert!(told.starts_with("{\"claude@work\":{\"read\":") && told.trim_end().ends_with(",\"problem\":\"signed out\"}}"), "{told}");
+    assert!(!pair.there.0.join(".claude-work").exists() && !pair.there.0.join("claude.homes").exists());
+    std::fs::create_dir(pair.there.0.join(".claude-work")).unwrap();
     // Every profile of that computer, each asked there in its own home.
     let told = pair.run(&["--on", "studio", "usage", "--json"]);
     assert!(told.starts_with("{\"claude\":{\"read\":") && told.contains(",\"claude@work\":{\"read\":"), "{told}");
