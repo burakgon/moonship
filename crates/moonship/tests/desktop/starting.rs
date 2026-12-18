@@ -1827,7 +1827,7 @@ fn as_designed(host: &Client) {
 }
 
 #[test]
-fn this_starts_arguments_from_the_picker_reach_the_agent_wherever_the_page_starts_it() {
+fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
     let host = Client::new();
     install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
     install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
@@ -1844,18 +1844,14 @@ fn this_starts_arguments_from_the_picker_reach_the_agent_wherever_the_page_start
     see(&mut app, "\nworkspace local.Orbit ");
     let arguments = |app: &mut App, said: &str| app.scene().lines().any(|l| l.starts_with("new-arguments page ") && l.ends_with(&format!(" {said}")));
     let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
-    // Typed in the picker, after the account's own, which stand under
-    // the composer; a press on them opens the picker again.
+    // The account's own, which stand under the composer; a press on them
+    // opens the picker again. Nothing is typed in it.
     let typed = |app: &mut App| {
         new_card(app);
         pick(app, "agent", "Claude Code · Work");
         until(|| arguments(app, "--chrome"));
-        picker(app);
-        send_key(app, 0x30, 0);
-        see(app, "\npicker-keys arguments\n");
-        app.ask("commit --add-dir /x");
-        close_picker(app);
-        until(|| arguments(app, "--chrome --add-dir /x"));
+        // The page has read its project, whose branches the places are.
+        until(|| app.scene().lines().any(|line| line.starts_with("new-workspace page ") && !line.ends_with(" reading")));
     };
     typed(&mut app);
     app.click("new-arguments page");
@@ -1863,8 +1859,7 @@ fn this_starts_arguments_from_the_picker_reach_the_agent_wherever_the_page_start
     close_picker(&mut app);
     // In a new branch, in one from a branch that is there, in the
     // project's folder, and as a chat: the agent starts with the
-    // account's own and this start's after them, and the page says
-    // nothing against it.
+    // account's own, and the page says nothing against it.
     for (n, (place, chat)) in [("", false), ("side", false), ("Work in the Project Folder", false), ("", true)].into_iter().enumerate() {
         if n > 0 {
             typed(&mut app);
@@ -1890,7 +1885,7 @@ fn this_starts_arguments_from_the_picker_reach_the_agent_wherever_the_page_start
         app.ask(RETURN);
         until(|| args().contains("--chrome"));
         let started = args();
-        assert!(started.starts_with("--chrome ") && started.contains(" --add-dir /x") && started.matches("--add-dir").count() == 1, "{place} {chat}: {started}");
+        assert!(started.starts_with("--chrome ") && !started.contains("--add-dir"), "{place} {chat}: {started}");
         assert!(!chat || started.contains("-p "), "{started}");
         let scene = app.scene();
         assert!(!scene.contains("\nnew-note ") && !scene.contains("new-workspace page "), "{scene}");

@@ -205,6 +205,10 @@ impl Talk {
         let words = self.composer.text().replace('\n', "⏎");
         let files: Vec<String> = self.composer.files.iter().map(|f| format!("{}{}", f.name, if f.ready() { "" } else { " (on its way)" })).collect();
         let _ = writeln!(out, "talk-composer {} {} {} {} {} {words}{}", self.terminal, r.x, r.y, r.width, r.height, if files.is_empty() { String::new() } else { format!(" | files {}", files.join(", ")) });
+        // Its caret, where it has the keys.
+        if self.focused {
+            let _ = writeln!(out, "talk-caret {} 0 0 0 0", self.terminal);
+        }
         for (press, r) in &self.dock_hits {
             let name = match press {
                 Press::Plus => "plus".to_owned(),

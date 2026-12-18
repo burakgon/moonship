@@ -1,15 +1,52 @@
-//! The Agents card in the window: the computers it shows, and where what is
+//! The Agents page in the window: the computers it shows, and where what is
 //! chosen on it goes.
 use super::*;
 use super::menu::{Menu, Offer};
-use crate::app::agents::{Agents, Change, Outcome, Section};
+use crate::app::agents::{Agents, Change, Outcome, Section, Show};
+
+/// The picker's doors to the Agents page.
+pub(super) enum Door {
+    /// "Agents…": the page on the account.
+    Agents,
+    /// "New profile…": its form, for the agent of the row highlighted.
+    Add,
+    /// "Edit profile…", at the end of the line of what the profile starts
+    /// with: the page on it, the caret in its Arguments field.
+    Arguments,
+}
 
 impl Viewer {
-    /// Opens the card, a section for each computer that answers: this one
-    /// first. Asked again, it goes.
+    /// Opens the page on the first account, a tab for each computer that
+    /// answers: the one in front first. Asked again, it goes.
     pub(super) fn open_agents_card(&mut self, view: View) {
-        view.request_frame();
         if self.agents_card.take().is_some() {
+            native::set_pointer(Pointer::Arrow);
+            view.request_frame();
+            return;
+        }
+        self.open_agents(view, Show::First);
+    }
+
+    /// What a door of the picker opens, on the account chosen there.
+    pub(super) fn agents_from_picker(&mut self, view: View, door: Door) {
+        let chosen = self.agent_picker.as_ref().and_then(|picker| picker.chosen().profile);
+        self.close_agent_picker(view);
+        self.open_agents(
+            view,
+            match door {
+                Door::Agents => chosen.map_or(Show::First, Show::Account),
+                Door::Add => Show::Add(chosen),
+                Door::Arguments => chosen.map_or(Show::First, Show::Arguments),
+            },
+        );
+    }
+
+    /// Opens the page on what `show` says; open, it goes there.
+    pub(super) fn open_agents(&mut self, view: View, show: Show) {
+        view.request_frame();
+        self.usage_popover = None;
+        if let Some(page) = &mut self.agents_card {
+            page.show(show);
             return;
         }
         let mut sections = Vec::new();
@@ -17,19 +54,24 @@ impl Viewer {
             sections.push(section(&self.connection, bar));
         }
         let routes = self.fleet.routes();
+        let mut others: Vec<Section> = Vec::new();
         for (name, bar) in self.fleet.ready_bars() {
             if name == self.connection.name() {
                 continue;
             }
             if let Some(route) = routes.iter().find(|route| route.name() == name) {
-                sections.push(section(route, bar));
+                others.push(section(route, bar));
             }
         }
-        sections.sort_by_key(|section| section.computer != "local");
+        // This computer first among the others, as the Sidebar has it.
+        others.sort_by_key(|section| section.computer != "local");
+        sections.extend(others);
         self.agent_picker = None;
         self.finding = None;
         self.screen = None;
-        self.agents_card = Some(Agents::open(sections, &view.waker()));
+        let mut page = Agents::new(sections, show);
+        page.ask(&view.waker(), false);
+        self.agents_card = Some(page);
         self.pressed = None;
         self.forget_pointer(view);
     }
@@ -78,38 +120,47 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        match card.input(view, event, self.size, self.glyphs.scale) {
+        let outcome = card.input(view, event, self.size, self.glyphs.scale);
+        let outcome_kind = match &outcome {
+            Outcome::Efforts(_) => Some(true),
+            Outcome::Models(_) => Some(false),
+            _ => None,
+        };
+        match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_agents_card(view),
             Outcome::Refresh => card.ask(&view.waker(), true),
-            Outcome::More(section, id, under) => {
-                let Some(profile) = card.profile(section, &id) else { return true };
+            Outcome::More(under) => {
                 let mut menu = Menu::new();
-                for change in Change::of(profile) {
-                    if change == Change::Remove || change == Change::SignIn {
-                        menu.rule();
-                    }
-                    menu.add(change.label(), Offer::AgentChange(section, id.clone(), change));
+                menu.add("Open Profiles File", Offer::AgentChange(card.tab, String::new(), Change::File));
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::Models(under) | Outcome::Efforts(under) => {
+                let effort = matches!(outcome_kind, Some(true));
+                let Some(id) = card.chosen_id().map(str::to_owned) else { return true };
+                let mut menu = Menu::new();
+                for (label, holds, value) in card.choices(effort) {
+                    let change = if effort { Change::Effort(value) } else { Change::Model(value) };
+                    menu.choose(label, holds, Offer::AgentChange(card.tab, id.clone(), change));
                 }
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::Agents(under) => {
-                let chosen = card.form.as_ref().map(|form| form.agent);
+                let chosen = card.adding.as_ref().map(|adding| adding.agent);
                 let mut menu = Menu::new();
                 for agent in card.installed() {
                     menu.choose(agent.title(), Some(agent) == chosen, Offer::AgentPick(agent));
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            Outcome::SignIn(section, profile) => self.sign_in(view, section, profile),
-            Outcome::Open(path) => self.open_profiles_file(view, path),
+            Outcome::SignIn(section, profile) => self.sign_in(view, section, *profile),
         }
         true
     }
 
-    /// Tells each section of the card which Terminals named for an update
-    /// run on its computer, as its list has them now; and asks its versions
-    /// anew where one of them ended, so that the card shows what it brought.
+    /// Tells each tab of the page which Terminals named for an update run
+    /// on its computer, as its list has them now; and asks its versions
+    /// anew where one of them ended, so that the page shows what it brought.
     fn tend_updates(&mut self, view: View) {
         let Some(card) = &mut self.agents_card else { return };
         let mut ended = Vec::new();
@@ -131,9 +182,9 @@ impl Viewer {
         card.look(&view.waker());
     }
 
-    /// Updates the agents of `ids` of a section in a Terminal on its
-    /// computer, as their versions were just read: where agents of theirs
-    /// are at work there, once the person says so.
+    /// Updates the agents of `ids` of a tab in a Terminal on its computer,
+    /// as their versions were just read: where agents of theirs are at work
+    /// there, once the person says so.
     fn update_agents(&mut self, view: View, section: usize, ids: Vec<String>) {
         let Some(section) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)) else { return };
         // One that is no longer behind, as read just now, is left out.
@@ -171,9 +222,9 @@ impl Viewer {
     }
 
     /// Opens on `computer` the Terminal that updates the agents of `ids`,
-    /// as Open to Sign In opens one: the card goes, the window goes to
-    /// that computer, and the Terminal opens in front, where the Terminal
-    /// in front works there.
+    /// as Sign in… opens one: the page goes, the window goes to that
+    /// computer, and the Terminal opens in front, where the Terminal in
+    /// front works there.
     pub(super) fn update_now(&mut self, view: View, computer: String, ids: Vec<String>, label: String) {
         self.close_agents_card(view);
         if computer != self.connection.name() && !self.go_to(view, &computer) {
@@ -191,16 +242,16 @@ impl Viewer {
         }
     }
 
-    /// What a ⋯ of the card offered.
+    /// What a menu of the page chose.
     pub(super) fn agent_change(&mut self, view: View, section: usize, id: String, change: Change) {
         let Some(card) = &mut self.agents_card else { return };
-        if change == Change::SignIn {
-            if let Some(profile) = card.profile(section, &id).cloned() {
-                self.sign_in(view, section, profile);
+        if change == Change::File {
+            if let Some(file) = card.sections.get(section).map(|section| section.file.clone()).filter(|file| !file.is_empty()) {
+                self.open_profiles_file(view, file);
             }
             return;
         }
-        card.begin(section, &id, change);
+        card.change(section, &id, change, &view.waker());
         view.request_frame();
     }
 
@@ -212,7 +263,7 @@ impl Viewer {
     }
 
     /// Starts the profile in a Terminal on its own computer, where it signs
-    /// in as it does by itself, and puts the card away.
+    /// in as it does by itself, and puts the page away.
     fn sign_in(&mut self, view: View, section: usize, profile: crate::app::new_tab::Profile) {
         let Some(computer) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)).map(|section| section.computer.clone()) else { return };
         self.close_agents_card(view);
@@ -231,10 +282,7 @@ impl Viewer {
             if let Some(folder) = path.parent() {
                 let _ = std::fs::create_dir_all(folder);
             }
-            if let Err(why) = crate::hooks::write(&path, Some(crate::profiles::HEADER.to_owned()), true) {
-                if let Some(form) = self.agents_card.as_mut().and_then(|card| card.form.as_mut()) {
-                    form.problem = Some(why);
-                }
+            if crate::hooks::write(&path, Some(crate::profiles::HEADER.to_owned()), true).is_err() {
                 return;
             }
         }
@@ -266,7 +314,7 @@ impl Viewer {
     }
 }
 
-/// The part of the Agents card of the computer of `connection`, whose list
+/// The tab of the Agents page of the computer of `connection`, whose list
 /// is `bar`.
 pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
     // As the list calls it.

@@ -25,6 +25,7 @@ mod finding;
 mod agent_picker;
 mod agent_chosen;
 mod agents_card;
+mod usage_popover;
 mod resuming;
 mod upkeep;
 mod link;
@@ -490,6 +491,7 @@ fn open(
         finding: None,
         agent_picker: None,
         agents_card: None,
+        usage_popover: None,
         started_last: HashMap::new(),
         linked: None,
         secure_previews: false,
@@ -1120,6 +1122,7 @@ struct Viewer {
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
+    usage_popover: Option<super::agents::usage::Popover>,
     started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
     secure_previews: bool,
@@ -1341,6 +1344,7 @@ impl Viewer {
     /// bar is off.
     fn tend_foot(&mut self, view: View, became_key: bool) {
         self.tend_foot_end(view, became_key);
+        self.tend_usage();
         let now = Instant::now();
         let section = self.updatable_section(view, now);
         let Some(bar) = &mut self.bar else { return };
@@ -1604,7 +1608,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -2569,6 +2573,7 @@ impl Viewer {
             self.finding = None;
             self.agent_picker = None;
             self.agents_card = None;
+            self.usage_popover = None;
             self.computers = None;
             self.notes = None;
             self.set_aside();
@@ -3232,6 +3237,7 @@ impl Viewer {
             .panes
             .iter()
             .map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1))
+            .chain(self.panes.get(self.focused).filter(|_| !self.writing_message() && self.agent_picker.is_none()).map(|pane| format!("pane-keys {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)))
             .collect();
         let now = Instant::now();
         let scrollers: String = self
@@ -3262,6 +3268,7 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
+        rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
@@ -3407,7 +3414,7 @@ impl Viewer {
             .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| {
-                let focused = i == self.focused && !writing;
+                let focused = i == self.focused && !writing && self.agent_picker.is_none();
                 let mut terminal = pane.view(live, if focused { marked } else { ("", 0) });
                 terminal.focused = focused;
                 terminal
@@ -3525,6 +3532,7 @@ impl Viewer {
         }
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
@@ -3762,6 +3770,16 @@ impl Viewer {
                 self.capture = Some(PathBuf::from(path));
                 view.request_frame();
             }
+            // The clock the Agents page reads, in seconds since 1970: 0 gives
+            // it back to the computer.
+            ["clock", at] => match at.parse() {
+                Ok(at) => {
+                    super::agents::limits::set_clock(at);
+                    view.request_frame();
+                    reply(Ok(()));
+                }
+                Err(_) => reply(Err(format!("not a time: {at}"))),
+            },
             ["resize", width, height] => match (width.parse(), height.parse()) {
                 (Ok(width), Ok(height)) => {
                     view.set_size(width, height);
@@ -3923,6 +3941,11 @@ impl Viewer {
             }
             ["computers"] => {
                 self.handle(view, Event::Command(Command::Computers as isize));
+                reply(Ok(()));
+            }
+            // What the picker's token of what an account starts with opens.
+            ["agents-arguments", id] => {
+                self.open_agents(view, crate::app::agents::Show::Arguments((*id).to_owned()));
                 reply(Ok(()));
             }
             // The agent picker as the composer of new work opens it: under

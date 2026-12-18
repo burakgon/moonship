@@ -1459,16 +1459,21 @@ fn the_new_work_pages_chip_opens_the_agent_picker() {
     see(&mut app, "\nbutton new-tab ");
     app.ask("command 81");
     see(&mut app, "\nchip agent ");
-    let chip = rect_of(&app.scene(), "chip agent ");
+    see(&mut app, "\nnew-ring accent ");
+    let composer: Vec<i32> = app.scene().lines().find_map(|l| l.strip_prefix("new-composer page ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
     app.click("chip agent");
     see(&mut app, "\nagent-picker choose ");
-    // Under the chip, flush with its left edge.
+    // Flush with the composer, as wide, its top six points under it; the
+    // caret in its field alone, the composer's ring the quiet one.
     let card = rect_of(&app.scene(), "agent-picker choose ");
-    assert!(card[0] == chip[0] && card[1] > chip[1] + chip[3], "{}", app.scene());
+    assert!(card[0] == composer[0] && card[2] == composer[2] && card[1] == composer[1] + composer[3] + 12, "{card:?} {composer:?}: {}", app.scene());
+    see(&mut app, "\nnew-ring quiet ");
+    assert!(app.scene().contains("\npicker-find field ") && app.scene().lines().any(|l| l.starts_with("picker-find field ") && l.contains(" focused")), "{}", app.scene());
     assert!(app.picks().iter().any(|row| row.starts_with("*Claude Code")), "{:?}", app.picks());
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
+    see(&mut app, "\nnew-ring accent ");
 }
 
 #[test]

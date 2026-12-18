@@ -122,12 +122,15 @@ my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks 
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
 if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
 if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversations) }
-if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions) }
-if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions) }
+if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions profileSetup signIn usageOf) }
+if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions profileSetup signIn usageOf) }
 # Before 0.27 a new workspace takes no arguments of its start: the option is
-# one its worker does not know, as is the word that says it in a list.
+# one its worker does not know, as is the word that says it in a list. And a
+# profile is made of a name alone, and is given no sign-in by another's name
+# nor one variable alone: those words are refused, and the answer tells not
+# that they are known, nor whose sign-in or reading each profile shares.
 # Nor does it note what each project was last started with.
-if ($version eq "0.26") { @asks = (); @tells = qw(startArguments lastStart) }
+if ($version eq "0.26") { @asks = (); @tells = qw(startArguments profileSetup signIn usageOf lastStart) }
 # Before 0.26 a Core tells not whether it keeps its computer awake: the
 # flag that ends its Sidebar while it does, 4 bytes before the end of a
 # reply 13, is told as not, in each channel's stream of replies.
@@ -161,6 +164,10 @@ while (1) {
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } $data =~ s/--arguments/--argumentz/g if $version eq "0.26" }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
     elsif ($version eq "0.24" && $data =~ /^.{4}([\x3e-\x41])/s || $version eq "0.25" && $data =~ /^.{4}(\x41)/s) { if (open(my $log, ">>", "$ENV{HOME}/asked-of-earlier")) { print $log ord($1), "\n" } substr($data, 4, 1) = "\xff" }
+    elsif ($version eq "0.26" && $data =~ /^.{4}\x3e/s) {
+        substr($data, 13, 1) = "-" if unpack("V", substr($data, 5, 4)) > 3 && substr($data, 9, 7) eq pack("V", 3) . "add";
+        $data =~ s/(\x07\0\0\0)sign-in/$1-ign-in/; $data =~ s/(\x08\0\0\0)variable/$1-ariable/;
+    }
     elsif ($version eq "0.15" && $data =~ /^.{4}\x2e.{40}[\x05\x06]/s) { substr($data, 45, 1) = "\x09" }
     print $head, $data;
 }
@@ -427,8 +434,8 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     pair.run(&["--on", "studio", "profiles", "set", "claude", "model", "fable"]);
     // Told as that computer tells them itself: a variable by its name alone.
     let told = pair.run(&["--on", "studio", "profiles", "--json"]);
-    assert!(told.contains(r#"{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"fable","effort":""}"#), "{told}");
-    assert!(told.contains(r#"{"id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı","name":"İş hesabı","program":"","home":"","arguments":"--chrome --add-dir \"/a b\"","environment":["API_KEY"],"model":"","effort":""}"#), "{told}");
+    assert!(told.contains(r#"{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"fable","effort":"","signIn":"claude","usageOf":"claude"}"#), "{told}");
+    assert!(told.contains(r#"{"id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı","name":"İş hesabı","program":"","home":"","arguments":"--chrome --add-dir \"/a b\"","environment":["API_KEY"],"model":"","effort":"","signIn":"claude","usageOf":"claude@is-hesabi"}"#), "{told}");
     assert!(!told.contains("secret") && told.contains(r#""profileProblems":[]"#), "{told}");
     assert_eq!(told, pair.there.ok(&["profiles", "--json"]));
     // Who lists that computer's agents has them with the rest.
@@ -438,12 +445,41 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     let file = pair.there.0.join("config/profiles");
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     assert!(!pair.here.0.join("config/profiles").exists());
+    // One variable at a time, the others as they were, told by name alone.
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "OTHER=two words"]);
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "API_KEY=fresh-secret"]);
+    let told = pair.run(&["--on", "studio", "profiles", "--json"]);
+    assert!(told.contains(r#""environment":["API_KEY","OTHER"]"#) && !told.contains("secret") && !told.contains("two words"), "{told}");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\nenvironment = API_KEY=fresh-secret 'OTHER=two words'\n"));
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "OTHER"]);
+    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""environment":["API_KEY"]"#));
+    let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "TMUX=x"]);
+    assert!(why.contains("TMUX is the Terminal's own"), "{why}");
+    // Whose sign-in it uses, by naming it, and the answer says whose.
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "sign-in", "own"]);
+    assert_eq!(pair.run(&["--on", "studio", "profiles", "add", "claude", "İkinci"]), "claude@ikinci\n");
+    pair.run(&["--on", "studio", "profiles", "set", "claude@ikinci", "sign-in", "claude@is-hesabi"]);
+    let told = pair.run(&["--on", "studio", "profiles", "--json"]);
+    assert_eq!(told.matches(r#""home":"~/.config/moonship/homes/claude-is-hesabi","#).count(), 2, "{told}");
+    assert_eq!(told.matches(r#","signIn":"claude@is-hesabi","usageOf":"#).count(), 2, "{told}");
+    let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@ikinci", "sign-in", "codex"]);
+    assert!(why.contains("codex is a profile of Codex, not of Claude Code"), "{why}");
+    pair.run(&["--on", "studio", "profiles", "remove", "claude@ikinci"]);
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "sign-in"]);
     // What it refuses is said here in its words, and nothing is written.
     let text = std::fs::read_to_string(&file).unwrap();
     let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@is-hesabi", "arguments", "--resume abc"]);
     assert!(why.contains("--resume"), "{why}");
     let why = refused(&pair, &["--on", "studio", "profiles", "remove", "claude@nobody"]);
     assert!(why.contains("There is no profile called claude@nobody"), "{why}");
+    // A program is one that runs on that computer: the same words name
+    // one there and nothing here.
+    let why = refused(&pair, &["profiles", "set", "claude", "program", "~/.local/bin/claude"]);
+    assert!(why.contains("nothing to run at ~/.local/bin/claude"), "{why}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "program", "~/.local/bin/claude"]);
+    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""program":"~/.local/bin/claude""#));
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "program"]);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     // An agent started from here goes through it there: one that is not there is refused there.
     let why = refused(&pair, &["--on", "studio", "open", "--", "claude@nobody"]);
@@ -469,6 +505,63 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     assert!(why.contains("older and knows no profiles"), "{why}");
     assert!(!earlier.there.0.join("config/profiles").exists());
     assert!(!earlier.run(&["--on", "studio", "projects", "list"]).contains(r#""profiles""#));
+}
+
+#[test]
+fn a_profile_is_made_whole_over_there_in_one_request_like_another_and_an_earlier_computer_makes_none() {
+    use std::os::unix::fs::PermissionsExt;
+    let install = |host: &Client, name: &str| {
+        let bin = host.0.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let refused = |pair: &Pair, args: &[&str]| {
+        let out = pair.here.command(args).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let pair = Pair::new();
+    install(&pair.there, "claude");
+    install(&pair.there, "claude-nightly");
+    let file = pair.there.0.join("config/profiles");
+    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""agentVersions":true,"profileSetup":true}"#));
+    // Whole in one request: its program there, a sign-in of its own, and a
+    // variable whose value stays there.
+    let whole = ["add", "claude", "Work", "program", "~/.local/bin/claude-nightly", "sign-in", "own", "model", "opus", "variable", "API_KEY=secret"];
+    assert_eq!(pair.run(&[&["--on", "studio", "profiles"][..], &whole].concat()), "claude@work\n");
+    // Like it: all of it but its name, its sign-in and the value too.
+    assert_eq!(pair.run(&["--on", "studio", "profiles", "add", "claude", "Work 2", "like", "claude@work", "effort", "high"]), "claude@work-2\n");
+    let told = pair.run(&["--on", "studio", "profiles", "--json"]);
+    assert!(
+        told.contains(r#"{"id":"claude@work-2","agent":"claude","title":"Claude Code · Work 2","name":"Work 2","program":"~/.local/bin/claude-nightly","home":"~/.config/moonship/homes/claude-work","arguments":"","environment":["API_KEY"],"model":"opus","effort":"high","signIn":"claude@work","usageOf":"claude@work"}"#),
+        "{told}"
+    );
+    assert!(!told.contains("secret"), "{told}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.ends_with("\n[claude@work-2]\nname = Work 2\nprogram = ~/.local/bin/claude-nightly\nhome = ~/.config/moonship/homes/claude-work\nenvironment = API_KEY=secret\nmodel = opus\neffort = high\n"), "{text}");
+    // One value refused: nothing is made, and why begins with its key.
+    let why = refused(&pair, &["--on", "studio", "profiles", "add", "claude", "Third", "model", "opus", "arguments", "--resume x"]);
+    assert!(why.contains("arguments: --resume picks the conversation"), "{why}");
+    let why = refused(&pair, &["--on", "studio", "profiles", "add", "claude", "Third", "like", "claude@work", "program", "/nowhere/claude"]);
+    assert!(why.contains("program: nothing to run at /nowhere/claude"), "{why}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    drop(pair);
+
+    // An earlier Moonship over there tells not that it can, and makes none
+    // of it: no profile half made.
+    let earlier = Pair::earlier("0.26");
+    install(&earlier.there, "claude");
+    let told = earlier.run(&["--on", "studio", "profiles", "--json"]);
+    assert!(told.contains(r#""agentVersions":true"#) && !told.contains("profileSetup") && !told.contains("signIn") && !told.contains("usageOf"), "{told}");
+    let why = refused(&earlier, &[&["--on", "studio", "profiles"][..], &whole].concat());
+    assert!(why.contains("does not know that of profiles"), "{why}");
+    for said in [["variable", "A=1"], ["sign-in", "own"]] {
+        let why = refused(&earlier, &[&["--on", "studio", "profiles", "set", "claude"][..], &said].concat());
+        assert!(why.contains("a profile has name"), "{why}");
+    }
+    assert!(!earlier.there.0.join("config/profiles").exists());
+    assert_eq!(earlier.run(&["--on", "studio", "profiles", "add", "claude", "Work"]), "claude@work\n");
 }
 
 #[test]

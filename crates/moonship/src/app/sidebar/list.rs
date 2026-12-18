@@ -272,6 +272,8 @@ pub enum Action {
     /// One that is being made, or could not be.
     Starting(u64),
     Folder(String),
+    /// What the plans have left, over the chip of one, or over `+N`.
+    Usage(Option<usize>),
     Notice,
     Computers,
     Settings,
@@ -1054,7 +1056,9 @@ impl Bar {
             return match piece {
                 Piece::Computers => Some(Action::Computers),
                 Piece::Settings => Some(Action::Settings),
-                Piece::Plan(_) | Piece::More | Piece::Updates => Some(Action::Agents),
+                Piece::Plan(at) => Some(Action::Usage(Some(at))),
+                Piece::More => Some(Action::Usage(None)),
+                Piece::Updates => Some(Action::Agents),
                 Piece::Servers => Some(Action::Servers),
                 // Another computer's is a sign: its setting is its own.
                 Piece::Awake => self.foot.awake_here().then_some(Action::Awake),
@@ -1587,7 +1591,6 @@ mod tests {
                 deletable: false,
                 terminals: terminals.to_vec(),
                 setup: None,
-                last_start: None,
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
         }
@@ -1846,7 +1849,6 @@ mod tests {
                         deletable: !own,
                         terminals,
                         setup: None,
-                        last_start: None,
                     });
                 }
                 ("terminal", &[_, program, app, status, message, title, name]) => {

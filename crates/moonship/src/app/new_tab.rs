@@ -27,6 +27,17 @@ pub struct Profile {
     /// What it starts with where a start names none.
     pub model: String,
     pub effort: String,
+    /// The names of the variables it adds to the agent's environment, as
+    /// told: never their values.
+    pub environment: Vec<String>,
+    /// The program it runs in place of the one installed, as written; none
+    /// for that one.
+    pub program: String,
+    /// The first profile of the sign-in it uses, and the first it is one
+    /// reading of its plan with: none where its computer tells neither, as
+    /// one of before 0.27, where each is its own.
+    pub sign_in: String,
+    pub usage_of: String,
 }
 
 /// The profiles an answer has, `projects list`'s or that to `profiles`:
@@ -38,9 +49,70 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
         let (id, title) = (text(v, "id")?, text(v, "title")?);
         (!id.is_empty() && !title.is_empty()).then_some(())?;
         let said = |key: &str| text(v, key).unwrap_or_default();
-        Some(Profile { id, agent: Agent::offered(&text(v, "agent")?)?, title, name: said("name"), arguments: said("arguments"), home: said("home"), model: said("model"), effort: said("effort") })
+        let environment = array(v, "environment").unwrap_or_default().iter().filter_map(|name| name.as_str().filter(|name| !name.is_empty() && !name.chars().any(char::is_control))).map(str::to_owned).collect();
+        Some(Profile { id, agent: Agent::offered(&text(v, "agent")?)?, title, name: said("name"), arguments: said("arguments"), home: said("home"), model: said("model"), effort: said("effort"), environment, program: said("program"), sign_in: said("signIn"), usage_of: said("usageOf") })
     };
     Some(listed.iter().filter_map(profile).take(64).collect())
+}
+
+/// What a computer says its starts were last made with, since 0.27: the
+/// profile of each project's last start, by the project's root, and of
+/// its last start at all. A computer of before says none of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastStart {
+    pub computer: Option<String>,
+    /// By the root of each project that says one: empty where its last
+    /// new workspace was a Terminal only.
+    pub projects: Vec<(String, String)>,
+    /// By the root of each project that says it: whether its last new
+    /// workspace worked in the project's folder, or on a branch of its own.
+    pub places: Vec<(String, bool)>,
+}
+
+impl LastStart {
+    /// From `projects list`'s answer: none where it has no `lastStart`.
+    pub fn read(root: &Value) -> Option<Self> {
+        let computer = root.get("lastStart")?;
+        let projects = array(root, "workspaces")
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|row| Some((text(row, "root")?, text(row.get("lastStart")?, "profile")?)))
+            .collect();
+        let places = array(root, "workspaces")
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|row| {
+                let folder = match text(row.get("lastStart")?, "place")?.as_str() {
+                    "folder" => true,
+                    "branch" => false,
+                    _ => return None,
+                };
+                Some((text(row, "root")?, folder))
+            })
+            .collect();
+        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects, places })
+    }
+
+    /// The profile the project at `root` was last started with, as said:
+    /// empty for a Terminal only, which the page opens on again.
+    pub fn of_project(&self, root: &str) -> Option<&str> {
+        self.projects.iter().find(|(at, _)| at == root).map(|(_, id)| id.as_str())
+    }
+
+    /// Whether the last new workspace of the project at `root` worked in
+    /// its folder; none where it is not known.
+    pub fn in_folder(&self, root: &str) -> Option<bool> {
+        self.places.iter().find(|(at, _)| at == root).map(|(_, folder)| *folder)
+    }
+
+    /// The profile a start in the project at `root` opens on: the one
+    /// that project was last started with, where `profiles` still has it;
+    /// else the one the computer was; else none.
+    pub fn profile<'a>(&'a self, root: &str, profiles: &[Profile]) -> Option<&'a str> {
+        let listed = |id: &&str| profiles.iter().any(|profile| profile.id == *id);
+        let project = self.projects.iter().find(|(at, _)| at == root).map(|(_, id)| id.as_str());
+        project.filter(listed).or_else(|| self.computer.as_deref().filter(listed))
+    }
 }
 
 /// What a profile's plan has left, as its computer told it.
@@ -222,20 +294,42 @@ mod tests {
 
     fn profile(id: &str, title: &str, model: &str, effort: &str) -> Profile {
         let (agent, name) = id.split_once('@').map_or((id, ""), |(agent, _)| (agent, title.rsplit(" · ").next().unwrap()));
-        Profile { id: id.into(), agent: Agent::offered(agent).unwrap(), title: title.into(), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into() }
+        Profile { id: id.into(), agent: Agent::offered(agent).unwrap(), title: title.into(), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() }
     }
 
     #[test]
     fn a_computers_profiles_are_read_from_its_answer_and_one_that_is_not_whole_is_left_out() {
-        let body = r#"{"version":1,"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"--chrome","environment":[],"model":"claude-fable-5-2","effort":"high"},{"id":"agy@x","agent":"agy","title":"Antigravity · X","name":"X","model":"flash","effort":"low"},{"id":"nobody","agent":"nobody","title":"Nobody"},{"id":"codex","title":"Codex"},{"id":"bad","agent":"codex","title":"Bad\u001b[2J"}],"profileProblems":[]}"#;
+        let body = r#"{"version":1,"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"~/bin/claude-next","home":"","arguments":"--chrome","environment":["HTTPS_PROXY","NOTE"],"model":"claude-fable-5-2","effort":"high","signIn":"claude","usageOf":"claude"},{"id":"agy@x","agent":"agy","title":"Antigravity · X","name":"X","model":"flash","effort":"low"},{"id":"nobody","agent":"nobody","title":"Nobody"},{"id":"codex","title":"Codex"},{"id":"bad","agent":"codex","title":"Bad\u001b[2J"}],"profileProblems":[]}"#;
         let told = profiles(&crate::json::parse(body).unwrap()).unwrap();
         assert_eq!(told.len(), 2);
-        assert_eq!(told[0], Profile { id: "claude".into(), agent: Agent::Claude, title: "Claude Code".into(), name: String::new(), arguments: "--chrome".into(), home: String::new(), model: "claude-fable-5-2".into(), effort: "high".into() });
+        assert_eq!(told[0], Profile { id: "claude".into(), agent: Agent::Claude, title: "Claude Code".into(), name: String::new(), arguments: "--chrome".into(), home: String::new(), model: "claude-fable-5-2".into(), effort: "high".into(), environment: vec!["HTTPS_PROXY".into(), "NOTE".into()], program: "~/bin/claude-next".into(), sign_in: "claude".into(), usage_of: "claude".into() });
         assert_eq!((told[1].agent, told[1].name.as_str(), told[1].model.as_str()), (Agent::Antigravity, "X", "flash"));
         // A computer of before profiles says nothing of them; one with none
         // installed says so.
         assert_eq!(profiles(&crate::json::parse(r#"{"version":1,"workspaces":[]}"#).unwrap()), None);
         assert_eq!(profiles(&crate::json::parse(r#"{"profiles":[]}"#).unwrap()), Some(vec![]));
+    }
+
+    #[test]
+    fn a_start_opens_on_the_profile_its_project_was_last_started_with_else_the_computers_while_it_is_there() {
+        let profiles = [profile("claude", "Claude Code", "", ""), profile("claude@work", "Claude Code · Work", "", ""), profile("codex", "Codex", "", "")];
+        let body = r#"{"version":1,"workspaces":[{"id":"a","root":"/orbit","folder":"/orbit","lastStart":{"profile":"claude@work","place":"branch"}},{"id":"b","root":"/orbit","folder":"/orbit/.w/b"},{"id":"c","root":"/moon","folder":"/moon","lastStart":{"profile":""}},{"id":"d","root":"/gone","folder":"/gone","lastStart":{"profile":"claude@old"}},{"id":"e","root":"/new","folder":"/new","lastStart":{"place":"folder"}}],"profiles":[],"lastStart":{"profile":"codex"}}"#;
+        let last = LastStart::read(&crate::json::parse(body).unwrap()).unwrap();
+        assert_eq!(last.profile("/orbit", &profiles), Some("claude@work"));
+        // As said, for the page, which opens a Terminal only on one again;
+        // and where each project's last new workspace went.
+        assert_eq!((last.of_project("/moon"), last.of_project("/new")), (Some(""), None));
+        assert_eq!(["/orbit", "/moon", "/new"].map(|root| last.in_folder(root)), [Some(false), None, Some(true)]);
+        // A Terminal only, a profile no longer there, a project started
+        // only by its place and one never started: the computer's.
+        for root in ["/moon", "/gone", "/new", "/elsewhere"] {
+            assert_eq!(last.profile(root, &profiles), Some("codex"), "{root}");
+        }
+        assert_eq!(last.profile("/gone", &profiles[..2]), None);
+        // Nothing started there yet; and a computer of before 0.27.
+        let none = LastStart::read(&crate::json::parse(r#"{"version":1,"workspaces":[],"lastStart":{}}"#).unwrap()).unwrap();
+        assert_eq!((none.computer.as_deref(), none.profile("/orbit", &profiles)), (None, None));
+        assert_eq!(LastStart::read(&crate::json::parse(r#"{"version":1,"workspaces":[]}"#).unwrap()), None);
     }
 
     fn usage(windows: &[(Kind, &str, f32, Option<u64>)]) -> Usage {
