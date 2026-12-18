@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -1619,9 +1620,28 @@ internal class ShotsTest : ProjectClient() {
         ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("computer-$away"))
         Thread.sleep(800)
         capture("list-down-$theme")
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-" + ui.runOnUiThread {
+        val heading = "workspace-" + ui.runOnUiThread {
             host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
-        }))
+        }
+        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag(heading))
+        // TalkBack: a row is one thing that says its name, state, line and age, and what its long press offers are its actions.
+        val review = host.terminal("Review of render.rs")
+        val row = ui.onNodeWithTag("agent-row-$review").fetchSemanticsNode().config
+        val description = row[SemanticsProperties.ContentDescription].joinToString()
+        for (part in listOf("Review of render.rs", context.getString(Signal.Done.label), "Two findings, both in the resize path",
+            context.getString(R.string.ago_now))) assertTrue("$part in $description", part in description)
+        assertEquals(listOf(context.getString(R.string.tab_rename_now), context.getString(R.string.tab_close_now)),
+            row[SemanticsActions.CustomActions].map { it.label })
+        // A heading's first action folds it, and then shows it.
+        fun actions() = ui.onNodeWithTag(heading).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(context.getString(R.string.list_fold), actions().first().label)
+        assertTrue(context.getString(R.string.list_fold_project) in actions().map { it.label })
+        val orbit = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root }
+        ui.runOnUiThread { actions().first().action() }
+        waitFor("folded by TalkBack") { orbit in host.folded }
+        assertEquals(context.getString(R.string.list_show), actions().first().label)
+        ui.runOnUiThread { actions().first().action() }
+        waitFor("shown by TalkBack") { orbit !in host.folded }
         // Beside the work, the row of what is open there has its soft face.
         if (ui.onAllNodesWithTag("wide").fetchSemanticsNodes().isEmpty()) return
         val fix = host.terminal("Fix the list of projects")
@@ -1646,6 +1666,27 @@ internal class ShotsTest : ProjectClient() {
         ui.onNodeWithTag("agent-row-" + host.terminal("Fix the list of projects")).assertExists()
         click("fold-orbit")
         waitFor("folded again") { orbit in host.folded }
+        // Its long press shows it and folds it, in those words.
+        val heading = "workspace-" + ui.runOnUiThread {
+            host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
+        }
+        for ((word, folded) in listOf(R.string.list_show_project to false, R.string.list_fold_project to true)) {
+            ui.onNodeWithTag(heading).performTouchInput { longClick() }
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("row-fold").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(context.getString(word)).assertExists()
+            ui.onNodeWithTag("row-fold").performClick()
+            waitFor(context.getString(word)) { (orbit in host.folded) == folded }
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("row-fold").fetchSemanticsNodes().isEmpty() }
+        }
+        // A search finds an agent of a folded project; without it, the project is folded as it was.
+        val review = host.terminal("Review of render.rs")
+        ui.onNodeWithTag("workspace-search").performTextInput("Review")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-row-$review").fetchSemanticsNodes().isNotEmpty() }
+        ui.onAllNodesWithTag("agent-row-" + host.terminal("Fix the list of projects")).assertCountEquals(0)
+        ui.onNodeWithTag("workspace-search").performTextReplacement("")
+        keyboardAway()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-row-$review").fetchSemanticsNodes().isEmpty() }
+        assertTrue(orbit in host.folded)
         // Ended and started again: a window with a Fleet of its own, whose computers are made anew from what this phone kept.
         // The rule's own window is gone from here on, so nothing below asks it.
         fun until(label: String, timeout: Long = 30_000, predicate: () -> Boolean) {
