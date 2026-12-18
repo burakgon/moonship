@@ -396,13 +396,16 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
             Err(_) => break,
         }
     }
+    // When the program was gone, as process starts are told.
+    let ended = sys::now();
     let started = |pid| sys::process(pid).map(|p| p.started);
     // The program is gone: what carries the chat's mark of any run is read
     // now, before a program of the chat started again may start an agent
-    // of its own, which carries the mark too and is not left by this one.
+    // of its own, which carries the mark too and is not left by this one;
+    // one it started already began after the program was gone.
     let gone: Vec<(sys::Pid, u64)> = match said.as_slice() {
         b"rest" | b"end" => Vec::new(),
-        _ => marked(&format!("{chat}/")).into_iter().filter_map(|(pid, _)| Some((pid, started(pid)?))).collect(),
+        _ => marked(&format!("{chat}/")).into_iter().filter_map(|(pid, _)| Some((pid, started(pid)?))).filter(|&(_, at)| at <= ended).collect(),
     };
     // A group is the agent's only while a process in it carries the mark
     // or was seen in it: its number may name another by now.
@@ -421,12 +424,14 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
         }
     }
     // What carries this run's mark is the chat's by the mark itself, read
-    // just now; what was read when the program was gone, and what was
-    // noted, only while it is the very process read or noted.
+    // just now, also what started as the agent left; what was read when the
+    // program was gone, and what was noted, only while it is the very
+    // process read or noted.
+    let mine = || marked(run).into_iter().map(|(pid, _)| pid);
     let left: Vec<sys::Pid> = match said.as_slice() {
         b"rest" => Vec::new(),
-        b"end" => marked(run).into_iter().map(|(pid, _)| pid).chain(still_ours(&seen, started)).collect(),
-        _ => gone.into_iter().filter(|&(pid, at)| started(pid) == Some(at)).map(|(pid, _)| pid).chain(still_ours(&seen, started)).collect(),
+        b"end" => mine().chain(still_ours(&seen, started)).collect(),
+        _ => gone.into_iter().filter(|&(pid, at)| started(pid) == Some(at)).map(|(pid, _)| pid).chain(mine()).chain(still_ours(&seen, started)).collect(),
     };
     for pid in left {
         let _ = sys::signal_process(pid, sys::SIGKILL);
