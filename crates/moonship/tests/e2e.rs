@@ -110,6 +110,8 @@ impl Moonship {
         // runs in, nor Git and GitHub be asked about it.
         let folder = self.dir.join("folder");
         std::fs::create_dir_all(&folder).unwrap();
+        let system = self.dir.join("system-bin");
+        std::fs::create_dir_all(&system).unwrap();
         command
             .args(args)
             .current_dir(folder)
@@ -144,7 +146,11 @@ impl Moonship {
             // are, which the page new work starts on asks for their models
             // as it opens, and a resume would find and run. Not the
             // Finder's whole PATH either, to which Moonship adds Homebrew's.
-            .env("PATH", "/usr/bin:/bin");
+            .env("PATH", "/usr/bin:/bin")
+            // And where a test gives it the Finder's PATH all the same,
+            // the folders it adds are this one of the test's own, empty
+            // unless the test puts a stand-in there.
+            .env("MOONSHIP_TEST_SYSTEM_BIN", system);
         for folder in [
             "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX", "NVM_BIN", "NVM_DIR", "FNM_MULTISHELL_PATH", "FNM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR",
             "PNPM_HOME", "NPM_CONFIG_PREFIX", "npm_config_prefix", "YARN_PREFIX", "BUN_INSTALL", "DENO_INSTALL", "CARGO_HOME",
@@ -11905,6 +11911,11 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     // hook, which would come then, does not take its place.
     let ms = Moonship::new();
     std::fs::create_dir_all(ms.dir.join("home/.claude")).unwrap();
+    // With the Finder's PATH the App looks in the system-wide
+    // installations too: here the test's own folder, where Codex's
+    // stand-in is.
+    std::fs::create_dir_all(ms.dir.join("system-bin")).unwrap();
+    write_program(&ms.dir.join("system-bin/codex"), b"#!/bin/sh\nexit 1\n");
     ms.ok(&["layout"]);
     let core = ms.core_pid().trim().to_owned();
     assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
@@ -11922,8 +11933,9 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     app.settles();
     let shown = app.describe();
     assert!(shown.find("agents", "card").is_some() && shown.find("hook", "card").is_none(), "{:?}", shown.0);
-    // With the Finder's PATH, agents of this computer's Homebrew may be named too.
-    assert!(agents_card(&mut app)[0].starts_with("title Set up Claude Code"));
+    // Claude Code by its folder, Codex found where the Finder's PATH
+    // looks besides.
+    assert_eq!(agents_card(&mut app)[0], CARD_ASKS);
 }
 
 #[test]
@@ -14064,16 +14076,9 @@ fn a_shell_the_app_opens_reads_the_users_startup_files_whatever_launchd_gave_it(
     let stand_in = tools.join("moonship-stand-in-7f3a");
     std::fs::write(&stand_in, "#!/bin/sh\necho stand-in ran\n").unwrap();
     std::fs::set_permissions(&stand_in, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    // With that PATH Moonship looks in Homebrew's folders too: the page a
-    // new library shows asks each agent there for its models. Stand-ins
-    // in the home's own folder are found first, never the real ones.
-    let local = home.join(".local/bin");
-    std::fs::create_dir_all(&local).unwrap();
-    for agent in ["claude", "codex", "agy", "opencode", "pi"] {
-        std::fs::write(local.join(agent), "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(local.join(agent), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    }
     // The App as launchd starts it from the Finder: the bare PATH, zsh.
+    // The system-wide installations it then looks in besides are the
+    // test's own folder, empty: no agent of this computer's is asked.
     let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("SHELL", "/bin/zsh").env_remove("ZDOTDIR"));
     app.describe();
     // ⌘T: the shell finds what the user's startup files put on the PATH.
