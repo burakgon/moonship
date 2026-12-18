@@ -2269,6 +2269,71 @@ internal class ShotsTest : ProjectClient() {
     }
 
 
+    /** A chat's chip: the tile, the model and effort the chat names, and the ring of the profile it runs in; its sheet says
+     * that profile, changes the chat's model at once, and has the plan's windows. */
+    @Test fun chatChip() {
+        val host = profiles()
+        plans27(host)
+        val before = ui.runOnUiThread { host.selected }
+        press("workspace-new-tab")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-profile-claude@work").fetchSemanticsNodes().isNotEmpty() }
+        click("new-tab-form-chat")
+        click("new-tab-profile-claude@work")
+        var room: ChatRoom? = null
+        waitFor("its chat", 30_000) { room = host.selected?.takeIf { it != before }?.let(host::chat); room != null }
+        val chat = room!!
+        waitFor("its profile said") { host.sidebar.profiles[chat.terminal] == "claude@work" }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat-field").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("chat-field").performTextInput("Hello")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("the trust question or an answer", 30_000) {
+            chat.asking?.json?.optBoolean("trust") == true || chat.items.any { it.kind == "text" }
+        }
+        ui.runOnUiThread { chat.asking?.takeIf { it.json.optBoolean("trust") }?.let { asking -> host.scope.launch { chat.line.answer(asking.id, "trust") } } }
+        waitFor("its answer", 30_000) { chat.items.any { it.kind == "text" } }
+        waitFor("its model", 20_000) { chat.state?.option("model") != null }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat-model").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("chat-model").assert(hasContentDescription("Claude Code · Work"))
+        ui.waitUntil(10_000) { told("chat-model").contains("81") }
+        // The mode beside it is whole, or its short word whole, never cut inside a word.
+        val mode = ui.runOnUiThread { chat.state?.option("mode")?.shown.orEmpty() }
+        Thread.sleep(500)
+        capture("chat-chip-$theme")
+        if (mode.isNotEmpty() && ui.onAllNodesWithTag("chat-options").fetchSemanticsNodes().isEmpty()) {
+            // No room for even its short word beside the chip: "+" has every option.
+            tap("chat-add")
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("chat-add-options").fetchSemanticsNodes().isNotEmpty() }
+            Thread.sleep(400)
+            capture("chat-add-options-$theme")
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("chat-add-options").fetchSemanticsNodes().isEmpty() }
+        } else if (mode.isNotEmpty()) {
+            val shown = ui.onNodeWithTag("chat-options").fetchSemanticsNode()
+            val said = (shown.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
+                shown.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.toString() }).joinToString(" ")
+            val english = context.resources.configuration.locales[0].language == "en"
+            assertTrue(said, said.isNotEmpty() && (!english || mode in said))
+            assertTrue("${part("chat-options")} ${part("chat-model")}", part("chat-options").left >= part("chat-model").right)
+        }
+        tap("chat-model")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("chat-start-done").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("chat-start-plan").assertExists()
+        ui.onNodeWithTag("new-tab-arguments").assertDoesNotExist()
+        Thread.sleep(600)
+        capture("chat-starts-with-$theme")
+        val other = ui.runOnUiThread { chat.state!!.option("model")!!.choices.first { it.id != chat.state!!.option("model")!!.value }.id }
+        click("chat-start-model")
+        click("chat-start-model-$other")
+        waitFor("another model", 10_000) { chat.state?.option("model")?.value == other }
+        // In English the chip says the computer's words as they are.
+        val shown = ui.runOnUiThread { chat.state!!.option("model")!!.shown }
+        ui.waitUntil(10_000) { told("chat-model").startsWith(shown) }
+        tap("chat-start-done")
+        waitFor("the sheet put away") { ui.onAllNodesWithTag("chat-start-sheet").fetchSemanticsNodes().isEmpty() }
+        Thread.sleep(500)
+        capture("chat-chip-changed-$theme")
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
 }
 
 /** The titles of the made-up archive (sample.py's ARCHIVED). */

@@ -39,4 +39,14 @@ class StartPickerTest {
         assertEquals(Place.Fresh, opensAt(LastStart.Place.Branch, folderAllowed = true))
         assertNull(opensAt(null, folderAllowed = true))
     }
+
+    @Test fun aChatsModeHasOneShortWordWhereItsWholeWordsDoNotFit() {
+        assertEquals("Ask", english(ChatModeWord.short("Ask before edits")!!, emptyArray()))
+        assertEquals("Sor", turkish(ChatModeWord.short("Ask before edits")!!, emptyArray()))
+        assertEquals("Edit", english(ChatModeWord.short("Accept edits")!!, emptyArray()))
+        assertEquals("Atla", turkish(ChatModeWord.short("Bypass permissions")!!, emptyArray()))
+        // The agent's own words, and those short already, have none.
+        assertNull(ChatModeWord.short("Default"))
+        assertNull(ChatModeWord.short("Plan"))
+    }
 }
