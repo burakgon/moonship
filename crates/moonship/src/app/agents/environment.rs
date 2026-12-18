@@ -222,11 +222,18 @@ impl Agents {
     /// is shown while it is typed; once kept it follows the rule.
     pub(super) fn dotted(&self, at: usize) -> bool {
         let Some(row) = self.env.get(at) else { return false };
-        let Some(name) = &row.held else { return false };
-        if self.focus == Some(Spot::Field(Control::EnvValue(at as u16))) || row.refused.is_some() {
+        if self.focus == Some(Spot::Field(Control::EnvValue(field_at(at)))) {
             return false;
         }
-        self.known_value(name).is_none() || (self.secret(name) && !self.eye_open(name))
+        // Typed, or refused: what may be a key, by its name or how its
+        // value begins, as soon as its field has not the keys.
+        let typed = &row.value.value;
+        let may_be_key = |name: &str| !typed.is_empty() && hidden(name, typed);
+        match &row.held {
+            None => may_be_key(row.name.value.trim()),
+            Some(name) if row.refused.is_some() => !typed.is_empty() && (self.secret(name) || may_be_key(name)),
+            Some(name) => self.known_value(name).is_none() || (self.secret(name) && !self.eye_open(name)),
+        }
     }
 
     /// Whether the row `at` has an eye: its name looks like a key's, and its

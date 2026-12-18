@@ -2239,3 +2239,44 @@ fn a_value_entered_before_its_far_computer_told_it_and_left_untouched_changes_no
     let file = std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap();
     assert!(file.contains("\nenvironment = HTTPS_PROXY=x ANTHROPIC_API_KEY=y\n"), "{file}");
 }
+
+/// Answers of the far computer come later from now on, or as before.
+fn slower(pair: &Pair, slower: bool) {
+    let flag = pair.there.0.join("slower");
+    match slower {
+        true => std::fs::write(flag, "").unwrap(),
+        false => std::fs::remove_file(flag).unwrap(),
+    }
+}
+
+#[test]
+fn a_key_typed_pasted_or_refused_is_dotted_once_its_field_has_not_the_keys() {
+    let (pair, mut app) = far_work("HTTPS_PROXY=x ANTHROPIC_API_KEY=y");
+    app.click("agents-account studio.claude@work");
+    see(&mut app, "\nbutton agents-eye studio.claude@work ANTHROPIC_API_KEY ");
+    to_variables(&mut app);
+    // Typed and kept: dots while it is on its way.
+    app.click("agents-field env-name +");
+    app.ask("commit DEPLOY");
+    send_key(&mut app, TAB, 0);
+    app.ask("commit ghp_lab0000");
+    slower(&pair, true);
+    send_key(&mut app, RETURN, 0);
+    let typed = line(&mut app, "agents-field env-value +DEPLOY ");
+    assert!(typed.contains(" dotted | "), "{typed}");
+    assert!(!app.scene().contains("ghp_lab0000"), "{}", app.scene());
+    slower(&pair, false);
+    holds(&mut app, "agents-field env-value DEPLOY ", " dotted | ");
+    // Refused, by its name: dotted, and said so.
+    app.click("agents-field env-name +");
+    app.ask(r"paste-lines MOONSHIP_KEY=sk-live-1\nPLAIN=seen");
+    holds(&mut app, "agents-field env-name +MOONSHIP_KEY ", " refused | MOONSHIP_KEY");
+    let file = || std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap_or_default();
+    until(|| file().contains(" PLAIN=seen\n"));
+    settled(&mut app);
+    holds(&mut app, "agents-field env-value +MOONSHIP_KEY ", " dotted | ");
+    assert!(!app.scene().contains("sk-live-1"), "{}", app.scene());
+    // Its field with the keys shows it, to be put right.
+    app.click("agents-field env-value +MOONSHIP_KEY");
+    holds(&mut app, "agents-field env-value +MOONSHIP_KEY ", " | sk-live-1");
+}
