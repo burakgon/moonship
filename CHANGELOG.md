@@ -1,5 +1,45 @@
 # Moonship release notes
 
+## 0.26.0 · 2026-12-18
+
+### Keep your agents current
+
+- The Agents card shows each agent’s version at the end of its row. One that is behind shows the newest beside it, 0.178.0 → 0.179.0, and Update.
+- Update opens a tab in front, on the computer that runs the agent. You see everything it prints and answer what it asks. When it ends, the tab says which version is there now.
+- Update All brings every agent of that computer up to date, each program once.
+- An agent that is at work is not updated under it: Moonship asks first.
+- Where Moonship cannot run the update itself, for example when it would need a password, it gives you the command to copy.
+- It works on your other computers too, once they run 0.26.
+- From a shell: moonship agents versions, moonship agents update codex, moonship agents update --all.
+- Moonship asks the agent’s own program for its version, and one place for the newest: the agent’s own channel, npm or Homebrew. Nothing else is sent, and agent-updates = off in a computer’s settings stops what that computer asks.
+
+### A bar at the bottom
+
+- One quiet line along the window’s bottom, about the computer in front: Computers and Settings, what each of your plans has left, how many agents can be updated, how many development servers run, and a cup while the computer is kept awake.
+- A plan that runs low turns amber, one that is used up red. Rest the pointer on it to see when it starts anew.
+- A press on a plan, or on the agents to update, opens the Agents card.
+- It asks only while the window is in front. “Bar at the bottom” in Settings takes it away.
+
+### Awake while agents work
+
+- While an agent works, and for a minute after, the computer does not go to sleep by itself. The display may still turn off, and closing the lid still sends it to sleep.
+- An agent that waits for your answer lets the computer sleep.
+- “Keep awake while agents work” in Settings, or the cup in the bar, turns it off.
+
+### Repairs
+
+- What you type while a chat opens is written in the chat’s field. Before, it could go to the terminal behind it and be lost.
+- The other tabs of a workspace stay in the strip while a new one opens there, from ⌘T, the +, a split or an agent from the + card. Before, they could vanish for a moment.
+- A press on the tab of a Split brings the pane you had in front there last.
+- The card under + stays under it when a tab’s title changes the width of the strip.
+- An agent that a chat starts after Moonship comes back, after an update or a crash, is no longer ended at once. A message sent then failed with “Claude Code did not start (signal 9)”.
+- Search finds letters typed in their order only where each follows the one before it or begins a word: “ren” no longer finds nearly everything. A command is also found by another word for it: “pref” finds Settings.
+- A card that is a field over a list is as tall as what it lists.
+- The Agents card and the start card say so when a computer has no agent.
+- Development servers lists the servers of your work, and no more the build daemons a computer runs for itself.
+- The home folder is called Home everywhere.
+- The next step in the Changes panel is a quiet button, as the cards’ own are.
+
 ## 0.25.0 · 2026-12-18
 
 ### Start an agent as you want it
