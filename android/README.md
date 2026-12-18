@@ -28,7 +28,7 @@ A computer's name has its own menu: **New workspace…**, **Open folder…**, **
 
 ## A workspace
 
-A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and what it has changed: lines, files, a pull request or commits to push. Tap that to open Changes. Its tabs are below: tap **+** for a terminal, an agent or the browser; touch and hold a tab to rename or close it. **…** has Find, Files, Browser, Screens and Full screen.
+A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and what it has changed: lines, files, a pull request or commits to push. Tap that to open Changes. Its tabs are below. **+** opens a sheet: a terminal, the agents as they are set up on that computer, each with what its plan has left, **Resume a conversation…** and the browser. **Chat** or **Terminal** beside "Agents" says how they open, and the phone remembers it. A tap starts an agent as last time; the sliders at the end of its row open the model, the effort and arguments for this start. Touch and hold a tab to rename or close it. **…** has Find, Files, Browser, Screens and Full screen.
 
 The key bar above the keyboard has Escape, Tab, Control, Return and more; it scrolls sideways. The arrows are one key beside it that is always in sight: drag it any way to move, further to go faster; tap or hold an edge; tap its middle for large arrow keys. The **+** writes a command in a sheet first, sends a photo or a file, or pastes. Where a program would run each pasted line at once, Moonship shows the text and the terminal first.
 

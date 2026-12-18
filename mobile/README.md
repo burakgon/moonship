@@ -58,8 +58,12 @@ sight: drag it any way to move, further to go faster; tap or hold an edge;
 tap its middle for large arrow keys. A conversation between agents
 (`moonship ask`) is a tab you read and answer like any other.
 
-The tabs run along the top, with **+** for a terminal, an installed agent
-or the browser. **…** holds Find, Files, Browser, Screens, Full screen,
+The tabs run along the top. **+** opens a sheet: a terminal, the agents as
+they are set up on that computer, each with what its plan has left, Resume
+a conversation… and the browser. **Chat** or **Terminal** beside "Agents"
+says how they open, and the phone remembers it. A tap starts an agent as
+last time; the sliders at the end of its row open the model, the effort
+and arguments for this start. **…** holds Find, Files, Browser, Screens, Full screen,
 Rename tab… and Close tab; closing asks only when a program would be lost.
 
 ## Chat
@@ -74,7 +78,7 @@ the same conversation, and the first answer counts.
 
 A new workspace starts Claude Code as a chat; choose **Terminal** beside
 the agent if you want that, and the phone remembers it. Behind the tabs'
-**+** it is "… as a Chat". The button over a Claude Code tab goes on with
+**+** the choice stands above the agents. The button over a Claude Code tab goes on with
 the same conversation in its other form, also for one typed in a shell. It
 asks first while the agent works.
 
@@ -83,7 +87,9 @@ asks first while the agent works.
 The round **+** under the list opens one field, "What should Claude Code
 do?", with chips for the project, the agent and the branch (New branch
 from main, another branch, or the project folder), and Chat or Terminal
-for an agent that can be both. **Start** closes the
+for an agent that can be both. The agent's chip lists the agents as they
+are set up on that computer, a second account included, with what each
+plan has left. **Start** closes the
 sheet at once; the row says Starting… and the app goes into the workspace
 when it is ready, unless you did something else meanwhile. A start that
 fails keeps its row with the reason; a tap brings back everything you

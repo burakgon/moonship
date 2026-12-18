@@ -1,20 +1,20 @@
 # iPhone ve iPad’de Moonship
 
-Bilgisayarlarındaki bütün asistanları gör, bekleyeni yanıtla, neyi
+Bilgisayarlarındaki bütün ajanları gör, bekleyeni yanıtla, neyi
 değiştirdiğini oku, gönder ve sıradaki işi başlat. Uygulama Türkçe ve
 İngilizce kullanılabilir.
 
 [English guide](README.md)
 
 <p>
-<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="İki bilgisayarın çalışma alanları, bir asistan bekliyor"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="İki bilgisayarın çalışma alanları, bir ajan bekliyor"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="Sekmeleri, terminali ve tuş çubuğuyla bir çalışma alanı"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/changes-dark.png"><img src="Pictures/changes-light.png" width="250" alt="Sıradaki adımı söyleyen düğmeyle Değişiklikler"></picture>
 </p>
 
 ## Bilgisayar bağla
 
-Asistanlarının çalıştığı bilgisayarı ekle: Moonship kurulu bir Mac veya
+Ajanlarının çalıştığı bilgisayarı ekle: Moonship kurulu bir Mac veya
 Linux bilgisayar ya da SSH ile ulaştığın herhangi bir bilgisayar.
 
 - **Kod tara:** Mac’te **Computers → Connect phone**’daki kodu tara.
@@ -23,7 +23,7 @@ Linux bilgisayar ya da SSH ile ulaştığın herhangi bir bilgisayar.
   kodu telefonda yapıştır.
 - **Yakındakini bul:** Bu ağdaki ve Tailscale’deki bilgisayarları listeler.
 - **SSH:** Adres, hesap ve parola ya da anahtar ister. Sunucu anahtarının
-  parmak izini bilgisayarda doğrula. Çalışma alanları ve asistanlar için
+  parmak izini bilgisayarda doğrula. Çalışma alanları ve ajanlar için
   **Moonship**’i, düz bir oturum için SSH, tmux, Zellij veya Herdr’ı seç.
 
 Listenin üstündeki **Bilgisayarlar** her bilgisayarın sayfasını açar:
@@ -43,51 +43,57 @@ başlığında bağlıyken yeşil bir nokta, değilse **Çevrimdışı** ve **Ba
 görünür.
 
 Bir satırda projenin harfleri kendi renginde, çalışma alanının adı, dalı
-veya projesi ve asistanın son söylediği yer alır. Sağda: çalışırken bir
+veya projesi ve ajanın son söylediği yer alır. Sağda: çalışırken bir
 halka, seni beklerken turuncu, bitip okunmadıysa yeşil bir onay, hata
-verdiyse kırmızı. Bir asistanın açtığı Yardımcı onun altında durur.
+verdiyse kırmızı. Bir ajanın açtığı Yardımcı onun altında durur.
 Sabitlenen satırlar önce gelir. Arama alanı çalışma alanlarını, sekmeleri,
 açık dosyaları ve bilgisayarları bulur. Uzun basınca Yeni sekme, Buradan
 yeni çalışma alanı…, Yeniden adlandır…, Sabitle ve Sil… (klasörü bilgisayarda
 kalacaksa Listeden kaldır…) çıkar.
 
-## Asistanı yanıtla
+## Ajanı yanıtla
 
-Bekleyen satıra dokun: çalışma alanı o asistanın sekmesinde açılır, geri
+Bekleyen satıra dokun: çalışma alanı o ajanın sekmesinde açılır, geri
 düğmesi bekleyen diğerlerini sayar. Terminale yaz veya tuş çubuğunu kullan:
 esc, tab, ctrl ve Return önce gelir, gerisi kaydırınca; **+** Yaz,
 Fotoğraf, Dosya ve Yapıştır’ı açar. Oklar, hep görünen tek bir tuştadır:
 istediğin yöne sürükle, uzağa çektikçe hızlanır; kenarına dokun veya
 basılı tut; ortasına dokununca büyük ok tuşları açılır. Birden çok satır
-yapıştırmak önce sorar. Asistanlar arası bir konuşma (`moonship ask`) okunup yanıtlanan
+yapıştırmak önce sorar. Ajanlar arası bir konuşma (`moonship ask`) okunup yanıtlanan
 bir sekmedir.
 
-Sekmeler üstte dizilir; sondaki **+** terminal, kurulu bir asistan veya
-tarayıcı açar. **…** içinde Bul, Dosyalar, Tarayıcı, Ekranlar, Tam ekran,
+Sekmeler üstte dizilir. Sondaki **+** bir sayfa açar: terminal, o
+bilgisayarda kurulu ajanlar ve her birinin planında kalan, Konuşmayı
+sürdür… ve tarayıcı. “Ajanlar” başlığının yanındaki **Sohbet** veya
+**Terminal** nasıl açılacaklarını belirler; telefon bunu hatırlar. Bir
+ajana dokununca son seferki gibi başlar; satırın sonundaki ayar düğmesi o
+başlatma için modeli, çabayı ve argümanları açar. **…** içinde Bul, Dosyalar, Tarayıcı, Ekranlar, Tam ekran,
 Sekmenin adını değiştir… ve Sekmeyi kapat bulunur. Kapatmak yalnızca bir
 program kaybolacaksa sorar ve **Geri al** sekmeyi geri getirir.
 
 ## Sohbet
 
-Sohbet olarak çalışan bir asistan telefonda terminal istemez: yanıtları
+Sohbet olarak çalışan bir ajan telefonda terminal istemez: yanıtları
 metindir, yaptıkları dokununca açılan kısa satırlardır. Bir şey sorduğunda
 kart komutun veya değişikliğin tamamını gösterir; **İzin Ver**, sonunu
 gördükten sonra çalışır. Alana yaz, **+** ile fotoğraf ve dosya gönder,
-iletiyi sırada beklet veya asistanı durdur. Bağlantı yokken yazdığın
+iletiyi sırada beklet veya ajanı durdur. Bağlantı yokken yazdığın
 telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü penceresi ve
 telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 
 Yeni çalışma alanı Claude Code’u sohbet olarak başlatır. Terminalini
-istersen asistanın yanından **Terminal**’i seç, telefon bunu hatırlar.
+istersen ajanın yanından **Terminal**’i seç, telefon bunu hatırlar.
 Sekmelerin **+** düğmesinden de sohbet olarak açabilirsin. Claude Code
 sekmesinin üstündeki düğme aynı konuşmayı diğer biçiminde sürdürür,
-kabukta elle açtığında da. Asistan çalışıyorsa önce sorar.
+kabukta elle açtığında da. Ajan çalışıyorsa önce sorar.
 
 ## Yeni iş başlat
 
 Listenin altındaki yuvarlak **+** tek bir alan açar: “Claude Code ne
-yapsın?”. Altındaki çiplerle proje, asistan ve dal seçilir (main dalından
-yeni dal, başka bir dal veya proje klasörü). **Başlat** sayfayı hemen
+yapsın?”. Altındaki çiplerle proje, ajan ve dal seçilir (main dalından
+yeni dal, başka bir dal veya proje klasörü). Ajan çipi o bilgisayarda
+kurulu ajanları, ikinci bir hesap dahil, her birinin planında kalanla
+listeler. **Başlat** sayfayı hemen
 kapatır; satır Başlatılıyor… der ve sen bu arada başka bir şey yapmadıysan
 uygulama hazır olunca çalışma alanına geçer. Başlamayan bir iş satırını
 nedeniyle korur; dokununca yazdığın her şey geri gelir. Görev desteği
@@ -99,7 +105,7 @@ olmayan bir bilgisayarda alan çalışma alanının adını alır.
 başlangıcı, denetimleriyle çekme isteği, sıradaki adımı söyleyen tek bir
 düğme, değişen dosyalar ve dalın commit’leri. Diğer adımlar düğmenin
 menüsündedir. Farkını görmek için bir dosyaya veya commit’e dokun; bir
-satırın menüsü onu asistana gönderir veya not ekler.
+satırın menüsü onu ajana gönderir veya not ekler.
 
 - **4 dosyayı commit et…** önerilen mesaj seçili olarak mesajı ve onay
   işaretli dosyaları gösterir. Bazı dosyalar hazırlanmış, diğerleri
@@ -115,7 +121,7 @@ satırın menüsü onu asistana gönderir veya not ekler.
 
 Tarayıcı bütün ekranı kullanır ve tek bir çubuğu vardır: geri, ileri,
 adres, sekmeler ve menüsünde Yeniden yükle, Sayfada bul, Masaüstü sitesi,
-Paylaş, İşaretle ve asistana gönder.
+Paylaş, İşaretle ve ajana gönder.
 
 ### Bilgisayarları ve sunucuları bul
 
@@ -133,13 +139,13 @@ iPad’de veya açık bir katlanır telefonda liste solda kalır, sekmeler ve
 terminal tek bir kartta durur, **Değişiklikler | Dosyalar** sağdadır ve
 panel düğmesiyle gizlenir. Kitap duruşunda her yarı menteşenin kendi
 tarafında kalır. Klavyeyle: ⌘N yeni çalışma alanı, ⌘T yeni sekme, ⌘W sekmeyi
-kapat, ⌘P ara, ⌘J sıradaki bekleyen asistan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘]
+kapat, ⌘P ara, ⌘J sıradaki bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘]
 sekmeler, ⌥⌘G Değişiklikler, ⇧⌘C kopyalama modu.
 
 ## Ayarlar
 
 Tema (Sistem, Açık, Koyu, OLED veya içe aktarılan bir Ghostty ya da iTerm
-teması), yazı tipi ve boyutu, tuş çubuğu, kilit, asistan bildirimleri,
+teması), yazı tipi ve boyutu, tuş çubuğu, kilit, ajan bildirimleri,
 Yenilikler ve açık kaynak lisansları.
 
 ## Derle ve yükle
