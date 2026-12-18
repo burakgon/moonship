@@ -378,7 +378,7 @@ const FIXED: f64 = 404.;
 const HELD_HIGH: f64 = 182.;
 const RADIUS: f64 = 13.;
 /// How high the fade is at an edge the list goes on past, in points.
-const MORE: f64 = 22.;
+const MORE: f64 = 36.;
 /// The air between the card and the edges it keeps to.
 const AIR: f64 = 8.;
 /// A value with what is said of it under its name: the name's line with
@@ -2526,21 +2526,17 @@ fn blend(ink: Rgb, ground: Rgb, share: f64) -> Rgb {
 }
 
 /// Where a list goes on past an edge: the card's ground fades in over
-/// its last points there, a small chevron in it, as the eye reads "more
-/// this way".
+/// its last points there, so that the row it cuts reads as going on
+/// under it. No arrow: one over the rows lies on their words.
 fn draw_more(p: &mut Paint<'_, '_>, theme: &Theme, more: &[(&str, Rect)]) {
-    let c = &theme.chrome;
+    let ground = theme.chrome.card;
     for &(edge, r) in more {
-        let below = edge == "below";
         let steps = r.height.max(1);
         for i in 0..steps {
-            let from_edge = if below { steps - 1 - i } else { i };
+            let from_edge = if edge == "below" { steps - 1 - i } else { i };
             let share = 1. - f64::from(from_edge) / f64::from(steps);
-            p.fill(Rect { y: r.y + i, height: 1, ..r }, 0., tint(c.card, (f64::from(0xf2) * share * share.sqrt()).round() as u8));
+            p.fill(Rect { y: r.y + i, height: 1, ..r }, 0., tint(ground, (f64::from(0xf4) * share.powf(0.7)).round() as u8));
         }
-        let side = p.px(14.);
-        let y = if below { r.y + r.height - side - p.px(2.) } else { r.y + p.px(2.) };
-        p.sized(Rect { x: r.x + (r.width - side) / 2, y, width: side, height: side }, if below { Icon::Down } else { Icon::Up }, 12., c.tertiary);
     }
 }
 
@@ -2666,7 +2662,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_longer_than_its_room_fades_at_the_edge_it_goes_on_past_with_a_chevron_there() {
+    fn a_list_longer_than_its_room_fades_at_the_edge_it_goes_on_past() {
         let profile = |n: usize| Profile { id: format!("claude@{n}"), agent: Agent::Claude, title: format!("Claude Code · {n}"), name: format!("{n}"), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() };
         let offers = Offers { profiles: Some((0..14).map(profile).collect()), ..Offers::default() };
         let picker = AgentPicker::new(Connection::default(), offers, Use::Choose, Rect { x: 300, y: 60, width: 600, height: 40 });
@@ -2677,19 +2673,27 @@ mod tests {
         };
         // At its top: the bottom fades, the top does not.
         let (band, more) = edges(&picker);
-        assert_eq!(more, [("below", Rect { y: band.y + band.height - 22, height: 22, ..band })]);
+        assert_eq!(more, [("below", Rect { y: band.y + band.height - 36, height: 36, ..band })]);
         // Scrolled a little: both; to its end: the top alone.
         let most = picker.lay_out(size, 1.).most;
         picker.scroll.set(most / 2);
         assert_eq!(edges(&picker).1.iter().map(|(edge, _)| *edge).collect::<Vec<_>>(), ["above", "below"]);
         picker.scroll.set(most);
-        assert_eq!(edges(&picker).1, [("above", Rect { height: 22, ..band })]);
-        // Drawn: the card's ground fading in toward the edge, a chevron
-        // pointing up there; in the scene as `picker-more`.
+        assert_eq!(edges(&picker).1, [("above", Rect { height: 36, ..band })]);
+        // Drawn: the card's ground over the edge's points, thickest at the
+        // edge, over the rows; in the scene as `picker-more`.
+        let theme = Theme::named("dark").unwrap();
         let mut marks = Vec::new();
-        picker.draw(size, 1., &Theme::named("dark").unwrap(), &mut marks);
-        assert!(marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Up, .. })) && !marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Down, .. })));
-        assert!(picker.describe(size, 1.).contains(&format!("\npicker-more above {}\n", Rect { height: 22, ..band })));
+        picker.draw(size, 1., &theme, &mut marks);
+        let fade: Vec<(i32, u8)> = marks.iter().filter_map(|mark| match *mark {
+            Mark::Rect { x, y, width, height: 1, color, .. } if x == band.x && i32::from(width) == band.width && color[..3] == theme.chrome.card => Some((y, color[3])),
+            _ => None,
+        }).collect();
+        assert_eq!(fade.iter().map(|(y, _)| *y).collect::<Vec<_>>(), (band.y..band.y + 36).collect::<Vec<_>>());
+        assert!(fade.windows(2).all(|two| two[0].1 > two[1].1) && fade[0].1 > 0xe0, "{fade:?}");
+        let rows = marks.iter().position(|mark| matches!(mark, Mark::Label { .. })).unwrap();
+        assert!(marks.iter().position(|mark| matches!(mark, Mark::Rect { height: 1, .. })).unwrap() > rows);
+        assert!(picker.describe(size, 1.).contains(&format!("\npicker-more above {}\n", Rect { height: 36, ..band })));
         // Room for all of it: no mark.
         picker.scroll.set(0);
         assert!(picker.more(&picker.lay_out((1280, 1600), 1.), 1.).is_empty());

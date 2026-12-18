@@ -266,7 +266,9 @@ fn skill_says(state: Option<&agents::SetUp>) -> (Option<(String, bool)>, &'stati
                 [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
                 [] => String::new(),
             };
-            (Some((format!("Set up for {named}"), true)), "Set Up…")
+            // Not all of it: in the second ink, as "Not set up"; the
+            // green and the tick are for all of it.
+            (Some((format!("Set up for {named}"), false)), "Set Up…")
         }
     }
 }
@@ -1444,7 +1446,7 @@ mod tests {
         let state = |done: &[Agent], left: &[Agent]| SetUp { done: done.to_vec(), left: left.to_vec() };
         assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[]))), (Some(("✓ Set up".into(), true)), "Set Up Again…"));
         assert_eq!(skill_says(Some(&state(&[], &[Agent::Claude]))), (Some(("Not set up".into(), false)), "Set Up…"));
-        assert_eq!(skill_says(Some(&state(&[Agent::Claude], &[Agent::Codex]))), (Some(("Set up for Claude Code".into(), true)), "Set Up…"));
+        assert_eq!(skill_says(Some(&state(&[Agent::Claude], &[Agent::Codex]))), (Some(("Set up for Claude Code".into(), false)), "Set Up…"));
         assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[Agent::Pi]))).0.unwrap().0, "Set up for Claude Code and Codex");
         // Read, it stands left of the button, which says what it does then.
         let settings = Settings::default();
