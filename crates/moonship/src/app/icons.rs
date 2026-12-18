@@ -77,6 +77,8 @@ pub enum Icon {
     Chat,
     /// The computer kept awake: a cup, its steam above it.
     Cup,
+    /// What shows a value kept out of sight: an eye.
+    Eye,
 }
 
 impl Icon {
@@ -406,6 +408,13 @@ fn shape(icon: Icon) -> Vec<Part> {
             stroke(curve((5.2, 4.6), (4.4, 3.8), (6.0, 2.9), (5.2, 1.9))),
             stroke(curve((8.0, 4.6), (7.2, 3.8), (8.8, 2.9), (8.0, 1.9))),
         ],
+        Icon::Eye => {
+            let mut lids = curve((1.5, 8.0), (3.4, 4.9), (5.6, 3.5), (8.0, 3.5));
+            lids.extend(curve((8.0, 3.5), (10.4, 3.5), (12.6, 4.9), (14.5, 8.0)));
+            lids.extend(curve((14.5, 8.0), (12.6, 11.1), (10.4, 12.5), (8.0, 12.5)));
+            lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
+            vec![stroke(lids), ring((8.0, 8.0), 1.9)]
+        }
     }
 }
 
@@ -413,7 +422,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 49] = [
+    const ALL: [Icon; 50] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -463,6 +472,7 @@ mod tests {
         Icon::Dot,
         Icon::Chat,
         Icon::Cup,
+        Icon::Eye,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

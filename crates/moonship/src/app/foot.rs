@@ -552,7 +552,14 @@ pub struct Updates {
     running: Vec<String>,
     /// Each that ended, and since when what was asked for it is asked.
     ended: Vec<(String, Option<Instant>)>,
+    /// The update Terminals this window opened there, by number: what
+    /// they update, whether a list had them yet, and since when.
+    followed: Vec<(u32, String, bool, Instant)>,
 }
+
+/// How long a Terminal opened for an update is waited for in the list
+/// before it is taken to have ended unseen.
+const FIND_WITHIN: Duration = Duration::from_secs(30);
 
 impl Updates {
     /// Takes the names of the update Terminals that run on `computer` now:
@@ -572,6 +579,51 @@ impl Updates {
             self.ended.iter_mut().filter(|(_, since)| since.is_none()).for_each(|(_, since)| *since = Some(now));
         }
         due
+    }
+
+    /// Follows the update Terminal `id` this window opened on `computer`
+    /// for `name`, by its number: it counts as running until a list says
+    /// it ended, however soon that was.
+    pub fn follow(&mut self, computer: &str, id: u32, name: String, now: Instant) {
+        if self.computer != computer {
+            *self = Updates { computer: computer.to_owned(), ..Updates::default() };
+        }
+        self.followed.push((id, name, false, now));
+    }
+
+    /// What the Terminals followed on `computer` update, while they run.
+    pub fn followed(&self, computer: &str) -> Vec<String> {
+        self.followed.iter().filter(|_| self.computer == computer).map(|(_, name, ..)| name.clone()).collect()
+    }
+
+    /// What those followed on `computer` update that still run, as
+    /// `ended` tells each by its number (none where the list has it not
+    /// yet): one the list never had counts as running for `FIND_WITHIN`.
+    /// One that ended is followed no more, and counts as one that ended
+    /// also where the window never saw it run.
+    pub fn following(&mut self, computer: &str, ended: impl Fn(u32) -> Option<bool>, now: Instant) -> Vec<String> {
+        if self.computer != computer {
+            return Vec::new();
+        }
+        let (mut running, mut over) = (Vec::new(), Vec::new());
+        self.followed.retain_mut(|(id, name, seen, since)| {
+            let runs = match ended(*id) {
+                Some(false) => {
+                    *seen = true;
+                    true
+                }
+                Some(true) => false,
+                None => !*seen && now.saturating_duration_since(*since) < FIND_WITHIN,
+            };
+            if runs { running.push(name.clone()) } else { over.push(name.clone()) }
+            runs
+        });
+        for name in over {
+            if !self.running.contains(&name) && !running.contains(&name) && !self.ended.iter().any(|(known, _)| *known == name) {
+                self.ended.push((name, None));
+            }
+        }
+        running
     }
 
     /// The names it counts as updating.
@@ -880,6 +932,41 @@ mod tests {
         updates.tell("local", vec!["Pi".into()], true, at(50), |_| false);
         assert!(!updates.tell("studio", Vec::new(), true, at(60), |_| false));
         assert!(updates.updating().is_empty());
+    }
+
+    #[test]
+    fn an_update_this_window_opened_is_followed_by_its_number_to_its_end_however_soon_that_was() {
+        let (start, mut updates) = (Instant::now(), Updates::default());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let step = |updates: &mut Updates, ended: Option<bool>, ms: u64, read: bool| {
+            let running = updates.following("local", |id| if id == 7 { ended } else { None }, at(ms));
+            updates.tell("local", running, true, at(ms), |_| read)
+        };
+        // Opened, and not in the list yet: it runs.
+        updates.follow("local", 7, "Codex".into(), at(0));
+        assert!(!step(&mut updates, None, 10, false));
+        assert_eq!(updates.updating(), ["Codex"]);
+        // The first list that has it says it ended already: the versions
+        // are asked anew, and it counts as updating until they have come.
+        assert!(step(&mut updates, Some(true), 20, false));
+        assert_eq!(updates.updating(), ["Codex"]);
+        assert!(updates.followed("local").is_empty());
+        assert!(!step(&mut updates, None, 30, true));
+        assert!(updates.updating().is_empty());
+        // One never seen in a list before it ended is asked anew too.
+        updates.follow("local", 8, "Pi".into(), at(40));
+        let running = updates.following("local", |id| (id == 8).then_some(true), at(50));
+        assert!(running.is_empty());
+        assert!(updates.tell("local", running, true, at(50), |_| false));
+        assert_eq!(updates.updating(), ["Pi"]);
+        // One a list never had goes after a while, asked anew all the same.
+        let mut updates = Updates::default();
+        updates.follow("local", 9, "Claude Code".into(), at(0));
+        assert_eq!(updates.following("local", |_| None, at(1000)), ["Claude Code"]);
+        assert!(updates.following("local", |_| None, start + FIND_WITHIN + Duration::from_secs(1)).is_empty());
+        assert_eq!(updates.updating(), ["Claude Code"]);
+        // Of another computer, nothing.
+        assert!(updates.following("studio", |_| Some(true), at(10)).is_empty() && updates.followed("studio").is_empty());
     }
 
     fn said_of(foot: &Foot) -> String {

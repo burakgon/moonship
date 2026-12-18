@@ -233,15 +233,16 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     see(&mut app, "\nagents-detail local.claude@work ");
     // The detail with two variables, while its program is changed, and a
     // program refused.
-    settled(&mut app);
-    app.click("button agents-add-variable local.claude@work");
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
     app.ask("commit HTTPS_PROXY");
     send_key(&mut app, RETURN, 0);
     app.ask("commit http://proxy:3128");
     send_key(&mut app, RETURN, 0);
-    holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", "HTTPS_PROXY");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | http://proxy:3128");
     settled(&mut app);
     picture(&mut app, &dir, &named("agents-variables"));
+    wheel_detail(&mut app, 40);
     app.click("button agents-change-program local.claude@work");
     app.ask("command 21");
     app.ask("commit ~/bin/claude-nightly");
@@ -286,18 +287,18 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     send_key(&mut app, ESCAPE, 0);
     holds(&mut app, "agents-says local.", " | Esc again leaves it, and what was typed.");
     picture(&mut app, &dir, &named("agents-form-escape"));
-    // A variable being typed: its value as it is typed, then its name
-    // alone.
-    app.click("button agents-add-variable local.claude@work");
-    holds(&mut app, "agents-field variable-name ", " focused");
+    // A variable being typed in the form's empty row.
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
+    holds(&mut app, "agents-field env-name + ", " focused");
     app.ask("commit HTTPS_PROXY");
     send_key(&mut app, RETURN, 0);
-    holds(&mut app, "agents-field variable ", " focused");
+    holds(&mut app, "agents-field env-value +HTTPS_PROXY ", " focused");
     app.ask("commit http://proxy:3128");
-    holds(&mut app, "agents-field variable ", " | http://proxy:3128");
+    holds(&mut app, "agents-field env-value +HTTPS_PROXY ", " | http://proxy:3128");
     picture(&mut app, &dir, &named("agents-form-variable"));
     send_key(&mut app, RETURN, 0);
-    holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | http://proxy:3128");
     // Codex chosen, whose usual sign-in has no name of its own, and Pi,
     // which has no sign-in of its own.
     app.click("button agents-new-agent local.codex");
@@ -587,8 +588,12 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     app.ask(&format!("commit {}", "x".repeat(41)));
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-refused local.claude@work ", "Name is at most 40 characters");
-    holds(&mut app, "agents-field name ", " | Çalışma");
+    // Since 0.28 the field keeps what was typed, to be put right; Esc
+    // gives back what it held.
+    holds(&mut app, "agents-field name ", &format!(" | {}", "x".repeat(41)));
     assert!(profiles_file(&host.0).contains("\nname = Çalışma\n"), "{}", profiles_file(&host.0));
+    send_key(&mut app, ESCAPE, 0);
+    holds(&mut app, "agents-field name ", " | Çalışma");
     // Arguments are kept as the field is left, too.
     settled(&mut app);
     app.click("agents-field arguments");
@@ -776,18 +781,20 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     open_page(&mut app);
     see(&mut app, "\nagents-account local.claude@work ");
     app.click("agents-account local.claude@work");
-    see(&mut app, "\nagents-says local.claude@work | Its own, kept apart from Personal\n");
-    // Who is signed in there, as Claude Code tells it with the reading,
-    // then the folder.
+    // In the words of the form; who is signed in there, as Claude Code
+    // tells it with the reading, under it where the sentence has no room
+    // for it beside the buttons, before the folder.
+    see(&mut app, "\nagents-says local.claude@work | Signs in separately\n");
     see(&mut app, "\nagents-says local.claude@work | work@example.com ·\n");
     let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
     let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
-    assert!(line(&mut app, "button agents-shared-login local.claude@work ").ends_with(" | Use Personal's"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-sign-in local.claude@work ").ends_with(" | Sign in again…"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-shared-login local.claude@work ").ends_with(" | Share Personal's sign-in"), "{}", app.scene());
     assert!(again[0] == back[0] && again[2] == back[2] && back[1] >= again[1] + again[3], "{again:?} {back:?}");
     // The folder under the sentence, to the left of the buttons.
     let says: Vec<String> = lines(&mut app, "agents-says local.claude@work ");
-    let sentence = says.iter().position(|said| said.ends_with("kept apart from Personal")).unwrap();
-    assert!(says[sentence + 1].ends_with(" | work@example.com ·") && says[sentence + 2].ends_with("/homes/claude-work"), "{says:?}");
+    let sentence = says.iter().position(|said| said.ends_with(" | Signs in separately")).unwrap();
+    assert!(says[sentence + 1].ends_with(" | work@example.com ·") && says[sentence + 2].ends_with("/claude-work"), "{says:?}");
     // In the detail alone: not in the list, the bar or its popover.
     let elsewhere: Vec<String> = app.scene().lines().filter(|line| line.contains("@example.com") && !line.starts_with("agents-says local.claude@work ")).map(str::to_owned).collect();
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
@@ -804,6 +811,7 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     app.click("agents-account local.claude");
     see(&mut app, "\nagents-detail local.claude ");
     see(&mut app, "\nbutton agents-own-login local.claude ");
+    assert!(line(&mut app, "button agents-own-login local.claude ").ends_with(" | Sign in separately…"), "{}", app.scene());
     assert!(!lines(&mut app, "agents-says local.claude ").iter().any(|said| said.contains("/homes/")), "{}", app.scene());
     // In a window 700 points wide the folder keeps its last parts.
     send_key(&mut app, ESCAPE, 0);
@@ -1164,52 +1172,49 @@ fn a_profiles_program_and_each_of_its_variables_are_changed_alone_on_its_compute
     until(|| !profiles_file(&host.0).contains("program = "));
     holds(&mut app, "agents-version local.claude@work ", " | 2.1.352 | ");
 
-    // Its variables by their names alone, each a chip.
-    holds(&mut app, "button agents-chip local.claude@work USED ", " | USED");
-    // Another, named and given its value in the row; Return adds it.
-    settled(&mut app);
-    app.click("button agents-add-variable local.claude@work");
-    holds(&mut app, "agents-field variable-name ", " focused");
+    // Its variables, a row each with its name and its value (since 0.28;
+    // a chip with its name alone before).
+    holds(&mut app, "agents-field env-value USED ", " | 19");
+    // Another, in the empty row at the end: Tab goes from its name to its
+    // value, and Return sets it.
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
+    holds(&mut app, "agents-field env-name + ", " focused");
     // In the detail's view, above the foot.
     let number = |line: &str, at: usize| line.split(' ').nth(at).and_then(|n| n.parse::<i32>().ok()).unwrap();
-    let field = line(&mut app, "agents-field variable-name ");
+    let field = line(&mut app, "agents-field env-name + ");
     let foot = line(&mut app, "button agents-duplicate local.claude@work ");
-    assert!(number(&field, 3) + number(&field, 5) + 16 <= number(&foot, 4), "{field} {foot}");
+    assert!(number(&field, 4) + number(&field, 6) + 16 <= number(&foot, 4), "{field} {foot}");
     app.ask("commit HTTPS_PROXY");
-    send_key(&mut app, RETURN, 0);
-    holds(&mut app, "agents-field variable ", " focused");
+    send_key(&mut app, TAB, 0);
+    holds(&mut app, "agents-field env-value +HTTPS_PROXY ", " focused");
     app.ask("commit http://proxy:3128");
     send_key(&mut app, RETURN, 0);
     until(|| profiles_file(&host.0).contains("\nenvironment = USED=19 HTTPS_PROXY=http://proxy:3128\n"));
-    holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
-    until(|| !app.scene().contains("\nagents-field variable"));
-    assert!(!app.scene().contains("proxy:3128"), "{}", app.scene());
-    // A press on a chip asks for a new value: an empty field, the old one
-    // never shown.
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | http://proxy:3128");
+    // A value is corrected where it stands.
     settled(&mut app);
-    app.click("button agents-chip local.claude@work USED");
-    holds(&mut app, "agents-field variable ", " focused");
-    assert!(line(&mut app, "agents-field variable ").ends_with(" | "), "{}", app.scene());
-    holds(&mut app, "agents-variable local.claude@work USED ", " | USED");
+    app.click("agents-field env-value USED");
+    app.ask("command 21");
     app.ask("commit 20");
     send_key(&mut app, RETURN, 0);
     until(|| profiles_file(&host.0).contains("\nenvironment = USED=20 HTTPS_PROXY=http://proxy:3128\n"));
-    // The × asks nothing and takes it away.
+    // The × of one that is no key asks nothing and takes it away.
     settled(&mut app);
     app.click("button agents-unset local.claude@work HTTPS_PROXY");
     until(|| profiles_file(&host.0).contains("\nenvironment = USED=20\n"));
-    until(|| !app.scene().contains("agents-chip local.claude@work HTTPS_PROXY"));
+    until(|| !app.scene().contains("agents-field env-name HTTPS_PROXY "));
     // What the computer refuses stands under the row, in its words.
     settled(&mut app);
-    app.click("button agents-add-variable local.claude@work");
+    app.click("agents-field env-name +");
     app.ask("commit TERM");
-    send_key(&mut app, RETURN, 0);
+    send_key(&mut app, TAB, 0);
     app.ask("commit dumb");
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-refused local.claude@work ", "TERM is the Terminal's own");
     assert!(profiles_file(&host.0).contains("\nenvironment = USED=20\n"), "{}", profiles_file(&host.0));
-    send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nagents-field variable"));
+    app.click("button agents-unset local.claude@work +TERM");
+    until(|| !app.scene().contains("+TERM"));
     // The foot: Duplicate… at the left, Remove this profile at the right.
     let (duplicate, remove) = (line(&mut app, "button agents-duplicate local.claude@work "), line(&mut app, "button agents-remove local.claude@work "));
     assert!(duplicate.ends_with(" | Duplicate…") && remove.ends_with(" | Remove this profile"), "{}", app.scene());
@@ -1233,10 +1238,11 @@ fn a_computer_of_before_shows_a_profiles_program_and_the_names_of_its_variables_
     holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
     app.click("agents-account studio.claude@work");
     see(&mut app, "\nagents-detail studio.claude@work ");
-    holds(&mut app, "agents-variable studio.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
+    // Its name, its value dotted, as since 0.28 the rows show one.
+    holds(&mut app, "agents-variable studio.claude@work HTTPS_PROXY ", " dotted | HTTPS_PROXY");
     holds(&mut app, "button agents-remove studio.claude@work ", " | Remove this profile");
     let scene = app.scene();
-    for offered in ["button agents-change-program", "button agents-add-variable", "button agents-chip", "button agents-unset", "button agents-duplicate"] {
+    for offered in ["button agents-change-program", "agents-field env-", "button agents-eye", "button agents-unset", "button agents-duplicate"] {
         assert!(!scene.contains(offered), "{offered}: {scene}");
     }
 }
@@ -1271,24 +1277,23 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     app.ask("commit Nightly");
     holds(&mut app, "agents-new local.claude ", " | Claude Code · Nightly | New profile");
     // Whose sign-in: each of the agent's by the profile it is of, the
-    // first chosen, then its own.
-    let signs: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
-    assert_eq!(signs, ["Personal's", "Work's", "Its own", "A folder…"], "{}", app.scene());
-    holds(&mut app, "button agents-new-sign-in local.claude ", " chosen | Personal's");
-    holds(&mut app, "agents-says local.claude@work ", " | Uses the plan Personal is signed in to.");
+    // first chosen, then its own, then a folder; each says what it does.
+    let signs: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.split(" | ").nth(1).unwrap_or_default().to_owned()).collect();
+    assert_eq!(signs, ["Share Personal's sign-in", "Share Work's sign-in", "Sign in separately", "Use a folder that is signed in already…"], "{}", app.scene());
+    holds(&mut app, "button agents-new-sign-in local.claude ", " chosen | Share Personal's sign-in | The same account and plan as Personal. Nothing to sign in.");
     holds(&mut app, "button agents-form-add local", " | Add profile");
     // Where it is kept; all of the sentence where it fits, as on a Mac.
     let kept = if cfg!(target_os = "macos") { " | Kept on this Mac: every window and phone starts it the same." } else { " | Kept on this computer" };
     holds(&mut app, "agents-says local.claude@work ", kept);
     app.click("button agents-new-sign-in local.own");
-    holds(&mut app, "agents-says local.claude@work ", " | Signs in apart, in ~/.config/moonship/homes/claude-nightly.");
+    holds(&mut app, "button agents-new-sign-in local.own ", " chosen | Sign in separately | An account and a plan of its own. It asks you to sign in at its first start.");
     holds(&mut app, "button agents-form-add local", " | Add and sign in…");
     app.click("button agents-new-sign-in local.claude@work");
-    holds(&mut app, "agents-says local.claude@work ", " | Uses the plan Work is signed in to.");
+    holds(&mut app, "button agents-new-sign-in local.claude@work ", " chosen | Share Work's sign-in | ");
     // Tab goes through it in the order it is drawn, and Shift-Tab back.
     app.click("agents-field add");
     let mut order = vec![focus_of(&mut app)];
-    for _ in 0..10 {
+    for _ in 0..12 {
         send_key(&mut app, TAB, 0);
         order.push(focus_of(&mut app));
     }
@@ -1299,9 +1304,11 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
         "agents-new-sign-in local.own",
         "agents-new-sign-in local.folder",
         "agents-field new-program",
+        "agents-choose-program local.claude@work",
         "agents-select new-model",
         "agents-field new-arguments",
-        "agents-add-variable local.claude@work",
+        "agents-field env-name",
+        "agents-field env-value",
         "agents-form-cancel local.claude@work",
         "agents-form-add local.claude@work",
     ];
@@ -1333,32 +1340,32 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     see(&mut app, "\nagents-says local.claude@work | Added to every start of this profile.\n");
     let kept = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     let said: Vec<String> = lines(&mut app, "agents-says local.claude@work ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
-    assert!(said.join(" ").contains(&format!("Set for every start of this profile. A value is kept on {kept}")), "{}", app.scene());
+    let _ = kept;
+    assert!(said.join(" ").contains("Set for every start of this profile. Paste NAME=value or a whole .env file into a name."), "{}", app.scene());
     // One filled button in sight: the form's.
     reads(&mut app, "button agents-update-all local ", " plain | Update 1 agent");
     app.ask("commit /nowhere/claude");
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-field new-arguments ", " focused");
     app.ask("commit --verbose");
-    // A variable: its value as it is typed, in the Environment row while
-    // it has no chip; from Return on, its name alone.
-    app.click("button agents-add-variable local.claude@work");
-    holds(&mut app, "agents-field variable-name ", " focused");
-    let environment = place(&line(&mut app, "agents-field variable-name "));
+    // A variable, in the empty row, which Tab comes to next: Return in its
+    // name goes to its value, and in its value keeps it in the form, which
+    // shows it.
+    send_key(&mut app, TAB, 0);
+    holds(&mut app, "agents-field env-name + ", " focused");
     app.ask("commit HTTPS_PROXY");
     send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-field env-value +HTTPS_PROXY ", " focused");
     app.ask("commit http://proxy:3128");
-    holds(&mut app, "agents-field variable ", " | http://proxy:3128");
+    holds(&mut app, "agents-field env-value +HTTPS_PROXY ", " | http://proxy:3128");
     send_key(&mut app, RETURN, 0);
-    let chip = place(&line(&mut app, "button agents-chip local.claude@work HTTPS_PROXY "));
-    assert!((chip[1] + chip[3] / 2 - environment[1] - environment[3] / 2).abs() <= 2, "{chip:?} {environment:?}");
-    holds(&mut app, "button agents-chip local.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | http://proxy:3128");
+    holds(&mut app, "agents-field env-name + ", " focused");
     // A model by the picker's rules.
     app.click("agents-select new-model");
     assert_eq!(app.menu(), ["Default", "Opus 5.5", "Sonnet 5"], "{}", app.scene());
     app.choose("Sonnet 5");
     holds(&mut app, "agents-select new-model ", " | Sonnet 5");
-    assert!(!app.scene().contains("proxy:3128"), "{}", app.scene());
     // ⌘Return adds from any field, as a keyboard sends it: a program that
     // is not there is refused under its field in the computer's words,
     // and nothing was made.
@@ -1402,12 +1409,15 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     settled(&mut app);
     app.click("button agents-duplicate local.claude@nightly");
     holds(&mut app, "agents-field add ", " | Nightly 2");
-    holds(&mut app, "button agents-new-sign-in local.claude@work ", " chosen | Work's");
+    holds(&mut app, "button agents-new-sign-in local.claude@work ", " chosen | Share Work's sign-in | ");
     holds(&mut app, "agents-select new-model ", " | Sonnet 5");
     holds(&mut app, "agents-field new-arguments ", " | --verbose");
-    holds(&mut app, "button agents-chip local.claude@nightly HTTPS_PROXY ", " | HTTPS_PROXY");
+    // Its variables by their names, their values not known here: dotted.
+    holds(&mut app, "agents-variable local.claude@nightly HTTPS_PROXY ", " | HTTPS_PROXY");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " dotted | ");
+    to_variables(&mut app);
     app.click("button agents-unset local.claude@nightly HTTPS_PROXY");
-    until(|| !app.scene().contains("agents-chip local.claude@nightly HTTPS_PROXY"));
+    until(|| !app.scene().contains("agents-variable local.claude@nightly HTTPS_PROXY"));
     app.click("button agents-form-add local.claude@nightly");
     holds(&mut app, "agents-account local.claude@nightly-2 ", " chosen | Claude Code · Nightly 2 | ");
     let file = profiles_file(&host.0);
@@ -1441,10 +1451,10 @@ fn a_folder_that_is_there_already_becomes_a_profiles_sign_in_typed_or_chosen_in_
     // The last entry of the sign-in: a field for the folder under it, and
     // Choose… beside it on this computer.
     app.click("button agents-new-sign-in local.folder");
-    holds(&mut app, "button agents-new-sign-in local.folder ", " chosen | A folder…");
+    // Since 0.28 its row says what it is for, the folder field under it.
+    holds(&mut app, "button agents-new-sign-in local.folder ", " chosen | Use a folder that is signed in already… | For a setup you made yourself, such as ~/.claude-work.");
     holds(&mut app, "agents-field new-home ", " focused");
     reads(&mut app, "agents-hint new-home ", " | ~/.claude-work");
-    see(&mut app, "\nagents-says local.claude | Signs in with what that folder holds.\n");
     see(&mut app, "\nbutton agents-choose-folder local");
     reads(&mut app, "button agents-form-add local", " | Add profile");
     // None given: said at its field, nothing asked.
@@ -1478,7 +1488,7 @@ fn a_folder_that_is_there_already_becomes_a_profiles_sign_in_typed_or_chosen_in_
     app.click("button agents-form-add local.claude@hand");
     holds(&mut app, "agents-account local.claude@desk ", " chosen | Claude Code · Desk | ");
     assert!(profiles_file(&host.0).ends_with("\n[claude@desk]\nname = Desk\nhome = ~/.config/moonship/homes/claude-work\n"), "{}", profiles_file(&host.0));
-    holds(&mut app, "agents-says local.claude@desk ", " | The same as Work");
+    holds(&mut app, "agents-says local.claude@desk ", " | Shares Work's sign-in");
     assert!(app.scene().contains("\nagents page ") && app.row("local.claude-work").is_none(), "{}", app.scene());
     // An answer the page did not ask for is not the page's.
     app.ask(&format!("agents-folder {}", host.0.display()));
@@ -1504,10 +1514,10 @@ fn a_computer_of_before_has_the_same_form_without_what_it_cannot_take_and_says_s
     // a sign-in of the agent's usual or its own, which it is.
     holds(&mut app, "button agents-new-agent studio.claude ", " chosen ");
     see(&mut app, "\nagents-new studio.claude ");
-    let entries: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
-    assert_eq!(entries, ["Claude Code's", "Its own"], "{}", app.scene());
+    let entries: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.split(" | ").nth(1).unwrap_or_default().to_owned()).collect();
+    assert_eq!(entries, ["Share Claude Code's sign-in", "Sign in separately"], "{}", app.scene());
     holds(&mut app, "button agents-new-sign-in studio.own ", " chosen");
-    for left in ["agents-field new-program", "agents-field new-arguments", "agents-select new-model", "button agents-add-variable", "agents-field new-home"] {
+    for left in ["agents-field new-program", "agents-field new-arguments", "agents-select new-model", "agents-field env-", "agents-field new-home"] {
         assert!(!app.scene().contains(left), "{left}: {}", app.scene());
     }
     // In the foot, where "Kept on" stands, that it is of before; then
@@ -1523,4 +1533,612 @@ fn a_computer_of_before_has_the_same_form_without_what_it_cannot_take_and_says_s
     holds(&mut app, "agents-account studio.claude@remote ", " | Claude Code · Remote | ");
     let there = std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap();
     assert!(there.contains("[claude@remote]\nname = Remote\nhome = ~/.config/moonship/homes/claude-remote\n"), "{there}");
+}
+
+/// Scrolls the detail to its end, where the variables are, as a wheel
+/// over it does.
+fn to_variables(app: &mut App) {
+    wheel_detail(app, -40);
+}
+
+/// Turns the wheel over the detail by `lines`, down where less than none.
+fn wheel_detail(app: &mut App, lines: i32) {
+    // Over the detail or the form, just above its foot.
+    let foot = if app.scene().contains("\nbutton agents-form-cancel ") { "button agents-form-cancel " } else { "button agents-duplicate " };
+    let at = place(&line(app, foot));
+    app.ask(&format!("wheel {} {} {lines}", at[0] + 200, at[1] - 100));
+    settled(app);
+}
+
+/// The lab, Work with a proxy and a key besides what its plan reads.
+fn with_variables(home: &Path) {
+    let file = profiles_file(home).replace("environment = USED=19\n", "environment = USED=19 HTTPS_PROXY=http://proxy:3128 ANTHROPIC_API_KEY=sk-ant-lab-0000\n");
+    std::fs::write(home.join("config/profiles"), file).unwrap();
+}
+
+/// The page on Work's detail, its variables read and in sight.
+fn on_work(host: &Client, now: u64) -> App {
+    let mut app = window(host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | http://proxy:3128");
+    to_variables(&mut app);
+    app
+}
+
+/// Types `typed` with the key `code` as a Turkish Q keyboard sends it,
+/// with `held` keys and what the key says without them.
+fn turkish(app: &mut App, code: u16, held: usize, typed: &str, base: &str) {
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    for kind in ["down", "up"] {
+        app.ask(&format!("key {kind} {code:x} {held:x} {} {} {}", hex(typed), hex(base), hex(base)));
+    }
+}
+
+#[test]
+fn a_variable_is_typed_in_the_empty_row_with_tab_and_return_and_its_value_is_corrected_where_it_stands() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    with_variables(&host.0);
+    let mut app = on_work(&host, now);
+    // A row each, its name and its value; a key's dotted, with an eye.
+    holds(&mut app, "agents-field env-value USED ", " | 19");
+    holds(&mut app, "agents-field env-value ANTHROPIC_API_KEY ", " dotted | ••••••••••••");
+    see(&mut app, "\nbutton agents-eye local.claude@work ANTHROPIC_API_KEY ");
+    assert!(!app.scene().contains("agents-eye local.claude@work HTTPS_PROXY") && !app.scene().contains("sk-ant-lab"), "{}", app.scene());
+    // Under the captions, the rows' fields line up, and the empty row is last.
+    let (name, value) = (place(&line(&mut app, "agents-field env-name USED ")), place(&line(&mut app, "agents-field env-value USED ")));
+    let (empty_name, empty_value) = (place(&line(&mut app, "agents-field env-name + ")), place(&line(&mut app, "agents-field env-value + ")));
+    assert!(name[0] == empty_name[0] && value[0] == empty_value[0] && value[2] == empty_value[2] && empty_name[1] > name[1], "{}", app.scene());
+    reads(&mut app, "agents-hint env-name + ", " | NAME");
+    reads(&mut app, "agents-hint env-value + ", " | value");
+    let said = lines(&mut app, "agents-says local.claude@work ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect::<Vec<_>>().join(" ");
+    assert!(said.contains("Set for every start of this profile. Paste NAME=value or a whole .env file into a name."), "{said}");
+    // Typed in the empty row, _ as a Turkish Q keyboard sends it: Tab goes
+    // to its value, another empty row stands under it, and while the value
+    // is typed it says Return saves.
+    app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    app.click("agents-field env-name +");
+    app.ask("commit OPENAI");
+    turkish(&mut app, 0x1b, SHIFT, "_", "-");
+    app.ask("commit BASE");
+    turkish(&mut app, 0x1b, SHIFT, "_", "-");
+    app.ask("commit URL");
+    holds(&mut app, "agents-field env-name +OPENAI_BASE_URL ", " | OPENAI_BASE_URL");
+    send_key(&mut app, TAB, 0);
+    holds(&mut app, "agents-field env-value +OPENAI_BASE_URL ", " focused");
+    see(&mut app, "\nagents-field env-name + ");
+    // Shift-Tab back to its name, and Tab again.
+    send_key(&mut app, TAB, SHIFT);
+    holds(&mut app, "agents-field env-name +OPENAI_BASE_URL ", " focused");
+    send_key(&mut app, TAB, 0);
+    app.ask("commit https://gw.example/v1");
+    holds(&mut app, "agents-field env-value +OPENAI_BASE_URL ", " return-saves");
+    // Return sets it, and the keys go to the empty row's name.
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains(" OPENAI_BASE_URL=https://gw.example/v1\n"));
+    holds(&mut app, "agents-field env-value OPENAI_BASE_URL ", " | https://gw.example/v1");
+    holds(&mut app, "agents-field env-name + ", " focused");
+    // A value corrected where it stands.
+    settled(&mut app);
+    app.click("agents-field env-value HTTPS_PROXY");
+    app.ask("command 21");
+    app.ask("commit http://proxy:8080");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " return-saves");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=19 HTTPS_PROXY=http://proxy:8080 ANTHROPIC_API_KEY=sk-ant-lab-0000 OPENAI_BASE_URL=https://gw.example/v1\n"));
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | http://proxy:8080");
+    // The list every window and phone reads still names them alone.
+    let listed = host.ok(&["profiles", "--json"]);
+    assert!(listed.contains(r#""environment":["USED","HTTPS_PROXY","ANTHROPIC_API_KEY","OPENAI_BASE_URL"]"#) && !listed.contains("proxy:8080") && !listed.contains("sk-ant"), "{listed}");
+}
+
+#[test]
+fn a_keys_eye_shows_its_value_asked_alone_and_its_cross_asks_once_where_another_goes_at_once() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    with_variables(&host.0);
+    let mut app = on_work(&host, now);
+    holds(&mut app, "agents-field env-value ANTHROPIC_API_KEY ", " dotted | ");
+    // A press on its eye shows it; another hides it.
+    app.click("button agents-eye local.claude@work ANTHROPIC_API_KEY");
+    holds(&mut app, "agents-field env-value ANTHROPIC_API_KEY ", " | sk-ant-lab-0000");
+    holds(&mut app, "button agents-eye local.claude@work ANTHROPIC_API_KEY ", " open | Hide");
+    app.click("button agents-eye local.claude@work ANTHROPIC_API_KEY");
+    holds(&mut app, "agents-field env-value ANTHROPIC_API_KEY ", " dotted | ");
+    assert!(!app.scene().contains("sk-ant-lab"), "{}", app.scene());
+    // Its × asks in its row: Keep leaves it.
+    app.click("button agents-unset local.claude@work ANTHROPIC_API_KEY");
+    holds(&mut app, "agents-question remove-variable local.claude@work ANTHROPIC_API_KEY ", " | Remove this key?");
+    see(&mut app, "\nbutton agents-key-remove local.claude@work ");
+    assert!(profiles_file(&host.0).contains("ANTHROPIC_API_KEY=sk-ant-lab-0000"), "{}", profiles_file(&host.0));
+    app.click("button agents-key-keep local.claude@work");
+    until(|| !app.scene().contains("\nagents-question remove-variable "));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(profiles_file(&host.0).contains("ANTHROPIC_API_KEY=sk-ant-lab-0000"), "{}", profiles_file(&host.0));
+    // Asked again, Remove takes it away.
+    app.click("button agents-unset local.claude@work ANTHROPIC_API_KEY");
+    see(&mut app, "\nagents-question remove-variable ");
+    app.click("button agents-key-remove local.claude@work");
+    until(|| !profiles_file(&host.0).contains("ANTHROPIC_API_KEY"));
+    until(|| !app.scene().contains("env-name ANTHROPIC_API_KEY "));
+    // One that is no key goes at once.
+    settled(&mut app);
+    app.click("button agents-unset local.claude@work HTTPS_PROXY");
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=19\n"));
+    assert!(!app.scene().contains("\nagents-question "), "{}", app.scene());
+}
+
+#[test]
+fn a_variable_is_called_anew_where_it_stands_and_what_is_refused_stands_under_its_row_with_its_field_marked() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    with_variables(&host.0);
+    let mut app = on_work(&host, now);
+    // Its name changed: Return goes to its value, and the line keeps its place.
+    app.click("agents-field env-name HTTPS_PROXY");
+    app.ask("command 21");
+    app.ask("commit HTTP_PROXY");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=19 HTTP_PROXY=http://proxy:3128 ANTHROPIC_API_KEY=sk-ant-lab-0000\n"));
+    holds(&mut app, "agents-field env-value HTTP_PROXY ", " focused");
+    holds(&mut app, "agents-saved local.claude@work env-name HTTP_PROXY ", " | Saved");
+    send_key(&mut app, ESCAPE, 0);
+    holds(&mut app, "agents-field env-value HTTP_PROXY ", " | http://proxy:3128");
+    // Called like a key, its value is dotted, and its eye shows it.
+    settled(&mut app);
+    app.click("agents-field env-name HTTP_PROXY");
+    app.ask("command 21");
+    app.ask("commit PROXY_TOKEN");
+    send_key(&mut app, RETURN, 0);
+    send_key(&mut app, ESCAPE, 0);
+    holds(&mut app, "agents-field env-value PROXY_TOKEN ", " dotted | ");
+    app.click("button agents-eye local.claude@work PROXY_TOKEN");
+    holds(&mut app, "agents-field env-value PROXY_TOKEN ", " | http://proxy:3128");
+    // A name that is Moonship's own: under its row in its computer's words,
+    // the field marked and holding what was typed; nothing written.
+    settled(&mut app);
+    let before = profiles_file(&host.0);
+    app.click("agents-field env-name USED");
+    app.ask("command 21");
+    app.ask("commit MOONSHIP_HOME");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-refused local.claude@work ", " | MOONSHIP_HOME is Moonship's own");
+    holds(&mut app, "agents-field env-name USED ", " refused | MOONSHIP_HOME");
+    let scene = app.scene();
+    let at = |start: &str| scene.lines().position(|line| line.starts_with(start)).unwrap();
+    assert!(at("agents-field env-value USED ") < at("agents-refused local.claude@work ") && at("agents-refused local.claude@work ") < at("agents-field env-name PROXY_TOKEN "), "{scene}");
+    assert_eq!(profiles_file(&host.0), before);
+    // Esc gives back what it held.
+    app.click("agents-field env-name USED");
+    send_key(&mut app, ESCAPE, 0);
+    holds(&mut app, "agents-field env-name USED ", " | USED");
+    assert!(!app.scene().contains("\nagents-refused "), "{}", app.scene());
+    // A name that is no name, typed in the empty row: said what a name is.
+    settled(&mut app);
+    app.click("agents-field env-name +");
+    app.ask("commit 9LIVES");
+    send_key(&mut app, TAB, 0);
+    app.ask("commit y");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-field env-name +9LIVES ", " refused | 9LIVES");
+    let said: Vec<String> = lines(&mut app, "agents-refused local.claude@work ").iter().map(|line| line.split_once(" | ").map_or("", |(_, said)| said).to_owned()).collect();
+    assert_eq!(said.join(" "), "\"9LIVES\" is not a name: a name is letters, digits and _, and does not begin with a digit", "{}", app.scene());
+    assert!(!line(&mut app, "agents-field env-value +9LIVES ").contains(" refused"), "{}", app.scene());
+    assert_eq!(profiles_file(&host.0), before);
+}
+
+#[test]
+fn a_whole_env_file_pasted_into_a_name_makes_a_row_each_and_those_refused_stay_marked() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    holds(&mut app, "agents-field env-value USED ", " | 19");
+    to_variables(&mut app);
+    // NAME=value into a name fills both of its fields.
+    app.click("agents-field env-name +");
+    app.ask("paste HTTPS_PROXY=http://proxy:3128");
+    holds(&mut app, "agents-field env-value +HTTPS_PROXY ", " focused");
+    holds(&mut app, "agents-field env-value +HTTPS_PROXY ", " | http://proxy:3128");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=19 HTTPS_PROXY=http://proxy:3128\n"));
+    // A whole file: a row each, set; the one refused stays, marked.
+    settled(&mut app);
+    app.click("agents-field env-name +");
+    app.ask(r#"paste-lines # the lab's\nexport OPENAI_BASE_URL="https://gw.example/v1"\n\nMOONSHIP_X=1\nNOTE='a b'"#);
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=19 HTTPS_PROXY=http://proxy:3128 OPENAI_BASE_URL=https://gw.example/v1 'NOTE=a b'\n"));
+    holds(&mut app, "agents-field env-value NOTE ", " | a b");
+    holds(&mut app, "agents-refused local.claude@work ", " | MOONSHIP_X is Moonship's own");
+    holds(&mut app, "agents-field env-name +MOONSHIP_X ", " refused | MOONSHIP_X");
+}
+
+#[test]
+fn a_field_of_the_detail_is_kept_when_it_is_left_says_saved_a_moment_and_esc_gives_back_what_it_held() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let next = host.0.join("nightly/claude-next");
+    program(&next, &format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '2.2.0 (Claude Code)'; exit 0; }}\nexec /bin/sh '{}' \"$@\"\n", host.0.join("plan.sh").display()));
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    holds(&mut app, "agents-field env-value USED ", " | 19");
+    to_variables(&mut app);
+    // A value left for another field is kept, and says Saved by it.
+    app.click("agents-field env-value USED");
+    app.ask("command 21");
+    app.ask("commit 23");
+    app.click("agents-field arguments");
+    until(|| profiles_file(&host.0).contains("\nenvironment = USED=23\n"));
+    holds(&mut app, "agents-saved local.claude@work env-value USED ", " | Saved");
+    // Esc gives back what it held.
+    settled(&mut app);
+    app.click("agents-field env-value USED");
+    app.ask("command 21");
+    app.ask("commit 99");
+    send_key(&mut app, ESCAPE, 0);
+    holds(&mut app, "agents-field env-value USED ", " | 23");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(profiles_file(&host.0).contains("\nenvironment = USED=23\n"), "{}", profiles_file(&host.0));
+    // The name, left: kept, Saved beside it, gone after two seconds.
+    wheel_detail(&mut app, 40);
+    app.click("agents-field name");
+    app.ask("command 21");
+    app.ask("commit Office");
+    app.click("agents-field arguments");
+    until(|| profiles_file(&host.0).contains("\nname = Office\n"));
+    holds(&mut app, "agents-saved local.claude@work name ", " | Saved");
+    let saved = std::time::Instant::now();
+    until(|| !app.scene().contains("\nagents-saved local.claude@work name "));
+    assert!(saved.elapsed() > std::time::Duration::from_millis(1200), "{:?}", saved.elapsed());
+    // A program typed and left is kept too, with Choose… beside its field.
+    settled(&mut app);
+    app.click("button agents-change-program local.claude@work");
+    see(&mut app, "\nbutton agents-choose-program local.claude@work ");
+    app.ask("command 21");
+    app.ask(&format!("commit {}", next.display()));
+    app.click("agents-field arguments");
+    until(|| profiles_file(&host.0).contains(&format!("\nprogram = {}\n", next.display())));
+    holds(&mut app, "agents-saved local.claude@work program ", " | Saved");
+    // Then the row says what it found there.
+    holds(&mut app, "agents-says local.claude@work ", " | Claude Code 2.2.0");
+    // Chosen in the system's panel: set as it is chosen.
+    settled(&mut app);
+    app.click("button agents-change-program local.claude@work");
+    app.click("button agents-choose-program local.claude@work");
+    let installed = host.0.join(".local/bin/claude");
+    app.ask(&format!("agents-program {}", installed.display()));
+    until(|| profiles_file(&host.0).contains("\nprogram = ~/.local/bin/claude\n"));
+    // Esc in it gives back what it held, and nothing is written.
+    settled(&mut app);
+    app.click("button agents-change-program local.claude@work");
+    app.ask("command 21");
+    app.ask("commit /else");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents-field program "));
+    assert!(profiles_file(&host.0).contains("\nprogram = ~/.local/bin/claude\n"), "{}", profiles_file(&host.0));
+}
+
+#[test]
+fn the_ways_to_sign_in_are_rows_in_words_chosen_by_a_press_or_by_the_arrows_and_space() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("button agents-add local");
+    holds(&mut app, "agents-field add ", " focused");
+    app.ask("commit Nightly");
+    // A row each, its title and what it does, one under the other.
+    let said: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.split(" | ").skip(1).collect::<Vec<_>>().join(" | ")).collect();
+    assert_eq!(
+        said,
+        [
+            "Share Personal's sign-in | The same account and plan as Personal. Nothing to sign in.",
+            "Share Work's sign-in | The same account and plan as Work. Nothing to sign in.",
+            "Sign in separately | An account and a plan of its own. It asks you to sign in at its first start.",
+            "Use a folder that is signed in already… | For a setup you made yourself, such as ~/.claude-work."
+        ],
+        "{}",
+        app.scene()
+    );
+    let rows: Vec<[i32; 4]> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| place(line)).collect();
+    assert!(rows.windows(2).all(|two| two[0][0] == two[1][0] && two[0][1] + two[0][3] <= two[1][1]), "{rows:?}");
+    // A press chooses.
+    app.click("button agents-new-sign-in local.own");
+    holds(&mut app, "button agents-new-sign-in local.own ", " chosen | ");
+    holds(&mut app, "button agents-form-add local", " | Add and sign in…");
+    // Tab comes to the first; Down and Up go between them; Space chooses.
+    app.click("agents-field add");
+    send_key(&mut app, TAB, 0);
+    assert_eq!(focus_of(&mut app), "agents-new-sign-in local.claude", "{}", app.scene());
+    send_key(&mut app, UP, 0);
+    assert_eq!(focus_of(&mut app), "agents-new-sign-in local.claude", "{}", app.scene());
+    send_key(&mut app, DOWN, 0);
+    assert_eq!(focus_of(&mut app), "agents-new-sign-in local.claude@work", "{}", app.scene());
+    app.ask("key down 31 0 20 20 20");
+    holds(&mut app, "button agents-new-sign-in local.claude@work ", " chosen focused | ");
+    holds(&mut app, "button agents-form-add local", " | Add profile");
+    // Return chooses too: the folder, whose field takes the keys under it.
+    send_key(&mut app, DOWN, 0);
+    send_key(&mut app, DOWN, 0);
+    assert_eq!(focus_of(&mut app), "agents-new-sign-in local.folder", "{}", app.scene());
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "button agents-new-sign-in local.folder ", " chosen ");
+    holds(&mut app, "agents-field new-home ", " focused");
+    let (folder, field) = (place(&line(&mut app, "button agents-new-sign-in local.folder ")), place(&line(&mut app, "agents-field new-home ")));
+    assert!(field[1] >= folder[1] + folder[3], "{folder:?} {field:?}");
+    leave_form(&mut app);
+    // The detail says it in the same words.
+    app.click("agents-account local.claude");
+    holds(&mut app, "button agents-own-login local.claude ", " | Sign in separately…");
+}
+
+#[test]
+fn values_come_over_a_bridge_and_a_computer_of_before_tells_none_its_rows_dotted_without_an_eye() {
+    // One of this version, over a bridge: as here.
+    let pair = Pair::new();
+    let now = clock();
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(pair.there.0.join("config")).unwrap();
+    std::fs::write(pair.there.0.join("config/profiles"), "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x ANTHROPIC_API_KEY=y\n").unwrap();
+    terminal_in(&pair.there, "Ingest", "Shell");
+    let mut app = window(&pair.here, now, (1360, 850));
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    open_page(&mut app);
+    holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
+    app.click("agents-account studio.claude@work");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | x");
+    to_variables(&mut app);
+    app.click("button agents-eye studio.claude@work ANTHROPIC_API_KEY");
+    holds(&mut app, "agents-field env-value ANTHROPIC_API_KEY ", " | y");
+    drop(app);
+    drop(pair);
+    // One of 0.27 does not know the question: every row dotted, no eye, its
+    // name no field; a value typed replaces it as before.
+    let pair = Pair::earlier("0.27");
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(pair.there.0.join("config")).unwrap();
+    std::fs::write(pair.there.0.join("config/profiles"), "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x ANTHROPIC_API_KEY=y\n").unwrap();
+    terminal_in(&pair.there, "Ingest", "Shell");
+    let mut app = window(&pair.here, now, (1360, 850));
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    open_page(&mut app);
+    holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
+    app.click("agents-account studio.claude@work");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " dotted | ");
+    to_variables(&mut app);
+    holds(&mut app, "agents-variable studio.claude@work HTTPS_PROXY ", " | HTTPS_PROXY");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(!scene.contains("button agents-eye") && !scene.contains("agents-field env-name HTTPS_PROXY") && !scene.contains("| x\n"), "{scene}");
+    settled(&mut app);
+    app.click("agents-field env-value HTTPS_PROXY");
+    app.ask("commit z");
+    send_key(&mut app, RETURN, 0);
+    until(|| std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap_or_default().contains("environment = HTTPS_PROXY=z ANTHROPIC_API_KEY=y"));
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " dotted | ");
+}
+
+/// The pictures of a profile's environment, its sign-in in words and Saved,
+/// in the theme `AGENTS_THEME` names, into the folder `AGENTS_PICTURES`
+/// names: none in a suite.
+#[test]
+#[ignore]
+fn pictures_of_a_profiles_environment_its_ways_to_sign_in_and_saved() {
+    let dir = std::path::PathBuf::from(std::env::var("AGENTS_PICTURES").expect("AGENTS_PICTURES"));
+    let theme = std::env::var("AGENTS_THEME").unwrap_or_else(|_| "oled".into());
+    std::fs::create_dir_all(&dir).unwrap();
+    let named = |name: &str| format!("{theme}-{name}");
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    with_variables(&host.0);
+    std::fs::write(host.0.join("config/settings"), format!("theme = {theme}\n")).unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | http://proxy:3128");
+    to_variables(&mut app);
+    // Three variables, one a key, and the empty row.
+    picture(&mut app, &dir, &named("env-detail"));
+    // Its eye pressed.
+    app.click("button agents-eye local.claude@work ANTHROPIC_API_KEY");
+    holds(&mut app, "agents-field env-value ANTHROPIC_API_KEY ", " | sk-ant-lab-0000");
+    picture(&mut app, &dir, &named("env-eye"));
+    app.click("button agents-eye local.claude@work ANTHROPIC_API_KEY");
+    // A row being typed: its value says Return saves.
+    app.click("agents-field env-name +");
+    app.ask("commit OPENAI_BASE_URL");
+    send_key(&mut app, TAB, 0);
+    app.ask("commit https://gw.example/v1");
+    holds(&mut app, "agents-field env-value +OPENAI_BASE_URL ", " return-saves");
+    picture(&mut app, &dir, &named("env-typing"));
+    // Saved by it, once kept.
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-saved local.claude@work env-value OPENAI_BASE_URL ", " | Saved");
+    picture(&mut app, &dir, &named("env-saved"));
+    // A refusal under its row.
+    app.click("agents-field env-name USED");
+    app.ask("command 21");
+    app.ask("commit MOONSHIP_HOME");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-refused local.claude@work ", " | MOONSHIP_HOME is Moonship's own");
+    picture(&mut app, &dir, &named("env-refused"));
+    app.click("agents-field env-name USED");
+    send_key(&mut app, ESCAPE, 0);
+    // The × of a key asks in its row.
+    app.click("button agents-unset local.claude@work ANTHROPIC_API_KEY");
+    see(&mut app, "\nagents-question remove-variable ");
+    picture(&mut app, &dir, &named("env-question"));
+    app.click("button agents-key-keep local.claude@work");
+    // The name kept, Saved beside it; the detail's sign-in in words.
+    wheel_detail(&mut app, 40);
+    app.click("agents-field name");
+    app.ask("command 21");
+    app.ask("commit Office");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-saved local.claude@work name ", " | Saved");
+    picture(&mut app, &dir, &named("saved-name"));
+    // The form, its ways to sign in a row each.
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    app.ask("commit Nightly");
+    picture(&mut app, &dir, &named("form-sign-in"));
+    app.click("button agents-new-sign-in local.folder");
+    holds(&mut app, "agents-field new-home ", " focused");
+    picture(&mut app, &dir, &named("form-folder"));
+    to_variables(&mut app);
+    picture(&mut app, &dir, &named("form-environment"));
+    leave_form(&mut app);
+    // 700 points wide.
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+    app.ask("resize 700 850");
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | http://proxy:3128");
+    to_variables(&mut app);
+    picture(&mut app, &dir, &named("env-700"));
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    app.ask("commit Nightly");
+    picture(&mut app, &dir, &named("form-700"));
+    leave_form(&mut app);
+    drop(app);
+    // A computer of 0.27: every value dotted, no eye.
+    let pair = Pair::earlier("0.27");
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(pair.there.0.join("config")).unwrap();
+    std::fs::write(pair.there.0.join("config/profiles"), "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=http://proxy:3128 ANTHROPIC_API_KEY=sk-ant-lab-0000\n").unwrap();
+    terminal_in(&pair.there, "Ingest", "Shell");
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    std::fs::write(pair.here.0.join("config/settings"), format!("theme = {theme}\n")).unwrap();
+    let mut app = window(&pair.here, now, (1360, 850));
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    open_page(&mut app);
+    holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
+    app.click("agents-account studio.claude@work");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " dotted | ");
+    to_variables(&mut app);
+    picture(&mut app, &dir, &named("env-earlier"));
+}
+
+#[test]
+fn a_value_that_looks_like_an_issued_key_is_dotted_once_it_is_kept_and_so_is_one_a_name_like_a_keys_holds() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let file = profiles_file(&host.0).replace("environment = USED=19\n", "environment = USED=19 HTTPS_PROXY=http://proxy:3128 NPM_AUTHTOKEN=npm-1\n");
+    std::fs::write(host.0.join("config/profiles"), file).unwrap();
+    let mut app = on_work(&host, now);
+    // A name with a key's word in a part of it.
+    holds(&mut app, "agents-field env-value NPM_AUTHTOKEN ", " dotted | ");
+    see(&mut app, "\nbutton agents-eye local.claude@work NPM_AUTHTOKEN ");
+    // A value typed as an issued key begins is shown while it is typed,
+    // and dotted behind an eye once it is kept, whatever its name.
+    app.click("agents-field env-name +");
+    app.ask("commit SERVICE_URL");
+    send_key(&mut app, TAB, 0);
+    app.ask("commit sk-live-123");
+    holds(&mut app, "agents-field env-value +SERVICE_URL ", " | sk-live-123");
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains(" SERVICE_URL=sk-live-123\n"));
+    holds(&mut app, "agents-field env-value SERVICE_URL ", " dotted | ");
+    see(&mut app, "\nbutton agents-eye local.claude@work SERVICE_URL ");
+    assert!(!app.scene().contains("sk-live-123") && !app.scene().contains("npm-1"), "{}", app.scene());
+    // Its eye shows it.
+    app.click("button agents-eye local.claude@work SERVICE_URL");
+    holds(&mut app, "agents-field env-value SERVICE_URL ", " | sk-live-123");
+}
+
+#[test]
+fn a_profile_that_signs_in_separately_is_given_a_folder_that_is_not_on_the_disk_already() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    // The folders profiles removed since left, perhaps signed in as someone
+    // else.
+    for left in ["claude-solo", "claude-nightly"] {
+        std::fs::create_dir_all(host.0.join(".config/moonship/homes").join(left)).unwrap();
+    }
+    std::fs::write(host.0.join("config/profiles"), format!("{}\n[claude@nightly]\nname = Nightly\n", profiles_file(&host.0))).unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    // Made in the form.
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-new ");
+    app.ask("commit Solo");
+    app.click("button agents-new-sign-in local.own");
+    holds(&mut app, "button agents-form-add ", " | Add and sign in…");
+    let add = line(&mut app, "button agents-form-add ");
+    app.click(&add.split(' ').take(3).collect::<Vec<_>>().join(" "));
+    until(|| profiles_file(&host.0).contains("\n[claude@solo]\nname = Solo\nhome = ~/.config/moonship/homes/claude-solo-2\n"));
+    until(|| !app.scene().contains("\nagents page "));
+    // And from a profile's detail.
+    open_page(&mut app);
+    holds(&mut app, "agents-account local.claude@nightly ", " | Claude Code · Nightly | ");
+    app.click("agents-account local.claude@nightly");
+    see(&mut app, "\nbutton agents-own-login local.claude@nightly ");
+    settled(&mut app);
+    app.click("button agents-own-login local.claude@nightly");
+    until(|| profiles_file(&host.0).contains("\n[claude@nightly]\nname = Nightly\nhome = ~/.config/moonship/homes/claude-nightly-2\n"));
+}
+
+#[test]
+fn a_sign_in_a_variable_of_the_environment_moves_says_so_with_its_folder_and_offers_no_way_that_would_not_change_it() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let more = "\n[claude@moved]\nname = Moved\nenvironment = CLAUDE_CONFIG_DIR=/srv/moved\n\n[claude@shell]\nname = Shell\nenvironment = HOME=/srv/shell\n\n[claude@both]\nname = Both\nhome = ~/.config/moonship/homes/claude-both\nenvironment = HOME=/srv/both\n";
+    std::fs::write(host.0.join("config/profiles"), format!("{}{more}", profiles_file(&host.0))).unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@both ");
+    let ways = |app: &mut App, id: &str| lines(app, &format!("button agents-own-login local.{id} ")).len() + lines(app, &format!("button agents-shared-login local.{id} ")).len();
+    // Its agent's variable comes after the home: it signs in where that
+    // says, apart, and a home would change nothing.
+    app.click("agents-account local.claude@moved");
+    holds(&mut app, "agents-says local.claude@moved ", " | Signs in separately");
+    holds(&mut app, "agents-says local.claude@moved ", " | Set by CLAUDE_CONFIG_DIR in its environment ·");
+    holds(&mut app, "agents-says local.claude@moved ", " | /srv/moved");
+    see(&mut app, "\nbutton agents-sign-in local.claude@moved ");
+    assert_eq!(ways(&mut app, "claude@moved"), 0, "{}", app.scene());
+    // HOME moves it where it has no home of its own.
+    app.click("agents-account local.claude@shell");
+    holds(&mut app, "agents-says local.claude@shell ", " | Signs in separately");
+    holds(&mut app, "agents-says local.claude@shell ", " | Set by HOME in its environment ·");
+    holds(&mut app, "agents-says local.claude@shell ", " | /srv/shell/.claude");
+    assert_eq!(ways(&mut app, "claude@shell"), 0, "{}", app.scene());
+    // Where it has one, the home is where it signs in; back to the usual
+    // one it would not go, as HOME would move it then.
+    app.click("agents-account local.claude@both");
+    holds(&mut app, "agents-says local.claude@both ", " | Signs in separately");
+    holds(&mut app, "agents-says local.claude@both ", "/claude-both");
+    assert!(!app.scene().contains("Set by HOME"), "{}", app.scene());
+    assert_eq!(ways(&mut app, "claude@both"), 0, "{}", app.scene());
+    // One that only shares keeps its way to its own sign-in.
+    app.click("agents-account local.claude");
+    see(&mut app, "\nbutton agents-own-login local.claude ");
 }

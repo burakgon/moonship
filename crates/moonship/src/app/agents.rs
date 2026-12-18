@@ -18,6 +18,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod environment;
 pub mod limits;
 mod page;
 pub mod usage;
@@ -486,9 +487,12 @@ pub enum Control {
     Add,
     /// The program a profile runs, while it is changed.
     Program,
-    /// The value of a variable, and the name of one being added.
+    /// The variables as a whole: one taken away, or what the form's
+    /// computer refused of them.
     Variable,
-    VariableName,
+    /// The name and the value of the row of a variable, by its place.
+    EnvName(u16),
+    EnvValue(u16),
     /// The form's program, arguments, model and effort: a profile being
     /// made.
     NewProgram,
@@ -513,7 +517,8 @@ impl Control {
             Control::Add => "add",
             Control::Program => "program",
             Control::Variable => "variable",
-            Control::VariableName => "variable-name",
+            Control::EnvName(_) => "env-name",
+            Control::EnvValue(_) => "env-value",
             Control::NewProgram => "new-program",
             Control::NewArguments => "new-arguments",
             Control::NewModel => "new-model",
@@ -676,14 +681,6 @@ pub fn sign_ins(profiles: &[Profile], agent: Agent) -> Vec<(String, String)> {
     seen
 }
 
-/// A variable of the chosen profile being given a value: one of its names,
-/// or a new one, named as it is typed.
-pub struct Variable {
-    pub named: Option<String>,
-    pub name: TextField,
-    pub value: TextField,
-}
-
 pub struct Agents {
     pub sections: Vec<Section>,
     /// The computer whose tab is chosen.
@@ -699,8 +696,15 @@ pub struct Agents {
     /// The program of the chosen profile, while its row is a field.
     program: TextField,
     changing: bool,
-    /// A variable being given a value.
-    variable: Option<Variable>,
+    /// The variables of the chosen profile, or of the form, as rows; the
+    /// values its computer told; the row whose × asks; and the eyes of the
+    /// form pressed.
+    env: Vec<environment::Row>,
+    values: Option<environment::Values>,
+    env_removing: Option<usize>,
+    form_shown: Vec<String>,
+    /// What was kept last, for Saved beside it, and when.
+    saved: Option<(environment::Kept, Instant)>,
     /// The control that keys go to.
     focus: Option<Spot>,
     hover: Option<Spot>,
@@ -726,8 +730,10 @@ pub struct Agents {
     /// the one made so, for the window to open its sign-in.
     signing_after: bool,
     signing: Option<(usize, String)>,
-    /// The system's panel was asked for the folder of the form's sign-in.
+    /// The system's panel was asked for the folder of the form's sign-in,
+    /// or for the program of the form or of the chosen profile.
     pub asked_folder: bool,
+    pub asked_program: bool,
 }
 
 /// An Update or "Update N agents" that waits: its button, the section, the
@@ -744,7 +750,6 @@ const NO_NAME: &str = "A profile needs a name, as Work.";
 const NO_FOLDER: &str = "home: Give the folder it signs in with, as ~/.claude-work.";
 /// The sign-in of a folder there already, as the form's control says it.
 pub const FOLDER: &str = "folder";
-const NO_VARIABLE: &str = "A variable needs a name, as HTTPS_PROXY.";
 const OPEN_QUOTE: &str = "A quote is left open.";
 
 impl Agents {
@@ -760,7 +765,11 @@ impl Agents {
             arguments: TextField::default(),
             program: TextField::default(),
             changing: false,
-            variable: None,
+            env: Vec::new(),
+            values: None,
+            env_removing: None,
+            form_shown: Vec::new(),
+            saved: None,
             focus: None,
             hover: None,
             list_top: 0.,
@@ -775,6 +784,7 @@ impl Agents {
             signing_after: false,
             signing: None,
             asked_folder: false,
+            asked_program: false,
         };
         page.show(show);
         page
@@ -844,6 +854,7 @@ impl Agents {
             let agents: Vec<String> = section.installed().iter().map(|agent| agent.name().to_owned()).collect();
             section.connection.ask_models(&agents, waker);
         }
+        self.want_values(waker);
     }
 
     /// What the window read of a computer's list since the page opened
@@ -942,6 +953,11 @@ impl Agents {
             self.copied = None;
             came = true;
         }
+        if self.saved.as_ref().is_some_and(|(_, at)| at.elapsed() >= environment::SAVED_FOR) {
+            self.saved = None;
+            came = true;
+        }
+        came |= self.poll_values();
         for section in &mut self.sections {
             let Some(answer) = section.asking.as_ref().and_then(|rx| rx.try_recv().ok()) else { continue };
             section.asking = None;
@@ -977,11 +993,15 @@ impl Agents {
             }
         }
         self.send_next(waker);
+        self.want_values(waker);
         came
     }
 
     /// What a computer answered a change.
     fn answered(&mut self, job: Job, answer: Answer, waker: &Waker) {
+        // A variable of the profile shown: its row says what came of it.
+        let shown_here = self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab;
+        let env = matches!(job.control, Control::EnvName(_) | Control::EnvValue(_) | Control::Variable) && shown_here && job.control != Control::Add;
         let section = &mut self.sections[job.section];
         if let Some(body) = &answer.body {
             section.told(body);
@@ -997,7 +1017,8 @@ impl Agents {
                     && let Some(added) = added
                 {
                     self.adding = None;
-                    self.variable = None;
+                    self.env.clear();
+                    self.form_shown.clear();
                     self.tab = job.section;
                     self.choose(Pick::Profile(added.clone()));
                     if job.home {
@@ -1019,8 +1040,12 @@ impl Agents {
                         section.connection.ask_versions(std::slice::from_ref(&job.id), waker, true);
                     }
                 }
-                if job.control == Control::Variable && self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab && !job.shown.is_empty() {
-                    self.variable = None;
+                if matches!(job.control, Control::Name | Control::Arguments | Control::Program) && shown_here {
+                    self.saved = Some((environment::Kept::Field(job.control), Instant::now()));
+                    waker.wake_after(environment::SAVED_FOR + Duration::from_millis(5));
+                }
+                if env {
+                    self.answered_env(job.control, &job.shown, &job.words, None, waker);
                 }
             }
             // Added, but not given its own sign-in: chosen, with what was
@@ -1033,6 +1058,9 @@ impl Agents {
             }
             // What it refuses stands under its control, in its words; the
             // control shows what holds.
+            (Some(why), _) if env => {
+                self.answered_env(job.control, &job.shown, &job.words, Some(&why), waker);
+            }
             (Some(why), _) => {
                 if job.control == Control::Add {
                     self.signing_after = false;
@@ -1047,6 +1075,14 @@ impl Agents {
                     self.focus = match control {
                         Control::NewModel | Control::NewEffort => Some(Spot::Select(control)),
                         Control::Add | Control::NewProgram | Control::NewArguments | Control::NewHome => Some(Spot::Field(control)),
+                        // Under the row of the variable it names.
+                        Control::Variable => {
+                            let why = self.form_refusal().map(|(_, why)| why).unwrap_or_default();
+                            self.refused = None;
+                            self.form_env_refusal(&why);
+                            let at = self.env.iter().position(|row| row.refused.is_some()).unwrap_or_else(|| self.empty_row());
+                            Some(Spot::Field(Control::EnvName(at as u16)))
+                        }
                         _ => self.focus.take(),
                     };
                 }
@@ -1128,7 +1164,8 @@ impl Agents {
             self.detail_top = 0.;
             self.removing = None;
             self.changing = false;
-            self.variable = None;
+            self.env.clear();
+            self.env_removing = None;
             self.finishing = self.finishing.take().filter(|id| Pick::Profile(id.clone()) == pick);
         }
         self.chosen = Some(pick);
@@ -1162,11 +1199,13 @@ impl Agents {
     /// The fields show what the chosen account holds, where they do not
     /// hold the keys nor a change on its way.
     fn refill(&mut self) {
+        self.refill_env();
         let Some(profile) = self.chosen_profile().cloned() else { return };
-        if self.focus != Some(Spot::Field(Control::Name)) && self.on_its_way(Control::Name).is_none() && self.name.value != profile.name {
+        // A field refused keeps what was typed, to be put right.
+        if self.focus != Some(Spot::Field(Control::Name)) && self.on_its_way(Control::Name).is_none() && self.refusal(Control::Name).is_none() && self.name.value != profile.name {
             self.name = TextField::new(profile.name.clone(), false);
         }
-        if self.focus != Some(Spot::Field(Control::Arguments)) && self.on_its_way(Control::Arguments).is_none() && self.arguments.value != profile.arguments {
+        if self.focus != Some(Spot::Field(Control::Arguments)) && self.on_its_way(Control::Arguments).is_none() && self.refusal(Control::Arguments).is_none() && self.arguments.value != profile.arguments {
             self.arguments = TextField::new(profile.arguments.clone(), false);
         }
     }
@@ -1178,10 +1217,11 @@ impl Agents {
         // A program or a variable refused keeps what was typed, and the keys,
         // to be put right.
         if let Some(Spot::Field(control)) = &focus
-            && (self.refusal(*control).is_none() || matches!(control, Control::Program | Control::Variable | Control::VariableName))
+            && (self.refusal(*control).is_none() || matches!(control, Control::Program | Control::Name | Control::Arguments | Control::EnvName(_) | Control::EnvValue(_)))
         {
             self.focus = focus;
         }
+        self.refill_env();
     }
 
     /// The field of a control.
@@ -1191,8 +1231,8 @@ impl Agents {
             Control::Arguments => Some(&mut self.arguments),
             Control::Add => self.adding.as_mut().map(|adding| &mut adding.name),
             Control::Program => Some(&mut self.program),
-            Control::Variable => self.variable.as_mut().map(|variable| &mut variable.value),
-            Control::VariableName => self.variable.as_mut().map(|variable| &mut variable.name),
+            Control::EnvName(at) => self.env.get_mut(usize::from(at)).map(|row| &mut row.name),
+            Control::EnvValue(at) => self.env.get_mut(usize::from(at)).map(|row| &mut row.value),
             Control::NewProgram => self.adding.as_mut().map(|adding| &mut adding.program),
             Control::NewArguments => self.adding.as_mut().map(|adding| &mut adding.arguments),
             Control::NewHome => self.adding.as_mut().map(|adding| &mut adding.home),
@@ -1207,8 +1247,8 @@ impl Agents {
             Control::Arguments => Some(&self.arguments),
             Control::Add => self.adding.as_ref().map(|adding| &adding.name),
             Control::Program => Some(&self.program),
-            Control::Variable => self.variable.as_ref().map(|variable| &variable.value),
-            Control::VariableName => self.variable.as_ref().map(|variable| &variable.name),
+            Control::EnvName(at) => self.env.get(usize::from(at)).map(|row| &row.name),
+            Control::EnvValue(at) => self.env.get(usize::from(at)).map(|row| &row.value),
             Control::NewProgram => self.adding.as_ref().map(|adding| &adding.program),
             Control::NewArguments => self.adding.as_ref().map(|adding| &adding.arguments),
             Control::NewHome => self.adding.as_ref().map(|adding| &adding.home),
@@ -1226,34 +1266,28 @@ impl Agents {
 
     /// Keeps what was typed in the field of `control`, as Return or leaving
     /// it does: sent where it differs from what the account holds; what
-    /// cannot be sent is said under it, and the field shows what holds.
-    pub fn keep(&mut self, control: Control, waker: &Waker) {
+    /// cannot be sent is said under it, and the field keeps what was typed.
+    /// Whether it was kept, or there was nothing to keep.
+    pub fn keep(&mut self, control: Control, waker: &Waker) -> bool {
+        if matches!(control, Control::EnvName(_) | Control::EnvValue(_)) {
+            return self.keep_env(control, waker);
+        }
         // The form keeps what is typed in it until it is added.
         if self.adding.is_some() {
-            match control {
-                Control::VariableName => self.focus = Some(Spot::Field(Control::Variable)),
-                Control::Variable => self.keep_form_variable(),
-                _ => {}
-            }
-            return;
+            return true;
         }
-        let Some(profile) = self.chosen_profile().cloned() else { return };
-        match control {
-            Control::Program => return self.keep_program(&profile.id, waker),
-            Control::VariableName => {
-                self.focus = Some(Spot::Field(Control::Variable));
-                return;
-            }
-            Control::Variable => return self.keep_variable(&profile.id, waker),
-            _ => {}
+        let Some(profile) = self.chosen_profile().cloned() else { return true };
+        if control == Control::Program {
+            self.keep_program(&profile.id, waker);
+            return true;
         }
         let (value, held) = match control {
             Control::Name => (self.name.value.trim().to_owned(), profile.name.clone()),
             Control::Arguments => (self.arguments.value.trim().to_owned(), profile.arguments.clone()),
-            _ => return,
+            _ => return true,
         };
         if value == held.trim() {
-            return;
+            return true;
         }
         let refused = match control {
             Control::Name if value.is_empty() => Some(NO_NAME),
@@ -1262,11 +1296,11 @@ impl Agents {
         };
         if let Some(why) = refused {
             self.refused = Some((self.tab, profile.id.clone(), control, why.to_owned()));
-            self.restore(control);
-            return;
+            return false;
         }
         let words = vec![vec!["set".to_owned(), profile.id.clone(), control.word().to_owned(), value.clone()]];
         self.queue(&profile.id, control, words, false, value, waker);
+        true
     }
 
     /// Sets the program typed, where it is another than the one the
@@ -1276,57 +1310,34 @@ impl Agents {
         let value = self.program.value.trim().to_owned();
         if value == held {
             self.changing = false;
-            self.focus = None;
+            self.forget_refused(Control::Program);
             return;
         }
         let words = vec![vec!["set".to_owned(), id.to_owned(), "program".to_owned(), value.clone()]];
         self.queue(id, Control::Program, words, false, value, waker);
     }
 
-    /// Gives the variable typed its value, on that computer alone.
-    fn keep_variable(&mut self, id: &str, waker: &Waker) {
-        let Some(variable) = &self.variable else { return };
-        let name = variable.named.clone().unwrap_or_else(|| variable.name.value.trim().to_owned());
-        if name.is_empty() {
-            self.refused = Some((self.tab, id.to_owned(), Control::Variable, NO_VARIABLE.to_owned()));
-            self.focus = Some(Spot::Field(Control::VariableName));
+    /// The program the system's panel answered, where the page asked for
+    /// one: in the form, its field holds it; in the detail it is set, as
+    /// Return sets what is typed.
+    pub fn program_chosen(&mut self, path: Option<String>, waker: &Waker) {
+        if !std::mem::take(&mut self.asked_program) {
             return;
         }
-        let words = vec![vec!["set".to_owned(), id.to_owned(), "variable".to_owned(), format!("{name}={}", variable.value.value)]];
-        self.queue(id, Control::Variable, words, false, name, waker);
-    }
-
-    /// The form's variable typed, with its value: it is said in the request
-    /// that makes the profile.
-    fn keep_form_variable(&mut self) {
-        let Some(variable) = self.variable.take() else { return };
-        let name = variable.named.clone().unwrap_or_else(|| variable.name.value.trim().to_owned());
-        if name.is_empty() || name.contains(['=', ' ']) {
-            self.refused = Some((self.tab, String::new(), Control::Add, format!("variable: {NO_VARIABLE}")));
-            self.variable = Some(variable);
-            self.focus = Some(Spot::Field(Control::VariableName));
+        let Some(path) = path else { return };
+        let shown = self.section().map_or_else(|| path.clone(), |section| section.shown(&path));
+        if let Some(adding) = &mut self.adding {
+            adding.program = TextField::new(shown, false);
+            adding.asked = false;
+            self.focus = Some(Spot::Field(Control::NewProgram));
+            self.forget_refused(Control::Add);
             return;
         }
-        if let Some(adding) = &mut self.adding {
-            let value = variable.value.value.clone();
-            match adding.added.iter_mut().find(|(known, _)| *known == name) {
-                Some(added) => added.1 = value,
-                None => adding.added.push((name, value)),
-            }
-            adding.asked = false;
-        }
-        self.forget_refused(Control::Add);
-        self.focus = Some(Spot::AddVariable);
-    }
-
-    /// Takes a variable away from the form: one typed there, or one of the
-    /// profile it is like.
-    fn unset_form(&mut self, name: &str) {
-        if let Some(adding) = &mut self.adding {
-            adding.added.retain(|(known, _)| known != name);
-            adding.copied.retain(|known| known != name);
-            adding.asked = false;
-        }
+        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
+        self.program = TextField::new(shown, false);
+        self.changing = true;
+        self.focus = None;
+        self.keep_program(&id, waker);
     }
 
     /// The Program row of the chosen profile becomes a field holding the
@@ -1339,25 +1350,6 @@ impl Agents {
         self.focus = Some(Spot::Field(Control::Program));
     }
 
-    /// Asks for a new value of the variable `named` of the chosen profile,
-    /// which is never shown, or for the name and value of another.
-    pub fn ask_variable(&mut self, named: Option<String>) {
-        let control = if named.is_some() { Control::Variable } else { Control::VariableName };
-        self.variable = Some(Variable { named, name: TextField::default(), value: TextField::default() });
-        self.forget_refused(Control::Variable);
-        self.focus = Some(Spot::Field(control));
-    }
-
-    /// Takes the variable `name` away from the chosen profile.
-    pub fn unset(&mut self, name: &str, waker: &Waker) {
-        if self.adding.is_some() {
-            return self.unset_form(name);
-        }
-        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
-        let words = vec![vec!["set".to_owned(), id.clone(), "variable".to_owned(), name.to_owned()]];
-        self.queue(&id, Control::Variable, words, false, String::new(), waker);
-    }
-
     fn forget_refused(&mut self, control: Control) {
         if self.refused.as_ref().is_some_and(|(.., at, _)| *at == control) {
             self.refused = None;
@@ -1366,6 +1358,10 @@ impl Agents {
 
     /// Gives the field of `control` back what the account holds.
     pub fn restore(&mut self, control: Control) {
+        self.forget_refused(control);
+        if matches!(control, Control::EnvName(_) | Control::EnvValue(_)) {
+            return self.restore_env(control);
+        }
         let Some(profile) = self.chosen_profile().cloned() else { return };
         match control {
             Control::Name => self.name = TextField::new(profile.name.clone(), false),
@@ -1374,10 +1370,7 @@ impl Agents {
                 self.changing = false;
                 self.forget_refused(Control::Program);
             }
-            Control::Variable | Control::VariableName => {
-                self.variable = None;
-                self.forget_refused(Control::Variable);
-            }
+            Control::EnvName(_) | Control::EnvValue(_) => self.restore_env(control),
             _ => {}
         }
     }
@@ -1429,6 +1422,13 @@ impl Agents {
     /// or the agent's usual one again.
     pub fn own_login(&mut self, id: &str, own: bool, waker: &Waker) {
         let Some(section) = self.section() else { return };
+        // A computer that signs one in by its words chooses the folder: one
+        // no other profile has and that is not on its disk already.
+        if own && section.setup {
+            let words = vec![vec!["set".to_owned(), id.to_owned(), "sign-in".to_owned(), "own".to_owned()]];
+            self.queue(id, Control::Home, words, false, home_for(id), waker);
+            return;
+        }
         let profiles = section.profiles.as_deref().unwrap_or_default();
         let home = if own { home_for(id) } else { String::new() };
         if let Some(owner) = home_of(profiles, &home, id) {
@@ -1467,7 +1467,9 @@ impl Agents {
         let setup = section.setup;
         self.removing = None;
         self.changing = false;
-        self.variable = None;
+        self.env.clear();
+        self.env_removing = None;
+        self.form_shown.clear();
         // Where its computer makes one whole, the first sign-in of the agent
         // is chosen, as drawn; on one of before, a sign-in of its own, as
         // ever.
@@ -1477,6 +1479,7 @@ impl Agents {
         self.adding = Some(adding);
         self.forget_refused(Control::Add);
         self.focus = Some(Spot::Field(Control::Add));
+        self.refill_env();
     }
 
     /// The first sign-in of `agent` on the chosen computer.
@@ -1506,6 +1509,7 @@ impl Agents {
             adding.opened = adding.said();
         }
         self.detail_top = 0.;
+        self.refill_env();
     }
 
     /// Whose sign-in the form's profile uses: `own`, or the first profile
@@ -1571,11 +1575,15 @@ impl Agents {
                 self.focus = Some(page::Spot::Field(Control::Add));
             }
         }
+        self.refill_env();
     }
 
     pub fn cancel_add(&mut self) {
         self.adding = None;
         self.focus = None;
+        self.env.clear();
+        self.env_removing = None;
+        self.form_shown.clear();
         if self.refused.as_ref().is_some_and(|(.., control, _)| *control == Control::Add) {
             self.refused = None;
         }
@@ -1584,11 +1592,6 @@ impl Agents {
     /// The id an add of `name` is likely given.
     fn guess(agent: Agent, name: &str) -> String {
         format!("{}@{}", agent.name(), slug_of(name))
-    }
-
-    /// The folder the form proposes for the own sign-in of what it adds.
-    pub fn proposed(adding: &Adding) -> String {
-        home_for(&Self::guess(adding.agent, &adding.name.value))
     }
 
     /// Adds what the form says: a name, and a sign-in of its own where it

@@ -1396,7 +1396,16 @@ impl Viewer {
         let mut section = agents_card::section(&self.connection, bar);
         let ids = section.ids();
         let connection = &self.connection;
-        if self.updates.tell(connection.name(), std::mem::take(&mut section.updating), self.key, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
+        // Those this window opened, followed by their numbers, however
+        // soon they ended.
+        let mut running = std::mem::take(&mut section.updating);
+        let ended = |id: u32| bar.terminal_facts(id).map(|facts| facts.exited.is_some() || facts.title == crate::versions::ENDED);
+        for name in self.updates.following(connection.name(), ended, now) {
+            if !running.contains(&name) {
+                running.push(name);
+            }
+        }
+        if self.updates.tell(connection.name(), running, self.key, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
             connection.ask_versions(&ids, &view.waker(), false);
         }
         section.updating = self.updates.updating();
@@ -3865,6 +3874,8 @@ impl Viewer {
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
+            // Lines pasted at once, each `\n` a line's end.
+            ["paste-lines", ..] => reply(view.paste(&line.split_once(' ').map_or("", |(_, text)| text).replace("\\n", "\n"))),
             // A picture on the pasteboard, alone, from a PNG file, and Paste.
             ["paste-picture", ..] => reply(std::fs::read(line.split_once(' ').map_or("", |(_, path)| path)).map_err(|e| e.to_string()).and_then(|png| view.paste_picture(&png))),
             ["paste-file", ..] => reply(view.paste_file(line.split_once(' ').map_or("", |(_, path)| path))),
@@ -3954,6 +3965,11 @@ impl Viewer {
             // As the system's panel answers a folder the Agents page asked for.
             ["agents-folder", path] => {
                 self.handle(view, Event::Folder(Some((*path).to_owned())));
+                reply(Ok(()));
+            }
+            // As the system's panel answers a program the page asked for.
+            ["agents-program", path] => {
+                self.handle(view, Event::Files(vec![(*path).to_owned()]));
                 reply(Ok(()));
             }
             ["agents-arguments", id] => {

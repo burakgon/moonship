@@ -1,0 +1,804 @@
+//! A profile's environment on the Agents page: a row for each variable, its
+//! name and its value in two fields, and always an empty row at the end to
+//! type the next one in. The values come from the profile's computer, asked
+//! for the profile whose detail is shown alone: where a name looks like a
+//! key's its value is dotted until its eye is pressed, which asks for that
+//! one alone. A computer of before 0.28 tells no value: there every row is
+//! dotted, has no eye, and its name is no field.
+use super::{Agents, Control, flag, page::Spot};
+use crate::app::{connection::Connection, projects::{array, text}, text_field::TextField};
+use crate::profiles::{hidden, looks_secret};
+use desktop::window::Waker;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// What stands in a field whose value is not shown.
+pub const DOTS: &str = "••••••••••••";
+/// What is said under the rows.
+pub const NOTE: &str = "Set for every start of this profile. Paste NAME=value or a whole .env file into a name.";
+const NO_NAME: &str = "A variable needs a name, as HTTPS_PROXY.";
+/// How long Saved stands beside a field its computer took.
+pub const SAVED_FOR: Duration = Duration::from_secs(2);
+
+/// A variable, as a row.
+#[derive(Clone, Debug, Default)]
+pub struct Row {
+    /// Its name as its computer holds it, or the form: none for a row being
+    /// typed, the empty one at the end or one pasted that was refused.
+    pub held: Option<String>,
+    pub name: TextField,
+    pub value: TextField,
+    /// Why its computer refused what it says, which stands under it.
+    pub refused: Option<String>,
+}
+
+impl Row {
+    fn typed() -> Row {
+        Row::default()
+    }
+
+    fn of(name: &str) -> Row {
+        Row { held: Some(name.to_owned()), name: TextField::new(name.to_owned(), false), ..Row::default() }
+    }
+
+    /// Whether nothing is typed in it.
+    fn empty(&self) -> bool {
+        self.held.is_none() && self.name.value.trim().is_empty() && self.value.value.is_empty() && self.refused.is_none()
+    }
+}
+
+/// An answer of the profile's computer on its way.
+type Answer = mpsc::Receiver<Result<String, String>>;
+
+/// What the computer of the profile shown told of its variables' values.
+pub struct Values {
+    pub section: usize,
+    pub id: String,
+    /// By name: its value, none where it is hidden.
+    pub told: Vec<(String, Option<String>)>,
+    /// The names it was asked with last; and the answer on its way.
+    asked: Vec<String>,
+    asking: Option<Answer>,
+    /// Values asked alone, by name; whether its eye shows it once told,
+    /// as one asked by its eye is.
+    one: Vec<(String, Answer, bool)>,
+    /// Its computer tells none: one of before 0.28.
+    pub earlier: bool,
+    /// The names whose eye is pressed.
+    pub shown: Vec<String>,
+}
+
+#[cfg(test)]
+impl Values {
+    /// Values told of the profile `id` of the section `section`, as its
+    /// computer's answer gives them.
+    pub(super) fn told(section: usize, id: &str, told: Vec<(String, Option<String>)>) -> Self {
+        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, one: Vec::new(), earlier: false, shown: Vec::new() }
+    }
+}
+
+/// Which of a row's two fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Half {
+    Name,
+    Value,
+}
+
+/// What Saved stands beside: a field of the page, or a variable's half.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kept {
+    Field(Control),
+    Variable(String, Half),
+}
+
+/// Asks `connection` for what `words` of profiles answer, on a thread of
+/// its own; the waker wakes the window once it is told.
+fn ask(connection: Connection, words: Vec<String>, waker: &Waker) -> Answer {
+    let (tx, rx) = mpsc::channel();
+    let waker = waker.clone();
+    let asked = std::thread::Builder::new().name("profile-values".into()).spawn(move || {
+        let _ = tx.send(connection.profiles(&words));
+        waker.wake();
+    });
+    if asked.is_err() {
+        let (tx, failed) = mpsc::channel();
+        let _ = tx.send(Err("Could not ask the computer.".to_owned()));
+        return failed;
+    }
+    rx
+}
+
+/// The variables a paste into a name gives, each a name and its value: one
+/// `NAME=value` or a whole `.env` file, a line each. `export ` in front is
+/// dropped, lines that are empty or begin with `#` are skipped, and one
+/// pair of quotes around a value is taken off. None where it is a name, a
+/// line without `=`, to be pasted as it is.
+pub fn pasted(words: &str) -> Option<Vec<(String, String)>> {
+    let lines: Vec<&str> = words.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
+    if lines.len() < 2 && !lines.first().is_some_and(|line| line.contains('=')) {
+        return None;
+    }
+    let unquoted = |value: &str| -> String {
+        for quote in ['"', '\''] {
+            if let Some(inner) = value.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote)) {
+                return inner.to_owned();
+            }
+        }
+        value.to_owned()
+    };
+    Some(
+        lines
+            .into_iter()
+            .map(|line| line.strip_prefix("export ").map_or(line, str::trim_start))
+            .map(|line| match line.split_once('=') {
+                Some((name, value)) => (name.trim().to_owned(), unquoted(value.trim())),
+                None => (line.to_owned(), String::new()),
+            })
+            .collect(),
+    )
+}
+
+/// The values an answer to `values` tells, by name: none where hidden.
+fn told_values(body: &str) -> Option<Vec<(String, Option<String>)>> {
+    let root = crate::json::parse(body)?;
+    let listed = array(&root, "values")?;
+    Some(
+        listed
+            .iter()
+            .filter_map(|v| {
+                let name = text(v, "name").filter(|name| !name.is_empty())?;
+                let value = if flag(body, v, "hidden") { None } else { text(v, "value") };
+                Some((name, value))
+            })
+            .collect(),
+    )
+}
+
+impl Agents {
+    /// The names the rows are of, once each: the form's, or the chosen
+    /// profile's.
+    pub(super) fn env_names(&self) -> Vec<String> {
+        let listed = match &self.adding {
+            Some(adding) => adding.variables(),
+            None => self.chosen_profile().map(|profile| profile.environment.clone()).unwrap_or_default(),
+        };
+        let mut names: Vec<String> = Vec::new();
+        for name in listed {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// The values told of the profile shown, where they are of it.
+    fn values_of_chosen(&self) -> Option<&Values> {
+        let id = self.chosen_id()?;
+        self.values.as_ref().filter(|values| values.section == self.tab && values.id == id)
+    }
+
+    /// Whether the rows can say values: the form's always, a profile's
+    /// where its computer told them.
+    pub(super) fn tells_values(&self) -> bool {
+        self.adding.is_some() || self.values_of_chosen().is_some_and(|values| !values.earlier && values.asking.is_none())
+    }
+
+    /// The value of the variable `name` as it is known: typed in the form,
+    /// or told by its computer.
+    pub(super) fn known_value(&self, name: &str) -> Option<String> {
+        match &self.adding {
+            Some(adding) => adding.added.iter().rev().find(|(known, _)| known == name).map(|(_, value)| value.clone()),
+            None => self.values_of_chosen()?.told.iter().find(|(known, _)| known == name)?.1.clone(),
+        }
+    }
+
+    /// Whether the eye of `name` is pressed.
+    fn eye_open(&self, name: &str) -> bool {
+        match &self.adding {
+            Some(_) => self.form_shown.iter().any(|shown| shown == name),
+            None => self.values_of_chosen().is_some_and(|values| values.shown.iter().any(|shown| shown == name)),
+        }
+    }
+
+    /// Whether the value of `name` is hidden behind an eye: its name looks
+    /// like a key's, its value as it is known begins as an issued key's, or
+    /// its computer told it as hidden.
+    pub(super) fn secret(&self, name: &str) -> bool {
+        let told_hidden = self.adding.is_none() && self.values_of_chosen().is_some_and(|values| !values.earlier && values.told.iter().any(|(known, value)| known == name && value.is_none()));
+        looks_secret(name) || told_hidden || self.known_value(name).is_some_and(|value| hidden(name, &value))
+    }
+
+    /// Whether the value of the row `at` is drawn as dots: it is a key's
+    /// and its eye is not pressed, or its value is not known. What is typed
+    /// is shown while it is typed; once kept it follows the rule.
+    pub(super) fn dotted(&self, at: usize) -> bool {
+        let Some(row) = self.env.get(at) else { return false };
+        let Some(name) = &row.held else { return false };
+        if self.focus == Some(Spot::Field(Control::EnvValue(at as u16))) || row.refused.is_some() {
+            return false;
+        }
+        self.known_value(name).is_none() || (self.secret(name) && !self.eye_open(name))
+    }
+
+    /// Whether the row `at` has an eye: its name looks like a key's, and its
+    /// value can be told. With it, whether it is pressed.
+    pub(super) fn eye(&self, at: usize) -> Option<bool> {
+        let name = self.env.get(at)?.held.as_ref()?;
+        let can = self.secret(name) && self.tells_values() && (self.adding.is_none() || self.known_value(name).is_some());
+        can.then(|| self.eye_open(name))
+    }
+
+    /// Whether the name of the row `at` is a field: not where its computer
+    /// tells no value, nor in the form where it is of the profile it is
+    /// like, whose value it does not know.
+    pub(super) fn name_editable(&self, at: usize) -> bool {
+        let Some(row) = self.env.get(at) else { return false };
+        match (&row.held, &self.adding) {
+            (None, _) => true,
+            (Some(name), Some(_)) => self.known_value(name).is_some(),
+            (Some(_), None) => self.tells_values(),
+        }
+    }
+
+    /// The row whose field `control` is, and which half.
+    pub(super) fn env_field(control: Control) -> Option<(usize, Half)> {
+        match control {
+            Control::EnvName(at) => Some((usize::from(at), Half::Name)),
+            Control::EnvValue(at) => Some((usize::from(at), Half::Value)),
+            _ => None,
+        }
+    }
+
+    /// Whether the value of the row `at` is typed in the detail, where it is
+    /// not what its computer holds: Return saves it.
+    pub(super) fn typing_value(&self, at: usize) -> bool {
+        let Some(row) = self.env.get(at).filter(|_| self.adding.is_none()) else { return false };
+        match &row.held {
+            Some(name) => {
+                let shown = self.known_value(name).filter(|_| !self.secret(name) || self.eye_open(name));
+                match shown {
+                    Some(shown) => row.value.value != shown,
+                    None => !row.value.value.is_empty(),
+                }
+            }
+            None => !row.value.value.is_empty(),
+        }
+    }
+
+    /// How the seam names the row `at`: by its name held; `+` for the empty
+    /// one at the end, `+NAME` for another typed.
+    pub(super) fn row_word(&self, at: usize) -> String {
+        match self.env.get(at) {
+            Some(Row { held: Some(name), .. }) => name.clone(),
+            Some(row) if at + 1 < self.env.len() => format!("+{}", row.name.value.trim()),
+            _ => "+".to_owned(),
+        }
+    }
+
+    /// Whether the field `control` of a row is the one its refusal is of:
+    /// its name, unless what was refused is its value alone.
+    pub(super) fn env_refused(&self, control: Control) -> bool {
+        let Some((at, half)) = Self::env_field(control) else { return false };
+        let Some(why) = self.env.get(at).and_then(|row| row.refused.as_deref()) else { return false };
+        let of_value = why.contains("value") && !why.contains("name");
+        (half == Half::Value) == of_value
+    }
+
+    /// Keeps an empty row at the end once the last is typed in, so that one
+    /// always stands under what is typed.
+    pub(super) fn grow_env(&mut self, control: Control) {
+        if Self::env_field(control).is_some() && self.env.last().is_none_or(|row| !row.empty()) {
+            self.env.push(Row::typed());
+        }
+    }
+
+    /// The index of the empty row at the end.
+    pub(super) fn empty_row(&self) -> usize {
+        self.env.len().saturating_sub(1)
+    }
+
+    /// Asks the profile's computer what its variables hold, where it shows
+    /// one whose computer sets profiles up and that was not asked with the
+    /// names it has now.
+    pub(super) fn want_values(&mut self, waker: &Waker) {
+        if self.adding.is_some() {
+            return;
+        }
+        let Some(profile) = self.chosen_profile().cloned() else { return };
+        let Some(section) = self.section().filter(|section| section.setup) else { return };
+        let connection = section.connection.clone();
+        let names = self.env_names();
+        if let Some(values) = &mut self.values
+            && values.section == self.tab
+            && values.id == profile.id
+        {
+            // Asked with these names, or one that cannot tell.
+            if values.earlier || values.asking.is_some() || values.asked == names {
+                return;
+            }
+            values.asked = names;
+            values.asking = Some(ask(connection, vec!["values".to_owned(), profile.id.clone()], waker));
+            return;
+        }
+        let asking = Some(ask(connection, vec!["values".to_owned(), profile.id.clone()], waker));
+        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, one: Vec::new(), earlier: false, shown: Vec::new() });
+    }
+
+    /// Takes what came of the values asked; whether anything did.
+    pub(super) fn poll_values(&mut self) -> bool {
+        let Some(values) = &mut self.values else { return false };
+        let mut came = false;
+        if let Some(answer) = values.asking.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            values.asking = None;
+            came = true;
+            match answer.ok().as_deref().and_then(told_values) {
+                Some(told) => {
+                    // What was asked alone and told since stays.
+                    let mut told = told;
+                    for (name, value) in &mut told {
+                        if value.is_none()
+                            && let Some((_, known)) = values.told.iter().find(|(known, _)| known == name)
+                        {
+                            value.clone_from(known);
+                        }
+                    }
+                    values.told = told;
+                }
+                // One of before does not know the question: dotted, no eye.
+                None => values.earlier = true,
+            }
+        }
+        let mut at = 0;
+        while at < values.one.len() {
+            match values.one[at].1.try_recv() {
+                Ok(answer) => {
+                    let (name, _, show) = values.one.remove(at);
+                    came = true;
+                    let value = answer.ok().and_then(|body| crate::json::parse(&body).and_then(|root| text(&root, "value")));
+                    if let Some(value) = value {
+                        match values.told.iter_mut().find(|(known, _)| *known == name) {
+                            Some(known) => known.1 = Some(value),
+                            None => values.told.push((name.clone(), Some(value))),
+                        }
+                        if show && !values.shown.contains(&name) {
+                            values.shown.push(name);
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => at += 1,
+                Err(mpsc::TryRecvError::Disconnected) => drop(values.one.remove(at)),
+            }
+        }
+        if came {
+            self.refill_env();
+        }
+        came
+    }
+
+    /// The eye of the row `at`: a press shows its value, asked of its
+    /// computer where it is not known; another hides it.
+    pub(super) fn press_eye(&mut self, at: usize, waker: &Waker) {
+        let Some(name) = self.env.get(at).and_then(|row| row.held.clone()) else { return };
+        if self.adding.is_some() {
+            match self.form_shown.iter().position(|shown| *shown == name) {
+                Some(open) => drop(self.form_shown.remove(open)),
+                None => self.form_shown.push(name),
+            }
+            self.refill_env();
+            return;
+        }
+        let known = self.known_value(&name).is_some();
+        let connection = self.section().map(|section| section.connection.clone());
+        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
+        let tab = self.tab;
+        let Some(values) = self.values.as_mut().filter(|values| values.section == tab && values.id == id) else { return };
+        if let Some(open) = values.shown.iter().position(|shown| *shown == name) {
+            values.shown.remove(open);
+        } else if known {
+            values.shown.push(name);
+        } else if let Some(connection) = connection
+            && !values.one.iter().any(|(asked, ..)| *asked == name)
+        {
+            let rx = ask(connection, vec!["value".to_owned(), id, name.clone()], waker);
+            values.one.push((name, rx, true));
+        }
+        self.refill_env();
+    }
+
+    /// The rows anew from the names, as they are held, keeping what is
+    /// typed: a field with the keys, a row refused, a row being typed; and
+    /// an empty row at the end.
+    pub(super) fn refill_env(&mut self) {
+        let names = self.env_names();
+        // The row with the keys, by what it is, to find it again.
+        let focused = match self.focus {
+            Some(Spot::Field(control)) => Self::env_field(control).map(|(at, half)| (self.row_key(at), half)),
+            _ => None,
+        };
+        let removing = self.env_removing.map(|at| self.row_key(at));
+        let old = std::mem::take(&mut self.env);
+        let (mut held, mut typed): (Vec<Row>, Vec<Row>) = old.into_iter().partition(|row| row.held.is_some());
+        let mut rows: Vec<Row> = Vec::new();
+        for name in &names {
+            let row = match held.iter().position(|row| row.held.as_deref() == Some(name)) {
+                Some(at) => held.remove(at),
+                None => Row::of(name),
+            };
+            rows.push(row);
+        }
+        typed.retain(|row| !row.empty());
+        rows.extend(typed);
+        rows.push(Row::typed());
+        self.env = rows;
+        // Where the keys were, and the question.
+        if let Some((key, half)) = focused {
+            let at = self.find_row(&key).unwrap_or_else(|| self.empty_row()) as u16;
+            self.focus = Some(Spot::Field(if half == Half::Name { Control::EnvName(at) } else { Control::EnvValue(at) }));
+        }
+        self.env_removing = removing.and_then(|key| self.find_row(&key));
+        // Each field that has not the keys shows what is held.
+        let on_its_way: Vec<String> = self.env_on_its_way();
+        for at in 0..self.env.len() {
+            let Some(name) = self.env[at].held.clone() else { continue };
+            if self.env[at].refused.is_some() || on_its_way.contains(&name) {
+                continue;
+            }
+            if self.focus != Some(Spot::Field(Control::EnvName(at as u16))) && self.env[at].name.value != name {
+                self.env[at].name = TextField::new(name.clone(), false);
+            }
+            if self.focus != Some(Spot::Field(Control::EnvValue(at as u16))) {
+                let shown = self.known_value(&name).filter(|_| !self.secret(&name) || self.eye_open(&name)).unwrap_or_default();
+                if self.env[at].value.value != shown {
+                    self.env[at].value = TextField::new(shown, false);
+                }
+            }
+        }
+    }
+
+    /// What tells a row from the others: its name held, or its place among
+    /// the rows typed.
+    fn row_key(&self, at: usize) -> Result<String, usize> {
+        match self.env.get(at).and_then(|row| row.held.clone()) {
+            Some(name) => Ok(name),
+            None => Err(self.env.iter().take(at).filter(|row| row.held.is_none()).count()),
+        }
+    }
+
+    fn find_row(&self, key: &Result<String, usize>) -> Option<usize> {
+        match key {
+            Ok(name) => self.env.iter().position(|row| row.held.as_ref() == Some(name)),
+            Err(nth) => self.env.iter().enumerate().filter(|(_, row)| row.held.is_none()).nth(*nth).map(|(at, _)| at),
+        }
+    }
+
+    /// The names of the variables whose change is on its way.
+    pub(super) fn env_on_its_way(&self) -> Vec<String> {
+        let Some(id) = self.chosen_id() else { return Vec::new() };
+        self.sending
+            .iter()
+            .map(|(job, _)| job)
+            .chain(self.queue.iter())
+            .filter(|job| job.section == self.tab && job.id == id && matches!(job.control, Control::EnvName(_) | Control::EnvValue(_) | Control::Variable))
+            .map(|job| job.shown.clone())
+            .collect()
+    }
+
+    /// Keeps what the field `control` of a row says, as Return or leaving
+    /// it does: a name held is called anew; a value is set, and a row typed
+    /// is set with its name. In the form, the form keeps it. Whether it was
+    /// kept or nothing was to keep: a refusal says no.
+    pub(super) fn keep_env(&mut self, control: Control, waker: &Waker) -> bool {
+        let Some((at, half)) = Self::env_field(control) else { return true };
+        let Some(row) = self.env.get(at).cloned() else { return true };
+        let name = row.name.value.trim().to_owned();
+        let value = row.value.value.clone();
+        match (&row.held, half) {
+            // A name held, called anew.
+            (Some(held), Half::Name) => {
+                if name == *held {
+                    return true;
+                }
+                if self.adding.is_some() {
+                    return self.rename_in_form(at, held, &name);
+                }
+                let Some(id) = self.chosen_id().map(str::to_owned) else { return true };
+                let words = vec![vec!["rename".to_owned(), id.clone(), held.clone(), name.clone()]];
+                self.queue(&id, control, words, false, name, waker);
+                true
+            }
+            // A value held, set; dotted and left empty, it stays.
+            (Some(held), Half::Value) => {
+                let known = self.known_value(held);
+                let unchanged = match &known {
+                    Some(known) if !self.secret(held) || self.eye_open(held) => value == *known,
+                    _ => value.is_empty(),
+                };
+                if unchanged {
+                    return true;
+                }
+                self.set_variable(at, held.clone(), value, control, waker)
+            }
+            // A row typed: its name waits for its value.
+            (None, Half::Name) => true,
+            (None, Half::Value) => {
+                if name.is_empty() && value.is_empty() {
+                    return true;
+                }
+                if name.is_empty() {
+                    self.env[at].refused = Some(NO_NAME.to_owned());
+                    return false;
+                }
+                self.set_variable(at, name, value, control, waker)
+            }
+        }
+    }
+
+    /// Sets the variable `name` to `value`: on the profile's computer, or
+    /// in the form, where its name is looked at here.
+    fn set_variable(&mut self, at: usize, name: String, value: String, control: Control, waker: &Waker) -> bool {
+        if let Some(adding) = &mut self.adding {
+            if let Err(why) = crate::profiles::variable_name(&name) {
+                self.env[at].refused = Some(why);
+                return false;
+            }
+            match adding.added.iter_mut().find(|(known, _)| *known == name) {
+                Some(added) => added.1 = value,
+                None => adding.added.push((name.clone(), value)),
+            }
+            adding.asked = false;
+            self.env[at].refused = None;
+            if self.env[at].held.is_none() {
+                self.env[at] = Row::typed();
+            }
+            self.refill_env();
+            return true;
+        }
+        let Some(id) = self.chosen_id().map(str::to_owned) else { return true };
+        let words = vec![vec!["set".to_owned(), id.clone(), "variable".to_owned(), format!("{name}={value}")]];
+        self.env[at].refused = None;
+        self.queue(&id, control, words, false, name, waker);
+        self.refill_env();
+        true
+    }
+
+    /// A variable of the form called anew, with its value.
+    fn rename_in_form(&mut self, at: usize, held: &str, name: &str) -> bool {
+        let refused = match name {
+            "" => Some(NO_NAME.to_owned()),
+            _ if self.env_names().iter().any(|known| known == name) => Some(format!("{name} is set already: give it its value in its own row")),
+            _ => crate::profiles::variable_name(name).err(),
+        };
+        if let Some(why) = refused {
+            self.env[at].refused = Some(why);
+            return false;
+        }
+        if let Some(adding) = &mut self.adding {
+            for (known, _) in &mut adding.added {
+                if known == held {
+                    name.clone_into(known);
+                }
+            }
+            adding.asked = false;
+        }
+        if let Some(shown) = self.form_shown.iter_mut().find(|shown| *shown == held) {
+            name.clone_into(shown);
+        }
+        self.env[at].held = Some(name.to_owned());
+        self.env[at].refused = None;
+        self.refill_env();
+        true
+    }
+
+    /// Pasted into the name of the row `at`: `NAME=value` fills both of its
+    /// fields; several lines, a whole `.env`, make a row each, set at once.
+    /// Whether it was such a paste.
+    pub(super) fn paste_env(&mut self, at: usize, words: &str, waker: &Waker) -> bool {
+        let Some(pairs) = pasted(words) else { return false };
+        if let [(name, value)] = pairs.as_slice() {
+            if let Some(row) = self.env.get_mut(at) {
+                row.name = TextField::new(name.clone(), false);
+                row.value = TextField::new(value.clone(), false);
+                row.refused = None;
+            }
+            // Its value next: leaving the name keeps it.
+            self.keep_env(Control::EnvName(at as u16), waker);
+            self.grow_env(Control::EnvName(at as u16));
+            self.focus = Some(Spot::Field(Control::EnvValue(at as u16)));
+            return true;
+        }
+        // The row typed pasted into is the first of them; the empty one
+        // stays last.
+        if self.env.get(at).is_some_and(|row| row.held.is_none()) {
+            self.env.remove(at);
+        }
+        if self.env.last().is_none_or(|row| !row.empty()) {
+            self.env.push(Row::typed());
+        }
+        let mut sets = Vec::new();
+        for (name, value) in pairs {
+            let mut row = Row::typed();
+            row.name = TextField::new(name.clone(), false);
+            row.value = TextField::new(value.clone(), false);
+            let place = self.empty_row();
+            self.env.insert(place, row);
+            sets.push((place, name, value));
+        }
+        for (place, name, value) in sets {
+            if name.is_empty() {
+                self.env[place].refused = Some(NO_NAME.to_owned());
+                continue;
+            }
+            self.set_variable(place, name, value, Control::EnvValue(place as u16), waker);
+        }
+        self.refill_env();
+        self.focus = Some(Spot::Field(Control::EnvName(self.empty_row() as u16)));
+        true
+    }
+
+    /// The × of the row `at`: a row typed goes; a variable that looks like
+    /// a key asks once in its row; any other is taken away at once.
+    pub(super) fn press_unset(&mut self, at: usize, waker: &Waker) {
+        let Some(row) = self.env.get(at).cloned() else { return };
+        let Some(name) = row.held else {
+            self.env.remove(at);
+            self.refill_env();
+            return;
+        };
+        if self.secret(&name) && self.env_removing != Some(at) {
+            self.env_removing = Some(at);
+            self.focus = Some(Spot::KeyKeep(at));
+            return;
+        }
+        self.unset_now(at, waker);
+    }
+
+    /// Takes the variable of the row `at` away.
+    pub(super) fn unset_now(&mut self, at: usize, waker: &Waker) {
+        self.env_removing = None;
+        let Some(name) = self.env.get(at).and_then(|row| row.held.clone()) else { return };
+        if matches!(self.focus, Some(Spot::KeyKeep(_) | Spot::KeyRemove(_))) {
+            self.focus = None;
+        }
+        if let Some(adding) = &mut self.adding {
+            adding.added.retain(|(known, _)| *known != name);
+            adding.copied.retain(|known| *known != name);
+            adding.asked = false;
+            self.refill_env();
+            return;
+        }
+        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
+        let words = vec![vec!["set".to_owned(), id.clone(), "variable".to_owned(), name.clone()]];
+        self.queue(&id, Control::Variable, words, false, name, waker);
+    }
+
+    /// Keep, to the question of the ×.
+    pub(super) fn keep_key(&mut self) {
+        if let Some(at) = self.env_removing.take() {
+            self.focus = Some(Spot::Unset(at));
+        }
+    }
+
+    /// Esc in a field of a row: it shows again what it held.
+    pub(super) fn restore_env(&mut self, control: Control) {
+        let Some((at, half)) = Self::env_field(control) else { return };
+        let Some(row) = self.env.get_mut(at) else { return };
+        row.refused = None;
+        match (&row.held, half) {
+            (Some(name), Half::Name) => row.name = TextField::new(name.clone(), false),
+            (Some(_), Half::Value) => row.value = TextField::default(),
+            (None, Half::Name) => row.name = TextField::default(),
+            (None, Half::Value) => row.value = TextField::default(),
+        }
+        self.focus = None;
+        self.refill_env();
+    }
+
+    /// What its computer answered a change of a variable of the profile
+    /// shown: the value it holds now, a name called anew, one taken away; or
+    /// why not, under its row.
+    pub(super) fn answered_env(&mut self, control: Control, name: &str, words: &[Vec<String>], refused: Option<&str>, waker: &Waker) {
+        let Some(why) = refused else {
+            match (control, words.first().map(Vec::as_slice)) {
+                (Control::EnvValue(_), Some([_, _, _, said])) => {
+                    // A row typed with its name was set: its name is held now.
+                    self.env.retain(|row| !(row.held.is_none() && row.refused.is_none() && row.name.value.trim() == name));
+                    let value = said.split_once('=').map_or("", |(_, value)| value).to_owned();
+                    // One of before tells none: it stays dotted.
+                    if let Some(values) = self.values.as_mut().filter(|values| !values.earlier) {
+                        match values.told.iter_mut().find(|(known, _)| known == name) {
+                            Some(known) => known.1 = Some(value),
+                            None => values.told.push((name.to_owned(), Some(value))),
+                        }
+                    }
+                    self.saved = Some((Kept::Variable(name.to_owned(), Half::Value), Instant::now()));
+                }
+                (Control::EnvName(_), Some([_, id, old, new])) => {
+                    let connection = self.sections.get(self.tab).map(|section| section.connection.clone());
+                    if let Some(values) = &mut self.values {
+                        values.told.retain(|(known, _)| known != old && known != new);
+                        // Its value, by its new name: shown where it was, or
+                        // where its new name is no key's; else dotted.
+                        let shown = values.shown.contains(old);
+                        values.shown.retain(|known| known != old);
+                        if let Some(connection) = connection {
+                            let rx = ask(connection, vec!["value".to_owned(), id.clone(), new.clone()], waker);
+                            values.one.push((new.clone(), rx, shown));
+                        }
+                        values.asked.clear();
+                    }
+                    if let Some(row) = self.env.iter_mut().find(|row| row.held.as_deref() == Some(old.as_str())) {
+                        row.held = Some(new.clone());
+                    }
+                    self.saved = Some((Kept::Variable(new.clone(), Half::Name), Instant::now()));
+                }
+                (Control::Variable, _) => {
+                    if let Some(values) = &mut self.values {
+                        values.told.retain(|(known, _)| known != name);
+                        values.shown.retain(|known| known != name);
+                    }
+                }
+                _ => {}
+            }
+            waker.wake_after(SAVED_FOR + Duration::from_millis(5));
+            self.refill_env();
+            return;
+        };
+        // Under the row it is of: the one typed with that name, or the one
+        // held called so, or before the rename.
+        let old = match words.first().map(Vec::as_slice) {
+            Some([_, _, old, _]) if matches!(control, Control::EnvName(_)) => Some(old.clone()),
+            _ => None,
+        };
+        let at = self
+            .env
+            .iter()
+            .position(|row| row.held.is_none() && row.name.value.trim() == name)
+            .or_else(|| self.env.iter().position(|row| row.held.as_deref() == Some(old.as_deref().unwrap_or(name))))
+            .or_else(|| self.env.iter().position(|row| row.held.as_deref() == Some(name)));
+        if let Some(at) = at {
+            self.env[at].refused = Some(why.to_owned());
+        }
+    }
+
+    /// Whether Saved stands beside `kept` now.
+    pub(super) fn is_saved(&self, kept: &Kept) -> bool {
+        self.saved.as_ref().is_some_and(|(saved, at)| saved == kept && at.elapsed() < SAVED_FOR)
+    }
+
+    /// The form's refusal of a variable, under its row: the one it names.
+    pub(super) fn form_env_refusal(&mut self, why: &str) {
+        let first = why.split(' ').next().unwrap_or_default().trim_matches('"');
+        let at = self.env.iter().position(|row| row.held.as_deref() == Some(first) || row.name.value.trim() == first).unwrap_or_else(|| self.empty_row());
+        if let Some(row) = self.env.get_mut(at) {
+            row.refused = Some(why.to_owned());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paste_into_a_name_of_one_variable_or_a_whole_env_file_gives_its_names_and_values() {
+        assert_eq!(pasted("HTTPS_PROXY=http://proxy:3128"), Some(vec![("HTTPS_PROXY".to_owned(), "http://proxy:3128".to_owned())]));
+        // A name alone is pasted as it is.
+        assert_eq!(pasted("HTTPS_PROXY"), None);
+        assert_eq!(pasted("  "), None);
+        let file = "# The lab's\n\nexport ANTHROPIC_API_KEY=\"sk-ant-lab-0000\"\nOPENAI_BASE_URL='https://gw.example/v1'\n  NOTE = a \"b\" c \n#SKIPPED=1\nEMPTY=\nA=b=c\nQUOTE=\"half\n";
+        let told = pasted(file).unwrap();
+        let want: Vec<(String, String)> = [("ANTHROPIC_API_KEY", "sk-ant-lab-0000"), ("OPENAI_BASE_URL", "https://gw.example/v1"), ("NOTE", "a \"b\" c"), ("EMPTY", ""), ("A", "b=c"), ("QUOTE", "\"half")].iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+        assert_eq!(told, want);
+        // A line without = among others is a row too, which its computer refuses or sets empty.
+        assert_eq!(pasted("A=1\nWORD").unwrap(), [("A".to_owned(), "1".to_owned()), ("WORD".to_owned(), String::new())]);
+        // Windows' line ends.
+        assert_eq!(pasted("A=1\r\nB=2\r\n").unwrap(), [("A".to_owned(), "1".to_owned()), ("B".to_owned(), "2".to_owned())]);
+    }
+
+    #[test]
+    fn an_answer_of_values_gives_each_by_its_name_and_a_hidden_one_as_none() {
+        let told = told_values(r#"{"values":[{"name":"HTTPS_PROXY","value":"http://proxy:3128"},{"name":"ANTHROPIC_API_KEY","hidden":true},{"name":"","value":"x"}]}"#).unwrap();
+        assert_eq!(told, [("HTTPS_PROXY".to_owned(), Some("http://proxy:3128".to_owned())), ("ANTHROPIC_API_KEY".to_owned(), None)]);
+        assert_eq!(told_values(r#"{"profiles":[]}"#), None);
+    }
+}

@@ -338,6 +338,9 @@ if ($version eq "0.26") { @asks = (); @tells = () }
 # profile shares. Nor does it note what each project was last started with.
 my $before27 = $version eq "0.24" || $version eq "0.25" || $version eq "0.26";
 push @tells, qw(profileSetup signIn usageOf lastStart) if $before27;
+# Before 0.28 a window is told no value of a profile's variables, and no
+# variable is called anew: those words are refused.
+my $before28 = $before27 || $version eq "0.27";
 # Before 0.26 a Core tells not whether it keeps its computer awake: the
 # flag that ends its Sidebar while it does, 4 bytes before the end of a
 # reply 13, is told as not, in each channel's stream of replies.
@@ -371,9 +374,12 @@ while (1) {
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
     elsif ($version eq "0.24" && $data =~ /^.{4}([\x3e-\x41])/s || $version eq "0.25" && $data =~ /^.{4}(\x41)/s) { if (open(my $log, ">>", "$ENV{HOME}/asked-of-earlier")) { print $log ord($1), "\n" } substr($data, 4, 1) = "\xff" }
-    elsif ($before27 && $data =~ /^.{4}\x3e/s) {
-        substr($data, 13, 1) = "-" if unpack("V", substr($data, 5, 4)) > 3 && substr($data, 9, 7) eq pack("V", 3) . "add";
-        $data =~ s/(\x07\0\0\0)sign-in/$1-ign-in/; $data =~ s/(\x08\0\0\0)variable/$1-ariable/;
+    elsif ($before28 && $data =~ /^.{4}\x3e/s) {
+        if ($before27) {
+            substr($data, 13, 1) = "-" if unpack("V", substr($data, 5, 4)) > 3 && substr($data, 9, 7) eq pack("V", 3) . "add";
+            $data =~ s/(\x07\0\0\0)sign-in/$1-ign-in/; $data =~ s/(\x08\0\0\0)variable/$1-ariable/;
+        }
+        if (unpack("V", substr($data, 5, 4)) > 0) { my $first = substr($data, 13, unpack("V", substr($data, 9, 4))); substr($data, 13, 1) = "-" if $first eq "values" || $first eq "value" || $first eq "rename" }
     }
     elsif ($version eq "0.15" && $data =~ /^.{4}\x2e.{40}[\x05\x06]/s) { substr($data, 45, 1) = "\x09" }
     print $head, $data;

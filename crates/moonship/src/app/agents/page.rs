@@ -12,6 +12,7 @@ use super::super::{
     text_field::visible,
     theme::{Rgb, Theme},
 };
+use super::environment::{self, DOTS, Half, Kept};
 use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
 use crate::agents::Agent;
 use crate::usage::Problem;
@@ -63,13 +64,17 @@ pub enum Spot {
     RemoveNo,
     AddSave,
     AddCancel,
-    /// The Program row's Change…, a variable's chip and its ×, Add a
-    /// variable, and Duplicate… at the foot.
+    /// The Program row's Change…, and Duplicate… at the foot.
     ChangeProgram,
-    Chip(String),
-    Unset(String),
-    AddVariable,
     Duplicate(String),
+    /// Of the row of a variable, by its place: its eye, its ×, and the two
+    /// answers to the question the × of a key asks.
+    Eye(usize),
+    Unset(usize),
+    KeyRemove(usize),
+    KeyKeep(usize),
+    /// Choose… beside a program's field: the system's panel.
+    ChooseProgram,
     /// The form's agent, and whose sign-in it uses: `own` or a profile.
     FormAgent(Agent),
     FormSignIn(String),
@@ -101,10 +106,12 @@ impl Spot {
             Spot::AddSave => "form-add",
             Spot::AddCancel => "form-cancel",
             Spot::ChangeProgram => "change-program",
-            Spot::Chip(_) => "chip",
-            Spot::Unset(_) => "unset",
-            Spot::AddVariable => "add-variable",
             Spot::Duplicate(_) => "duplicate",
+            Spot::Eye(_) => "eye",
+            Spot::Unset(_) => "unset",
+            Spot::KeyRemove(_) => "key-remove",
+            Spot::KeyKeep(_) => "key-keep",
+            Spot::ChooseProgram => "choose-program",
             Spot::FormAgent(_) => "new-agent",
             Spot::FormSignIn(_) => "new-sign-in",
             Spot::ChooseFolder => "choose-folder",
@@ -129,6 +136,8 @@ pub enum Outcome {
     SignIn(usize, Box<Profile>),
     /// The system's panel, for the folder of the form's sign-in.
     ChooseFolder,
+    /// The system's panel, for a program.
+    ChooseProgram,
 }
 
 /// The ink of words.
@@ -167,15 +176,21 @@ enum Part {
     Button(Spot, String, Look),
     Field(Control, String),
     Select(Control, String),
-    /// A variable by its name, its × apart; and a quiet "+ words" to press.
-    Chip(String, bool),
-    Cross(String),
-    Plus(Spot, String),
-    /// The form's agent with its tile, chosen or not; the ground of a
-    /// segmented control, and one of its segments.
+    /// A variable of a computer that changes none, by its name.
+    Variable(String),
+    /// The small caption over a column of the rows of variables.
+    Column(String),
+    /// Of the row of a variable, by its place: its eye, pressed or not; its
+    /// ×; what its × asks.
+    Eye(usize, bool),
+    Cross(usize),
+    Asks(usize),
+    /// Saved, beside what its computer took.
+    Saved(Kept),
+    /// The form's agent with its tile, chosen or not.
     AgentChip(Agent, bool),
-    Ground,
-    Segment(String, String, bool),
+    /// A way to sign in: who, its title, what it does, and whether chosen.
+    Choice(String, String, String, bool),
     Rule,
 }
 
@@ -185,11 +200,10 @@ impl Part {
             Part::Button(spot, ..) => Some(spot.clone()),
             Part::Field(control, _) => Some(Spot::Field(*control)),
             Part::Select(control, _) => Some(Spot::Select(*control)),
-            Part::Chip(name, true) => Some(Spot::Chip(name.clone())),
-            Part::Cross(name) => Some(Spot::Unset(name.clone())),
-            Part::Plus(spot, _) => Some(spot.clone()),
+            Part::Eye(at, _) => Some(Spot::Eye(*at)),
+            Part::Cross(at) => Some(Spot::Unset(*at)),
             Part::AgentChip(agent, _) => Some(Spot::FormAgent(*agent)),
-            Part::Segment(who, ..) => Some(Spot::FormSignIn(who.clone())),
+            Part::Choice(who, ..) => Some(Spot::FormSignIn(who.clone())),
             _ => None,
         }
     }
@@ -274,8 +288,9 @@ impl Layout {
             r.contains(x, y) && view.contains(x, y)
         };
         let spots = self.spots(page);
-        // A row's button before the row.
-        spots.iter().find(|(spot, r)| !matches!(spot, Spot::Row(_)) && in_view(spot, r)).or_else(|| spots.iter().find(|(spot, r)| in_view(spot, r))).map(|(spot, _)| spot.clone())
+        // A row's button before the row; an eye before the value it is in.
+        let behind = |spot: &Spot| matches!(spot, Spot::Row(_) | Spot::Field(Control::EnvValue(_)));
+        spots.iter().find(|(spot, r)| !behind(spot) && in_view(spot, r)).or_else(|| spots.iter().find(|(spot, r)| in_view(spot, r))).map(|(spot, _)| spot.clone())
     }
 
     fn rect(&self, page: &Agents, spot: &Spot) -> Option<Rect> {
@@ -362,6 +377,24 @@ fn lines_of(words: &str, style: Style, room: i32, most: usize, scale: f64) -> Ve
 
 fn wide(style: Style, text: &str, scale: f64) -> i32 {
     (style.wide(text) * scale).ceil() as i32
+}
+
+/// What Saved says beside a field its computer took.
+const SAVED: &str = "Saved";
+/// What a value being typed in the detail says at its end.
+const RETURN_SAVES: &str = "Return saves";
+
+/// How wide Saved and its tick are.
+fn saved_wide(scale: f64) -> i32 {
+    wide(Style::Note, SAVED, scale) + (16. * scale).round() as i32
+}
+
+/// The folder a sign-in made by hand is in, as an example.
+fn folder_example(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Codex => "~/.codex-work",
+        _ => "~/.claude-work",
+    }
 }
 
 /// What a version shows at the top of the detail: the version, what is
@@ -622,63 +655,88 @@ impl Agents {
         layout
     }
 
-    /// The variables of `names` in the row `row` (where the value of a row
-    /// goes) and those under it: each a chip with its name, and with an ×
-    /// where they can be changed, then Add a variable; and the variable being
-    /// given a value, its name or a field for one, and a field for the value,
-    /// which is never shown again.
-    fn variable_rows(&self, parts: &mut Vec<(Part, Rect)>, y: &mut i32, row: Rect, names: &[String], editable: bool, scale: f64) {
+    /// The variables as rows, from `y` down, under the label Environment at
+    /// `x`: over the first a caption for each column, then each its name
+    /// and its value in two fields and an × in a column of its own, the
+    /// value dotted with an eye where its name looks like a key's; what is
+    /// refused of one, or what its × asks, under it; an empty row last, to
+    /// type the next in; and the note. Where its computer changes none,
+    /// their names, the values dotted.
+    #[allow(clippy::too_many_arguments)]
+    fn env_rows(&self, parts: &mut Vec<(Part, Rect)>, y: &mut i32, x: i32, label_w: i32, value_x: i32, value_w: i32, editable: bool, scale: f64) {
         let px = |n: f64| (n * scale).round() as i32;
-        let (high, gap) = (px(24.), px(6.));
-        let (mut x, mut line_y) = (row.x, row.y + (row.height - high) / 2);
-        let mut flow = |y: &mut i32, w: i32| -> Rect {
-            if x > row.x && x + w > row.x + row.width {
-                x = row.x;
-                line_y += high + gap;
-                *y += high + gap;
-            }
-            let at = Rect { x, y: line_y, width: w.min(row.width), height: high };
-            x += w + gap;
-            at
+        let gap = px(6.);
+        let cross_w = if editable { px(26.) } else { 0 };
+        // As the mock-up's, a third, or as wide as its longest name where
+        // that is more, to near half.
+        let widest = self.env.iter().map(|row| wide(Style::Mono, row.name.value.trim(), scale) + px(24.)).max().unwrap_or(0);
+        let name_w = px(130.).max(value_w * 34 / 100).max(widest.min(value_w * 45 / 100)).min(value_w / 2);
+        let field_w = (value_w - name_w - gap - if editable { gap + cross_w } else { 0 }).max(0);
+        let value_left = value_x + name_w + gap;
+        parts.push((Part::Column("Name".to_owned()), Rect { x: value_x + px(10.), y: *y, width: name_w, height: px(14.) }));
+        parts.push((Part::Column("Value".to_owned()), Rect { x: value_left + px(10.), y: *y, width: field_w, height: px(14.) }));
+        *y += px(14. + 4.);
+        parts.push((Part::Label("Environment".to_owned()), Rect { x, y: *y - px(4.), width: label_w, height: px(CONTROL + 8.) }));
+        let rows: Vec<(usize, &environment::Row)> = match editable {
+            true => self.env.iter().enumerate().collect(),
+            false => self.env.iter().enumerate().filter(|(_, row)| row.held.is_some()).collect(),
         };
-        for name in names {
-            let name_w = wide(Style::Code, name, scale);
-            let w = px(9.) + name_w + if editable { px(7. + 9. + 8.) } else { px(9.) };
-            let chip = flow(y, w);
-            if editable {
-                parts.push((Part::Cross(name.clone()), Rect { x: chip.x + chip.width - px(22.), width: px(22.), ..chip }));
+        for (at, row) in rows {
+            let line = Rect { x: value_x, y: *y, width: value_w, height: px(CONTROL) };
+            let name_at = Rect { width: name_w, ..line };
+            let value_at = Rect { x: value_left, width: field_w, ..line };
+            let held = row.held.clone().unwrap_or_default();
+            match (editable, self.name_editable(at)) {
+                (true, true) => parts.push((Part::Field(Control::EnvName(at as u16), "NAME".into()), name_at)),
+                _ => parts.push((Part::Variable(held.clone()), name_at)),
             }
-            parts.push((Part::Chip(name.clone(), editable), chip));
+            if editable {
+                parts.push((Part::Field(Control::EnvValue(at as u16), "value".into()), value_at));
+            } else {
+                parts.push((Part::Variable(String::new()), value_at));
+            }
+            // At the value's end, inside it: Saved, then the eye.
+            let mut end = value_at.x + value_at.width - px(4.);
+            if let Some(open) = self.eye(at).filter(|_| editable) {
+                let eye = Rect { x: end - px(24.), y: line.y + (line.height - px(24.)) / 2, width: px(24.), height: px(24.) };
+                parts.push((Part::Eye(at, open), eye));
+                end = eye.x - px(4.);
+            }
+            for half in [Half::Name, Half::Value] {
+                let kept = Kept::Variable(held.clone(), half);
+                if row.held.is_some() && self.is_saved(&kept) {
+                    let field = if half == Half::Name { name_at } else { Rect { width: end - value_at.x, ..value_at } };
+                    let w = saved_wide(scale);
+                    parts.push((Part::Saved(kept), Rect { x: field.x + field.width - w - px(6.), width: w, ..field }));
+                }
+            }
+            if editable && !(row.held.is_none() && at + 1 == self.env.len()) {
+                parts.push((Part::Cross(at), Rect { x: value_x + value_w - cross_w, width: cross_w, ..line }));
+            }
+            *y += px(CONTROL) + gap;
+            if self.env_removing == Some(at) {
+                let (keep_w, remove_w) = (wide(Style::Entry, "Keep", scale) + px(22.), wide(Style::Entry, "Remove", scale) + px(22.));
+                let ask_w = wide(Style::Note, "Remove this key?", scale);
+                let right = value_x + value_w;
+                let line = Rect { x: right - keep_w, y: *y - px(2.), width: keep_w, height: px(24.) };
+                parts.push((Part::Asks(at), Rect { x: right - keep_w - remove_w - ask_w - px(14.), width: ask_w, ..line }));
+                parts.push((Part::Button(Spot::KeyRemove(at), "Remove".to_owned(), Look::Danger), Rect { x: right - keep_w - remove_w - px(6.), width: remove_w, ..line }));
+                parts.push((Part::Button(Spot::KeyKeep(at), "Keep".to_owned(), Look::Plain), line));
+                *y += px(24. + 6.);
+            } else if let Some(why) = &row.refused {
+                let lines = lines_of(why, Style::Note, value_w - px(10.), 2, scale);
+                for (n, said) in lines.iter().enumerate() {
+                    parts.push((Part::Words(said.clone(), Ink::Blocked, Style::Note), Rect { x: value_x + px(10.), y: *y - px(3.) + px(16.) * n as i32, width: value_w - px(10.), height: px(16.) }));
+                }
+                *y += px(16.) * lines.len() as i32 + px(2.);
+            }
         }
-        if editable && self.variable.is_none() {
-            let words = "Add a variable";
-            let w = px(13. + 5.) + wide(Style::Entry, words, scale) + px(4.);
-            let at = flow(y, w);
-            parts.push((Part::Plus(Spot::AddVariable, words.to_owned()), at));
-        }
-        if let Some(variable) = &self.variable {
-            // In the row itself where it has no chip; else under them.
-            let at = match names.is_empty() {
-                true => Rect { x: row.x, y: row.y + (row.height - px(CONTROL)) / 2, width: row.width, height: px(CONTROL) },
-                false => {
-                    let at = Rect { x: row.x, y: *y + (px(SET) - px(CONTROL)) / 2, width: row.width, height: px(CONTROL) };
-                    *y += px(SET);
-                    at
-                }
-            };
-            let value_x = match &variable.named {
-                Some(name) => {
-                    let w = (wide(Style::Code, name, scale) + px(18.)).min(row.width / 2);
-                    parts.push((Part::Chip(name.clone(), false), Rect { width: w, y: at.y + (at.height - high) / 2, height: high, ..at }));
-                    at.x + w + px(8.)
-                }
-                None => {
-                    let w = px(150.).min(row.width / 2);
-                    parts.push((Part::Field(Control::VariableName, "NAME".into()), Rect { width: w, ..at }));
-                    at.x + w + px(8.)
-                }
-            };
-            parts.push((Part::Field(Control::Variable, "value".into()), Rect { x: value_x, width: (at.x + at.width - value_x).max(0), ..at }));
+        if editable {
+            let lines = lines_of(environment::NOTE, Style::Note, value_w - px(10.), 2, scale);
+            for (n, said) in lines.iter().enumerate() {
+                parts.push((Part::Words(said.clone(), Ink::Tertiary, Style::Note), Rect { x: value_x + px(10.), y: *y - px(3.) + px(16.) * n as i32, width: value_w - px(10.), height: px(16.) }));
+            }
+            *y += px(16.) * lines.len() as i32;
         }
     }
 
@@ -846,68 +904,56 @@ impl Agents {
             }
             let profiles = section.profiles.as_deref().unwrap_or_default();
             let own = has_login(adding.agent);
-            // Of before: the agent's usual sign-in or one of its own, as
-            // ever.
-            let mut entries = sign_ins(profiles, adding.agent);
-            entries.retain(|(id, _)| setup || id == adding.agent.name());
+            // Each way to sign in says what it does: a row each with a round
+            // mark, its title and a quiet line. Of before: the agent's usual
+            // sign-in or one of its own, as ever.
+            let mut entries: Vec<(String, String, String)> = Vec::new();
             if own {
-                entries.push(("own".to_owned(), "Its own".to_owned()));
+                for (id, whose) in sign_ins(profiles, adding.agent).into_iter().filter(|(id, _)| setup || id == adding.agent.name()) {
+                    let name = whose.trim_end_matches("'s").to_owned();
+                    entries.push((id, format!("Share {whose} sign-in"), format!("The same account and plan as {name}. Nothing to sign in.")));
+                }
+                entries.push(("own".to_owned(), "Sign in separately".to_owned(), "An account and a plan of its own. It asks you to sign in at its first start.".to_owned()));
                 if setup {
-                    entries.push((FOLDER.to_owned(), "A folder…".to_owned()));
+                    entries.push((FOLDER.to_owned(), "Use a folder that is signed in already…".to_owned(), format!("For a setup you made yourself, such as {}.", folder_example(adding.agent))));
                 }
             }
             let row = set(&mut parts, &mut y, "Sign-in");
-            // One that signs in by itself, on a key, has no choice: the
-            // row says so in the detail's words.
-            if !own {
-                entries.clear();
-                parts.push((Part::Words(format!("As {} signs in by itself", adding.agent.title()), Ink::Label, Style::Quiet), row));
-            }
-            // Each as wide as its words and 20 points; where they do not
-            // all fit, the room between the words shrinks, to 8 points,
-            // then all of them alike.
-            let texts: Vec<i32> = entries.iter().map(|(_, words)| wide(Style::Entry, words, scale)).collect();
-            let inner = (row.width - px(4.)).max(0);
-            let count = (texts.len() as i32).max(1);
-            let pad = ((inner - texts.iter().sum::<i32>()) / count).clamp(px(8.), px(20.));
-            let natural = texts.iter().sum::<i32>() + pad * count;
-            let widths: Vec<i32> = texts.iter().map(|text| if natural <= inner { text + pad } else { (text + pad) * inner / natural.max(1) }).collect();
-            let ground = centred(row, widths.iter().sum::<i32>() + px(4.), 28.);
-            if !entries.is_empty() {
-                parts.push((Part::Ground, ground));
-            }
-            let mut sx = ground.x + px(2.);
-            let mut widths = widths.into_iter();
-            for (who, words) in &entries {
-                let on = match who.as_str() {
-                    "own" => adding.own,
-                    FOLDER => adding.folder,
-                    _ => !adding.own && !adding.folder && *who == adding.sign_in,
-                };
-                let w = widths.next().unwrap_or_default();
-                parts.push((Part::Segment(who.clone(), words.clone(), on), Rect { x: sx, y: ground.y + px(2.), width: w, height: px(24.) }));
-                sx += w;
-            }
-            let owner = |id: &str| profiles.iter().find(|profile| profile.id == id).map(|profile| if profile.name.is_empty() { profile.agent.title().to_owned() } else { profile.name.clone() });
-            let sentence = match (own, adding.own, adding.folder) {
-                (true, _, true) => "Signs in with what that folder holds.".to_owned(),
-                (true, true, _) => format!("Signs in apart, in {}.", Agents::proposed(adding)),
-                (true, false, _) => format!("Uses the plan {} is signed in to.", owner(&adding.sign_in).unwrap_or_else(|| adding.agent.title().to_owned())),
-                (false, ..) => format!("{} signs in with a key of its own: give it under Environment.", adding.agent.title()),
-            };
-            // The folder, under the control: typed, or on this computer
-            // chosen in the system's panel.
-            if own && adding.folder {
-                let row = set(&mut parts, &mut y, "");
-                let whole = centred(row, row.width, CONTROL);
-                let choose = (!section.connection.remote()).then(|| button_w("Choose…"));
-                let field = Rect { width: whole.width - choose.map_or(0, |w| w + px(8.)), ..whole };
-                parts.push((Part::Field(Control::NewHome, "~/.claude-work".into()), field));
-                if let Some(w) = choose {
-                    parts.push((Part::Button(Spot::ChooseFolder, "Choose…".to_owned(), Look::Plain), Rect { x: whole.x + whole.width - w, width: w, ..whole }));
+            if own {
+                y = row.y;
+                for (who, title, line) in entries {
+                    let on = match who.as_str() {
+                        "own" => adding.own,
+                        FOLDER => adding.folder,
+                        _ => !adding.own && !adding.folder && who == adding.sign_in,
+                    };
+                    let lines = lines_of(&line, Style::Note, value_w - px(42.), 2, scale).len() as i32;
+                    let high = px(10. + 18. + 2. + 8.) + px(16.) * lines;
+                    parts.push((Part::Choice(who.clone(), title, line, on), Rect { x: value_x - px(10.), y, width: value_w + px(10.), height: high }));
+                    y += high + px(2.);
+                    // The folder, under its row once chosen: typed, or on
+                    // this computer chosen in the system's panel.
+                    if who == FOLDER && adding.folder {
+                        let whole = Rect { x: value_x + px(22.), y: y + px(2.), width: value_w - px(22.), height: px(CONTROL) };
+                        let choose = (!section.connection.remote()).then(|| button_w("Choose…"));
+                        let field = Rect { width: whole.width - choose.map_or(0, |w| w + px(8.)), ..whole };
+                        parts.push((Part::Field(Control::NewHome, folder_example(adding.agent).into()), field));
+                        if let Some(w) = choose {
+                            parts.push((Part::Button(Spot::ChooseFolder, "Choose…".to_owned(), Look::Plain), Rect { x: whole.x + whole.width - w, width: w, ..whole }));
+                        }
+                        y += px(CONTROL + 8.);
+                    }
                 }
+                y += px(4.);
+                if let Some(why) = said(Control::Home).or_else(|| said(Control::NewHome)) {
+                    note(&mut parts, &mut y, &why, Some(why.clone()));
+                }
+            } else {
+                // One that signs in by itself, on a key, has no choice: the
+                // row says so in the detail's words.
+                parts.push((Part::Words(format!("As {} signs in by itself", adding.agent.title()), Ink::Label, Style::Quiet), row));
+                note(&mut parts, &mut y, &format!("{} signs in with a key of its own: give it under Environment.", adding.agent.title()), said(Control::Home));
             }
-            note(&mut parts, &mut y, &sentence, said(Control::Home).or_else(|| said(Control::NewHome)));
             // What only a computer of 0.27 or later takes.
             if !setup {
                 return (parts, y - r.y);
@@ -920,8 +966,14 @@ impl Agents {
                 .find_map(|profile| section.connection.version(&profile.id).map(|told| told.program).filter(|program| !program.is_empty()))
                 .unwrap_or_default();
             let row = set(&mut parts, &mut y, "Program");
-            let field = centred(row, row.width, CONTROL);
+            let whole = centred(row, row.width, CONTROL);
+            // Choose… beside it on this computer: the system's panel.
+            let choose = (!section.connection.remote()).then(|| button_w("Choose…"));
+            let field = Rect { width: whole.width - choose.map_or(0, |w| w + px(8.)), ..whole };
             parts.push((Part::Field(Control::NewProgram, fit_path(&section.shown(&installed), Style::Mono, field.width - px(20.), scale)), field));
+            if let Some(w) = choose {
+                parts.push((Part::Button(Spot::ChooseProgram, "Choose…".to_owned(), Look::Plain), Rect { x: whole.x + whole.width - w, width: w, ..whole }));
+            }
             note(&mut parts, &mut y, INSTALLED, said(Control::NewProgram));
             // What it starts with, by the picker's rules.
             caption(&mut parts, &mut y, "Starts with".to_owned());
@@ -951,9 +1003,11 @@ impl Agents {
             };
             parts.push((Part::Field(Control::NewArguments, example.into()), centred(row, row.width, CONTROL)));
             note(&mut parts, &mut y, "Added to every start of this profile.", said(Control::NewArguments));
-            let row = set(&mut parts, &mut y, "Environment");
-            self.variable_rows(&mut parts, &mut y, row, &adding.variables(), true, scale);
-            note(&mut parts, &mut y, &format!("Set for every start of this profile. A value is kept on {} and not shown again.", section.place()), said(Control::Variable));
+            y += px(10.);
+            self.env_rows(&mut parts, &mut y, r.x, label_w, value_x, value_w, true, scale);
+            if let Some(why) = said(Control::Variable) {
+                note(&mut parts, &mut y, &why, Some(why.clone()));
+            }
             return (parts, y - r.y);
         }
         if let Some(none) = section.no_agent() {
@@ -1091,10 +1145,13 @@ impl Agents {
             let row = set(&mut parts, &mut y, "Name");
             let field = centred(row, row.width.min(px(FIELD)), CONTROL);
             parts.push((Part::Field(Control::Name, "Work".into()), field));
-            // Beside it, as no sentence stands under it.
+            // Beside it, as no sentence stands under it: what was refused, or
+            // Saved.
+            let x = field.x + field.width + px(12.);
             if let Some(why) = self.refusal(Control::Name) {
-                let x = field.x + field.width + px(12.);
                 parts.push((Part::Words(section.said(why), Ink::Blocked, Style::Note), Rect { x, width: (row.x + row.width - x).max(0), ..row }));
+            } else if self.is_saved(&Kept::Field(Control::Name)) {
+                parts.push((Part::Saved(Kept::Field(Control::Name)), Rect { x, width: saved_wide(scale), ..row }));
             }
         }
         let title = profile.agent.title();
@@ -1103,10 +1160,28 @@ impl Agents {
         let usual = section.profile(profile.agent.name()).filter(|usual| usual.id != profile.id && !usual.name.is_empty()).map_or(title, |usual| usual.name.as_str());
         // A folder that is another profile's is that one's sign-in.
         let whose = section.profile(&profile.sign_in).filter(|first| first.id != profile.id).map(|first| if first.name.is_empty() { first.agent.title() } else { first.name.as_str() });
-        let (words, short) = match (has_login(profile.agent), profile.home.is_empty(), own) {
-            (true, false, _) if let Some(whose) = whose => (format!("The same as {whose}"), "Shared"),
-            (true, false, _) => (format!("Its own, kept apart from {usual}"), "Its own"),
-            (true, true, false) => (format!("The same as {usual}"), "Shared"),
+        // Who is signed in, as the agent's program told it with its reading.
+        let who = section.connection.account(&profile.id).filter(|who| !who.is_empty());
+        // A variable of its environment that moves where it signs in: its
+        // agent's own, which comes after its home, or HOME where it has none.
+        let named = |name: &str| profile.environment.iter().any(|known| known == name);
+        let variable = crate::profiles::home_variable(profile.agent).filter(|_| has_login(profile.agent));
+        let moved_by = variable.filter(|name| named(name)).or_else(|| (variable.is_some() && profile.home.is_empty() && named("HOME")).then_some("HOME"));
+        // Whether it signs in apart from every other, as its computer tells
+        // it; by its home where the computer is of before and does not.
+        let alone = match profile.sign_in.as_str() {
+            "" => !profile.home.is_empty(),
+            first => first == profile.id && !(own && profile.home.is_empty() && moved_by.is_none()),
+        };
+        let separate = has_login(profile.agent) && alone;
+        let (words, short) = match () {
+            _ if !has_login(profile.agent) => (format!("As {title} signs in by itself"), "By itself"),
+            _ if separate => match &who {
+                Some(who) => (format!("Signs in separately · {who}"), "Separately"),
+                None => ("Signs in separately".to_owned(), "Separately"),
+            },
+            _ if let Some(whose) = whose => (format!("Shares {whose}'s sign-in"), "Shared"),
+            _ if !own => (format!("Shares {usual}'s sign-in"), "Shared"),
             _ => (format!("As {title} signs in by itself"), "By itself"),
         };
         // The sentence, and under it the folder of its own sign-in; at the
@@ -1119,10 +1194,23 @@ impl Agents {
         // As the computer holds it: a change on its way shows when it is
         // answered.
         let home = profile.home.clone();
-        let second = has_login(profile.agent).then(|| match home.is_empty() {
-            true => (Spot::OwnLogin(profile.id.clone()), "Give it its own…".to_owned()),
-            false => (Spot::SharedLogin(profile.id.clone()), format!("Use {usual}'s")),
-        });
+        // Only a way that would change where it signs in: none where its
+        // agent's variable moves it, as that comes after the home; back to
+        // the usual one not where HOME would move it then.
+        let second = match () {
+            _ if !has_login(profile.agent) || moved_by.is_some_and(|name| name != "HOME") => None,
+            _ if home.is_empty() => (!alone).then(|| (Spot::OwnLogin(profile.id.clone()), "Sign in separately…".to_owned())),
+            _ => (!named("HOME")).then(|| (Spot::SharedLogin(profile.id.clone()), format!("Share {usual}'s sign-in"))),
+        };
+        // The folder it signs in at: its home's, or what the variable that
+        // moves it says, where its computer told that.
+        let home = match moved_by {
+            Some(name) => self.known_value(name).filter(|value| value.starts_with('/') || value.starts_with('~')).map(|value| match name {
+                "HOME" => format!("{}/{}", value.trim_end_matches('/'), if profile.agent == crate::agents::Agent::Claude { ".claude" } else { ".codex" }),
+                _ => value,
+            }).unwrap_or_default(),
+            None => home,
+        };
         let column = again.map_or(0, button_w).max(second.as_ref().map_or(0, |(_, words)| button_w(words))).min((r.width - label_w - px(12.)).max(0));
         let right = r.x + r.width - column;
         let button_at = |row: Rect| Rect { x: right, y: row.y + (row.height - px(CONTROL)) / 2, width: column, height: px(CONTROL) };
@@ -1131,32 +1219,64 @@ impl Agents {
             parts.push((Part::Button(Spot::SignIn(profile.id.clone()), again.to_owned(), Look::Plain), button_at(row)));
             end = right - px(12.);
         }
-        // Where the sentence has no room, its first words.
+        // Where the sentence has no room, without who, who then standing
+        // under it; else its first words.
         let room = (end - row.x).max(0);
-        let words = if wide(Style::Quiet, &words, scale) > room { short.to_owned() } else { words };
+        let fits = |words: &str| wide(Style::Quiet, words, scale) <= room;
+        let (words, who_said) = match () {
+            _ if fits(&words) => (words, true),
+            _ if separate && fits("Signs in separately") => ("Signs in separately".to_owned(), false),
+            _ => (short.to_owned(), false),
+        };
         parts.push((Part::Words(words, Ink::Label, Style::Quiet), Rect { width: room, ..row }));
-        if let Some((spot, button)) = second {
+        if second.is_some() || moved_by.is_some() || !home.is_empty() {
             let row = set(&mut parts, &mut y, "");
-            parts.push((Part::Button(spot, button, Look::Plain), button_at(row)));
+            let end = match second {
+                Some((spot, button)) => {
+                    parts.push((Part::Button(spot, button, Look::Plain), button_at(row)));
+                    right - px(12.)
+                }
+                None => r.x + r.width,
+            };
             // Quietly, who is signed in, as the agent's program told it
-            // with its reading, then the folder.
+            // with its reading, what moves it there, then the folder.
             let mut x = row.x;
-            let end = right - px(12.);
             // The folder's own name stays: the address is cut first.
             let folder = section.shown(&home);
             let least = match folder.rsplit('/').next().filter(|_| !home.is_empty()) {
                 Some(name) => wide(Style::Code, &format!("…/{name}"), scale) + px(6.),
                 None => 0,
             };
-            if let Some(who) = section.connection.account(&profile.id).filter(|who| !who.is_empty()) {
-                let words = if home.is_empty() { who } else { format!("{who} ·") };
-                let w = wide(Style::Message, &words, scale).min((end - x - least).max(0));
+            // Where the sentence has not said it already, and where it does
+            // not take the folder's name's room.
+            if let Some(who) = who.clone().filter(|_| !separate || !who_said)
+                && end - x - least > px(40.)
+            {
+                let words = if home.is_empty() && moved_by.is_none() { who } else { format!("{who} ·") };
+                let w = wide(Style::Message, &words, scale).min(end - x - least);
+                parts.push((Part::Words(words, Ink::Tertiary, Style::Message), Rect { x, width: w, ..row }));
+                x += w + px(6.);
+            }
+            if let Some(name) = moved_by {
+                let dot = if home.is_empty() { "" } else { " ·" };
+                let long = format!("Set by {name} in its environment{dot}");
+                let words = if end - x - least >= wide(Style::Message, &long, scale) { long } else { format!("Set by {name}{dot}") };
+                let w = wide(Style::Message, &words, scale).min((end - x).max(0));
                 parts.push((Part::Words(words, Ink::Tertiary, Style::Message), Rect { x, width: w, ..row }));
                 x += w + px(6.);
             }
             if !home.is_empty() {
                 let room = (end - x).max(0);
-                parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x, width: room, ..row }));
+                if room >= least - px(6.) {
+                    parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x, width: room, ..row }));
+                } else {
+                    // Where the buttons leave no room for its own name, on
+                    // a line of its own under them, as wide as the row.
+                    let under = Rect { y, height: px(18.), ..row };
+                    let room = (r.x + r.width - under.x).max(0);
+                    parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { width: room, ..under }));
+                    y += px(22.);
+                }
             }
         }
         if let Some(why) = self.refusal(Control::Home) {
@@ -1168,8 +1288,13 @@ impl Agents {
         let told = section.connection.version(&profile.id).filter(|_| section.versions);
         let installed = told.as_ref().map(|told| told.program.clone()).filter(|_| profile.program.is_empty()).unwrap_or_default();
         if self.changing {
-            let field = centred(row, row.width, CONTROL);
+            let whole = centred(row, row.width, CONTROL);
+            let choose = (!section.connection.remote()).then(|| button_w("Choose…"));
+            let field = Rect { width: whole.width - choose.map_or(0, |w| w + px(8.)), ..whole };
             parts.push((Part::Field(Control::Program, fit_path(&section.shown(&installed), Style::Mono, field.width - px(20.), scale)), field));
+            if let Some(w) = choose {
+                parts.push((Part::Button(Spot::ChooseProgram, "Choose…".to_owned(), Look::Plain), Rect { x: whole.x + whole.width - w, width: w, ..whole }));
+            }
             // A refusal takes the sentence's line.
             let (words, ink) = match self.refusal(Control::Program) {
                 Some(why) => (section.said(why), Ink::Blocked),
@@ -1185,11 +1310,16 @@ impl Agents {
                 end -= w + px(10.);
             }
             let path = section.shown(if profile.program.is_empty() { &installed } else { &profile.program });
+            // A program of its own says what it found there: its agent's
+            // version, as the heading does; Saved a moment once it is kept.
+            let found = told.as_ref().filter(|told| !told.installed.is_empty()).map(|told| format!("{} {}", profile.agent.title(), told.installed));
             let how = match (&told, profile.program.is_empty()) {
-                (Some(told), true) => method_words(&told.method),
-                (_, false) => "its own",
-                _ => "",
+                _ if self.is_saved(&Kept::Field(Control::Program)) => SAVED.to_owned(),
+                (Some(told), true) => method_words(&told.method).to_owned(),
+                (_, false) => found.unwrap_or_else(|| "its own".to_owned()),
+                _ => String::new(),
             };
+            let how = how.as_str();
             let room = (end - row.x).max(0);
             let how_w = if how.is_empty() { 0 } else { wide(Style::Message, how, scale) + px(12.) };
             if path.is_empty() {
@@ -1199,7 +1329,10 @@ impl Agents {
                 let path = fit_path(&path, Style::Mono, room - how_w, scale);
                 let path_w = wide(Style::Mono, &path, scale).min(room - how_w);
                 parts.push((Part::Words(path, Ink::Label, Style::Mono), Rect { width: path_w, ..row }));
-                if !how.is_empty() {
+                if self.is_saved(&Kept::Field(Control::Program)) {
+                    let w = saved_wide(scale);
+                    parts.push((Part::Saved(Kept::Field(Control::Program)), Rect { x: end - w, width: w, ..row }));
+                } else if !how.is_empty() {
                     parts.push((Part::Words(how.to_owned(), Ink::Tertiary, Style::Message), Rect { x: end - (how_w - px(12.)), width: how_w - px(12.), ..row }));
                 }
             } else {
@@ -1233,16 +1366,20 @@ impl Agents {
             Agent::Codex => "e.g. --search",
             _ => "",
         };
-        parts.push((Part::Field(Control::Arguments, example.into()), centred(row, row.width, CONTROL)));
+        let field = centred(row, row.width, CONTROL);
+        parts.push((Part::Field(Control::Arguments, example.into()), field));
+        if self.is_saved(&Kept::Field(Control::Arguments)) && self.refusal(Control::Arguments).is_none() {
+            let w = saved_wide(scale);
+            parts.push((Part::Saved(Kept::Field(Control::Arguments)), Rect { x: field.x + field.width - w - px(10.), width: w, ..field }));
+        }
         if let Some(why) = self.refusal(Control::Arguments).or(self.refusal(Control::Remove)) {
             line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
         }
-        // Its variables, each a chip with its name and an ×, never a value;
-        // then Add a variable. Where its computer cannot change one alone,
-        // their names.
+        // Its variables, a row each with its name and its value. Where its
+        // computer cannot change one alone, their names.
         if section.setup || !profile.environment.is_empty() {
-            let row = set(&mut parts, &mut y, "Environment");
-            self.variable_rows(&mut parts, &mut y, row, &profile.environment, section.setup, scale);
+            y += px(10.);
+            self.env_rows(&mut parts, &mut y, r.x, label_w, value_x, value_w, section.setup, scale);
             if let Some(why) = self.refusal(Control::Variable) {
                 line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
             }
@@ -1269,15 +1406,10 @@ impl Agents {
 
     /// The controls Tab goes through, in the detail's order.
     fn controls(&self, layout: &Layout) -> Vec<Spot> {
-        let mut controls: Vec<Spot> = layout.parts.iter().chain(&layout.foot).filter_map(|(part, _)| part.spot()).collect();
+        // A variable's eye and × are pressed, not gone through: Tab goes
+        // from a name to its value and to the next row's name.
+        let mut controls: Vec<Spot> = layout.parts.iter().chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_))).collect();
         controls.dedup();
-        // A variable's × is drawn first, to be found first under the
-        // pointer; the keys come to its chip first.
-        for at in 1..controls.len() {
-            if matches!((&controls[at - 1], &controls[at]), (Spot::Unset(cross), Spot::Chip(chip)) if cross == chip) {
-                controls.swap(at - 1, at);
-            }
-        }
         controls
     }
 
@@ -1285,9 +1417,11 @@ impl Agents {
     fn blur(&mut self, waker: &Waker) {
         if let Some(Spot::Field(control)) = self.focus {
             self.focus = None;
-            // What a person types for a program or a variable is set by
-            // Return alone: the field stays as it is.
-            if !matches!(control, Control::Add | Control::Program | Control::Variable | Control::VariableName) {
+            // Every field is kept when it is left, as Return keeps it; the
+            // form's are kept until it is added. A row typed whose value is
+            // still empty waits for it: its name alone is set by Return.
+            let waits = Self::env_field(control).is_some_and(|(at, half)| half == Half::Value && self.env.get(at).is_some_and(|row| row.held.is_none() && row.value.value.is_empty()));
+            if !waits {
                 self.keep(control, waker);
             }
         }
@@ -1302,15 +1436,17 @@ impl Agents {
             return self.adding_sent()
                 && matches!(
                     spot,
-                    Spot::Field(Control::Add | Control::NewProgram | Control::NewArguments | Control::NewHome | Control::Variable | Control::VariableName)
+                    Spot::Field(Control::Add | Control::NewProgram | Control::NewArguments | Control::NewHome | Control::EnvName(_) | Control::EnvValue(_))
                         | Spot::Select(Control::NewModel | Control::NewEffort)
                         | Spot::FormAgent(_)
                         | Spot::FormSignIn(_)
                         | Spot::ChooseFolder
+                        | Spot::ChooseProgram
                         | Spot::AddSave
-                        | Spot::AddVariable
-                        | Spot::Chip(_)
+                        | Spot::Eye(_)
                         | Spot::Unset(_)
+                        | Spot::KeyRemove(_)
+                        | Spot::KeyKeep(_)
                 );
         }
         matches!(
@@ -1320,10 +1456,10 @@ impl Agents {
                 | Spot::SharedLogin(_)
                 | Spot::Remove(_)
                 | Spot::ChangeProgram
-                | Spot::Chip(_)
+                | Spot::ChooseProgram
                 | Spot::Unset(_)
-                | Spot::AddVariable
-                | Spot::Field(Control::Name | Control::Arguments | Control::Program | Control::Variable | Control::VariableName)
+                | Spot::KeyRemove(_)
+                | Spot::Field(Control::Name | Control::Arguments | Control::Program | Control::EnvName(_) | Control::EnvValue(_))
         )
             && self.chosen_id().is_some_and(|id| self.busy(id))
     }
@@ -1391,10 +1527,15 @@ impl Agents {
             Spot::AddSave => self.add(waker),
             Spot::AddCancel => self.cancel_add(),
             Spot::ChangeProgram => self.change_program(),
-            Spot::Chip(name) => self.ask_variable(Some(name)),
-            Spot::Unset(name) => self.unset(&name, waker),
-            Spot::AddVariable => self.ask_variable(None),
             Spot::Duplicate(id) => self.duplicate(&id),
+            Spot::Eye(at) => self.press_eye(at, waker),
+            Spot::Unset(at) => self.press_unset(at, waker),
+            Spot::KeyRemove(at) => self.unset_now(at, waker),
+            Spot::KeyKeep(_) => self.keep_key(),
+            Spot::ChooseProgram => {
+                self.asked_program = true;
+                return Outcome::ChooseProgram;
+            }
         }
         Outcome::Stay
     }
@@ -1453,10 +1594,10 @@ impl Agents {
                     // first; then, where something was typed, a question
                     // once; then the form.
                     (0x35, _) if self.adding.is_some() => {
-                        if self.variable.is_some() {
-                            self.variable = None;
-                            self.forget_refusal(Control::Add);
-                            self.focus = Some(Spot::AddVariable);
+                        if let Some(control @ (Control::EnvName(_) | Control::EnvValue(_))) = field {
+                            self.restore(control);
+                        } else if self.env_removing.is_some() {
+                            self.keep_key();
                         } else if let Some(adding) = self.adding.as_mut().filter(|adding| adding.typed() && !adding.asked) {
                             adding.asked = true;
                         } else {
@@ -1470,6 +1611,7 @@ impl Agents {
                             self.focus = None;
                         }
                         None if self.removing.is_some() => self.cancel_remove(),
+                        None if self.env_removing.is_some() => self.keep_key(),
                         None if self.adding.is_some() => self.cancel_add(),
                         None => return Outcome::Close,
                     },
@@ -1501,12 +1643,41 @@ impl Agents {
                         Some(Control::NewProgram) => self.focus = Some(Spot::Field(Control::NewArguments)),
                         _ => self.add(&waker),
                     },
+                    // In a row: from a name to its value; a value is set, and
+                    // the keys go to the empty row's name.
+                    (0x24 | 0x4c, 0) if matches!(field, Some(Control::EnvName(_) | Control::EnvValue(_))) => match field {
+                        Some(Control::EnvName(at)) => {
+                            if self.keep(Control::EnvName(at), &waker) {
+                                self.focus = Some(Spot::Field(Control::EnvValue(at)));
+                            }
+                        }
+                        Some(control) if self.keep(control, &waker) => {
+                            self.refill_env();
+                            self.focus = Some(Spot::Field(Control::EnvName(self.empty_row() as u16)));
+                        }
+                        _ => {}
+                    },
                     (0x24 | 0x4c, 0) => match (field, self.focus.clone()) {
                         (Some(Control::Add), _) => self.add(&waker),
-                        (Some(control), _) => self.keep(control, &waker),
+                        (Some(control), _) => {
+                            self.keep(control, &waker);
+                        }
                         (None, Some(spot)) => return self.press(view, spot, &layout, &waker),
                         (None, None) => {}
                     },
+                    // Up and Down go between the ways to sign in.
+                    (0x7e | 0x7d, 0) if matches!(self.focus, Some(Spot::FormSignIn(_))) => {
+                        let ways: Vec<Spot> = layout.parts.iter().filter(|(part, _)| matches!(part, Part::Choice(..))).filter_map(|(part, _)| part.spot()).collect();
+                        if let Some(at) = ways.iter().position(|way| self.focus.as_ref() == Some(way)) {
+                            let to = if key.code == 0x7d { (at + 1).min(ways.len() - 1) } else { at.saturating_sub(1) };
+                            self.focus = Some(ways[to].clone());
+                        }
+                    }
+                    (0x31, 0) if matches!(self.focus, Some(Spot::FormSignIn(_))) => {
+                        if let Some(spot) = self.focus.clone() {
+                            return self.press(view, spot, &layout, &waker);
+                        }
+                    }
                     // In the form the arrows change nothing: only Esc puts
                     // it away, and asks first where something was typed.
                     (0x7e | 0x7d, 0) if field.is_none() && self.adding.is_some() => {}
@@ -1532,17 +1703,23 @@ impl Agents {
                             && text.edit_key(view, key)
                         {
                             self.forget_refusal(control);
+                            self.grow_env(control);
                         }
                     }
                 }
             }
             Event::Text(_) | Event::Paste(_) | Event::Marked { .. } if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
+            Event::Paste(words) if matches!(field, Some(Control::EnvName(_))) && {
+                let at = field.and_then(Self::env_field).map_or(0, |(at, _)| at);
+                self.paste_env(at, words, &waker)
+            } => {}
             Event::Text(words) | Event::Paste(words) if field.is_some() => {
                 let control = field.unwrap_or(Control::Name);
                 if let Some(text) = self.field(control) {
                     text.clear_composing();
                     if text.insert(words, matches!(event, Event::Paste(_))) {
                         self.forget_refusal(control);
+                        self.grow_env(control);
                         if let Some(adding) = &mut self.adding {
                             adding.asked = false;
                         }
@@ -1629,6 +1806,12 @@ impl Agents {
     fn forget_refusal(&mut self, control: Control) {
         if self.refused.as_ref().is_some_and(|(.., at, _)| *at == control) {
             self.refused = None;
+        }
+        // A row's own, once what it says is changed.
+        if let Some((at, _)) = Self::env_field(control)
+            && let Some(row) = self.env.get_mut(at)
+        {
+            row.refused = None;
         }
     }
 
@@ -1861,16 +2044,60 @@ impl Agents {
                 Part::Field(control, hint) => {
                     let spot = Spot::Field(*control);
                     let has = focused(&spot);
+                    let row = Agents::env_field(*control);
+                    // A row's field refused is marked in the warning ink.
+                    let refused = self.env_refused(*control);
                     if has {
                         card::ring(&mut p, *r, 8., theme);
+                    } else if refused {
+                        let edge = p.px(1.5);
+                        p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 9.5, tint(ink_of(Ink::Blocked, theme), 0xff));
+                        p.fill(*r, 8., tint(c.card, 0xff));
                     }
                     p.fill(*r, 8., c.tile);
-                    let inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
+                    let mut inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
+                    if let Some((at, Half::Value)) = row
+                        && self.eye(at).is_some()
+                    {
+                        inner.width -= p.px(26.);
+                    }
+                    // While Saved shows in it, what it holds ends 8 points
+                    // before it, cut with an ellipsis.
+                    if let Some(saved) = layout.parts.iter().find_map(|(part, at)| (matches!(part, Part::Saved(_)) && at.x > r.x && at.x < r.x + r.width && at.y < r.y + r.height && at.y + at.height > r.y).then_some(at.x)) {
+                        inner.width = inner.width.min(saved - p.px(8.) - inner.x).max(0);
+                    }
+                    // A value, while it is typed in the detail, says quietly
+                    // that Return saves it.
+                    if let Some((at, Half::Value)) = row {
+                        if has && self.typing_value(at) {
+                            let w = wide(Style::Note, RETURN_SAVES, scale);
+                            p.text(Rect { x: inner.x + inner.width - w, width: w, ..inner }, RETURN_SAVES, Style::Note, Align::End, c.tertiary);
+                            inner.width -= w + p.px(8.);
+                        }
+                        if self.dotted(at) {
+                            p.text(inner, DOTS, Style::Mono, Align::Start, c.tertiary);
+                            continue;
+                        }
+                    }
+                    // A row's field not in use shows its beginning, cut at
+                    // its end where it is long, as a name is read.
+                    if row.is_some()
+                        && !has
+                        && let Some(field) = self.field_of(*control).filter(|field| !field.value.is_empty())
+                    {
+                        p.text(inner, &visible(&field.value), Style::Mono, Align::Start, c.label);
+                        continue;
+                    }
                     let field = self.field_of(*control);
                     if let Some(field) = field
                         && let Some(at) = field.paint_in(face(*control), &mut p, theme, inner, has, hint)
                     {
                         caret = at;
+                    }
+                    // A field ends its own clip: what follows it in the
+                    // detail stays in the detail's view.
+                    if !layout.foot.iter().any(|(_, at)| at == r) {
+                        p.marks.push(Mark::Clip(Some(view)));
                     }
                     if self.on_its_way(*control).is_some() || (*control == Control::Add && self.adding_sent()) {
                         p.sized(Rect { x: r.x + r.width - p.px(24.), width: p.px(16.), ..*r }, Icon::Spinner(0), 12., c.tertiary);
@@ -1887,29 +2114,36 @@ impl Agents {
                     p.text(Rect { x, width: r.x + r.width - p.px(27.) - x, ..*r }, &visible(words), Style::Quiet, Align::Start, if quiet { c.tertiary } else { c.label });
                     p.sized(Rect { x: r.x + r.width - p.px(21.), width: p.px(12.), ..*r }, Icon::Down, 12., c.secondary);
                 }
-                Part::Chip(name, cross) => {
-                    let spot = Spot::Chip(name.clone());
-                    if focused(&spot) {
-                        card::ring(&mut p, *r, 7., theme);
+                Part::Variable(name) => {
+                    p.fill(*r, 8., c.tile);
+                    let inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
+                    match name.is_empty() {
+                        true => p.text(inner, DOTS, Style::Mono, Align::Start, c.tertiary),
+                        false => p.text(inner, &visible(name), Style::Mono, Align::Start, c.label),
                     }
-                    let quiet = self.held(&spot);
-                    p.fill(*r, 7., if lit(&spot) && !quiet { c.tab } else { c.tile });
-                    let room = r.width - p.px(9.) - if *cross { p.px(24.) } else { p.px(9.) };
-                    p.text(Rect { x: r.x + p.px(9.), width: room.max(0), ..*r }, name, Style::Code, Align::Start, if quiet { c.tertiary } else { c.label });
                 }
-                Part::Cross(name) => {
-                    let spot = Spot::Unset(name.clone());
-                    if focused(&spot) {
-                        let around = Rect { x: r.x, y: r.y + p.px(3.), width: r.width - p.px(4.), height: r.height - p.px(6.) };
-                        card::ring(&mut p, around, 6., theme);
+                Part::Column(words) => p.text(*r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
+                Part::Eye(at, open) => {
+                    let spot = Spot::Eye(*at);
+                    if (lit(&spot) || focused(&spot)) && !self.held(&spot) {
+                        p.fill(*r, 6., c.hover);
+                    }
+                    let ink = if *open { theme.accent() } else if lit(&spot) { c.label } else { c.secondary };
+                    p.sized(Rect { x: r.x + (r.width - p.px(15.)) / 2, width: p.px(15.), ..*r }, Icon::Eye, 15., ink);
+                }
+                Part::Cross(at) => {
+                    let spot = Spot::Unset(*at);
+                    if (lit(&spot) || focused(&spot)) && !self.held(&spot) {
+                        p.fill(Rect { x: r.x + p.px(2.), y: r.y + (r.height - p.px(24.)) / 2, width: p.px(24.), height: p.px(24.) }, 6., c.hover);
                     }
                     let ink = if (lit(&spot) || focused(&spot)) && !self.held(&spot) { c.label } else { c.tertiary };
-                    p.sized(Rect { x: r.x + p.px(4.), width: p.px(10.), ..*r }, Icon::Close, 9., ink);
+                    p.sized(Rect { x: r.x + (r.width - p.px(12.)) / 2, width: p.px(12.), ..*r }, Icon::Close, 11., ink);
                 }
-                Part::Plus(spot, words) => {
-                    let ink = if self.held(spot) { c.tertiary } else if lit(spot) || focused(spot) { c.label } else { c.secondary };
-                    p.sized(Rect { width: p.px(13.), ..*r }, Icon::Plus, 13., ink);
-                    p.text(Rect { x: r.x + p.px(18.), width: r.width - p.px(18.), ..*r }, words, Style::Entry, Align::Start, ink);
+                Part::Asks(_) => p.text(*r, "Remove this key?", Style::Note, Align::End, c.secondary),
+                Part::Saved(_) => {
+                    let ink = ink_of(Ink::Done, theme);
+                    p.sized(Rect { x: r.x, width: p.px(11.), ..*r }, Icon::Check, 10., ink);
+                    p.text(Rect { x: r.x + p.px(14.), width: r.width - p.px(14.), ..*r }, SAVED, Style::Note, Align::Start, ink);
                 }
                 Part::AgentChip(agent, chosen) => {
                     let spot = Spot::FormAgent(*agent);
@@ -1934,19 +2168,34 @@ impl Agents {
                     let x = r.x + p.px(7. + 18. + 8.);
                     p.text(Rect { x, width: (r.x + r.width - x).max(0), ..*r }, agent.title(), Style::Entry, Align::Start, if *chosen || lit(&spot) { c.label } else { c.secondary });
                 }
-                Part::Ground => p.fill(*r, 8., c.tile),
-                Part::Segment(who, words, on) => {
+                Part::Choice(who, title, line, on) => {
                     let spot = Spot::FormSignIn(who.clone());
                     if focused(&spot) {
-                        card::ring(&mut p, *r, 6., theme);
-                        p.fill(*r, 6., c.tile);
+                        card::ring(&mut p, *r, 8., theme);
                     }
                     if *on {
-                        p.fill(*r, 6., tint(c.chosen, 0xff));
+                        p.fill(*r, 8., c.tile);
                     } else if lit(&spot) {
-                        p.fill(*r, 6., c.hover);
+                        p.fill(*r, 8., c.hover);
                     }
-                    p.text(*r, words, Style::Entry, Align::Center, if *on || lit(&spot) { c.label } else { c.secondary });
+                    // Its round mark: the accent's, a dot in it, where chosen.
+                    let mark = Rect { x: r.x + p.px(10.), y: r.y + p.px(10.), width: p.px(16.), height: p.px(16.) };
+                    p.fill(mark, 8., tint(if *on { theme.accent() } else { c.tertiary }, 0xff));
+                    let edge = p.px(1.5);
+                    let inside = Rect { x: mark.x + edge, y: mark.y + edge, width: mark.width - 2 * edge, height: mark.height - 2 * edge };
+                    p.fill(inside, 6.5, tint(c.card, 0xff));
+                    if *on {
+                        p.fill(inside, 6.5, c.tile);
+                        p.fill(Rect { x: mark.x + p.px(4.), y: mark.y + p.px(4.), width: p.px(8.), height: p.px(8.) }, 4., tint(theme.accent(), 0xff));
+                    } else if lit(&spot) {
+                        p.fill(inside, 6.5, c.hover);
+                    }
+                    let x = r.x + p.px(10. + 16. + 8.);
+                    let w = (r.x + r.width - p.px(10.) - x).max(0);
+                    p.text(Rect { x, y: r.y + p.px(8.), width: w, height: p.px(20.) }, title, Style::Quiet, Align::Start, c.label);
+                    for (n, said) in lines_of(line, Style::Note, w, 2, scale).iter().enumerate() {
+                        p.text(Rect { x, y: r.y + p.px(29.) + p.px(16.) * n as i32, width: w, height: p.px(16.) }, said, Style::Note, Align::Start, c.secondary);
+                    }
                 }
                 Part::Rule => p.fill(*r, 0., c.rule),
             }
@@ -2079,29 +2328,41 @@ impl Agents {
                     };
                     let _ = writeln!(out, "agents-{kind} {name} | {words}");
                 }
-                Part::Label(_) | Part::Rule | Part::Ground | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
-                Part::Chip(variable, true) => {
-                    let spot = Spot::Chip(variable.clone());
-                    let held = if self.held(&spot) { " held" } else { "" };
-                    let _ = writeln!(out, "button agents-chip {name} {variable} {r}{held}{} | {variable}", focused(&spot));
+                Part::Label(_) | Part::Rule | Part::Column(_) | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
+                // A variable of a computer that changes none, by its name; its
+                // value, dotted.
+                Part::Variable(variable) if variable.is_empty() => {}
+                Part::Variable(variable) => {
+                    let is_row = layout.parts.iter().any(|(part, at)| matches!(part, Part::Variable(_)) && at.y == r.y && at.x > r.x);
+                    let dotted = if is_row { " dotted" } else { "" };
+                    let _ = writeln!(out, "agents-variable {name} {variable} {r}{dotted} | {variable}");
                 }
-                Part::Chip(variable, false) => _ = writeln!(out, "agents-variable {name} {variable} {r} | {variable}"),
-                Part::Cross(variable) => {
-                    let spot = Spot::Unset(variable.clone());
+                Part::Eye(at, open) => {
+                    let spot = Spot::Eye(*at);
                     let held = if self.held(&spot) { " held" } else { "" };
-                    let _ = writeln!(out, "button agents-unset {name} {variable} {r}{held} | ×");
+                    let _ = writeln!(out, "button agents-eye {name} {} {r}{}{held} | {}", self.row_word(*at), if *open { " open" } else { "" }, if *open { "Hide" } else { "Show" });
                 }
-                Part::Plus(spot, words) => {
-                    let held = if self.held(spot) { " held" } else { "" };
-                    let _ = writeln!(out, "button agents-{} {name} {r}{held}{} | {words}", spot.word(), focused(spot));
+                Part::Cross(at) => {
+                    let spot = Spot::Unset(*at);
+                    let held = if self.held(&spot) { " held" } else { "" };
+                    let _ = writeln!(out, "button agents-unset {name} {} {r}{held} | ×", self.row_word(*at));
+                }
+                Part::Asks(at) => _ = writeln!(out, "agents-question remove-variable {name} {} {r} | Remove this key?", self.row_word(*at)),
+                Part::Saved(kept) => {
+                    let what = match kept {
+                        Kept::Field(control) => control.word().to_owned(),
+                        Kept::Variable(variable, Half::Name) => format!("env-name {variable}"),
+                        Kept::Variable(variable, Half::Value) => format!("env-value {variable}"),
+                    };
+                    let _ = writeln!(out, "agents-saved {name} {what} {r} | {SAVED}");
                 }
                 Part::AgentChip(agent, chosen) => {
                     let spot = Spot::FormAgent(*agent);
                     let _ = writeln!(out, "button agents-new-agent {computer}.{} {r}{}{} | {}", agent.name(), if *chosen { " chosen" } else { "" }, focused(&spot), agent.title());
                 }
-                Part::Segment(who, words, on) => {
+                Part::Choice(who, title, line, on) => {
                     let spot = Spot::FormSignIn(who.clone());
-                    let _ = writeln!(out, "button agents-new-sign-in {computer}.{who} {r}{}{} | {words}", if *on { " chosen" } else { "" }, focused(&spot));
+                    let _ = writeln!(out, "button agents-new-sign-in {computer}.{who} {r}{}{} | {title} | {line}", if *on { " chosen" } else { "" }, focused(&spot));
                 }
                 Part::Button(spot, words, _) => {
                     let pressed = if self.waits(spot) { " pressed" } else if self.was_copied(spot) { " copied" } else { "" };
@@ -2110,15 +2371,34 @@ impl Agents {
                 }
                 Part::Field(control, hint) => {
                     let value = self.field_of(*control).map(|field| field.value.clone()).unwrap_or_default();
+                    // A row's fields by its name; a value dotted, or typed,
+                    // which says that Return saves it; one refused, marked.
+                    let (word, row) = match Agents::env_field(*control) {
+                        Some((at, _)) => (format!("{} {}", control.word(), self.row_word(at)), Some(at)),
+                        None => (control.word().to_owned(), None),
+                    };
+                    let mut marks = String::new();
+                    if let Some(at) = row {
+                        if matches!(control, Control::EnvValue(_)) && self.dotted(at) {
+                            marks.push_str(" dotted");
+                        }
+                        if self.focus == Some(Spot::Field(*control)) && matches!(control, Control::EnvValue(_)) && self.typing_value(at) {
+                            marks.push_str(" return-saves");
+                        }
+                        if self.env_refused(*control) {
+                            marks.push_str(" refused");
+                        }
+                    }
                     // What stands in it quietly while it is empty.
-                    if value.is_empty() && !hint.is_empty() {
-                        let _ = writeln!(out, "agents-hint {} | {hint}", control.word());
+                    if value.is_empty() && !hint.is_empty() && !marks.contains(" dotted") {
+                        let _ = writeln!(out, "agents-hint {word} | {hint}");
                     }
                     let sending = if self.on_its_way(*control).is_some() { " sending" } else if self.held(&Spot::Field(*control)) { " held" } else { "" };
                     // Where the caret is, or what is selected, while it is in it.
                     let caret = self.field_of(*control).map(|field| field.describe()).unwrap_or_default();
                     let caret = if self.focus == Some(Spot::Field(*control)) { caret } else { String::new() };
-                    let _ = writeln!(out, "agents-field {} {r}{}{caret}{sending} | {value}", control.word(), focused(&Spot::Field(*control)));
+                    let value = if marks.contains(" dotted") { DOTS.to_owned() } else { value };
+                    let _ = writeln!(out, "agents-field {word} {r}{}{caret}{sending}{marks} | {value}", focused(&Spot::Field(*control)));
                 }
                 Part::Select(control, words) => {
                     let spot = part.spot().unwrap_or(Spot::Select(*control));
@@ -2128,7 +2408,15 @@ impl Agents {
             }
         }
         if let Some(focus) = &self.focus {
-            let _ = writeln!(out, "agents-focus {}", focus.word());
+            let row = match focus {
+                Spot::Field(control) => Agents::env_field(*control).map(|(at, _)| at),
+                Spot::Eye(at) | Spot::Unset(at) | Spot::KeyRemove(at) | Spot::KeyKeep(at) => Some(*at),
+                _ => None,
+            };
+            match row {
+                Some(at) => _ = writeln!(out, "agents-focus {} {}", focus.word(), self.row_word(at)),
+                None => _ = writeln!(out, "agents-focus {}", focus.word()),
+            }
         }
         out
     }
@@ -2136,7 +2424,7 @@ impl Agents {
 
 /// The face of what is typed in a field: fixed-width for arguments.
 fn face(control: Control) -> Style {
-    if matches!(control, Control::Arguments | Control::Program | Control::NewArguments | Control::NewProgram | Control::NewHome | Control::Variable | Control::VariableName) { Style::Mono } else { Style::Quiet }
+    if matches!(control, Control::Arguments | Control::Program | Control::NewArguments | Control::NewProgram | Control::NewHome | Control::EnvName(_) | Control::EnvValue(_)) { Style::Mono } else { Style::Quiet }
 }
 
 fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
@@ -2285,7 +2573,7 @@ mod tests {
         page.choose_sign_in(crate::app::agents::FOLDER);
         page.choose_agent(Agent::Codex);
         let described = page.describe((2720, 1700), 2.);
-        assert!(described.contains(" chosen | Codex's\n") && !described.contains("agents-field new-home"), "{described}");
+        assert!(described.contains(" chosen | Share Codex's sign-in | The same account and plan as Codex. Nothing to sign in.\n") && !described.contains("agents-field new-home"), "{described}");
         page.choose_agent(Agent::Pi);
         let described = page.describe((2720, 1700), 2.);
         assert!(!described.contains("agents-new-sign-in"), "{described}");
@@ -2296,14 +2584,22 @@ mod tests {
     fn who_is_signed_in_stands_before_the_folder_in_the_profiles_detail_and_nowhere_else() {
         let mut page = lab();
         let connection = page.sections[0].connection.clone();
-        connection.keep_account("claude@work", "work@example.com");
-        connection.keep_account("claude", "someone@example.com");
+        // A sign-in of its own says who in its sentence where that has room;
+        // under it the folder, cut at its front where it has no room, as in
+        // Linux's wider letters, never so that its own name is lost.
+        connection.keep_account("claude@work", "w@x.io");
         page.choose(Pick::Profile("claude@work".into()));
         let described = page.describe((2720, 1700), 2.);
-        // Then the folder, cut at its front where it has no room, as in
-        // Linux's wider letters, never so that its own name is lost.
-        let after = described.split("\nagents-says local.claude@work | work@example.com ·\n").nth(1).unwrap_or_default();
-        assert!(after.starts_with("agents-says local.claude@work | ") && after.lines().next().is_some_and(|line| line.ends_with("/claude-work")), "{described}");
+        let after = described.split("\nagents-says local.claude@work | Signs in separately · w@x.io\n").nth(1).unwrap_or_default();
+        let folder = after.lines().find(|line| line.starts_with("agents-says local.claude@work | ")).unwrap_or_default();
+        assert!(folder.ends_with("/claude-work"), "{described}");
+        // Where it has none, who stands before the folder under it.
+        connection.keep_account("claude@work", "work@example.com");
+        connection.keep_account("claude", "someone@example.com");
+        let described = page.describe((2720, 1700), 2.);
+        let after = described.split("\nagents-says local.claude@work | Signs in separately\n").nth(1).unwrap_or_default();
+        let said: Vec<&str> = after.lines().filter(|line| line.starts_with("agents-says local.claude@work | ")).take(2).collect();
+        assert!(said.len() == 2 && said[0].ends_with(" | work@example.com ·") && said[1].ends_with("/claude-work"), "{described}");
         // Of another profile, not; nor in the list.
         assert!(!described.contains("someone@example.com"), "{described}");
         assert_eq!(described.matches("@example.com").count(), 1, "{described}");
@@ -2379,6 +2675,39 @@ mod tests {
             });
             assert_eq!(rings, left, "the picker");
             assert!(tiles.starts_with(&[Agent::Claude, Agent::Claude, Agent::Codex]), "the picker: {tiles:?}");
+        }
+    }
+
+    #[test]
+    fn a_value_ends_eight_points_before_saved_while_saved_shows_in_its_field() {
+        use super::super::environment::{Half, Kept, Values};
+        let long = "https://gateway.example.com/v1/projects/lab/a/long/way/to/the/end/of/the/field/and/past/it";
+        let mut page = lab();
+        page.sections[0].setup = true;
+        page.sections[0].profiles.as_mut().unwrap().iter_mut().find(|profile| profile.id == "claude@work").unwrap().environment = vec!["OPENAI_BASE_URL".into()];
+        page.choose(Pick::Profile("claude@work".into()));
+        page.values = Some(Values::told(0, "claude@work", vec![("OPENAI_BASE_URL".into(), Some(long.into()))]));
+        page.refill_env();
+        for scale in [1., 2.] {
+            let size = ((1360. * scale) as usize, (850. * scale) as usize);
+            let drawn = |page: &Agents| {
+                let mut marks = Vec::new();
+                page.draw(size, scale, &crate::app::theme::OLED, &mut marks);
+                let at = |text: &str| marks.iter().find_map(|mark| match mark {
+                    Mark::Label { text: said, x, width, .. } if said == text => Some((*x, i32::from(*width))),
+                    _ => None,
+                });
+                (at(long), at(SAVED))
+            };
+            page.saved = Some((Kept::Variable("OPENAI_BASE_URL".into(), Half::Value), std::time::Instant::now()));
+            let (Some((x, room)), Some((saved, _))) = drawn(&page) else { panic!("no value or Saved at {scale}") };
+            // Saved's tick stands 14 points before its word.
+            let tick = saved - (14. * scale).round() as i32;
+            assert!(x + room + (8. * scale).round() as i32 <= tick, "the value to {} and Saved at {tick}, at {scale}", x + room);
+            // Once it has gone, the value has its whole field again.
+            page.saved = None;
+            let (Some((_, whole)), None) = drawn(&page) else { panic!("no value, or Saved still, at {scale}") };
+            assert!(whole > room, "{whole} {room}");
         }
     }
 
