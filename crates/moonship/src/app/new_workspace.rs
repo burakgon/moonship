@@ -4,6 +4,7 @@
 //! work, so that the next one can be written while the last is still being
 //! made.
 use super::{
+    agent_picker::Chosen,
     attached::{self, File},
     card::{self, Paint, tint},
     connection::Connection,
@@ -17,7 +18,7 @@ use super::{
     renderer::{Align, Mark},
     sidebar::{self, Bar, Rect},
     talk::{
-        composer::{self, Composer, Menu, Press, Shown},
+        composer::{self, Composer, Menu, Press, Shown, Who},
         pictures::Pictures,
     },
     text_field::visible,
@@ -123,6 +124,9 @@ pub struct Order {
     pub default: bool,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
+    /// What is added to the agent's command this time, one line as it was
+    /// typed in the picker: none for the shell.
+    pub arguments: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,8 +174,6 @@ pub enum Change {
 /// it does.
 pub enum Line {
     Choice(String, bool, Change),
-    /// What the lines under it have in common.
-    Heading(String),
     Rule,
 }
 
@@ -213,6 +215,8 @@ pub struct NewWorkspace {
     profiles: Option<Vec<Profile>>,
     profile: String,
     choice: Choice,
+    /// This start's arguments, after the account's own.
+    arguments: String,
     tasks: bool,
     /// The agents that can be a chat on this computer, and whether the one
     /// chosen opens as one.
@@ -333,6 +337,7 @@ impl NewWorkspace {
             profiles,
             profile: String::new(),
             choice: Choice::default(),
+            arguments: String::new(),
             tasks: bar.projects.tasks,
             chat_agents: bar.projects.chat_agents.clone(),
             chat: false,
@@ -403,6 +408,7 @@ impl NewWorkspace {
                 card.choice = order.choice;
             }
         }
+        card.arguments = order.arguments;
         card
     }
 
@@ -447,7 +453,41 @@ impl NewWorkspace {
             },
             default: self.chosen_profile().is_some_and(|profile| self.choice.model.is_empty() && !profile.model.is_empty()),
             files: self.paths(),
+            arguments: if self.agent.is_empty() { String::new() } else { self.arguments.trim().to_owned() },
         }
+    }
+
+    /// What is chosen, as the agent picker is told it: the profile, or on
+    /// a computer of before profiles the agent's name, none for the shell;
+    /// the model and effort it starts with; this start's arguments.
+    pub fn chosen(&self) -> Chosen {
+        let choice = if self.profiles.is_some() { self.choice.clone() } else { self.connection.chosen(&self.agent) };
+        let profile = if self.profiles.is_some() { &self.profile } else { &self.agent };
+        Chosen {
+            profile: Some(profile.clone()).filter(|said| !said.is_empty()),
+            model: choice.model,
+            effort: choice.effort,
+            arguments: self.arguments.clone(),
+        }
+    }
+
+    /// Takes what the picker chose, as the menu's choices were taken: what
+    /// differs, the account first, then its model and effort.
+    pub fn take(&mut self, view: View, chosen: &Chosen) {
+        let before = self.chosen();
+        let said = chosen.profile.clone().unwrap_or_default();
+        if chosen.profile != before.profile {
+            self.change(view, if self.profiles.is_some() { Change::Profile(said) } else { Change::Agent(said) });
+        }
+        if !self.agent.is_empty() {
+            if chosen.model != self.chosen().model {
+                self.change(view, Change::Model(chosen.model.clone()));
+            }
+            if chosen.effort != self.chosen().effort {
+                self.change(view, Change::Effort(chosen.effort.clone()));
+            }
+        }
+        self.arguments.clone_from(&chosen.arguments);
     }
 
     /// Where the files are, on this computer.
@@ -931,30 +971,6 @@ impl NewWorkspace {
                 lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder)]);
                 lines
             }
-            Part::Agent if self.profiles.is_some() => self.profile_menu(),
-            Part::Agent => {
-                let offer = |name: &str, says: &str| Line::Choice(says.into(), self.agent == name, Change::Agent(name.into()));
-                let mut lines: Vec<_> = self.agents.iter().map(|name| offer(name, title(name))).collect();
-                lines.push(offer("", "Terminal only"));
-                // How it opens, where it can be both.
-                if self.can_chat() {
-                    let chat = self.chat;
-                    lines.extend([Line::Rule, Line::Choice("As a Chat".into(), chat, Change::Form(true)), Line::Choice("In a Terminal".into(), !chat, Change::Form(false))]);
-                }
-                // Its models, once known; the levels of effort of the one
-                // chosen.
-                let models = self.connection.models(&self.agent).filter(|models| self.models && !self.agent.is_empty() && !models.is_empty());
-                if let Some(models) = models {
-                    let chosen = self.connection.chosen(&self.agent);
-                    lines.extend([Line::Rule, Line::Heading("Model".into()), Line::Choice("Default".into(), chosen.model.is_empty(), Change::Model(String::new()))]);
-                    lines.extend(models.iter().map(|m| Line::Choice(m.label.clone(), m.id == chosen.model, Change::Model(m.id.clone()))));
-                    if let Some(model) = models.iter().find(|m| m.id == chosen.model && !m.efforts.is_empty()) {
-                        lines.extend([Line::Rule, Line::Heading("Effort".into()), Line::Choice("Default".into(), chosen.effort.is_empty(), Change::Effort(String::new()))]);
-                        lines.extend(model.efforts.iter().map(|level| Line::Choice(effort_label(level), *level == chosen.effort, Change::Effort(level.clone()))));
-                    }
-                }
-                lines
-            }
             Part::Place if self.branching() => {
                 let mut lines = Vec::new();
                 let mut offer = |name: &str, place: Place| {
@@ -984,43 +1000,6 @@ impl NewWorkspace {
             }
             _ => vec![],
         }
-    }
-
-    /// The agent chip's menu where the computer has profiles: each with
-    /// what its plan has left, how it opens, and the model and effort it
-    /// starts with, the profile's own at first.
-    fn profile_menu(&self) -> Vec<Line> {
-        let Some(profiles) = &self.profiles else { return vec![] };
-        let mut lines: Vec<_> = profiles
-            .iter()
-            .map(|profile| {
-                let says = match super::new_tab::left(&self.connection, &profile.id) {
-                    Some(left) => format!("{} — {left}", profile.title),
-                    None => profile.title.clone(),
-                };
-                Line::Choice(says, self.profile == profile.id, Change::Profile(profile.id.clone()))
-            })
-            .collect();
-        lines.push(Line::Choice("Terminal only".into(), self.profile.is_empty(), Change::Profile(String::new())));
-        if self.can_chat() {
-            let chat = self.chat;
-            lines.extend([Line::Rule, Line::Choice("As a Chat".into(), chat, Change::Form(true)), Line::Choice("In a Terminal".into(), !chat, Change::Form(false))]);
-        }
-        let (Some(profile), Some(models)) = (self.chosen_profile(), self.connection.models(&self.agent).filter(|models| self.models && !models.is_empty())) else { return lines };
-        let chosen = &self.choice;
-        lines.extend([Line::Rule, Line::Heading("Model".into())]);
-        // The agent's default: where the profile names a model, the start
-        // says so, as the start card's does.
-        lines.push(Line::Choice("Default".into(), chosen.model.is_empty(), Change::Model(String::new())));
-        lines.extend(models.iter().map(|m| Line::Choice(m.label.clone(), m.id == chosen.model, Change::Model(m.id.clone()))));
-        if let Some(model) = models.iter().find(|m| m.id == chosen.model && !m.efforts.is_empty()) {
-            lines.extend([Line::Rule, Line::Heading("Effort".into())]);
-            if profile.agent != Agent::Antigravity {
-                lines.push(Line::Choice("Default".into(), chosen.effort.is_empty(), Change::Effort(String::new())));
-            }
-            lines.extend(model.efforts.iter().map(|level| Line::Choice(effort_label(level), *level == chosen.effort, Change::Effort(level.clone()))));
-        }
-        lines
     }
 
     pub fn change(&mut self, view: View, change: Change) {
@@ -1546,6 +1525,7 @@ mod tests {
             profiles: None,
             profile: String::new(),
             choice: Choice::default(),
+            arguments: String::new(),
             tasks: names,
             chat_agents: vec![],
             chat: false,
@@ -1624,42 +1604,30 @@ mod tests {
         assert!(card.ready());
     }
 
+    // The agent chip had a menu of its own, the agents, the form, models
+    // and efforts; the agent picker offers them now, and Chat or Terminal
+    // is above the page. What the page shows and starts is the same.
     #[test]
-    fn an_agent_that_can_be_a_chat_says_its_form_in_its_chip_and_menu() {
+    fn an_agent_that_can_be_a_chat_says_its_form_in_its_chip_and_what_the_picker_is_told() {
         let mut card = card(true, true);
         card.agents = vec!["claude".into(), "codex".into()];
         card.chat_agents = vec!["claude".into()];
-        let bar = Bar::new(super::super::sidebar::Shared::default());
-        let says = |card: &NewWorkspace| -> Vec<String> {
-            let lines = card.menu(Part::Agent, &bar).into_iter();
-            lines
-                .map(|line| match line {
-                    Line::Choice(title, holds, Change::Form(chat)) => format!("{}{title} ({})", if holds { "✓ " } else { "" }, if chat { "chat" } else { "terminal" }),
-                    Line::Choice(title, holds, _) => format!("{}{title}", if holds { "✓ " } else { "" }),
-                    Line::Heading(title) => format!("# {title}"),
-                    Line::Rule => "—".into(),
-                })
-                .collect()
-        };
         card.agent = "codex".into();
-        assert_eq!(says(&card), ["Claude Code", "✓ Codex", "Terminal only"]);
-        assert_eq!(card.label(Part::Agent), "Codex");
+        assert_eq!((card.label(Part::Agent), card.form_shown(), card.chosen().profile.as_deref()), ("Codex".to_owned(), None, Some("codex")));
         card.agent = "claude".into();
-        // No chip of its own: the agent's menu has the choice.
-        assert_eq!(says(&card), ["✓ Claude Code", "Codex", "Terminal only", "—", "As a Chat (chat)", "✓ In a Terminal (terminal)"]);
-        assert_eq!((card.label(Part::Agent), card.order().chat), ("Claude Code".to_owned(), false));
+        assert_eq!((card.label(Part::Agent), card.order().chat, card.form_shown()), ("Claude Code".to_owned(), false, Some(false)));
         card.chat = true;
-        assert_eq!(says(&card)[4..], ["✓ As a Chat (chat)", "In a Terminal (terminal)"]);
-        assert_eq!((card.label(Part::Agent), card.order().chat), ("Claude Code as a Chat".to_owned(), true));
-        // A shell is no chat, whatever was chosen for agents.
+        assert_eq!((card.label(Part::Agent), card.order().chat, card.form_shown()), ("Claude Code as a Chat".to_owned(), true, Some(true)));
+        // A shell is no chat, whatever was chosen for agents, and has no
+        // arguments.
         card.agent = String::new();
-        assert!(!card.order().chat);
-        assert_eq!(card.label(Part::Agent), "Terminal");
-        assert_eq!(says(&card), ["Claude Code", "Codex", "✓ Terminal only"]);
+        card.arguments = "--verbose".into();
+        assert!(!card.order().chat && card.order().arguments.is_empty());
+        assert_eq!((card.label(Part::Agent), card.chosen().profile), ("Terminal".to_owned(), None));
     }
 
     #[test]
-    fn the_agents_menu_has_its_models_once_known_and_the_chip_says_the_one_chosen() {
+    fn the_chip_says_the_model_chosen_once_known_as_the_picker_chose_it() {
         use crate::models::{Choice, Model};
         let mut card = card(true, true);
         card.agents = vec!["claude".into(), "codex".into(), "agy".into()];
@@ -1667,30 +1635,17 @@ mod tests {
         card.agent = "claude".into();
         card.models = true;
         let bar = Bar::new(super::super::sidebar::Shared::default());
-        let says = |card: &NewWorkspace| -> Vec<String> {
-            let lines = card.menu(Part::Agent, &bar).into_iter();
-            lines
-                .map(|line| match line {
-                    Line::Choice(title, holds, _) => format!("{}{title}", if holds { "✓ " } else { "" }),
-                    Line::Heading(title) => format!("# {title}"),
-                    Line::Rule => "—".into(),
-                })
-                .collect()
-        };
         let model = |id: &str, label: &str, efforts: &[&str]| Model { id: id.into(), label: label.into(), efforts: efforts.iter().map(|e| (*e).to_owned()).collect(), default: String::new() };
-        // Nothing waits for the list: until it is there, the part isn't.
-        assert_eq!(says(&card).len(), 7);
         let haiku = model("claude-haiku-5-5", "Haiku 5.5", &["low", "high"]);
         let opus = model("claude-opus-5-5", "Opus 5.5", &["low", "medium", "high", "xhigh", "max"]);
         card.connection.listed("claude", vec![haiku.clone(), opus.clone()]);
         card.connection.listed("codex", vec![]);
-        assert_eq!(says(&card)[7..], ["—", "# Model", "✓ Default", "Haiku 5.5", "Opus 5.5"]);
         assert_eq!(card.label(Part::Agent), "Claude Code");
         card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: String::new(), ..Default::default() });
-        assert_eq!(says(&card)[10..], ["✓ Haiku 5.5", "Opus 5.5", "—", "# Effort", "✓ Default", "Low", "High"]);
         assert_eq!(card.label(Part::Agent), "Haiku 5.5");
         card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: "high".into(), ..Default::default() });
         assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");
+        assert_eq!((card.chosen().model, card.chosen().effort), ("claude-haiku-5-5".to_owned(), "high".to_owned()));
         // As a chat it says no more; the tip tells the form.
         card.chat = true;
         assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");
@@ -1699,9 +1654,9 @@ mod tests {
         let at = (f64::from(chip.x + chip.width / 2), f64::from(chip.y + chip.height / 2));
         assert_eq!(card.tip(at.0, at.1, &bar, room()).as_deref(), Some("Claude Code as a chat, with Haiku 5.5 · High"));
         assert_eq!((card.order().choice.model, card.order().choice.effort), ("claude-haiku-5-5".to_owned(), "high".to_owned()));
-        // Each agent has its own, and one without a list has no part.
+        // Each agent has its own.
         card.agent = "codex".into();
-        assert_eq!((card.label(Part::Agent), says(&card).len(), card.order().choice.model), ("Codex".to_owned(), 4, String::new()));
+        assert_eq!((card.label(Part::Agent), card.order().choice.model), ("Codex".to_owned(), String::new()));
         // A model gone from the list is as set again.
         card.agent = "claude".into();
         card.connection.listed("claude", vec![opus]);

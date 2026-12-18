@@ -91,15 +91,35 @@ impl NewWorkspace {
         rows
     }
 
-    /// What the options of the composer say: the agent chip as the card's
-    /// said it. The form is in its menu.
+    /// What the options of the composer say, as a chat's say them: the
+    /// model chosen, or the agent where it starts with its own, and the
+    /// effort. Chat or Terminal is above the page, in the strip.
     pub(super) fn options(&self) -> J {
-        let model = J::obj().with("id", "model").with("shown", self.label(Part::Agent));
-        J::obj().with("options", J::Arr(vec![model]))
+        if self.agent.is_empty() {
+            return J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", "Terminal")]));
+        }
+        let chosen = self.chosen();
+        let models = self.connection.models(&self.agent).filter(|_| self.models);
+        let model = models.and_then(|models| models.iter().find(|m| !chosen.model.is_empty() && m.id == chosen.model).map(|m| m.label.clone()));
+        let effort = model.as_ref().filter(|_| !chosen.effort.is_empty()).map(|_| effort_label(&chosen.effort));
+        let mut options = vec![J::obj().with("id", "model").with("shown", model.unwrap_or_else(|| title(&self.agent).to_owned()))];
+        options.extend(effort.map(|effort| J::obj().with("id", "effort").with("shown", effort)));
+        J::obj().with("options", J::Arr(options))
+    }
+
+    /// Who the start is held by, as a chat's chip says it: the agent, the
+    /// account's own name and what its plan has left, where known.
+    fn who(&self) -> Option<Who<'_>> {
+        if let Some(profile) = self.chosen_profile() {
+            let told = self.connection.reading(&profile.id);
+            let left = told.as_ref().and_then(crate::app::new_tab::shown_window).map(crate::app::new_tab::left_of);
+            return Some(Who { agent: profile.agent, account: &profile.name, left });
+        }
+        Agent::offered(&self.agent).map(|agent| Who { agent, account: "", left: None })
     }
 
     /// What the composer shows. The one place it is told so.
-    pub(super) fn shown<'a>(&self, options: &'a J, placeholder: &'a str, scale: f64, can_send: bool) -> Shown<'a> {
+    pub(super) fn shown<'a>(&'a self, options: &'a J, placeholder: &'a str, scale: f64, can_send: bool) -> Shown<'a> {
         Shown {
             queued: vec![],
             thumbs: self.thumbs(scale),
@@ -112,6 +132,7 @@ impl NewWorkspace {
             full: None,
             lost: None,
             placeholder,
+            who: self.who(),
         }
     }
 
@@ -123,9 +144,13 @@ impl NewWorkspace {
         format!("Return with nothing typed just opens {}", title(&self.agent))
     }
 
-    /// The profile's own arguments, where it has some.
-    fn arguments(&self) -> Option<&str> {
-        self.chosen_profile().map(|profile| profile.arguments.trim()).filter(|args| !args.is_empty())
+    /// The account's own arguments and this start's after them, where
+    /// there are some.
+    fn arguments(&self) -> Option<String> {
+        let own = self.chosen_profile().map_or("", |profile| profile.arguments.trim());
+        let this = if self.agent.is_empty() { "" } else { self.arguments.trim() };
+        let both = [own, this].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ");
+        Some(both).filter(|both| !both.is_empty())
     }
 
     fn place_width(&self, label: &str) -> f64 {
@@ -149,7 +174,7 @@ impl NewWorkspace {
         let place = self.place_width(&self.label(Part::Place));
         let setup = self.setup_line().map(|line| self.setup_width(&line.command));
         let edit = Style::Note.wide("Edit…") + 8.;
-        let args = self.arguments().map(|args| Style::Code.wide(args) + 16.);
+        let args = self.arguments().map(|args| Style::Code.wide(&args) + 16.);
         let end = match self.note() {
             Some((says, _)) => Style::Message.wide(&says),
             None => Style::Message.wide(&self.opens_says()),
@@ -269,7 +294,9 @@ impl NewWorkspace {
         if !form.area.contains(x, y) {
             return None;
         }
+        // The arguments under the composer are the picker's too.
         let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && self.opens(*part)).map(|(part, _)| *part);
+        let chip = chip.or_else(|| form.args.filter(|r| r.contains(x, y)).map(|_| Part::Agent));
         let line = form.setup.filter(|r| self.command.is_none() && r.contains(x, y)).map(|_| Part::Setup);
         let edit = form.edit.filter(|r| r.contains(x, y)).map(|_| Part::Edit);
         let unfile = form.unfile.iter().position(|r| r.contains(x, y)).map(Part::Unfile);
@@ -414,7 +441,10 @@ impl NewWorkspace {
             _ => {}
         }
         if let (Some(r), Some(args)) = (form.args, self.arguments()) {
-            p.text(Rect { x: r.x + p.px(8.), width: r.width - p.px(8.), ..r }, args, Style::Code, Align::Start, c.secondary);
+            if self.hover == Some(Part::Agent) {
+                p.fill(r, 8., tint(c.label, 0x10));
+            }
+            p.text(Rect { x: r.x + p.px(8.), width: r.width - p.px(8.), ..r }, &args, Style::Code, Align::Start, c.secondary);
         }
         let align = if form.note.x + form.note.width < form.column.x + form.column.width - p.px(8.) || form.note.y == place.y { Align::End } else { Align::Start };
         match self.note() {

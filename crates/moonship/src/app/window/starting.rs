@@ -175,6 +175,9 @@ impl Viewer {
 
     /// Puts the card away. What is on it is there again the next time.
     fn put_card_away(&mut self, view: View) {
+        if self.starting.card.is_some() {
+            self.close_page_picker(view);
+        }
         if let Some(mut card) = self.starting.card.take() {
             card.settle();
             if card.kept()
@@ -414,7 +417,7 @@ impl Viewer {
         match outcome {
             new_workspace::Outcome::Stay => {}
             new_workspace::Outcome::Close => self.put_card_away(view),
-            new_workspace::Outcome::Menu(Part::Agent, rect) => self.choose_agent(view, rect),
+            new_workspace::Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
             new_workspace::Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
             new_workspace::Outcome::Start => self.start_card(view),
             new_workspace::Outcome::Files => {
@@ -437,13 +440,34 @@ impl Viewer {
         true
     }
 
-    /// The agent, its account, model and effort: the chip of the page's
-    /// composer offers them.
-    fn choose_agent(&mut self, view: View, chip: Rect) {
-        self.card_menu(view, Part::Agent, chip);
+    /// The agent, its account, model and effort, and this start's
+    /// arguments: the chip of the page's composer opens the agent picker in
+    /// *choose* under it, on what the page has chosen, for its computer.
+    fn pick_agent(&mut self, view: View, chip: Rect) {
+        let Some(card) = &self.starting.card else { return };
+        let (connection, chosen) = (card.connection.clone(), card.chosen());
+        self.choose_agent(view, &connection, chip, &chosen);
+    }
+
+    /// What the picker the page opened chose: the page takes it.
+    pub(super) fn page_chose(&mut self, view: View, chosen: &crate::app::agent_picker::Chosen) {
+        if let Some(card) = &mut self.starting.card {
+            card.take(view, chosen);
+            view.request_frame();
+        }
+    }
+
+    /// The picker goes with the page that opened it.
+    fn close_page_picker(&mut self, view: View) {
+        if self.agent_picker.is_some() {
+            self.close_agent_picker(view);
+        }
     }
 
     fn start_card(&mut self, view: View) {
+        if self.starting.card.is_some() {
+            self.close_page_picker(view);
+        }
         let (Some(card), Some(_)) = (self.starting.card.take(), &self.bar) else { return };
         let mut order = card.order();
         // As a chat where the card says so and the computer can; a profile
@@ -453,6 +477,15 @@ impl Viewer {
         if profile.is_none() && !order.profile.is_empty() {
             let mut card = card;
             card.refused(super::finding::gone(&order.profile));
+            self.starting.card = Some(card);
+            view.request_frame();
+            return;
+        }
+        // A computer is told no arguments for one start of a workspace:
+        // they are never dropped unsaid.
+        if !order.arguments.is_empty() {
+            let mut card = card;
+            card.refused("A new workspace takes no arguments for one start yet: take them out in the picker, or add them to the account.".into());
             self.starting.card = Some(card);
             view.request_frame();
             return;

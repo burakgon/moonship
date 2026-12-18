@@ -1314,24 +1314,22 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     assert!((middle("chip agent ") - middle("button start ")).abs() <= 4, "{shown}");
     let composer: Vec<i32> = shown.lines().find_map(|l| l.strip_prefix("new-composer ")).unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
     assert!(middle("chip place ") > composer[1] + composer[3], "{shown}");
-    let holds = |app: &mut App| -> Vec<String> {
-        let scene = app.scene();
-        scene.lines().filter_map(|l| l.strip_prefix("context-holds ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
-    };
-    app.click("chip agent");
-    assert_eq!(app.menu(), ["Claude Code", "Terminal only", "As a Chat", "In a Terminal"]);
-    assert_eq!(holds(&mut app), ["Claude Code", "In a Terminal"]);
-    app.choose("As a Chat");
+    // The form is chosen in the strip above the page, as above a chat,
+    // where the card had it in the agent's menu; the agent in the picker.
+    let shown = |app: &mut App, form: &str| app.scene().lines().any(|l| l.starts_with(&format!("button show-{form} ")) && l.ends_with(" shown"));
+    assert!(shown(&mut app, "terminal") && !shown(&mut app, "chat"), "{}", app.scene());
+    app.click("button show-chat");
     until(|| agent(&mut app).as_deref() == Some("Claude Code as a Chat"));
-    // The settings follow: the next card, and the "+", open it as a chat.
+    assert!(shown(&mut app, "chat") && !shown(&mut app, "terminal"), "{}", app.scene());
+    // The settings follow: the next page, and the "+", open it as a chat.
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
-    app.click("chip agent");
-    assert_eq!(holds(&mut app), ["Claude Code", "As a Chat"]);
     // A Terminal alone has no form to choose.
-    app.choose("Terminal only");
-    until(|| agent(&mut app).as_deref() == Some("Terminal"));
     app.click("chip agent");
-    assert_eq!(app.menu(), ["Claude Code", "Terminal only"]);
+    see(&mut app, "\nagent-picker choose ");
+    app.pick("Terminal only");
+    send_key(&mut app, 0x35, 0);
+    until(|| agent(&mut app).as_deref() == Some("Terminal"));
+    assert!(!app.scene().contains("\nbutton show-chat ") && !app.scene().contains("\nbutton show-terminal "), "{}", app.scene());
 }
 
 #[test]

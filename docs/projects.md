@@ -44,13 +44,12 @@ each with **Resume**. **All conversations** (⌘Y) lists them all.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
 - **The agent.** It is the one you used last for this project’s computer.
-  Choose **Terminal only** for a shell. Then the field is the name. Where
-  the agent can also be a chat, its menu has **As a Chat** and **In a
-  Terminal**, and the chip says which, such as “Claude Code as a Chat”;
-  **Chat** and **Terminal** above the page choose the same.
-  Under **Model** are the models the agent lists on that computer, and under
-  **Effort** the levels of the one you chose; the chip then says them, such
-  as “Opus 5.5 · High”. They are kept for each agent and computer while the
+  The chip in the field opens the agent picker: each account of each
+  agent with what its plan has left, the models of the one chosen and
+  the levels of effort of its model. Choose **Terminal only** for a shell.
+  Then the field is the name. Where the agent can also be a chat,
+  **Chat** and **Terminal** above the page choose how it opens. The chip
+  says the model and effort chosen, such as “Opus 5.5 · High”. They are kept for each agent and computer while the
   window is open, and **+** beside the tabs starts the agent the same way.
   **As Set** leaves it to the agent’s own settings.
 - **Where it starts.** A new branch starts from the latest commit of the

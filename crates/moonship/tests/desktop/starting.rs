@@ -87,9 +87,88 @@ fn chip(app: &mut App, name: &str) -> String {
     line.trim().splitn(5, ' ').nth(4).unwrap().to_owned()
 }
 
+/// Chooses on the page: in the menu of the project or the branch; for
+/// the agent, "As a Chat" and "In a Terminal" in the strip above the page,
+/// and an account, a model or an effort in the agent picker, which then
+/// closes.
 fn pick(app: &mut App, name: &str, item: &str) {
-    app.click(&format!("chip {name}"));
-    app.choose(item);
+    if name != "agent" {
+        app.click(&format!("chip {name}"));
+        app.choose(item);
+        return;
+    }
+    match item {
+        "As a Chat" => app.click("button show-chat"),
+        "In a Terminal" => app.click("button show-terminal"),
+        _ => {
+            picker(app);
+            let mut row = false;
+            until(|| {
+                row = picker_rows(app).iter().any(|row| row.trim_start_matches('*') == item);
+                row || value_at(app, item).is_some()
+            });
+            if row {
+                app.pick(item);
+            } else {
+                press_value(app, item);
+            }
+            close_picker(app);
+        }
+    }
+}
+
+/// Opens the agent picker from the chip of the page's composer.
+fn picker(app: &mut App) {
+    app.click("chip agent");
+    see(app, "\nagent-picker choose ");
+}
+
+/// Closes the agent picker, as Esc does.
+fn close_picker(app: &mut App) {
+    while app.scene().contains("\nagent-picker ") {
+        app.ask(ESCAPE);
+    }
+}
+
+/// The rows of the picker's agent column, a star before the one chosen.
+fn picker_rows(app: &mut App) -> Vec<String> {
+    app.picks().into_iter().map(|row| row.split(" | ").next().unwrap_or_default().to_owned()).collect()
+}
+
+/// The values of a column of the picker, `model` or `effort`, a star
+/// before the one that holds.
+fn picker_column(app: &mut App, name: &str) -> Vec<String> {
+    let start = format!("picker-{name} ");
+    app.scene()
+        .lines()
+        .filter_map(|line| line.strip_prefix(&start))
+        .map(|line| {
+            let said = line.splitn(6, ' ').nth(5).unwrap_or_default();
+            said.strip_prefix("chosen ").map_or_else(|| said.to_owned(), |said| format!("*{said}"))
+        })
+        .collect()
+}
+
+/// Where a model, or else an effort, of the picker is.
+fn value_at(app: &mut App, name: &str) -> Option<[i32; 4]> {
+    let scene = app.scene();
+    ["picker-model ", "picker-effort "].into_iter().find_map(|column| {
+        let line = scene.lines().filter(|line| line.starts_with(column)).find(|line| line.splitn(7, ' ').nth(6).is_some_and(|said| said.trim_start_matches("chosen ") == name))?;
+        let r: Vec<i32> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+        Some([r[0], r[1], r[2], r[3]])
+    })
+}
+
+/// Presses a model, or else an effort, in the picker, once it is there.
+#[track_caller]
+fn press_value(app: &mut App, name: &str) {
+    let mut found = None;
+    until(|| {
+        found = value_at(app, name);
+        found.is_some()
+    });
+    let [x, y, w, h] = found.unwrap();
+    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
 }
 
 fn words(app: &mut App) -> String {
@@ -495,9 +574,13 @@ fn the_keyboard_alone_is_enough() {
     assert!(!app.scene().contains("\nchip form "), "{}", app.scene());
     app.ask("key down 30 20000 19 09 19");
     assert!(focus(&mut app, "agent"));
+    // Space opens the agent picker; the form is in the strip.
     app.ask("key down 31 0 20 20 20");
-    assert_eq!(app.menu(), ["Claude Code", "Codex", "Terminal only", "As a Chat", "In a Terminal"]);
-    app.choose("Codex");
+    see(&mut app, "\nagent-picker choose ");
+    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
+    assert!(app.scene().contains("\nbutton show-chat ") && app.scene().contains("\nbutton show-terminal "), "{}", app.scene());
+    app.pick("Codex");
+    close_picker(&mut app);
     // After a choice, what is typed is the task again.
     app.ask("commit Say it");
     assert_eq!(words(&mut app), "Say it");
@@ -796,27 +879,20 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     new_card(&mut app);
-    let holds = |app: &mut App| -> Vec<String> {
-        let scene = app.scene();
-        scene.lines().filter_map(|l| l.strip_prefix("context-holds ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
-    };
-    // The computer's profiles, each with what its plan has left: the
-    // stand-in tells of no account. The list of models comes a moment after
-    // the card opened, and stays.
-    until(|| {
-        app.click("chip agent");
-        let menu = app.menu();
-        menu.iter().any(|item| item == "Haiku 5.5") && menu.iter().any(|item| item == "Claude Code — signed out")
-    });
-    assert_eq!(app.menu(), ["Claude Code — signed out", "Codex", "Terminal only", "As a Chat", "In a Terminal", "Default", "Haiku 5.5"]);
-    assert!(app.scene().contains(" 0 0 0 0 Model\n"), "{}", app.scene());
-    assert_eq!(holds(&mut app), ["Claude Code — signed out", "In a Terminal", "Default"]);
-    app.choose("Haiku 5.5");
-    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5");
+    // The computer's profiles in the agent picker the chip opens, where
+    // the card's chip had a menu; the form is in the strip. The list of
+    // models comes a moment after the page opened, and stays.
+    picker(&mut app);
+    until(|| picker_column(&mut app, "model").iter().any(|model| model == "Haiku 5.5"));
+    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
+    assert_eq!(picker_column(&mut app, "model"), ["*Default", "Haiku 5.5"]);
+    assert!(app.scene().contains("\nbutton show-terminal ") && app.scene().lines().any(|l| l.starts_with("button show-terminal ") && l.ends_with(" shown")), "{}", app.scene());
+    press_value(&mut app, "Haiku 5.5");
+    until(|| chip(&mut app, "agent") == "Haiku 5.5");
     // Its levels of effort, once it is chosen.
-    app.click("chip agent");
-    assert_eq!(app.menu()[5..], ["Default", "Haiku 5.5", "Default", "Low", "High"]);
-    app.choose("High");
+    until(|| picker_column(&mut app, "effort") == ["*Default", "Low", "High"]);
+    press_value(&mut app, "High");
+    close_picker(&mut app);
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
     pick(&mut app, "place", "Work in the Project Folder");
     app.ask("commit In a Terminal");
@@ -840,14 +916,9 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     // Codex can be a chat too: the form stays.
     pick(&mut app, "agent", "Codex");
     assert_eq!(chip(&mut app, "agent"), "Codex as a Chat");
-    app.click("chip agent");
-    assert!(!app.menu().iter().any(|item| item == "Default"), "{:?}", app.menu());
-    app.choose("Claude Code — signed out");
+    // Back to Claude Code as its profile is set up.
+    pick(&mut app, "agent", "Claude Code");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
-    app.click("chip agent");
-    // Default for the model, though the profile names one.
-    assert_eq!(app.menu()[5..], ["Default", "Haiku 5.5", "Default", "Low", "High"]);
-    app.choose("Haiku 5.5");
     pick(&mut app, "place", "Work in the Project Folder");
     app.ask("commit As a chat");
     app.ask(RETURN);
@@ -882,22 +953,19 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     new_card(&mut app);
-    // Each profile, with what its plan has left in a row's words.
-    let work = |app: &mut App| app.menu().into_iter().find(|item| item.starts_with("Claude Code · Work — "));
-    until(|| {
-        app.click("chip agent");
-        let menu = app.menu();
-        work(&mut app).is_some_and(|item| item.contains(" — Week 24% left · resets ")) && menu.iter().any(|item| item == "Haiku 5.5") && menu[0] == "Claude Code — signed out"
-    });
-    let item = work(&mut app).unwrap();
-    assert_eq!(app.menu()[..4], ["Claude Code — signed out".to_owned(), item.clone(), "Codex".into(), "Terminal only".into()]);
+    // Each profile in the agent picker the chip opens, with what its plan
+    // has left.
+    picker(&mut app);
+    until(|| app.picks().iter().any(|row| row == "Claude Code · Work | 24%"));
+    assert_eq!(picker_rows(&mut app), ["*Claude Code", "Claude Code · Work", "Codex", "Terminal only"]);
     // Its own model and effort first: it names none.
-    app.choose(&item);
-    assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
-    app.click("chip agent");
-    assert_eq!(app.menu()[4..], ["As a Chat", "In a Terminal", "Default", "Haiku 5.5"]);
-    app.choose("Haiku 5.5");
-    pick(&mut app, "agent", "Low");
+    app.pick("Claude Code · Work");
+    until(|| chip(&mut app, "agent") == "Claude Code · Work");
+    until(|| picker_column(&mut app, "model").iter().any(|model| model == "Haiku 5.5"));
+    assert_eq!(picker_column(&mut app, "model"), ["*Default", "Haiku 5.5"]);
+    press_value(&mut app, "Haiku 5.5");
+    press_value(&mut app, "Low");
+    close_picker(&mut app);
     assert_eq!(chip(&mut app, "agent"), "Work · Haiku 5.5 · Low");
     pick(&mut app, "agent", "In a Terminal");
     // Started through the profile: its arguments, the model chosen, and the
@@ -924,12 +992,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     // A start that leaves the model as it is changes nothing of the profile.
     std::fs::remove_file(host.0.join("claude.args")).unwrap();
     new_card(&mut app);
-    until(|| {
-        app.click("chip agent");
-        app.menu().iter().any(|item| item.starts_with("Claude Code · Work"))
-    });
-    let item = work(&mut app).unwrap();
-    app.choose(&item);
+    pick(&mut app, "agent", "Claude Code · Work");
     app.ask("commit --as it is");
     app.ask(RETURN);
     until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low -- --as it is");
@@ -941,16 +1004,9 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     // once it is there.
     std::fs::remove_file(host.0.join("claude.args")).unwrap();
     new_card(&mut app);
-    until(|| {
-        app.click("chip agent");
-        app.menu().iter().any(|item| item.starts_with("Claude Code · Work"))
-    });
-    let item = work(&mut app).unwrap();
-    app.choose(&item);
+    pick(&mut app, "agent", "Claude Code · Work");
     assert_eq!(chip(&mut app, "agent"), "Work · Haiku 5.5 · Low");
-    app.click("chip agent");
-    assert_eq!(app.menu()[4..7], ["As a Chat", "In a Terminal", "Default"]);
-    app.choose("Default");
+    pick(&mut app, "agent", "Default");
     assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
     app.ask("commit --fix it again");
     app.ask(RETURN);
@@ -974,14 +1030,8 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
             app.ask("key down 33 0 7f 7f 7f");
         }
         assert_eq!(words(&mut app), "");
-        until(|| {
-            app.click("chip agent");
-            app.menu().iter().any(|item| item.starts_with("Claude Code · Work"))
-        });
-        let item = work(&mut app).unwrap();
-        app.choose(&item);
-        app.click("chip agent");
-        app.choose(model);
+        pick(&mut app, "agent", "Claude Code · Work");
+        pick(&mut app, "agent", model);
         if let Some(effort) = effort {
             pick(&mut app, "agent", effort);
         }

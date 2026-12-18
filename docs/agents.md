@@ -68,7 +68,7 @@ Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on L
 | **Open as** | A chat or a terminal |
 | **Arguments** | Added to the agent’s command as in a shell, such as `--add-dir ../shared`. They stay with the conversation: it has them again after a restart, and as a chat where the agent takes them there. Tick **Always use these arguments** to start every time with them |
 
-What cannot work is said under the field before anything starts: an open quote, or an option that would pick another conversation. The same choices are in the agent’s menu on the **New workspace** page, in Search, and under **+** on the iPhone, iPad and Android. An agent on another computer starts by what is set up on that computer.
+What cannot work is said under the field before anything starts: an open quote, or an option that would pick another conversation. The same choices are in the agent picker of the **New workspace** page, in Search, and under **+** on the iPhone, iPad and Android. An agent on another computer starts by what is set up on that computer.
 
 ### A second account
 

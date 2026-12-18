@@ -237,11 +237,6 @@ pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
     head_parts(told, now, offset).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · ")
 }
 
-/// What a profile's plan has left, in a row's words, as read last.
-pub fn left(connection: &super::connection::Connection, profile: &str) -> Option<String> {
-    connection.reading(profile).and_then(|told| row_end(&told, now(), offset())).map(|(words, _)| words)
-}
-
 /// What a profile starts with, as the agent's list of models calls it:
 /// `Fable 5.2 · High`; nothing where it names neither.
 pub fn starts_with(model: &str, effort: &str, models: Option<&[Model]>) -> String {
