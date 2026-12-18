@@ -98,6 +98,22 @@ fn words(app: &mut App) -> String {
     line.split_once(" text ").unwrap().1.to_owned()
 }
 
+#[test]
+fn the_card_calls_the_home_folder_home_as_the_list_does() {
+    let host = Client::new();
+    let out = host.command(&["open", "--", "cat"]).current_dir(&host.0).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Home ");
+    new_card(&mut app);
+    until(|| chip(&mut app, "project") == "Home");
+    app.click("chip project");
+    until(|| app.menu().iter().any(|item| item == "Home"));
+    let own = host.0.file_name().unwrap().to_str().unwrap().to_owned();
+    assert!(!app.menu().contains(&own), "{:?}", app.menu());
+}
+
 const RETURN: &str = "key down 24 0 0d 0d 0d";
 const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 
