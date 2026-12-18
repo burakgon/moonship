@@ -1246,9 +1246,14 @@ impl NewWorkspace {
         }
     }
 
-    /// What the empty composer says.
+    /// What the empty composer says; with a project, whose files "@"
+    /// names, that too.
     fn hint(&self) -> String {
-        if self.takes_task() { format!("Describe a task for {}", title(&self.agent)) } else { "Name the workspace".into() }
+        match (self.takes_task(), self.source.is_some()) {
+            (false, _) => "Name the workspace".into(),
+            (true, false) => format!("Describe a task for {}", title(&self.agent)),
+            (true, true) => format!("Describe a task for {}. @ names a file", title(&self.agent)),
+        }
     }
 
     /// The keys go to the words again: ⌘N, or "New workspace" in the
@@ -1778,6 +1783,17 @@ mod tests {
     /// its main area beside the Sidebar.
     fn room() -> Room {
         Room { size: (2720, 1700), area: Rect { x: 600, y: 100, width: 1500, height: 1500 }, scale: 2., keys: true }
+    }
+
+    #[test]
+    fn the_empty_field_says_that_at_names_a_file_where_there_are_files_to_name() {
+        let mut card = card(true, true);
+        card.agent = "claude".into();
+        assert_eq!(card.hint(), "Describe a task for Claude Code. @ names a file");
+        card.source = None;
+        assert_eq!(card.hint(), "Describe a task for Claude Code");
+        card.agent = String::new();
+        assert_eq!(card.hint(), "Name the workspace");
     }
 
     #[test]

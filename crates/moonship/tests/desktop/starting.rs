@@ -202,7 +202,8 @@ fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     let mut app = orbit(&host);
     let head = git(&host, &["rev-parse", "HEAD"]);
     new_card(&mut app);
-    assert!(app.scene().contains("Describe a task for Claude Code"), "{}", app.scene());
+    // The empty field says what to write, and that "@" names a file.
+    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Describe a task for Claude Code. @ names a file")), "{}", app.scene());
     until(|| chip(&mut app, "place") == "New branch from main");
     maybe_save_frame(&mut app, &host.0, "new-workspace");
     app.ask("commit Make the retry test wait for the server instead of sleeping");
@@ -1498,6 +1499,7 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     // No project: no place, no "@", nothing recent; Return asks for a folder.
     let scene = app.scene();
     assert!(!scene.contains("\nchip place ") && !scene.contains("\nnew-recent") && scene.contains(" Return asks for the folder to start in\n"), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Describe a task for Claude Code")), "{scene}");
     assert_eq!(chip(&mut app, "agent"), "Claude Code");
     app.ask("commit Fix the login @");
     assert!(!app.scene().contains("\nnew-menu"), "{}", app.scene());
