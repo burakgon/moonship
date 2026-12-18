@@ -84,6 +84,9 @@ fn main() -> ExitCode {
     };
     crash::report_panics(role);
     crash::if_asked(role);
+    // What drew on the screen leaves by a way of its own on Linux.
+    #[cfg(target_os = "linux")]
+    let drew = matches!(args, ["app" | "render", ..]) || args.is_empty() && bundled();
     let result = match args {
         ["open", "--parent", id, "--", command @ ..] if !command.is_empty() => terminal_id(id).and_then(|id| open(command, Some(id), false)),
         ["open", "--tab", "--", command @ ..] if !command.is_empty() => open(command, None, true),
@@ -219,13 +222,16 @@ fn main() -> ExitCode {
         ["keeper", "--check-handoff"] => keeper::check(),
         _ => Err(USAGE.trim().to_owned()),
     };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("moonship: {message}");
-            ExitCode::FAILURE
-        }
+    if let Err(message) = &result {
+        eprintln!("moonship: {message}");
     }
+    #[cfg(target_os = "linux")]
+    if drew {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        desktop::leave(i32::from(result.is_err()));
+    }
+    if result.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 /// Whether this binary is the one in Moonship.app, in

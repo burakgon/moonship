@@ -376,6 +376,10 @@ fn quit_ends_the_window_from_a_review() {
     see(&mut app, "\nchanges ");
     writeln!(app.child.stdin.as_mut().unwrap(), "command 23").unwrap();
     until(|| app.child.try_wait().unwrap().is_some());
+    // It goes with nothing wrong: where the screen is drawn in software, the
+    // App crashed on its way out, once all its work was done.
+    let ended = app.child.wait().unwrap();
+    assert!(ended.success(), "{ended:?}");
 }
 
 /// A Split changes in sight: a tool in front of it goes away first. A file

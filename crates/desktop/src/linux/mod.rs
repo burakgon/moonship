@@ -9,6 +9,17 @@ type Ptr = *mut c_void;
 unsafe extern "C" {
     fn dlopen(name: *const c_char, flags: i32) -> Ptr;
     fn dlsym(handle: Ptr, symbol: *const c_char) -> Ptr;
+    fn _exit(code: i32) -> !;
+}
+
+/// Ends the process at once, with nothing unloaded: the way out of a
+/// process that drew on the screen. On the usual way the C library closes
+/// the OpenGL driver while, where the screen is drawn in software, Mesa's
+/// threads are still at work in it, and the App would crash as it goes.
+/// What is still to be written must be written before.
+pub fn leave(code: i32) -> ! {
+    // SAFETY: it takes a number and does not come back.
+    unsafe { _exit(code) }
 }
 
 fn open(name: &CStr) -> usize {
