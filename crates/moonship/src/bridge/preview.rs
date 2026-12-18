@@ -247,8 +247,17 @@ impl Known {
             Ok(Reply::ProjectSnapshot(snapshot)) => snapshot.folders(),
             _ => Vec::new(),
         };
-        // As the kernel tells a process's folder: its links followed.
-        let folders = folders.iter().filter_map(|folder| Path::new(folder).canonicalize().ok()).collect();
+        // As the kernel tells a process's folder: its links followed. The
+        // home folder, a workspace where a first Terminal opened there,
+        // and what holds it, are no project's folder here: every program
+        // working under it would count, a tool's daemon too; a folder below
+        // it does, and so does a Terminal there.
+        let home = crate::review::workspaces::home();
+        let folders = folders
+            .iter()
+            .filter_map(|folder| Path::new(folder).canonicalize().ok())
+            .filter(|folder| home.as_ref().is_none_or(|home| !home.starts_with(folder)))
+            .collect();
         Known { core: Some(core), folders }
     }
 
