@@ -449,9 +449,18 @@ fn return_alone_never_allows_and_command_return_does() {
 #[test]
 fn a_card_that_comes_while_one_types_takes_no_key_for_a_moment() {
     let host = Client::new();
-    let id = play(&host, &approval(1200));
+    // A first question holds the play until it is answered here: the card
+    // comes 1.2 seconds after that, and not after the window's start,
+    // which may take longer.
+    let first = r#"{"after":0,"hold":true,"set":[{"id":"i0","kind":"ask","turn":"i2","of":"allow","title":"Begin?","code":"true","choices":[{"id":"allow","name":"Allow","main":true}],"state":"open"}]}"#;
+    let mut script: Vec<String> = approval(1200).lines().map(str::to_owned).collect();
+    script.insert(3, first.to_owned());
+    let id = play(&host, &(script.join("\n") + "\n"));
     let mut app = open(&host);
     app.ask("focus in");
+    see(&mut app, "\ntalk-ask i0 ");
+    host.ok(&["chat", "answer", &id, "i0", "allow"]);
+    until(|| !app.scene().contains("\ntalk-ask i0 "));
     see(&mut app, "\ntalk-composer ");
     // Typing as the card comes: its keys wait a second and a half.
     let started = std::time::Instant::now();

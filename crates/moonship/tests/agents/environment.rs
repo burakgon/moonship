@@ -108,7 +108,11 @@ fn a_replaced_shell_leaves_the_callers_exports_and_explicit_program_in_place() {
 fn an_agent_started_from_a_shell_keeps_what_that_shell_exports() {
     let host = Host::new();
     let rc = if cfg!(target_os = "macos") { ".zshrc" } else { ".bash_profile" };
-    std::fs::write(host.0.join(rc), "export ACCOUNT=usual\n").unwrap();
+    // Codex by its word, from the user's real login shell: its stand-in
+    // first on the PATH that shell ends with, before the folders the
+    // system's startup files put first (on a Mac Homebrew's, where a real
+    // one may be).
+    std::fs::write(host.0.join(rc), "export ACCOUNT=usual\nexport PATH=\"$HOME/bin:$PATH\"\n").unwrap();
     host.install("bin/codex", "#!/bin/sh\necho \"$ACCOUNT\"\n");
     let out = host.command(&["open", "--", "codex"]).env("SHELL", SHELL).env("ACCOUNT", "chosen").output().unwrap();
     assert!(out.status.success());

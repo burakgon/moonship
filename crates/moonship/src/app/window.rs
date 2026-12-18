@@ -2952,7 +2952,7 @@ impl Viewer {
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.set_aside();
         let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
-        self.opening_chat(projects::starts_chat(&request));
+        self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }
@@ -3359,6 +3359,7 @@ impl Viewer {
 
     fn draw(&mut self, view: View) {
         self.sync_explorer(view);
+        self.follow_plus();
         // The window is called after the Terminal with keys, as Terminal.app's,
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
         // and VoiceOver.
@@ -3966,7 +3967,10 @@ impl Viewer {
                 }
                 _ => reply(Err(format!("not a place: {line}"))),
             },
-            ["describe"] => reply_text(&self.describe()),
+            ["describe"] => {
+                self.follow_plus();
+                reply_text(&self.describe())
+            }
             ["menus"] => match view.menus() {
                 Ok(menus) => reply_text(&menus),
                 Err(reason) => reply(Err(reason)),

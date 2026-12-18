@@ -100,6 +100,7 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     let program = host.0.join(".local/bin/claude");
     let wrapper = "#!/bin/sh\necho \"claude $* in $(pwd -P)\" >> \"$HOME/started\"\necho \"${CLAUDE_CONFIG_DIR-usual} $*\" >> \"$HOME/kept\"\nexec /usr/bin/perl \"$HOME/claude.pl\" \"$@\"\n";
     fs::write(&program, wrapper).unwrap();
+    crate::stand_ins::ready_to_run(&program);
     fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
     let orbit = host.0.join("Orbit");
     fs::create_dir(&orbit).unwrap();

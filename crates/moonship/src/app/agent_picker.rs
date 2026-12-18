@@ -645,6 +645,14 @@ impl AgentPicker {
         self.gone.get()
     }
 
+    /// Opened under the "+", it hangs from it where the strip has it now:
+    /// a tab's title that changes its width moves it.
+    pub fn follow(&mut self, plus: Option<Rect>) {
+        if let (Use::Open { .. }, Some(plus)) = (self.use_, plus) {
+            self.under = plus;
+        }
+    }
+
     /// Opens in *fixed* above the model chip `under` of a chat, with what
     /// the chat offers; asks what its account's plan has left.
     pub fn hold(view: View, connection: Connection, under: Rect, held: Held) -> Self {
@@ -2164,15 +2172,10 @@ impl AgentPicker {
             }
             x = seg.x + seg.width + p.px(16.);
         }
-        // Who is chosen under the composer, and what each window of its
-        // plan has left.
+        // What each window of the plan of the account in front has left,
+        // with no name: the row in front says whose it is, under the
+        // composer as under "+".
         if let Some(profile) = self.account(self.at).filter(|_| self.columns()) {
-            if !self.opens() {
-                let who = if profile.name.is_empty() { profile.agent.title() } else { profile.name.as_str() };
-                let wide = p.px(Style::Message.wide(who)) + 1;
-                p.text(Rect { x, width: wide.min(stop - x), ..foot }, who, Style::Message, Align::Start, c.label);
-                x += wide + p.px(16.);
-            }
             draw_meters(p, theme, Rect { x, width: stop - x, ..foot }, self.connection.reading(&profile.id).as_ref());
         }
         if let Some(r) = layout.agents {

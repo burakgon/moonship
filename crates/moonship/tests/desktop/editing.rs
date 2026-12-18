@@ -209,6 +209,7 @@ fn start_with(host: &Client, text: &str) -> App {
     let bin = host.0.join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("codex"), "#!/bin/sh\nexec cat\n").unwrap();
+    crate::stand_ins::ready_to_run(&bin.join("codex"));
     std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");

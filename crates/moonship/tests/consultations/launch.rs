@@ -10,6 +10,7 @@ echo CONNECTED
 read -r _
 "#;
     std::fs::write(ms.dir.join("bin").join(name), script).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin").join(name));
     let mut args = vec!["sh", "-c", r#"exec "$MOONSHIP_EXE" agent "$@""#, "sh", name];
     args.extend_from_slice(options);
     let id = ms.open(&args);
@@ -94,6 +95,7 @@ fn invalid_launch_and_a_spoofed_terminal_fail_before_running_any_provider() {
         "#!/bin/sh\necho ran >>\"$HOME/ran\"\n",
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let other = ms.open(&["sleep", "60"]);
     for args in [
         &["agent", "codex"][..],
@@ -182,6 +184,7 @@ read -r _
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     ms.wait_for_screen(&id.to_string(), |_| true);
     let key = "aabbccddeeff00112233445566778899";
     let another = "bbbbccddeeff00112233445566778899";

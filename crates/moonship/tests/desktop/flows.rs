@@ -147,6 +147,7 @@ fn install_in(home: &Client, relative: &str, script: &str) {
     let path = home.0.join(relative);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, script).unwrap();
+    crate::stand_ins::ready_to_run(&path);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 

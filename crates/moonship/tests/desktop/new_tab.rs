@@ -890,3 +890,19 @@ fn a_start_from_the_wide_picker_changes_nothing_of_its_profile_and_what_its_comp
     let asked = std::fs::read_to_string(here.0.join("profiles-asked")).unwrap_or_default();
     assert!(!asked.lines().any(|line| line.split(' ').any(|word| word == "set")), "{asked}");
 }
+
+/// The picker hangs from the "+" also where the strip moves it while it is
+/// open: a title that changes makes its tab wider.
+#[test]
+fn the_picker_hangs_from_the_plus_where_a_longer_title_moved_it() {
+    let host = Client::new();
+    let mut app = window(&host);
+    until(|| app.new_tab().len() > 3);
+    let plus = line(&mut app, "button new-tab ");
+    let opened = line(&mut app, "agent-picker open ");
+    host.ok(&["rename", "1", "A title much longer than Shell"]);
+    until(|| line(&mut app, "button new-tab ") != plus);
+    let x = |line: &str| line.split(' ').nth(2).unwrap().parse::<i32>().unwrap();
+    let (under, moved) = (line(&mut app, "agent-picker open "), line(&mut app, "button new-tab "));
+    assert_eq!(x(&under), x(&moved), "opened {opened} under {plus}; now {under} / {moved}");
+}
