@@ -31,6 +31,32 @@ fn valid(text: &str) -> bool {
     ))
 }
 
+/// A line as the card shows it. The notes are GitHub's page too, where two
+/// asterisks around words make them bold and backticks make them code:
+/// here those marks are left out, in pairs. One alone stays as it is, and
+/// so does whatever stands between backticks.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['*', '`']) {
+        let mark = if rest[at..].starts_with("**") { "**" } else { &rest[at..at + 1] };
+        let inner = &rest[at + mark.len()..];
+        match inner.find(mark).filter(|&end| end > 0 && mark != "*") {
+            Some(end) => {
+                out.push_str(&rest[..at]);
+                if mark == "`" { out.push_str(&inner[..end]) } else { out.push_str(&plain(&inner[..end])) }
+                rest = &inner[end + mark.len()..];
+            }
+            None => {
+                out.push_str(&rest[..at + 1]);
+                rest = &rest[at + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn parse(section: &str) -> Option<Notes> {
     let mut lines = section.lines();
     let header = lines.next()?.strip_prefix("## ")?;
@@ -58,14 +84,14 @@ fn parse(section: &str) -> Option<Notes> {
             if title.trim().is_empty() || title.len() > 100 {
                 return None;
             }
-            Entry::Heading(title.into())
+            Entry::Heading(plain(title))
         } else {
             let text = line.strip_prefix("- ")?.trim();
             if text.is_empty() {
                 return None;
             }
             changes += 1;
-            Entry::Change(text.into())
+            Entry::Change(plain(text))
         });
     }
     (changes > 0).then(|| Notes {
@@ -151,6 +177,42 @@ mod tests {
             preview(Version::current(), Some(export.stdout)),
             Preview::Ready(Arc::new(all.into_iter().next().unwrap()))
         );
+    }
+
+    #[test]
+    fn the_marks_meant_for_githubs_page_are_left_out_of_the_card() {
+        for (written, shown) in [
+            ("Choose **Resume a Conversation…** under the **+** beside the tabs.", "Choose Resume a Conversation… under the + beside the tabs."),
+            ("Start Codex with `codex --yolo` or `codex -m`, and press **Chat**.", "Start Codex with codex --yolo or codex -m, and press Chat."),
+            ("**Bold with `code` in it** and after", "Bold with code in it and after"),
+            ("What stands in code stays: `a ** b` and `**`", "What stands in code stays: a ** b and **"),
+            ("One ** alone, one ` alone and 2 * 3 * 4 stay", "One ** alone, one ` alone and 2 * 3 * 4 stay"),
+            ("Nothing between: **** and ``", "Nothing between: **** and ``"),
+            ("Çalışma **alanları** “aynı” kalır", "Çalışma alanları “aynı” kalır"),
+            ("", ""),
+        ] {
+            assert_eq!(plain(written), shown);
+        }
+        let notes = parse("## 8.9.10\n### The **+** opens a card\n- Press **Tab** for `--chrome`.\n").unwrap();
+        assert_eq!(notes.entries, [Entry::Heading("The + opens a card".into()), Entry::Change("Press Tab for --chrome.".into())]);
+        // None of the shipped history shows a mark of a pair.
+        for notes in history() {
+            for entry in &notes.entries {
+                let (Entry::Heading(text) | Entry::Change(text)) = entry;
+                assert_eq!(&plain(text), text, "{} of {:?}", text, notes.version);
+            }
+        }
+    }
+
+    #[test]
+    fn the_newest_notes_are_written_without_marks() {
+        // Whoever updates reads them first in the Moonship they still have,
+        // and one of before 0.25 shows every asterisk and backtick.
+        let newest = CHANGELOG.split("\n## ").nth(1).unwrap();
+        assert!(newest.starts_with(env!("CARGO_PKG_VERSION")), "{}", &newest[..20]);
+        for line in newest.lines() {
+            assert!(!line.contains("**") && !line.contains('`'), "{line}");
+        }
     }
 
     #[test]

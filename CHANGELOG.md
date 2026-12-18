@@ -4,39 +4,40 @@
 
 ### Start an agent as you want it
 
-- The **+** beside the tabs opens a card: each of your agents, a terminal, **Resume a Conversation…** and the browser. Type to find one and press Return. It is **New Tab…** in the File menu, ⌃⌘T (Ctrl+Alt+Shift+N on Linux).
-- Press Tab or → on an agent for its options: the model, the effort, as a chat or in a terminal, and **Arguments**. Anything the agent’s own program takes goes there, `--add-dir ../shared` or `--chrome`. Until now nothing but a model and an effort could be said. **Always use these arguments** keeps them for that agent.
-- An agent starts where you left it: the model and effort you chose last are the ones it begins with next time. **Default** gives the choice back to the agent.
+- The “+” beside the tabs opens a card: each of your agents, a terminal, “Resume a Conversation…” and the browser. Type to find one and press Return. It is “New Tab…” in the File menu, ⌃⌘T (Ctrl+Alt+Shift+N on Linux).
+- Press Tab or → on an agent for its options: the model, the effort, as a chat or in a terminal, and arguments. Anything the agent’s own program takes goes there, such as --add-dir ../shared or --chrome. Until now nothing but a model and an effort could be said. “Always use these arguments” keeps them for that agent.
+- An agent starts where you left it: the model and effort you chose last are the ones it begins with next time. “Default” gives the choice back to the agent.
 - The New workspace card and Search start your agents the same way.
 
 ### Two accounts of one agent
 
-- Give an agent a **profile** with a login of its own, and it is there twice: “Claude Code” and “Claude Code · Work”, each with its own account, conversations and settings. Choose **Agents…** at the foot of the card, or **Profiles…** in Settings, then **Add a Profile…** and **Its own login**. **Open to Sign In** opens it in a terminal, where you sign in once with the agent’s own program.
-- A profile can also say its own arguments, its own variables and another program to run. It is a few lines in `~/.config/moonship/profiles`, kept for you alone, on the computer that runs the agent. A window or a phone that reaches that computer starts the agents as they are set up there.
+- Give an agent a profile with a login of its own, and it is there twice: “Claude Code” and “Claude Code · Work”, each with its own account, conversations and settings. Choose “Agents…” at the foot of the card, or “Profiles…” in Settings, then “Add a Profile…” and “Its own login”. “Open to Sign In” opens it in a terminal, where you sign in once with the agent’s own program.
+- A profile can also say its own arguments, its own variables and another program to run. It is a few lines in ~/.config/moonship/profiles, kept for you alone, on the computer that runs the agent. A window or a phone that reaches that computer starts the agents as they are set up there.
 - Moonship keeps no key and no token, and never changes accounts by itself.
-- **Resume a Conversation…** lists the conversations of every account and says which one keeps each. It goes on in its own account.
+- “Resume a Conversation…” lists the conversations of every account and says which one keeps each. It goes on in its own account.
 - For Claude Code and Codex. Antigravity keeps one login for the whole computer.
 
 ### What each plan has left
 
 - Beside each agent, where you choose one: “Week 24% left”. It turns amber when little is left and says when it starts anew, and red when it is used up. So you see which account to start a long task with.
-- The Agents card shows every limit of each plan, for this computer and each one you are connected to. **Refresh** asks again.
+- The Agents card shows every limit of each plan, for this computer and each one you are connected to. “Refresh” asks again.
 - Moonship asks the agent’s own program, for Claude Code, Codex and Antigravity. It reads no token, and what it was told is kept for five minutes.
 
 ### On the iPhone, iPad and Android
 
-- The **+** opens a sheet with the agents as they are set up on that computer, what each plan has left, and whether they open as a chat or in a terminal. The sliders beside an agent open its model, effort and arguments.
+- The “+” opens a sheet with the agents as they are set up on that computer, what each plan has left, and whether they open as a chat or in a terminal. The sliders beside an agent open its model, effort and arguments.
 - A new workspace offers the same agents.
 - The list calls an agent by its profile.
 
 ### In a terminal
 
-- `moonship usage` tells what each plan has left, `--json` for a script.
-- `moonship open -- agent:claude@work --model opus --arguments '--chrome'` starts an agent through a profile, `chat:claude@work` as a chat, and `moonship ask claude@work "…"` asks one.
-- `moonship profiles` lists, adds, changes and removes them. The guide is in `docs/agents.md`.
+- What each plan has left: moonship usage, with --json for a script.
+- An agent through a profile: moonship open -- agent:claude@work --model opus --arguments '--chrome'. As a chat it is chat:claude@work, and moonship ask claude@work "…" asks one.
+- The profiles themselves: moonship profiles lists, adds, changes and removes them. The guide is docs/agents.md.
 
 ### Put right
 
+- What’s New shows the notes as they read, without the asterisks and backticks that were meant for GitHub.
 - On Linux, where the screen is drawn without a graphics card, in a virtual machine for one, Moonship crashed on its way out after you quit. Nothing was lost, but the system recorded a crash each time.
 
 ## 0.24.0 · 2026-12-18
