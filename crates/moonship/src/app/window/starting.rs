@@ -481,15 +481,6 @@ impl Viewer {
             view.request_frame();
             return;
         }
-        // A computer is told no arguments for one start of a workspace:
-        // they are never dropped unsaid.
-        if !order.arguments.is_empty() {
-            let mut card = card;
-            card.refused("A new workspace takes no arguments for one start yet: take them out in the picker, or add them to the account.".into());
-            self.starting.card = Some(card);
-            view.request_frame();
-            return;
-        }
         let program = match &profile {
             Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "", "").remove(0),
             None => self.program_for(&order.agent, Some(order.chat)),
@@ -498,17 +489,26 @@ impl Viewer {
         // Without a word to tell it by, work in the project's folder is a
         // tab of the row that folder has. An earlier Moonship keeps one row
         // for a folder whatever it is called.
-        if order.place == Place::Folder
-            && order.files.is_empty()
-            && (order.words.trim().is_empty() || !bar.projects.named_workspaces)
-            && let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned()
-        {
+        let tab = (order.place == Place::Folder && order.files.is_empty() && (order.words.trim().is_empty() || !bar.projects.named_workspaces))
+            .then(|| bar.projects.workspaces.iter().find(|ws| ws.id == order.source.id).cloned())
+            .flatten();
+        // A new workspace's computer is told no arguments for one start, nor
+        // is an agent of before profiles: they are never dropped unsaid. A
+        // tab of an account in the project's folder takes them.
+        if !order.arguments.is_empty() && !(tab.is_some() && profile.is_some()) {
+            let mut card = card;
+            card.refused("Arguments for one start go with a tab in the project folder only: choose Work in the Project Folder, or take them out in the picker.".into());
+            self.starting.card = Some(card);
+            view.request_frame();
+            return;
+        }
+        if let Some(ws) = tab {
             native::set_pointer(Pointer::Arrow);
             view.tool_tip(None);
             view.request_frame();
             if let Some(profile) = profile {
                 let model = if order.default || !order.choice.model.is_empty() { (order.choice.model.as_str(), order.choice.effort.as_str()) } else { (profile.model.as_str(), profile.effort.as_str()) };
-                return self.open_profile_in(view, Some(ws), &profile, order.chat, model);
+                return self.open_profile_with(view, Some(ws), &profile, order.chat, model, &order.arguments);
             }
             return match agents::Agent::named(order.agent.strip_prefix("chat:").unwrap_or(&order.agent)) {
                 Some(agent) => self.open_agent_in(view, Some(ws), agent, Some(order.chat)),

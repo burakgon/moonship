@@ -1491,7 +1491,9 @@ fn as_designed(host: &Client) {
         install_in(host, name, &format!("#!/bin/sh\nexec \"$HOME/.local/bin/{name}\" \"$@\"\n"));
     }
     std::fs::create_dir_all(host.0.join("config")).unwrap();
-    std::fs::write(host.0.join("config/profiles"), "[claude@work]\nname = Work\nhome = ~/.claude-work\narguments = --chrome\n").unwrap();
+    // Work's program tells what its plan has left.
+    install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
     std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     // Asked about Claude Code's hook before, and answered.
     std::fs::create_dir_all(host.0.join("state")).unwrap();
@@ -1507,6 +1509,52 @@ fn as_designed(host: &Client) {
     std::fs::rename(elsewhere.join(".claude/projects"), host.0.join(".claude-work/projects")).unwrap();
     codex_conversation(&host.0, &orbit, "Why does the resize redraw twice?", now - 1500 * MINUTE, 1);
     claude_conversation(&host.0, &orbit, "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e", "Notes for the next release", "Notes for the next release", now - 4 * 1440 * MINUTE);
+}
+
+#[test]
+fn this_starts_arguments_from_the_picker_go_with_a_tab_of_the_account_and_are_never_dropped() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    pick(&mut app, "agent", "Claude Code · Work");
+    let arguments = |app: &mut App, said: &str| app.scene().lines().any(|l| l.starts_with("new-arguments ") && l.ends_with(&format!(" {said}")));
+    // The account's own under the composer; this start's, typed in the
+    // picker, after them; a press on them opens the picker.
+    until(|| arguments(&mut app, "--chrome"));
+    picker(&mut app);
+    send_key(&mut app, 0x30, 0);
+    see(&mut app, "\npicker-keys arguments\n");
+    app.ask("commit --verbose");
+    close_picker(&mut app);
+    until(|| arguments(&mut app, "--chrome --verbose"));
+    app.click("new-arguments");
+    see(&mut app, "\nagent-picker choose ");
+    close_picker(&mut app);
+    // A new workspace takes none: the page says so and keeps everything.
+    app.ask("commit Fix the build");
+    app.ask(RETURN);
+    see(&mut app, "\nnew-note wrong ");
+    assert!(arguments(&mut app, "--chrome --verbose") && words(&mut app) == "Fix the build", "{}", app.scene());
+    // A tab of the account in the project's folder takes them, after its
+    // own.
+    for _ in 0.."Fix the build".len() {
+        app.ask("key down 33 0 7f 7f 7f");
+    }
+    pick(&mut app, "place", "Work in the Project Folder");
+    // What the agent's list of models was asked with is no start.
+    let _ = std::fs::remove_file(host.0.join("claude.args"));
+    app.ask(RETURN);
+    let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
+    until(|| args().starts_with("--chrome"));
+    assert_eq!(args().trim(), "--chrome --verbose");
 }
 
 /// The page in the window that `as_designed` made up, `width` by

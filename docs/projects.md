@@ -49,7 +49,10 @@ each with **Resume**. **All conversations** (⌘Y) lists them all.
   the levels of effort of its model. Choose **Terminal only** for a shell.
   Then the field is the name. Where the agent can also be a chat,
   **Chat** and **Terminal** above the page choose how it opens. The chip
-  says the model and effort chosen, such as “Opus 5.5 · High”. They are kept for each agent and computer while the
+  says the model and effort chosen, such as “Opus 5.5 · High”. Arguments
+  typed in the picker for this one start go after the account’s own with
+  a tab of the account in the project’s folder; a new workspace takes
+  none yet, and the page says so before anything starts. They are kept for each agent and computer while the
   window is open, and **+** beside the tabs starts the agent the same way.
   **As Set** leaves it to the agent’s own settings.
 - **Where it starts.** A new branch starts from the latest commit of the
