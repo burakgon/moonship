@@ -253,6 +253,8 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     fun reset() {
         selected?.leaveOpening()
         cancelPendingClose()
+        // A close the list asked for is asked where it was sent at once, or not at all.
+        closeAsked = null
         pages.asReversed().forEach { (it as? Closeable)?.close() }
         pages.clear()
     }

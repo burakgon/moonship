@@ -196,13 +196,15 @@ internal fun listRows(
         }
         at = end
     }
-    // One on its way to a project not in the list yet: under a heading of its own.
-    for (start in starts.filter { started -> entries.none { it.workspace.root == started.order.source.root } }) {
-        val source = start.order.source
-        val heading = Entry(WorkspaceInfo("", source.project, source.root, source.project, source.root, "", emptyList()), hues[source.root] ?: 0, false)
-        if (query.isNotEmpty() && !start.name.contains(query, true) && !source.project.contains(query, true)) continue
-        rows += ProjectRow("p/" + source.root, heading, false, null)
-        rows += StartRow("s/" + start.id, start, heading.hue)
+    // Those on their way to a project not in the list yet: under a heading of their own.
+    val away = starts.filter { started -> entries.none { it.workspace.root == started.order.source.root } }
+    for ((root, together) in away.groupBy { it.order.source.root }) {
+        val source = together.first().order.source
+        val heading = Entry(WorkspaceInfo("", source.project, root, source.project, root, "", emptyList()), hues[root] ?: 0, false)
+        val shown = together.filter { query.isEmpty() || it.name.contains(query, true) || source.project.contains(query, true) }
+        if (shown.isEmpty()) continue
+        rows += ProjectRow("p/$root", heading, false, null)
+        rows += shown.map { StartRow("s/" + it.id, it, heading.hue) }
     }
     return rows
 }

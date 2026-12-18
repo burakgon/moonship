@@ -509,6 +509,8 @@ private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSiz
         if (folds) add(Offer(if (sum != null) R.string.list_show_project else R.string.list_fold_project, "row-fold", run = fold))
     }
     val labels = offers.map { t(it.text) }
+    // The arrow is an action of the heading.
+    val arrow = if (folds) t(if (sum != null) R.string.list_show else R.string.list_fold) else null
     val description = listOfNotNull(visibleText(row.name), visibleText(row.branch).takeIf { it.isNotEmpty() },
         sum?.agents?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.list_agents, it, it) },
         sum?.signal?.takeIf { it != Signal.None }?.let { t(it.label) }).joinToString(", ")
@@ -535,7 +537,8 @@ private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSiz
                     heading()
                     role = Role.Button
                     selected = lit
-                    customActions = offers.mapIndexed { at, offer -> CustomAccessibilityAction(labels[at]) { offer.run(); true } }
+                    customActions = listOfNotNull(arrow?.let { CustomAccessibilityAction(it) { fold(); true } }) +
+                        offers.mapIndexed { at, offer -> CustomAccessibilityAction(labels[at]) { offer.run(); true } }
                 }
                 .padding(start = 12.dp, end = if (folds) 0.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
