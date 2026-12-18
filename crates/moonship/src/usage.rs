@@ -218,13 +218,31 @@ fn young(now: u64, read: u64, told: bool) -> bool {
 
 /// What was told, with the time it was read, as one JSON object: a `Usage`'s
 /// with `read` first and, where it has windows, `show`, which of them to
-/// show beside a start with `model`; or a `Problem`'s with `read` first.
-fn answer(read: u64, told: &Result<Usage, Problem>, model: &str) -> String {
+/// show beside a start with `model`, and `account`, who is signed in, where
+/// the agent's program told it; or a `Problem`'s with `read` first.
+fn answer(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str) -> String {
     let told = match told {
-        Ok(usage) => usage.shown(model).map_or_else(|| usage.to_j(), |show| usage.to_j().with("show", show as u64)).text(),
+        Ok(usage) => {
+            let mut told = usage.shown(model).map_or_else(|| usage.to_j(), |show| usage.to_j().with("show", show as u64));
+            if !who.is_empty() {
+                told.set("account", who);
+            }
+            told.text()
+        }
         Err(problem) => problem.json(),
     };
     format!("{{\"read\":{read},{}", &told[1..])
+}
+
+/// An answer without who is signed in: for what prints it.
+fn without_who(answer: &str) -> String {
+    match J::parse(answer) {
+        Some(mut told) if told.get("account").is_some() => {
+            told.remove("account");
+            told.text()
+        }
+        _ => answer.to_owned(),
+    }
 }
 
 /// What runs a profile's agent, as `profiles::runs` tells it.
@@ -315,23 +333,24 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     use std::os::unix::fs::DirBuilderExt;
     let runs = runs(profile)?;
     if matches!(runs.agent, Agent::OpenCode | Agent::Pi) {
-        return Ok(answer(now(), &Err(Problem::Unsupported), ""));
+        return Ok(answer(now(), &Err(Problem::Unsupported), "", ""));
     }
     if runs.program.is_empty() {
-        return Ok(answer(now(), &Err(Problem::NotInstalled), ""));
+        return Ok(answer(now(), &Err(Problem::NotInstalled), "", ""));
     }
     // Nobody is signed in where nothing is. The agent's own program would
     // make the folder as it starts, and that is for the profile's first
     // start to make, for its owner alone: a look makes nothing.
     if crate::profiles::kept_by(runs.agent, &runs.env).is_some_and(|folder| !folder.is_dir()) {
-        return Ok(answer(now(), &Err(Problem::SignedOut), ""));
+        return Ok(answer(now(), &Err(Problem::SignedOut), "", ""));
     }
-    let ask = || read(runs.agent, Path::new(&runs.program), &runs.env);
+    let ask = || read_whole(runs.agent, Path::new(&runs.program), &runs.env);
     let runtime = crate::runtime::Runtime::locate();
     let folder = runtime.dir.join("plans");
     if runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).is_err() {
         // Nowhere to keep it: asked each time.
-        return Ok(answer(now(), &ask(), &runs.model));
+        let (told, who) = ask();
+        return Ok(answer(now(), &told, &runs.model, &who));
     }
     // A variable may be a key: the file is named by a number of them.
     let login = login(runs.agent, &runs.env, std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()).as_deref());
@@ -339,18 +358,19 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     let (file, asking) = (folder.join(format!("{key:016x}")), folder.join(format!("{key:016x}.asking")));
     // Read, with the program that was asked: what went wrong with that one,
     // or what it could not tell, is not the sign-in's, and is told only of
-    // a profile that runs it.
+    // a profile that runs it. Who is signed in is kept with it, here alone.
     let kept = || {
         let text = std::fs::read_to_string(&file).ok()?;
         let (read, rest) = text.split_once('\n')?;
         let (program, told) = rest.split_once('\n')?;
+        let who = J::parse(told).and_then(|told| told.str("account").map(str::to_owned)).unwrap_or_default();
         let told = Usage::parse(told).map(Ok).or_else(|| Problem::parse(told).map(Err))?;
         let fits = !matches!(told, Err(Problem::Failed(_) | Problem::Unsupported)) || program == runs.program;
-        fits.then_some((read.parse::<u64>().ok()?, told))
+        fits.then_some((read.parse::<u64>().ok()?, told, who))
     };
     let began = std::time::SystemTime::now();
-    if !fresh && let Some((read, told)) = kept().filter(|(read, told)| young(now(), *read, told.is_ok())) {
-        return Ok(answer(read, &told, &runs.model));
+    if !fresh && let Some((read, told, who)) = kept().filter(|(read, told, _)| young(now(), *read, told.is_ok())) {
+        return Ok(answer(read, &told, &runs.model, &who));
     }
     // One asks at a time: who comes while another asks is told what that
     // one reads, which is what was written since this one came.
@@ -361,11 +381,11 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     while waiting.elapsed() < patience {
         let opened = std::fs::OpenOptions::new().write(true).create_new(true).open(&asking);
         mine = opened.is_ok();
-        if waited && written_since() && let Some((read, told)) = kept() {
+        if waited && written_since() && let Some((read, told, who)) = kept() {
             if mine {
                 let _ = std::fs::remove_file(&asking);
             }
-            return Ok(answer(read, &told, &runs.model));
+            return Ok(answer(read, &told, &runs.model, &who));
         }
         if mine || opened.is_err_and(|e| e.kind() != io::ErrorKind::AlreadyExists) {
             break;
@@ -379,10 +399,11 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
-    let told = ask();
+    let (told, who) = ask();
     // Its time is when it was told: who waited for it began before.
     let read = now();
     let text = format!("{read}\n{}\n{}", runs.program, match &told {
+        Ok(usage) if !who.is_empty() => usage.to_j().with("account", who.as_str()).text(),
         Ok(usage) => usage.json(),
         Err(problem) => problem.json(),
     });
@@ -393,30 +414,45 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     if mine {
         let _ = std::fs::remove_file(&asking);
     }
-    Ok(answer(read, &told, &runs.model))
+    Ok(answer(read, &told, &runs.model, &who))
 }
 
 /// Asks `agent`, run as `program` with `env` added to the login environment,
-/// what its plan has left. Blocks for seconds: call it off the threads that
-/// draw or serve.
-pub fn read(agent: Agent, program: &Path, env: &[(String, String)]) -> Result<Usage, Problem> {
+/// what its plan has left, and who is signed in, as the agent's own program
+/// tells it in that answer: an address, or nothing. Blocks for seconds:
+/// call it off the threads that draw or serve.
+fn read_whole(agent: Agent, program: &Path, env: &[(String, String)]) -> (Result<Usage, Problem>, String) {
     if matches!(agent, Agent::OpenCode | Agent::Pi) {
-        return Err(Problem::Unsupported);
+        return (Err(Problem::Unsupported), String::new());
     }
     let runtime = crate::runtime::Runtime::locate();
-    runtime.ensure_private().map_err(|e| Problem::Failed(format!("Moonship has no folder of its own to run it in ({e}).")))?;
-    ask(agent, command(program, env), &runtime.dir, LIMIT)
+    if let Err(e) = runtime.ensure_private() {
+        return (Err(Problem::Failed(format!("Moonship has no folder of its own to run it in ({e})."))), String::new());
+    }
+    ask_whole(agent, command(program, env), &runtime.dir, LIMIT)
 }
 
-/// As `read`, with the agent's program as `command` runs it, in a folder
-/// made in `parent`, given `limit` to answer.
+/// What it has left, with the agent's program as `command` runs it, in a
+/// folder made in `parent`, given `limit` to answer.
+#[cfg(test)]
 fn ask(agent: Agent, command: Command, parent: &Path, limit: Duration) -> Result<Usage, Problem> {
-    match agent {
-        Agent::Claude => claude::read(command, parent, limit),
-        Agent::Codex => codex::read(command, parent, limit),
+    ask_whole(agent, command, parent, limit).0
+}
+
+/// The same, with who is signed in, as `read_whole` tells it.
+fn ask_whole(agent: Agent, command: Command, parent: &Path, limit: Duration) -> (Result<Usage, Problem>, String) {
+    let mut who = String::new();
+    let told = match agent {
+        Agent::Claude => claude::read(command, parent, limit, &mut who),
+        Agent::Codex => codex::read(command, parent, limit, &mut who),
         Agent::Antigravity => antigravity::read(command, parent, limit),
         Agent::OpenCode | Agent::Pi => Err(Problem::Unsupported),
+    };
+    // Only where it told what is left.
+    if told.is_err() {
+        who.clear();
     }
+    (told, who)
 }
 
 /// What a Claude Code session exports for the programs it runs: one started
@@ -759,7 +795,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     if wanted.is_empty() {
         wanted = installed;
     }
-    let failed = |why: String| answer(now(), &Err(Problem::Failed(why)), "");
+    let failed = |why: String| answer(now(), &Err(Problem::Failed(why)), "", "");
     let ask = |id: &str| {
         let told = if remote { crate::profiles::told_by_the_core(&Request::Usage { profile: id.to_owned(), fresh: !kept }).and_then(|told| told.ok_or_else(none)) } else { of(id, !kept) };
         told.unwrap_or_else(failed)
@@ -769,7 +805,8 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         asked.into_iter().map(|asked| asked.join().unwrap_or_else(|_| failed("Moonship failed while it asked.".into()))).collect()
     });
     if json {
-        let each = wanted.iter().zip(&answers).map(|((id, _), told)| format!("{}:{told}", crate::json::quoted(id)));
+        // Who is signed in stays on the page of its profile.
+        let each = wanted.iter().zip(&answers).map(|((id, _), told)| format!("{}:{}", crate::json::quoted(id), without_who(told)));
         println!("{{{}}}", each.collect::<Vec<_>>().join(","));
         return Ok(());
     }

@@ -36,7 +36,13 @@ impl Account {
     }
 }
 
-pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Result<Usage, Problem> {
+/// Who is signed in, as `initialize` tells it: the account's address, and
+/// nothing else of it.
+fn address(answer: &J) -> String {
+    answer.get("response").and_then(|response| response.get("account")).and_then(|account| account.str("email")).filter(|email| email.contains('@')).unwrap_or_default().to_owned()
+}
+
+pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &mut String) -> Result<Usage, Problem> {
     command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"]);
     let mut run = Run::start(command, parent, true)?;
     let until = Instant::now() + limit;
@@ -57,7 +63,10 @@ pub(super) fn read(mut command: Command, parent: &Path, limit: Duration) -> Resu
         }
         let answer = message.get("response").cloned().unwrap_or_default();
         match answer.str("request_id") {
-            Some("init") => account = Account::of(&answer),
+            Some("init") => {
+                account = Account::of(&answer);
+                *who = address(&answer);
+            }
             Some("usage") => return answered(&answer, &account),
             _ => {}
         }

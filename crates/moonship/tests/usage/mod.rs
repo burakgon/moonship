@@ -246,6 +246,11 @@ fn every_agent_named_is_asked_by_its_own_program_and_told_in_one_object() {
     }
     assert_eq!(read("codex.log"), "argv app-server\n");
     assert_eq!(read("agy.args"), "usage --json true\n");
+    // Who is signed in is kept with the reading, in Moonship's own folder,
+    // and not printed.
+    assert!(!told.contains("example.com"), "{told}");
+    let plans: String = std::fs::read_dir(ms.dir.join("run/plans")).unwrap().filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok()).collect();
+    assert!(plans.contains(r#""account":"someone@example.com""#), "{plans}");
     nothing_left(&ms);
 }
 

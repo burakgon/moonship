@@ -32,9 +32,11 @@ echo "${{USED-none}}" >> "$HOME/plans-asked"
 five={}; week={}
 # Its Opus week tells when it starts anew unless NO_RESET says not.
 if [ -n "$NO_RESET" ]; then opus=null; else opus="\"$week\""; fi
+# Who is signed in: another address in a folder of its own.
+who=someone; [ -n "$CLAUDE_CONFIG_DIR" ] && who=work
 while IFS= read -r line; do
   case $line in
-    *'"initialize"'*) echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"init","response":{{"account":{{"email":"someone@example.com","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}},"models":[{{"value":"default","resolvedModel":"claude-opus-5-5"}},{{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","supportedEffortLevels":["low","medium","high","xhigh","max"]}},{{"value":"sonnet","resolvedModel":"claude-sonnet-5","displayName":"Sonnet 5","supportedEffortLevels":["low","medium","high"]}}]}}}}}}' ;;
+    *'"initialize"'*) echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"init","response":{{"account":{{"email":"'"$who"'@example.com","subscriptionType":"max","tokenSource":"claude.ai","apiProvider":"firstParty"}},"models":[{{"value":"default","resolvedModel":"claude-opus-5-5"}},{{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","supportedEffortLevels":["low","medium","high","xhigh","max"]}},{{"value":"sonnet","resolvedModel":"claude-sonnet-5","displayName":"Sonnet 5","supportedEffortLevels":["low","medium","high"]}}]}}}}}}' ;;
     *'"get_usage"'*) echo '{{"type":"control_response","response":{{"subtype":"success","request_id":"usage","response":{{"subscription_type":"max","rate_limits_available":true,"rate_limits":{{"five_hour":null,"limits":[{{"kind":"five_hour","group":"session","percent":10,"resets_at":"'"$five"'","scope":null,"is_active":false}},{{"kind":"weekly_all","group":"weekly","percent":'"$USED"',"resets_at":"'"$week"'","scope":null,"is_active":true}},{{"kind":"weekly_scoped","group":"weekly","percent":6,"resets_at":'"$opus"',"scope":{{"model":{{"display_name":"Opus"}}}},"is_active":false}}]}}}}}}}}' ;;
   esac
 done
@@ -53,6 +55,7 @@ fn codex_server(five: u64, week: u64) -> String {
 while IFS= read -r line; do
   case $line in
     *'"initialize"'*) echo '{{"id":1,"result":{{"userAgent":"stand-in"}}}}' ;;
+    *'"account/read"'*) echo '{{"id":4,"result":{{"account":{{"type":"chatgpt","email":"codex@example.com","planType":"plus"}},"requiresOpenaiAuth":true}}}}' ;;
     *'"account/rateLimits/read"'*) echo '{{"id":2,"result":{{"rateLimits":{{"limitId":"codex","planType":"plus","primary":{{"usedPercent":0,"windowDurationMins":300,"resetsAt":{five}}},"secondary":{{"usedPercent":41,"windowDurationMins":10080,"resetsAt":{week}}}}}}}}}' ;;
     *'"getAuthStatus"'*) echo '{{"id":3,"result":{{"authMethod":null,"authToken":null,"requiresOpenaiAuth":true}}}}' ;;
   esac
@@ -733,7 +736,9 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     open_page(&mut app);
     app.click("agents-account local.claude@work");
     see(&mut app, "\nagents-says local.claude@work | Its own, kept apart from Personal\n");
-    see(&mut app, "\nagents-says local.claude@work | ~/.config/moonship/homes/claude-work\n");
+    // Who is signed in there, as Claude Code tells it with the reading,
+    // then the folder.
+    see(&mut app, "\nagents-says local.claude@work | work@example.com ·\n");
     let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
     let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
     assert!(line(&mut app, "button agents-shared-login local.claude@work ").ends_with(" | Use Personal's"), "{}", app.scene());
@@ -741,7 +746,19 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     // The folder under the sentence, to the left of the buttons.
     let says: Vec<String> = lines(&mut app, "agents-says local.claude@work ");
     let sentence = says.iter().position(|said| said.ends_with("kept apart from Personal")).unwrap();
-    assert!(says[sentence + 1].ends_with("/homes/claude-work"), "{says:?}");
+    assert!(says[sentence + 1].ends_with(" | work@example.com ·") && says[sentence + 2].ends_with("/homes/claude-work"), "{says:?}");
+    // In the detail alone: not in the list, the bar or its popover.
+    let elsewhere: Vec<String> = app.scene().lines().filter(|line| line.contains("@example.com") && !line.starts_with("agents-says local.claude@work ")).map(str::to_owned).collect();
+    assert!(elsewhere.is_empty(), "{elsewhere:?}");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents page "));
+    app.click("foot-plan local.claude@work");
+    see(&mut app, "\nusage popover ");
+    holds(&mut app, "usage-block local.claude@work ", " | Claude Code · Work | Max");
+    assert!(!app.scene().contains("@example.com"), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nusage popover "));
+    open_page(&mut app);
     // One that shares the usual sign-in has no folder, and one way to its own.
     app.click("agents-account local.claude");
     see(&mut app, "\nagents-detail local.claude ");
@@ -753,7 +770,7 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     app.ask("resize 700 850");
     open_page(&mut app);
     app.click("agents-account local.claude@work");
-    holds(&mut app, "agents-says local.claude@work ", "/homes/claude-work");
+    holds(&mut app, "agents-says local.claude@work ", "/claude-work");
     let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
     let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
     assert!(again[0] == back[0] && again[2] == back[2], "{again:?} {back:?}");

@@ -1136,9 +1136,25 @@ impl Agents {
         if let Some((spot, button)) = second {
             let row = set(&mut parts, &mut y, "");
             parts.push((Part::Button(spot, button, Look::Plain), button_at(row)));
+            // Quietly, who is signed in, as the agent's program told it
+            // with its reading, then the folder.
+            let mut x = row.x;
+            let end = right - px(12.);
+            // The folder's own name stays: the address is cut first.
+            let folder = section.shown(&home);
+            let least = match folder.rsplit('/').next().filter(|_| !home.is_empty()) {
+                Some(name) => wide(Style::Code, &format!("…/{name}"), scale) + px(6.),
+                None => 0,
+            };
+            if let Some(who) = section.connection.account(&profile.id).filter(|who| !who.is_empty()) {
+                let words = if home.is_empty() { who } else { format!("{who} ·") };
+                let w = wide(Style::Message, &words, scale).min((end - x - least).max(0));
+                parts.push((Part::Words(words, Ink::Tertiary, Style::Message), Rect { x, width: w, ..row }));
+                x += w + px(6.);
+            }
             if !home.is_empty() {
-                let room = (right - px(12.) - row.x).max(0);
-                parts.push((Part::Words(fit_path(&section.shown(&home), Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { width: room, ..row }));
+                let room = (end - x).max(0);
+                parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x, width: room, ..row }));
             }
         }
         if let Some(why) = self.refusal(Control::Home) {
@@ -2284,6 +2300,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn who_is_signed_in_stands_before_the_folder_in_the_profiles_detail_and_nowhere_else() {
+        let mut page = lab();
+        let connection = page.sections[0].connection.clone();
+        connection.keep_account("claude@work", "work@example.com");
+        connection.keep_account("claude", "someone@example.com");
+        page.choose(Pick::Profile("claude@work".into()));
+        let described = page.describe((2720, 1700), 2.);
+        // Then the folder, cut at its front where it has no room.
+        let after = described.split("\nagents-says local.claude@work | work@example.com ·\n").nth(1).unwrap_or_default();
+        assert!(after.starts_with("agents-says local.claude@work | ") && after.lines().next().is_some_and(|line| line.ends_with("/homes/claude-work")), "{described}");
+        // Of another profile, not; nor in the list.
+        assert!(!described.contains("someone@example.com"), "{described}");
+        assert_eq!(described.matches("@example.com").count(), 1, "{described}");
+        // A profile of the agent's own sign-in: the address alone.
+        page.choose(Pick::Profile("claude".into()));
+        let described = page.describe((2720, 1700), 2.);
+        assert!(described.contains("\nagents-says local.claude | someone@example.com\n") && !described.contains("work@example.com"), "{described}");
+        // Nothing told: the row as before.
+        page.choose(Pick::Profile("codex".into()));
+        assert!(!page.describe((2720, 1700), 2.).contains("@example.com"));
     }
 
     #[test]
