@@ -454,6 +454,22 @@ fn a_reading_two_profiles_share_is_one_chip_and_one_block_and_each_keeps_its_row
 }
 
 #[test]
+fn a_page_opened_before_the_window_has_read_the_computers_list_asks_it_and_shows_its_profiles() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    // Its list asked for and not yet told: the page opens at once.
+    let mut app = App::launch(guarded(&mut host.command(&["app", "--control"])).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())));
+    app.ask("resize 1360 850");
+    app.ask(&format!("clock {now}"));
+    app.ask("agents-arguments claude@work");
+    see(&mut app, "\nagents page ");
+    holds(&mut app, "agents-account local.claude@work ", " | Claude Code · Work | ");
+    holds(&mut app, "agents-account local.claude ", " | Claude Code · Personal | Max");
+    assert!(!app.scene().contains("\nagents-earlier "), "{}", app.scene());
+}
+
+#[test]
 fn a_window_that_tells_no_reset_shows_no_pace_and_one_that_does_shows_it_by_the_clock() {
     let host = Client::new();
     let now = clock();
@@ -908,10 +924,17 @@ fn a_popover_of_more_accounts_than_fit_scrolls_and_opens_on_the_pressed_chips_bl
     app.click(&format!("foot-plan {last}"));
     see(&mut app, "\nusage popover ");
     until(|| lines(&mut app, "usage-block ").len() == 8);
-    let blocks = lines(&mut app, "usage-block ");
-    let pressed = blocks.iter().find(|block| block.contains(" pressed")).unwrap_or_else(|| panic!("{}", app.scene()));
-    assert!(pressed.starts_with(&format!("usage-block {last} ")) && !pressed.contains(" hidden"), "{}", app.scene());
-    assert!(blocks[0].contains(" hidden"), "{}", app.scene());
+    // Its block in sight, once all are there: the first out of it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let blocks = lines(&mut app, "usage-block ");
+        let pressed = blocks.iter().find(|block| block.contains(" pressed")).cloned().unwrap_or_default();
+        if pressed.starts_with(&format!("usage-block {last} ")) && !pressed.contains(" hidden") && blocks[0].contains(" hidden") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     // The wheel goes through all of them.
     let [x, y, w, h] = place(&line(&mut app, "usage popover "));
     let (x, y) = (x + w / 2, y + h / 2);
@@ -1178,8 +1201,9 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     holds(&mut app, "button agents-new-sign-in local.claude ", " chosen | Personal's");
     holds(&mut app, "agents-says local.claude@work ", " | Uses the plan Personal is signed in to.");
     holds(&mut app, "button agents-form-add local", " | Add profile");
-    let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
-    holds(&mut app, "agents-says local.claude@work ", &format!(" | Kept on {place}: every window and phone starts it the same."));
+    // Where it is kept; all of the sentence where it fits, as on a Mac.
+    let kept = if cfg!(target_os = "macos") { " | Kept on this Mac: every window and phone starts it the same." } else { " | Kept on this computer" };
+    holds(&mut app, "agents-says local.claude@work ", kept);
     app.click("button agents-new-sign-in local.own");
     holds(&mut app, "agents-says local.claude@work ", " | Signs in apart, in ~/.config/moonship/homes/claude-nightly.");
     holds(&mut app, "button agents-form-add local", " | Add and sign in…");
