@@ -9484,6 +9484,149 @@ fn an_agent_that_tells_how_to_resume_it_comes_back_resumed_after_a_reboot() {
     ms.wait_for_screen(resumed, at_prompt);
 }
 
+/// Claude Code as far as a profile goes: notes in `$HOME/ran` the program
+/// it was run as, each word it was given and what it finds of a profile in
+/// its environment, then tells how to resume it as the stand-ins do.
+const PROFILED: &str = r#"#!/bin/sh
+{
+    printf 'ran %s' "$0"
+    for word in "$@"; do printf ' <%s>' "$word"; done
+    printf ' home=%s note=%s proxy=%s profile=%s told=%s\n' "${CLAUDE_CONFIG_DIR-none}" "${NOTE-none}" "${HTTPS_PROXY-none}" "${MOONSHIP_PROFILE-none}" "${MOONSHIP_PROFILE_PROGRAM-none}${MOONSHIP_PROFILE_ARGUMENTS-none}"
+} >> "$HOME/ran"
+id=0b9a6c1e-3f4d-4a5b-8c7d-9e0f1a2b3c4d
+while [ $# -gt 0 ]; do [ "$1" = --resume ] && id=$2; shift; done
+osc7577 $$ "$(date +%s)" "argv=$(b64 claude),$(b64 --resume),$(b64 "$id")"
+echo "reported $id as $$"
+read line
+"#;
+
+#[test]
+fn an_agent_starts_as_its_profile_says_wherever_it_is_started_and_goes_on_so_after_a_reboot() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = Moonship::with_agents();
+    let dir = ms.dir.display().to_string();
+    // A login shell that would have Claude Code elsewhere: what a profile
+    // says is the last word, what it does not say is the shell's.
+    write_program(&ms.dir.join("shell/sh"), b"#!/bin/sh\nexport CLAUDE_CONFIG_DIR=/from/the/shell NOTE=shell\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n");
+    write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("other")).unwrap();
+    write_program(&ms.dir.join("other/claude-next"), PROFILED.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(
+        ms.dir.join("config/profiles"),
+        format!("[claude]\narguments = --chrome\n\n[claude@work]\nname = Work\nprogram = {dir}/other/claude-next\nhome = {dir}/homes/work\narguments = --add-dir \"/a b\"\nenvironment = NOTE=\"from the profile\" HTTPS_PROXY=http://proxy\n"),
+    )
+    .unwrap();
+    let ran = || std::fs::read_to_string(ms.dir.join("home/ran")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let reported = |id: &str| ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    let work = format!("ran {dir}/other/claude-next <--add-dir> </a b>");
+    let there = format!("home={dir}/homes/work note=from the profile proxy=http://proxy profile=claude@work told=nonenone");
+    let own = format!("ran {dir}/bin/claude <--chrome>");
+    let shells = "home=/from/the/shell note=shell proxy=none profile=claude told=nonenone";
+
+    // Another account: its own program, its words, its home, its variables.
+    let a = ms.open(&["claude@work"]);
+    reported(&a);
+    assert_eq!(ran(), [format!("{work} {there}")]);
+    // A home that was not there is made, for its owner alone.
+    assert_eq!(std::fs::metadata(ms.dir.join("homes/work")).unwrap().permissions().mode() & 0o777, 0o700);
+
+    // The agent as it is installed, with what its own profile adds: by its
+    // word, and by the path a window or a Bridge found it at.
+    let b = ms.open(&["claude"]);
+    reported(&b);
+    let c = ms.open(&[&format!("{dir}/bin/claude"), "--verbose"]);
+    reported(&c);
+    assert_eq!(ran()[1..], [format!("{own} {shells}"), format!("{own} <--verbose> {shells}")]);
+
+    // A profile that is not there starts nothing, and says so.
+    let gone = ms.run(&["open", "--", "claude@gone"]);
+    assert!(!gone.status.success());
+    assert!(String::from_utf8_lossy(&gone.stderr).contains("There is no profile called claude@gone on this computer."), "{gone:?}");
+
+    // What the agent in the profile opens: the same agent works in the
+    // same home, anything else has nothing of the profile.
+    let helper = |command: &[&str]| {
+        let args: Vec<&str> = ["open", "--"].iter().chain(command).copied().collect();
+        let out = ms
+            .command(&args)
+            .env("MOONSHIP_TERMINAL", &a)
+            .env("CLAUDE_CONFIG_DIR", format!("{dir}/homes/work"))
+            .env("NOTE", "from the profile")
+            .env("HTTPS_PROXY", "http://proxy")
+            .env("MOONSHIP_PROFILE", "claude@work")
+            .env("MOONSHIP_PROFILE_KEEP", "CLAUDE_CONFIG_DIR,NOTE,HTTPS_PROXY")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let d = helper(&["claude", "--print"]);
+    reported(&d);
+    assert_eq!(ran()[3], format!("{work} <--print> {there}"));
+    let e = helper(&["/bin/sh", "-c", "echo helper ${CLAUDE_CONFIG_DIR-none} ${NOTE-none} ${HTTPS_PROXY-none} ${MOONSHIP_PROFILE-none}${MOONSHIP_PROFILE_KEEP-none}; read line"]);
+    ms.wait_for_screen(&e, |rows| rows.contains(&"helper none none none nonenone"));
+
+    // After a reboot each conversation goes on as it was set up.
+    ms.reboot();
+    let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
+    assert_eq!(ids.len(), 5);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ran().len() < 8 {
+        assert!(Instant::now() < deadline, "not all came back resumed: {:#?}", ran());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut again = ran()[4..].to_vec();
+    again.sort();
+    let resumed = format!("<--resume> <{CONVERSATION}>");
+    assert_eq!(again, [format!("{own} {resumed} {shells}"), format!("{own} {resumed} {shells}"), format!("{work} {resumed} {there}"), format!("{work} {resumed} {there}")]);
+
+    // The shell that follows the agent is none of the profile's.
+    reported(&ids[0]);
+    ms.ok(&["write", &ids[0], "\r"]);
+    ms.wait_for_screen(&ids[0], at_prompt);
+    ms.ok(&["write", &ids[0], "echo after ${HTTPS_PROXY-none} ${MOONSHIP_PROFILE-none}${MOONSHIP_PROFILE_KEEP-none}\r"]);
+    ms.wait_for_screen(&ids[0], |rows| rows.contains(&"after none nonenone"));
+}
+
+#[test]
+fn the_profiles_of_a_computer_are_told_and_changed_by_a_command_and_what_is_wrong_is_told_by_its_line() {
+    let ms = Moonship::with_agents();
+    let file = ms.dir.join("config/profiles");
+    // None yet: every agent as it is installed.
+    let none = ms.ok(&["profiles"]);
+    assert!(none.contains("there is none") && none.contains("\n[claude]\n") && none.contains("\n[codex]\n"), "{none}");
+    assert!(!file.exists());
+    // Another one, called as a person calls it: its id is told.
+    assert_eq!(ms.ok(&["profiles", "add", "claude", "İş hesabı"]), "claude@is-hesabi\n");
+    assert_eq!(ms.ok(&["profiles", "add", "claude", "İş hesabı"]), "claude@is-hesabi-2\n");
+    ms.ok(&["profiles", "set", "claude@is-hesabi", "home", "~/.claude-work"]);
+    ms.ok(&["profiles", "set", "claude", "arguments", "--chrome"]);
+    ms.ok(&["profiles", "remove", "claude@is-hesabi-2"]);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("# The agents as you set them up"), "{text}");
+    assert!(text.ends_with("\n[claude@is-hesabi]\nname = İş hesabı\nhome = ~/.claude-work\n\n[claude]\narguments = --chrome\n"), "{text}");
+    // For its owner alone: a variable may be a key.
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let json = ms.ok(&["profiles", "--json"]);
+    assert!(json.contains(r#""id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı""#) && json.contains(r#""problems":[]"#), "{json}");
+    // What cannot be said is not written, and why is told.
+    let refused = ms.run(&["profiles", "set", "pi", "home", "/x"]);
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("Claude Code and Codex"), "{refused:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // What a person wrote wrong is told by its line, and the rest counts.
+    std::fs::write(&file, format!("{text}speed = fast\n")).unwrap();
+    let wrong = ms.run(&["profiles"]);
+    let said = String::from_utf8_lossy(&wrong.stderr).into_owned();
+    assert!(!wrong.status.success() && said.contains("profiles:12:") && said.contains("speed"), "{wrong:?}");
+    assert!(String::from_utf8_lossy(&wrong.stdout).contains("[claude]\narguments = --chrome"), "{wrong:?}");
+    // Taking the last one away leaves no file.
+    std::fs::write(&file, "[codex@a]\nmodel = x\n").unwrap();
+    ms.ok(&["profiles", "remove", "codex@a"]);
+    assert!(!file.exists());
+}
+
 #[test]
 fn only_a_report_signed_now_by_the_terminals_programs_and_naming_a_trusted_command_resumes_one() {
     let ms = Moonship::with_agents();

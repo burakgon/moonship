@@ -150,11 +150,6 @@ impl Profile {
         self.program.is_empty() && self.home.is_empty() && self.arguments.is_empty() && self.environment.is_empty()
     }
 
-    /// The words it adds to the command.
-    pub fn words(&self) -> Vec<String> {
-        crate::settings::words(&self.arguments).unwrap_or_default()
-    }
-
     /// The program it runs in place of the one found.
     pub fn runs(&self) -> Option<PathBuf> {
         folder(&self.program)
@@ -614,7 +609,7 @@ mod tests {
         assert_eq!(profiles.of("claude@work").unwrap().title(), "Claude Code · Work");
         assert_eq!(profiles.of("codex@yolo").unwrap().title(), "Codex · yolo");
         assert_eq!(profiles.of("claude").unwrap().title(), "Claude Code");
-        assert_eq!(profiles.of("codex@yolo").unwrap().words(), ["--yolo", "-c", "a=\"b c\""]);
+        assert_eq!(crate::settings::words(&profiles.of("codex@yolo").unwrap().arguments).unwrap(), ["--yolo", "-c", "a=\"b c\""]);
         assert_eq!(profiles.of("claude@work").unwrap().variables(), [("CLAUDE_CONFIG_DIR".to_owned(), "/homes/work".to_owned()), ("HTTPS_PROXY".into(), "http://proxy:8080".into()), ("NOTE".into(), "two words".into())]);
 
         let odd = Profiles::parse("model = x\n[gpt]\nname = a\n[claude@Work]\n[claude]\nhome = relative\nspeed = fast\nnoise\narguments = 'open\nenvironment = 1A=b\nenvironment = MOONSHIP_TERMINAL=1\n[claude]\n[pi@a]\nhome = /x\nmodel = two words\n");
