@@ -111,6 +111,12 @@ fn a_profile_is_asked_by_its_own_program_in_its_own_home_and_what_was_read_is_ke
     // owner alone: a look runs nothing and makes nothing.
     assert_eq!(asked(&ms, &["--json", "claude@work"]), "{\"claude@work\":{\"problem\":\"signed out\"}}\n");
     assert!(homes().is_empty() && !ms.dir.join("homes").exists());
+    // The same where a profile moves the agent by its HOME.
+    ms.ok(&["profiles", "add", "claude", "Far"]);
+    ms.ok(&["profiles", "set", "claude@far", "environment", &format!("HOME={dir}/far")]);
+    assert_eq!(asked(&ms, &["--json", "claude@far"]), "{\"claude@far\":{\"problem\":\"signed out\"}}\n");
+    assert!(homes().is_empty() && !ms.dir.join("far").exists());
+    ms.ok(&["profiles", "remove", "claude@far"]);
     std::fs::create_dir_all(ms.dir.join("homes/work")).unwrap();
 
     // Each as it would start: the profile's own program in its own home.

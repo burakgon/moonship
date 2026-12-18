@@ -190,10 +190,7 @@ impl Profile {
     /// that is the agent's usual folder, and for an agent in whose folder
     /// Moonship keeps and reads nothing.
     pub fn keeps(&self) -> Option<PathBuf> {
-        let variable = home_variable(self.agent)?;
-        let variables = self.variables();
-        let last = |name: &str| variables.iter().rev().find(|(known, _)| known == name).map(|(_, value)| PathBuf::from(value)).filter(|folder| folder.is_absolute());
-        last(variable).or_else(|| Some(last("HOME")?.join(if self.agent == Agent::Claude { ".claude" } else { ".codex" })))
+        kept_by(self.agent, &self.variables())
     }
 
     /// What it adds to the environment: its home, then what it names.
@@ -241,6 +238,14 @@ impl Profile {
 
 /// The variable that gives an agent a home of its own, for those whose
 /// login is known to follow it.
+/// The folder `agent` keeps its own in where `variables` are added to its
+/// environment, as `Profile::keeps` tells it of a profile's.
+pub fn kept_by(agent: Agent, variables: &[(String, String)]) -> Option<PathBuf> {
+    let variable = home_variable(agent)?;
+    let last = |name: &str| variables.iter().rev().find(|(known, _)| known == name).map(|(_, value)| PathBuf::from(value)).filter(|folder| folder.is_absolute());
+    last(variable).or_else(|| Some(last("HOME")?.join(if agent == Agent::Claude { ".claude" } else { ".codex" })))
+}
+
 pub fn home_variable(agent: Agent) -> Option<&'static str> {
     match agent {
         Agent::Claude => Some("CLAUDE_CONFIG_DIR"),

@@ -293,8 +293,7 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     // Nobody is signed in where nothing is. The agent's own program would
     // make the folder as it starts, and that is for the profile's first
     // start to make, for its owner alone: a look makes nothing.
-    let kept = crate::profiles::home_variable(runs.agent).and_then(|variable| runs.env.iter().rev().find(|(name, _)| name == variable));
-    if kept.is_some_and(|(_, folder)| !Path::new(folder).is_dir()) {
+    if crate::profiles::kept_by(runs.agent, &runs.env).is_some_and(|folder| !folder.is_dir()) {
         return Ok(answer(now(), &Err(Problem::SignedOut), ""));
     }
     let ask = || read(runs.agent, Path::new(&runs.program), &runs.env);
