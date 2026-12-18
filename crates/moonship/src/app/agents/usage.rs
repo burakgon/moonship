@@ -13,7 +13,7 @@ use super::super::{
     theme::Theme,
 };
 use super::limits;
-use crate::app::marks;
+use crate::app::{foot, marks};
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View};
 
@@ -55,6 +55,8 @@ pub struct Popover {
     anchor: Rect,
     bar_top: i32,
     top: f64,
+    /// The person scrolled it: what they scrolled to stays.
+    scrolled: bool,
     hover: Option<Spot>,
     /// The chips of the bar, which a press passes through to.
     pub chips: Vec<Rect>,
@@ -74,20 +76,29 @@ struct Layout {
 
 impl Popover {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Vec<Profile>, pressed: Option<String>, anchor: Rect, bar_top: i32) -> Self {
-        Popover { computer, title, connection, profiles, pressed, anchor, bar_top, top: 0., hover: None, chips: Vec::new() }
+        Popover { computer, title, connection, profiles, pressed, anchor, bar_top, top: 0., scrolled: false, hover: None, chips: Vec::new() }
     }
 
     /// Points at another chip.
     pub fn point(&mut self, pressed: Option<String>, anchor: Rect, size: (usize, usize), scale: f64) {
         self.pressed = pressed;
         self.anchor = anchor;
+        self.scrolled = false;
         self.reveal(size, scale);
     }
 
-    /// The accounts it has a block for: each with windows read.
+    /// Keeps the pressed chip's block in sight as the readings above it
+    /// come in, until the person scrolls.
+    pub fn keep(&mut self, size: (usize, usize), scale: f64) {
+        if !self.scrolled {
+            self.reveal(size, scale);
+        }
+    }
+
+    /// The readings it has a block for, each named by the profile it is
+    /// first of: each with windows read.
     fn shown(&self) -> Vec<(&Profile, crate::usage::Usage)> {
-        self.profiles
-            .iter()
+        foot::readings(&self.profiles)
             .filter_map(|profile| match self.connection.reading(&profile.id) {
                 Some(Told::Left(usage, _)) if !usage.windows.is_empty() => Some((profile, usage)),
                 _ => None,
@@ -99,7 +110,7 @@ impl Popover {
     /// in. Pi runs on its own key.`
     pub fn left_out(&self) -> String {
         let (mut out, mut keyed) = (Vec::new(), Vec::new());
-        for profile in &self.profiles {
+        for profile in foot::readings(&self.profiles) {
             match self.connection.reading(&profile.id) {
                 Some(Told::Problem(Problem::SignedOut)) => out.push(profile.title.clone()),
                 Some(Told::Problem(Problem::Unsupported)) => keyed.push(profile.title.clone()),
@@ -187,6 +198,7 @@ impl Popover {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * LIMIT };
                 let room = f64::from((layout.full - layout.view.height).max(0)) / scale;
                 self.top = (self.top - by).clamp(0., room);
+                self.scrolled = true;
                 view.request_frame();
             }
             Event::Left => self.hover = None,
@@ -313,5 +325,45 @@ impl Popover {
         let _ = writeln!(out, "usage-foot | {}", self.left_out());
         let _ = writeln!(out, "button usage-agents {}", layout.agents);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::profile;
+    use super::*;
+    use crate::agents::Agent;
+    use crate::usage::{Kind, Usage, Window};
+
+    #[test]
+    fn the_pressed_chips_block_stays_in_sight_as_readings_above_it_come_until_the_person_scrolls() {
+        let window = |used| Window { kind: Kind::Week, scope: String::new(), used, resets: None, binds: false };
+        let left = |used| Some(Told::Left(Usage { plan: "Max".into(), windows: vec![window(used), window(used), window(used)] }, Some(1)));
+        let ids = ["claude", "claude@a", "claude@b", "claude@c", "claude@d", "claude@e"];
+        let connection = Connection::default();
+        let profiles: Vec<Profile> = ids.iter().map(|id| profile(id, Agent::Claude, &format!("~/{id}"))).collect();
+        // Only the pressed one read as it opens.
+        connection.keep("claude@e", left(70.), None);
+        let (size, scale) = ((1360, 620), 1.);
+        let mut popover = Popover::new("local".into(), "This Mac".into(), connection.clone(), profiles, Some("claude@e".into()), Rect { x: 600, y: 590, width: 80, height: 26 }, 590);
+        popover.reveal(size, scale);
+        let seen = |popover: &Popover| {
+            let layout = popover.lay_out(size, scale);
+            let (_, r) = layout.blocks.iter().find(|(id, _)| id == "claude@e").cloned().unwrap();
+            r.y >= layout.view.y && r.y + r.height <= layout.view.y + layout.view.height
+        };
+        assert!(seen(&popover));
+        // Those above it are read: it is kept in sight.
+        for id in &ids[..5] {
+            connection.keep(id, left(30.), None);
+        }
+        assert!(!seen(&popover));
+        popover.keep(size, scale);
+        assert!(seen(&popover) && popover.top > 0.);
+        // Scrolled to the top by the person, it stays there.
+        popover.top = 0.;
+        popover.scrolled = true;
+        popover.keep(size, scale);
+        assert!(popover.top == 0. && !seen(&popover));
     }
 }

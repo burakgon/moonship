@@ -3945,6 +3945,11 @@ impl Viewer {
                 reply(Ok(()));
             }
             // What the picker's token of what an account starts with opens.
+            // As the system's panel answers a folder the Agents page asked for.
+            ["agents-folder", path] => {
+                self.handle(view, Event::Folder(Some((*path).to_owned())));
+                reply(Ok(()));
+            }
             ["agents-arguments", id] => {
                 self.open_agents(view, crate::app::agents::Show::Arguments((*id).to_owned()));
                 reply(Ok(()));

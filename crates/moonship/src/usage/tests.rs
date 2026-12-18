@@ -185,6 +185,7 @@ while IFS= read -r line; do
   printf '%s\n' "$line" >> "$LAB/heard"
   case $line in
     *'"initialize"'*) echo '{"id":1,"result":{"userAgent":"stand-in/0.178.0"}}'; echo '{"method":"account/updated","params":{"authMode":"chatgpt","planType":"pro"}}' ;;
+    *'"account/read"'*) [ -n "$WHO" ] && echo "$WHO" ;;
     *'"account/rateLimits/read"'*) echo "$ANSWER" ;;
     *'"getAuthStatus"'*) echo "$AUTH" ;;
   esac
@@ -296,6 +297,44 @@ fn codex_is_asked_on_a_server_of_its_own_where_none_runs() {
 }
 
 #[test]
+fn who_is_signed_in_is_told_as_the_agents_own_program_tells_it_and_only_beside_what_is_left() {
+    let lab = Lab::new();
+    // Claude Code: the address its `initialize` tells, nothing else of it.
+    let mut claude = lab.program("claude", CLAUDE);
+    claude.env("ANSWER", CLAUDE_ANSWER);
+    let (told, who) = ask_whole(Agent::Claude, claude, &lab.dir.join("run"), Duration::from_secs(10));
+    assert!(told.is_ok() && who == "someone@example.com", "{told:?} {who}");
+    lab.all_gone();
+    // Codex: its server's `account/read`, without a refresh.
+    let limits = r#"{"id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":10,"windowDurationMins":10080,"resetsAt":1797887892},"secondary":null}}}"#;
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", limits).env("WHO", r#"{"id":4,"result":{"account":{"type":"chatgpt","email":"codex@example.com","planType":"pro"},"requiresOpenaiAuth":true}}"#);
+    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), Duration::from_secs(10));
+    assert!(told.is_ok() && who == "codex@example.com", "{told:?} {who}");
+    assert!(lab.said("heard").contains(r#"{"id":4,"method":"account/read","params":{"refreshToken":false}}"#), "{}", lab.said("heard"));
+    lab.all_gone();
+    // One that does not answer it: the limits all the same, at once.
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", limits);
+    let began = Instant::now();
+    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), Duration::from_secs(10));
+    assert!(told.is_ok() && who.is_empty() && began.elapsed() < Duration::from_secs(5), "{told:?} {who}");
+    // One with a key tells no address; nor does an error.
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", limits).env("WHO", r#"{"id":4,"result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}}"#);
+    assert!(ask_whole(Agent::Codex, codex, &lab.dir.join("run"), Duration::from_secs(10)).1.is_empty());
+    let mut codex = lab.program("codex", CODEX);
+    codex.env("ANSWER", limits).env("WHO", r#"{"id":4,"error":{"code":-32601,"message":"no"}}"#);
+    let (told, who) = ask_whole(Agent::Codex, codex, &lab.dir.join("run"), Duration::from_secs(10));
+    assert!(told.is_ok() && who.is_empty(), "{told:?} {who}");
+    // Signed out: no reading, so nobody.
+    let mut claude = lab.program("claude", CLAUDE);
+    claude.env("ANSWER", r#"{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":null,"rate_limits_available":false,"rate_limits":null}}}"#);
+    let (told, who) = ask_whole(Agent::Claude, claude, &lab.dir.join("run"), Duration::from_secs(10));
+    assert!(told.is_ok() || who.is_empty(), "{told:?} {who}");
+}
+
+#[test]
 fn antigravity_is_asked_with_its_own_command_and_not_updated_meanwhile() {
     let lab = Lab::new();
     let told = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.98,"reset_time":"2026-12-20T03:37:45Z"}]}]}}}"#;
@@ -332,13 +371,21 @@ fn the_window_shown_beside_a_start_is_the_fullest_of_those_that_count_its_model(
     assert_eq!(Usage::default().shown("fable"), None);
 
     // As it is told: when it was read first, and which to show last.
-    let told = answer(7, &Ok(claude.clone()), "fable");
+    let told = answer(7, &Ok(claude.clone()), "fable", "");
     assert!(told.starts_with(r#"{"read":7,"plan":"Max","windows":[{"kind":"five_hours","#) && told.ends_with(r#""binds":false}],"show":2}"#), "{told}");
     assert_eq!(Usage::parse(&told), Some(claude));
-    assert_eq!(answer(7, &Ok(Usage::default()), "fable"), r#"{"read":7,"plan":"","windows":[]}"#);
-    let signed_out = answer(8, &Err(Problem::SignedOut), "fable");
+    assert_eq!(answer(7, &Ok(Usage::default()), "fable", ""), r#"{"read":7,"plan":"","windows":[]}"#);
+    let signed_out = answer(8, &Err(Problem::SignedOut), "fable", "");
     assert_eq!(signed_out, r#"{"read":8,"problem":"signed out"}"#);
     assert_eq!((Usage::parse(&signed_out), Problem::parse(&signed_out)), (None, Some(Problem::SignedOut)));
+    // Who is signed in, under a key of its own, where it is known; not of
+    // a problem; and not in what the command prints.
+    let who = answer(7, &Ok(Usage::default()), "fable", "someone@example.com");
+    assert_eq!(who, r#"{"read":7,"plan":"","windows":[],"account":"someone@example.com"}"#);
+    assert_eq!(Usage::parse(&who), Some(Usage::default()));
+    assert_eq!(answer(8, &Err(Problem::SignedOut), "fable", "someone@example.com"), signed_out);
+    assert_eq!(without_who(&who), r#"{"read":7,"plan":"","windows":[]}"#);
+    assert_eq!(without_who(&signed_out), signed_out);
 }
 
 #[test]

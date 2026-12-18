@@ -81,10 +81,8 @@ pub(super) enum Offer {
     PageBeside(u32),
     /// A value of an option of the chat in a Terminal.
     Talk(u32, String, String),
-    /// What a ⋯ of the Agents card does to a profile of a computer there,
-    /// and the agent a profile is added for.
+    /// What a ⋯ of the Agents card does to a profile of a computer there.
     AgentChange(usize, String, crate::app::agents::Change),
-    AgentPick(agents::Agent),
     /// A chat's own: its form, and what its "…" did.
     TalkDo(u32, TalkDo),
     /// The conversation of a Terminal as a chat, or in its Terminal.
@@ -674,7 +672,6 @@ impl Viewer {
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
-            Offer::AgentPick(agent) => self.agent_pick(view, agent),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),

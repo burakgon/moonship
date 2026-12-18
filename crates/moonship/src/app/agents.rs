@@ -36,29 +36,45 @@ pub struct Section {
     pub problems: Vec<String>,
     /// This computer's file of profiles, as its Core named it.
     pub file: String,
+    /// Its home, as it tells it: empty where it does not (before 0.27).
+    pub home: String,
     /// It tells the versions of its agents: none before 0.26 does, and
     /// none is asked.
     pub versions: bool,
     /// What the Terminals named for an update that run there are called
     /// after "Update ": "Codex and Pi".
     pub updating: Vec<String>,
+    /// It makes a profile whole in one request, like another, and changes
+    /// its program and one variable alone: none before 0.27 does.
+    pub setup: bool,
+    /// The window had not read the computer's list when the page opened:
+    /// the page takes its profiles from it once it has, and asks then. One
+    /// read without them is of before 0.25, and is asked nothing.
+    pub unread: bool,
     asking: Option<mpsc::Receiver<Answer>>,
+}
+
+/// Whether a word of an answer is `true`.
+fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
+    root.get(word).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && &body[flag.start..flag.end] == "true")
 }
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), versions: false, updating: vec![], asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
     fn told(&mut self, body: &str) -> Option<String> {
         let root = crate::json::parse(body)?;
         self.profiles = Some(new_tab::profiles(&root)?);
-        self.versions = root.get(crate::profiles::VERSIONS).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && &body[flag.start..flag.end] == "true");
+        self.versions = flag(body, &root, crate::profiles::VERSIONS);
+        self.setup = flag(body, &root, crate::profiles::SETUP);
         self.problems = problems(body, &root);
         if !self.connection.remote() {
             self.file = text(&root, "file").unwrap_or_default();
         }
+        self.home = text(&root, "home").unwrap_or_default();
         text(&root, "added")
     }
 
@@ -81,6 +97,20 @@ impl Section {
         }
         let installed = self.installed();
         crate::agents::OFFERED.into_iter().filter(|agent| !installed.contains(agent)).collect()
+    }
+
+    /// `path` as the page writes it: from `~` where it lies under the home
+    /// of its computer, as that one tells it; else as it is.
+    pub fn shown(&self, path: &str) -> String {
+        tilde(path, &self.home)
+    }
+
+    /// What its computer said, as the page shows it: each path under its
+    /// home from `~`, and with a capital.
+    pub fn said(&self, words: &str) -> String {
+        let words = if self.home.len() > 1 { words.replace(&format!("{}/", self.home.trim_end_matches('/')), "~/") } else { words.to_owned() };
+        let mut chars = words.chars();
+        chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
     }
 
     /// Its computer, as a sentence names it: "this Mac", or its name.
@@ -454,6 +484,20 @@ pub enum Control {
     Home,
     Remove,
     Add,
+    /// The program a profile runs, while it is changed.
+    Program,
+    /// The value of a variable, and the name of one being added.
+    Variable,
+    VariableName,
+    /// The form's program, arguments, model and effort: a profile being
+    /// made.
+    NewProgram,
+    NewArguments,
+    NewModel,
+    NewEffort,
+    /// The folder a profile being made signs in with, where it is one
+    /// that is there already.
+    NewHome,
 }
 
 impl Control {
@@ -467,6 +511,14 @@ impl Control {
             Control::Home => "home",
             Control::Remove => "remove",
             Control::Add => "add",
+            Control::Program => "program",
+            Control::Variable => "variable",
+            Control::VariableName => "variable-name",
+            Control::NewProgram => "new-program",
+            Control::NewArguments => "new-arguments",
+            Control::NewModel => "new-model",
+            Control::NewEffort => "new-effort",
+            Control::NewHome => "new-home",
         }
     }
 }
@@ -489,6 +541,147 @@ pub struct Adding {
     pub name: TextField,
     /// A sign-in of its own.
     pub own: bool,
+    /// The sign-in of a folder there already, which `home` names.
+    pub folder: bool,
+    pub home: TextField,
+    /// Where it is not its own, whose: the first profile of that sign-in.
+    pub sign_in: String,
+    /// What it runs in place of the one installed, and starts with.
+    pub program: TextField,
+    pub model: String,
+    pub effort: String,
+    pub arguments: TextField,
+    /// The profile it is made like: it has its variables, but those taken
+    /// away here, and those given a value here have that one.
+    pub like: Option<String>,
+    pub copied: Vec<String>,
+    pub added: Vec<(String, String)>,
+    /// What it opened with, to tell whether anything was typed since; and
+    /// whether Esc asked once.
+    pub opened: String,
+    pub asked: bool,
+}
+
+impl Adding {
+    fn new(agent: Agent, own: bool) -> Adding {
+        let mut adding = Adding {
+            agent,
+            name: TextField::default(),
+            own,
+            folder: false,
+            home: TextField::default(),
+            sign_in: String::new(),
+            program: TextField::default(),
+            model: String::new(),
+            effort: String::new(),
+            arguments: TextField::default(),
+            like: None,
+            copied: Vec::new(),
+            added: Vec::new(),
+            opened: String::new(),
+            asked: false,
+        };
+        adding.opened = adding.said();
+        adding
+    }
+
+    /// All the form says, to be compared.
+    fn said(&self) -> String {
+        let added: Vec<String> = self.added.iter().map(|(name, value)| format!("{name}={value}")).collect();
+        let home = format!("folder {}", self.home.value);
+        let sign_in = if self.folder {
+            &home
+        } else if self.own {
+            "own"
+        } else {
+            &self.sign_in
+        };
+        [self.agent.name(), &self.name.value, sign_in, &self.program.value, &self.model, &self.effort, &self.arguments.value, &self.copied.join(" "), &added.join(" ")].join("\u{0}")
+    }
+
+    /// Whether anything was typed or chosen since it opened.
+    pub fn typed(&self) -> bool {
+        self.said() != self.opened
+    }
+
+    /// The names of the variables it will have, in order.
+    pub fn variables(&self) -> Vec<String> {
+        let mut names = self.copied.clone();
+        for (name, _) in &self.added {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
+    /// The request that makes it whole, in the words of `profiles add`:
+    /// every key the form shows said, empty or not, so that what it is made
+    /// like gives only the variables.
+    pub fn words(&self, profiles: &[Profile]) -> Vec<String> {
+        let mut words = vec!["add".to_owned(), self.agent.name().to_owned(), self.name.value.trim().to_owned()];
+        let mut say = |key: &str, value: &str| words.extend([key.to_owned(), value.to_owned()]);
+        if let Some(like) = &self.like {
+            say("like", like);
+        }
+        // A folder there already is its home; else whose sign-in.
+        match (has_login(self.agent), self.folder) {
+            (true, true) => say("home", self.home.value.trim()),
+            (true, false) => say("sign-in", if self.own { "own" } else { &self.sign_in }),
+            (false, _) => {}
+        }
+        say("program", self.program.value.trim());
+        say("model", &self.model);
+        say("effort", &self.effort);
+        say("arguments", self.arguments.value.trim());
+        // Those it is like has and are taken away here.
+        if let Some(like) = self.like.as_deref().and_then(|like| profiles.iter().find(|profile| profile.id == like)) {
+            for name in like.environment.iter().filter(|name| !self.copied.contains(name)) {
+                say("variable", name);
+            }
+        }
+        for (name, value) in &self.added {
+            say("variable", &format!("{name}={value}"));
+        }
+        words
+    }
+}
+
+/// `path` from `~` where it lies under `home`.
+fn tilde(path: &str, home: &str) -> String {
+    let home = home.trim_end_matches('/');
+    if home.is_empty() {
+        return path.to_owned();
+    }
+    match path.strip_prefix(home) {
+        Some("") => "~".to_owned(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// The sign-ins an agent has on a computer, each by its first profile and
+/// named by it: "Personal's", or the agent's where it has no name.
+pub fn sign_ins(profiles: &[Profile], agent: Agent) -> Vec<(String, String)> {
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for profile in profiles.iter().filter(|profile| profile.agent == agent) {
+        let first = if profile.sign_in.is_empty() { profile.id.clone() } else { profile.sign_in.clone() };
+        if seen.iter().any(|(id, _)| *id == first) {
+            continue;
+        }
+        let owner = profiles.iter().find(|known| known.id == first).unwrap_or(profile);
+        let name = if owner.name.is_empty() { owner.agent.title() } else { owner.name.as_str() };
+        seen.push((first, format!("{name}'s")));
+    }
+    seen
+}
+
+/// A variable of the chosen profile being given a value: one of its names,
+/// or a new one, named as it is typed.
+pub struct Variable {
+    pub named: Option<String>,
+    pub name: TextField,
+    pub value: TextField,
 }
 
 pub struct Agents {
@@ -503,6 +696,11 @@ pub struct Agents {
     /// The fields of the account chosen, as typed.
     name: TextField,
     arguments: TextField,
+    /// The program of the chosen profile, while its row is a field.
+    program: TextField,
+    changing: bool,
+    /// A variable being given a value.
+    variable: Option<Variable>,
     /// The control that keys go to.
     focus: Option<Spot>,
     hover: Option<Spot>,
@@ -524,6 +722,12 @@ pub struct Agents {
     /// An account just added with its own sign-in, which is signed in to
     /// finish.
     finishing: Option<String>,
+    /// Whether the profile the form makes is signed in to once made; and
+    /// the one made so, for the window to open its sign-in.
+    signing_after: bool,
+    signing: Option<(usize, String)>,
+    /// The system's panel was asked for the folder of the form's sign-in.
+    pub asked_folder: bool,
 }
 
 /// An Update or "Update N agents" that waits: its button, the section, the
@@ -537,6 +741,10 @@ struct Pressing {
 
 pub const EARLIER: &str = "An earlier Moonship: update it to set up agents there";
 const NO_NAME: &str = "A profile needs a name, as Work.";
+const NO_FOLDER: &str = "home: Give the folder it signs in with, as ~/.claude-work.";
+/// The sign-in of a folder there already, as the form's control says it.
+pub const FOLDER: &str = "folder";
+const NO_VARIABLE: &str = "A variable needs a name, as HTTPS_PROXY.";
 const OPEN_QUOTE: &str = "A quote is left open.";
 
 impl Agents {
@@ -550,6 +758,9 @@ impl Agents {
             removing: None,
             name: TextField::default(),
             arguments: TextField::default(),
+            program: TextField::default(),
+            changing: false,
+            variable: None,
             focus: None,
             hover: None,
             list_top: 0.,
@@ -561,6 +772,9 @@ impl Agents {
             sending: None,
             refused: None,
             finishing: None,
+            signing_after: false,
+            signing: None,
+            asked_folder: false,
         };
         page.show(show);
         page
@@ -619,6 +833,9 @@ impl Agents {
             if section.profiles.is_none() {
                 continue;
             }
+            if section.asking.is_none() {
+                section.asking = Some(send(section.connection.clone(), vec![vec![]], false, waker.clone()));
+            }
             let ids = section.ids();
             section.connection.ask_usage(&ids, waker, fresh);
             if section.versions {
@@ -626,9 +843,37 @@ impl Agents {
             }
             let agents: Vec<String> = section.installed().iter().map(|agent| agent.name().to_owned()).collect();
             section.connection.ask_models(&agents, waker);
-            if section.asking.is_none() {
-                section.asking = Some(send(section.connection.clone(), vec![vec![]], false, waker.clone()));
-            }
+        }
+    }
+
+    /// What the window read of a computer's list since the page opened
+    /// before it had: its profiles, none on a computer of before 0.25, and
+    /// whether it tells versions. Asked then, as the page asks as it opens.
+    pub fn read_late(&mut self, computer: &str, profiles: Option<Vec<Profile>>, versions: bool, waker: &Waker) {
+        if self.fill_late(computer, profiles, versions) {
+            self.ask(waker, false);
+        }
+    }
+
+    /// The tab of `computer` given what its list told, where it waited for
+    /// it: whether it did.
+    fn fill_late(&mut self, computer: &str, profiles: Option<Vec<Profile>>, versions: bool) -> bool {
+        let Some(at) = self.sections.iter().position(|section| section.unread && section.computer == computer) else { return false };
+        let section = &mut self.sections[at];
+        section.unread = false;
+        section.profiles = profiles;
+        section.versions = versions;
+        self.keep_chosen();
+        self.refill_all();
+        true
+    }
+
+    /// What the page says of a tab that has no profiles: its computer is
+    /// of before 0.25, or its list is not read yet.
+    pub fn without_profiles(section: &Section) -> String {
+        match section.unread {
+            true => format!("Reading the agents of {}…", section.place()),
+            false => EARLIER.to_owned(),
         }
     }
 
@@ -703,6 +948,10 @@ impl Agents {
             came = true;
             if let Some(body) = answer.body {
                 section.told(&body);
+                // What the plans of those it lists have left, where it was
+                // not asked yet: the page opened before they were known.
+                let unread: Vec<String> = section.ids().into_iter().filter(|id| section.connection.reading(id).is_none() && !section.connection.asking_usage(id)).collect();
+                section.connection.ask_usage(&unread, waker, false);
                 // Those it lists that were not asked yet, now that it said
                 // whether it can tell.
                 if section.versions {
@@ -748,14 +997,30 @@ impl Agents {
                     && let Some(added) = added
                 {
                     self.adding = None;
+                    self.variable = None;
                     self.tab = job.section;
                     self.choose(Pick::Profile(added.clone()));
                     if job.home {
-                        self.finishing = Some(added);
+                        self.finishing = Some(added.clone());
+                    }
+                    if std::mem::take(&mut self.signing_after) {
+                        self.signing = Some((job.section, added));
                     }
                 }
                 if job.control == Control::Remove {
                     self.removing = None;
+                }
+                // Its row again; the version at the head follows the
+                // program, read anew.
+                if job.control == Control::Program && self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab {
+                    self.changing = false;
+                    let section = &self.sections[job.section];
+                    if section.versions {
+                        section.connection.ask_versions(std::slice::from_ref(&job.id), waker, true);
+                    }
+                }
+                if job.control == Control::Variable && self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab && !job.shown.is_empty() {
+                    self.variable = None;
                 }
             }
             // Added, but not given its own sign-in: chosen, with what was
@@ -768,7 +1033,24 @@ impl Agents {
             }
             // What it refuses stands under its control, in its words; the
             // control shows what holds.
-            (Some(why), _) => self.refused = Some((job.section, job.id.clone(), job.control, why)),
+            (Some(why), _) => {
+                if job.control == Control::Add {
+                    self.signing_after = false;
+                }
+                self.refused = Some((job.section, job.id.clone(), job.control, why));
+                // The form's field it is about takes the keys, or its
+                // select.
+                if job.control == Control::Add
+                    && self.adding.is_some()
+                    && let Some((control, _)) = self.form_refusal()
+                {
+                    self.focus = match control {
+                        Control::NewModel | Control::NewEffort => Some(Spot::Select(control)),
+                        Control::Add | Control::NewProgram | Control::NewArguments | Control::NewHome => Some(Spot::Field(control)),
+                        _ => self.focus.take(),
+                    };
+                }
+            }
         }
         self.keep_chosen();
         self.refill_all();
@@ -845,6 +1127,8 @@ impl Agents {
         if self.chosen.as_ref() != Some(&pick) {
             self.detail_top = 0.;
             self.removing = None;
+            self.changing = false;
+            self.variable = None;
             self.finishing = self.finishing.take().filter(|id| Pick::Profile(id.clone()) == pick);
         }
         self.chosen = Some(pick);
@@ -891,8 +1175,10 @@ impl Agents {
     fn refill_all(&mut self) {
         let focus = self.focus.take_if(|focus| matches!(focus, Spot::Field(_)));
         self.refill();
+        // A program or a variable refused keeps what was typed, and the keys,
+        // to be put right.
         if let Some(Spot::Field(control)) = &focus
-            && self.refusal(*control).is_none()
+            && (self.refusal(*control).is_none() || matches!(control, Control::Program | Control::Variable | Control::VariableName))
         {
             self.focus = focus;
         }
@@ -904,6 +1190,28 @@ impl Agents {
             Control::Name => Some(&mut self.name),
             Control::Arguments => Some(&mut self.arguments),
             Control::Add => self.adding.as_mut().map(|adding| &mut adding.name),
+            Control::Program => Some(&mut self.program),
+            Control::Variable => self.variable.as_mut().map(|variable| &mut variable.value),
+            Control::VariableName => self.variable.as_mut().map(|variable| &mut variable.name),
+            Control::NewProgram => self.adding.as_mut().map(|adding| &mut adding.program),
+            Control::NewArguments => self.adding.as_mut().map(|adding| &mut adding.arguments),
+            Control::NewHome => self.adding.as_mut().map(|adding| &mut adding.home),
+            _ => None,
+        }
+    }
+
+    /// The same, to read.
+    pub(crate) fn field_of(&self, control: Control) -> Option<&TextField> {
+        match control {
+            Control::Name => Some(&self.name),
+            Control::Arguments => Some(&self.arguments),
+            Control::Add => self.adding.as_ref().map(|adding| &adding.name),
+            Control::Program => Some(&self.program),
+            Control::Variable => self.variable.as_ref().map(|variable| &variable.value),
+            Control::VariableName => self.variable.as_ref().map(|variable| &variable.name),
+            Control::NewProgram => self.adding.as_ref().map(|adding| &adding.program),
+            Control::NewArguments => self.adding.as_ref().map(|adding| &adding.arguments),
+            Control::NewHome => self.adding.as_ref().map(|adding| &adding.home),
             _ => None,
         }
     }
@@ -920,7 +1228,25 @@ impl Agents {
     /// it does: sent where it differs from what the account holds; what
     /// cannot be sent is said under it, and the field shows what holds.
     pub fn keep(&mut self, control: Control, waker: &Waker) {
+        // The form keeps what is typed in it until it is added.
+        if self.adding.is_some() {
+            match control {
+                Control::VariableName => self.focus = Some(Spot::Field(Control::Variable)),
+                Control::Variable => self.keep_form_variable(),
+                _ => {}
+            }
+            return;
+        }
         let Some(profile) = self.chosen_profile().cloned() else { return };
+        match control {
+            Control::Program => return self.keep_program(&profile.id, waker),
+            Control::VariableName => {
+                self.focus = Some(Spot::Field(Control::Variable));
+                return;
+            }
+            Control::Variable => return self.keep_variable(&profile.id, waker),
+            _ => {}
+        }
         let (value, held) = match control {
             Control::Name => (self.name.value.trim().to_owned(), profile.name.clone()),
             Control::Arguments => (self.arguments.value.trim().to_owned(), profile.arguments.clone()),
@@ -943,12 +1269,115 @@ impl Agents {
         self.queue(&profile.id, control, words, false, value, waker);
     }
 
+    /// Sets the program typed, where it is another than the one the
+    /// profile names: emptied, it runs the one installed again.
+    fn keep_program(&mut self, id: &str, waker: &Waker) {
+        let held = self.section().and_then(|section| section.profile(id)).map(|profile| profile.program.clone()).unwrap_or_default();
+        let value = self.program.value.trim().to_owned();
+        if value == held {
+            self.changing = false;
+            self.focus = None;
+            return;
+        }
+        let words = vec![vec!["set".to_owned(), id.to_owned(), "program".to_owned(), value.clone()]];
+        self.queue(id, Control::Program, words, false, value, waker);
+    }
+
+    /// Gives the variable typed its value, on that computer alone.
+    fn keep_variable(&mut self, id: &str, waker: &Waker) {
+        let Some(variable) = &self.variable else { return };
+        let name = variable.named.clone().unwrap_or_else(|| variable.name.value.trim().to_owned());
+        if name.is_empty() {
+            self.refused = Some((self.tab, id.to_owned(), Control::Variable, NO_VARIABLE.to_owned()));
+            self.focus = Some(Spot::Field(Control::VariableName));
+            return;
+        }
+        let words = vec![vec!["set".to_owned(), id.to_owned(), "variable".to_owned(), format!("{name}={}", variable.value.value)]];
+        self.queue(id, Control::Variable, words, false, name, waker);
+    }
+
+    /// The form's variable typed, with its value: it is said in the request
+    /// that makes the profile.
+    fn keep_form_variable(&mut self) {
+        let Some(variable) = self.variable.take() else { return };
+        let name = variable.named.clone().unwrap_or_else(|| variable.name.value.trim().to_owned());
+        if name.is_empty() || name.contains(['=', ' ']) {
+            self.refused = Some((self.tab, String::new(), Control::Add, format!("variable: {NO_VARIABLE}")));
+            self.variable = Some(variable);
+            self.focus = Some(Spot::Field(Control::VariableName));
+            return;
+        }
+        if let Some(adding) = &mut self.adding {
+            let value = variable.value.value.clone();
+            match adding.added.iter_mut().find(|(known, _)| *known == name) {
+                Some(added) => added.1 = value,
+                None => adding.added.push((name, value)),
+            }
+            adding.asked = false;
+        }
+        self.forget_refused(Control::Add);
+        self.focus = Some(Spot::AddVariable);
+    }
+
+    /// Takes a variable away from the form: one typed there, or one of the
+    /// profile it is like.
+    fn unset_form(&mut self, name: &str) {
+        if let Some(adding) = &mut self.adding {
+            adding.added.retain(|(known, _)| known != name);
+            adding.copied.retain(|known| known != name);
+            adding.asked = false;
+        }
+    }
+
+    /// The Program row of the chosen profile becomes a field holding the
+    /// program it names, empty where it runs the one installed.
+    pub fn change_program(&mut self) {
+        let Some(id) = self.chosen_id() else { return };
+        let held = self.section().and_then(|section| section.profile(id)).map(|profile| profile.program.clone()).unwrap_or_default();
+        self.program = TextField::new(held, false);
+        self.changing = true;
+        self.focus = Some(Spot::Field(Control::Program));
+    }
+
+    /// Asks for a new value of the variable `named` of the chosen profile,
+    /// which is never shown, or for the name and value of another.
+    pub fn ask_variable(&mut self, named: Option<String>) {
+        let control = if named.is_some() { Control::Variable } else { Control::VariableName };
+        self.variable = Some(Variable { named, name: TextField::default(), value: TextField::default() });
+        self.forget_refused(Control::Variable);
+        self.focus = Some(Spot::Field(control));
+    }
+
+    /// Takes the variable `name` away from the chosen profile.
+    pub fn unset(&mut self, name: &str, waker: &Waker) {
+        if self.adding.is_some() {
+            return self.unset_form(name);
+        }
+        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
+        let words = vec![vec!["set".to_owned(), id.clone(), "variable".to_owned(), name.to_owned()]];
+        self.queue(&id, Control::Variable, words, false, String::new(), waker);
+    }
+
+    fn forget_refused(&mut self, control: Control) {
+        if self.refused.as_ref().is_some_and(|(.., at, _)| *at == control) {
+            self.refused = None;
+        }
+    }
+
     /// Gives the field of `control` back what the account holds.
     pub fn restore(&mut self, control: Control) {
         let Some(profile) = self.chosen_profile().cloned() else { return };
         match control {
             Control::Name => self.name = TextField::new(profile.name.clone(), false),
             Control::Arguments => self.arguments = TextField::new(profile.arguments.clone(), false),
+            Control::Program => {
+                self.changing = false;
+                self.forget_refused(Control::Program);
+            }
+            Control::Variable | Control::VariableName => {
+                self.variable = None;
+                self.forget_refused(Control::Variable);
+            }
             _ => {}
         }
     }
@@ -956,6 +1385,22 @@ impl Agents {
     /// What a menu of the page chose.
     pub fn change(&mut self, section: usize, id: &str, change: Change, waker: &Waker) {
         if section != self.tab {
+            return;
+        }
+        // The form's, by the picker's rules.
+        if id.is_empty()
+            && let Some(adding) = &mut self.adding
+        {
+            let models = self.sections[section].connection.models(adding.agent.name());
+            match change {
+                Change::Model(model) => {
+                    adding.effort = agent_picker::effort_after(models.as_deref().map_or(&[][..], Vec::as_slice), adding.agent, &model, &adding.effort);
+                    adding.model = model;
+                }
+                Change::Effort(effort) => adding.effort = effort,
+                Change::File => {}
+            }
+            adding.asked = false;
             return;
         }
         let Some(profile) = self.sections.get(section).and_then(|s| s.profile(id)).cloned() else { return };
@@ -1014,10 +1459,82 @@ impl Agents {
 
     /// The form that adds an account on the chosen computer.
     pub fn begin_add(&mut self) {
-        let Some(agent) = self.section().and_then(|s| s.installed().first().copied()) else { return };
+        let Some(section) = self.section() else { return };
+        let installed = section.installed();
+        // The agent of the row chosen, where it is installed there.
+        let chosen = self.chosen_profile().map(|profile| profile.agent).filter(|agent| installed.contains(agent));
+        let Some(agent) = chosen.or_else(|| installed.first().copied()) else { return };
+        let setup = section.setup;
         self.removing = None;
-        self.adding = Some(Adding { agent, name: TextField::default(), own: has_login(agent) });
+        self.changing = false;
+        self.variable = None;
+        // Where its computer makes one whole, the first sign-in of the agent
+        // is chosen, as drawn; on one of before, a sign-in of its own, as
+        // ever.
+        let mut adding = Adding::new(agent, has_login(agent) && !setup);
+        adding.sign_in = self.first_sign_in(agent);
+        adding.opened = adding.said();
+        self.adding = Some(adding);
+        self.forget_refused(Control::Add);
         self.focus = Some(Spot::Field(Control::Add));
+    }
+
+    /// The first sign-in of `agent` on the chosen computer.
+    fn first_sign_in(&self, agent: Agent) -> String {
+        let profiles = self.section().and_then(|section| section.profiles.as_deref()).unwrap_or_default();
+        sign_ins(profiles, agent).into_iter().next().map(|(id, _)| id).unwrap_or_default()
+    }
+
+    /// The form, filled from the profile `id`: its agent, and its name
+    /// with " 2", selected whole.
+    pub fn duplicate(&mut self, id: &str) {
+        let Some(profile) = self.section().and_then(|section| section.profile(id)).cloned() else { return };
+        self.begin_add();
+        if let Some(adding) = &mut self.adding {
+            adding.agent = profile.agent;
+            let name = if profile.name.is_empty() { profile.agent.title() } else { profile.name.as_str() };
+            adding.name = TextField::new(format!("{name} 2"), true);
+            // Its sign-in, what it runs and starts with, and its variables.
+            adding.own = false;
+            adding.sign_in = if profile.sign_in.is_empty() { profile.id.clone() } else { profile.sign_in.clone() };
+            adding.program = TextField::new(profile.program.clone(), false);
+            adding.model.clone_from(&profile.model);
+            adding.effort.clone_from(&profile.effort);
+            adding.arguments = TextField::new(profile.arguments.clone(), false);
+            adding.like = Some(profile.id.clone());
+            adding.copied.clone_from(&profile.environment);
+            adding.opened = adding.said();
+        }
+        self.detail_top = 0.;
+    }
+
+    /// Whose sign-in the form's profile uses: `own`, or the first profile
+    /// of another.
+    pub fn choose_sign_in(&mut self, who: &str) {
+        if let Some(adding) = &mut self.adding {
+            adding.own = who == "own";
+            adding.folder = who == FOLDER;
+            if !adding.own && !adding.folder {
+                who.clone_into(&mut adding.sign_in);
+            }
+            adding.asked = false;
+        }
+        self.forget_refused(Control::Add);
+    }
+
+    /// The folder the system's panel answered for the form's sign-in,
+    /// where the form asked for one.
+    pub fn folder_chosen(&mut self, path: Option<String>) {
+        if !std::mem::take(&mut self.asked_folder) {
+            return;
+        }
+        let shown = path.map(|path| self.section().map_or_else(|| path.clone(), |section| section.shown(&path)));
+        if let (Some(adding), Some(shown)) = (&mut self.adding, shown) {
+            adding.home = TextField::new(shown, false);
+            adding.folder = true;
+            self.focus = Some(Spot::Field(Control::NewHome));
+        }
+        self.forget_refused(Control::Add);
     }
 
     /// The agents an account can be added for, on the chosen computer.
@@ -1027,13 +1544,29 @@ impl Agents {
 
     /// The agent of the account to add, chosen: its name is typed next.
     pub fn choose_agent(&mut self, agent: Agent) {
+        let setup = self.section().is_some_and(|section| section.setup);
+        let first = self.first_sign_in(agent);
         if let Some(adding) = &mut self.adding {
+            if adding.agent != agent {
+                // Another agent's: what was like a profile of the one before
+                // is no longer, and its model is that agent's to say.
+                adding.like = None;
+                adding.copied.clear();
+                adding.model.clear();
+                adding.effort.clear();
+                adding.sign_in = first;
+                // A folder one agent signs in with is not another's.
+                adding.folder = false;
+            }
             adding.agent = agent;
-            adding.own = has_login(agent);
+            adding.own = has_login(agent) && !setup;
+            adding.asked = false;
             if self.refused.as_ref().is_some_and(|(.., control, _)| *control == Control::Add) {
                 self.refused = None;
             }
-            self.focus = Some(page::Spot::Field(Control::Add));
+            if !setup {
+                self.focus = Some(page::Spot::Field(Control::Add));
+            }
         }
     }
 
@@ -1067,9 +1600,25 @@ impl Agents {
         let home = adding.own && has_login(agent);
         if name.is_empty() {
             self.refused = Some((self.tab, String::new(), Control::Add, NO_NAME.to_owned()));
+            self.focus = Some(Spot::Field(Control::Add));
             return;
         }
         let profiles = self.section().and_then(|s| s.profiles.as_deref()).unwrap_or_default();
+        // Made whole in one request, where its computer can: a refusal of
+        // any of it makes nothing. With its own sign-in, it is signed in to
+        // once made.
+        if self.section().is_some_and(|section| section.setup) {
+            // A folder of its own, said.
+            if adding.folder && has_login(agent) && adding.home.value.trim().is_empty() {
+                self.refused = Some((self.tab, String::new(), Control::Add, NO_FOLDER.to_owned()));
+                self.focus = Some(Spot::Field(Control::NewHome));
+                return;
+            }
+            let words = vec![adding.words(profiles)];
+            self.signing_after = home;
+            self.queue("", Control::Add, words, false, name, waker);
+            return;
+        }
         let guess = Self::guess(agent, &name);
         // The id it is likely given; another, where that is someone's.
         if home
@@ -1081,6 +1630,36 @@ impl Agents {
         }
         let words = vec![vec!["add".to_owned(), agent.name().to_owned(), name.clone()]];
         self.queue("", Control::Add, words, home, name, waker);
+    }
+
+    /// The profile just made with a sign-in of its own, once: its sign-in
+    /// is opened as Sign in… opens it.
+    pub fn signing(&mut self) -> Option<(usize, Profile)> {
+        let (section, id) = self.signing.take()?;
+        let profile = self.sections.get(section)?.profile(&id)?.clone();
+        Some((section, profile))
+    }
+
+    /// What the form's refusal is about, and what it says of it: the field
+    /// of the key its computer named first, or the name.
+    pub fn form_refusal(&self) -> Option<(Control, String)> {
+        let why = self.add_refused()?;
+        let (key, rest) = match why.split_once(": ") {
+            Some((key, rest)) if !key.contains(' ') => (key, rest),
+            _ => (why.split(' ').next().unwrap_or_default(), why),
+        };
+        let control = match key {
+            "name" => Control::Add,
+            "program" => Control::NewProgram,
+            "arguments" => Control::NewArguments,
+            "model" => Control::NewModel,
+            "effort" => Control::NewEffort,
+            "home" if self.adding.as_ref().is_some_and(|adding| adding.folder) => Control::NewHome,
+            "sign-in" | "home" | "like" => Control::Home,
+            "variable" | "environment" => Control::Variable,
+            _ => return Some((Control::Add, why.to_owned())),
+        };
+        Some((control, rest.to_owned()))
     }
 
     /// Whether an add is on its way.
@@ -1096,6 +1675,15 @@ impl Agents {
     /// What the model's select of the chosen account offers, or its
     /// effort's: each its label, whether it holds, and its value.
     pub fn choices(&self, effort: bool) -> Vec<(String, bool, String)> {
+        // The form's, by the same rules.
+        if let (Some(section), Some(adding)) = (self.section(), &self.adding) {
+            let models = section.connection.models(adding.agent.name());
+            let listed = models.as_deref().map(Vec::as_slice);
+            return match effort {
+                true => effort_offers(adding.agent, listed, &adding.model, &adding.effort),
+                false => model_offers(listed, &adding.model),
+            };
+        }
         let (Some(section), Some(profile)) = (self.section(), self.chosen_profile()) else { return Vec::new() };
         let models = section.connection.models(profile.agent.name());
         let listed = models.as_deref().map(Vec::as_slice);
@@ -1169,6 +1757,29 @@ fn send(connection: Connection, words: Vec<Vec<String>>, home: bool, waker: Wake
 mod tests {
     use super::*;
     use crate::app::new_tab::Told;
+
+    #[test]
+    fn a_tab_that_waited_for_its_computers_list_takes_what_it_told_and_says_it_is_reading_till_then() {
+        let mut unread = Section::new("local".into(), "This Mac".into(), Connection::default(), None);
+        unread.unread = true;
+        let mut page = Agents::new(vec![unread], Show::First);
+        // In this computer's words: "this Mac" on a Mac.
+        assert_eq!(Agents::without_profiles(&page.sections[0]), format!("Reading the agents of {}…", page.sections[0].place()));
+        // Another computer's list says nothing of this one.
+        assert!(!page.fill_late("studio", Some(vec![profile("claude", Agent::Claude, "")]), true));
+        assert!(page.fill_late("local", Some(vec![profile("claude", Agent::Claude, ""), profile("claude@work", Agent::Claude, "~/w")]), true));
+        let section = &page.sections[0];
+        assert!(!section.unread && section.versions && section.profiles.as_ref().is_some_and(|profiles| profiles.len() == 2));
+        assert_eq!(page.chosen_id(), Some("claude"));
+        // Once: what it holds then is the page's.
+        assert!(!page.fill_late("local", None, false));
+        // One whose list came without profiles is of before 0.25.
+        let mut unread = Section::new("studio".into(), "studio".into(), Connection::default(), None);
+        unread.unread = true;
+        let mut page = Agents::new(vec![unread], Show::First);
+        assert!(page.fill_late("studio", None, false));
+        assert_eq!(Agents::without_profiles(&page.sections[0]), EARLIER);
+    }
 
     pub(super) fn profile(id: &str, agent: Agent, home: &str) -> Profile {
         let name = id.split_once('@').map(|(_, name)| name.to_owned()).unwrap_or_default();
@@ -1287,6 +1898,64 @@ mod tests {
         section.profiles = None;
         assert_eq!(section.checked(), None);
         assert_eq!((update_all_words(1), update_all_words(2)), ("Update 1 agent".into(), "Update 2 agents".into()));
+    }
+
+    #[test]
+    fn the_form_says_all_it_shows_in_one_request_that_makes_on_the_computer_what_it_shows() {
+        let file = "[claude@work]\nname = Work\nhome = ~/w\narguments = --chrome\nenvironment = KEY=secret NOTE=x\nmodel = fable\neffort = high\n";
+        let mut work = profile("claude@work", Agent::Claude, "~/w");
+        (work.name, work.environment, work.model, work.effort, work.sign_in) = ("Work".into(), vec!["KEY".into(), "NOTE".into()], "fable".into(), "high".into(), "claude@work".into());
+        let mut plain = profile("claude", Agent::Claude, "");
+        plain.sign_in = "claude".into();
+        let listed = vec![plain, work];
+        let mut section = Section::new("local".into(), "This Mac".into(), Connection::default(), Some(listed.clone()));
+        section.setup = true;
+        let mut page = Agents::new(vec![section], Show::Account("claude@work".into()));
+        let made = |words: &[String]| {
+            let said: Vec<(&str, &str)> = words[3..].chunks(2).map(|pair| (pair[0].as_str(), pair[1].as_str())).collect();
+            let (id, text) = crate::profiles::made(file, &words[1], &words[2], &said).unwrap();
+            crate::profiles::Profiles::parse(&text).of(&id).unwrap().clone()
+        };
+        // New, on the first sign-in of the agent of the row chosen; the
+        // name typed, nothing else.
+        page.begin_add();
+        let adding = page.adding.as_mut().unwrap();
+        assert_eq!((adding.agent, adding.own, adding.sign_in.as_str(), adding.typed()), (Agent::Claude, false, "claude", false));
+        adding.name = TextField::new("Nightly".into(), false);
+        let words = adding.words(&listed);
+        assert_eq!(words, ["add", "claude", "Nightly", "sign-in", "claude", "program", "", "model", "", "effort", "", "arguments", ""]);
+        let new = made(&words);
+        assert!(new.home.is_empty() && new.environment.is_empty() && new.arguments.is_empty(), "{new:?}");
+        // Duplicated: its sign-in, what it starts with, and its variables
+        // but one taken away and given anew; its arguments emptied here.
+        page.duplicate("claude@work");
+        let adding = page.adding.as_mut().unwrap();
+        assert_eq!((adding.name.value.as_str(), adding.sign_in.as_str(), adding.copied.clone(), adding.typed()), ("Work 2", "claude@work", vec!["KEY".to_owned(), "NOTE".to_owned()], false));
+        adding.arguments = TextField::default();
+        adding.copied.retain(|name| name != "NOTE");
+        adding.added.push(("NOTE".into(), "y".into()));
+        assert!(adding.typed());
+        let words = adding.words(&listed);
+        assert_eq!(words, ["add", "claude", "Work 2", "like", "claude@work", "sign-in", "claude@work", "program", "", "model", "fable", "effort", "high", "arguments", "", "variable", "NOTE", "variable", "NOTE=y"]);
+        let copy = made(&words);
+        assert_eq!((copy.home.as_str(), copy.environment.as_str(), copy.arguments.as_str(), copy.model.as_str()), ("~/w", "KEY=secret NOTE=y", "", "fable"));
+        // Its own sign-in instead: in a folder no other has.
+        page.choose_sign_in("own");
+        let words = page.adding.as_ref().unwrap().words(&listed);
+        assert_eq!(made(&words).home, "~/.config/moonship/homes/claude-work-2");
+        // A folder there already: its home, said in place of whose sign-in.
+        page.choose_sign_in(FOLDER);
+        page.adding.as_mut().unwrap().home = TextField::new("~/.claude-hand ".into(), false);
+        let words = page.adding.as_ref().unwrap().words(&listed);
+        assert!(words.windows(2).any(|pair| pair == ["home", "~/.claude-hand"]) && !words.iter().any(|word| word == "sign-in"), "{words:?}");
+        assert_eq!(made(&words).home, "~/.claude-hand");
+        page.choose_sign_in("own");
+        assert!(!page.adding.as_ref().unwrap().folder);
+        // Another agent: what was copied goes, and its first sign-in is
+        // chosen.
+        page.choose_agent(Agent::Codex);
+        let adding = page.adding.as_ref().unwrap();
+        assert!(adding.like.is_none() && adding.copied.is_empty() && adding.model.is_empty() && !adding.own);
     }
 
     #[test]

@@ -225,7 +225,7 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
     choose(&mut app, "codex@keys - -");
     app.click("button picker-add");
     see(&mut app, "\nagents page ");
-    reads(&mut app, "agents-select add ", " | Codex");
+    reads(&mut app, "button agents-new-agent local.codex ", " chosen | Codex");
 }
 
 /// Presses ↓ until the keys are where `keys` says, a dozen times at most.
@@ -270,7 +270,7 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents page ");
     see(&mut app, "\nagents-field add ");
-    reads(&mut app, "agents-select add ", " | Codex");
+    reads(&mut app, "button agents-new-agent local.codex ", " chosen | Codex");
     assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
     until(|| {
         send_key(&mut app, ESCAPE, 0);
@@ -322,7 +322,7 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     assert!(app.picks().last().is_some_and(|row| row == "*Codex"), "{:?}", app.picks());
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents page ");
-    reads(&mut app, "agents-select add ", " | Claude Code");
+    reads(&mut app, "button agents-new-agent local.claude ", " chosen | Claude Code");
     // Wide, the rows of no profile say what each is too: the Browser
     // (its stand-in here), Resume, the Terminal.
     until(|| {

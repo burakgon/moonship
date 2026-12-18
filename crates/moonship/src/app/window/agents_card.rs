@@ -52,8 +52,10 @@ impl Viewer {
             return;
         }
         let mut sections = Vec::new();
-        if let Some(bar) = &self.bar {
-            sections.push(section(&self.connection, bar));
+        match &self.bar {
+            Some(bar) => sections.push(section(&self.connection, bar)),
+            // Its list not come yet: read as it comes.
+            None => sections.push(unread(&self.connection)),
         }
         let routes = self.fleet.routes();
         let mut others: Vec<Section> = Vec::new();
@@ -91,6 +93,12 @@ impl Viewer {
         }
         let Some(card) = &mut self.agents_card else { return false };
         match event {
+            // The panel's answer, where the page asked for it.
+            Event::Folder(path) if card.asked_folder => {
+                card.folder_chosen(path.clone());
+                view.request_frame();
+                return true;
+            }
             Event::Wake => {
                 // Versions and plans come with a wake too: drawn as they do.
                 card.poll(&view.waker());
@@ -98,6 +106,10 @@ impl Viewer {
                 view.request_frame();
                 if let Some((section, ids)) = card.pressed() {
                     self.update_agents(view, section, ids);
+                }
+                // A profile made with a sign-in of its own is signed in to.
+                if let Some((section, profile)) = self.agents_card.as_mut().and_then(|card| card.signing()) {
+                    self.sign_in(view, section, profile);
                 }
                 return false;
             }
@@ -139,7 +151,14 @@ impl Viewer {
             }
             Outcome::Models(under) | Outcome::Efforts(under) => {
                 let effort = matches!(outcome_kind, Some(true));
-                let Some(id) = card.chosen_id().map(str::to_owned) else { return true };
+                // The form's are said of no profile.
+                let id = match &card.adding {
+                    Some(_) => String::new(),
+                    None => match card.chosen_id() {
+                        Some(id) => id.to_owned(),
+                        None => return true,
+                    },
+                };
                 let mut menu = Menu::new();
                 for (label, holds, value) in card.choices(effort) {
                     let change = if effort { Change::Effort(value) } else { Change::Model(value) };
@@ -147,15 +166,17 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            Outcome::Agents(under) => {
-                let chosen = card.adding.as_ref().map(|adding| adding.agent);
-                let mut menu = Menu::new();
-                for agent in card.installed() {
-                    menu.choose(agent.title(), Some(agent) == chosen, Offer::AgentPick(agent));
-                }
-                self.offer_at(view, menu, Some(under));
-            }
             Outcome::SignIn(section, profile) => self.sign_in(view, section, *profile),
+            // The system's panel; under the seam, whose `agents-folder`
+            // answers as it would.
+            Outcome::ChooseFolder => {
+                if !self.control
+                    && let Err(reason) = view.choose_folder("Choose the folder the profile signs in with", "Choose")
+                {
+                    card.asked_folder = false;
+                    eprintln!("moonship: cannot ask for a folder: {reason}");
+                }
+            }
         }
         true
     }
@@ -166,11 +187,17 @@ impl Viewer {
     fn tend_updates(&mut self, view: View) {
         let Some(card) = &mut self.agents_card else { return };
         let mut ended = Vec::new();
+        let mut late = Vec::new();
         for (at, section) in card.sections.iter_mut().enumerate() {
             let bar = match section.computer == self.connection.name() {
                 true => self.bar.as_ref(),
                 false => self.fleet.ready_bars().find(|(name, _)| *name == section.computer).map(|(_, bar)| bar),
             };
+            if section.unread
+                && let Some(bar) = bar.filter(|bar| bar.projects.ready)
+            {
+                late.push((section.computer.clone(), bar.projects.profiles.clone(), bar.projects.versions));
+            }
             let Some(now) = bar.map(updates_in) else { continue };
             if section.updating.iter().any(|name| !now.contains(name)) {
                 ended.push(at);
@@ -179,6 +206,11 @@ impl Viewer {
         }
         for at in ended {
             card.ask_versions(at, &view.waker());
+            view.request_frame();
+        }
+        // The page opened before the window had read a computer's list.
+        for (computer, profiles, versions) in late {
+            card.read_late(&computer, profiles, versions, &view.waker());
             view.request_frame();
         }
         card.look(&view.waker());
@@ -258,13 +290,6 @@ impl Viewer {
         view.request_frame();
     }
 
-    pub(super) fn agent_pick(&mut self, view: View, agent: agents::Agent) {
-        if let Some(card) = &mut self.agents_card {
-            card.choose_agent(agent);
-            view.request_frame();
-        }
-    }
-
     /// Starts the profile in a Terminal on its own computer, where it signs
     /// in as it does by itself, and puts the page away.
     fn sign_in(&mut self, view: View, section: usize, profile: crate::app::new_tab::Profile) {
@@ -327,13 +352,22 @@ impl Viewer {
 /// The tab of the Agents page of the computer of `connection`, whose list
 /// is `bar`.
 pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
+    let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
+    let mut section = unread(connection);
+    section.profiles = profiles;
+    section.versions = bar.projects.ready && bar.projects.versions;
+    section.unread = !bar.projects.ready;
+    section.updating = updates_in(bar);
+    section
+}
+
+/// The tab of the computer of `connection` before its list is read.
+fn unread(connection: &Connection) -> Section {
     // As the list calls it.
     let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
     let title = if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() };
-    let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
-    let mut section = Section::new(connection.name().to_owned(), title, connection.clone(), profiles);
-    section.versions = bar.projects.ready && bar.projects.versions;
-    section.updating = updates_in(bar);
+    let mut section = Section::new(connection.name().to_owned(), title, connection.clone(), None);
+    section.unread = true;
     section
 }
 

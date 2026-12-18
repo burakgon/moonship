@@ -53,6 +53,9 @@ struct Inner {
     /// When each reading was made, as its computer told it, in seconds
     /// since 1970: none where it did not say.
     read: Mutex<HashMap<String, u64>>,
+    /// Who is signed in where each profile's reading was made, as its agent's
+    /// own program told it with that reading: kept in memory, beside it.
+    accounts: Mutex<HashMap<String, String>>,
     /// The same of each profile's version.
     versions: Mutex<HashMap<String, Versioned>>,
     reader: Mutex<Option<UnixStream>>,
@@ -294,12 +297,20 @@ impl Connection {
                 loop {
                     let answer = route.usage_of(&asked_of, fresh);
                     let told = answer.as_deref().and_then(super::new_tab::told);
-                    let read = answer.as_deref().and_then(crate::chat::js::J::parse).and_then(|answer| answer.num("read")).filter(|read| read.is_finite() && *read > 0.0);
+                    let parsed = answer.as_deref().and_then(crate::chat::js::J::parse);
+                    let read = parsed.as_ref().and_then(|answer| answer.num("read")).filter(|read| read.is_finite() && *read > 0.0);
+                    let who = parsed.as_ref().and_then(|answer| answer.str("account")).unwrap_or_default().to_owned();
                     let mut readings = route.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let reading = readings.entry(asked_of.clone()).or_default();
                     // What could not be read leaves what was.
                     if told.is_some() {
                         reading.0 = told;
+                        let mut accounts = route.0.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        match who.is_empty() {
+                            true => drop(accounts.remove(&asked_of)),
+                            false => drop(accounts.insert(asked_of.clone(), who)),
+                        }
+                        drop(accounts);
                         let mut kept = route.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         match read {
                             Some(read) => drop(kept.insert(asked_of.clone(), read as u64)),
@@ -344,6 +355,17 @@ impl Connection {
     }
     /// When what the profile's plan has left was read, as its computer
     /// told it, in seconds since 1970: none where it did not say.
+    /// Who is signed in where the profile's last reading was made, where its
+    /// agent's program told it: for the profile's detail alone.
+    pub fn account(&self, profile: &str) -> Option<String> {
+        self.0.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).cloned()
+    }
+    /// Keeps who is signed in for a profile as a reading would tell it: for
+    /// the page's tests.
+    #[cfg(test)]
+    pub fn keep_account(&self, profile: &str, who: &str) {
+        self.0.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), who.to_owned());
+    }
     pub fn read_at(&self, profile: &str) -> Option<u64> {
         self.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).copied()
     }
