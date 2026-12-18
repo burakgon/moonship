@@ -118,8 +118,16 @@ fn a_turn_keeps_the_computer_awake_until_it_ends() {
     send(&mut client, "wait a while");
     client.until(|l| l.contains(r#""text":"Working""#));
     let program = pids(&log(&ms), "parent ").pop().unwrap();
-    // The chat's own hold, beside the Core's.
-    let hold = held().iter().find_map(|l| l.strip_suffix(&format!(" {program}")).map(str::to_owned)).expect("nothing kept it awake");
+    // The chat's own hold, beside the Core's: started before the turn was
+    // told, its stand-in writes down that it runs once its shell is up.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let hold = loop {
+        if let Some(hold) = held().iter().find_map(|l| l.strip_suffix(&format!(" {program}")).map(str::to_owned)) {
+            break hold;
+        }
+        assert!(Instant::now() < deadline, "nothing kept it awake");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert!(alive(&hold));
     client.ask(r#"{"do":"stop"}"#);
     gone_within(&hold, 5);
