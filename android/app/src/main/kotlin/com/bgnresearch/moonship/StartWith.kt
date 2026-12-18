@@ -116,14 +116,15 @@ private fun ArgumentsRow(line: String) {
 
 /** "Starts with" for a profile, where a start is asked first and in the picker of a new workspace. */
 @Composable
-internal fun ProfileStartsWith(choices: ProfileChoices, chosen: ModelPick, choose: (ModelPick) -> Unit) {
+internal fun ProfileStartsWith(choices: ProfileChoices, chosen: ModelPick, tags: Pair<String, String> = "new-tab-model" to "new-tab-effort",
+    choose: (ModelPick) -> Unit) {
     val profile = choices.profile
     val arguments = profile.arguments.trim()
     if (!choices.showsModel && arguments.isEmpty()) return
     StartsWithRows(
         choices.modelItems(chosen), chosen.id, choices.modelValue(chosen), { choose(choices.choosing(it, chosen)) },
         choices.effortItems(chosen), chosen.effort, choices.effortValue(chosen), { choose(chosen.copy(effort = it)) },
-        showsModel = choices.showsModel, arguments = arguments,
+        showsModel = choices.showsModel, arguments = arguments, tags = tags,
     )
 }
 

@@ -104,8 +104,23 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
     /** Opened from a row with a branch of its own. */
     var fromRow by mutableStateOf(here)
         private set
-    var agent by mutableStateOf(fleet.lastAgent(host))
-    var place by mutableStateOf<Place>(if (here && source.branch.isNotEmpty() && source.folder != source.root) Place.Here else Place.Fresh)
+    /** The agent chosen here; none: what the project was last started with. */
+    private var picked by mutableStateOf<String?>(null)
+    /** A profile's id where the computer has profiles, an agent's name on one of before, "" for a Terminal only: as chosen
+     * here, else what the project or the computer was last started with where it is still offered (0.27), else what this
+     * phone last made a workspace with there. */
+    var agent: String
+        get() = picked ?: host.lastStarted(source.root).profile?.takeIf { it.isEmpty() || it in agents } ?: fleet.lastAgent(host)
+        set(value) { picked = value }
+    private var placed by mutableStateOf<Place?>(null)
+    /** As chosen here, else the row's own branch where it was opened from one, else where the project's last new workspace
+     * was made, else a new branch from the default one. */
+    var place: Place
+        get() = placed ?: if (fromRow && source.branch.isNotEmpty() && source.folder != source.root) Place.Here
+            else opensAt(host.lastStarted(source.root).place, folderAllowed) ?: Place.Fresh
+        set(value) { placed = value }
+    /** The picker of who starts it is open over the sheet. */
+    var choosing by mutableStateOf(false)
     var bases by mutableStateOf<BaseList?>(null)
         private set
     var reading by mutableStateOf(false)
@@ -165,8 +180,8 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
         host = computer
         source = row
         fromRow = false
-        place = Place.Fresh
-        if (agent.isNotEmpty() && agent !in agents) agent = fleet.lastAgent(computer)
+        placed = null
+        if (picked?.let { it.isNotEmpty() && it !in agents } == true) picked = null
         model = null
         read()
     }
@@ -194,6 +209,14 @@ internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo
     }
 
     val ready get() = host.interactive && host.projects.available && words.text.toString().toByteArray().size <= TASK_LIMIT
+}
+
+/** Where the project's last new workspace was made, as a place of this sheet: in its folder where that may be, else a new
+ * branch. */
+internal fun opensAt(last: LastStart.Place?, folderAllowed: Boolean): Place? = when (last) {
+    LastStart.Place.Folder -> if (folderAllowed) Place.Folder else Place.Fresh
+    LastStart.Place.Branch -> Place.Fresh
+    null -> null
 }
 
 /** A sheet drawn over the screen it was opened from. */
@@ -343,11 +366,12 @@ internal fun StartSheet(fleet: Fleet, form: StartForm) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val card = ink.card
     ModalBottomSheet(onDismissRequest = { if (fleet.panel === form) fleet.back() }, sheetState = sheet, containerColor = card,
-        contentColor = ink.text, modifier = Modifier.testTag("new-workspace-sheet")) {
+        contentColor = ink.text, sheetMaxWidth = 560.dp, modifier = Modifier.testTag("new-workspace-sheet")) {
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp).imePadding()) {
             if (form.picking) BranchList(form) else Form(fleet, form)
         }
     }
+    if (form.choosing && form.host.agentProfiles != null) StartPicker(form)
 }
 
 @Composable
@@ -373,12 +397,18 @@ private fun Form(fleet: Fleet, form: StartForm) {
             }
         })
     Spacer(Modifier.height(8.dp))
+    // Who does it and with what first, then where; on a computer of before profiles as it was.
+    val profiles = host.agentProfiles != null
     @OptIn(ExperimentalLayoutApi::class)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (profiles) StartChipButton(form)
         ProjectChip(fleet, form)
-        AgentChip(form)
-        ModelChips(form)
+        if (!profiles) AgentChip(form)
         PlaceChip(form)
+    }
+    // Chat or Terminal, where the computer can talk with this agent; remembered.
+    if (profiles && form.chats) FormControl(t(R.string.new_tab_open_as), "new-form", form.chat, Modifier.padding(top = 14.dp), wide = true) {
+        form.chosen = it
     }
     val note = form.says?.let { it to true }
         ?: if (!host.interactive) t(R.string.start_offline, host.profile.name) to true
@@ -403,13 +433,13 @@ private fun Chip(label: String, tag: String, opens: Boolean, leading: @Composabl
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     Box {
         // The keyboard goes first, so that the sheet keeps its place under the menu.
-        Row(Modifier.height(38.dp).clip(RoundedCornerShape(13.dp)).background(ink.text.copy(alpha = .07f))
+        Row(Modifier.heightIn(min = 42.dp).clip(RoundedCornerShape(14.dp)).background(ink.group)
             .clickable(enabled = opens, role = Role.Button) { keyboard?.hide(); focus.clearFocus(); open = true }
-            .testTag(tag).padding(horizontal = 13.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            .testTag(tag).padding(start = 10.dp, end = 13.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             leading()
-            Text(label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
-            if (opens) Sign(S.Down, tint = ink.quiet, size = 12.dp)
+            Text(label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+            if (opens) Sign(S.Down, tint = ink.quiet, size = 13.dp)
         }
         if (opens) Menu(open, { open = false }) { menu { open = false } }
     }
@@ -470,35 +500,6 @@ private fun AgentChip(form: StartForm) {
                     trailingIcon = { if (form.chat == chat) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
                     modifier = Modifier.testTag(if (chat) "agent-as-chat" else "agent-as-terminal"), onClick = { close(); form.chosen = chat })
         }
-    }
-}
-
-/** A profile's model and effort, beginning at its own; Default takes it back to the agent's own choice (`--model ""`). */
-@Composable
-private fun ModelChips(form: StartForm) {
-    val profile = form.profile ?: return
-    val models = form.host.modelLists[profile.agent].orEmpty()
-    if (models.isEmpty()) return
-    val chosen = form.choice
-    val default = t(R.string.new_tab_default)
-    Chip(models.firstOrNull { it.id == chosen.id }?.title ?: chosen.id.ifEmpty { default }, "new-model", true,
-        { Glyph(G.Bot, tint = ink.muted, size = 15.dp) }) { close ->
-        @Composable fun item(name: String, id: String, tag: String) = DropdownMenuItem(text = { Text(name) },
-            trailingIcon = { if (chosen.id == id) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
-            modifier = Modifier.testTag(tag), onClick = { close(); form.says = null; form.model = AgentStarts.pick(models, chosen, id, profile.program) })
-        item(default, "", "new-model-default")
-        for (model in models) item(model.title, model.id, "new-model-" + model.id)
-        if (profile.model.isNotEmpty() && models.none { it.id == profile.model }) item(profile.model, profile.model, "new-model-" + profile.model)
-    }
-    val model = models.firstOrNull { it.id == chosen.id }
-    val levels = model?.efforts.orEmpty()
-    val none = if (AgentStarts.effortDefault(profile.program, model)) listOf("" to "default") else emptyList()
-    if (levels.isNotEmpty()) Chip(if (chosen.effort.isEmpty()) default else effortName(chosen.effort), "new-effort", true,
-        { Glyph(G.Activity, tint = ink.muted, size = 15.dp) }) { close ->
-        for ((level, tag) in none + levels.map { it to it }) DropdownMenuItem(
-            text = { Text(if (level.isEmpty()) default else effortName(level)) },
-            trailingIcon = { if (chosen.effort == level) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
-            modifier = Modifier.testTag("new-effort-$tag"), onClick = { close(); form.says = null; form.model = chosen.copy(effort = level) })
     }
 }
 
