@@ -8205,13 +8205,16 @@ const AGENTS_OWN: [&str; 10] =
     [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
 
 /// The agents a command of the test finds on this computer, with the
-/// harness's PATH or this one: those `agents --json` names, and those
-/// `profiles --json` sets up.
-fn agents_found(ms: &Moonship, path: Option<&str>) -> Vec<String> {
+/// harness's PATH and shell or these: those `agents --json` names, and
+/// those `profiles --json` sets up.
+fn agents_found(ms: &Moonship, path: Option<&str>, shell: Option<&str>) -> Vec<String> {
     let said = |args: &[&str]| {
         let mut command = ms.command(args);
         if let Some(path) = path {
             command.env("PATH", path);
+        }
+        if let Some(shell) = shell {
+            command.env("SHELL", shell);
         }
         String::from_utf8(command.output().unwrap().stdout).unwrap()
     };
@@ -8228,9 +8231,13 @@ fn agents_found(ms: &Moonship, path: Option<&str>) -> Vec<String> {
 
 #[test]
 fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
-    for path in [None, Some(FINDER_PATH)] {
+    // The harness's own; the Finder's PATH; and the widest, the Finder's
+    // PATH with the user's real login shell, which reads the system's
+    // startup files (on a Mac, /etc/paths.d with Homebrew's folder).
+    let login = if std::path::Path::new("/bin/zsh").exists() { "/bin/zsh" } else { "/bin/bash" };
+    for (path, shell) in [(None, None), (Some(FINDER_PATH), None), (Some(FINDER_PATH), Some(login))] {
         let ms = Moonship::new();
-        assert_eq!(agents_found(&ms, path), Vec::<String>::new(), "with PATH {path:?}");
+        assert_eq!(agents_found(&ms, path, shell), Vec::<String>::new(), "with PATH {path:?} and SHELL {shell:?}");
         // A window that shows the page of a new library asks each agent
         // it finds for its models: none of this computer's, which would
         // leave their folders in the test's home.
@@ -8238,20 +8245,23 @@ fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_t
         if let Some(path) = path {
             command.env("PATH", path);
         }
+        if let Some(shell) = shell {
+            command.env("SHELL", shell).env_remove("ZDOTDIR");
+        }
         let mut app = AppWindow::attend(&mut command);
         app.describe_until(|d| d.find("new-workspace", "page").is_some());
         app.settles();
         let home = ms.dir.join("home");
         let left: Vec<&str> = AGENTS_OWN.into_iter().filter(|own| home.join(own).exists()).collect();
-        assert!(left.is_empty(), "with PATH {path:?}: {left:?}");
+        assert!(left.is_empty(), "with PATH {path:?} and SHELL {shell:?}: {left:?}");
     }
     // The rule itself, by a stand-in in the test's own folder of the
     // system-wide installations: found with the Finder's PATH alone.
     let ms = Moonship::new();
     std::fs::create_dir_all(ms.dir.join("system-bin")).unwrap();
     write_program(&ms.dir.join("system-bin/codex"), b"#!/bin/sh\nexit 1\n");
-    assert_eq!(agents_found(&ms, Some("/usr/bin:/bin")), Vec::<String>::new());
-    assert_eq!(agents_found(&ms, Some(FINDER_PATH)), ["codex", "profile codex"]);
+    assert_eq!(agents_found(&ms, Some("/usr/bin:/bin"), None), Vec::<String>::new());
+    assert_eq!(agents_found(&ms, Some(FINDER_PATH), None), ["codex", "profile codex"]);
 }
 
 #[test]
