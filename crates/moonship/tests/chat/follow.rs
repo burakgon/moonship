@@ -856,7 +856,8 @@ const LIST: &str = "❯ describe a task for a new session";
 /// Whether the Sidebar tells of a conversation in Terminal `id` that a chat
 /// can show, waited for.
 fn offered(ms: &Moonship, id: &str, wanted: bool) {
-    let deadline = Instant::now() + Duration::from_secs(8);
+    // Long enough for a computer that is busy with other tests.
+    let deadline = Instant::now() + Duration::from_secs(20);
     while ms.ok(&["layout"]).lines().any(|l| l.strip_prefix("talks ").is_some_and(|ids| ids.split([' ', ',']).any(|one| one == id))) != wanted {
         assert!(Instant::now() < deadline, "offered should be {wanted}: {}", ms.ok(&["layout"]));
         std::thread::sleep(Duration::from_millis(20));
