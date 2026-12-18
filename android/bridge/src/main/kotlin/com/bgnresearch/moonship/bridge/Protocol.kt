@@ -156,7 +156,17 @@ data class Sidebar(
     val talks: Map<Int, String> = emptyMap(),
     /** The computer shows a conversation that goes on in its Terminal as a chat, 0.19 or newer. */
     val follows: Boolean = false,
+    /** Since which second the agent in a Terminal works, waits, rests or is gone (0.24 on), by the clock of [clock]: none
+     * where that is not known. */
+    val since: Map<Int, Long> = emptyMap(),
+    /** The clock [since] is told by: the computer's own as it wrote this; none once [byClock] told it by another. */
+    val clock: Long = 0,
 ) {
+    /** The same, with [since] told by the clock that says [now], as this phone's does, and not by the computer's: another
+     * computer's clock may be hours off. It keeps no clock then, so that the same message again is the same Sidebar. */
+    fun byClock(now: Long) = if (clock == 0L) this
+        else copy(since = since.mapValues { (_, second) -> now - (clock - second).coerceAtLeast(0) }, clock = 0)
+
     val ordered: List<Int> = buildList {
         val children = parents.keys.sorted().groupBy { parents[it] }
         val stack = ArrayDeque(rows.flatMap { it.ids }.asReversed())

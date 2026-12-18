@@ -30,11 +30,18 @@ import Testing
     }
 
     @Test func aProjectsRowsStandTogetherWhereItFirstAppearsAndPinnedRowsComeFirst() {
+        func listed(_ rows: [Projects.Row], ordered: [TerminalID], pins: Set<TerminalID>) -> [[TerminalID]] {
+            var layout = Sidebar()
+            layout.rows = ordered.map { .terminal($0) }
+            layout.pins = pins
+            return ListComputer(rows: rows, facts: [:], layout: layout).entries().map(\.row.terminals)
+        }
         let rows = [row("/code/orbit", [1]), row("/code/atlas", [2]), row("/code/orbit", [3]), row("/code/notes", [4])]
-        #expect(Computer.grouped(rows, ordered: [1, 2, 3, 4], pins: []).map(\.terminals) == [[1], [3], [2], [4]])
-        // Pinned rows before every other, in the order of their terminals.
-        let pinned = Computer.grouped(rows + [row("/code/atlas", [5])], ordered: [4, 1, 2, 3, 5], pins: [5, 4])
-        #expect(pinned.map(\.terminals) == [[4], [5], [1], [3], [2]])
+        #expect(listed(rows, ordered: [1, 2, 3, 4], pins: []) == [[1], [3], [2], [4]])
+        // A project that holds a pinned Terminal comes first, in the order of
+        // the pins, and the pinned workspace first in it, as on the desktop.
+        let pinned = listed(rows + [row("/code/atlas", [5])], ordered: [4, 1, 2, 3, 5], pins: [5, 4])
+        #expect(pinned == [[4], [5], [2], [1], [3]])
     }
 
     @Test func theSecondLineSaysWhatTheAgentAsksAsTheDesktopDoes() {

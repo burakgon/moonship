@@ -19,8 +19,8 @@ settings:
     "ARCHS[sdk=iphonesimulator*]": arm64
     GENERATE_INFOPLIST_FILE: YES
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "0.23.0"
-    CURRENT_PROJECT_VERSION: "112"
+    MARKETING_VERSION: "0.24.0"
+    CURRENT_PROJECT_VERSION: "113"
     SWIFT_EMIT_LOC_STRINGS: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
@@ -79,6 +79,9 @@ targets:
       - AppTests
       # The engine's words in Turkish, one table with Android's.
       - path: ../android/app/src/main/res/raw/engine_words.tsv
+        buildPhase: resources
+      # What the list shows, as cases: the window's and Android's tests read it too.
+      - path: ../docs/cases/list.txt
         buildPhase: resources
     dependencies:
       - target: Moonship

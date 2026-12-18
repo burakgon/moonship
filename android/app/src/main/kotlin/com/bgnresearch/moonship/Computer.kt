@@ -174,6 +174,15 @@ internal class Computer(
         return room
     }
 
+    /** The projects folded in this computer's list, by their folders: kept on this phone, also after the app ended. */
+    var folded by mutableStateOf(app.settings.file.getStringSet("folded.$id", null).orEmpty().toSet())
+        private set
+
+    fun fold(root: String, away: Boolean) {
+        folded = if (away) folded + root else folded - root
+        app.settings.file.edit { putStringSet("folded.$id", folded) }
+    }
+
     /** Whether a conversation that goes on in its Terminal opens as a chat here: as it was last chosen, a chat until then. */
     private var talksAsChats: Boolean
         get() = app.settings.file.getBoolean("talks-chats.$id", true)
@@ -661,7 +670,8 @@ internal class Computer(
     private fun accept(layout: Sidebar) {
         val first = phase == Phase.Verifying && liveSince == null
         if (first) established()
-        sidebar = layout
+        // Its ages are counted by this phone's clock from here on: the computer's may be hours off.
+        sidebar = layout.byClock(System.currentTimeMillis() / 1000)
         val ids = layout.ordered.toSet()
         for (id in sessions.keys.toList()) if (id !in ids) {
             sessions.remove(id)?.close()

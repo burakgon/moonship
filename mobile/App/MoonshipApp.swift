@@ -97,7 +97,7 @@ struct WindowRoot: View {
             }
         } else {
             NavigationSplitView(columnVisibility: $fleet.visibility) {
-                WorkspaceList(narrow: sidebarWidth < 244)
+                WorkspaceList(beside: true)
                     .navigationSplitViewColumnWidth(
                         min: book ? sidebarWidth : 260, ideal: sidebarWidth, max: book ? sidebarWidth : 360)
             } detail: {

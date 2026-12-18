@@ -59,33 +59,7 @@ internal fun Sheet(title: String, dismiss: () -> Unit, content: @Composable Colu
 internal fun WorkspaceDialogs(state: WorkspaceState) {
     val host = state.host
     val context = LocalContext.current
-    state.rename?.let { target ->
-        var text by remember(target) { mutableStateOf(target.session.facts.name) }
-        val cancel = { state.rename = null }
-        val name = text.trim()
-        val valid = name.none(Char::isISOControl) && name.codePointCount(0, name.length) <= 256 &&
-            name.toByteArray().decodeToString() == name
-        AlertDialog(
-            onDismissRequest = cancel, title = { Text(t(R.string.rename)) },
-            text = {
-                Column {
-                    Field(text, t(R.string.terminal_name), Modifier.testTag("terminal-name"), focus = true,
-                        invalid = !valid) { text = it }
-                    if (!valid) ErrorNote(t(R.string.terminal_name_limit))
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    // A tab's own menu renames it without choosing it first.
-                    if (target.valid && valid) host.perform(Request.rename(target.id, name))
-                    cancel()
-                }, modifier = Modifier.testTag("terminal-name-save"), enabled = target.valid && valid) {
-                    Text(t(R.string.save))
-                }
-            },
-            dismissButton = { TextButton(onClick = cancel) { Text(t(R.string.cancel)) } },
-        )
-    }
+    state.rename?.let { RenameTab(it) { state.rename = null } }
     state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
     state.asChat?.let { intent ->
         val facts = intent.target.session.facts
@@ -322,4 +296,34 @@ private fun PasteContents(paste: PasteTarget, heading: @Composable () -> Unit) {
         }
         if (preview.size > 1) item("tail") { CopyText(t(R.string.paste_end), Modifier.padding(top = 12.dp)) }
     }
+}
+
+/** A tab's new name, asked for from its own menu: on its tab, or on its row in the list. */
+@Composable
+internal fun RenameTab(target: Target, done: () -> Unit) {
+    val host = target.host
+    var text by remember(target) { mutableStateOf(target.session.facts.name) }
+    val name = text.trim()
+    val valid = name.none(Char::isISOControl) && name.codePointCount(0, name.length) <= 256 &&
+        name.toByteArray().decodeToString() == name
+    AlertDialog(
+        onDismissRequest = done, title = { Text(t(R.string.rename)) },
+        text = {
+            Column {
+                Field(text, t(R.string.terminal_name), Modifier.testTag("terminal-name"), focus = true,
+                    invalid = !valid) { text = it }
+                if (!valid) ErrorNote(t(R.string.terminal_name_limit))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                // A tab's own menu renames it without choosing it first.
+                if (target.valid && valid) host.perform(Request.rename(target.id, name))
+                done()
+            }, modifier = Modifier.testTag("terminal-name-save"), enabled = target.valid && valid) {
+                Text(t(R.string.save))
+            }
+        },
+        dismissButton = { TextButton(onClick = done) { Text(t(R.string.cancel)) } },
+    )
 }

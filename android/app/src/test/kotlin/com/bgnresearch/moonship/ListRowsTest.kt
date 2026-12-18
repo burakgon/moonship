@@ -1,0 +1,95 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Pane
+import com.bgnresearch.moonship.bridge.Sidebar
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** What the table of cases does not say: search, pins, Helpers the computer counts in a workspace, Terminals outside any. */
+class ListRowsTest {
+    private val orbit = WorkspaceInfo("w1", "orbit", "/code/orbit", "orbit", "/code/orbit", "main", listOf(1, 2, 3))
+    private val flaky = WorkspaceInfo("w2", "orbit", "/code/orbit", "Flaky test", "/ws/w2", "ms/flaky", listOf(4, 5))
+    private val atlas = WorkspaceInfo("w3", "atlas", "/code/atlas", "atlas", "/code/atlas", "main", listOf(6))
+    private val facts = listOf(
+        Facts(1, title = "Fix the list", program = "claude", app = "claude-code", status = "working", message = "Running cargo test"),
+        Facts(2, program = "zsh", folder = "/code/orbit"),
+        Facts(3, title = "Review", program = "codex", app = "codex", status = "idle", message = "Two findings"),
+        Facts(4, title = "Retry test sleeps", program = "claude", app = "claude-code", status = "blocked", message = "Allow edit?"),
+        Facts(5, title = "Second opinion", program = "codex", app = "codex", status = "working", message = "Reading socket.rs"),
+        Facts(6, title = "Limits", program = "claude", app = "claude-code", status = "done", message = "All 14 tests pass"),
+    )
+    private val tabs = facts.associate { it.id to Tab.of(it, unseen = it.id == 6) }
+
+    private fun rows(sidebar: Sidebar, query: String = "", folded: Set<String> = emptySet(), list: List<WorkspaceInfo> = listOf(orbit, flaky, atlas)) =
+        listRows(list, sidebar, tabs, folded, query).map { row ->
+            when (row) {
+                is ProjectRow -> "project " + row.name
+                is TaskRow -> "task " + row.entry.name
+                is AgentRow -> "${row.depth} agent ${row.agent.name}"
+                is HelperRow -> "${row.depth} helper ${row.helper.name}"
+                is StartRow -> "start"
+            }
+        }
+
+    private val plain = Sidebar((1..6).map { Pane.Terminal(it) })
+
+    @Test fun aSearchShowsTheHeadingOverWhatItFindsAndAllOfWhatIsFoundItself() {
+        // An agent by its name, by what it says and by its maker's name.
+        assertEquals(listOf("project orbit", "0 agent Review"), rows(plain, "findings"))
+        assertEquals(listOf("project orbit", "0 agent Review", "task Flaky test", "1 agent Second opinion"), rows(plain, "codex"))
+        assertEquals(listOf("project orbit", "task Flaky test", "1 agent Retry test sleeps"), rows(plain, "retry"))
+        // A workspace that is found shows all in it; a project all of it, folded or not.
+        assertEquals(listOf("project orbit", "task Flaky test", "1 agent Retry test sleeps", "1 agent Second opinion"), rows(plain, "flaky"))
+        assertEquals(listOf("project atlas", "0 agent Limits"), rows(plain, "atlas", setOf("/code/atlas")))
+        assertEquals(emptyList<String>(), rows(plain, "nothing like it"))
+    }
+
+    @Test fun aPinnedTaskBringsItsProjectFirstAndStaysUnderIt() {
+        val pinned = plain.copy(pins = setOf(6))
+        assertEquals(listOf("project atlas", "0 agent Limits", "project orbit"), rows(pinned).take(3))
+    }
+
+    @Test fun aHelperTheComputerCountsInItsOpenersWorkspaceStandsOnlyUnderItsOpener() {
+        // 5 is a Helper of 4, and the listing counts it in "Flaky test" all the same; 7 is one outside any workspace.
+        val sidebar = Sidebar(listOf(1, 2, 3, 4, 6).map { Pane.Terminal(it) }, parents = mapOf(5 to 4))
+        val rows = rows(sidebar)
+        assertEquals(listOf("project orbit", "0 agent Fix the list", "0 agent Review", "task Flaky test", "1 helper Second opinion",
+            "project atlas", "0 agent Limits"), rows)
+        val outside = WorkspaceInfo("", "home", "/home/guest", "home", "/home/guest", "", listOf(5))
+        assertEquals(rows, rows(sidebar, list = listOf(orbit, flaky, atlas, outside)))
+    }
+
+    @Test fun aFoldedProjectGoesToTheOneThatWantsThePersonAndElseNowhere() {
+        val folded = listRows(listOf(orbit, flaky, atlas), plain, tabs, setOf("/code/orbit", "/code/atlas"))
+        val (first, second) = folded.filterIsInstance<ProjectRow>()
+        assertEquals(4, first.sum?.agents)
+        assertEquals(Signal.Waiting to 4, first.sum?.signal to first.sum?.wants)
+        assertEquals("w2", first.sum?.workspace?.id)
+        assertEquals(Signal.Done to 6, second.sum?.signal to second.sum?.wants)
+        val working = listRows(listOf(orbit), plain, tabs, setOf("/code/orbit")).single() as ProjectRow
+        assertNull(working.sum?.wants)
+    }
+
+    @Test fun namesThatBeginAlikeUnderOneProjectKnowHowFarTheyDo() {
+        val long = "Rework how old invoices are brought in from the bank"
+        val twins = mapOf(1 to "$long (Branch)", 3 to "$long (Branch 2)").mapValues { (id, title) ->
+            Tab.of(facts.first { it.id == id }.copy(title = title))
+        }
+        val agents = listRows(listOf(orbit), plain, tabs + twins).filterIsInstance<AgentRow>()
+        assertEquals(listOf("$long (Branch".length, "$long (Branch".length), agents.map { it.agent.shared })
+    }
+
+    @Test fun twoNamesThatBeginAlikeAreCutInTheirMiddleWhereTheirEndsWouldLookTheSame() {
+        val long = "Rework how old invoices are brought in from the bank"
+        val shared = "$long (Branch".length
+        assertEquals("Rework how old invo… (Branch)", middleCut("$long (Branch)", shared, 30))
+        assertEquals("Rework how old in… (Branch 2)", middleCut("$long (Branch 2)", shared, 30))
+        // What fits, or differs early enough to be seen when cut at the end, stays whole.
+        assertEquals("$long (Branch)", middleCut("$long (Branch)", shared, 200))
+        assertEquals("$long (Branch)", middleCut("$long (Branch)", 4, 30))
+        assertEquals("$long (Branch)", middleCut("$long (Branch)", 0, 30))
+    }
+}

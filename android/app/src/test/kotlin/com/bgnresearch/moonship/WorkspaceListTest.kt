@@ -3,6 +3,8 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.BaseList
 import com.bgnresearch.moonship.bridge.BranchBase
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Pane
+import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.time.LocalDate
 import org.junit.Assert.*
@@ -19,28 +21,15 @@ class WorkspaceListTest {
         assertEquals("·", letters("--"))
     }
 
-    @Test fun projectsStayTogetherInTheComputersOrderWithPinnedRowsFirst() {
-        val all = listOf(
-            row("1", "orbit", "/o", "orbit", terminals = listOf(1)),
-            row("2", "atlas", "/a", "atlas", terminals = listOf(2)),
-            row("3", "orbit", "/o", "Flaky test", "/w/flaky", "ms/flaky", listOf(3)),
-            row("4", "notes", "/n", "notes", terminals = listOf(4)),
-        )
-        val order = entries(all, all, setOf(4)).map { it.workspace.id }
-        assertEquals(listOf("4", "1", "3", "2"), order)
-        val main = entries(all, all, emptySet()).first()
-        assertEquals("orbit" to "main", main.name to main.aside)
-        val flaky = entries(all, all, emptySet()).first { it.workspace.id == "3" }
-        assertEquals("Flaky test" to "orbit", flaky.name to flaky.aside)
-    }
-
     @Test fun aSearchNeverRecoloursAProject() {
         // "atlas" and "ingest" hash to the same colour: the second takes the next one, also when a search hides the first.
-        val all = listOf(row("1", "atlas", "/a", "atlas"), row("2", "ingest", "/i", "ingest"), row("3", "notes", "/n", "notes"))
-        val colours = entries(all, all, emptySet()).associate { it.workspace.id to it.hue }
-        val found = entries(all.drop(1), all, emptySet()).associate { it.workspace.id to it.hue }
-        assertEquals(colours["2"], found["2"])
-        assertEquals(colours["3"], found["3"])
+        val all = listOf(row("1", "atlas", "/a", "atlas", terminals = listOf(1)), row("2", "ingest", "/i", "ingest", terminals = listOf(2)),
+            row("3", "notes", "/n", "notes", terminals = listOf(3)))
+        val colours = hues(all)
+        val tabs = (1..3).associateWith { Tab.of(Facts(it, program = "claude", app = "claude-code", title = "Agent $it")) }
+        val sidebar = Sidebar((1..3).map { Pane.Terminal(it) })
+        val found = listRows(all, sidebar, tabs, query = "ingest").filterIsInstance<ProjectRow>().single()
+        assertEquals(colours["/i"], found.entry.hue)
         // Two projects whose names hash alike still look different.
         assertEquals(all.size, colours.values.toSet().size)
     }

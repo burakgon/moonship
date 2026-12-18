@@ -1,5 +1,21 @@
 # Moonship release notes
 
+## 0.24.0 · 2026-12-18
+
+### Every agent is in the list
+
+- Each agent has a row of its own in the list, under its project and the computer it is on: the one in every tab, the ones you typed into a shell, and the helpers they opened. Until now a workspace had one row, and what went on in its other tabs could not be followed from the list.
+- A row says what the conversation is called, what the agent last said, and since when. A blue ring means it is at work, a green check that it is done, amber that it waits for you, and red that it failed. What rests steps back.
+- Press a row, and you are in its tab. A helper stands under the agent that opened it.
+- Fold a project, and its line still tells how many agents it has and whether one needs you.
+- An agent you type into a shell gets its row as soon as it starts, before it has said a word, and the row goes when the agent does. A shell alone has no row: its tab is enough.
+- Each agent is drawn with its own mark.
+
+### On the iPhone, iPad and Android
+
+- The same list: every agent under its project, with what it last said and its state. Fold a project by its arrow or from its menu, and hold a row for its tab’s menu.
+- Beside the work on an iPad, an open iPhone Duo and an Android tablet, the row of the tab in front is marked.
+
 ## 0.23.0 · 2026-12-18
 
 ### Go on with any conversation
