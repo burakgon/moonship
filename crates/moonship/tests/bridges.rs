@@ -767,6 +767,9 @@ mod stand_ins;
 struct App {
     child: std::process::Child,
     answers: std::sync::mpsc::Receiver<String>,
+    /// The same program in the same surroundings, asking its computer for
+    /// the layout: for a test that fell.
+    host: Command,
 }
 impl App {
     fn start(client: &Client, args: &[&str]) -> Self {
@@ -787,7 +790,17 @@ impl App {
         let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
         let (tell, answers) = std::sync::mpsc::channel();
         std::thread::spawn(move || lines.map_while(Result::ok).try_for_each(|line| tell.send(line)));
-        Self { child, answers }
+        // Whatever stood before `app`, such as `--on studio`, names the
+        // computer the window shows.
+        let mut host = Command::new(command.get_program());
+        host.args(command.get_args().take_while(|word| *word != "app")).arg("layout");
+        for (name, value) in command.get_envs() {
+            match value {
+                Some(value) => host.env(name, value),
+                None => host.env_remove(name),
+            };
+        }
+        Self { child, answers, host }
     }
     /// Gives the window a line, and returns its answer. One that gives none
     /// fails the test instead of holding up all the others.
@@ -819,9 +832,43 @@ impl App {
 }
 impl Drop for App {
     fn drop(&mut self) {
+        // A test that fell tells what its window showed and what its
+        // computer held, so that a fall that comes once in many runs needs
+        // no second one to be understood. Nothing here can fall again, and
+        // nothing waits long for a window or a computer that is stuck.
+        if std::thread::panicking() {
+            use std::io::Write;
+            while self.answers.try_recv().is_ok() {}
+            let asked = self.child.stdin.as_mut().is_some_and(|input| writeln!(input, "describe").is_ok());
+            let scene = asked.then(|| self.answers.recv_timeout(std::time::Duration::from_secs(3)).ok()).flatten();
+            eprintln!("--- the window when the test fell ---\n{}", scene.map_or("(no answer)".into(), |scene| scene.replace("\\n", "\n")));
+            let layout = told_within(std::mem::replace(&mut self.host, Command::new("true")), 3);
+            eprintln!("--- its computer's layout ---\n{}", layout.unwrap_or_else(|| "(no answer)".into()));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// What a command prints, unless it takes longer than so many seconds.
+fn told_within(mut command: Command, seconds: u64) -> Option<String> {
+    use std::{io::Read, process::Stdio};
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut told = String::new();
+    child.stdout.take()?.read_to_string(&mut told).ok()?;
+    Some(told)
 }
 
 #[test]
