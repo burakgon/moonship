@@ -638,14 +638,19 @@ impl Agents {
             let (main_w, cancel_w) = (wide(Style::Tab, main, scale) + px(28.), wide(Style::Entry, "Cancel", scale) + px(22.));
             let main_at = Rect { x: line.x + line.width - main_w, width: main_w, ..line };
             let cancel_at = Rect { x: main_at.x - px(8.) - cancel_w, width: cancel_w, ..line };
+            let room = (cancel_at.x - px(12.) - line.x).max(0);
+            // Where the whole sentence does not fit, its first words.
             let words = match adding.asked {
                 true => "Esc again leaves it, and what was typed.".to_owned(),
-                false => format!("Kept on {}: every window and phone starts it the same.", section.place()),
+                false => [format!("Kept on {}: every window and phone starts it the same.", section.place()), format!("Kept on {}.", section.place())]
+                    .into_iter()
+                    .find(|words| wide(Style::Message, words, scale) <= room)
+                    .unwrap_or_default(),
             };
             let ink = if adding.asked { Ink::Secondary } else { Ink::Tertiary };
             return vec![
                 (Part::Rule, Rect { height: px(1.).max(1), ..r }),
-                (Part::Words(words, ink, Style::Message), Rect { width: (cancel_at.x - px(12.) - line.x).max(0), ..line }),
+                (Part::Words(words, ink, Style::Message), Rect { width: room, ..line }),
                 (Part::Button(Spot::AddCancel, "Cancel".to_owned(), Look::Plain), cancel_at),
                 (Part::Button(Spot::AddSave, main.to_owned(), Look::Primary), main_at),
             ];
@@ -1585,10 +1590,15 @@ impl Agents {
                 let first = Rect { y: r.y + p.px(7.), height: p.px(18.), ..text };
                 let title = adding.agent.title();
                 let name = visible(adding.name.value.trim());
-                p.text(first, title, Style::Quiet, Align::Start, c.label);
-                let title_w = wide(Style::Quiet, title, scale) + p.px(6.);
-                if !name.is_empty() && title_w < first.width {
-                    p.text(Rect { x: first.x + title_w, width: first.width - title_w, ..first }, &name, Style::Quiet, Align::Start, c.secondary);
+                if !name.is_empty() && layout.list.width < p.px(LIST) {
+                    // In a list narrowed, its name alone, as the others'.
+                    p.text(first, &name, Style::Quiet, Align::Start, c.label);
+                } else {
+                    p.text(first, title, Style::Quiet, Align::Start, c.label);
+                    let title_w = wide(Style::Quiet, title, scale) + p.px(6.);
+                    if !name.is_empty() && title_w < first.width {
+                        p.text(Rect { x: first.x + title_w, width: first.width - title_w, ..first }, &name, Style::Quiet, Align::Start, c.secondary);
+                    }
                 }
                 p.text(Rect { y: r.y + p.px(25.), height: p.px(17.), ..text }, "New profile", Style::Message, Align::Start, c.tertiary);
             }
@@ -1800,11 +1810,15 @@ impl Agents {
                     if focused(&spot) {
                         card::ring(&mut p, *r, 9., theme);
                     }
-                    // The chosen one's edge in the accent, inside it.
+                    // The chosen one's edge in the accent, inside it: its
+                    // face, which lets through what is under it, on the
+                    // card's.
                     if *chosen {
                         p.fill(*r, 9., tint(theme.accent(), 0xff));
                         let edge = p.px(1.5);
-                        p.fill(Rect { x: r.x + edge, y: r.y + edge, width: r.width - 2 * edge, height: r.height - 2 * edge }, 7.5, c.tile);
+                        let inside = Rect { x: r.x + edge, y: r.y + edge, width: r.width - 2 * edge, height: r.height - 2 * edge };
+                        p.fill(inside, 7.5, tint(c.card, 0xff));
+                        p.fill(inside, 7.5, c.tile);
                     } else {
                         p.fill(*r, 9., if lit(&spot) { c.tab } else { c.tile });
                     }
@@ -2014,7 +2028,7 @@ impl Agents {
 
 /// The face of what is typed in a field: fixed-width for arguments.
 fn face(control: Control) -> Style {
-    if matches!(control, Control::Arguments | Control::Program | Control::Variable | Control::VariableName) { Style::Mono } else { Style::Quiet }
+    if matches!(control, Control::Arguments | Control::Program | Control::NewArguments | Control::NewProgram | Control::Variable | Control::VariableName) { Style::Mono } else { Style::Quiet }
 }
 
 fn ink_of(ink: Ink, theme: &Theme) -> Rgb {

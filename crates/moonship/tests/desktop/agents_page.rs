@@ -950,7 +950,7 @@ fn the_pickers_agents_opens_the_page_on_its_account_and_add_an_account_the_form_
     highlight(&mut app, "Codex");
     app.click("button picker-add");
     see(&mut app, "\nagents page ");
-    holds(&mut app, "button agents-new-agent local.codex ", " chosen ");
+    holds(&mut app, "button agents-new-agent local.claude ", " chosen ");
     holds(&mut app, "agents-field add ", " focused");
     app.ask("commit Spare");
     holds(&mut app, "agents-field add ", " | Spare");
