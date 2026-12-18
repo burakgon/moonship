@@ -182,13 +182,9 @@ impl NewWorkspace {
         Some(format!("Return with nothing typed just opens {}", title(&self.agent)))
     }
 
-    /// The account's own arguments and this start's after them, where
-    /// there are some.
+    /// The profile's own arguments, where it has some.
     fn arguments(&self) -> Option<String> {
-        let own = self.chosen_profile().map_or("", |profile| profile.arguments.trim());
-        let this = if self.agent.is_empty() { "" } else { self.arguments.trim() };
-        let both = [own, this].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ");
-        Some(both).filter(|both| !both.is_empty())
+        self.chosen_profile().map(|profile| profile.arguments.trim().to_owned()).filter(|own| !own.is_empty())
     }
 
     /// What the place's room says: where the work goes, or that the folder

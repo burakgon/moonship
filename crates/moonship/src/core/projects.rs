@@ -13,8 +13,8 @@ fn started(agent: &str) -> Option<String> {
 }
 
 /// The worker that asks found this agent as well. Start no other.
-fn startup(agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice, arguments: &str) -> Result<Startup, String> {
-    let program = crate::review::workspaces::program(agent, task, choice, arguments).map_err(Issue::message)?;
+fn startup(agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<Startup, String> {
+    let program = crate::review::workspaces::program(agent, task, choice).map_err(Issue::message)?;
     if !agent.is_empty() && program.0[0] != executable {
         return Err(Issue::Unavailable.message().into());
     }
@@ -34,9 +34,7 @@ impl Core {
         }
         let args: Vec<_> = call.0.iter().map(String::as_str).collect();
         let (titles, args) = match args.as_slice() {
-            // Since 0.27 a worker asks so for the folder of a start with
-            // arguments of its own, and the list that says it takes them.
-            ["with-titles" | "with-tasks" | "with-arguments", rest @ ..] => (true, rest),
+            ["with-titles" | "with-tasks", rest @ ..] => (true, rest),
             args => (false, args),
         };
         if let Err(reason) = crate::projects::check_removed(args) {
@@ -60,7 +58,7 @@ impl Core {
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {
                 [] | [_] => Ok(()),
-                [_, agent, executable] => startup(agent, executable, None, &Default::default(), "").map(drop),
+                [_, agent, executable] => startup(agent, executable, None, &Default::default()).map(drop),
                 _ => Err("Invalid launch.".into()),
             }.and_then(|()| self.projects.creation_slot(
                 source, folder, args.first().copied().unwrap_or(""), (args.len() == 3).then_some(client),
@@ -69,7 +67,7 @@ impl Core {
             ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
             ["deleting", id, fate, terminals] => self.leave(client, id, *fate == "deleted", terminals),
             ["deleted", id] => self.projects.deleted(id, client).map(|()| Reply::Text { text: String::new() }),
-            ["open", id] => startup("", "", None, &Default::default(), "").and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
+            ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
             ["holding"] => Ok(Reply::Text { text: self.holding() }),
@@ -78,14 +76,14 @@ impl Core {
                 self.resume_conversation(agent, id, folder, how.first() == Some(&"chat"), through)
             }
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
-                let (task, choice, arguments) = crate::projects::first_after(after).unwrap_or_default();
-                self.share_folder(source, title, agent, executable, task, &choice, arguments)
+                let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
+                self.share_folder(source, title, agent, executable, task, &choice)
             }
             ["open-created", source, folder, _, agent, executable, title, after @ ..] if crate::projects::first_after(after).is_some() => {
-                let (task, choice, arguments) = crate::projects::first_after(after).unwrap_or_default();
+                let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 self.projects.remember_created(source, folder, title).map(|id| {
                     // The card survives a missing or changed startup program.
-                    let terminal = startup(agent, executable, task, &choice, arguments).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
+                    let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
                     if terminal != 0 {
                         self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
                     }
@@ -94,7 +92,7 @@ impl Core {
             }
             // An earlier worker may send no title.
             ["open-created", source, folder, _, agent, executable] => self.projects.remember_created(source, folder, "").map(|id| {
-                let terminal = startup(agent, executable, None, &Default::default(), "").and_then(|program| self.open_new_workspace(&id, program, "")).unwrap_or(0);
+                let terminal = startup(agent, executable, None, &Default::default()).and_then(|program| self.open_new_workspace(&id, program, "")).unwrap_or(0);
                 if terminal != 0 {
                     self.note_start(folder, started(agent), Some(crate::projects::started::BRANCH));
                 }
@@ -148,9 +146,8 @@ impl Core {
 
     /// A workspace of its own in a folder another one has. Nothing is saved
     /// for an agent that this computer cannot start.
-    #[allow(clippy::too_many_arguments)]
-    fn share_folder(&mut self, source: &str, title: &str, agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice, arguments: &str) -> Result<Reply, String> {
-        let program = startup(agent, executable, task, choice, arguments)?;
+    fn share_folder(&mut self, source: &str, title: &str, agent: &str, executable: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<Reply, String> {
+        let program = startup(agent, executable, task, choice)?;
         let (id, title) = self.projects.share(source, title, task)?;
         let terminal = self
             .open_workspace(&id, program)
@@ -245,7 +242,7 @@ impl Core {
             return Err(crate::conversations::gone(folder));
         }
         let workspace = self.projects.remember(folder)?;
-        let (shell, env) = startup("", "", None, &Default::default(), "")?;
+        let (shell, env) = startup("", "", None, &Default::default())?;
         // It goes on where it is kept: through the profile whose folder has
         // it, and else as the agent was set up, where that leaves it in its
         // usual folder. A chat is named so by its first word, with its

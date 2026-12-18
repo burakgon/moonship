@@ -371,8 +371,6 @@ pub(crate) struct Creation<'a> {
     pub task: Option<&'a str>,
     /// The model and effort the agent is told.
     pub choice: crate::models::Choice,
-    /// This start's arguments, one line: empty where there are none.
-    pub arguments: &'a str,
     pub latest: bool,
     pub head: String,
     pub status: &'static str,
@@ -433,7 +431,7 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
         }
         return Ok(Answer::Project(project));
     };
-    let (argv, env) = program(&plan.agent, task, &creation.choice, creation.arguments)?;
+    let (argv, env) = program(&plan.agent, task, &creation.choice)?;
     match plan.target {
         Target::Existing(key) => {
             let c = checked(&root, &project, key)?;
@@ -442,7 +440,7 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
         Target::New { base, name } => {
             let choice = creation.choice.clone();
             let first = crate::projects::First {
-                agent: &plan.agent, executable: if plan.agent.is_empty() { "" } else { &argv[0] }, task, choice: &choice, arguments: creation.arguments,
+                agent: &plan.agent, executable: if plan.agent.is_empty() { "" } else { &argv[0] }, task, choice: &choice,
             };
             if let Some(saved) = &call.saved {
                 let destination = format!("{}/{}", project.destination, name);

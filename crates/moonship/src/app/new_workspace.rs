@@ -145,9 +145,6 @@ pub struct Order {
     pub default: bool,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
-    /// What is added to the agent's command this time, one line as it was
-    /// typed in the picker: none for the shell.
-    pub arguments: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,8 +252,6 @@ pub struct NewWorkspace {
     /// keeps it.
     by_hand: bool,
     choice: Choice,
-    /// This start's arguments, after the profile's own.
-    arguments: String,
     tasks: bool,
     /// The agents that can be a chat on this computer, and whether the one
     /// chosen opens as one.
@@ -276,9 +271,6 @@ pub struct NewWorkspace {
     focus: Part,
     /// Whether the computer tells an agent a model at its start.
     models: bool,
-    /// A new workspace on its computer takes arguments of this start: since
-    /// 0.27.
-    start_arguments: bool,
     /// Whether the computer runs a project's setup in a new workspace, and
     /// each project's as it was told; what is shown of this one, and what
     /// the computer said of it last, to go back to where a change fails.
@@ -347,18 +339,6 @@ pub fn agent_title(name: &str) -> Option<&'static str> {
     }
 }
 
-/// What is said of computer `name` that starts no new workspace with
-/// arguments of a start, in their place: its version where the window knows
-/// it. The window's own computer is that of before an update, still
-/// running.
-fn untaken(name: &str, version: Option<crate::update::Version>) -> String {
-    match (name, version) {
-        ("local", _) => "Quit Moonship and open it again to add arguments to a start".into(),
-        (name, Some(version)) => format!("{name} runs Moonship {version} · update it to add arguments to a start"),
-        (name, None) => format!("Update Moonship on {name} to add arguments to a start"),
-    }
-}
-
 /// A project's id and the key of a branch of it, or "" for its folder.
 type Naming = (String, String);
 
@@ -414,7 +394,6 @@ impl NewWorkspace {
             notes_starts: started.is_some(),
             by_hand: false,
             choice: Choice::default(),
-            arguments: String::new(),
             tasks: bar.projects.tasks,
             chat_agents: bar.projects.chat_agents.clone(),
             chat: false,
@@ -428,7 +407,6 @@ impl NewWorkspace {
             setups: bar.projects.setups,
             uploads: bar.projects.uploads,
             models: bar.projects.agent_models,
-            start_arguments: bar.projects.start_arguments,
             known_setups,
             told: setup.clone(),
             setup,
@@ -504,20 +482,7 @@ impl NewWorkspace {
                 card.choice = order.choice;
             }
         }
-        card.arguments = order.arguments;
         card
-    }
-
-    /// What is said in place of this start's arguments where the computer
-    /// in front starts no new workspace with them, a Moonship of before
-    /// 0.27: its version where the window knows it, else what it takes.
-    /// Here that is the Moonship of before an update, still running. None
-    /// where it takes them.
-    pub fn arguments_untaken(&self, version: Option<crate::update::Version>) -> Option<String> {
-        if self.start_arguments {
-            return None;
-        }
-        Some(untaken(self.connection.name(), version))
     }
 
     /// What stands in the way of a start, in the card.
@@ -577,13 +542,13 @@ impl NewWorkspace {
             },
             default: self.chosen_profile().is_some_and(|profile| self.choice.model.is_empty() && !profile.model.is_empty()),
             files: self.paths(),
-            arguments: if self.agent.is_empty() { String::new() } else { self.arguments.trim().to_owned() },
         }
     }
 
     /// What is chosen, as the agent picker is told it: the profile, or on
     /// a computer of before profiles the agent's name, none for the shell;
-    /// the model and effort it starts with; this start's arguments.
+    /// the model and effort it starts with. A new workspace takes no
+    /// arguments of its own.
     pub fn chosen(&self) -> Chosen {
         let choice = if self.profiles.is_some() { self.choice.clone() } else { self.connection.chosen(&self.agent) };
         let profile = if self.profiles.is_some() { &self.profile } else { &self.agent };
@@ -591,7 +556,7 @@ impl NewWorkspace {
             profile: Some(profile.clone()).filter(|said| !said.is_empty()),
             model: choice.model,
             effort: choice.effort,
-            arguments: self.arguments.clone(),
+            arguments: String::new(),
         }
     }
 
@@ -611,7 +576,6 @@ impl NewWorkspace {
                 self.change(view, Change::Effort(chosen.effort.clone()));
             }
         }
-        self.arguments.clone_from(&chosen.arguments);
     }
 
     /// Where the files are, on this computer.
@@ -1747,7 +1711,6 @@ mod tests {
             notes_starts: false,
             by_hand: false,
             choice: Choice::default(),
-            arguments: String::new(),
             tasks: names,
             chat_agents: vec![],
             chat: false,
@@ -1762,7 +1725,6 @@ mod tests {
             setups: true,
             uploads: true,
             models: false,
-            start_arguments: true,
             known_setups: HashMap::new(),
             setup: None,
             told: None,
@@ -1831,17 +1793,6 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_of_before_is_said_in_place_of_the_arguments_of_a_start() {
-        let mut card = card(true, true);
-        assert_eq!(card.arguments_untaken(None), None);
-        card.start_arguments = false;
-        assert_eq!(card.arguments_untaken(None).as_deref(), Some("Quit Moonship and open it again to add arguments to a start"));
-        let version = crate::update::Version::parse("0.26.0");
-        assert_eq!(untaken("studio", version), "studio runs Moonship 0.26.0 · update it to add arguments to a start");
-        assert_eq!(untaken("studio", None), "Update Moonship on studio to add arguments to a start");
-    }
-
-    #[test]
     fn it_goes_on_from_the_branch_its_computer_told_not_from_what_the_list_still_says() {
         let mut card = card(true, true);
         (card.source.as_mut().unwrap().branch, card.place) = ("fix/scroll".into(), Place::Here);
@@ -1897,11 +1848,9 @@ mod tests {
         assert_eq!((card.label(Part::Agent), card.order().chat, card.form_shown()), ("Claude Code".to_owned(), false, Some(false)));
         card.chat = true;
         assert_eq!((card.label(Part::Agent), card.order().chat, card.form_shown()), ("Claude Code as a Chat".to_owned(), true, Some(true)));
-        // A shell is no chat, whatever was chosen for agents, and has no
-        // arguments.
+        // A shell is no chat, whatever was chosen for agents.
         card.agent = String::new();
-        card.arguments = "--verbose".into();
-        assert!(!card.order().chat && card.order().arguments.is_empty());
+        assert!(!card.order().chat);
         assert_eq!((card.label(Part::Agent), card.chosen().profile), ("Terminal only".to_owned(), None));
     }
 

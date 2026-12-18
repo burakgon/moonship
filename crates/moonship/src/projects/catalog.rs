@@ -191,7 +191,7 @@ impl Snapshot {
     /// For a Bridge, whose other end may be of an earlier version: that
     /// reads the folded list, and a newer one the whole list inside it,
     /// both from this one answer.
-    pub(super) fn json(&self, bridge: bool, tasks: bool, arguments: bool) -> String {
+    pub(super) fn json(&self, bridge: bool, tasks: bool) -> String {
         // Read each folder once, so that a HEAD that moves meanwhile cannot
         // tell two branches for one folder.
         let mut folders = BTreeMap::new();
@@ -242,11 +242,6 @@ impl Snapshot {
                 // an agent is told the model and effort chosen; since 0.23
                 // its agents' conversations are listed and resumed.
                 whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true,"agentModels":true,"uploads":true,"conversations":true"#);
-                // Since 0.27 a new workspace takes arguments of its start,
-                // where its Core took the word that asks for them.
-                if arguments {
-                    whole += r#","startArguments":true"#;
-                }
                 // Since 0.25 the agents as they were set up here: each
                 // installed agent as it is, then its other profiles.
                 let installed: Vec<_> = crate::agents::OFFERED.into_iter().filter(|agent| available.iter().any(|name| name == agent.name())).collect();

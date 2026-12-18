@@ -159,7 +159,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-arguments" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -261,7 +261,7 @@ fn transact(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<Stri
     if route != Route::Remote && matches!(args, ["list" | "add" | "rename" | "forget", ..]) {
         // Only an explicit refusal identifies an older Core. Never
         // repeat a change on a timeout or a lost answer.
-        for version in ["with-arguments", "with-tasks", "with-titles"] {
+        for version in ["with-tasks", "with-titles"] {
             match send(stream, route, &[&[version], args].concat()) {
                 Err(reason) if reason == UNKNOWN => {}
                 answer => return answer,
@@ -281,7 +281,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-arguments" | "with-tasks" | "with-titles", "list"] | ["with-arguments", "folder", _] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
@@ -296,8 +296,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| fail)?;
     match Reply::decode(&frame) {
         Some(Reply::ProjectSnapshot(snapshot)) if !remote => {
-            let told = args.first().copied();
-            Ok(snapshot.json(route == Route::ServingBridge, matches!(told, Some("with-tasks" | "with-arguments")), told == Some("with-arguments")))
+            Ok(snapshot.json(route == Route::ServingBridge, args.first() == Some(&"with-tasks")))
         }
         Some(Reply::Text { text }) if remote && text.contains(r#""workspaceCatalog":"#) => {
             let value = crate::json::parse(&text).ok_or(fail)?;

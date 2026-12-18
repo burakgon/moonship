@@ -94,7 +94,6 @@ home = ~/.config/moonship/homes/claude-work
 | See what each plan has left | `moonship usage` |
 | Start a profile in a tab | `moonship open -- agent:claude@work` |
 | With a model, an effort and arguments | `moonship open -- agent:claude@work --model opus --effort high --arguments '--add-dir ../shared'` |
-| The same in a new workspace | `moonship projects create WORKSPACE "Shared" --agent agent:claude@work --model opus --arguments '--add-dir ../shared'` |
 | The same profile as a chat | `moonship open -- chat:claude@work` |
 | Make a profile whole at once | `moonship profiles add claude Nightly program ~/bin/claude-nightly sign-in own model opus` |
 | Make one like another, but for what you say | `moonship profiles add claude "Work 2" like claude@work effort high` |

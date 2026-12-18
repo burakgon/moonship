@@ -2084,36 +2084,6 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
     }
 }
 
-#[test]
-fn a_computer_of_before_takes_no_arguments_of_a_start_for_a_new_workspace_and_makes_nothing() {
-    for earlier in [false, true] {
-        let pair = if earlier { Pair::earlier("0.26") } else { Pair::new() };
-        install_in(&pair.there, ".local/bin/claude", "#!/bin/sh\necho \"$*\" > \"$HOME/claude.args\"\nexec /bin/cat\n");
-        github_fixture(&pair.there);
-        git(&pair.there, &["commit", "-qm", "First", "--allow-empty"]);
-        let added = pair.there.ok(&["projects", "add", pair.there.0.join("Orbit").to_str().unwrap()]);
-        let id = added.split_once(r#""id":""#).unwrap().1.split('"').next().unwrap().to_owned();
-        let list = || pair.run(&["--on", "studio", "projects", "list"]);
-        let before = list();
-        // Its list says whether it takes them.
-        assert_eq!(before.contains(r#""startArguments":true"#), !earlier, "{before}");
-        let out = pair.here.command(&["--on", "studio", "projects", "create", &id, "Fix", "--agent", "agent:claude", "--arguments", "--verbose", "--task", "Fix it"]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
-        if !earlier {
-            assert!(out.status.success(), "{out:?}");
-            until(|| std::fs::read_to_string(pair.there.0.join("claude.args")).is_ok_and(|args| args == "--verbose -- Fix it\n"));
-            continue;
-        }
-        // One of before does not know the option: it says how it is
-        // used, and makes no branch, no folder, no card and no Terminal.
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success() && said.contains("Use projects create ID NAME"), "{out:?}");
-        assert_eq!(git(&pair.there, &["branch", "--format=%(refname:short)"]).trim(), "main");
-        assert!(!pair.there.0.join("Moonship Workspaces").exists());
-        assert_eq!(list(), before);
-        assert!(!pair.there.0.join("claude.args").exists());
-    }
-}
-
 /// The page in the window that `as_designed` made up, `width` by
 /// `height`, with its recent conversations listed.
 fn designed_page(host: &Client, width: u32, height: u32) -> App {

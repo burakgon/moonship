@@ -215,12 +215,11 @@ fn the_private_list_is_read_and_written_as_before() {
     let core = core_of_before(&host);
     let bots = format!(r#"{{"id":"{SCOUT}","name":"Scout","workspace":"{main}","agent":"local"}}"#);
     let old = titles(rows("review", "team/Orbit#5").s(&bots));
-    let unknown = || Frame::new(4).s("Unknown Projects command.");
-    let asked = asked(&core, vec![unknown(), unknown(), old]);
+    let asked = asked(&core, vec![Frame::new(4).s("Unknown Projects command."), old]);
     let seen = host.ok(&["projects", "list"]);
-    assert_eq!(asked.join().unwrap(), [request(&["with-arguments", "list"]), request(&["with-tasks", "list"]), request(&["with-titles", "list"])]);
+    assert_eq!(asked.join().unwrap(), [request(&["with-tasks", "list"]), request(&["with-titles", "list"])]);
     std::fs::remove_file(host.0.join("r/core.sock")).unwrap();
-    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"startArguments":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"lastStart":{}"#, ""));
+    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"lastStart":{}"#, ""));
 }
 
 #[test]
