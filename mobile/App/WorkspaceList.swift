@@ -633,7 +633,6 @@ struct WorkspaceList: View {
                 .frame(minHeight: size.heading).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: entry.project))
             .accessibilityValue(Text(verbatim: told.filter { !$0.isEmpty }.joined(separator: ", ")))
             .accessibilityIdentifier("workspace-row-" + entry.project)
@@ -744,7 +743,6 @@ struct WorkspaceList: View {
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: [entry.name, one.flatMap { $0.mark }.map(AgentName.title) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(told(state, line, age))
@@ -780,7 +778,6 @@ struct WorkspaceList: View {
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: [agent.name, maker == agent.name ? nil : maker].compactMap { $0 }
             .joined(separator: ", ")))
         .accessibilityValue(told(agent.state, agent.line, agent.ago))
@@ -809,19 +806,18 @@ struct WorkspaceList: View {
                 Spacer(minLength: 8)
                 if host.online { WorkspaceSignal(state: helper.state, size: size.helperSign) }
             }
-            .padding(.leading, deep * size.step)
-            // A line down from the mark of the one that opened it.
+            .padding(.leading, size.inside + deep * size.step).padding(.trailing, size.inside)
+            .frame(minHeight: size.helper)
+            // A line down from the mark of the one that opened it, through
+            // all its Helpers.
             .background(alignment: .leading) {
                 Rectangle().fill(Ink.edge).frame(width: 1.5)
-                    .padding(.leading, (deep - 1) * size.step + size.column / 2 - 0.75)
+                    .padding(.leading, size.inside + (deep - 1) * size.step + size.column / 2 - 0.75)
             }
-            .padding(.leading, size.inside).padding(.trailing, size.inside)
-            .frame(minHeight: size.helper)
             .background(face(inFront(row, of: page, on: host)))
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: helper.name))
         .accessibilityValue(told(helper.state, helper.line, nil))
         .accessibilityIdentifier("helper-\(helper.id)")

@@ -3546,6 +3546,86 @@ final class Flows: XCTestCase {
         app.descendants(matching: .any)[identifier].firstMatch
     }
 
+    /// The window's scene of 0.24 (MS_TEST_SCENE=list): orbit with four
+    /// agents in its own folder, a task with two Helpers and one that failed,
+    /// atlas with one done, notes with a shell only.
+    private func startScene(large: Bool = false) throws -> XCUIElement {
+        guard ProcessInfo.processInfo.environment["MS_TEST_SCENE"] == "list" else {
+            throw XCTSkip("Use the window's scene (MS_TEST_SCENE=list).")
+        }
+        try start(large: large, list: true)
+        let orbit = app.buttons["workspace-row-orbit"].firstMatch
+        XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
+        return orbit
+    }
+
+    private var agentRows: XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
+    }
+
+    private var helperRows: XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'helper-'"))
+    }
+
+    private func counted(_ query: XCUIElementQuery, _ count: Int) {
+        let shown = expectation(for: NSPredicate(format: "count == %d", count), evaluatedWith: query)
+        wait(for: [shown], timeout: 10)
+    }
+
+    func testTheListShowsEveryAgentUnderItsProject() throws {
+        _ = try startScene()
+        // A screen too short for all of it makes only the rows it shows.
+        if app.frame.height > 800 {
+            counted(agentRows, 5)
+            counted(helperRows, 2)
+            for name in ["workspace-row-Skip idle frames", "workspace-row-Flaky test", "workspace-row-atlas",
+                "workspace-row-notes"]
+            {
+                XCTAssertTrue(app.buttons[name].exists, app.debugDescription)
+            }
+            let asks = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Release 0.24 notes'")).firstMatch
+            XCTAssertTrue((asks.value as? String ?? "").hasPrefix("Waiting for you"), asks.debugDescription)
+        }
+        capture("The list", fold: false)
+    }
+
+    func testTheListAtTheLargestType() throws {
+        _ = try startScene(large: true)
+        capture("The list at the largest type", fold: false)
+    }
+
+    func testAFoldedProjectStaysFoldedAndAnAgentOpensItsTerminal() throws {
+        var orbit = try startScene()
+        counted(agentRows, 5)
+        let fold = button("fold-orbit")
+        XCTAssertEqual(fold.label, "Fold")
+        fold.tap()
+        // What is under it goes; atlas's agent stays.
+        counted(agentRows, 1)
+        counted(helperRows, 0)
+        XCTAssertFalse(app.buttons["workspace-row-Skip idle frames"].exists)
+        XCTAssertTrue((orbit.value as? String ?? "").contains("6 agents"), orbit.debugDescription)
+        capture("Folded", fold: false)
+        // Folded on this phone, also when the app opens again.
+        app.terminate()
+        orbit = try startScene()
+        counted(agentRows, 1)
+        XCTAssertEqual(button("fold-orbit").label, "Show")
+        button("fold-orbit").tap()
+        counted(agentRows, 5)
+        capture("Shown again", fold: false)
+        // An agent's row opens its Terminal.
+        let review = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Review of render.rs'")).firstMatch
+        XCTAssertTrue(review.exists, app.debugDescription)
+        let id = review.identifier.replacingOccurrences(of: "agent-row-", with: "")
+        review.tap()
+        let canvas = app.descendants(matching: .any)["terminal-canvas-" + id].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10), app.debugDescription)
+        let said = NSPredicate(format: "value CONTAINS %@", "Two findings, both in the resize path")
+        wait(for: [expectation(for: said, evaluatedWith: canvas)], timeout: 10)
+        capture("Its Terminal", fold: false)
+    }
+
     func testWorkspacesListOpensAWorkspaceAndTheEdgeSwipeComesBack() throws {
         try start(list: true)
         let rows = app.descendants(matching: .any).matching(

@@ -164,7 +164,65 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == copy ]]; then
     played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/copy-chat.jsonl")
     fixture rename "$played" "Copying"
 fi
-fixture focus "$first"
+# MS_TEST_SCENE=list: the scene of the window's pictures of 0.24, in place of
+# the three tabs: orbit with four agents in its tabs and a shell, a task with
+# two Helpers and one that failed; atlas with a task done; notes, a folder
+# without Git and without an agent.
+scene_focus=
+if [[ "${MS_TEST_SCENE:-}" == list ]]; then
+    talk() {
+        local folder=$1 app=$2 state=$3 title=$4 message=$5 kind=$6 parent=$7
+        local msg
+        msg=$(printf %s "$message" | base64)
+        local where=(--tab)
+        if [[ -n "$parent" ]]; then where=(--parent "$parent"); fi
+        (cd "$folder" && "$MS_TEST_BIN" open "${where[@]}" -- /bin/sh -c \
+            "printf '\\033]2;%s\\007' '$title'; printf '\\033]7501;state=$state${kind:+:kind=$kind}:app=$app:msg=$msg\\007'; printf '\\033[2J\\033[H  %s\\r\\n' '$message'; exec cat >/dev/null")
+    }
+    # listed KEY VALUE WANTED: of the workspace whose KEY is VALUE.
+    listed() {
+        fixture projects list | python3 -I -c 'import json, sys
+for item in json.load(sys.stdin)["workspaces"]:
+    if item[sys.argv[1]] == sys.argv[2]: print(item[sys.argv[3]]); break' "$@"
+    }
+    dev="$MS_TEST_DIR/Developer"
+    for name in orbit atlas; do
+        git init -q -b main "$dev/$name"
+        printf '# %s\n' "$name" >"$dev/$name/README.md"
+        git -C "$dev/$name" add README.md
+        git -C "$dev/$name" -c user.name=Test -c user.email=fixture@example.invalid commit -qm "Start $name"
+    done
+    mkdir -p "$dev/notes"
+    printf -- '- one\n' >"$dev/notes/ideas.md"
+    fixture projects add "$dev/orbit" >/dev/null
+    for task in "Skip idle frames" "Flaky test"; do fixture projects create "$(listed folder "$dev/orbit" id)" "$task" >/dev/null; done
+    # The fixture's own tabs, and the shells the new workspaces opened in.
+    fixture layout | python3 -I -c 'import re, sys
+for line in sys.stdin:
+    if line.startswith("tab "): print(line.split()[1])
+    elif line.startswith("split "): print(*re.findall(r"[(,](\d+):", line), sep="\n")' |
+        while read -r tab; do fixture close "$tab"; done
+    # The workspace of the fixture's tabs goes once they have ended.
+    projects=$(listed folder "$MS_TEST_DIR/Projects" id)
+    for _ in {1..50}; do
+        if [[ -z "$projects" ]] || fixture projects forget "$projects" >/dev/null 2>&1; then break; fi
+        sleep .1
+    done
+    scene_focus=$(talk "$dev/orbit" claude-code working "Fix the list of projects" "Running cargo test --workspace" "" "")
+    talk "$dev/orbit" claude-code blocked "Release 0.24 notes and the screenshots for them" \
+        "Delete the old worktrees under ~/Developer?" permission "" >/dev/null
+    talk "$dev/orbit" codex done "Review of render.rs" "Two findings, both in the resize path" "" "" >/dev/null
+    talk "$dev/orbit" agy idle "Why do frames drop on resize" "The surface is made anew on every step" "" "" >/dev/null
+    (cd "$dev/orbit" && "$MS_TEST_BIN" open --tab -- /bin/sh -i >/dev/null)
+    skip=$(listed name "Skip idle frames" folder)
+    one=$(talk "$skip" claude-code working "Skip the frames nothing changed in" "Measuring frame times" "" "")
+    talk "$skip" codex working "Second opinion" "Reviewing render.rs" "" "$one" >/dev/null
+    talk "$skip" claude-code working "Tests of the new flag" "Writing tests/idle.rs" "" "$one" >/dev/null
+    talk "$(listed name "Flaky test" folder)" codex error "Retry test sleeps" "The sandbox refused the network" "" "" >/dev/null
+    talk "$dev/atlas" claude-code done "Limits for four routes" "All 14 tests pass. Want me to open the pull request?" "" "" >/dev/null
+    (cd "$dev/notes" && "$MS_TEST_BIN" open --tab -- /bin/sh -i >/dev/null)
+fi
+fixture focus "${scene_focus:-$first}"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then
     fixture close "$third"
     fixture close "$second"
