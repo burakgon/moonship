@@ -477,6 +477,10 @@ const USAGE: &str = "moonship agents versions [--json] [--fresh] [PROFILE…]\nm
 /// What an earlier Moonship on another computer is told it cannot.
 const OLDER: &str = "The Moonship on that computer is older and tells no versions of its agents: update it.";
 
+/// What is told where the Core here is of before 0.26, in the words of
+/// the other commands it cannot do.
+const OLDER_CORE: &str = "The Core is an older version, which cannot update agents: run moonship handoff first.";
+
 /// The profiles of the computer chosen, each with how a person calls it:
 /// this one's by its file, another's as it tells them, once it tells that
 /// it can tell their versions.
@@ -742,11 +746,18 @@ pub fn update(args: &[&str]) -> Result<(), String> {
                 std::env::vars().filter(|(name, _)| name != "MOONSHIP_TERMINAL").map(|(name, value)| format!("{name}={value}")).collect(),
             ),
         };
-        match crate::cli::ask(&Request::Open { argv: vec![format!("{UPDATE}{}", ids.join(","))], cwd, env }) {
-            Ok(Reply::Opened { id }) => println!("Updating {} in terminal {id}{}.", and(&titles), remote.as_ref().map_or_else(String::new, |name| format!(" on {name}"))),
-            Ok(Reply::Failed { reason }) => refused.push(reason),
-            Ok(_) => refused.push("The Core did not open a Terminal.".into()),
-            Err(e) => refused.push(e.to_string()),
+        // A Core here of before 0.26, not yet handed over to this version,
+        // would run the word as a program, which there is not: it takes
+        // the versions' request for a malformed one.
+        let older = remote.is_none() && matches!(crate::cli::ask_running(&Request::Versions { profile: ids[0].to_owned(), fresh: false }), Ok(Some(Reply::Failed { reason })) if reason == "malformed request");
+        match older {
+            true => refused.push(OLDER_CORE.into()),
+            false => match crate::cli::ask(&Request::Open { argv: vec![format!("{UPDATE}{}", ids.join(","))], cwd, env }) {
+                Ok(Reply::Opened { id }) => println!("Updating {} in terminal {id}{}.", and(&titles), remote.as_ref().map_or_else(String::new, |name| format!(" on {name}"))),
+                Ok(Reply::Failed { reason }) => refused.push(reason),
+                Ok(_) => refused.push("The Core did not open a Terminal.".into()),
+                Err(e) => refused.push(e.to_string()),
+            },
         }
     }
     match refused.is_empty() {
