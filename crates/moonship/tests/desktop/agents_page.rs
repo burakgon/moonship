@@ -274,6 +274,10 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     app.click("button agents-new-sign-in local.own");
     holds(&mut app, "button agents-form-add ", " | Add and sign in…");
     picture(&mut app, &dir, &named("agents-form-own"));
+    app.click("button agents-new-sign-in local.folder");
+    app.ask("commit ~/.claude-work");
+    holds(&mut app, "button agents-form-add ", " | Add profile");
+    picture(&mut app, &dir, &named("agents-form-folder"));
     leave_form(&mut app);
     app.click("agents-account local.claude@work");
     settled(&mut app);
@@ -299,6 +303,8 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     see(&mut app, "\nagents-form add ");
     app.ask("commit Nightly");
     picture(&mut app, &dir, &named("agents-form-700"));
+    app.click("button agents-new-sign-in local.folder");
+    picture(&mut app, &dir, &named("agents-form-700-folder"));
     leave_form(&mut app);
     send_key(&mut app, ESCAPE, 0);
     app.ask("resize 1360 850");
@@ -1203,7 +1209,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     // Whose sign-in: each of the agent's by the profile it is of, the
     // first chosen, then its own.
     let signs: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
-    assert_eq!(signs, ["Personal's", "Work's", "Its own"], "{}", app.scene());
+    assert_eq!(signs, ["Personal's", "Work's", "Its own", "A folder…"], "{}", app.scene());
     holds(&mut app, "button agents-new-sign-in local.claude ", " chosen | Personal's");
     holds(&mut app, "agents-says local.claude@work ", " | Uses the plan Personal is signed in to.");
     holds(&mut app, "button agents-form-add local", " | Add profile");
@@ -1218,7 +1224,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     // Tab goes through it in the order it is drawn, and Shift-Tab back.
     app.click("agents-field add");
     let mut order = vec![focus_of(&mut app)];
-    for _ in 0..9 {
+    for _ in 0..10 {
         send_key(&mut app, TAB, 0);
         order.push(focus_of(&mut app));
     }
@@ -1227,6 +1233,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
         "agents-new-sign-in local.claude",
         "agents-new-sign-in local.claude@work",
         "agents-new-sign-in local.own",
+        "agents-new-sign-in local.folder",
         "agents-field new-program",
         "agents-select new-model",
         "agents-field new-arguments",
@@ -1254,7 +1261,8 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     reads(&mut app, "agents-hint new-arguments ", " | e.g. --chrome");
     see(&mut app, "\nagents-says local.claude@work | Added to every start of this profile.\n");
     let kept = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
-    assert!(lines(&mut app, "agents-says local.claude@work ").concat().contains(&format!("Set for every start of this profile. A value is kept on {kept}")), "{}", app.scene());
+    let said: Vec<String> = lines(&mut app, "agents-says local.claude@work ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
+    assert!(said.join(" ").contains(&format!("Set for every start of this profile. A value is kept on {kept}")), "{}", app.scene());
     // One filled button in sight: the form's.
     reads(&mut app, "button agents-update-all local ", " plain | Update 1 agent");
     app.ask("commit /nowhere/claude");
@@ -1341,6 +1349,65 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     until(|| tabs(&host).len() == before.len() + 1);
     until(|| !app.scene().contains("\nagents page "));
     assert!(profiles_file(&host.0).ends_with("\n[claude@solo]\nname = Solo\nhome = ~/.config/moonship/homes/claude-solo\n"), "{}", profiles_file(&host.0));
+}
+
+#[test]
+fn a_folder_that_is_there_already_becomes_a_profiles_sign_in_typed_or_chosen_in_the_panel_and_nothing_signs_in() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    holds(&mut app, "agents-account local.claude ", " | Claude Code · Personal | ");
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-new ");
+    app.ask("commit Hand");
+    // The last entry of the sign-in: a field for the folder under it, and
+    // Choose… beside it on this computer.
+    app.click("button agents-new-sign-in local.folder");
+    holds(&mut app, "button agents-new-sign-in local.folder ", " chosen | A folder…");
+    holds(&mut app, "agents-field new-home ", " focused");
+    reads(&mut app, "agents-hint new-home ", " | ~/.claude-work");
+    see(&mut app, "\nagents-says local.claude | Signs in with what that folder holds.\n");
+    see(&mut app, "\nbutton agents-choose-folder local");
+    reads(&mut app, "button agents-form-add local", " | Add profile");
+    // None given: said at its field, nothing asked.
+    app.ask("key down 24 100000 0d 0d 0d");
+    holds(&mut app, "agents-refused local.claude ", " | Give the folder it signs in with, as ~/.claude-work.");
+    holds(&mut app, "agents-field new-home ", " focused");
+    assert!(!profiles_file(&host.0).contains("Hand"), "{}", profiles_file(&host.0));
+    // Typed from ~, Return goes on to the program; added, it is that
+    // folder's, and nothing signs in: it says it is not signed in there.
+    app.ask("commit ~/.claude-hand");
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-field new-program ", " focused");
+    let before = tabs(&host);
+    app.ask("key down 24 100000 0d 0d 0d");
+    holds(&mut app, "agents-account local.claude@hand ", " chosen | Claude Code · Hand | ");
+    assert!(profiles_file(&host.0).ends_with("\n[claude@hand]\nname = Hand\nhome = ~/.claude-hand\n"), "{}", profiles_file(&host.0));
+    see(&mut app, "\nbutton agents-sign-in local.claude@hand ");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(tabs(&host).len(), before.len(), "{}", app.scene());
+    // Chosen in the panel: written from ~, and that folder being Work's, it
+    // is Work's sign-in. No project opens for it.
+    settled(&mut app);
+    app.click("button agents-add local");
+    app.ask("commit Desk");
+    app.click("button agents-new-sign-in local.folder");
+    app.click("button agents-choose-folder local.claude@hand");
+    let work = host.0.join(".config/moonship/homes/claude-work");
+    std::fs::create_dir_all(&work).unwrap();
+    app.ask(&format!("agents-folder {}", work.display()));
+    reads(&mut app, "agents-field new-home ", " | ~/.config/moonship/homes/claude-work");
+    app.click("button agents-form-add local.claude@hand");
+    holds(&mut app, "agents-account local.claude@desk ", " chosen | Claude Code · Desk | ");
+    assert!(profiles_file(&host.0).ends_with("\n[claude@desk]\nname = Desk\nhome = ~/.config/moonship/homes/claude-work\n"), "{}", profiles_file(&host.0));
+    holds(&mut app, "agents-says local.claude@desk ", " | The same as Work");
+    assert!(app.scene().contains("\nagents page ") && app.row("local.claude-work").is_none(), "{}", app.scene());
+    // An answer the page did not ask for is not the page's.
+    app.ask(&format!("agents-folder {}", host.0.display()));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!app.scene().contains("\nagents-field new-home "), "{}", app.scene());
 }
 
 #[test]

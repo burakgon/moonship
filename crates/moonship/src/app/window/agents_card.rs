@@ -93,6 +93,12 @@ impl Viewer {
         }
         let Some(card) = &mut self.agents_card else { return false };
         match event {
+            // The panel's answer, where the page asked for it.
+            Event::Folder(path) if card.asked_folder => {
+                card.folder_chosen(path.clone());
+                view.request_frame();
+                return true;
+            }
             Event::Wake => {
                 // Versions and plans come with a wake too: drawn as they do.
                 card.poll(&view.waker());
@@ -169,6 +175,16 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::SignIn(section, profile) => self.sign_in(view, section, *profile),
+            // The system's panel; under the seam, whose `agents-folder`
+            // answers as it would.
+            Outcome::ChooseFolder => {
+                if !self.control
+                    && let Err(reason) = view.choose_folder("Choose the folder the profile signs in with", "Choose")
+                {
+                    card.asked_folder = false;
+                    eprintln!("moonship: cannot ask for a folder: {reason}");
+                }
+            }
         }
         true
     }

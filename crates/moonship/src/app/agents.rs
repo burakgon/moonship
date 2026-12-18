@@ -495,6 +495,9 @@ pub enum Control {
     NewArguments,
     NewModel,
     NewEffort,
+    /// The folder a profile being made signs in with, where it is one
+    /// that is there already.
+    NewHome,
 }
 
 impl Control {
@@ -515,6 +518,7 @@ impl Control {
             Control::NewArguments => "new-arguments",
             Control::NewModel => "new-model",
             Control::NewEffort => "new-effort",
+            Control::NewHome => "new-home",
         }
     }
 }
@@ -537,6 +541,9 @@ pub struct Adding {
     pub name: TextField,
     /// A sign-in of its own.
     pub own: bool,
+    /// The sign-in of a folder there already, which `home` names.
+    pub folder: bool,
+    pub home: TextField,
     /// Where it is not its own, whose: the first profile of that sign-in.
     pub sign_in: String,
     /// What it runs in place of the one installed, and starts with.
@@ -561,6 +568,8 @@ impl Adding {
             agent,
             name: TextField::default(),
             own,
+            folder: false,
+            home: TextField::default(),
             sign_in: String::new(),
             program: TextField::default(),
             model: String::new(),
@@ -579,7 +588,15 @@ impl Adding {
     /// All the form says, to be compared.
     fn said(&self) -> String {
         let added: Vec<String> = self.added.iter().map(|(name, value)| format!("{name}={value}")).collect();
-        [self.agent.name(), &self.name.value, if self.own { "own" } else { &self.sign_in }, &self.program.value, &self.model, &self.effort, &self.arguments.value, &self.copied.join(" "), &added.join(" ")].join("\u{0}")
+        let home = format!("folder {}", self.home.value);
+        let sign_in = if self.folder {
+            &home
+        } else if self.own {
+            "own"
+        } else {
+            &self.sign_in
+        };
+        [self.agent.name(), &self.name.value, sign_in, &self.program.value, &self.model, &self.effort, &self.arguments.value, &self.copied.join(" "), &added.join(" ")].join("\u{0}")
     }
 
     /// Whether anything was typed or chosen since it opened.
@@ -607,8 +624,11 @@ impl Adding {
         if let Some(like) = &self.like {
             say("like", like);
         }
-        if has_login(self.agent) {
-            say("sign-in", if self.own { "own" } else { &self.sign_in });
+        // A folder there already is its home; else whose sign-in.
+        match (has_login(self.agent), self.folder) {
+            (true, true) => say("home", self.home.value.trim()),
+            (true, false) => say("sign-in", if self.own { "own" } else { &self.sign_in }),
+            (false, _) => {}
         }
         say("program", self.program.value.trim());
         say("model", &self.model);
@@ -706,6 +726,8 @@ pub struct Agents {
     /// the one made so, for the window to open its sign-in.
     signing_after: bool,
     signing: Option<(usize, String)>,
+    /// The system's panel was asked for the folder of the form's sign-in.
+    pub asked_folder: bool,
 }
 
 /// An Update or "Update N agents" that waits: its button, the section, the
@@ -719,6 +741,9 @@ struct Pressing {
 
 pub const EARLIER: &str = "An earlier Moonship: update it to set up agents there";
 const NO_NAME: &str = "A profile needs a name, as Work.";
+const NO_FOLDER: &str = "home: Give the folder it signs in with, as ~/.claude-work.";
+/// The sign-in of a folder there already, as the form's control says it.
+pub const FOLDER: &str = "folder";
 const NO_VARIABLE: &str = "A variable needs a name, as HTTPS_PROXY.";
 const OPEN_QUOTE: &str = "A quote is left open.";
 
@@ -749,6 +774,7 @@ impl Agents {
             finishing: None,
             signing_after: false,
             signing: None,
+            asked_folder: false,
         };
         page.show(show);
         page
@@ -1020,7 +1046,7 @@ impl Agents {
                 {
                     self.focus = match control {
                         Control::NewModel | Control::NewEffort => Some(Spot::Select(control)),
-                        Control::Add | Control::NewProgram | Control::NewArguments => Some(Spot::Field(control)),
+                        Control::Add | Control::NewProgram | Control::NewArguments | Control::NewHome => Some(Spot::Field(control)),
                         _ => self.focus.take(),
                     };
                 }
@@ -1169,6 +1195,7 @@ impl Agents {
             Control::VariableName => self.variable.as_mut().map(|variable| &mut variable.name),
             Control::NewProgram => self.adding.as_mut().map(|adding| &mut adding.program),
             Control::NewArguments => self.adding.as_mut().map(|adding| &mut adding.arguments),
+            Control::NewHome => self.adding.as_mut().map(|adding| &mut adding.home),
             _ => None,
         }
     }
@@ -1184,6 +1211,7 @@ impl Agents {
             Control::VariableName => self.variable.as_ref().map(|variable| &variable.name),
             Control::NewProgram => self.adding.as_ref().map(|adding| &adding.program),
             Control::NewArguments => self.adding.as_ref().map(|adding| &adding.arguments),
+            Control::NewHome => self.adding.as_ref().map(|adding| &adding.home),
             _ => None,
         }
     }
@@ -1485,10 +1513,26 @@ impl Agents {
     pub fn choose_sign_in(&mut self, who: &str) {
         if let Some(adding) = &mut self.adding {
             adding.own = who == "own";
-            if !adding.own {
+            adding.folder = who == FOLDER;
+            if !adding.own && !adding.folder {
                 who.clone_into(&mut adding.sign_in);
             }
             adding.asked = false;
+        }
+        self.forget_refused(Control::Add);
+    }
+
+    /// The folder the system's panel answered for the form's sign-in,
+    /// where the form asked for one.
+    pub fn folder_chosen(&mut self, path: Option<String>) {
+        if !std::mem::take(&mut self.asked_folder) {
+            return;
+        }
+        let shown = path.map(|path| self.section().map_or_else(|| path.clone(), |section| section.shown(&path)));
+        if let (Some(adding), Some(shown)) = (&mut self.adding, shown) {
+            adding.home = TextField::new(shown, false);
+            adding.folder = true;
+            self.focus = Some(Spot::Field(Control::NewHome));
         }
         self.forget_refused(Control::Add);
     }
@@ -1562,6 +1606,12 @@ impl Agents {
         // any of it makes nothing. With its own sign-in, it is signed in to
         // once made.
         if self.section().is_some_and(|section| section.setup) {
+            // A folder of its own, said.
+            if adding.folder && has_login(agent) && adding.home.value.trim().is_empty() {
+                self.refused = Some((self.tab, String::new(), Control::Add, NO_FOLDER.to_owned()));
+                self.focus = Some(Spot::Field(Control::NewHome));
+                return;
+            }
             let words = vec![adding.words(profiles)];
             self.signing_after = home;
             self.queue("", Control::Add, words, false, name, waker);
@@ -1602,6 +1652,7 @@ impl Agents {
             "arguments" => Control::NewArguments,
             "model" => Control::NewModel,
             "effort" => Control::NewEffort,
+            "home" if self.adding.as_ref().is_some_and(|adding| adding.folder) => Control::NewHome,
             "sign-in" | "home" | "like" => Control::Home,
             "variable" | "environment" => Control::Variable,
             _ => return Some((Control::Add, why.to_owned())),
@@ -1889,6 +1940,14 @@ mod tests {
         page.choose_sign_in("own");
         let words = page.adding.as_ref().unwrap().words(&listed);
         assert_eq!(made(&words).home, "~/.config/moonship/homes/claude-work-2");
+        // A folder there already: its home, said in place of whose sign-in.
+        page.choose_sign_in(FOLDER);
+        page.adding.as_mut().unwrap().home = TextField::new("~/.claude-hand ".into(), false);
+        let words = page.adding.as_ref().unwrap().words(&listed);
+        assert!(words.windows(2).any(|pair| pair == ["home", "~/.claude-hand"]) && !words.iter().any(|word| word == "sign-in"), "{words:?}");
+        assert_eq!(made(&words).home, "~/.claude-hand");
+        page.choose_sign_in("own");
+        assert!(!page.adding.as_ref().unwrap().folder);
         // Another agent: what was copied goes, and its first sign-in is
         // chosen.
         page.choose_agent(Agent::Codex);

@@ -12,7 +12,7 @@ use super::super::{
     text_field::visible,
     theme::{Rgb, Theme},
 };
-use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, End, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
+use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
 use crate::agents::Agent;
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
@@ -75,6 +75,8 @@ pub enum Spot {
     /// The form's agent, and whose sign-in it uses: `own` or a profile.
     FormAgent(Agent),
     FormSignIn(String),
+    /// Choose… beside the folder of the form's sign-in: the system's panel.
+    ChooseFolder,
 }
 
 impl Spot {
@@ -109,6 +111,7 @@ impl Spot {
             Spot::Duplicate(_) => "duplicate",
             Spot::FormAgent(_) => "new-agent",
             Spot::FormSignIn(_) => "new-sign-in",
+            Spot::ChooseFolder => "choose-folder",
         }
     }
 
@@ -130,6 +133,8 @@ pub enum Outcome {
     Models(Rect),
     Efforts(Rect),
     SignIn(usize, Box<Profile>),
+    /// The system's panel, for the folder of the form's sign-in.
+    ChooseFolder,
 }
 
 /// The ink of words.
@@ -822,26 +827,52 @@ impl Agents {
             let mut entries = sign_ins(profiles, adding.agent);
             if own {
                 entries.push(("own".to_owned(), "Its own".to_owned()));
+                entries.push((FOLDER.to_owned(), "A folder…".to_owned()));
             }
             let row = set(&mut parts, &mut y, "Sign-in");
-            let segment_w = |words: &str| wide(Style::Entry, words, scale) + px(20.);
-            let ground_w = entries.iter().map(|(_, words)| segment_w(words)).sum::<i32>() + px(4.);
-            let ground = centred(row, ground_w.min(row.width), 28.);
+            // Each as wide as its words and 20 points; where they do not
+            // all fit, the room between the words shrinks, to 8 points,
+            // then all of them alike.
+            let texts: Vec<i32> = entries.iter().map(|(_, words)| wide(Style::Entry, words, scale)).collect();
+            let inner = (row.width - px(4.)).max(0);
+            let count = (texts.len() as i32).max(1);
+            let pad = ((inner - texts.iter().sum::<i32>()) / count).clamp(px(8.), px(20.));
+            let natural = texts.iter().sum::<i32>() + pad * count;
+            let widths: Vec<i32> = texts.iter().map(|text| if natural <= inner { text + pad } else { (text + pad) * inner / natural.max(1) }).collect();
+            let ground = centred(row, widths.iter().sum::<i32>() + px(4.), 28.);
             parts.push((Part::Ground, ground));
             let mut sx = ground.x + px(2.);
+            let mut widths = widths.into_iter();
             for (who, words) in &entries {
-                let on = if who == "own" { adding.own } else { !adding.own && *who == adding.sign_in };
-                let w = segment_w(words);
+                let on = match who.as_str() {
+                    "own" => adding.own,
+                    FOLDER => adding.folder,
+                    _ => !adding.own && !adding.folder && *who == adding.sign_in,
+                };
+                let w = widths.next().unwrap_or_default();
                 parts.push((Part::Segment(who.clone(), words.clone(), on), Rect { x: sx, y: ground.y + px(2.), width: w, height: px(24.) }));
                 sx += w;
             }
             let owner = |id: &str| profiles.iter().find(|profile| profile.id == id).map(|profile| if profile.name.is_empty() { profile.agent.title().to_owned() } else { profile.name.clone() });
-            let sentence = match (own, adding.own) {
-                (true, true) => format!("Signs in apart, in {}.", Agents::proposed(adding)),
-                (true, false) => format!("Uses the plan {} is signed in to.", owner(&adding.sign_in).unwrap_or_else(|| adding.agent.title().to_owned())),
-                (false, _) => format!("{} signs in with a key of its own: give it under Environment.", adding.agent.title()),
+            let sentence = match (own, adding.own, adding.folder) {
+                (true, _, true) => "Signs in with what that folder holds.".to_owned(),
+                (true, true, _) => format!("Signs in apart, in {}.", Agents::proposed(adding)),
+                (true, false, _) => format!("Uses the plan {} is signed in to.", owner(&adding.sign_in).unwrap_or_else(|| adding.agent.title().to_owned())),
+                (false, ..) => format!("{} signs in with a key of its own: give it under Environment.", adding.agent.title()),
             };
-            note(&mut parts, &mut y, &sentence, said(Control::Home));
+            // The folder, under the control: typed, or on this computer
+            // chosen in the system's panel.
+            if own && adding.folder {
+                let row = set(&mut parts, &mut y, "");
+                let whole = centred(row, row.width, CONTROL);
+                let choose = (!section.connection.remote()).then(|| button_w("Choose…"));
+                let field = Rect { width: whole.width - choose.map_or(0, |w| w + px(8.)), ..whole };
+                parts.push((Part::Field(Control::NewHome, "~/.claude-work".into()), field));
+                if let Some(w) = choose {
+                    parts.push((Part::Button(Spot::ChooseFolder, "Choose…".to_owned(), Look::Plain), Rect { x: whole.x + whole.width - w, width: w, ..whole }));
+                }
+            }
+            note(&mut parts, &mut y, &sentence, said(Control::Home).or_else(|| said(Control::NewHome)));
             // Its program: empty for the one installed, whose path is its
             // placeholder.
             let installed = profiles
@@ -1068,7 +1099,10 @@ impl Agents {
         // The sign-in it would otherwise share is that of the agent's own
         // account, by its name where it has one.
         let usual = section.profile(profile.agent.name()).filter(|usual| usual.id != profile.id && !usual.name.is_empty()).map_or(title, |usual| usual.name.as_str());
+        // A folder that is another profile's is that one's sign-in.
+        let whose = section.profile(&profile.sign_in).filter(|first| first.id != profile.id).map(|first| if first.name.is_empty() { first.agent.title() } else { first.name.as_str() });
         let (words, short) = match (has_login(profile.agent), profile.home.is_empty(), own) {
+            (true, false, _) if let Some(whose) = whose => (format!("The same as {whose}"), "Shared"),
             (true, false, _) => (format!("Its own, kept apart from {usual}"), "Its own"),
             (true, true, false) => (format!("The same as {usual}"), "Shared"),
             _ => (format!("As {title} signs in by itself"), "By itself"),
@@ -1250,10 +1284,11 @@ impl Agents {
             return self.adding_sent()
                 && matches!(
                     spot,
-                    Spot::Field(Control::Add | Control::NewProgram | Control::NewArguments | Control::Variable | Control::VariableName)
+                    Spot::Field(Control::Add | Control::NewProgram | Control::NewArguments | Control::NewHome | Control::Variable | Control::VariableName)
                         | Spot::Select(Control::NewModel | Control::NewEffort)
                         | Spot::FormAgent(_)
                         | Spot::FormSignIn(_)
+                        | Spot::ChooseFolder
                         | Spot::AddAgent
                         | Spot::AddOwn
                         | Spot::AddSave
@@ -1324,7 +1359,16 @@ impl Agents {
             Spot::Select(Control::Model | Control::NewModel) => return Outcome::Models(layout.rect(self, &spot).unwrap_or_default()),
             Spot::Select(_) => return Outcome::Efforts(layout.rect(self, &spot).unwrap_or_default()),
             Spot::FormAgent(agent) => self.choose_agent(agent),
-            Spot::FormSignIn(who) => self.choose_sign_in(&who),
+            Spot::FormSignIn(who) => {
+                self.choose_sign_in(&who);
+                if who == FOLDER {
+                    self.focus = Some(Spot::Field(Control::NewHome));
+                }
+            }
+            Spot::ChooseFolder => {
+                self.asked_folder = true;
+                return Outcome::ChooseFolder;
+            }
             Spot::Remove(id) => self.ask_remove(&id),
             Spot::RemoveYes => self.remove(waker),
             Spot::RemoveNo => self.cancel_remove(),
@@ -1441,8 +1485,9 @@ impl Agents {
                     // In that form ⌘Return adds; Return goes on to the next
                     // field, and adds from the last.
                     (0x24 | 0x4c, modifiers::COMMAND) if self.adding.is_some() => self.add(&waker),
-                    (0x24 | 0x4c, 0) if self.adding.is_some() && self.section().is_some_and(|section| section.setup) && matches!(field, Some(Control::Add | Control::NewProgram | Control::NewArguments)) => match field {
-                        Some(Control::Add) => self.focus = Some(Spot::Field(Control::NewProgram)),
+                    (0x24 | 0x4c, 0) if self.adding.is_some() && self.section().is_some_and(|section| section.setup) && matches!(field, Some(Control::Add | Control::NewHome | Control::NewProgram | Control::NewArguments)) => match field {
+                        Some(Control::Add) if self.adding.as_ref().is_some_and(|adding| adding.folder && has_login(adding.agent)) => self.focus = Some(Spot::Field(Control::NewHome)),
+                        Some(Control::Add | Control::NewHome) => self.focus = Some(Spot::Field(Control::NewProgram)),
                         Some(Control::NewProgram) => self.focus = Some(Spot::Field(Control::NewArguments)),
                         _ => self.add(&waker),
                     },
@@ -2101,7 +2146,7 @@ impl Agents {
 
 /// The face of what is typed in a field: fixed-width for arguments.
 fn face(control: Control) -> Style {
-    if matches!(control, Control::Arguments | Control::Program | Control::NewArguments | Control::NewProgram | Control::Variable | Control::VariableName) { Style::Mono } else { Style::Quiet }
+    if matches!(control, Control::Arguments | Control::Program | Control::NewArguments | Control::NewProgram | Control::NewHome | Control::Variable | Control::VariableName) { Style::Mono } else { Style::Quiet }
 }
 
 fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
