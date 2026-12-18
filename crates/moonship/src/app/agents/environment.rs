@@ -485,8 +485,33 @@ impl Agents {
             .map(|(job, _)| job)
             .chain(self.queue.iter())
             .filter(|job| job.section == self.tab && job.id == id && matches!(job.control, Control::EnvName(_) | Control::EnvValue(_) | Control::Variable))
-            .map(|job| job.shown.clone())
+            .flat_map(|job| {
+                // A name called anew: the old one too.
+                let old = match job.words.first().map(Vec::as_slice) {
+                    Some([rename, _, old, _]) if rename == "rename" => Some(old.clone()),
+                    _ => None,
+                };
+                std::iter::once(job.shown.clone()).chain(old)
+            })
             .collect()
+    }
+
+    /// The name the variable `held` has once the renames of it on their way
+    /// are answered.
+    fn renamed_to(&self, held: &str) -> String {
+        let Some(id) = self.chosen_id() else { return held.to_owned() };
+        let mut name = held.to_owned();
+        for job in self.sending.iter().map(|(job, _)| job).chain(self.queue.iter()).filter(|job| job.section == self.tab && job.id == id) {
+            for words in &job.words {
+                if let [rename, _, old, new] = words.as_slice()
+                    && rename == "rename"
+                    && *old == name
+                {
+                    name.clone_from(new);
+                }
+            }
+        }
+        name
     }
 
     /// Keeps what the field `control` of a row says, as Return or leaving
@@ -512,7 +537,8 @@ impl Agents {
                 self.queue(&id, control, words, false, name, waker);
                 true
             }
-            // A value held, set; dotted and left empty, it stays.
+            // A value held, set; dotted and left empty, it stays. By its
+            // new name where a rename of it is on its way.
             (Some(held), Half::Value) => {
                 let known = self.known_value(held);
                 let unchanged = match &known {
@@ -522,7 +548,8 @@ impl Agents {
                 if unchanged {
                     return true;
                 }
-                self.set_variable(at, held.clone(), value, control, waker)
+                let name = if self.adding.is_some() { held.clone() } else { self.renamed_to(held) };
+                self.set_variable(at, name, value, control, waker)
             }
             // A row typed: its name waits for its value.
             (None, Half::Name) => true,
@@ -624,10 +651,21 @@ impl Agents {
             return true;
         }
         if let [(name, value)] = pairs.as_slice() {
-            if let Some(row) = self.env.get_mut(at) {
-                row.name = TextField::new(name.clone(), false);
-                row.value = TextField::new(value.clone(), false);
-                row.refused = None;
+            let (name, value) = (name.clone(), value.clone());
+            let Some(row) = self.env.get_mut(at) else { return true };
+            let held = row.held.clone();
+            row.name = TextField::new(name.clone(), false);
+            row.value = TextField::new(value.clone(), false);
+            row.refused = None;
+            // A variable held pasted over with another name: called so,
+            // with that value, in one change, and the keys go on.
+            if let Some(held) = held.filter(|held| *held != name && self.adding.is_none()) {
+                let Some(id) = self.chosen_id().map(str::to_owned) else { return true };
+                let words = vec![vec!["rename".to_owned(), id.clone(), held, name.clone()], vec!["set".to_owned(), id.clone(), "variable".to_owned(), format!("{name}={value}")]];
+                self.queue(&id, Control::EnvName(field_at(at)), words, false, name, waker);
+                self.refill_env();
+                self.focus = Some(Spot::Field(Control::EnvName(field_at(self.empty_row()))));
+                return true;
             }
             // Its value next: leaving the name keeps it.
             self.keep_env(Control::EnvName(field_at(at)), waker);

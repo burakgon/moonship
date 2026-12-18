@@ -2179,3 +2179,42 @@ fn a_whole_env_file_with_names_the_rows_have_or_lines_that_name_nothing_makes_a_
     holds(&mut app, "agents-field env-value E ", " | 5");
     assert_eq!(lines(&mut app, "agents-field env-name D ").len(), 1, "{}", app.scene());
 }
+
+/// A computer over a Bridge whose answers come a third of a second late,
+/// as a far one's do, and two seconds late while `slower` says so:
+/// Work's variables, and a terminal there in front.
+fn far_work(environment: &str) -> (Pair, App) {
+    let there = Client::new();
+    let late = format!(
+        r#" | /usr/bin/perl -e 'binmode STDIN; binmode STDOUT; $| = 1; while (sysread(STDIN, my $b, 65536)) {{ select(undef, undef, undef, -e "{}" ? 2 : 0.35); syswrite(STDOUT, $b) }}'"#,
+        there.0.join("slower").display()
+    );
+    let pair = Pair::through_to(there, "", &late);
+    let now = clock();
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(pair.there.0.join("config")).unwrap();
+    std::fs::write(pair.there.0.join("config/profiles"), format!("[claude@work]\nname = Work\nenvironment = {environment}\n")).unwrap();
+    terminal_in(&pair.there, "Ingest", "Shell");
+    let mut app = window(&pair.here, now, (1360, 850));
+    until(|| app.row("studio.Ingest").is_some());
+    app.click("workspace studio.Ingest");
+    see(&mut app, "active-computer studio ");
+    open_page(&mut app);
+    holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
+    (pair, app)
+}
+
+#[test]
+fn a_name_and_value_pasted_over_a_variable_of_a_far_computer_is_that_one_called_anew_with_that_value() {
+    let (pair, mut app) = far_work("HTTPS_PROXY=x ANTHROPIC_API_KEY=y");
+    app.click("agents-account studio.claude@work");
+    holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | x");
+    see(&mut app, "\nbutton agents-eye studio.claude@work ANTHROPIC_API_KEY ");
+    app.click("agents-field env-name HTTPS_PROXY");
+    app.ask("paste ALL_PROXY=http://other:8080");
+    send_key(&mut app, RETURN, 0);
+    let file = || std::fs::read_to_string(pair.there.0.join("config/profiles")).unwrap_or_default();
+    until(|| file().contains("\nenvironment = ALL_PROXY=http://other:8080 ANTHROPIC_API_KEY=y\n"));
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(!file().contains("HTTPS_PROXY"), "{}", file());
+}
