@@ -1378,6 +1378,61 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     until(|| host.ok(&["read", &row.terminal]).contains("told Fix the login"));
 }
 
+/// The Core of a test's computer, stopped until this is dropped.
+struct HeldCore(String);
+
+impl HeldCore {
+    fn hold(host: &Client) -> Self {
+        let pid = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
+        assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+        Self(pid)
+    }
+}
+
+impl Drop for HeldCore {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").args(["-CONT", &self.0]).status();
+    }
+}
+
+#[test]
+fn while_the_folder_chosen_is_read_the_page_says_so_and_a_return_waits_for_it() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", AGENT);
+    atlas(&host, true);
+    let mut app = first_run(&host);
+    app.ask("commit Fix the login");
+    app.click("chip project");
+    see(&mut app, "picker card ");
+    app.ask("commit atlas");
+    see(&mut app, " chosen Atlas | Git");
+    // The computer is slow to make it a project.
+    let held = HeldCore::hold(&host);
+    app.ask(RETURN);
+    until(|| chip(&mut app, "place") == "Reading the folder…");
+    assert_eq!(chip(&mut app, "project"), "Choose a folder…");
+    // Its sheet put away, as the Mac's own panel goes once a folder is
+    // chosen: the page is in front while the folder is read.
+    // (The first Escape empties its field.)
+    until(|| {
+        app.ask(ESCAPE);
+        !app.scene().contains("\nfolders local ")
+    });
+    assert_eq!(chip(&mut app, "place"), "Reading the folder…");
+    // Return says it waits, and nothing is started meanwhile.
+    app.ask(RETURN);
+    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return page ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
+    until(|| says(&mut app).as_deref() == Some("It starts once the folder is read"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(app.scene().contains("new-workspace page ") && app.row("local.Fix_the_login").is_none(), "{}", app.scene());
+    // Read, it starts there with the words.
+    drop(held);
+    until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
+    let row = app.row("local.Fix_the_login").unwrap();
+    assert_eq!(row.aside, "Atlas");
+    until(|| host.ok(&["read", &row.terminal]).contains("told Fix the login"));
+}
+
 #[test]
 fn without_an_agent_the_page_with_no_project_starts_a_terminal_in_the_folder_chosen() {
     let host = Client::new();
@@ -2022,4 +2077,49 @@ fn pictures_of_the_page() {
     see(&mut app, "new-workspace page ");
     std::thread::sleep(std::time::Duration::from_millis(1500));
     shoot(&mut app, "other-computer");
+    drop(app);
+    drop(pair);
+    // A window with nothing to show: the page, on its project.
+    let host = Client::new();
+    as_designed(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1360 850");
+    see(&mut app, "\nworkspace local.Orbit ");
+    until(|| {
+        let scene = app.scene();
+        for pane in scene.lines().filter_map(|l| l.strip_prefix("pane ")).filter_map(|l| l.split(' ').next()) {
+            let _ = host.run(&["close", pane]);
+        }
+        scene.contains("new-workspace page ") && !scene.contains("\npane ")
+    });
+    ready(&mut app);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    shoot(&mut app, "empty");
+    drop(app);
+    // A computer with no project yet; then the folder chosen being read,
+    // with Return pressed.
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", AGENT);
+    atlas(&host, true);
+    let mut app = first_run(&host);
+    app.ask("resize 1360 850");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    shoot(&mut app, "no-project");
+    app.ask("commit Fix the login");
+    app.click("chip project");
+    see(&mut app, "picker card ");
+    app.ask("commit atlas");
+    see(&mut app, " chosen Atlas | Git");
+    let held = HeldCore::hold(&host);
+    app.ask(RETURN);
+    until(|| chip(&mut app, "place") == "Reading the folder…");
+    until(|| {
+        app.ask(ESCAPE);
+        !app.scene().contains("\nfolders local ")
+    });
+    app.ask(RETURN);
+    see(&mut app, " It starts once the folder is read\n");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    shoot(&mut app, "reading");
+    drop(held);
 }

@@ -174,7 +174,9 @@ impl NewWorkspace {
     }
 
     fn place_width(&self, label: &str) -> f64 {
-        8. + 14. + 6. + Style::Message.wide(label) + if self.opens(Part::Place) { 5. + 10. } else { 0. } + 8.
+        // A point more than measured: drawn at the screen's pixels, a line
+        // that ends in "…" may need a fraction more and would be cut.
+        8. + 14. + 6. + Style::Message.wide(label).ceil() + 1. + if self.opens(Part::Place) { 5. + 10. } else { 0. } + 8.
     }
 
     fn setup_width(&self, command: &str) -> f64 {
