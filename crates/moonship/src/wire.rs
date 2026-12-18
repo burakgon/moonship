@@ -162,6 +162,9 @@ pub enum Request {
     /// The Claude Code conversation in Terminal `id` and the Terminal's
     /// Status, for a follower that shows it as a chat. Answered `Talk`.
     Talk { id: u32 },
+    /// The agents as they were set up on this computer, as JSON; `words`
+    /// change one first, as the command `moonship profiles` takes them.
+    Profiles { words: Vec<String> },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -438,6 +441,7 @@ impl Request {
     pub const CHAT_TAG: u8 = 59;
     pub const AS_CHAT_TAG: u8 = 60;
     pub const TALK_TAG: u8 = 61;
+    pub const PROFILES_TAG: u8 = 62;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -490,6 +494,7 @@ impl Request {
             Request::Chat { id, inside } => w.tag(Self::CHAT_TAG).u32(*id).u32(u32::from(*inside)),
             Request::AsChat { id } => w.tag(Self::AS_CHAT_TAG).u32(*id),
             Request::Talk { id } => w.tag(Self::TALK_TAG).u32(*id),
+            Request::Profiles { words } => w.tag(Self::PROFILES_TAG).strs(words),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -635,6 +640,7 @@ impl Request {
             Self::CHAT_TAG => Request::Chat { id: r.u32()?, inside: r.u32()? != 0 },
             Self::AS_CHAT_TAG => Request::AsChat { id: r.u32()? },
             Self::TALK_TAG => Request::Talk { id: r.u32()? },
+            Self::PROFILES_TAG => Request::Profiles { words: r.strs()? },
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -1140,6 +1146,7 @@ mod tests {
             (59, Request::Chat { id: 7, inside: true }),
             (60, Request::AsChat { id: 7 }),
             (61, Request::Talk { id: 7 }),
+            (62, Request::Profiles { words: vec!["set".into(), "claude@work".into(), "arguments".into(), "--chrome".into()] }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),

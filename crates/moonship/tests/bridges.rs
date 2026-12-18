@@ -90,12 +90,14 @@ my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks 
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
 if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
 if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversations) }
+if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems) }
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
     if ($way eq "tell") { for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge } }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
+    elsif ($version eq "0.24" && $data =~ /^.{4}\x3e/s) { substr($data, 4, 1) = "\xff" }
     elsif ($version eq "0.15" && $data =~ /^.{4}\x2e.{40}[\x05\x06]/s) { substr($data, 45, 1) = "\x09" }
     print $head, $data;
 }
@@ -183,6 +185,72 @@ fn the_host_owns_the_program_its_folder_and_environment_on_a_shared_bridge() {
     );
     pair.run(&["bridge", "disconnect", "studio"]);
     assert_eq!(text, pair.there.ok(&["read", id]));
+}
+
+#[test]
+fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_says_it_cannot() {
+    use std::os::unix::fs::PermissionsExt;
+    let install = |host: &Client| {
+        let bin = host.0.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("claude"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let pair = Pair::new();
+    install(&pair.there);
+    let refused = |pair: &Pair, args: &[&str]| {
+        let out = pair.here.command(args).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(pair.run(&["--on", "studio", "profiles", "add", "claude", "İş hesabı"]), "claude@is-hesabi\n");
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "arguments", "--chrome --add-dir \"/a b\""]);
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "environment", "API_KEY=secret"]);
+    pair.run(&["--on", "studio", "profiles", "set", "claude", "model", "fable"]);
+    // Told as that computer tells them itself: a variable by its name alone.
+    let told = pair.run(&["--on", "studio", "profiles", "--json"]);
+    assert!(told.contains(r#"{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"fable","effort":""}"#), "{told}");
+    assert!(told.contains(r#"{"id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı","name":"İş hesabı","program":"","home":"","arguments":"--chrome --add-dir \"/a b\"","environment":["API_KEY"],"model":"","effort":""}"#), "{told}");
+    assert!(!told.contains("secret") && told.contains(r#""profileProblems":[]"#), "{told}");
+    assert_eq!(told, pair.there.ok(&["profiles", "--json"]));
+    // Who lists that computer's agents has them with the rest.
+    let list = pair.run(&["--on", "studio", "projects", "list"]);
+    assert!(list.contains(r#""profiles":[{"id":"claude","agent":"claude","#) && list.contains(r#"{"id":"claude@is-hesabi","#) && !list.contains("secret"), "{list}");
+    // The file is that computer's, and for its owner alone.
+    let file = pair.there.0.join("config/profiles");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(!pair.here.0.join("config/profiles").exists());
+    // What it refuses is said here in its words, and nothing is written.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@is-hesabi", "arguments", "--resume abc"]);
+    assert!(why.contains("--resume"), "{why}");
+    let why = refused(&pair, &["--on", "studio", "profiles", "remove", "claude@nobody"]);
+    assert!(why.contains("There is no profile called claude@nobody"), "{why}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // An agent started from here goes through it there: one that is not there is refused there.
+    let why = refused(&pair, &["--on", "studio", "open", "--", "claude@nobody"]);
+    assert!(why.contains("There is no profile called claude@nobody"), "{why}");
+    pair.run(&["--on", "studio", "profiles", "remove", "claude@is-hesabi"]);
+    assert!(!pair.run(&["--on", "studio", "profiles", "--json"]).contains("is-hesabi"));
+    // What a person writes by hand reaches who lists that computer's agents.
+    let before = pair.there.ok(&["projects", "list"]);
+    std::fs::write(&file, "[claude@el]\nname = Elle\n").unwrap();
+    until(|| {
+        let _ = pair.there.ok(&["layout"]);
+        pair.run(&["--on", "studio", "projects", "list"]).contains(r#""title":"Claude Code · Elle""#)
+    });
+    assert_ne!(before, pair.there.ok(&["projects", "list"]));
+    drop(pair);
+
+    // An earlier Moonship over there knows none of it, and says so.
+    let earlier = Pair::earlier("0.24");
+    install(&earlier.there);
+    let why = refused(&earlier, &["--on", "studio", "profiles"]);
+    assert!(why.contains("older and knows no profiles"), "{why}");
+    let why = refused(&earlier, &["--on", "studio", "profiles", "add", "claude", "Work"]);
+    assert!(why.contains("older and knows no profiles"), "{why}");
+    assert!(!earlier.there.0.join("config/profiles").exists());
+    assert!(!earlier.run(&["--on", "studio", "projects", "list"]).contains(r#""profiles""#));
 }
 
 #[test]

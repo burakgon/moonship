@@ -273,6 +273,8 @@ struct Core {
     /// What may have changed since the followers were last told: the
     /// layout, and the Facts of these Terminals.
     layout_changed: bool,
+    /// The file of profiles as it was last looked at, and when.
+    profiles: (Option<(std::time::SystemTime, u64)>, Instant),
     changed: BTreeSet<u32>,
     /// Whether what only the Core reads in the layout changed since the
     /// Keeper was last handed it.
@@ -889,6 +891,7 @@ impl Core {
             listening: HashMap::new(),
             inboxes: HashMap::new(),
             layout_changed: false,
+            profiles: (crate::profiles::stamp(), Instant::now()),
             changed: BTreeSet::new(),
             memory_changed: false,
             owner: (0, 0),
@@ -1286,6 +1289,14 @@ impl Core {
             Request::Programs => Reply::Text {
                 text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
             },
+            Request::Profiles { words } => {
+                let told = crate::profiles::asked(&words);
+                self.look_at_profiles();
+                match told {
+                    Ok(text) => Reply::Text { text },
+                    Err(reason) => Reply::Failed { reason },
+                }
+            }
             Request::AgentTab(tab) => match self.agent_tab(client, tab) {
                 Ok(id) => Reply::Opened { id },
                 Err(reason) => Reply::Failed { reason },
@@ -1596,10 +1607,23 @@ impl Core {
         None
     }
 
+    /// Who lists this computer's agents is told again once the file of
+    /// profiles is another: a person may write it by hand.
+    fn look_at_profiles(&mut self) {
+        let stamp = crate::profiles::stamp();
+        if stamp != self.profiles.0 {
+            self.projects.changed();
+        }
+        self.profiles = (stamp, Instant::now());
+    }
+
     /// Tells every follower owed nothing what changed since it was last
     /// told, as it is now: one that falls behind hears the latest once it
     /// has caught up, never every change it missed.
     fn publish(&mut self) {
+        if self.profiles.1.elapsed() >= Duration::from_secs(1) {
+            self.look_at_profiles();
+        }
         self.projects.follow_branches(&self.kq, &self.layout.workspaces, !self.followers.is_empty());
         let layout_changed = std::mem::take(&mut self.layout_changed) | self.projects.take_changed();
         let changed = std::mem::take(&mut self.changed);

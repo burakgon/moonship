@@ -72,6 +72,7 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "status"
             | "layout"
             | "sidebar"
+            | "profiles"
             | "join"
             | "divide"
             | "tab"

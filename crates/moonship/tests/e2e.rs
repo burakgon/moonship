@@ -9609,7 +9609,7 @@ fn the_profiles_of_a_computer_are_told_and_changed_by_a_command_and_what_is_wron
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     let json = ms.ok(&["profiles", "--json"]);
-    assert!(json.contains(r#""id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı""#) && json.contains(r#""problems":[]"#), "{json}");
+    assert!(json.contains(r#""id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı""#) && json.contains(r#""profileProblems":[]"#), "{json}");
     // What cannot be said is not written, and why is told.
     let refused = ms.run(&["profiles", "set", "pi", "home", "/x"]);
     assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("Claude Code and Codex"), "{refused:?}");

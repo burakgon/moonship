@@ -224,6 +224,11 @@ impl Snapshot {
                 // an agent is told the model and effort chosen; since 0.23
                 // its agents' conversations are listed and resumed.
                 whole += &format!(r#","workspaceTasks":true,"taskAgents":[{names}],"chatAgents":[{chats}],"setups":true,"agentModels":true,"uploads":true,"conversations":true"#);
+                // Since 0.25 the agents as they were set up here: each
+                // installed agent as it is, then its other profiles.
+                let installed: Vec<_> = crate::agents::OFFERED.into_iter().filter(|agent| available.iter().any(|name| name == agent.name())).collect();
+                let profiles = crate::profiles::read().json(&installed);
+                whole += &format!(",{}", &profiles[1..profiles.len() - 1]);
             }
         }
         whole.push('}');

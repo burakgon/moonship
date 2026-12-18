@@ -147,7 +147,7 @@ impl Profile {
 
     /// Whether it starts the agent just as it is installed.
     pub fn plain(&self) -> bool {
-        self.program.is_empty() && self.home.is_empty() && self.arguments.is_empty() && self.environment.is_empty()
+        [&self.program, &self.home, &self.arguments, &self.environment, &self.model, &self.effort].iter().all(|said| said.is_empty())
     }
 
     /// The program it runs in place of the one found.
@@ -402,7 +402,32 @@ impl Profiles {
         // The agent by its own word, which the launcher finds, or by the
         // path it was checked at.
         let first = if path { first.clone() } else if chat { format!("chat:{}", agent.chat_name()) } else { agent.name().to_owned() };
-        Ok(Some(started(profile, std::iter::once(first).chain(argv[1..].iter().cloned()).collect())))
+        let rest = &argv[1..];
+        Ok(Some(started(profile, std::iter::once(first).chain(profile.chosen(chat, rest)).chain(rest.iter().cloned()).collect())))
+    }
+}
+
+impl Profile {
+    /// The words that tell the agent the model and effort the profile
+    /// starts with, where the start, whose other words are `rest`, names
+    /// none: as a chat takes them, or the agent's own program.
+    fn chosen(&self, chat: bool, rest: &[String]) -> Vec<String> {
+        let says = |flags: &[&str]| rest.iter().any(|word| flags.iter().any(|flag| word == flag || word.strip_prefix(flag).is_some_and(|more| more.starts_with('='))));
+        // A conversation taken up again has its own.
+        if says(&["--model", "-m", "--resume", "-r", "--conversation", "--session"]) || rest.first().is_some_and(|word| word == "resume") {
+            return Vec::new();
+        }
+        // Antigravity names each level of a model as a model of its own.
+        let level = if self.agent == Agent::Antigravity && !self.model.is_empty() && !self.effort.is_empty() { format!("{}-{}", self.model, self.effort) } else { self.model.clone() };
+        match (level.as_str(), self.effort.as_str(), chat) {
+            ("", "", _) => Vec::new(),
+            ("", effort, true) => vec!["--effort".into(), effort.into()],
+            (model, "", true) => vec!["--model".into(), model.into()],
+            (model, effort, true) => vec!["--model".into(), model.into(), "--effort".into(), effort.into()],
+            // The agent's own word for an effort alone: what follows the model's.
+            ("", effort, false) => crate::models::flags(self.agent.name(), "", effort).split_off(2),
+            (model, effort, false) => crate::models::flags(self.agent.name(), model, effort),
+        }
     }
 }
 
@@ -467,6 +492,12 @@ pub fn path() -> Option<PathBuf> {
     Some(crate::settings::path()?.with_file_name("profiles"))
 }
 
+/// What tells one state of the file from another, for who watches it.
+pub fn stamp() -> Option<(std::time::SystemTime, u64)> {
+    let file = std::fs::metadata(path()?).ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
 /// The file's text: empty where there is none.
 pub fn text() -> String {
     path().and_then(|path| std::fs::read(path).ok()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default()
@@ -527,7 +558,7 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        format!(r#"{{"profiles":[{}],"problems":[{}]}}"#, profiles.join(","), problems.join(","))
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}]}}"#, profiles.join(","), problems.join(","))
     }
 }
 
@@ -546,9 +577,74 @@ pub fn add(agent: &str, name: &str) -> Result<String, String> {
     set(&id, "name", name).map(|()| id)
 }
 
+/// What a window or a phone asks of this computer's profiles, in the words
+/// of the command: none to be told them, or `add AGENT NAME`, `set ID KEY
+/// [VALUE]`, `remove ID` to change one first. The profiles after it, as
+/// JSON; of a profile added, its id as well.
+pub fn asked(words: &[String]) -> Result<String, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let added = match words.as_slice() {
+        [] => None,
+        ["add", agent, name] => Some(add(agent, name)?),
+        ["set", id, key] => set(id, key, "").map(|()| None)?,
+        ["set", id, key, value] => set(id, key, value.trim()).map(|()| None)?,
+        ["remove", id] => remove(id).map(|()| None)?,
+        _ => return Err("This Moonship does not know that of profiles.".into()),
+    };
+    let told = read().json(&installed());
+    Ok(match added {
+        Some(id) => format!(r#"{{"added":{},{}"#, crate::json::quoted(&id), &told[1..]),
+        None => told,
+    })
+}
+
+/// The same asked of another computer, whose Core reads and writes its own
+/// file: what it tells is JSON, of a profile added its id.
+fn elsewhere(args: &[&str]) -> Result<bool, String> {
+    use crate::wire::{Reply, Request};
+    let words = match args {
+        [] | ["--json"] => Vec::new(),
+        ["add" | "set" | "remove", ..] => args.iter().map(|word| (*word).to_owned()).collect(),
+        _ => return Err(USAGE.into()),
+    };
+    // An earlier Moonship ends the talk at a request it does not know.
+    let answer = match crate::cli::ask_running(&Request::Profiles { words }) {
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset) => return Err(OLDER.into()),
+        answer => answer.map_err(|e| e.to_string())?,
+    };
+    match answer {
+        Some(Reply::Text { text }) => {
+            let added = crate::json::parse(&text).and_then(|told| told.get("added").and_then(crate::json::Value::as_str).map(str::to_owned));
+            match (args.first(), added) {
+                (Some(&"add"), Some(id)) => println!("{id}"),
+                (None | Some(&"--json"), _) => println!("{text}"),
+                _ => {}
+            }
+            Ok(true)
+        }
+        Some(Reply::Failed { reason }) if reason == "malformed request" => Err(OLDER.into()),
+        Some(Reply::Failed { reason }) => Err(reason),
+        _ => Err("That computer did not answer.".into()),
+    }
+}
+
+const OLDER: &str = "The Moonship on that computer is older and knows no profiles: update it.";
+
 /// `moonship profiles`: tells the profiles of this computer as their file
 /// says them, with each problem in it, or changes one. Whether all is well.
 pub fn run(args: &[&str]) -> Result<bool, String> {
+    if crate::bridge::selected().is_some() {
+        return elsewhere(args);
+    }
+    let done = here(args);
+    // A window that lists this computer's agents hears of it at once.
+    if matches!(args.first(), Some(&("add" | "set" | "remove"))) && done.is_ok() {
+        let _ = crate::cli::ask_running(&crate::wire::Request::Profiles { words: Vec::new() });
+    }
+    done
+}
+
+fn here(args: &[&str]) -> Result<bool, String> {
     match args {
         [] => {
             let path = path().ok_or("no profiles file: neither MOONSHIP_SETTINGS nor HOME is set")?;
@@ -651,7 +747,7 @@ mod tests {
         // The agent as it is installed, where its own profile adds to it:
         // named by its word, or by the path its program was found at.
         let plain = start(&["claude"]).unwrap().unwrap();
-        assert_eq!((plain.id.as_str(), plain.argv, plain.home), ("claude", argv(&["claude"]), None));
+        assert_eq!((plain.id.as_str(), plain.argv, plain.home), ("claude", argv(&["claude", "--model", "fable"]), None));
         assert!(plain.env.contains(&(ARGUMENTS.to_owned(), "--chrome".to_owned())));
         let pinned = start(&["/usr/local/bin/claude", "--resume", "abc"]).unwrap().unwrap();
         assert_eq!((pinned.id.as_str(), pinned.argv, pinned.env), ("claude", argv(&["/usr/local/bin/claude", "--resume", "abc"]), plain.env));
@@ -663,9 +759,13 @@ mod tests {
         let chat = start(&["chat:claude@work", "--model", "fable"]).unwrap().unwrap();
         assert_eq!(chat.argv, ["chat:claude", "--model", "fable"]);
         assert!(chat.env.contains(&(VARIABLE.to_owned(), "claude@work".to_owned())));
-        // One that changes nothing of the start is still told which it is.
+        // One that adds nothing to the environment is still told which it is.
         let quick = start(&["pi@quick"]).unwrap().unwrap();
-        assert_eq!((quick.argv, quick.env), (argv(&["pi"]), vec![(VARIABLE.to_owned(), "pi@quick".to_owned()), (KEEP.to_owned(), String::new())]));
+        assert_eq!((quick.argv, quick.env), (argv(&["pi", "--model", "small"]), vec![(VARIABLE.to_owned(), "pi@quick".to_owned()), (KEEP.to_owned(), String::new())]));
+        // One that says nothing but its name changes nothing of the start, and is still its own.
+        let named = Profiles::parse("[codex@b]\nname = B\n[codex]\nname = Mine\n");
+        assert_eq!(named.start(&argv(&["codex@b"]), None, "").unwrap().unwrap().argv, ["codex"]);
+        assert_eq!(named.start(&argv(&["codex"]), None, ""), Ok(None));
         // Every agent that may have one is started by the launcher, which reads it.
         assert!(OFFERED.into_iter().all(|agent| crate::agents::interactive(agent.name())));
         // Untouched: an agent without a profile, by its word or its path,
@@ -697,6 +797,34 @@ mod tests {
         assert_eq!(profiles.start(&argv(&["codex"]), None, "claude@work"), Ok(None));
         assert_eq!(profiles.start(&argv(&["codex@yolo"]), None, "claude@work").unwrap().unwrap().id, "codex@yolo");
         assert_eq!(profiles.start(&argv(&["claude"]), None, "codex@yolo").unwrap().unwrap().id, "claude");
+    }
+
+    #[test]
+    fn a_profile_starts_with_its_model_and_effort_where_the_start_names_none() {
+        let profiles = Profiles::parse("[claude]\nmodel = fable\neffort = high\n[codex@deep]\nmodel = gpt-6\neffort = xhigh\n[pi@slow]\neffort = high\n[agy@fast]\nmodel = flash-low\n");
+        let start = |words: &[&str]| profiles.start(&argv(words), None, "").unwrap().unwrap().argv;
+        // Each agent's own words, before those of the start.
+        assert_eq!(start(&["claude", "--chrome"]), ["claude", "--model", "fable", "--effort", "high", "--chrome"]);
+        assert_eq!(start(&["codex@deep"]), ["codex", "--model", "gpt-6", "-c", "model_reasoning_effort=\"xhigh\""]);
+        assert_eq!(start(&["pi@slow"]), ["pi", "--thinking", "high"]);
+        assert_eq!(start(&["agy@fast"]), ["agy", "--model", "flash-low"]);
+        // Antigravity names each level of a model as a model of its own.
+        let levels = Profiles::parse("[agy]\nmodel = pro\neffort = high\n");
+        assert_eq!(levels.start(&argv(&["agy"]), None, "").unwrap().unwrap().argv, ["agy", "--model", "pro-high", "--effort", "high"]);
+        assert_eq!(levels.start(&argv(&["chat:antigravity"]), None, "").unwrap().unwrap().argv, ["chat:antigravity", "--model", "pro-high", "--effort", "high"]);
+        // A chat takes them as a chat does.
+        assert_eq!(start(&["chat:claude"]), ["chat:claude", "--model", "fable", "--effort", "high"]);
+        assert_eq!(start(&["chat:codex@deep", "--first", "hello"]), ["chat:codex", "--model", "gpt-6", "--effort", "xhigh", "--first", "hello"]);
+        // What the start says is the last word, and a conversation taken up again has its own.
+        assert_eq!(start(&["claude", "--model", "opus"]), ["claude", "--model", "opus"]);
+        assert_eq!(start(&["claude", "--model=opus"]), ["claude", "--model=opus"]);
+        assert_eq!(start(&["chat:claude", "--model", "opus"]), ["chat:claude", "--model", "opus"]);
+        assert_eq!(start(&["claude", "--resume", "abc"]), ["claude", "--resume", "abc"]);
+        assert_eq!(start(&["chat:claude", "--resume", "abc"]), ["chat:claude", "--resume", "abc"]);
+        assert_eq!(start(&["codex@deep", "resume", "abc"]), ["codex", "resume", "abc"]);
+        // Nor does what stands in for a Terminal get them: it goes on as it was.
+        let resumed = argv(&["/bin/sh", "-c", "…"]);
+        assert_eq!(profiles.start(&resumed, Some("claude"), "").unwrap().unwrap().argv, resumed);
     }
 
     #[test]
