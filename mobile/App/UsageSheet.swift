@@ -89,6 +89,7 @@ struct UsageSheet: View {
     let host: Computer
     let name: String
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var type
     @State private var height: CGFloat = 0
 
     var body: some View {
@@ -98,10 +99,7 @@ struct UsageSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, profile in
-                        if index > 0 { Rectangle().fill(Ink.rule).frame(height: 1) }
-                        block(profile)
-                    }
+                    accounts(shown)
                     if !fine.isEmpty {
                         Text(verbatim: fine).font(.footnote).foregroundStyle(Ink.tertiary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -158,28 +156,56 @@ struct UsageSheet: View {
         .accessibilityLabel("Refresh").accessibilityIdentifier("usage-refresh")
     }
 
-    /// An account: its tile, the agent's and the account's names and the
-    /// plan's name at the right, then a row for each window.
-    private func block(_ profile: AgentProfile) -> some View {
-        let reading = host.plans[profile.id]
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                AgentTile(agent: profile.agent, size: 22)
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) { names(profile) }
-                    VStack(alignment: .leading, spacing: 0) { names(profile) }
+    /// Every account, a rule between two. Their windows stand in one grid,
+    /// so that names, what is left, bars and times keep one set of columns
+    /// down the sheet; at the accessibility sizes, where a window's row is
+    /// stacked, each account is a block of its own.
+    @ViewBuilder private func accounts(_ shown: [AgentProfile]) -> some View {
+        if type.isAccessibilitySize {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, profile in
+                if index > 0 { Rectangle().fill(Ink.rule).frame(height: 1) }
+                VStack(alignment: .leading, spacing: 6) {
+                    heading(profile)
+                    LimitRows(lines: lines(profile))
                 }
-                Spacer(minLength: 8)
-                if let plan = reading?.plan, !plan.isEmpty {
-                    Text(verbatim: plan).font(.subheadline).foregroundStyle(Ink.tertiary).lineLimit(1)
+                .padding(.top, 12).padding(.bottom, 8)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("usage-" + profile.id)
+            }
+        } else {
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, profile in
+                    if index > 0 { Rectangle().fill(Ink.rule).frame(height: 1) }
+                    heading(profile).padding(.top, 12).padding(.bottom, 6)
+                        .accessibilityIdentifier("usage-" + profile.id)
+                    ForEach(Array(lines(profile).enumerated()), id: \.offset) { _, line in LimitRows.row(line) }
+                    Color.clear.frame(height: 8)
                 }
             }
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-            LimitRows(lines: (reading?.windows ?? []).map { LimitLine($0, now: host.clockNow) })
+            .font(.subheadline)
         }
-        .padding(.top, 12).padding(.bottom, 8)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("usage-" + profile.id)
+    }
+
+    private func lines(_ profile: AgentProfile) -> [LimitLine] {
+        (host.plans[profile.id]?.windows ?? []).map { LimitLine($0, now: host.clockNow) }
+    }
+
+    /// An account's heading: its tile, the agent's and the account's names
+    /// and the plan's name at the right.
+    private func heading(_ profile: AgentProfile) -> some View {
+        HStack(spacing: 10) {
+            AgentTile(agent: profile.agent, size: 22)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) { names(profile) }
+                VStack(alignment: .leading, spacing: 0) { names(profile) }
+            }
+            Spacer(minLength: 8)
+            if let plan = host.plans[profile.id]?.plan, !plan.isEmpty {
+                Text(verbatim: plan).font(.subheadline).foregroundStyle(Ink.tertiary).lineLimit(1)
+            }
+        }
+        .font(.body)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private func names(_ profile: AgentProfile) -> some View {

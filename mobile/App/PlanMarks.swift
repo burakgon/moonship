@@ -300,20 +300,25 @@ struct LimitRows: View {
             .font(.subheadline)
         } else {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    GridRow {
-                        Text(verbatim: line.name).foregroundStyle(Ink.secondary)
-                        Text(verbatim: line.left).fontWeight(.semibold).monospacedDigit().foregroundStyle(line.ink.color)
-                        LimitBar(line: line).frame(minWidth: 40)
-                        Text(verbatim: line.resets).font(.footnote).foregroundStyle(Ink.tertiary)
-                            .gridColumnAlignment(.trailing).frame(minWidth: 60, alignment: .trailing)
-                    }
-                    .lineLimit(1).frame(minHeight: 28)
-                    .accessibilityElement(children: .combine)
-                }
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Self.row(line) }
             }
             .font(.subheadline)
         }
+    }
+
+    /// A window's row of a grid: its name, what is left, its bar and when
+    /// it starts anew. The windows of several plans in one grid stand in
+    /// one set of columns.
+    static func row(_ line: LimitLine) -> some View {
+        GridRow {
+            Text(verbatim: line.name).foregroundStyle(Ink.secondary)
+            Text(verbatim: line.left).fontWeight(.semibold).monospacedDigit().foregroundStyle(line.ink.color)
+            LimitBar(line: line).frame(minWidth: 40)
+            Text(verbatim: line.resets).font(.footnote).foregroundStyle(Ink.tertiary)
+                .gridColumnAlignment(.trailing).frame(minWidth: 60, alignment: .trailing)
+        }
+        .lineLimit(1).frame(minHeight: 28)
+        .accessibilityElement(children: .combine)
     }
 }
 
