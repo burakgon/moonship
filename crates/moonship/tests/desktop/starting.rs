@@ -1578,6 +1578,48 @@ fn without_an_agent_the_page_with_no_project_starts_a_terminal_in_the_folder_cho
     assert_terminal_folder(&host, &row.terminal, "Atlas");
 }
 
+#[test]
+fn a_terminal_asked_for_while_its_folder_is_made_a_project_is_a_tab_of_the_projects_row_and_not_a_workspace_beside_it() {
+    let host = Client::new();
+    atlas(&host, false);
+    let mut app = first_run(&host);
+    app.click("chip project");
+    see(&mut app, "picker card ");
+    app.ask("commit atlas");
+    see(&mut app, " chosen Atlas");
+    // Return while the computer makes it a project: the Terminal is asked
+    // for the moment it is one, when the list may not have its row yet.
+    app.ask(RETURN);
+    until(|| app.scene().contains("/Atlas\n"));
+    let held = HeldCore::hold(&host);
+    app.click("button pick-done");
+    until(|| chip(&mut app, "place") == "Reading the folder…");
+    until(|| {
+        app.ask(ESCAPE);
+        !app.scene().contains("\nfolders local ")
+    });
+    app.ask(RETURN);
+    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return page ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
+    until(|| says(&mut app).as_deref() == Some("It starts once the folder is read"));
+    // The computer makes it a project while the window is stopped, and is
+    // slow again as the window goes on: the window has the answer to its
+    // folder at once, and its list only once the computer answers again.
+    app.hold(true);
+    drop(held);
+    until(|| host.ok(&["projects", "list"]).contains("/Atlas\""));
+    let held = HeldCore::hold(&host);
+    app.hold(false);
+    until(|| !app.scene().contains("new-workspace page ") || chip(&mut app, "project") == "Atlas");
+    drop(held);
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front && row.terminal != "0") || app.scene().contains("\nworkspace local.Workspace_1 "));
+    assert!(!app.scene().contains("\nworkspace local.Workspace_1 "), "{}", app.scene());
+    let row = app.row("local.Atlas").unwrap();
+    assert_terminal_folder(&host, &row.terminal, "Atlas");
+    // It stays the one row of the folder.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(app.scene().matches("\nworkspace local.").count(), 1, "{}", app.scene());
+}
+
 /// The files another computer took, by their names there.
 fn taken(there: &Client) -> Vec<std::path::PathBuf> {
     let Ok(folders) = std::fs::read_dir(there.0.join("state/files")) else { return vec![] };
