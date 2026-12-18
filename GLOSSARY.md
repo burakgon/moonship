@@ -141,7 +141,7 @@ In a **Chat**, what an Agent asks the user: an approval, with the Agent's own an
 _Avoid_: prompt, dialog, popup
 
 **Profile**:
-An **Agent** as its user set it up on one computer: a name and, where they differ from the agent as it is installed, its program, a home folder of its own, what is added to its command and to its environment, and the model and effort it starts with. Every installed agent has one, and a second with a home of its own is another account of that agent. Written `claude@work`. Kept in a text file on the computer that runs the agent, which alone reads it, and remembered by each Terminal that was started through it (ADR-0025). A start names a profile and adds nothing to it but a model and an effort: another way to start the same agent is another profile (ADR-0029).
+An **Agent** as its user set it up on one computer: a name and, where they differ from the agent as it is installed, its program, a home folder of its own, what is added to its command and to its environment, and the model and effort it starts with. Every installed agent has one, and a second with a home of its own is another account of that agent. Written `claude@work`. Kept in a text file on the computer that runs the agent, which alone reads it, and remembered by each Terminal that was started through it (ADR-0025). A start names a profile and adds nothing to it but a model and an effort: another way to start the same agent is another profile (ADR-0029). A window is told the values of its variables only for the profile it shows, a key's only when its eye is pressed; the list, and a phone, have their names alone (ADR-0030).
 _Avoid_: account (for the whole), instance, preset, configuration; profile (for a shell’s startup files)
 
 **Agent picker**:

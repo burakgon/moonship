@@ -26,6 +26,6 @@ From 0.27:
 - A new workspace takes its agent's arguments from the profile alone, as in 0.26. What 0.25 gave a tab's start is still taken by the computer, for a shell and for a phone of before, whose field and tick write to the profile as they did.
 - A computer of before 0.27 is shown the same form without the rows it cannot take: a sign-in by whose it is, one variable changed alone, a profile made whole in one request. A line says so.
 - Who is signed in is shown in a profile's detail alone, as the agent's own program tells it with what its plan has left. It is kept beside that reading and nowhere else, and `moonship usage` never prints it.
-- A variable's value is written once and not shown again. Its name is.
+- A variable's value is written once and not shown again. Its name is. (From 0.28 a window is told the values of the profile it shows: ADR-0030.)
 - A first start shows the page, where 0.26 opened a shell. The key for a new Terminal opens one in the home folder as before.
 - The Agents card and the two start cards are gone, and their tests with them.
