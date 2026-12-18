@@ -29,9 +29,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -449,10 +451,23 @@ private fun RowScope.Words(name: String, shared: Int, apart: Boolean, signal: Si
     val rests = signal == Signal.None
     Column(Modifier.weight(1f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Name(name, shared, Modifier.weight(1f, false), size.name, FontWeight.Medium, if (rests) ink.muted else ink.text)
-                // A copy of its own, beside those in the project's folder.
-                if (apart) Sign(S.Branch, Modifier.padding(start = 6.dp), tint = ink.quiet, size = 12.dp)
+            // A copy of its own, beside those in the project's folder: its sign right after what is seen of its name.
+            val seen = remember { IntArray(1) }
+            Layout({
+                Name(name, shared, Modifier, size.name, FontWeight.Medium, if (rests) ink.muted else ink.text) {
+                    seen[0] = kotlin.math.ceil(it.getLineRight(0) - it.getLineLeft(0)).toInt()
+                }
+                if (apart) Sign(S.Branch, tint = ink.quiet, size = 12.dp)
+            }, Modifier.weight(1f)) { parts, space ->
+                val gap = 6.dp.roundToPx()
+                val sign = parts.getOrNull(1)?.measure(Constraints())
+                val called = parts[0].measure(space.copy(minWidth = 0,
+                    maxWidth = (space.maxWidth - (sign?.width?.plus(gap) ?: 0)).coerceAtLeast(0)))
+                val height = maxOf(called.height, sign?.height ?: 0, space.minHeight)
+                layout(space.maxWidth, height) {
+                    called.placeRelative(0, (height - called.height) / 2)
+                    sign?.placeRelative(minOf(called.width, seen[0]) + gap, (height - sign.height) / 2)
+                }
             }
             if (!rests) Box(Modifier.padding(start = 8.dp)) { SignalMark(signal, size.sign) }
         }
@@ -475,12 +490,14 @@ private fun lineInk(signal: Signal) = when (signal) {
 /** A name in one line. Where it shares its beginning with another one's under the same project for so long that both would
  * be cut to the same words, it is cut in its middle instead. */
 @Composable
-private fun Name(text: String, shared: Int, modifier: Modifier, size: Int, weight: FontWeight, color: Color) {
+private fun Name(text: String, shared: Int, modifier: Modifier, size: Int, weight: FontWeight, color: Color,
+    laid: (TextLayoutResult) -> Unit = {}) {
     // The width it was measured at, and how many of its letters fit there.
     var room by remember(text, shared) { mutableStateOf<Pair<Int, Int>?>(null) }
     val shown = room?.let { middleCut(text, shared, it.second) } ?: text
     Text(shown, modifier, color = color, fontSize = size.sp, lineHeight = (size + 5).sp, fontWeight = weight, maxLines = 1,
         overflow = TextOverflow.Ellipsis, onTextLayout = { layout ->
+            laid(layout)
             val width = layout.layoutInput.constraints.maxWidth
             val known = room
             when {
@@ -844,9 +861,11 @@ private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
                     Spacer(Modifier.weight(1f))
                 }
                 else -> {
-                    Text(t(R.string.space_offline), color = ink.quiet, fontSize = 14.sp, maxLines = 1)
+                    Text(t(R.string.space_offline), Modifier.weight(1f, false), color = ink.quiet, fontSize = 14.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.weight(1f))
-                    TextButton(::connect, Modifier.testTag("connect-" + host.id)) { Text(t(R.string.connect)) }
+                    // Whole at any size of text: what is beside it gives way.
+                    TextButton(::connect, Modifier.testTag("connect-" + host.id)) { Text(t(R.string.connect), maxLines = 1, softWrap = false) }
                 }
             }
         }
