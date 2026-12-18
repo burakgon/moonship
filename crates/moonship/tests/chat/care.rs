@@ -214,9 +214,12 @@ fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
     // not the one the chat had.
     let (mut client, _) = Client::hello(&ms, &back, r#"{"hello":1,"app":"test","last":0}"#);
     send(&mut client, "after the reboot");
-    quiet(&mut client);
+    let said = quiet(&mut client);
     let started = log(&ms).lines().rev().find(|l| l.starts_with("argv ")).unwrap().to_owned();
-    assert!(started.contains("--resume") && !started.contains("--permission-mode") && started.contains("--model haiku"), "{started}");
+    // Should it fall, it tells what the chat said until it was quiet, and
+    // all the agent wrote down.
+    let all = format!("{started}\n--- the chat ---\n{said}\n--- the agent ---\n{}", log(&ms));
+    assert!(started.contains("--resume") && !started.contains("--permission-mode") && started.contains("--model haiku"), "{all}");
 }
 
 /// Linux: what keeps the computer awake while a turn runs lives only as
