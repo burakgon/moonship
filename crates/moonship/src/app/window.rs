@@ -1330,9 +1330,7 @@ impl Viewer {
     /// Tells the bar's end how many development servers the computer in
     /// front runs, looked for as the window becomes the key window and
     /// every half a minute while it stays it, never while it is not; and
-    /// whether that computer is kept awake: while one of its agents works,
-    /// where it said it keeps itself awake for them, and for this computer
-    /// as its settings say now.
+    /// whether that computer is kept awake, as its Core tells it holds.
     fn tend_foot_end(&mut self, view: View, became_key: bool) {
         let computer = self.connection.name().to_owned();
         let now = Instant::now();
@@ -1354,8 +1352,7 @@ impl Viewer {
         }
         let here = !self.connection.remote();
         let Some(bar) = &mut self.bar else { return };
-        let allowed = bar.projects.awake.map(|said| if here { self.settings.awake } else { said });
-        let awake = (allowed == Some(true) && bar.any_works()).then_some(here);
+        let awake = bar.kept_awake().then_some(here);
         if bar.tell_foot_end(found, awake) {
             view.request_frame();
         }
@@ -2302,8 +2299,6 @@ impl Viewer {
         if repaint {
             self.paint_pages(view);
         }
-        // The cup goes at once where agents are to keep nothing awake.
-        self.tend_foot(view, false);
         self.place();
         view.request_frame();
     }

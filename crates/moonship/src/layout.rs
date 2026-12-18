@@ -908,6 +908,7 @@ impl Layout {
             since: self.since.iter().filter(|(_, (_, since))| *since > 0).map(|(&id, &(_, since))| (id, since)).collect(),
             profiles: self.profiles.iter().filter(|(_, profile)| profile.contains('@')).map(|(&id, profile)| (id, profile.clone())).collect(),
             clock: 0,
+            awake: false,
         }
     }
 
@@ -1582,6 +1583,10 @@ pub struct Sidebar {
     /// the agent's own, with that profile's id. After the clock, where a
     /// reader of 0.24 stops.
     pub profiles: Vec<(u32, String)>,
+    /// Whether the computer is kept awake while its agents work, as its
+    /// Core holds it now. After the profiles, where a reader of 0.25 stops,
+    /// and told only while it holds.
+    pub awake: bool,
 }
 
 impl Sidebar {
@@ -1631,11 +1636,14 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        if !self.profiles.is_empty() {
+        if !self.profiles.is_empty() || self.awake {
             w.u32(self.profiles.len() as u32);
             for (id, profile) in &self.profiles {
                 w.u32(*id).str(profile);
             }
+        }
+        if self.awake {
+            w.u32(1);
         }
     }
 
@@ -1673,7 +1681,8 @@ impl Sidebar {
             Some(_) => return None,
             None => Vec::new(),
         };
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles })
+        let awake = r.u32() == Some(1);
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake })
     }
 }
 
@@ -1865,6 +1874,29 @@ mod tests {
         let at = torn.len() - more;
         torn[at..at + 4].copy_from_slice(&9u32.to_le_bytes());
         assert_eq!(Sidebar::read(&mut Reader(&torn[5..])), None);
+    }
+
+    #[test]
+    fn that_the_computer_is_kept_awake_is_told_last_and_only_while_it_is() {
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let plain = Sidebar { rows: vec![Node::Terminal(3)], since: vec![(3, 5000)], clock: 5060, ..Sidebar::default() };
+        let named = Sidebar { profiles: vec![(3, "claude@work".to_owned())], ..plain.clone() };
+        for sidebar in [plain, named] {
+            let held = Sidebar { awake: true, ..sidebar.clone() };
+            let (before, after) = (bytes(&sidebar), bytes(&held));
+            // After the profiles, counted also where there are none: what a
+            // reader of 0.25 stops at is all as it was.
+            let more = if sidebar.profiles.is_empty() { 4 + 4 } else { 4 };
+            assert_eq!((after.len(), &after[5..after.len() - more], &after[after.len() - 4..]), (before.len() + more, &before[5..], &1u32.to_le_bytes()[..]));
+            assert_eq!(Sidebar::read(&mut Reader(&after[5..])).as_ref(), Some(&held));
+            // What a Core of before tells, or one that holds nothing: not held.
+            assert_eq!(Sidebar::read(&mut Reader(&before[5..])).as_ref(), Some(&sidebar));
+            assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - 4])), Some(sidebar));
+        }
     }
 
     #[test]

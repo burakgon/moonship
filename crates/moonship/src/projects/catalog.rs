@@ -241,11 +241,6 @@ impl Snapshot {
                 let installed: Vec<_> = crate::agents::OFFERED.into_iter().filter(|agent| available.iter().any(|name| name == agent.name())).collect();
                 let profiles = crate::profiles::read().json(&installed);
                 whole += &format!(",{}", &profiles[1..profiles.len() - 1]);
-                // Since 0.26 whether the computer is kept awake while its
-                // agents work: said only where it can be.
-                if crate::awake::tool().is_some() {
-                    whole += if crate::awake::allowed() { r#","awake":"agents""# } else { r#","awake":"off""# };
-                }
             }
         }
         whole.push('}');

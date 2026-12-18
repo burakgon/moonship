@@ -231,6 +231,8 @@ enum Source {
     Listener,
     Client,
     Keeper,
+    /// The hold on idle sleep began or ended.
+    Awake,
 }
 
 struct Core {
@@ -925,6 +927,9 @@ impl Core {
         core.keeper.stream.set_write_timeout(Some(Duration::from_secs(1)))?;
         core.watch(core.listener.as_raw_fd(), Source::Listener)?;
         core.watch(core.keeper.stream.as_raw_fd(), Source::Keeper)?;
+        if let Some(fd) = core.keeping.fd() {
+            core.watch(fd, Source::Awake)?;
+        }
         Ok(core)
     }
 
@@ -982,6 +987,8 @@ impl Core {
             (sys::EVFILT_READ, Some(Source::Keeper)) => self.read_keeper(),
             (sys::EVFILT_WRITE, Some(Source::Client)) => self.flush(fd),
             (sys::EVFILT_WRITE, Some(Source::Keeper)) => self.flush_keeper(),
+            // The windows that follow are told.
+            (sys::EVFILT_READ, Some(Source::Awake)) => self.layout_changed |= self.keeping.heard(),
             (sys::EVFILT_VNODE, _) => self.projects.head_event(&self.kq, fd),
             // A program that told how to resume it ended; once the grace
             // is over, it is forgotten. Nobody joins it any more.
@@ -2161,7 +2168,7 @@ impl Core {
 
     /// What the Sidebar shows, told by this computer's clock.
     fn sidebar(&self) -> layout::Sidebar {
-        layout::Sidebar { clock: seconds(), ..self.layout.sidebar().with_projects(self.projects.revision()) }
+        layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), ..self.layout.sidebar().with_projects(self.projects.revision()) }
     }
 
     /// Notes since when the Agents that changed are as they are now.
