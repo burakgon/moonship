@@ -23,6 +23,12 @@
 //!   it with what they say. What is opened comes back as `Outcome::Open`,
 //!   which the window starts through its opening job; a Terminal, a
 //!   resumed conversation and a browser as their commands.
+//! - **fixed**, from the model chip of a chat that runs:
+//!   `Viewer::hold_agent_picker(view, id, chip)` opens it above the chip,
+//!   with the models and efforts the chat itself offers (`Held`, read anew
+//!   from the chat each time it is drawn or pressed). A choice comes back
+//!   as `Outcome::Talk`, which goes to the chat as its menu's did; a model
+//!   leaves it open, an effort closes it.
 use super::{
     card::{Paint, tint},
     connection::Connection,
@@ -41,6 +47,7 @@ use crate::agents::Agent;
 use crate::models::{Model, effort_label};
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
+use std::cell::RefCell;
 use std::sync::{Arc, mpsc};
 
 /// What is chosen: an account, the model and effort it starts with this
@@ -93,6 +100,78 @@ pub enum Use {
     /// Under "+": what a new tab can be, slim, or wide with the columns of
     /// the account highlighted.
     Open { wide: bool },
+    /// Over the model chip of a chat that runs: its own models and efforts.
+    Fixed,
+}
+
+/// A chat that runs, as *fixed* shows it: who holds it, and its model and
+/// effort with the values it offers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The chat, by its Terminal.
+    pub terminal: u32,
+    /// The agent, where the window knows it; the account's own name; and
+    /// the profile whose plan is read.
+    pub agent: Option<Agent>,
+    pub account: String,
+    pub profile: Option<String>,
+    /// Its model and its effort, where it has them.
+    pub options: [Option<Offered>; 2],
+}
+
+/// An option of a chat: the value that holds, whether it may be changed,
+/// and what it may be.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offered {
+    pub value: String,
+    pub locked: bool,
+    /// Its values: a model's with what the agent says of it.
+    pub choices: Vec<Choice>,
+}
+
+/// The options of a chat, by their ids, in the order of its columns.
+const HELD: [&str; 2] = ["model", "effort"];
+
+impl Held {
+    /// What the chat of `terminal` offers, from its state as the window
+    /// reads it: none where it lets neither its model nor its effort be
+    /// changed.
+    pub fn of(terminal: u32, state: &crate::chat::js::J, agent: Option<Agent>, account: String, profile: Option<String>) -> Option<Self> {
+        let options = HELD.map(|id| {
+            let option = state.arr("options").iter().find(|option| option.str("id") == Some(id))?;
+            let value = option.str("value").unwrap_or_default().to_owned();
+            let choices = option
+                .arr("choices")
+                .iter()
+                .filter_map(|choice| {
+                    let (value, name) = (choice.str("id")?, choice.str("name")?);
+                    let about = if id == "model" { choice.str("about").unwrap_or_default() } else { "" };
+                    Some(Choice { name: name.to_owned(), about: about.to_owned(), value: value.to_owned(), holds: false })
+                })
+                .collect();
+            let mut offered = Offered { value, locked: option.flag("locked"), choices };
+            offered.hold();
+            Some(offered)
+        });
+        let open = options.iter().flatten().any(|option| !option.locked && !option.choices.is_empty());
+        open.then_some(Self { terminal, agent, account, profile, options })
+    }
+
+    /// The values a column shows: of a locked option the one that holds
+    /// alone.
+    fn choices(&self, at: usize) -> Vec<Choice> {
+        let Some(option) = &self.options[at] else { return vec![] };
+        option.choices.iter().filter(|choice| !option.locked || choice.holds).cloned().collect()
+    }
+}
+
+impl Offered {
+    /// Ticks the value that holds.
+    fn hold(&mut self) {
+        for choice in &mut self.choices {
+            choice.holds = choice.value == self.value;
+        }
+    }
 }
 
 /// A start of a profile that the window is asked for: the words its
@@ -121,6 +200,9 @@ pub enum Outcome {
     OpenAs(bool),
     /// The Agents card, where accounts are set up.
     Agents,
+    /// The chat's option of that id takes that value; and whether that
+    /// was the last step, which closes it.
+    Talk(String, String, bool),
 }
 
 /// A row of the agent column.
@@ -248,6 +330,9 @@ const EFFORT: f64 = 150.;
 const CHOOSE: f64 = 640.;
 const SLIM: f64 = 316.;
 const WIDE: f64 = 682.;
+const FIXED: f64 = 404.;
+/// How high the columns of *fixed* are at the least.
+const HELD_HIGH: f64 = 182.;
 const RADIUS: f64 = 13.;
 /// The columns' least height under the composer, so that choosing another
 /// account does not move the card.
@@ -339,6 +424,11 @@ pub struct AgentPicker {
     hover: Option<Part>,
     /// The profiles as the computer tells them now: asked as it opens.
     asked: Option<mpsc::Receiver<Option<Vec<Profile>>>>,
+    /// In *fixed*, the chat as the window last read it; and of its model
+    /// and effort, what was chosen here and not told back by it yet, with
+    /// the value it told before.
+    held: RefCell<Option<Held>>,
+    sent: RefCell<[Option<(String, String)>; 2]>,
 }
 
 impl std::fmt::Debug for AgentPicker {
@@ -397,7 +487,75 @@ impl AgentPicker {
             problem: None,
             hover: None,
             asked: None,
+            held: RefCell::new(None),
+            sent: RefCell::new([None, None]),
         }
+    }
+
+    /// Opens in *fixed* above the model chip `under` of a chat, with what
+    /// the chat offers; asks what its account's plan has left.
+    pub fn hold(view: View, connection: Connection, under: Rect, held: Held) -> Self {
+        let mut this = Self::new(connection, Offers::default(), Use::Fixed, under);
+        let model = held.options[0].as_ref().is_some_and(|option| !option.locked && !option.choices.is_empty());
+        this.column = if model { Column::Model } else { Column::Effort };
+        if let Some(profile) = &held.profile {
+            this.connection.ask_usage(std::slice::from_ref(profile), &view.waker(), false);
+        }
+        *this.held.get_mut() = Some(held);
+        this
+    }
+
+    /// The chat as the window reads it now: a value chosen here holds
+    /// until the chat tells another than it told before.
+    pub fn held_now(&self, mut fresh: Held) {
+        for (at, sent) in self.sent.borrow_mut().iter_mut().enumerate() {
+            let Some((value, was)) = sent.clone() else { continue };
+            match &mut fresh.options[at] {
+                Some(option) if option.value == was => {
+                    option.value = value;
+                    option.hold();
+                }
+                _ => *sent = None,
+            }
+        }
+        *self.held.borrow_mut() = Some(fresh);
+    }
+
+    /// The chat it shows, in *fixed*.
+    pub fn held_terminal(&self) -> Option<u32> {
+        self.held.borrow().as_ref().map(|held| held.terminal)
+    }
+
+    /// The values of the chat's model or effort, in *fixed*.
+    fn held_choices(&self, at: usize) -> Vec<Choice> {
+        self.held.borrow().as_ref().map(|held| held.choices(at)).unwrap_or_default()
+    }
+
+    /// Whether the chat's effort can be chosen after its model.
+    fn effort_open(&self) -> bool {
+        self.held.borrow().as_ref().and_then(|held| held.options[1].as_ref()).is_some_and(|option| !option.locked && !option.choices.is_empty())
+    }
+
+    /// The chat's option at `at` takes `value`, shown at once as the chat
+    /// will tell it back; `last` closes it.
+    fn talk(&mut self, at: usize, value: String, last: bool) -> Outcome {
+        let done = if last { Outcome::Close } else { Outcome::Stay };
+        let Some(option) = self.held.get_mut().as_mut().and_then(|held| held.options[at].as_mut()).filter(|option| !option.locked) else { return Outcome::Stay };
+        if option.value == value || !option.choices.iter().any(|choice| choice.value == value) {
+            return done;
+        }
+        let sent = &mut self.sent.get_mut()[at];
+        let was = sent.take().map_or_else(|| option.value.clone(), |(_, was)| was);
+        *sent = Some((value.clone(), was));
+        option.value.clone_from(&value);
+        option.hold();
+        Outcome::Talk(HELD[at].to_owned(), value, last)
+    }
+
+    /// What the plan of the chat's account has left, as its computer told.
+    fn held_reading(&self) -> Option<Told> {
+        let profile = self.held.borrow().as_ref()?.profile.clone()?;
+        self.connection.reading(&profile)
     }
 
     /// Asks the computer for its profiles as they are now, where it has
@@ -520,6 +678,7 @@ impl AgentPicker {
                 let rule = (!accounts.is_empty() || missing.is_some()).then_some(Line::Rule);
                 self.others().into_iter().map(Line::Row).chain(rule).chain(accounts).chain(missing).collect()
             }
+            Use::Fixed => vec![],
         }
     }
 
@@ -589,11 +748,17 @@ impl AgentPicker {
 
     /// The models of the account highlighted, and the efforts of its model.
     fn model_choices(&self) -> Vec<Choice> {
+        if self.use_ == Use::Fixed {
+            return self.held_choices(0);
+        }
         let Some(profile) = self.account(self.at) else { return vec![] };
         self.models(profile.agent).map(|models| model_choices(&models, &self.model)).unwrap_or_default()
     }
 
     fn effort_choices(&self) -> Vec<Choice> {
+        if self.use_ == Use::Fixed {
+            return self.held_choices(1);
+        }
         let Some(profile) = self.account(self.at) else { return vec![] };
         self.models(profile.agent).map(|models| effort_choices(&models, profile.agent, &self.model, &self.effort)).unwrap_or_default()
     }
@@ -707,6 +872,7 @@ impl AgentPicker {
         match self.use_ {
             Use::Choose => Outcome::Chosen(self.chosen()),
             Use::Open { .. } => self.open_at(),
+            Use::Fixed => Outcome::Stay,
         }
     }
 
@@ -755,6 +921,9 @@ impl AgentPicker {
 
     /// Lays everything out.
     fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
+        if self.use_ == Use::Fixed {
+            return self.lay_out_held(size, scale);
+        }
         let px = |n: f64| (n * scale).round() as i32;
         let (wide, high) = (size.0 as i32, size.1 as i32);
         let margin = px(if wide < px(460.) { 8. } else { 12. });
@@ -813,20 +982,8 @@ impl AgentPicker {
             let input = Rect { x: line.x + px(16.) + label + px(10.), y: line.y + (line.height - px(26.)) / 2, width: 0, height: px(26.) };
             let input = Rect { width: (line.x + line.width - px(12.) - own - input.x).max(px(40.)), ..input };
             layout.arguments = Some((line, input));
-            let option_rows = |column: Rect, choices: Vec<Choice>| {
-                let mut y = column.y + px(PAD + HEADING);
-                choices
-                    .into_iter()
-                    .map(|choice| {
-                        let r = Rect { x: column.x + px(PAD), y, width: column.width - px(2. * PAD), height: px(OPTION) };
-                        y += px(OPTION + GAP);
-                        (choice, r)
-                    })
-                    .filter(|(_, r)| r.y + r.height <= column.y + column.height)
-                    .collect()
-            };
-            layout.models = option_rows(model, self.model_choices());
-            layout.efforts = option_rows(effort, self.effort_choices());
+            layout.models = option_rows(model, self.model_choices(), scale);
+            layout.efforts = option_rows(effort, self.effort_choices(), scale);
             (layout.model, layout.effort) = (Some(model), Some(effort));
         }
         let column = layout.agent;
@@ -873,6 +1030,41 @@ impl AgentPicker {
         layout
     }
 
+    /// *fixed*: a head that says whose chat it is, the model and effort
+    /// columns, and the meters of its plan at the foot where it told them;
+    /// its bottom 8 points over the chip, flush with its left edge.
+    fn lay_out_held(&self, size: (usize, usize), scale: f64) -> Layout {
+        let px = |n: f64| (n * scale).round() as i32;
+        let (wide, high) = (size.0 as i32, size.1 as i32);
+        let margin = px(8.);
+        let (models, efforts) = (self.model_choices(), self.effort_choices());
+        let effort_column = self.held.borrow().as_ref().is_some_and(|held| held.options[1].is_some());
+        let width = px(FIXED).min((wide - 2 * margin).max(0));
+        let most = models.len().max(efforts.len()).max(OPTIONS) as i32;
+        let middle = (px(PAD + HEADING) + px(OPTION + GAP) * most + px(PAD)).max(px(HELD_HIGH));
+        let foot = if meters_of(self.held_reading().as_ref()) { px(FOOT) } else { 0 };
+        let height = px(FIND) + middle + foot;
+        let x = self.under.x.min(wide - margin - width).max(margin);
+        let above = self.under.y - px(8.) - height;
+        let y = if above >= margin { above } else { (self.under.y + self.under.height + px(6.)).min(high - margin - height).max(margin) };
+        let card = Rect { x, y, width, height };
+        let head = Rect { height: px(FIND), ..card };
+        let top = head.y + head.height;
+        let effort = effort_column.then(|| Rect { x: card.x + card.width - px(EFFORT), y: top, width: px(EFFORT), height: middle });
+        let model = Rect { x: card.x, y: top, width: effort.map_or(card.width, |effort| effort.x - card.x), height: middle };
+        Layout {
+            card,
+            head,
+            agent: Rect { width: 0, ..model },
+            models: option_rows(model, models, scale),
+            efforts: effort.map(|effort| option_rows(effort, efforts, scale)).unwrap_or_default(),
+            model: Some(model),
+            effort,
+            foot: Rect { y: card.y + card.height - foot, height: foot, ..card },
+            ..Layout::default()
+        }
+    }
+
     /// The most rows the model or effort column of any account takes.
     fn most_options(&self) -> usize {
         let mut most = 0;
@@ -898,6 +1090,12 @@ impl AgentPicker {
     }
 
     fn part_at(&self, layout: &Layout, x: f64, y: f64, scale: f64) -> Option<Part> {
+        if self.use_ == Use::Fixed {
+            if let Some((choice, _)) = layout.models.iter().find(|(_, r)| r.contains(x, y)) {
+                return Some(Part::Model(choice.value.clone()));
+            }
+            return layout.efforts.iter().find(|(_, r)| r.contains(x, y)).map(|(choice, _)| Part::Effort(choice.value.clone()));
+        }
         if layout.head.contains(x, y) {
             return Some(Part::Find);
         }
@@ -937,6 +1135,10 @@ impl AgentPicker {
 
     /// The columns the arrows move between.
     fn columns_in_use(&self) -> Vec<Column> {
+        if self.use_ == Use::Fixed {
+            let open = |at: usize| self.held.borrow().as_ref().and_then(|held| held.options[at].as_ref()).is_some_and(|option| !option.locked && !option.choices.is_empty());
+            return [(Column::Model, open(0)), (Column::Effort, open(1))].into_iter().filter(|(_, open)| *open).map(|(column, _)| column).collect();
+        }
         let mut columns = vec![Column::Agent];
         if !self.model_choices().is_empty() {
             columns.push(Column::Model);
@@ -952,13 +1154,20 @@ impl AgentPicker {
     fn changed(&self) -> Outcome {
         match self.use_ {
             Use::Choose => Outcome::Chosen(self.chosen()),
-            Use::Open { .. } => Outcome::Stay,
+            Use::Open { .. } | Use::Fixed => Outcome::Stay,
         }
     }
 
     /// ↑ or ↓ in the column that has the highlight: what it reaches is
     /// chosen at once.
     fn step(&mut self, by: isize) -> Outcome {
+        if self.use_ == Use::Fixed {
+            let at = usize::from(self.column == Column::Effort);
+            let choices = self.held_choices(at);
+            let now = choices.iter().position(|choice| choice.holds).unwrap_or(0) as isize;
+            let Some(choice) = choices.get((now + by).clamp(0, choices.len() as isize - 1) as usize) else { return Outcome::Stay };
+            return self.talk(at, choice.value.clone(), false);
+        }
         match self.column {
             Column::Agent => {
                 let rows = self.rows();
@@ -991,6 +1200,7 @@ impl AgentPicker {
                 self.found_top = self.found_top.min(self.found_at).max((self.found_at + 1).saturating_sub(room));
                 outcome
             }
+            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Copy if self.use_ == Use::Fixed => Outcome::Stay,
             Event::Text(words) | Event::Paste(words) => {
                 let pasted = matches!(event, Event::Paste(_));
                 if self.in_arguments {
@@ -1027,6 +1237,9 @@ impl AgentPicker {
     }
 
     fn key(&mut self, view: View, key: &desktop::window::Key) -> Outcome {
+        if self.use_ == Use::Fixed {
+            return self.key_held(key);
+        }
         if key.composing {
             let field = if self.in_arguments { &mut self.arguments } else { &mut self.find };
             let changed = field.edit_key(view, key);
@@ -1125,6 +1338,32 @@ impl AgentPicker {
         }
     }
 
+    /// The keys of *fixed*: ↑ ↓ choose in the column that has the
+    /// highlight, → ← go between the columns, Return and Esc close.
+    fn key_held(&mut self, key: &desktop::window::Key) -> Outcome {
+        const RETURN: u16 = 0x24;
+        const ENTER: u16 = 0x4c;
+        const ESCAPE: u16 = 0x35;
+        const LEFT: u16 = 0x7b;
+        const RIGHT: u16 = 0x7c;
+        const DOWN: u16 = 0x7d;
+        const UP: u16 = 0x7e;
+        let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+        match (key.code, held) {
+            (UP, 0) => self.step(-1),
+            (DOWN, 0) => self.step(1),
+            (LEFT | RIGHT, 0) => {
+                let columns = self.columns_in_use();
+                if let Some(&to) = columns.get(usize::from(key.code == RIGHT)).filter(|_| columns.len() > 1) {
+                    self.column = to;
+                }
+                Outcome::Stay
+            }
+            (RETURN | ENTER | ESCAPE, _) if !key.repeat => Outcome::Close,
+            _ => Outcome::Stay,
+        }
+    }
+
     fn mouse(&mut self, mouse: &desktop::window::Mouse, layout: &Layout, scale: f64) -> Outcome {
         let part = self.part_at(layout, mouse.x, mouse.y, scale);
         match mouse.kind {
@@ -1138,6 +1377,19 @@ impl AgentPicker {
                 Outcome::Stay
             }
             MouseKind::Down if !layout.card.contains(mouse.x, mouse.y) => Outcome::Close,
+            // In *fixed* a model is the first step, an effort the last.
+            MouseKind::Down if mouse.button == 0 && self.use_ == Use::Fixed => match part {
+                Some(Part::Model(value)) => {
+                    self.column = Column::Model;
+                    let last = !self.effort_open();
+                    self.talk(0, value, last)
+                }
+                Some(Part::Effort(value)) => {
+                    self.column = Column::Effort;
+                    self.talk(1, value, true)
+                }
+                _ => Outcome::Stay,
+            },
             // A right press on an account under "+" widens it, as its › does.
             MouseKind::Down if mouse.button == 1 => match part {
                 Some(Part::Row(row) | Part::Go(row)) if self.opens() && matches!(row, Row::Account(_)) => self.widen_on(row),
@@ -1206,6 +1458,7 @@ impl AgentPicker {
                 self.go_to(row);
                 self.open_at()
             }
+            (Use::Fixed, _) => Outcome::Stay,
         }
     }
 
@@ -1222,6 +1475,10 @@ impl AgentPicker {
         let c = &theme.chrome;
         frame(layout.card, scale, theme, marks);
         let mut p = Paint { marks, scale };
+        if self.use_ == Use::Fixed {
+            self.draw_held(&mut p, theme, &layout);
+            return None;
+        }
         let rule = p.px(0.5).max(1);
         // The head: what is looked for.
         p.sized(Rect { x: layout.card.x + p.px(14.), width: p.px(16.), ..layout.head }, Icon::Search, 16., c.tertiary);
@@ -1321,6 +1578,65 @@ impl AgentPicker {
             p.text(Rect { x: x + after, width: room.width - after, ..room }, &own, Style::Code, Align::Start, c.tertiary);
         }
         caret
+    }
+
+    /// *fixed*: whose chat it is, its plan's name at the end; its model and
+    /// effort; what its plan has left.
+    fn draw_held(&self, p: &mut Paint<'_, '_>, theme: &Theme, layout: &Layout) {
+        let c = &theme.chrome;
+        let rule = p.px(0.5).max(1);
+        let head = layout.head;
+        let (agent, account) = self.held.borrow().as_ref().map(|held| (held.agent, held.account.clone())).unwrap_or_default();
+        let mut x = head.x + p.px(14.);
+        let mut end = head.x + head.width - p.px(14.);
+        if let Some(plan) = self.plan() {
+            let wide = p.px(Style::Message.wide(&plan)) + 1;
+            p.text(Rect { x: end - wide, width: wide, ..head }, &plan, Style::Message, Align::End, c.tertiary);
+            end -= wide + p.px(12.);
+        }
+        if let Some(agent) = agent {
+            marks::tile(p, Rect { x, y: head.y + (head.height - p.px(20.)) / 2, width: p.px(20.), height: p.px(20.) }, Some(agent), theme);
+            x += p.px(20. + 10.);
+        }
+        let name = agent.map_or("Model and effort", Agent::title);
+        let wide = p.px(Style::Title.wide(name)) + 1;
+        p.text(Rect { x, width: wide.min(end - x), ..head }, name, Style::Title, Align::Start, c.label);
+        if !account.is_empty() && end - x > wide + p.px(8. + 12.) {
+            let x = x + wide + p.px(8.);
+            p.text(Rect { x, width: end - x, ..head }, &account, Style::Cell, Align::Start, c.secondary);
+        }
+        p.fill(Rect { y: head.y + head.height - rule, height: rule, ..head }, 0., c.rule);
+        let heading = |p: &mut Paint<'_, '_>, column: Rect, words: &str| {
+            let r = Rect { x: column.x + p.px(PAD + 10.), y: column.y + p.px(PAD), width: column.width - p.px(2. * (PAD + 10.)), height: p.px(HEADING) };
+            p.text(r, words, Style::Caption, Align::Start, c.tertiary);
+        };
+        if let Some(model) = layout.model {
+            heading(p, model, "MODEL");
+        }
+        if let Some(effort) = layout.effort {
+            p.fill(Rect { width: rule, ..effort }, 0., c.rule);
+            heading(p, effort, "EFFORT");
+        }
+        for (choices, column) in [(&layout.models, Column::Model), (&layout.efforts, Column::Effort)] {
+            for (choice, r) in choices {
+                let part = if column == Column::Model { Part::Model(choice.value.clone()) } else { Part::Effort(choice.value.clone()) };
+                draw_option(p, theme, *r, choice, self.column == column, self.hover.as_ref() == Some(&part));
+            }
+        }
+        if layout.foot.height > 0 {
+            p.fill(Rect { height: rule, ..layout.foot }, 0., c.rule);
+            let x = layout.foot.x + p.px(14.);
+            draw_meters(p, theme, Rect { x, width: layout.foot.x + layout.foot.width - p.px(14.) - x, ..layout.foot }, self.held_reading().as_ref());
+        }
+    }
+
+    /// The name of the plan of the chat's account, where its agent told
+    /// one: "Max plan".
+    fn plan(&self) -> Option<String> {
+        match self.held_reading() {
+            Some(Told::Left(usage, _)) if !usage.plan.trim().is_empty() => Some(format!("{} plan", usage.plan.trim())),
+            _ => None,
+        }
     }
 
     /// A row of the agent column, or of what typing found.
@@ -1495,10 +1811,14 @@ impl AgentPicker {
     /// What it shows, as the window's tests read it.
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
         let layout = self.lay_out(size, scale);
+        if self.use_ == Use::Fixed {
+            return self.describe_held(&layout);
+        }
         let use_ = match self.use_ {
             Use::Choose => "choose",
             Use::Open { wide: false } => "open",
             Use::Open { wide: true } => "open wide",
+            Use::Fixed => "fixed",
         };
         let mut out = format!("agent-picker {use_} {} {}{}\n", layout.card, self.connection.name(), if layout.stacked { " stacked" } else { "" });
         out += &format!("picker-find field {}{}{} | {}\n", layout.field, self.find.describe(), if self.in_arguments { "" } else { " focused" }, self.find.value);
@@ -1549,11 +1869,7 @@ impl AgentPicker {
             if let Some(r) = layout.add {
                 out += &format!("button picker-add {r}\n");
             }
-            for (name, choices) in [("model", &layout.models), ("effort", &layout.efforts)] {
-                for (at, (choice, r)) in choices.iter().enumerate() {
-                    out += &format!("picker-{name} {at} {r} {}{}\n", if choice.holds { "chosen " } else { "" }, choice.name);
-                }
-            }
+            out += &describe_options(&layout);
             if let Some((_, field)) = layout.arguments.filter(|_| self.takes_arguments()) {
                 let own = self.own_arguments().map(|own| format!(" | after {own}")).unwrap_or_default();
                 out += &format!("picker-arguments field {field}{}{} | {}{own}\n", self.arguments.describe(), if self.in_arguments { " focused" } else { "" }, self.arguments.value);
@@ -1581,6 +1897,24 @@ impl AgentPicker {
         out
     }
 
+    /// *fixed* in words: whose chat, its model and effort, its plan's
+    /// meters.
+    fn describe_held(&self, layout: &Layout) -> String {
+        let held = self.held.borrow();
+        let (terminal, agent, account) = held.as_ref().map(|held| (held.terminal, held.agent, held.account.as_str())).unwrap_or_default();
+        let mut out = format!("agent-picker fixed {} {}\n", layout.card, self.connection.name());
+        out += &format!("picker-held {terminal} {} | {account} | {}\n", agent.map_or("-", Agent::title), self.plan().unwrap_or_default());
+        out += &format!("picker-keys {}\n", if self.column == Column::Effort { "effort" } else { "model" });
+        out += &describe_options(layout);
+        if let Some(Told::Left(usage, _)) = self.held_reading().filter(|_| layout.foot.height > 0) {
+            for window in &usage.windows {
+                let (left, tone) = new_tab::left_of(window);
+                out += &format!("picker-meter {} {left}% {}\n", short_name(window), format!("{tone:?}").to_lowercase());
+            }
+        }
+        out
+    }
+
     /// A row in words: its name, and what it has left or its key.
     fn row_words(&self, row: Row) -> String {
         let key = |key: &str| format!(" | {}", super::finder::shortcut(key, modifiers::COMMAND));
@@ -1591,6 +1925,39 @@ impl AgentPicker {
             row => self.name_of(row),
         }
     }
+}
+
+/// The model and effort columns in words: each value, the one that holds
+/// chosen, and what the agent says of a model after it.
+fn describe_options(layout: &Layout) -> String {
+    let mut out = String::new();
+    for (name, choices) in [("model", &layout.models), ("effort", &layout.efforts)] {
+        for (at, (choice, r)) in choices.iter().enumerate() {
+            let about = if choice.about.is_empty() { String::new() } else { format!(" | {}", choice.about) };
+            out += &format!("picker-{name} {at} {r} {}{}{about}\n", if choice.holds { "chosen " } else { "" }, choice.name);
+        }
+    }
+    out
+}
+
+/// The rows of a model or effort column, as many as it has room for.
+fn option_rows(column: Rect, choices: Vec<Choice>, scale: f64) -> Vec<(Choice, Rect)> {
+    let px = |n: f64| (n * scale).round() as i32;
+    let mut y = column.y + px(PAD + HEADING);
+    choices
+        .into_iter()
+        .map(|choice| {
+            let r = Rect { x: column.x + px(PAD), y, width: column.width - px(2. * PAD), height: px(OPTION) };
+            y += px(OPTION + GAP);
+            (choice, r)
+        })
+        .filter(|(_, r)| r.y + r.height <= column.y + column.height)
+        .collect()
+}
+
+/// Whether a reading has windows to show as meters.
+fn meters_of(told: Option<&Told>) -> bool {
+    matches!(told, Some(Told::Left(usage, _)) if !usage.windows.is_empty())
 }
 
 /// What a row has left, after its name in the window's description.
@@ -1732,6 +2099,28 @@ mod tests {
         let agy = [model("flash", "Flash", &["low", "high"], "high"), model("pro", "Pro", &["medium"], "")];
         assert_eq!(effort_after(&agy, Agent::Antigravity, "flash", "medium"), "high");
         assert_eq!(effort_after(&agy, Agent::Antigravity, "pro", "high"), "medium");
+    }
+
+    #[test]
+    fn a_chat_offers_its_own_models_and_efforts_and_nothing_where_both_are_locked() {
+        let state = |locked: &str| {
+            crate::chat::js::J::parse(&format!(
+                r#"{{"options":[{{"id":"model","value":"opus","locked":{locked},"choices":[{{"id":"opus","name":"Opus 5.5","about":"Most capable"}},{{"id":"haiku","name":"Haiku 5.5"}}]}},{{"id":"effort","value":"high","choices":[{{"id":"low","name":"Low","about":"Quick"}},{{"id":"high","name":"High"}}]}},{{"id":"mode","value":"plan","choices":[]}}]}}"#
+            ))
+            .unwrap()
+        };
+        let held = Held::of(3, &state("false"), Some(Agent::Claude), "Work".into(), Some("claude@work".into())).unwrap();
+        let said = |choices: Vec<Choice>| choices.into_iter().map(|choice| format!("{}{}{}", if choice.holds { "*" } else { "" }, choice.name, if choice.about.is_empty() { String::new() } else { format!(" | {}", choice.about) })).collect::<Vec<_>>();
+        // What the agent says of a model follows it; of an effort, nothing.
+        assert_eq!(said(held.choices(0)), ["*Opus 5.5 | Most capable", "Haiku 5.5"]);
+        assert_eq!(said(held.choices(1)), ["Low", "*High"]);
+        // A model it may not change shows the one it has alone.
+        let locked = Held::of(3, &state("true"), None, String::new(), None).unwrap();
+        assert_eq!(said(locked.choices(0)), ["*Opus 5.5 | Most capable"]);
+        // Neither to change, or no options at all: nothing to open.
+        let none = crate::chat::js::J::parse(r#"{"options":[{"id":"model","value":"opus","locked":true,"choices":[{"id":"opus","name":"Opus 5.5"}]},{"id":"mode","value":"plan","choices":[{"id":"plan","name":"Plan"}]}]}"#).unwrap();
+        assert!(Held::of(3, &none, None, String::new(), None).is_none());
+        assert!(Held::of(3, &crate::chat::js::J::parse("{}").unwrap(), None, String::new(), None).is_none());
     }
 
     #[test]

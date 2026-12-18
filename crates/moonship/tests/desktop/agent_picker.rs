@@ -200,3 +200,86 @@ fn typing_finds_accounts_and_models_by_letters_in_order_and_return_chooses_the_f
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagent-picker "));
 }
+
+/// Claude Code on this computer as its chat stand-in, and Work, whose
+/// program is the chat stand-in for a chat and the plan's for what the
+/// window asks of its plan; a Terminal in Orbit, a folder Claude Code
+/// trusts.
+fn work_chat(host: &Client) -> App {
+    install_in(host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
+    let (usage, chat) = (host.0.join("usage-claude"), host.0.join(".local/bin/claude"));
+    let wrapper = format!("#!/bin/sh\ncase \" $* \" in *' --no-session-persistence '*) exec '{}' \"$@\";; esac\nexec '{}' \"$@\"\n", usage.display(), chat.display());
+    install_in(host, "work-claude", &wrapper);
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\n", host.0.join("work-claude").display())).unwrap();
+    terminal_in(host, "Orbit", "Shell");
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
+    app.ask("focus in");
+    app
+}
+
+/// What the model chip of the chat in front says: its model, its effort,
+/// who holds it and what that plan has left, as the chat and the window
+/// know them.
+fn model_chip(app: &mut App) -> String {
+    line(app, "talk-dock model ").splitn(7, ' ').nth(6).unwrap_or_default().to_owned()
+}
+
+#[test]
+fn a_chats_model_chip_names_its_account_and_opens_the_picker_on_the_chats_own_models_efforts_and_plan() {
+    let host = Client::new();
+    let mut app = work_chat(&host);
+    // Work, opened from "+" as a chat.
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+    app.click("picker-open-as chat");
+    until(|| line(&mut app, "picker-open-as chat ").ends_with(" chosen"));
+    app.pick("Claude Code · Work");
+    see(&mut app, "\ntalk-dock model ");
+    let id = line(&mut app, "talk-composer ").split(' ').nth(1).unwrap_or_default().to_owned();
+    until(|| host.ok(&["layout"]).lines().any(|line| line == format!("profile {id} claude@work")));
+    // Its chip: the model, its effort, the account and what its plan has
+    // left, in its tone.
+    until(|| model_chip(&mut app).contains(" | Claude Code · Work | ") && !model_chip(&mut app).ends_with(" | -"));
+    let chip = model_chip(&mut app);
+    assert!(chip.ends_with("% warning") || chip.ends_with("% plain"), "{chip}");
+    // Its picker: whose chat and its plan; the chat's own models and
+    // efforts, the one it holds ticked; what each window has left.
+    app.click("talk-dock model");
+    see(&mut app, "\nagent-picker fixed ");
+    reads(&mut app, "picker-held ", &format!("picker-held {id} Claude Code | Work | Max plan"));
+    see(&mut app, "\npicker-meter Week ");
+    see(&mut app, "\npicker-keys model\n");
+    // What the agent says of a model follows its name.
+    assert_eq!(column(&mut app, "model"), ["*Default (recommended) | Opus 5.5 · For complex work and everyday tasks", "Haiku 5.5 | Fastest for quick answers"]);
+    assert!(column(&mut app, "effort").iter().any(|effort| effort == "Max"), "{:?}", column(&mut app, "effort"));
+    maybe_save_frame(&mut app, &host.0, "fixed");
+    // ↓ chooses the next model at once: the chat takes it, and the picker
+    // stays, with the efforts of that model as the chat tells them.
+    send_key(&mut app, DOWN, 0);
+    until(|| model_chip(&mut app).starts_with("Haiku 5.5 | "));
+    see(&mut app, "\nagent-picker fixed ");
+    until(|| !column(&mut app, "effort").iter().any(|effort| effort.trim_start_matches('*') == "Max"));
+    // → goes to the efforts, ← back; a press on an effort is the last
+    // step: the chat takes it, and the picker goes.
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys effort\n");
+    send_key(&mut app, LEFT, 0);
+    see(&mut app, "\npicker-keys model\n");
+    let high = column(&mut app, "effort").iter().position(|effort| effort.trim_start_matches('*') == "High").unwrap_or_else(|| panic!("{}", app.scene()));
+    app.click(&format!("picker-effort {high}"));
+    until(|| !app.scene().contains("\nagent-picker "));
+    until(|| model_chip(&mut app).starts_with("Haiku 5.5 | High | "));
+    // Esc and Return put it away and choose nothing.
+    for key in [ESCAPE, RETURN] {
+        app.click("talk-dock model");
+        see(&mut app, "\nagent-picker fixed ");
+        send_key(&mut app, key, 0);
+        until(|| !app.scene().contains("\nagent-picker "));
+    }
+    assert!(model_chip(&mut app).starts_with("Haiku 5.5 | High | "), "{}", model_chip(&mut app));
+}

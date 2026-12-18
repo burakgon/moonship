@@ -1571,6 +1571,7 @@ impl Viewer {
                     super::talk::Want::Show(path) => self.show_file(&path),
                     super::talk::Want::Changes => self.toggle_changes(view),
                     super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
+                    super::talk::Want::Menu(id, option, under) if option == "model" => self.hold_agent_picker(view, id, under),
                     super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
                     super::talk::Want::Terminal(id) => self.show_form(view, id, false),
                     super::talk::Want::Choose => {

@@ -2,7 +2,7 @@
 //! chooses on, and where what is chosen or opened on it goes. How each use
 //! opens it is written at the head of `app/agent_picker.rs`.
 use super::*;
-use crate::app::agent_picker::{AgentPicker, Chosen, Offers, Outcome, Start, Use};
+use crate::app::agent_picker::{AgentPicker, Chosen, Held, Offers, Outcome, Start, Use};
 
 impl Viewer {
     /// Opens the picker in *choose*, as the composer of new work does:
@@ -38,6 +38,44 @@ impl Viewer {
         self.forget_pointer(view);
     }
 
+    /// Opens the picker in *fixed* above the model chip `chip` of the chat
+    /// of `id` in front, with the models and efforts it offers; nothing
+    /// where it lets neither be changed.
+    pub(super) fn hold_agent_picker(&mut self, view: View, id: u32, chip: Rect) {
+        view.request_frame();
+        let Some(held) = self.held_of(id) else { return };
+        self.finding = None;
+        self.agent_picker = Some(AgentPicker::hold(view, self.connection.clone(), chip, held));
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    /// The chat of `id` on the computer in front as *fixed* shows it: its
+    /// options as it tells them, and the account its Terminal runs, where
+    /// the window knows it.
+    fn held_of(&self, id: u32) -> Option<Held> {
+        let state = self.talks.options(&self.connection, id)?;
+        let bar = self.bar.as_ref()?;
+        let profile = bar.profile_of(id);
+        let agent = profile.map(|profile| profile.agent).or_else(|| bar.agent_in(id));
+        Held::of(id, &state, agent, profile.map(|profile| profile.name.clone()).unwrap_or_default(), profile.map(|profile| profile.id.clone()))
+    }
+
+    /// Reads the chat *fixed* shows anew: whether it is still the chat in
+    /// front, on the same computer, offering something.
+    fn hold_still(&self) -> bool {
+        let Some(picker) = &self.agent_picker else { return false };
+        let Some(id) = picker.held_terminal() else { return true };
+        let front = picker.connection.same(&self.connection) && self.bar.as_ref().and_then(Bar::selection) == Some(id);
+        match self.held_of(id).filter(|_| front) {
+            Some(held) => {
+                picker.held_now(held);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// What can be chosen on a computer, as its list tells it.
     fn offers_of(&self, connection: &Connection) -> Offers {
         let bar = if self.connection.same(connection) { self.bar.as_ref() } else { self.fleet.bar(connection) };
@@ -70,6 +108,11 @@ impl Viewer {
     }
 
     pub(super) fn agent_picker_input(&mut self, view: View, event: &Event) -> bool {
+        // The chat of *fixed* goes with another chat or computer in front.
+        if self.agent_picker.is_some() && !self.hold_still() {
+            self.close_agent_picker(view);
+            return false;
+        }
         let Some(picker) = &mut self.agent_picker else { return false };
         // What "+" offers is of the computer in front.
         if matches!(picker.use_, Use::Open { .. }) && !picker.connection.same(&self.connection) {
@@ -128,6 +171,14 @@ impl Viewer {
                 self.close_agent_picker(view);
                 self.open_agents_card(view);
             }
+            Outcome::Talk(option, value, last) => {
+                if let Some(id) = self.agent_picker.as_ref().and_then(AgentPicker::held_terminal) {
+                    self.talks.choose(&self.connection, id, &option, &value);
+                }
+                if last {
+                    self.close_agent_picker(view);
+                }
+            }
         }
         true
     }
@@ -150,6 +201,9 @@ impl Viewer {
     }
 
     pub(super) fn draw_agent_picker(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        if !self.hold_still() {
+            return;
+        }
         if let Some(picker) = &self.agent_picker
             && let Some(at) = picker.draw(self.size, self.glyphs.scale, &self.theme, over)
         {
@@ -158,6 +212,9 @@ impl Viewer {
     }
 
     pub(super) fn describe_agent_picker(&self) -> String {
+        if !self.hold_still() {
+            return String::new();
+        }
         self.agent_picker.as_ref().map(|picker| picker.describe(self.size, self.glyphs.scale)).unwrap_or_default()
     }
 }
