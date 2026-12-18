@@ -1320,30 +1320,42 @@ fn atlas(host: &Client, git: bool) {
     }
 }
 
-/// A window of a computer with no project: its first shell closed, and
-/// the home folder that made a project forgotten. The page stays, asking
-/// for a folder.
+/// The window of a new library: no shell is opened, and the page asks for
+/// a folder.
 fn first_run(host: &Client) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    // Closed once the window has it in front, not while it is opening.
-    let mut first = None;
-    until(|| {
-        let scene = app.scene();
-        first = scene.lines().find_map(|l| l.strip_prefix("pane ")).and_then(|l| l.split(' ').next()).map(str::to_owned);
-        first.is_some() && !scene.contains("\nopening ")
-    });
-    host.ok(&["close", &first.unwrap()]);
     see(&mut app, "new-workspace page ");
-    until(|| chip(&mut app, "project") == "Home");
-    let list = host.ok(&["projects", "list"]);
-    let ids = list.split(r#""id":""#).skip(1).filter_map(|rest| rest.split('"').next()).filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
-    for id in ids {
-        host.ok(&["projects", "forget", id]);
-    }
     until(|| chip(&mut app, "project") == "Choose a folder…");
-    assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
     app
+}
+
+#[test]
+fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which_is_a_project_then() {
+    let host = Client::new();
+    let mut app = first_run(&host);
+    // Nothing was started, nothing was made a project; the page's foot
+    // says where a shell is.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(!scene.contains("\npane ") && !scene.contains("\nbutton start-folder "), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(" ⌘T opens a Terminal in your home folder")), "{scene}");
+    assert_eq!(host.ok(&["layout"]), "");
+    assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
+    // ⌘T, as the keyboard sends it: the shell in the home folder, which is
+    // a project from then on.
+    for kind in ["down", "up"] {
+        app.ask(&format!("key {kind} 11 100000 74 74 54"));
+    }
+    until(|| app.scene().contains("\npane ") && !app.scene().contains("new-workspace page "));
+    let terminal = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("tab ")).map(str::to_owned).unwrap();
+    assert_terminal_folder(&host, &terminal, ".");
+    until(|| host.ok(&["projects", "list"]).matches(r#""project":"#).count() == 1);
+    // Closed, the page stands on it, and says no more of ⌘T.
+    host.ok(&["close", &terminal]);
+    see(&mut app, "new-workspace page ");
+    until(|| chip(&mut app, "project") != "Choose a folder…");
+    assert!(!app.scene().contains("\nnew-shell "), "{}", app.scene());
 }
 
 #[test]
