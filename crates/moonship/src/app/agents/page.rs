@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 /// Sizes, in points, as the mock-up has them.
 const WIDE: f64 = 900.;
-const HIGH: f64 = 610.;
+const HIGH: f64 = 660.;
 const MARGIN: f64 = 24.;
 const LEAST: f64 = 560.;
 const HEAD: f64 = 56.;
@@ -857,11 +857,12 @@ impl Agents {
             if path.is_empty() {
                 parts.push((Part::Words("As it is installed".to_owned(), Ink::Secondary, Style::Quiet), Rect { width: room, ..row }));
             } else if room - how_w >= px(90.) {
+                // How it was installed at the right, beside Change….
                 let path = fit_path(&path, Style::Mono, room - how_w, scale);
                 let path_w = wide(Style::Mono, &path, scale).min(room - how_w);
                 parts.push((Part::Words(path, Ink::Label, Style::Mono), Rect { width: path_w, ..row }));
                 if !how.is_empty() {
-                    parts.push((Part::Words(how.to_owned(), Ink::Tertiary, Style::Message), Rect { x: row.x + path_w + px(12.), width: how_w - px(12.), ..row }));
+                    parts.push((Part::Words(how.to_owned(), Ink::Tertiary, Style::Message), Rect { x: end - (how_w - px(12.)), width: how_w - px(12.), ..row }));
                 }
             } else {
                 parts.push((Part::Words(fit_path(&path, Style::Mono, room, scale), Ink::Label, Style::Mono), Rect { width: room, ..row }));
@@ -979,6 +980,13 @@ impl Agents {
     fn controls(&self, layout: &Layout) -> Vec<Spot> {
         let mut controls: Vec<Spot> = layout.parts.iter().chain(&layout.foot).filter_map(|(part, _)| part.spot()).collect();
         controls.dedup();
+        // A variable's × is drawn first, to be found first under the
+        // pointer; the keys come to its chip first.
+        for at in 1..controls.len() {
+            if matches!((&controls[at - 1], &controls[at]), (Spot::Unset(cross), Spot::Chip(chip)) if cross == chip) {
+                controls.swap(at - 1, at);
+            }
+        }
         controls
     }
 
@@ -1080,6 +1088,42 @@ impl Agents {
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+        let outcome = self.take(view, event, size, scale);
+        // What a key or a press put the focus on, or opened, is scrolled
+        // into the detail's view.
+        if matches!(event, Event::Key(_)) || matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down) {
+            self.show_focus(size, scale);
+        }
+        outcome
+    }
+
+    /// Scrolls the detail so that the part with the focus is in its view,
+    /// with what is said under it.
+    fn show_focus(&mut self, size: (usize, usize), scale: f64) {
+        let Some(spot) = self.focus.clone() else { return };
+        let layout = self.lay_out(size, scale);
+        if layout.foot.iter().any(|(part, _)| part.spot().as_ref() == Some(&spot)) {
+            return;
+        }
+        let Some(at) = layout.parts.iter().position(|(part, _)| part.spot().as_ref() == Some(&spot)) else { return };
+        let r = layout.parts[at].1;
+        // A refusal or a note right under it goes with it.
+        let below = layout.parts[at + 1..].iter().take(3).filter(|(part, _)| matches!(part, Part::Words(..))).map(|(_, r)| r.y + r.height).filter(|end| *end - (r.y + r.height) < (48. * scale) as i32).max();
+        let (top, bottom) = (r.y, below.unwrap_or(r.y + r.height).max(r.y + r.height));
+        let view = layout.detail_view;
+        let pad = (8. * scale).round() as i32;
+        let by = if bottom + pad > view.y + view.height {
+            f64::from(bottom + pad - (view.y + view.height)) / scale
+        } else if top - pad < view.y {
+            -f64::from(view.y - (top - pad)) / scale
+        } else {
+            return;
+        };
+        let room = f64::from((layout.detail_full - (layout.detail_view.height - (18. * scale) as i32)).max(0)) / scale;
+        self.detail_top = (self.detail_top + by).clamp(0., room);
+    }
+
+    fn take(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let waker = view.waker();
         let layout = self.lay_out(size, scale);
@@ -1509,7 +1553,11 @@ impl Agents {
                 }
                 Part::Cross(name) => {
                     let spot = Spot::Unset(name.clone());
-                    let ink = if lit(&spot) && !self.held(&spot) { c.label } else { c.tertiary };
+                    if focused(&spot) {
+                        let around = Rect { x: r.x, y: r.y + p.px(3.), width: r.width - p.px(4.), height: r.height - p.px(6.) };
+                        card::ring(&mut p, around, 6., theme);
+                    }
+                    let ink = if (lit(&spot) || focused(&spot)) && !self.held(&spot) { c.label } else { c.tertiary };
                     p.sized(Rect { x: r.x + p.px(4.), width: p.px(10.), ..*r }, Icon::Close, 9., ink);
                 }
                 Part::Plus(spot, words) => {

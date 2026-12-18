@@ -983,6 +983,11 @@ fn a_profiles_program_and_each_of_its_variables_are_changed_alone_on_its_compute
     settled(&mut app);
     app.click("button agents-add-variable local.claude@work");
     holds(&mut app, "agents-field variable-name ", " focused");
+    // In the detail's view, above the foot.
+    let number = |line: &str, at: usize| line.split(' ').nth(at).and_then(|n| n.parse::<i32>().ok()).unwrap();
+    let field = line(&mut app, "agents-field variable-name ");
+    let foot = line(&mut app, "button agents-duplicate local.claude@work ");
+    assert!(number(&field, 3) + number(&field, 5) + 16 <= number(&foot, 4), "{field} {foot}");
     app.ask("commit HTTPS_PROXY");
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-field variable ", " focused");
