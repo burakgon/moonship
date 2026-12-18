@@ -8183,6 +8183,83 @@ fn tabs(described: &Described) -> Vec<String> {
     described.0.iter().filter(|(kind, _, _)| kind == "tab").map(|(_, id, _)| id.clone()).collect()
 }
 
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// What the agents leave in a home they ran in.
+const AGENTS_OWN: [&str; 10] =
+    [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH or this one: those `agents --json` names, and those
+/// `profiles --json` sets up.
+fn agents_found(ms: &Moonship, path: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = ms.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).filter(|entry| !entry.contains(r#""availability":"missing""#)).map(|entry| entry.split('"').next().unwrap_or_default().to_owned()).collect()
+    };
+    let mut found = named(programs.split(r#""live":"#).next().unwrap_or_default(), "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
+    for path in [None, Some(FINDER_PATH)] {
+        let ms = Moonship::new();
+        assert_eq!(agents_found(&ms, path), Vec::<String>::new(), "with PATH {path:?}");
+        // A window as it starts, and the card "+" opens, which asks each
+        // agent it finds for its models, while the bar asks their versions
+        // and what their plans have left: none of this computer's, which
+        // would leave their folders in the test's home.
+        let mut command = ms.command(&["app", "--control"]);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        let mut app = AppWindow::attend(&mut command);
+        let described = app.describe_until(|d| d.find("button", "new-tab").is_some());
+        app.click_at(described.center("button", "new-tab"));
+        // Read as it is told: the card's lines are not all places.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.ask("describe").contains("\\nnew-tab list ") {
+            assert!(Instant::now() < deadline, "no card");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Settled: the card and the bar show the same for half a second.
+        // The window still draws, as the caret of the card blinks.
+        let mut shown = app.ask("describe");
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = app.ask("describe");
+            if now == shown {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the window never settled: {now}");
+            shown = now;
+        }
+        let home = ms.dir.join("home");
+        let left: Vec<&str> = AGENTS_OWN.into_iter().filter(|own| home.join(own).exists()).collect();
+        assert!(left.is_empty(), "with PATH {path:?}: {left:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    let ms = Moonship::new();
+    std::fs::create_dir_all(ms.dir.join("system-bin")).unwrap();
+    write_program(&ms.dir.join("system-bin/codex"), b"#!/bin/sh\nexit 1\n");
+    assert_eq!(agents_found(&ms, Some("/usr/bin:/bin")), Vec::<String>::new());
+    assert_eq!(agents_found(&ms, Some(FINDER_PATH)), ["codex", "profile codex"]);
+}
+
 #[test]
 fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t() {
     let ms = Moonship::new();

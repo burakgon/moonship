@@ -97,6 +97,78 @@ impl Drop for Client {
     }
 }
 
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// What the agents leave in a home they ran in.
+const AGENTS_OWN: [&str; 10] =
+    [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH or this one: those `agents --json` names, and those
+/// `profiles --json` sets up.
+fn agents_found(host: &Client, path: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = host.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).filter(|entry| !entry.contains(r#""availability":"missing""#)).map(|entry| entry.split('"').next().unwrap_or_default().to_owned()).collect()
+    };
+    let mut found = named(programs.split(r#""live":"#).next().unwrap_or_default(), "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
+    for path in [None, Some(FINDER_PATH)] {
+        let host = Client::new();
+        assert_eq!(agents_found(&host, path), Vec::<String>::new(), "with PATH {path:?}");
+        // A window as it starts, and the card "+" opens, which asks each
+        // agent it finds for its models, while the bar asks their versions
+        // and what their plans have left: none of this computer's, which
+        // would leave their folders in the test's home.
+        let mut command = host.command(&["app", "--control"]);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        let mut app = App::launch(&mut command);
+        app.new_tab();
+        // Settled: the card and the bar show the same for half a second.
+        // The window still draws, as the caret of the card blinks.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut shown = app.scene();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let now = app.scene();
+            if now == shown {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the window never settled: {now}");
+            shown = now;
+        }
+        let left: Vec<&str> = AGENTS_OWN.into_iter().filter(|own| host.0.join(own).exists()).collect();
+        assert!(left.is_empty(), "with PATH {path:?}: {left:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    let host = Client::new();
+    let codex = host.0.join("system-bin/codex");
+    std::fs::write(&codex, "#!/bin/sh\nexit 1\n").unwrap();
+    stand_ins::ready_to_run(&codex);
+    std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!(agents_found(&host, Some("/usr/bin:/bin")), Vec::<String>::new());
+    assert_eq!(agents_found(&host, Some(FINDER_PATH)), ["codex", "profile codex"]);
+}
+
 #[test]
 fn a_bridge_remembers_a_chosen_ssh_route_without_dialing_it() {
     let ms = Client::new();
