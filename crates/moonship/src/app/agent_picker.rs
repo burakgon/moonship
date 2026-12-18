@@ -712,8 +712,9 @@ impl AgentPicker {
     }
 
     /// Takes what the computer tells now: whether it has other profiles.
-    /// The profile highlighted starts as it is told now, unless another
-    /// model or effort was chosen in it here.
+    /// Under "+" the profile highlighted starts as it is told now, unless
+    /// another model or effort was chosen in it here; under the composer
+    /// what is chosen is the page's, and stays.
     fn take_listed(&mut self, mut offers: Offers) -> bool {
         if offers.profiles.is_none() {
             offers.profiles.clone_from(&self.offers.profiles);
@@ -724,7 +725,7 @@ impl AgentPicker {
         let ids = |offers: &Offers| offers.profiles.iter().flatten().map(|profile| profile.id.clone()).collect::<Vec<_>>();
         let new = ids(&offers) != ids(&self.offers);
         let held = self.id_of(self.at);
-        let untouched = self.account(self.at).is_some_and(|profile| set_up(profile) == (self.model.clone(), self.effort.clone()));
+        let untouched = self.opens() && self.account(self.at).is_some_and(|profile| set_up(profile) == (self.model.clone(), self.effort.clone()));
         self.offers = offers;
         self.at = match held {
             Some(id) => self.row_of(&id).unwrap_or(Row::Shell),
@@ -2472,7 +2473,7 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_told_anew_starts_as_it_is_told_unless_another_model_or_effort_was_chosen_in_it() {
+    fn a_profile_told_anew_starts_under_the_plus_as_it_is_told_unless_another_model_or_effort_was_chosen_in_it() {
         let work = |model: &str, effort: &str, name: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: format!("Claude Code · {name}"), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![] };
         let offers = |profile: Profile| Offers { profiles: Some(vec![profile]), ..Offers::default() };
         let mut picker = AgentPicker::new(Connection::default(), offers(work("claude-haiku-5-5", "high", "Work")), Use::Open { wide: true }, Rect::default());
@@ -2489,6 +2490,13 @@ mod tests {
         picker.model = "claude-haiku-5-5".into();
         picker.take_listed(offers(work("", "", "Work Two")));
         assert_eq!(held(&picker), ("claude-haiku-5-5".into(), "low".into()));
+        // Under the composer what is chosen is the page's: it stays.
+        let mut picker = AgentPicker::new(Connection::default(), offers(work("claude-haiku-5-5", "high", "Work")), Use::Choose, Rect::default());
+        picker.at = Row::Account(0);
+        picker.at_set_up();
+        picker.take_listed(offers(work("", "", "Work")));
+        assert_eq!(held(&picker), ("claude-haiku-5-5".into(), "high".into()));
+        assert_eq!(picker.chosen(), Chosen { profile: Some("claude@work".into()), model: "claude-haiku-5-5".into(), effort: "high".into(), arguments: String::new() });
     }
 
     #[test]
