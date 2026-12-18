@@ -30,6 +30,14 @@ pub struct Profile {
     /// The names of the variables it adds to the agent's environment, as
     /// told: never their values.
     pub environment: Vec<String>,
+    /// The program it runs in place of the one installed, as written; none
+    /// for that one.
+    pub program: String,
+    /// The first profile of the sign-in it uses, and the first it is one
+    /// reading of its plan with: none where its computer tells neither, as
+    /// one of before 0.27, where each is its own.
+    pub sign_in: String,
+    pub usage_of: String,
 }
 
 /// The profiles an answer has, `projects list`'s or that to `profiles`:
@@ -42,7 +50,7 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
         (!id.is_empty() && !title.is_empty()).then_some(())?;
         let said = |key: &str| text(v, key).unwrap_or_default();
         let environment = array(v, "environment").unwrap_or_default().iter().filter_map(|name| name.as_str().filter(|name| !name.is_empty() && !name.chars().any(char::is_control))).map(str::to_owned).collect();
-        Some(Profile { id, agent: Agent::offered(&text(v, "agent")?)?, title, name: said("name"), arguments: said("arguments"), home: said("home"), model: said("model"), effort: said("effort"), environment })
+        Some(Profile { id, agent: Agent::offered(&text(v, "agent")?)?, title, name: said("name"), arguments: said("arguments"), home: said("home"), model: said("model"), effort: said("effort"), environment, program: said("program"), sign_in: said("signIn"), usage_of: said("usageOf") })
     };
     Some(listed.iter().filter_map(profile).take(64).collect())
 }
@@ -226,15 +234,15 @@ mod tests {
 
     fn profile(id: &str, title: &str, model: &str, effort: &str) -> Profile {
         let (agent, name) = id.split_once('@').map_or((id, ""), |(agent, _)| (agent, title.rsplit(" · ").next().unwrap()));
-        Profile { id: id.into(), agent: Agent::offered(agent).unwrap(), title: title.into(), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![] }
+        Profile { id: id.into(), agent: Agent::offered(agent).unwrap(), title: title.into(), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() }
     }
 
     #[test]
     fn a_computers_profiles_are_read_from_its_answer_and_one_that_is_not_whole_is_left_out() {
-        let body = r#"{"version":1,"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"--chrome","environment":["HTTPS_PROXY","NOTE"],"model":"claude-fable-5-2","effort":"high"},{"id":"agy@x","agent":"agy","title":"Antigravity · X","name":"X","model":"flash","effort":"low"},{"id":"nobody","agent":"nobody","title":"Nobody"},{"id":"codex","title":"Codex"},{"id":"bad","agent":"codex","title":"Bad\u001b[2J"}],"profileProblems":[]}"#;
+        let body = r#"{"version":1,"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"~/bin/claude-next","home":"","arguments":"--chrome","environment":["HTTPS_PROXY","NOTE"],"model":"claude-fable-5-2","effort":"high","signIn":"claude","usageOf":"claude"},{"id":"agy@x","agent":"agy","title":"Antigravity · X","name":"X","model":"flash","effort":"low"},{"id":"nobody","agent":"nobody","title":"Nobody"},{"id":"codex","title":"Codex"},{"id":"bad","agent":"codex","title":"Bad\u001b[2J"}],"profileProblems":[]}"#;
         let told = profiles(&crate::json::parse(body).unwrap()).unwrap();
         assert_eq!(told.len(), 2);
-        assert_eq!(told[0], Profile { id: "claude".into(), agent: Agent::Claude, title: "Claude Code".into(), name: String::new(), arguments: "--chrome".into(), home: String::new(), model: "claude-fable-5-2".into(), effort: "high".into(), environment: vec!["HTTPS_PROXY".into(), "NOTE".into()] });
+        assert_eq!(told[0], Profile { id: "claude".into(), agent: Agent::Claude, title: "Claude Code".into(), name: String::new(), arguments: "--chrome".into(), home: String::new(), model: "claude-fable-5-2".into(), effort: "high".into(), environment: vec!["HTTPS_PROXY".into(), "NOTE".into()], program: "~/bin/claude-next".into(), sign_in: "claude".into(), usage_of: "claude".into() });
         assert_eq!((told[1].agent, told[1].name.as_str(), told[1].model.as_str()), (Agent::Antigravity, "X", "flash"));
         // A computer of before profiles says nothing of them; one with none
         // installed says so.

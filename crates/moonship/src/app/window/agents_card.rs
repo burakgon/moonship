@@ -153,7 +153,7 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            Outcome::SignIn(section, profile) => self.sign_in(view, section, profile),
+            Outcome::SignIn(section, profile) => self.sign_in(view, section, *profile),
         }
         true
     }
