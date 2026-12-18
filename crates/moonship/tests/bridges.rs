@@ -803,6 +803,19 @@ impl App {
         writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
         self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"))
     }
+    /// Gives the window lines in one write, which it obeys in one turn: what
+    /// the first asks of the Core cannot be answered before the last is
+    /// obeyed. Each must be answered yes.
+    #[track_caller]
+    fn at_once(&mut self, commands: &[String]) {
+        use std::io::Write;
+        let lines: String = commands.iter().map(|command| format!("{command}\n")).collect();
+        self.child.stdin.as_mut().unwrap().write_all(lines.as_bytes()).unwrap();
+        for command in commands {
+            let answer = self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"));
+            assert!(answer.starts_with("ok"), "{command}: {}", answer.replace("\\n", "\n"));
+        }
+    }
 }
 impl Drop for App {
     fn drop(&mut self) {
@@ -1456,6 +1469,12 @@ impl App {
     /// presses it.
     #[track_caller]
     fn pick(&mut self, reads: &str) {
+        let press = self.press_on_pick(reads);
+        self.ask(&press);
+    }
+    /// The line that presses the row that reads so, once it is there.
+    #[track_caller]
+    fn press_on_pick(&mut self, reads: &str) -> String {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
         let wanted = |row: &String| row.trim_start_matches('*').strip_prefix(reads).is_some_and(|rest| rest.is_empty() || rest.starts_with(" | "));
         let at = loop {
@@ -1468,7 +1487,7 @@ impl App {
         let scene = self.scene();
         let line = scene.lines().filter_map(|line| line.strip_prefix("pick ")).nth(at).unwrap();
         let r: Vec<i32> = line.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
-        self.ask(&format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2));
+        format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2)
     }
     /// A workspace in the list, by its computer and its name.
     fn row(&mut self, name: &str) -> Option<Row> {

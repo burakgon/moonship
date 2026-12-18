@@ -3,7 +3,7 @@
 use super::*;
 mod opening;
 use opening::Opening;
-pub(super) use opening::Shortcut;
+pub(super) use opening::{Shortcut, starts_chat};
 
 #[derive(Default)]
 pub(super) struct ProjectActions {

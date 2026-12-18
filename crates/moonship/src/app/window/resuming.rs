@@ -51,10 +51,12 @@ impl Viewer {
             return;
         }
         let mut args = vec!["resume".to_owned(), conversation.agent.clone(), conversation.id.clone()];
-        if self.as_chat(&conversation, chat) {
+        let chat = self.as_chat(&conversation, chat);
+        if chat {
             args.push("chat".into());
         }
         let tx = self.begin_opening(view, conversation.title.clone(), false);
+        self.opening_chat(chat);
         let waker = view.waker();
         let resuming = std::thread::Builder::new().name("resume".into()).spawn(move || {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();

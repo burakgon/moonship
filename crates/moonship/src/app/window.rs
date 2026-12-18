@@ -925,15 +925,44 @@ fn exchange(stream: &mut UnixStream, frame: &[u8]) -> Result<Vec<u8>, bool> {
     wire::receive(stream, wire::MAX_FRAME).map_err(|_| true)
 }
 
-/// Passes on the control lines of standard input; its end means quit.
+/// Passes on the control lines of standard input; its end means quit. The
+/// lines of one read are passed on together, to be obeyed in one turn: a
+/// test can type before the Core answers what it pressed.
 fn read_controls(controls: &Controls, waker: &Waker) {
-    let push = |line: String| controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(line);
-    for line in io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        push(line);
+    let push = |lines: &[u8]| -> bool {
+        let mut queue = controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for line in lines.split(|&b| b == b'\n') {
+            let Ok(line) = std::str::from_utf8(line) else { return false };
+            queue.push_back(line.strip_suffix('\r').unwrap_or(line).to_owned());
+        }
+        true
+    };
+    let (mut input, mut partial) = (io::stdin().lock(), Vec::new());
+    loop {
+        let read = match input.fill_buf() {
+            Ok([]) => break,
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        // Only what this read brought is looked at: a line can be a paste
+        // of many megabytes.
+        let (length, end) = (read.len(), read.iter().rposition(|&b| b == b'\n').map(|end| partial.len() + end));
+        partial.extend_from_slice(read);
+        input.consume(length);
+        let Some(end) = end else { continue };
+        let whole: Vec<u8> = partial.drain(..=end).collect();
+        let pushed = push(&whole[..end]);
         waker.wake();
+        if !pushed {
+            partial.clear();
+            break;
+        }
     }
-    push("quit".into());
+    if !partial.is_empty() {
+        push(&partial);
+    }
+    controls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back("quit".into());
     waker.wake();
 }
 
@@ -2909,6 +2938,7 @@ impl Viewer {
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.set_aside();
         let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
+        self.opening_chat(projects::starts_chat(&request));
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }

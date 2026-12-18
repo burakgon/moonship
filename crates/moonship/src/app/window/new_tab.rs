@@ -152,6 +152,7 @@ impl Viewer {
         self.close_new_tab_card(view);
         self.set_aside();
         let answer = self.begin_opening_profile(view, start.title, start.profile);
+        self.opening_chat(super::projects::starts_chat(&request));
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }
