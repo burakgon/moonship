@@ -1,7 +1,8 @@
 //! The Agents card: the profiles of each computer that is connected, what
-//! each plan has left, and the small forms that change them. Every change
-//! goes to the profile's own computer as `Request::Profiles`, this one's
-//! too, and the card draws from its answer.
+//! each plan has left, which version of its agent each runs, and the small
+//! forms that change them. Every change goes to the profile's own computer
+//! as `Request::Profiles`, this one's too, and the card draws from its
+//! answer; an update is the window's, in a Terminal on that computer.
 use super::{
     card::{self, Paint, tint},
     connection::Connection,
@@ -17,8 +18,10 @@ use super::{
 };
 use crate::agents::Agent;
 use crate::usage::Problem;
+use crate::versions::Told as Version;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// A computer's part of the card.
 pub struct Section {
@@ -32,18 +35,25 @@ pub struct Section {
     pub problems: Vec<String>,
     /// This computer's file of profiles, as its Core named it.
     pub file: String,
+    /// It tells the versions of its agents: none before 0.26 does, and
+    /// none is asked.
+    pub versions: bool,
+    /// What the Terminals named for an update that run there are called
+    /// after "Update ": "Codex and Pi".
+    pub updating: Vec<String>,
     asking: Option<mpsc::Receiver<Answer>>,
 }
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), versions: false, updating: vec![], asking: None }
     }
 
     /// Takes what the computer told of its profiles.
     fn told(&mut self, body: &str) -> Option<String> {
         let root = crate::json::parse(body)?;
         self.profiles = Some(new_tab::profiles(&root)?);
+        self.versions = root.get(crate::profiles::VERSIONS).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && &body[flag.start..flag.end] == "true");
         self.problems = problems(body, &root);
         if !self.connection.remote() {
             self.file = text(&root, "file").unwrap_or_default();
@@ -56,6 +66,145 @@ impl Section {
         let mut agents: Vec<Agent> = self.profiles.iter().flatten().map(|profile| profile.agent).collect();
         agents.dedup();
         agents
+    }
+
+    /// The ids of its profiles.
+    fn ids(&self) -> Vec<String> {
+        self.profiles.iter().flatten().map(|profile| profile.id.clone()).collect()
+    }
+
+    /// Whether the agent of `profile` is being updated: a Terminal named for
+    /// the update of it, or of a profile that runs the same program, runs
+    /// there.
+    fn being_updated(&self, profile: &Profile) -> bool {
+        if self.updating.is_empty() {
+            return false;
+        }
+        let program = |id: &str| self.connection.version(id).map(|told| told.program).filter(|program| !program.is_empty());
+        let mine = program(&profile.id);
+        self.profiles.iter().flatten().filter(|other| self.updating.iter().any(|name| named_in(name, &other.title))).any(|other| other.id == profile.id || mine.is_some() && program(&other.id) == mine)
+    }
+
+    /// What the end of a profile's row shows.
+    fn end(&self, profile: &Profile) -> End {
+        if !self.versions {
+            return End::Nothing;
+        }
+        end_of(self.connection.version(&profile.id).as_ref(), self.being_updated(profile))
+    }
+
+    /// The profiles whose agents Update All brings up to date there: each
+    /// program that Moonship can update and that is not being updated,
+    /// once, by its first profile.
+    fn updatable(&self) -> Vec<String> {
+        if !self.versions {
+            return Vec::new();
+        }
+        let mut programs: Vec<String> = Vec::new();
+        let mut ids = Vec::new();
+        for profile in self.profiles.iter().flatten() {
+            let Some(told) = self.connection.version(&profile.id).filter(Version::updatable) else { continue };
+            if self.being_updated(profile) || programs.contains(&told.program) {
+                continue;
+            }
+            programs.push(told.program);
+            ids.push(profile.id.clone());
+        }
+        ids
+    }
+}
+
+/// Whether a Terminal called "Update " and `name` updates the profile
+/// titled so: `name` is the titles it updates, as "A, B and C".
+pub fn named_in(name: &str, title: &str) -> bool {
+    name == title
+        || name.starts_with(&format!("{title}, "))
+        || name.starts_with(&format!("{title} and "))
+        || name.contains(&format!(", {title}, "))
+        || name.contains(&format!(", {title} and "))
+        || name.ends_with(&format!(" and {title}"))
+}
+
+/// What a row shows at its end, of its agent's version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    /// Nothing was read, or nothing could be told.
+    Nothing,
+    /// The version installed, which is current, or which could not be
+    /// compared, or is all that is read with checks off.
+    Version(String),
+    /// Behind the newest, and what can be done about it there.
+    Behind { installed: String, newest: String, act: Option<Act> },
+    /// Its update's Terminal runs: the version it had.
+    Updating(String),
+    Missing,
+}
+
+/// What a row that is behind offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Moonship runs the command, in a Terminal.
+    Update,
+    /// The command is the person's to run.
+    Copy,
+}
+
+const UPDATE: &str = "Update";
+const UPDATE_ALL: &str = "Update All";
+const COPY: &str = "Copy Command";
+const COPIED: &str = "Copied";
+const UPDATING: &str = "Updating…";
+const MISSING: &str = "not installed";
+/// How long a button says what it copied.
+const COPIED_FOR: Duration = Duration::from_millis(1600);
+
+/// What a reading shows at a row's end: only what is known, never a dash
+/// or an error.
+pub fn end_of(told: Option<&Version>, updating: bool) -> End {
+    let Some(told) = told else { return End::Nothing };
+    if told.state == "missing" {
+        return End::Missing;
+    }
+    if updating {
+        return End::Updating(told.installed.clone());
+    }
+    if told.state == "behind" && !told.installed.is_empty() && !told.newest.is_empty() {
+        let act = match told.command.is_empty() {
+            true => None,
+            false if told.runs => Some(Act::Update),
+            false => Some(Act::Copy),
+        };
+        return End::Behind { installed: told.installed.clone(), newest: told.newest.clone(), act };
+    }
+    match told.installed.is_empty() {
+        true => End::Nothing,
+        false => End::Version(told.installed.clone()),
+    }
+}
+
+impl End {
+    /// The version's words, as the row shows them.
+    pub fn version(&self) -> String {
+        match self {
+            End::Nothing => String::new(),
+            End::Version(installed) | End::Updating(installed) => installed.clone(),
+            End::Behind { installed, newest, .. } => format!("{installed} → {newest}"),
+            End::Missing => MISSING.to_owned(),
+        }
+    }
+
+    /// The same with what stands after it, for the card's seam.
+    pub fn words(&self) -> String {
+        match self {
+            End::Updating(installed) if installed.is_empty() => UPDATING.to_owned(),
+            End::Updating(installed) => format!("{installed} · {UPDATING}"),
+            _ => self.version(),
+        }
+    }
+
+    /// The face of the version's words: figures of one width.
+    fn face(&self) -> Style {
+        if matches!(self, End::Missing) { Style::Note } else { Style::Figure }
     }
 }
 
@@ -85,6 +234,59 @@ pub fn row_parts(told: Option<&Told>, now: u64, offset: i64) -> Vec<(String, Ton
 /// The same as words alone.
 pub fn row_words(told: Option<&Told>, now: u64, offset: i64) -> String {
     row_parts(told, now, offset).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · ")
+}
+
+/// A row's words, the dots between them, as they fit in `room` pixels:
+/// where they do not, they end in "…" where the room does, each in its
+/// tone; nothing where not even that fits.
+fn fitted(parts: &[(String, Tone)], room: i32, scale: f64) -> Vec<(String, Tone)> {
+    let mut all: Vec<(String, Tone)> = Vec::new();
+    for (at, (words, tone)) in parts.iter().enumerate() {
+        if at > 0 {
+            all.push((" · ".into(), Tone::Plain));
+        }
+        all.push((words.clone(), *tone));
+    }
+    let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+    let whole: String = all.iter().map(|(words, _)| words.as_str()).collect();
+    if wide(&whole) <= room {
+        return all;
+    }
+    let room = room - wide("…");
+    if room < 0 {
+        return Vec::new();
+    }
+    // The longest beginning that fits before the "…", without the space or
+    // the dot it would end in.
+    let mut cut: Vec<(String, Tone)> = Vec::new();
+    let mut shown = String::new();
+    'parts: for (words, tone) in &all {
+        let mut part = String::new();
+        for c in words.chars() {
+            shown.push(c);
+            if wide(&shown) > room {
+                if !part.is_empty() {
+                    cut.push((part, *tone));
+                }
+                break 'parts;
+            }
+            part.push(c);
+        }
+        cut.push((part, *tone));
+    }
+    while let Some((part, _)) = cut.last_mut() {
+        let kept = part.trim_end_matches([' ', '·']).len();
+        part.truncate(kept);
+        if !part.is_empty() {
+            break;
+        }
+        cut.pop();
+    }
+    match cut.last_mut() {
+        Some((part, _)) => part.push('…'),
+        None => cut.push(("…".into(), Tone::Plain)),
+    }
+    cut
 }
 
 /// The face of what is typed in a form: fixed-width for arguments and a
@@ -187,8 +389,11 @@ enum Spot {
     Refresh,
     Row(usize, String),
     SignIn(usize, String),
+    Update(usize, String),
+    Copy(usize, String),
     More(usize, String),
     Add(usize),
+    UpdateAll(usize),
     File,
     Field,
     Check,
@@ -205,6 +410,8 @@ pub enum Outcome {
     /// The agents that can be added there, under their chip.
     Agents(Rect),
     SignIn(usize, Profile),
+    /// The agents of these profiles of a section, to be updated.
+    Update(usize, Vec<String>),
     Open(String),
     Refresh,
 }
@@ -215,6 +422,8 @@ pub struct Agents {
     focus: Option<Spot>,
     hover: Option<Spot>,
     top: f64,
+    /// The Copy Command pressed last, and when.
+    copied: Option<(Spot, Instant)>,
 }
 
 /// Sizes, in points.
@@ -226,6 +435,16 @@ const ROW: f64 = 36.;
 const LINE: f64 = 20.;
 const FOOT: f64 = 40.;
 const TITLE: f64 = 200.;
+/// A row of two lines: the first, then the second under it, which has the
+/// plan's words and the version where the first has too little room for
+/// them; and a foot whose buttons take two.
+const FIRST: f64 = 32.;
+const SECOND: f64 = 30.;
+const TWO: f64 = 66.;
+const FOOT_LINE: f64 = 34.;
+/// The least room the plan's words are left beside the title before a row
+/// takes its second line.
+const WORDS: f64 = 80.;
 const EARLIER: &str = "An earlier Moonship: update it to set up agents there";
 
 struct Layout {
@@ -235,9 +454,24 @@ struct Layout {
     spots: Vec<(Spot, Rect)>,
     /// Each section's heading, its rows, and the lines under them.
     headings: Vec<(usize, Rect)>,
-    rows: Vec<(usize, usize, Rect)>,
+    rows: Vec<Row>,
     lines: Vec<(usize, String, Rect)>,
     full: i32,
+}
+
+/// Where the parts of a row lie, and what they show.
+struct Row {
+    at: usize,
+    n: usize,
+    rect: Rect,
+    title: Rect,
+    /// The plan's words, cut to their room with "…" where they do not fit.
+    plan: Rect,
+    words: Vec<(String, Tone)>,
+    end: End,
+    version: Rect,
+    /// Where "Updating…" stands, in the place of a button.
+    updating: Option<Rect>,
 }
 
 impl Layout {
@@ -257,35 +491,57 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
 
 impl Agents {
     pub fn open(sections: Vec<Section>, waker: &Waker) -> Self {
-        let mut card = Agents { sections, form: None, focus: None, hover: None, top: 0. };
+        let mut card = Agents { sections, form: None, focus: None, hover: None, top: 0., copied: None };
         card.ask(waker, false);
         card
     }
 
-    /// Asks each computer for its profiles as they are now, and each plan
-    /// what it has left: anew, with `fresh`.
+    /// Asks each computer for its profiles as they are now, each plan what
+    /// it has left, and the version of each profile's agent where the
+    /// computer can tell it: anew, with `fresh`, else as read lately.
     pub fn ask(&mut self, waker: &Waker, fresh: bool) {
         for section in &mut self.sections {
             if section.profiles.is_none() {
                 continue;
             }
-            let ids: Vec<String> = section.profiles.iter().flatten().map(|profile| profile.id.clone()).collect();
+            let ids = section.ids();
             section.connection.ask_usage(&ids, waker, fresh);
+            if section.versions {
+                section.connection.ask_versions(&ids, waker, fresh);
+            }
             if section.asking.is_none() {
                 section.asking = Some(send(section.connection.clone(), vec![vec![]], false, waker.clone()));
             }
         }
     }
 
+    /// Asks anew, as read lately, the versions on the computer of
+    /// section `at`: an update ended there.
+    pub fn ask_versions(&mut self, at: usize, waker: &Waker) {
+        if let Some(section) = self.sections.get(at).filter(|section| section.versions) {
+            section.connection.ask_versions(&section.ids(), waker, false);
+        }
+    }
+
     /// Takes what came; whether anything did.
     pub fn poll(&mut self, waker: &Waker) -> bool {
         let mut came = false;
+        if self.copied.as_ref().is_some_and(|(_, at)| at.elapsed() >= COPIED_FOR) {
+            self.copied = None;
+            came = true;
+        }
         for section in &mut self.sections {
             let Some(answer) = section.asking.as_ref().and_then(|rx| rx.try_recv().ok()) else { continue };
             section.asking = None;
             came = true;
             if let Some(body) = answer.body {
                 section.told(&body);
+                // Those it lists that were not asked yet, now that it said
+                // whether it can tell.
+                if section.versions {
+                    let unread: Vec<String> = section.ids().into_iter().filter(|id| section.connection.version(id).is_none() && !section.connection.asking_version(id)).collect();
+                    section.connection.ask_versions(&unread, waker, false);
+                }
             }
         }
         let Some(form) = &mut self.form else { return came };
@@ -294,8 +550,11 @@ impl Agents {
         let section = &mut self.sections[form.section];
         if let Some(body) = &answer.body {
             section.told(body);
-            let ids: Vec<String> = section.profiles.iter().flatten().map(|profile| profile.id.clone()).collect();
+            let ids = section.ids();
             section.connection.ask_usage(&ids, waker, false);
+            if section.versions {
+                section.connection.ask_versions(&ids, waker, false);
+            }
         }
         match (answer.refused, answer.added) {
             (None, _) => self.form = None,
@@ -411,24 +670,32 @@ impl Agents {
         let most = size.1 as i32 - 2 * px(8.);
         let mut spots = vec![];
         let (mut headings, mut rows, mut lines) = (vec![], vec![], vec![]);
-        // Every section's height, at its place under the head.
+        let card_x = (size.0 as i32 - width) / 2;
+        let (x, inner) = (card_x + px(PAD), width - 2 * px(PAD));
+        let end = x + inner;
+        let clock = (new_tab::now(), new_tab::offset());
+        // Every section's height, at its place under the head: a row's and
+        // a foot's are known from the card's width alone.
         let mut full = 0;
         let content: i32 = match &self.form {
             Some(form) => px(form_height(form)),
             None => {
-                for section in &self.sections {
+                let list = Rect { x: card_x + px(12.), y: 0, width: width - 2 * px(12.), height: 0 };
+                for (at, section) in self.sections.iter().enumerate() {
                     full += px(SECTION);
                     full += match &section.profiles {
                         None => px(LINE),
-                        Some(profiles) => px(ROW) * profiles.len() as i32 + px(LINE) * section.problems.len() as i32 + px(FOOT),
+                        Some(profiles) => {
+                            let rows: i32 = (0..profiles.len()).map(|n| self.place_row(at, n, 0, (x, end), list, scale, clock).0.rect.height).sum();
+                            rows + px(LINE) * section.problems.len() as i32 + self.foot(at, 0, (x, end), scale).1
+                        }
                     };
                 }
                 full
             }
         };
         let height = (px(HEAD) + content + px(14.)).min(most);
-        let card = Rect { x: (size.0 as i32 - width) / 2, y: px(84.).min((size.1 as i32 - height) / 3).max(px(8.)), width, height };
-        let (x, inner) = (card.x + px(PAD), card.width - 2 * px(PAD));
+        let card = Rect { x: card_x, y: px(84.).min((size.1 as i32 - height) / 3).max(px(8.)), width, height };
         let title = Rect { x, y: card.y + px(18.), width: inner, height: px(24.) };
         let list = Rect { x: card.x + px(12.), y: card.y + px(HEAD), width: card.width - 2 * px(12.), height: (height - px(HEAD) - px(14.)).max(0) };
         if let Some(form) = &self.form {
@@ -439,7 +706,6 @@ impl Agents {
         let refresh = wide(Style::Tab, "Refresh", scale) + px(24.);
         spots.push((Spot::Refresh, Rect { x: x + inner - esc - px(14.) - refresh, y: title.y - px(2.), width: refresh, height: px(28.) }));
         let mut y = list.y - (self.top * scale).round() as i32;
-        let end = x + inner;
         for (at, section) in self.sections.iter().enumerate() {
             headings.push((at, Rect { x, y, width: inner, height: px(SECTION) }));
             y += px(SECTION);
@@ -448,31 +714,126 @@ impl Agents {
                 y += px(LINE);
                 continue;
             };
-            for (n, profile) in profiles.iter().enumerate() {
-                let r = Rect { x: list.x, y, width: list.width, height: px(ROW) };
-                rows.push((at, n, r));
-                spots.push((Spot::Row(at, profile.id.clone()), r));
-                let more = Rect { x: end - px(28.), y: y + (px(ROW) - px(28.)) / 2, width: px(28.), height: px(28.) };
-                spots.push((Spot::More(at, profile.id.clone()), more));
-                if matches!(section.connection.reading(&profile.id), Some(Told::Problem(Problem::SignedOut))) {
-                    let w = wide(Style::Tab, Change::SignIn.label(), scale) + px(20.);
-                    spots.push((Spot::SignIn(at, profile.id.clone()), Rect { x: more.x - px(8.) - w, y: y + (px(ROW) - px(26.)) / 2, width: w, height: px(26.) }));
-                }
-                y += px(ROW);
+            for n in 0..profiles.len() {
+                let (row, mut at_row) = self.place_row(at, n, y, (x, end), list, scale, clock);
+                y += row.rect.height;
+                spots.append(&mut at_row);
+                rows.push(row);
             }
             for problem in &section.problems {
                 lines.push((at, problem.clone(), Rect { x, y, width: inner, height: px(LINE) }));
                 y += px(LINE);
             }
-            let add = wide(Style::Tab, "Add a Profile…", scale) + px(24.);
-            spots.push((Spot::Add(at), Rect { x, y: y + px(6.), width: add, height: px(28.) }));
-            if !section.file.is_empty() {
-                let open = wide(Style::Tab, FILE, scale) + px(24.);
-                spots.push((Spot::File, Rect { x: end - open, y: y + px(6.), width: open, height: px(28.) }));
-            }
-            y += px(FOOT);
+            let (mut foot, height) = self.foot(at, y, (x, end), scale);
+            spots.append(&mut foot);
+            y += height;
         }
         Layout { card, title, list, spots, headings, rows, lines, full }
+    }
+
+    /// Where the parts of row `n` of section `at` lie, from `y`, between
+    /// `x` and `end`; and what can be pressed there. From the end, right
+    /// to left: ⋯, Open to Sign In, what the version offers, the version;
+    /// the plan's words have what is left after the title. Where that
+    /// would leave them too little, the row takes a second line, under the
+    /// title, for the words, the version and its button.
+    #[allow(clippy::too_many_arguments)]
+    fn place_row(&self, at: usize, n: usize, y: i32, (x, end): (i32, i32), list: Rect, scale: f64, (now, offset): (u64, i64)) -> (Row, Vec<(Spot, Rect)>) {
+        let px = |v: f64| (v * scale).round() as i32;
+        let section = &self.sections[at];
+        let profile = &section.profiles.as_deref().unwrap_or_default()[n];
+        let id = || profile.id.clone();
+        let shown = section.end(profile);
+        let parts = row_parts(section.connection.reading(&profile.id).as_ref(), now, offset);
+        let button = |label: &str| wide(Style::Tab, label, scale) + px(20.);
+        let sign_in = matches!(section.connection.reading(&profile.id), Some(Told::Problem(Problem::SignedOut))).then(|| button(Change::SignIn.label()));
+        let act = match &shown {
+            End::Behind { act: Some(Act::Update), .. } => Some((Some(Spot::Update(at, id())), button(UPDATE))),
+            End::Behind { act: Some(Act::Copy), .. } => Some((Some(Spot::Copy(at, id())), button(COPY))),
+            End::Updating(_) => Some((None, wide(Style::Note, UPDATING, scale))),
+            _ => None,
+        };
+        let version = match shown.version() {
+            words if words.is_empty() => 0,
+            words => wide(shown.face(), &words, scale),
+        };
+        // Right to left from `right` on a line from `top`, `high`: Open to
+        // Sign In where `sign` says, what the version offers, the version;
+        // and where the words before them have to end.
+        let line = |right: i32, top: i32, high: i32, sign: bool| {
+            let mut cursor = right;
+            let mut put = |w: i32, h: i32, gap: i32| {
+                let r = Rect { x: cursor - w, y: top + (high - h) / 2, width: w, height: h };
+                cursor = r.x - gap;
+                r
+            };
+            let sign_in = sign_in.filter(|_| sign).map(|w| put(w, px(26.), px(8.)));
+            let act = act.as_ref().map(|(spot, w)| (spot.clone(), put(*w, if spot.is_some() { px(26.) } else { high }, px(10.))));
+            let version = (version > 0).then(|| put(version, high, px(12.)));
+            (sign_in, act, version, cursor)
+        };
+        let title_x = x + px(26.);
+        let more_at = |top: i32, high: i32| Rect { x: end - px(28.), y: top + (high - px(28.)) / 2, width: px(28.), height: px(28.) };
+        let one = line(end - px(36.), y, px(ROW), true);
+        let room = one.3 - (x + px(TITLE));
+        let two = (!parts.is_empty() || version > 0 || sign_in.is_some()) && room < px(WORDS);
+        let (rect, more, title, (sign_in, act, version_at, words_end), words_from) = if two {
+            let more = more_at(y, px(FIRST));
+            // Open to Sign In stays by the title, which gives way to it.
+            let sign_in = sign_in.map(|w| Rect { x: more.x - px(8.) - w, y: y + (px(FIRST) - px(26.)) / 2, width: w, height: px(26.) });
+            let title_end = sign_in.map_or(more.x - px(8.), |r| r.x - px(8.));
+            let second = line(end, y + px(FIRST), px(SECOND), false);
+            let title = Rect { x: title_x, y, width: (title_end - title_x).clamp(0, px(TITLE - 30.)), height: px(FIRST) };
+            (Rect { x: list.x, y, width: list.width, height: px(TWO) }, more, title, (sign_in, second.1, second.2, second.3), title_x)
+        } else {
+            let more = more_at(y, px(ROW));
+            let title = Rect { x: title_x, y, width: px(TITLE - 30.).min((one.3 - title_x).max(0)), height: px(ROW) };
+            (Rect { x: list.x, y, width: list.width, height: px(ROW) }, more, title, one, x + px(TITLE))
+        };
+        let (top, high) = if two { (y + px(FIRST), px(SECOND)) } else { (y, px(ROW)) };
+        let plan = Rect { x: words_from, y: top, width: (words_end - words_from).max(0), height: high };
+        let mut spots = vec![(Spot::Row(at, id()), rect), (Spot::More(at, id()), more)];
+        if let Some(r) = sign_in {
+            spots.push((Spot::SignIn(at, id()), r));
+        }
+        let mut updating = None;
+        match act {
+            Some((Some(spot), r)) => spots.push((spot, r)),
+            Some((None, r)) => updating = Some(r),
+            None => {}
+        }
+        let words = fitted(&parts, plan.width, scale);
+        let version = version_at.unwrap_or(Rect { x: plan.x + plan.width, width: 0, ..plan });
+        (Row { at, n, rect, title, plan, words, end: shown, version, updating }, spots)
+    }
+
+    /// The buttons at the foot of section `at`, from `y`, and its height:
+    /// Add a Profile…, then Update All where two or more of its programs
+    /// can be brought up to date; Open Profiles File at the end, on a line
+    /// of its own where there is no room beside them.
+    fn foot(&self, at: usize, y: i32, (x, end): (i32, i32), scale: f64) -> (Vec<(Spot, Rect)>, i32) {
+        let px = |v: f64| (v * scale).round() as i32;
+        let section = &self.sections[at];
+        let mut spots = Vec::new();
+        let add = Rect { x, y: y + px(6.), width: wide(Style::Tab, "Add a Profile…", scale) + px(24.), height: px(28.) };
+        spots.push((Spot::Add(at), add));
+        let mut taken = add.x + add.width;
+        if section.updatable().len() > 1 {
+            let all = Rect { x: taken + px(8.), y: add.y, width: wide(Style::Tab, UPDATE_ALL, scale) + px(24.), height: px(28.) };
+            taken = all.x + all.width;
+            spots.push((Spot::UpdateAll(at), all));
+        }
+        let mut height = px(FOOT);
+        if !section.file.is_empty() {
+            let open = wide(Style::Tab, FILE, scale) + px(24.);
+            let mut file = Rect { x: end - open, y: add.y, width: open, height: px(28.) };
+            if file.x < taken + px(8.) {
+                file.y += px(FOOT_LINE);
+                height += px(FOOT_LINE);
+            }
+            spots.push((Spot::File, file));
+        }
+        (spots, height)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -561,7 +922,7 @@ impl Agents {
                 let spot = layout.at(mouse.x, mouse.y);
                 match mouse.kind {
                     MouseKind::Moved => {
-                        let pressable = matches!(spot, Some(Spot::Refresh | Spot::SignIn(..) | Spot::More(..) | Spot::Add(_) | Spot::File));
+                        let pressable = matches!(spot, Some(Spot::Refresh | Spot::SignIn(..) | Spot::Update(..) | Spot::Copy(..) | Spot::More(..) | Spot::Add(_) | Spot::UpdateAll(_) | Spot::File));
                         window::set_pointer(if pressable { Pointer::Link } else { Pointer::Arrow });
                         self.hover = spot;
                     }
@@ -571,6 +932,21 @@ impl Agents {
                         Some(Spot::SignIn(section, id)) => {
                             if let Some(profile) = self.profile(section, &id) {
                                 return Outcome::SignIn(section, profile.clone());
+                            }
+                        }
+                        Some(Spot::Update(section, id)) => return Outcome::Update(section, vec![id]),
+                        Some(Spot::UpdateAll(section)) => {
+                            let ids = self.sections[section].updatable();
+                            if !ids.is_empty() {
+                                return Outcome::Update(section, ids);
+                            }
+                        }
+                        Some(spot @ Spot::Copy(..)) => {
+                            let Spot::Copy(section, id) = &spot else { return Outcome::Stay };
+                            let command = self.sections[*section].connection.version(id).map(|told| told.command).unwrap_or_default();
+                            if !command.is_empty() && view.set_pasteboard_text(&command).is_ok() {
+                                self.copied = Some((spot, Instant::now()));
+                                view.waker().wake_after(COPIED_FOR + Duration::from_millis(5));
                             }
                         }
                         Some(Spot::More(section, id)) => {
@@ -743,33 +1119,49 @@ impl Agents {
         let edge = p.px(2.);
         let list = layout.list;
         p.marks.push(Mark::Clip(Some(Rect { x: list.x - edge, y: list.y - edge, width: list.width + 2 * edge, height: list.height + 2 * edge })));
-        let (now, offset) = (new_tab::now(), new_tab::offset());
         for &(at, r) in &layout.headings {
             p.text(r, &visible(&self.sections[at].title), Style::Section, Align::Start, c.secondary);
         }
-        for &(at, n, r) in &layout.rows {
+        for row in &layout.rows {
+            let (at, r) = (row.at, row.rect);
             let section = &self.sections[at];
-            let Some(profile) = section.profiles.as_ref().and_then(|profiles| profiles.get(n)) else { continue };
-            let row = Spot::Row(at, profile.id.clone());
-            if self.focus.as_ref() == Some(&row) {
+            let Some(profile) = section.profiles.as_ref().and_then(|profiles| profiles.get(row.n)) else { continue };
+            let spot = |make: fn(usize, String) -> Spot| make(at, profile.id.clone());
+            let focused = self.focus.as_ref() == Some(&spot(Spot::Row));
+            if focused {
                 card::ring(&mut p, r, 9., theme);
             }
-            if lit(&row) || self.focus.as_ref() == Some(&row) {
+            if lit(&spot(Spot::Row)) || focused {
                 p.fill(r, 9., if theme.is_dark() { c.hover } else { c.focus_on_card() });
             }
             let x = r.x + p.px(10.);
-            p.sized(Rect { x, width: p.px(16.), ..r }, Icon::agent(profile.agent.name()), 14., c.secondary);
-            p.text(Rect { x: x + p.px(26.), width: p.px(TITLE - 30.), ..r }, &visible(&profile.title), Style::Tab, Align::Start, c.label);
-            let start = x + p.px(TITLE);
-            let more = layout.rect(&Spot::More(at, profile.id.clone())).unwrap_or(r);
-            let end = layout.rect(&Spot::SignIn(at, profile.id.clone())).unwrap_or(more).x - p.px(10.);
-            let parts = row_parts(section.connection.reading(&profile.id).as_ref(), now, offset);
-            new_tab::paint_parts(&mut p, Rect { x: start, width: (end - start).max(0), ..r }, &parts, false, theme);
-            if let Some(b) = layout.rect(&Spot::SignIn(at, profile.id.clone())) {
-                button(&mut p, b, Change::SignIn.label(), &Spot::SignIn(at, profile.id.clone()), false, false);
+            p.sized(Rect { x, width: p.px(16.), ..row.title }, Icon::agent(profile.agent.name()), 14., c.secondary);
+            p.text(row.title, &visible(&profile.title), Style::Tab, Align::Start, c.label);
+            // The plan's words, cut to their room already.
+            let mut at_x = row.plan.x;
+            for (words, tone) in &row.words {
+                let wide = wide(Style::Note, words, p.scale);
+                p.text(Rect { x: at_x, width: (row.plan.x + row.plan.width - at_x).max(0), ..row.plan }, words, Style::Note, Align::Start, new_tab::ink(*tone, theme));
+                at_x += wide;
             }
-            let spot = Spot::More(at, profile.id.clone());
-            if lit(&spot) {
+            // The version: in the first ink only where it is behind.
+            let behind = matches!(row.end, End::Behind { .. });
+            p.text(row.version, &row.end.version(), row.end.face(), Align::End, if behind { c.label } else { c.secondary });
+            if let Some(u) = row.updating {
+                p.text(u, UPDATING, Style::Note, Align::End, c.secondary);
+            }
+            if let Some(b) = layout.rect(&spot(Spot::SignIn)) {
+                button(&mut p, b, Change::SignIn.label(), &spot(Spot::SignIn), false, false);
+            }
+            if let Some(b) = layout.rect(&spot(Spot::Update)) {
+                button(&mut p, b, UPDATE, &spot(Spot::Update), false, false);
+            }
+            let copy = spot(Spot::Copy);
+            if let Some(b) = layout.rect(&copy) {
+                button(&mut p, b, if self.copied(&copy) { COPIED } else { COPY }, &copy, false, false);
+            }
+            let more = layout.rect(&spot(Spot::More)).unwrap_or(r);
+            if lit(&spot(Spot::More)) {
                 p.fill(more, 8., tint(c.label, 0x14));
             }
             p.text(more, "⋯", Style::Tab, Align::Center, c.secondary);
@@ -781,6 +1173,7 @@ impl Agents {
         for (spot, r) in &layout.spots {
             match spot {
                 Spot::Add(_) => button(&mut p, *r, "Add a Profile…", spot, false, false),
+                Spot::UpdateAll(_) => button(&mut p, *r, UPDATE_ALL, spot, false, false),
                 Spot::File => {
                     if lit(spot) {
                         p.fill(*r, 9., tint(c.label, 0x14));
@@ -792,6 +1185,11 @@ impl Agents {
         }
         p.marks.push(Mark::Clip(None));
         caret
+    }
+
+    /// Whether the Copy Command of `spot` was pressed a moment ago.
+    fn copied(&self, spot: &Spot) -> bool {
+        self.copied.as_ref().is_some_and(|(copied, at)| copied == spot && at.elapsed() < COPIED_FOR)
     }
 
     fn form_title(&self, form: &Form) -> String {
@@ -867,11 +1265,27 @@ impl Agents {
             let section = &self.sections[at];
             out += &format!("agents-section {} {r} | {}\n", section.computer, section.title);
         }
-        for &(at, n, r) in &layout.rows {
+        for row in &layout.rows {
+            let (at, r) = (row.at, row.rect);
             let section = &self.sections[at];
-            let Some(profile) = section.profiles.as_ref().and_then(|profiles| profiles.get(n)) else { continue };
+            let Some(profile) = section.profiles.as_ref().and_then(|profiles| profiles.get(row.n)) else { continue };
             let focused = if self.focus.as_ref() == Some(&Spot::Row(at, profile.id.clone())) { " focused" } else { "" };
-            out += &format!("agents-row {}.{} {r}{focused} | {} | {}\n", section.computer, profile.id, profile.title, row_words(section.connection.reading(&profile.id).as_ref(), now, offset));
+            let name = format!("{}.{}", section.computer, profile.id);
+            // What its version shows comes after its plan, where it shows any.
+            let version = match row.end.words() {
+                words if words.is_empty() => String::new(),
+                words => format!(" | {words}"),
+            };
+            out += &format!("agents-row {name} {r}{focused} | {} | {}{version}\n", profile.title, row_words(section.connection.reading(&profile.id).as_ref(), now, offset));
+            // Where its parts lie, and the plan's words as they fit.
+            let words: String = row.words.iter().map(|(words, _)| words.as_str()).collect();
+            out += &format!("agents-title {name} {}\nagents-plan {name} {} | {words}\n", row.title, row.plan);
+            if row.end != End::Nothing {
+                out += &format!("agents-version {name} {} | {}\n", row.version, row.end.version());
+            }
+            if let Some(u) = row.updating {
+                out += &format!("agents-updating {name} {u}\n");
+            }
         }
         for (at, said, _) in &layout.lines {
             let section = &self.sections[*at];
@@ -883,8 +1297,11 @@ impl Agents {
             match spot {
                 Spot::Refresh => out += &format!("button agents-refresh {r}\n"),
                 Spot::SignIn(at, id) => out += &format!("button agents-sign-in {}.{id} {r}\n", name(at)),
+                Spot::Update(at, id) => out += &format!("button agents-update {}.{id} {r}\n", name(at)),
+                Spot::Copy(at, id) => out += &format!("button agents-copy {}.{id} {r}{}\n", name(at), if self.copied(spot) { " copied" } else { "" }),
                 Spot::More(at, id) => out += &format!("button agents-more {}.{id} {r}\n", name(at)),
                 Spot::Add(at) => out += &format!("button agents-add {} {r}\n", name(at)),
+                Spot::UpdateAll(at) => out += &format!("button agents-update-all {} {r}\n", name(at)),
                 Spot::File => out += &format!("button agents-file {r}\n"),
                 _ => {}
             }
@@ -1027,6 +1444,104 @@ mod tests {
         assert_eq!(words(Some(Change::Arguments), "--append-system-prompt 'see {home}'", false), Ok(line(&["set", "claude@work", "arguments", "--append-system-prompt 'see {home}'"])));
         assert_eq!(words(None, "İş", false), Ok(line(&["add", "claude", "İş"])));
         assert!(words(None, "", true).is_err());
+    }
+
+    /// A version as a computer tells it.
+    fn version(installed: &str, newest: &str, state: &str, program: &str, command: &str, runs: bool) -> Version {
+        Version { installed: installed.into(), newest: newest.into(), state: state.into(), program: program.into(), command: command.into(), runs, busy: 0 }
+    }
+
+    #[test]
+    fn a_rows_end_shows_what_is_known_of_its_version_and_what_can_be_done() {
+        let behind = |command: &str, runs| version("0.178.0", "0.179.0", "behind", "/c", command, runs);
+        assert_eq!(end_of(None, false), End::Nothing);
+        assert_eq!(end_of(Some(&version("2.1.352", "2.1.352", "current", "/c", "/c update", true)), false), End::Version("2.1.352".into()));
+        assert_eq!(end_of(Some(&behind("/c update", true)), false), End::Behind { installed: "0.178.0".into(), newest: "0.179.0".into(), act: Some(Act::Update) });
+        assert_eq!(end_of(Some(&behind("npm install -g x", false)), false).words(), "0.178.0 → 0.179.0");
+        assert!(matches!(end_of(Some(&behind("npm install -g x", false)), false), End::Behind { act: Some(Act::Copy), .. }));
+        assert!(matches!(end_of(Some(&behind("", false)), false), End::Behind { act: None, .. }));
+        assert_eq!(end_of(Some(&behind("/c update", true)), true).words(), "0.178.0 · Updating…");
+        assert_eq!(end_of(Some(&version("", "", "missing", "", "", false)), false).words(), "not installed");
+        // Nothing but what is known: no dash, no error.
+        assert_eq!(end_of(Some(&version("0.178.0", "", "unknown", "/c", "/c update", true)), false), End::Version("0.178.0".into()));
+        assert_eq!(end_of(Some(&version("", "", "unknown", "/c", "", false)), false), End::Nothing);
+        // An update's Terminal is known by its name.
+        assert!(named_in("Codex", "Codex") && named_in("Claude Code, Codex and Pi", "Codex") && named_in("Codex and Pi", "Codex") && named_in("Codex and Pi", "Pi"));
+        assert!(!named_in("Codex · Work", "Codex") && !named_in("Pi", "Codex"));
+    }
+
+    #[test]
+    fn words_that_do_not_fit_end_in_an_ellipsis_in_their_tones() {
+        let parts = vec![("Max".to_owned(), Tone::Plain), ("Week 24% left".to_owned(), Tone::Plain)];
+        let whole = fitted(&parts, 10_000, 1.);
+        assert_eq!(whole.iter().map(|(words, _)| words.as_str()).collect::<String>(), "Max · Week 24% left");
+        let room = (Style::Note.wide("Max · Wee") + Style::Note.wide("…")).ceil() as i32;
+        let cut: String = fitted(&parts, room, 1.).iter().map(|(words, _)| words.as_str()).collect();
+        assert!(cut.starts_with("Max · W") && cut.ends_with('…') && Style::Note.wide(&cut).ceil() as i32 <= room, "{cut}");
+        // Never ending in the dot between them.
+        let cut: String = fitted(&parts, (Style::Note.wide("Max · ") + Style::Note.wide("…")).ceil() as i32, 1.).iter().map(|(words, _)| words.as_str()).collect();
+        assert_eq!(cut, "Max…");
+        assert!(fitted(&parts, 1, 1.).is_empty());
+    }
+
+    #[test]
+    fn nothing_in_a_row_or_a_foot_overlaps_in_any_window() {
+        use crate::usage::{Kind, Usage, Window};
+        let now = new_tab::now();
+        let window = |kind, scope: &str, used| Window { kind, scope: scope.into(), used, resets: Some(now + 3600), binds: false };
+        let usage = Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.), window(Kind::Week, "Fable", 86.), window(Kind::FiveHours, "", 3.)] };
+        let connection = Connection::default();
+        let profiles = vec![
+            profile("claude", Agent::Claude, ""),
+            profile("claude@work", Agent::Claude, ""),
+            profile("codex", Agent::Codex, ""),
+            profile("codex@x", Agent::Codex, ""),
+            profile("pi", Agent::Pi, ""),
+            profile("opencode", Agent::OpenCode, ""),
+            profile("agy", Agent::Antigravity, ""),
+        ];
+        connection.keep("claude", Some(Told::Left(usage.clone(), Some(1))), Some(version("2.1.352", "2.1.360", "behind", "/claude", "/claude update", true)));
+        connection.keep("claude@work", Some(Told::Problem(Problem::SignedOut)), Some(version("2.1.352", "2.1.360", "behind", "/claude", "/claude update", true)));
+        connection.keep("codex", Some(Told::Left(usage, None)), Some(version("0.177.0", "0.179.0", "behind", "/codex", "npm install -g @openai/codex@latest", false)));
+        connection.keep("codex@x", Some(Told::Problem(Problem::SignedOut)), Some(version("0.178.0", "0.179.0", "behind", "/codex2", "/codex2 update", true)));
+        connection.keep("pi", None, Some(version("", "", "missing", "", "", false)));
+        connection.keep("opencode", None, Some(version("2.5.0", "2.5.1", "behind", "/opencode", "/brew upgrade opencode", true)));
+        connection.keep("agy", None, Some(version("1.6.0", "1.6.0", "current", "/agy", "/agy update", true)));
+        let mut section = Section::new("local".into(), "This Mac".into(), connection, Some(profiles));
+        section.versions = true;
+        section.file = "/h/.config/moonship/profiles".into();
+        section.updating = vec!["OpenCode".into()];
+        let card = Agents { sections: vec![section], form: None, focus: None, hover: None, top: 0., copied: None };
+        // Two programs Moonship can update, OpenCode's being updated.
+        assert_eq!(card.sections[0].updatable(), ["claude", "codex@x"]);
+        for scale in [1., 2.] {
+            for (width, height) in [(320., 2000.), (360., 2000.), (480., 2000.), (620., 2000.), (900., 2000.), (1280., 2000.), (2000., 2000.)] {
+                let size = ((width * scale) as usize, (height * scale) as usize);
+                let layout = card.lay_out(size, scale);
+                let at = |spot: &Spot| layout.rect(spot);
+                let within = |r: Rect| r.x >= layout.card.x && r.x + r.width <= layout.card.x + layout.card.width;
+                let apart = |one: &Rect, other: &Rect| one.x + one.width <= other.x || other.x + other.width <= one.x || one.y + one.height <= other.y || other.y + other.height <= one.y;
+                for row in &layout.rows {
+                    let id = card.sections[0].profiles.as_ref().unwrap()[row.n].id.clone();
+                    let spots = [Spot::SignIn(0, id.clone()), Spot::Update(0, id.clone()), Spot::Copy(0, id.clone()), Spot::More(0, id.clone())];
+                    let parts: Vec<Rect> = [row.title, row.plan, row.version].into_iter().chain(row.updating).chain(spots.iter().filter_map(at)).filter(|r| r.width > 0).collect();
+                    let said = format!("{width}×{height}@{scale} {id}: {}", card.describe(size, scale));
+                    for (n, part) in parts.iter().enumerate() {
+                        assert!(within(*part) && part.y >= row.rect.y && part.y + part.height <= row.rect.y + row.rect.height, "{said}");
+                        assert!(parts[n + 1..].iter().all(|other| apart(part, other)), "{part:?} {said}");
+                    }
+                    // The version is whole, wherever it is behind.
+                    if let End::Behind { .. } = row.end {
+                        assert_eq!(row.version.width, wide(Style::Figure, &row.end.version(), scale), "{said}");
+                    }
+                }
+                let foot: Vec<Rect> = [Spot::Add(0), Spot::UpdateAll(0), Spot::File].iter().filter_map(at).collect();
+                assert_eq!(foot.len(), 3);
+                for (n, part) in foot.iter().enumerate() {
+                    assert!(within(*part) && foot[n + 1..].iter().all(|other| apart(part, other)), "{width}@{scale}: {}", card.describe(size, scale));
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,4 +1,6 @@
 #!/bin/sh
+# Its version, as Claude Code tells it: no question about the plan.
+[ "$1" = --version ] && { echo '2.1.352 (Claude Code)'; exit 0; }
 # As Claude Code does: it makes the folder it is told to keep its own in.
 [ -z "$CLAUDE_CONFIG_DIR" ] || mkdir -p "$CLAUDE_CONFIG_DIR"
 echo "$*" > "$HOME/claude.args"

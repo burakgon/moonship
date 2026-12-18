@@ -5,6 +5,8 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
+mod stand_ins;
+
 /// A stand-in agent that tells `says` when asked for its version, and
 /// writes down each time it runs, with what of its environment matters.
 fn agent(ms: &Moonship, path: &str, says: &str) -> PathBuf {
@@ -19,17 +21,12 @@ fn agent(ms: &Moonship, path: &str, says: &str) -> PathBuf {
 
 /// A link at `path` to `to`, as written.
 fn link(ms: &Moonship, path: &str, to: &Path) {
-    let link = ms.dir.join(path);
-    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-    let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(to, link).unwrap();
+    stand_ins::link(&ms.dir.join(path), to);
 }
 
 /// What the address at `host_and_path` answers.
 fn release(ms: &Moonship, host_and_path: &str, body: &str) {
-    let file = ms.dir.join("releases").join(host_and_path);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, body).unwrap();
+    stand_ins::release(&ms.dir.join("releases"), host_and_path, body);
 }
 
 /// This computer as Antigravity's manifests name it.
@@ -307,24 +304,7 @@ fn with_agent_updates_off_no_address_is_asked() {
 /// `$HOME/update-fails` is, and does nothing where `$HOME/update-idle` is.
 fn updatable(ms: &Moonship, path: &str, says: &str, version: &str, next: &str) -> PathBuf {
     let file = ms.dir.join(path);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let real = file.display();
-    let pattern = version.replace('.', "\\.");
-    let script = format!(
-        r#"#!/bin/sh
-echo "${{0##*/}} $* codex=${{CODEX_HOME-none}} note=${{NOTE-none}}" >> "$HOME/versions.log"
-case $1 in
---version) echo '{says}' ;;
-update)
-  if [ -e "$HOME/update-asks" ]; then printf 'Update now? [y/N] '; read answer; [ "$answer" = y ] || exit 1; fi
-  if [ -e "$HOME/update-fails" ]; then echo 'The download failed.'; exit 1; fi
-  [ -e "$HOME/update-idle" ] && exit 0
-  sed 's/{pattern}/{next}/' '{real}' > '{real}.new' && chmod 755 '{real}.new' && mv -f '{real}.new' '{real}' && echo 'Updated to {next}.' ;;
-*) exit 3 ;;
-esac
-"#
-    );
-    write_program(&file, script.as_bytes());
+    stand_ins::updatable(&file, says, version, next, "exit 3");
     file
 }
 

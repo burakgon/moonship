@@ -135,6 +135,47 @@ impl Reading {
     }
 }
 
+/// What a window reads of a profile's version, as its computer told it in
+/// a line of `Reading::json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Told {
+    pub installed: String,
+    pub newest: String,
+    /// current, behind, unknown or missing.
+    pub state: String,
+    /// The program, by which two profiles that run one are known.
+    pub program: String,
+    /// The command that brings the newest, as a person types it: empty
+    /// where none is known.
+    pub command: String,
+    /// Whether Moonship runs that command when it is asked to.
+    pub runs: bool,
+    /// How many agents of the program were at work there when it was read.
+    pub busy: usize,
+}
+
+impl Told {
+    pub fn parse(line: &str) -> Option<Told> {
+        let told = J::parse(line)?;
+        let said = |key: &str| told.str(key).unwrap_or_default().to_owned();
+        told.str("profile")?;
+        Some(Told {
+            installed: said("installed"),
+            newest: said("newest"),
+            state: said("state"),
+            program: said("program"),
+            command: said("command"),
+            runs: told.flag("runs"),
+            busy: told.num("busy").filter(|busy| *busy >= 0.).map_or(0, |busy| busy as usize),
+        })
+    }
+
+    /// Whether Moonship can bring the newest itself.
+    pub fn updatable(&self) -> bool {
+        self.state == "behind" && self.runs && !self.command.is_empty()
+    }
+}
+
 /// A number for `text`, by which its reading is kept: a variable may be a
 /// key, and a path may be long.
 fn number(text: &str) -> u64 {
@@ -545,7 +586,7 @@ fn titles() -> Vec<(String, String)> {
 }
 
 /// "Codex", "Codex and Pi", "Claude Code, Codex and Pi".
-fn and(titles: &[String]) -> String {
+pub fn and(titles: &[String]) -> String {
     match titles {
         [] => String::new(),
         [one] => one.clone(),
@@ -555,7 +596,7 @@ fn and(titles: &[String]) -> String {
 
 /// The word that asks a Core for a Terminal that updates the agents of
 /// `profiles`, one after another: `update:codex,pi@work`.
-const UPDATE: &str = "update:";
+pub const UPDATE: &str = "update:";
 
 /// What a Core runs for `update:codex,pi`, its own program `exe` updating
 /// those profiles' agents in a Terminal the person sees, and the

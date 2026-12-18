@@ -23,6 +23,10 @@ pub(super) enum Matter {
     Delete(upkeep::Deletion),
     /// A saved computer, by its name.
     Remove(String),
+    /// The agents of profiles of a computer, to be updated in a Terminal
+    /// there, while agents of theirs are at work: by the computer's name,
+    /// the profiles' ids and the Terminal's name.
+    Update { computer: String, ids: Vec<String>, label: String },
 }
 
 pub(super) struct Asked {
@@ -244,6 +248,7 @@ impl Viewer {
             Matter::Form { id, chat } => self.stop_for_form(view, id, chat),
             Matter::Delete(deletion) => self.delete_now(view, deletion),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
+            Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
         }
     }
 }

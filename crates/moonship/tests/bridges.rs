@@ -695,6 +695,9 @@ mod desktop;
 #[path = "resuming/home.rs"]
 mod made_up;
 
+#[path = "versions/stand_ins.rs"]
+mod stand_ins;
+
 struct App {
     child: std::process::Child,
     answers: std::sync::mpsc::Receiver<String>,

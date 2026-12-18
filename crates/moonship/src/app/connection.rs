@@ -46,6 +46,8 @@ struct Inner {
     /// What each profile's plan has left, as read last, by its id; and
     /// whether it is being asked now.
     readings: Mutex<HashMap<String, (Option<Told>, bool)>>,
+    /// The same of each profile's version.
+    versions: Mutex<HashMap<String, (Option<crate::versions::Told>, bool)>>,
     reader: Mutex<Option<UnixStream>>,
 }
 
@@ -301,6 +303,65 @@ impl Connection {
     /// What the profile's plan has left, as read last.
     pub fn reading(&self, profile: &str) -> Option<Told> {
         self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|reading| reading.0.clone())
+    }
+    /// Asks this computer which version of each profile's agent it has,
+    /// and the newest, as `ask_usage` asks the plans. Asked only of a
+    /// computer that told it can say: one of before 0.26 cannot.
+    pub fn ask_versions(&self, profiles: &[String], waker: &Waker, fresh: bool) {
+        for profile in profiles {
+            {
+                let mut versions = self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let version = versions.entry(profile.clone()).or_default();
+                if version.1 {
+                    continue;
+                }
+                version.1 = true;
+            }
+            let (route, asked_of, waker) = (self.clone(), profile.clone(), waker.clone());
+            let asked = std::thread::Builder::new().name("versions".into()).spawn(move || {
+                let told = route.versions_of(&asked_of, fresh).as_deref().and_then(crate::versions::Told::parse);
+                let mut versions = route.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let version = versions.entry(asked_of).or_default();
+                if told.is_some() {
+                    version.0 = told;
+                }
+                version.1 = false;
+                drop(versions);
+                waker.wake();
+            });
+            if asked.is_err() {
+                self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(profile.clone()).or_default().1 = false;
+            }
+        }
+    }
+    /// A profile's version, here as `versions::of` tells it, there on a
+    /// stream of its own.
+    fn versions_of(&self, profile: &str, fresh: bool) -> Option<String> {
+        if !self.remote() {
+            return crate::versions::of(profile, fresh).ok();
+        }
+        let mut stream = self.stream(false).ok()?;
+        stream.set_read_timeout(Some(Duration::from_secs(40))).ok()?;
+        wire::send(&mut stream, &Request::Versions { profile: profile.to_owned(), fresh }.encode()).ok()?;
+        match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).ok()?)? {
+            Reply::Text { text } => Some(text),
+            _ => None,
+        }
+    }
+    /// The profile's version, as read last.
+    pub fn version(&self, profile: &str) -> Option<crate::versions::Told> {
+        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|version| version.0.clone())
+    }
+    /// Keeps what a profile's plan has left and its version as if they
+    /// were read: for the card's tests.
+    #[cfg(test)]
+    pub fn keep(&self, profile: &str, reading: Option<Told>, version: Option<crate::versions::Told>) {
+        self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), (reading, false));
+        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), (version, false));
+    }
+    /// Whether its version is being asked now.
+    pub fn asking_version(&self, profile: &str) -> bool {
+        self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).is_some_and(|version| version.1)
     }
     /// What this computer tells of its profiles, or does to them first, in
     /// the words of `moonship profiles`: its answer, as JSON, or why not.

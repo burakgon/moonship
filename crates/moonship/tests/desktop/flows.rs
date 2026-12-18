@@ -49,6 +49,8 @@ mod tabs;
 mod talking;
 #[path = "upkeep.rs"]
 mod upkeep;
+#[path = "versions.rs"]
+mod versions;
 
 fn first_workspace(list: &str) -> &str {
     list.split_once("\"workspaces\":[{\"id\":\"")
