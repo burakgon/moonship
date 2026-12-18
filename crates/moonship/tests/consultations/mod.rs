@@ -233,6 +233,44 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' 
 }
 
 #[test]
+fn an_agent_asked_through_a_profile_answers_by_that_profiles_program_in_its_home() {
+    let ms = Moonship::with_agents();
+    let dir = ms.dir.display().to_string();
+    // Codex as far as a profile goes: notes the program it was run as and
+    // the home it was told, and answers.
+    let script = "#!/bin/sh\nprintf '%s home=%s\\n' \"$0\" \"${CODEX_HOME-usual}\" >> \"$HOME/codex-ran\"\ncat >/dev/null\necho Fine.\n";
+    write_program(&ms.dir.join("bin/codex"), script.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("other")).unwrap();
+    write_program(&ms.dir.join("other/codex-next"), script.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/profiles"), format!("[codex@work]\nname = Work\nprogram = {dir}/other/codex-next\nhome = {dir}/homes/codex-work\n\n[opencode@gone]\nname = Gone\n")).unwrap();
+    let parent = ms.open(&["cat"]);
+    let ran = || std::fs::read_to_string(ms.dir.join("home/codex-ran")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let work = format!("{dir}/other/codex-next home={dir}/homes/codex-work");
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, "codex@work", "Explain the error"]), "Fine.\n");
+    assert_eq!(ran(), [work.as_str()]);
+    // Its Helper is the profile's, and goes on so.
+    let layout = ms.ok(&["layout"]);
+    let helper = layout.lines().rev().find_map(|line| line.strip_prefix("helper ")).unwrap().split(' ').next().unwrap().to_owned();
+    assert!(layout.contains(&format!("profile {helper} codex@work\n")), "{layout}");
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, &format!("@{helper}"), "Go on"]), "Fine.\n");
+    assert_eq!(ran(), [work.as_str(), work.as_str()]);
+    // Named alone, the agent is the one installed, in its usual home.
+    assert_eq!(ms.ok(&["ask", "--parent", &parent, "codex", "Explain the error"]), "Fine.\n");
+    assert_eq!(ran()[2], format!("{dir}/bin/codex home=usual"));
+    // What cannot be asked says why, and opens nothing.
+    let helpers = || ms.ok(&["layout"]).lines().filter(|line| line.starts_with("helper ")).count();
+    let before = helpers();
+    let fails = |name: &str| String::from_utf8(ms.run(&["ask", "--parent", &parent, name, "Explain the error"]).stderr).unwrap();
+    assert!(fails("codex@other").contains("There is no profile called codex@other on this computer."), "{}", fails("codex@other"));
+    std::fs::remove_file(ms.dir.join("bin/opencode")).unwrap();
+    assert!(fails("opencode@gone").contains("OpenCode is not installed on this computer."), "{}", fails("opencode@gone"));
+    assert!(fails("codex@").contains("choose an agent from moonship agents"), "{}", fails("codex@"));
+    assert_eq!(helpers(), before);
+    assert_eq!(ran().len(), 3);
+}
+
+#[test]
 fn a_model_and_its_effort_reach_each_agent_in_its_own_words_and_stay_with_the_conversation() {
     let ms = Moonship::with_agents();
     let pi = r#"echo '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Fine."}]}}'

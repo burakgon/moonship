@@ -283,7 +283,9 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          message. --kept: what was read in the
                                          last minutes will do
        moonship ask [options] <agent|@id> <question|->
-                                         ask in a new Helper or continue in one
+                                         ask in a new Helper or continue in one;
+                                         a profile's id asks its agent as that
+                                         profile sets it up: claude@work
        moonship assign [options] <agent|@id> <task|->
                                          give it a task with edits in this folder
                                          options before the target: --async, --key <key>,

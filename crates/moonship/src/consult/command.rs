@@ -122,7 +122,8 @@ fn submission(question: Question, tab: bool) -> Result<Call, String> {
     let env = match question.target()? {
         super::Target::Helper(_) => vec![],
         super::Target::Program(_) if crate::bridge::selected().is_some() => vec![],
-        super::Target::Program(name) if crate::directory::program(name).is_none() => {
+        // A profile is the Core's to look up: it reads the file it starts by.
+        super::Target::Program(name) if question.profile().is_none() && crate::directory::program(name).is_none() => {
             return Err(format!("cannot start {name}, run moonship agents to see available programs"));
         }
         super::Target::Program(_) => std::env::vars_os()

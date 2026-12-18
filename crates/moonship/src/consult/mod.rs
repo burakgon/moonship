@@ -93,10 +93,16 @@ pub enum Target<'a> {
 }
 
 impl Question {
+    /// The profile it names its agent through, as `claude@work` does: the
+    /// computer that opens the Helper knows whether there is one.
+    pub fn profile(&self) -> Option<&str> {
+        crate::profiles::named(&self.agent).filter(|(_, slug)| !slug.is_empty()).map(|_| self.agent.as_str())
+    }
+
     pub fn target(&self) -> Result<Target<'_>, String> {
         match self.agent.strip_prefix('@') {
             Some(number) => crate::terminal_id(number).map(Target::Helper),
-            None if crate::directory::valid_name(&self.agent) => Ok(Target::Program(&self.agent)),
+            None if crate::directory::valid_name(&self.agent) || self.profile().is_some() => Ok(Target::Program(&self.agent)),
             None => Err("choose an agent from moonship agents".into()),
         }
     }
