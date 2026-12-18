@@ -686,7 +686,7 @@ fn orbit_with_pnpm(host: &Client) -> App {
 /// The card's line of the setup: whether it is ticked, and what it says.
 fn setup_line(app: &mut App) -> Option<String> {
     let scene = app.scene();
-    let line = scene.lines().find_map(|line| line.strip_prefix("setup-line "))?;
+    let line = scene.lines().find_map(|line| line.strip_prefix("setup-line page "))?;
     let words: Vec<_> = line.splitn(6, ' ').collect();
     Some(format!("{} {}", words[4], words[5].trim_start_matches("focus ")))
 }
@@ -719,23 +719,23 @@ fn a_project_that_installs_says_so_on_the_card_and_a_tick_runs_it_first_in_each_
     maybe_save_frame(&mut app, &host.0, "setup-unticked");
     // Nothing runs that nobody ticked.
     assert!(saved_setup(&host).contains(r#""on":false"#));
-    app.click("setup-line");
+    app.click("setup-line page");
     assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install first"));
     until(|| saved_setup(&host).contains(r#""on":true"#));
     maybe_save_frame(&mut app, &host.0, "setup-ticked");
     // A file that changed while the card was open is not ticked for what
     // the card showed before.
-    app.click("setup-line");
+    app.click("setup-line page");
     kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":false,"from":"pnpm-lock.yaml"}"#);
     std::fs::write(host.0.join("Orbit/orca.yaml"), "scripts:\n  setup: make deps\n").unwrap();
-    app.click("setup-line");
+    app.click("setup-line page");
     kept(&host, r#"{"command":"make deps","on":false,"from":"orca.yaml"}"#);
     until(|| setup_line(&mut app).as_deref() == Some("off Run make deps first"));
     std::fs::remove_file(host.0.join("Orbit/orca.yaml")).unwrap();
     app.ask(ESCAPE);
     new_card(&mut app);
     until(|| setup_line(&mut app).as_deref() == Some("off Run pnpm install first"));
-    app.click("setup-line");
+    app.click("setup-line page");
     kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":true,"from":"pnpm-lock.yaml"}"#);
     app.ask("commit Install it");
     app.ask(RETURN);
@@ -765,7 +765,7 @@ fn the_command_is_changed_on_the_card_kept_by_return_left_by_escape_and_emptied_
     let mut app = orbit_with_pnpm(&host);
     new_card(&mut app);
     until(|| setup_line(&mut app).is_some());
-    let field = |app: &mut App| app.scene().lines().find_map(|line| Some(line.strip_prefix("setup-field ")?.split_once(" text ")?.1.to_owned()));
+    let field = |app: &mut App| app.scene().lines().find_map(|line| Some(line.strip_prefix("setup-field page ")?.split_once(" text ")?.1.to_owned()));
     // ⌘E opens the field with the whole command, and the line makes way.
     app.ask(COMMAND_E);
     assert_eq!(field(&mut app).as_deref(), Some("pnpm install --frozen-lockfile"), "{}", app.scene());
@@ -796,7 +796,7 @@ fn the_command_is_changed_on_the_card_kept_by_return_left_by_escape_and_emptied_
     kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":false,"from":"pnpm-lock.yaml"}"#);
     // The keyboard: the line is in the Tab order after Start, and Space
     // ticks it.
-    let focused = |app: &mut App| app.scene().lines().any(|line| line.starts_with("setup-line ") && line.contains(" focus "));
+    let focused = |app: &mut App| app.scene().lines().any(|line| line.starts_with("setup-line page ") && line.contains(" focus "));
     for _ in 0..6 {
         if focused(&mut app) {
             break;
@@ -820,7 +820,7 @@ fn a_project_with_nothing_to_propose_gets_its_setup_command_from_its_menu() {
     let menu = app.menu_of("workspace local.Orbit");
     assert!(menu.iter().any(|item| item == "Setup Command…"), "{menu:?}");
     app.choose("Setup Command…");
-    see(&mut app, "\nsetup-field ");
+    see(&mut app, "\nsetup-field page ");
     app.ask("commit make deps");
     app.ask(RETURN);
     kept(&host, r#"{"command":"make deps","on":true,"from":""}"#);
@@ -1234,7 +1234,7 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     until(|| chip(&mut app, "place") == "New branch from main");
     // Not on main: only on the branch.
     app.ask("commit Look at @scr");
-    until(|| app.scene().contains("\nnew-menu-none "));
+    until(|| app.scene().contains("\nnew-menu-none page "));
     assert_eq!(named(&mut app), Vec::<String>::new());
     app.ask(ESCAPE);
     assert!(!app.scene().contains("new-menu") && app.scene().contains("new-workspace page "), "the menu closes first");
@@ -1274,17 +1274,187 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
 }
 
 #[test]
-fn behind_the_card_the_empty_page_says_nothing_of_its_own() {
+fn a_window_with_nothing_to_show_shows_the_page_on_its_project_until_something_is_shown() {
     let host = Client::new();
     let mut app = orbit(&host);
     let terminal = app.scene().lines().find_map(|l| l.strip_prefix("workspace local.Orbit ")).and_then(|l| l.split(" | ").next()?.rsplit(' ').nth(1).map(str::to_owned)).unwrap();
     host.ok(&["close", &terminal]);
-    see(&mut app, "\nbutton start-folder ");
-    new_card(&mut app);
+    // In place of the buttons of before: the page, on the project there is.
+    see(&mut app, "new-workspace page ");
+    until(|| chip(&mut app, "project") == "Orbit");
     let scene = app.scene();
-    assert!(!scene.contains("\nbutton start-folder ") && scene.matches("\nbutton start-workspace ").count() <= 1, "{scene}");
+    assert!(!scene.contains("\nbutton start-folder ") && !scene.contains("\nbutton start-workspace ") && !scene.contains("\npane "), "{scene}");
+    // With nothing behind it, Escape and ⌘W leave it there, and ⌘N keeps
+    // it as it is.
+    app.ask("commit Look at the logs");
     app.ask(ESCAPE);
-    see(&mut app, "\nbutton start-folder ");
+    app.ask("command 7");
+    app.ask("command 81");
+    let scene = app.scene();
+    assert!(scene.contains("new-workspace page ") && words(&mut app) == "Look at the logs", "{scene}");
+    // What comes to be shown puts it away, the words kept for the next.
+    let notes = host.command(&["open", "--", "cat"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(notes.status.success(), "{notes:?}");
+    until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
+    new_card(&mut app);
+    assert_eq!(words(&mut app), "Look at the logs");
+}
+
+/// A folder that is no project yet: a repository with one commit where
+/// `git` says, else a plain folder.
+fn atlas(host: &Client, git: bool) {
+    let folder = host.0.join("Atlas");
+    std::fs::create_dir_all(&folder).unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["commit", "-qm", "First", "--allow-empty"]].into_iter().filter(|_| git) {
+        let out = Command::new("/usr/bin/git")
+            .current_dir(&folder)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &host.0)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+/// A window of a computer with no project: its first shell closed, and
+/// the home folder that made a project forgotten. The page stays, asking
+/// for a folder.
+fn first_run(host: &Client) -> App {
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    // Closed once the window has it in front, not while it is opening.
+    let mut first = None;
+    until(|| {
+        let scene = app.scene();
+        first = scene.lines().find_map(|l| l.strip_prefix("pane ")).and_then(|l| l.split(' ').next()).map(str::to_owned);
+        first.is_some() && !scene.contains("\nopening ")
+    });
+    host.ok(&["close", &first.unwrap()]);
+    see(&mut app, "new-workspace page ");
+    until(|| chip(&mut app, "project") == "Home");
+    let list = host.ok(&["projects", "list"]);
+    let ids = list.split(r#""id":""#).skip(1).filter_map(|rest| rest.split('"').next()).filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    for id in ids {
+        host.ok(&["projects", "forget", id]);
+    }
+    until(|| chip(&mut app, "project") == "Choose a folder…");
+    assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
+    app
+}
+
+#[test]
+fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_there() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", AGENT);
+    atlas(&host, true);
+    let mut app = first_run(&host);
+    // No project: no place, no "@", nothing recent; Return asks for a folder.
+    let scene = app.scene();
+    assert!(!scene.contains("\nchip place ") && !scene.contains("\nnew-recent") && scene.contains(" Return asks for the folder to start in\n"), "{scene}");
+    assert_eq!(chip(&mut app, "agent"), "Claude Code");
+    app.ask("commit Fix the login @");
+    assert!(!app.scene().contains("\nnew-menu"), "{}", app.scene());
+    app.ask("key down 33 0 7f 7f 7f");
+    app.ask("key down 33 0 7f 7f 7f");
+    app.ask(RETURN);
+    see(&mut app, "picker card ");
+    app.ask("commit atlas");
+    see(&mut app, " chosen Atlas | Git");
+    app.ask(RETURN);
+    // The page on the project now, the words still there: the next Return
+    // starts them.
+    until(|| chip(&mut app, "project") == "Atlas");
+    assert_eq!(words(&mut app), "Fix the login");
+    until(|| chip(&mut app, "place") == "New branch from main");
+    assert!(app.scene().contains("new-workspace page ") && !app.scene().contains("\npane "), "{}", app.scene());
+    app.ask(RETURN);
+    until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
+    let row = app.row("local.Fix_the_login").unwrap();
+    assert_eq!(row.aside, "Atlas");
+    until(|| host.ok(&["read", &row.terminal]).contains("told Fix the login"));
+}
+
+/// The Core of a test's computer, stopped until this is dropped.
+struct HeldCore(String);
+
+impl HeldCore {
+    fn hold(host: &Client) -> Self {
+        let pid = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
+        assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+        Self(pid)
+    }
+}
+
+impl Drop for HeldCore {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").args(["-CONT", &self.0]).status();
+    }
+}
+
+#[test]
+fn while_the_folder_chosen_is_read_the_page_says_so_and_a_return_waits_for_it() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", AGENT);
+    atlas(&host, true);
+    let mut app = first_run(&host);
+    app.ask("commit Fix the login");
+    app.click("chip project");
+    see(&mut app, "picker card ");
+    app.ask("commit atlas");
+    see(&mut app, " chosen Atlas | Git");
+    // The computer is slow to make it a project.
+    let held = HeldCore::hold(&host);
+    app.ask(RETURN);
+    until(|| chip(&mut app, "place") == "Reading the folder…");
+    assert_eq!(chip(&mut app, "project"), "Choose a folder…");
+    // Its sheet put away, as the Mac's own panel goes once a folder is
+    // chosen: the page is in front while the folder is read.
+    // (The first Escape empties its field.)
+    until(|| {
+        app.ask(ESCAPE);
+        !app.scene().contains("\nfolders local ")
+    });
+    assert_eq!(chip(&mut app, "place"), "Reading the folder…");
+    // Return says it waits, and nothing is started meanwhile.
+    app.ask(RETURN);
+    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return page ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
+    until(|| says(&mut app).as_deref() == Some("It starts once the folder is read"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(app.scene().contains("new-workspace page ") && app.row("local.Fix_the_login").is_none(), "{}", app.scene());
+    // Read, it starts there with the words.
+    drop(held);
+    until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
+    let row = app.row("local.Fix_the_login").unwrap();
+    assert_eq!(row.aside, "Atlas");
+    until(|| host.ok(&["read", &row.terminal]).contains("told Fix the login"));
+}
+
+#[test]
+fn without_an_agent_the_page_with_no_project_starts_a_terminal_in_the_folder_chosen() {
+    let host = Client::new();
+    atlas(&host, false);
+    let mut app = first_run(&host);
+    // The chip says the shell as the picker names it.
+    assert_eq!(chip(&mut app, "agent"), "Terminal only");
+    // Its own chip asks for the folder too.
+    app.click("chip project");
+    see(&mut app, "picker card ");
+    app.ask("commit atlas");
+    see(&mut app, " chosen Atlas");
+    app.ask(RETURN);
+    until(|| app.scene().contains("/Atlas\n"));
+    app.click("button pick-done");
+    until(|| chip(&mut app, "project") == "Atlas");
+    until(|| chip(&mut app, "place") == "In the project folder");
+    app.ask(RETURN);
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front && row.terminal != "0") && app.scene().contains("\npane "));
+    let row = app.row("local.Atlas").unwrap();
+    assert!(!app.scene().contains("new-workspace page "), "{}", app.scene());
+    assert_terminal_folder(&host, &row.terminal, "Atlas");
 }
 
 /// The files another computer took, by their names there.
@@ -1499,7 +1669,7 @@ fn an_at_written_before_the_branches_are_read_names_files_once_they_are() {
     new_card(&mut app);
     assert_eq!(chip(&mut app, "place"), "New branch");
     app.ask("commit Look at @logi");
-    see(&mut app, "\nnew-menu-none ");
+    see(&mut app, "\nnew-menu-none page ");
     assert!(app.scene().contains("Reading the project’s files…"), "{}", app.scene());
     gate.open();
     until(|| named(&mut app) == ["login.rs"]);
@@ -1554,7 +1724,7 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
-    let arguments = |app: &mut App, said: &str| app.scene().lines().any(|l| l.starts_with("new-arguments ") && l.ends_with(&format!(" {said}")));
+    let arguments = |app: &mut App, said: &str| app.scene().lines().any(|l| l.starts_with("new-arguments page ") && l.ends_with(&format!(" {said}")));
     let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
     // The account's own, which stand under the composer; a press on them
     // opens the picker again. Nothing is typed in it.
@@ -1566,7 +1736,7 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
         until(|| app.scene().lines().any(|line| line.starts_with("new-workspace page ") && !line.ends_with(" reading")));
     };
     typed(&mut app);
-    app.click("new-arguments");
+    app.click("new-arguments page");
     see(&mut app, "\nagent-picker choose ");
     close_picker(&mut app);
     // In a new branch, in one from a branch that is there, in the
@@ -1667,22 +1837,22 @@ fn the_page_takes_the_main_area_and_esc_gives_the_workspace_back() {
     assert!(page[0] <= pane[0] && page[1] <= pane[1] && page[0] + page[2] >= pane[0] + pane[2] && page[1] + page[3] >= pane[1] + pane[3], "{scene}");
     assert!(scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New workspace")), "{scene}");
     assert!(!scene.contains("\nbutton split ") && !scene.contains("\nbutton 1.close ") && !scene.contains("\ntab 1 "), "{scene}");
-    assert!(scene.contains("\nnew-workspace-lit ") && !app.row("local.Orbit").unwrap().front, "{scene}");
+    assert!(scene.contains("\nnew-workspace-lit sidebar ") && !app.row("local.Orbit").unwrap().front, "{scene}");
     // The panel beside it tells what comes, and its button puts it away.
     see(&mut app, "\nbutton panel ");
-    if !app.scene().contains("\nnew-panel ") {
+    if !app.scene().contains("\nnew-panel page ") {
         app.click("button panel");
     }
-    see(&mut app, "\nnew-panel ");
-    assert!(app.scene().lines().any(|l| l.starts_with("new-panel ") && l.ends_with(" Changes show once the workspace is made.")), "{}", app.scene());
+    see(&mut app, "\nnew-panel page ");
+    assert!(app.scene().lines().any(|l| l.starts_with("new-panel page ") && l.ends_with(" Changes show once the workspace is made.")), "{}", app.scene());
     app.click("button panel");
-    until(|| !app.scene().contains("\nnew-panel "));
+    until(|| !app.scene().contains("\nnew-panel page "));
     assert!(app.scene().contains("new-workspace page "));
     // Esc gives the workspace back.
     app.ask(ESCAPE);
     until(|| !app.scene().contains("new-workspace page "));
     see(&mut app, "\ntab 1 ");
-    assert!(app.row("local.Orbit").unwrap().front && !app.scene().contains("\ntab-new ") && !app.scene().contains("\nnew-workspace-lit "), "{}", app.scene());
+    assert!(app.row("local.Orbit").unwrap().front && !app.scene().contains("\ntab-new ") && !app.scene().contains("\nnew-workspace-lit sidebar "), "{}", app.scene());
 }
 
 #[test]
@@ -1716,15 +1886,15 @@ fn the_page_lists_the_recent_conversations_of_its_project_and_resumes_one() {
     // Newest first, each with its agent and when; Work's says whose.
     let rows: Vec<String> = scene.lines().filter_map(|l| l.strip_prefix("new-recent ")).filter(|l| !l.starts_with("heading ") && !l.starts_with("all ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect();
     assert_eq!(rows, ["claude | Make the retry test wait for the upload to end | Work · 2h", "codex | Why does the resize redraw twice? | 1d", "claude | Notes for the next release | 4d"], "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-recent-heading ") && l.ends_with(" Recent in Orbit")), "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-recent-all ") && l.ends_with(" All conversations ⌘Y")), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-recent-heading page ") && l.ends_with(" Recent in Orbit")), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-recent-all page ") && l.ends_with(" All conversations ⌘Y")), "{scene}");
     // The first one, and the one under the pointer, can be resumed.
     assert!(scene.contains("\nnew-resume 0 ") && !scene.contains("\nnew-resume 2 "), "{scene}");
     let [x, y, w, h] = rect_after(scene.lines().find(|l| l.starts_with("new-recent 2 ")).unwrap(), 2);
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
     see(&mut app, "\nnew-resume 2 ");
     // All conversations is the Resume card.
-    app.click("new-recent-all");
+    app.click("new-recent-all page");
     until(|| !app.scene().contains("new-workspace page "));
     see(&mut app, "Make the retry test wait for the upload to end");
     app.ask(ESCAPE);
@@ -1751,7 +1921,7 @@ fn a_project_without_conversations_has_no_recent_ones_on_the_page() {
     until(|| chip(&mut app, "place") == "New branch from main");
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = app.scene();
-    assert!(!scene.contains("\nnew-recent") && scene.contains("\nnew-return "), "{scene}");
+    assert!(!scene.contains("\nnew-recent") && scene.contains("\nnew-return page "), "{scene}");
 }
 
 #[test]
@@ -1761,7 +1931,7 @@ fn the_line_under_the_composer_says_what_return_does_only_with_nothing_typed() {
     let [first, _, _] = three_files(&host);
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
-    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
+    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return page ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
     until(|| says(&mut app).is_some_and(|said| said.starts_with("Return with nothing typed just opens ")));
     // Words typed: Return starts them, and the line is gone.
     app.ask("commit Fix the build");
@@ -1780,23 +1950,23 @@ fn the_line_under_the_composer_says_what_return_does_only_with_nothing_typed() {
 #[test]
 fn a_low_or_narrow_window_cuts_nothing_of_the_page() {
     // What a line of the page says it covers, after how many words.
-    const PARTS: [(&str, usize); 12] = [("new-lead ", 1), ("new-composer ", 1), ("new-dock plus ", 2), ("chip project ", 2), ("chip agent ", 2), ("chip place ", 2), ("button start ", 2), ("new-return ", 1), ("new-arguments ", 1), ("new-recent-heading ", 1), ("new-recent ", 2), ("setup-line ", 1)];
+    const PARTS: [(&str, usize); 12] = [("new-lead page ", 2), ("new-composer page ", 2), ("new-dock plus ", 2), ("chip project ", 2), ("chip agent ", 2), ("chip place ", 2), ("button start ", 2), ("new-return page ", 2), ("new-arguments page ", 2), ("new-recent-heading page ", 2), ("new-recent ", 2), ("setup-line page ", 2)];
     for (width, height) in [(700, 850), (1360, 500), (700, 500)] {
         let host = Client::new();
         let mut app = designed_page(&host, width, height);
         app.ask(&format!("resize {width} {height}"));
         let scene = app.scene();
         let [x, y, w, h] = rect_of(&scene, "new-workspace page ");
-        let strip = rect_after(scene.lines().find(|l| l.starts_with("tab-new ")).unwrap(), 1);
+        let strip = rect_after(scene.lines().find(|l| l.starts_with("tab-new page ")).unwrap(), 2);
         // What is under the page's foot is as far as the page scrolls.
-        let most: i32 = scene.lines().find_map(|l| l.strip_prefix("new-scroll ")).map_or(0, |l| l.rsplit(' ').next().unwrap().parse().unwrap());
+        let most: i32 = scene.lines().find_map(|l| l.strip_prefix("new-scroll page ")).map_or(0, |l| l.rsplit(' ').next().unwrap().parse().unwrap());
         for line in scene.lines() {
             let Some(&(_, words)) = PARTS.iter().find(|(start, _)| line.starts_with(start)) else { continue };
             let [a, b, c, d] = rect_after(line, words);
             assert!(a >= x && b >= y.max(strip[1] + strip[3]) && a + c <= x + w && b + d <= y + h + most, "{width}×{height}: {line} is cut: {scene}");
         }
         // The composer and Start are always there.
-        assert!(scene.contains("\nnew-composer ") && scene.contains("\nbutton start "), "{scene}");
+        assert!(scene.contains("\nnew-composer page ") && scene.contains("\nbutton start "), "{scene}");
     }
 }
 
@@ -1902,4 +2072,49 @@ fn pictures_of_the_page() {
     see(&mut app, "new-workspace page ");
     std::thread::sleep(std::time::Duration::from_millis(1500));
     shoot(&mut app, "other-computer");
+    drop(app);
+    drop(pair);
+    // A window with nothing to show: the page, on its project.
+    let host = Client::new();
+    as_designed(&host);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1360 850");
+    see(&mut app, "\nworkspace local.Orbit ");
+    until(|| {
+        let scene = app.scene();
+        for pane in scene.lines().filter_map(|l| l.strip_prefix("pane ")).filter_map(|l| l.split(' ').next()) {
+            let _ = host.run(&["close", pane]);
+        }
+        scene.contains("new-workspace page ") && !scene.contains("\npane ")
+    });
+    ready(&mut app);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    shoot(&mut app, "empty");
+    drop(app);
+    // A computer with no project yet; then the folder chosen being read,
+    // with Return pressed.
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", AGENT);
+    atlas(&host, true);
+    let mut app = first_run(&host);
+    app.ask("resize 1360 850");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    shoot(&mut app, "no-project");
+    app.ask("commit Fix the login");
+    app.click("chip project");
+    see(&mut app, "picker card ");
+    app.ask("commit atlas");
+    see(&mut app, " chosen Atlas | Git");
+    let held = HeldCore::hold(&host);
+    app.ask(RETURN);
+    until(|| chip(&mut app, "place") == "Reading the folder…");
+    until(|| {
+        app.ask(ESCAPE);
+        !app.scene().contains("\nfolders local ")
+    });
+    app.ask(RETURN);
+    see(&mut app, " It starts once the folder is read\n");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    shoot(&mut app, "reading");
+    drop(held);
 }

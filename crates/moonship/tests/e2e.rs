@@ -8187,11 +8187,13 @@ fn the_app_opens_a_shell_in_the_home_folder_when_there_is_none_and_on_command_t(
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
     let shown = app.describe_until(|d| tabs(d).len() == 2 && d.find("pane", &tabs(d)[1]).is_some());
     assert_eq!(tabs(&shown)[0], first[0]);
-    // With none left, the card has what to start with.
+    // With none left, the page new work starts on stands there, on the
+    // folder the shell made a project.
     for id in tabs(&shown) {
         ms.ok(&["close", &id]);
     }
-    app.describe_until(|d| d.find("button", "start-folder").is_some() && d.find("button", "start-workspace").is_some() && tabs(d).is_empty());
+    let shown = app.describe_until(|d| d.find("new-workspace", "page").is_some() && tabs(d).is_empty());
+    assert!(shown.find("button", "start-folder").is_none() && shown.find("chip", "project").is_some(), "{:?}", shown.0);
 }
 
 #[test]

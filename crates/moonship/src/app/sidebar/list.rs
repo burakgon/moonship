@@ -1502,7 +1502,7 @@ impl Bar {
             };
             let _ = writeln!(out, "button {name} {rect} {text}");
             if action == Action::New && self.new_work {
-                let _ = writeln!(out, "new-workspace-lit {rect}");
+                let _ = writeln!(out, "new-workspace-lit sidebar {rect}");
             }
         }
         for place in &self.list.places {
