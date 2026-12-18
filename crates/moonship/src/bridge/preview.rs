@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -120,11 +120,16 @@ impl Listener {
 
 static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
 
+/// Lists the servers `data` names, as `lsof -Fpcfnt` writes them, whose
+/// process `keep` keeps: asked once a process, and only of one that
+/// listens as a server would.
 fn parse_inventory(
     data: &[u8],
     start: impl Fn(i32) -> Option<u64>,
+    mut keep: impl FnMut(i32) -> bool,
     mut remember: impl FnMut(Listener),
 ) -> Vec<Server> {
+    let mut kept = BTreeMap::new();
     let mut process = None;
     let mut descriptor = None;
     let mut tool = None;
@@ -169,6 +174,9 @@ fn parse_inventory(
                 let Some(started) = *starts.entry(pid).or_insert_with(|| start(pid)) else {
                     continue;
                 };
+                if !*kept.entry(pid).or_insert_with(|| keep(pid)) {
+                    continue;
+                }
                 // Bind selection to one listener's process lifetime. The raw PID,
                 // command line and user account never leave this computer.
                 let mut server = Server {
@@ -212,7 +220,55 @@ fn parse_inventory(
 
 #[cfg(test)]
 fn parse(data: &[u8], start: impl Fn(i32) -> Option<u64>) -> Vec<Server> {
-    parse_inventory(data, start, |_| {})
+    parse_inventory(data, start, |_| true, |_| {})
+}
+
+/// What the Core of this computer knows that makes a server one of the
+/// person's work here, not one of the many a computer runs for itself:
+/// the processes of its Terminals, and the folders of its projects and
+/// workspaces. Asked of it off its loop, once a list, and only where
+/// something listens; without a Core here, no server is anyone's work.
+struct Known {
+    core: Option<UnixStream>,
+    folders: Vec<PathBuf>,
+}
+
+impl Known {
+    fn ask() -> Self {
+        let Ok(Some(mut core)) = crate::cli::local_connection(false) else {
+            return Known { core: None, folders: Vec::new() };
+        };
+        let limit = Some(Duration::from_secs(2));
+        if core.set_read_timeout(limit).and(core.set_write_timeout(limit)).is_err() {
+            return Known { core: None, folders: Vec::new() };
+        }
+        let list = Request::Projects(crate::projects::Call(vec!["list".into()]));
+        let folders = match crate::cli::exchange(&mut core, &list) {
+            Ok(Reply::ProjectSnapshot(snapshot)) => snapshot.folders(),
+            _ => Vec::new(),
+        };
+        // As the kernel tells a process's folder: its links followed.
+        let folders = folders.iter().filter_map(|folder| Path::new(folder).canonicalize().ok()).collect();
+        Known { core: Some(core), folders }
+    }
+
+    /// Whether process `pid` works in one of the folders, or runs, or one
+    /// above it does, in one of the Terminals.
+    fn keeps(&mut self, pid: i32) -> bool {
+        let Some(core) = &mut self.core else { return false };
+        if crate::sys::folder(pid).is_some_and(|folder| self.folders.iter().any(|known| Path::new(&folder).starts_with(known))) {
+            return true;
+        }
+        match crate::cli::exchange(core, &Request::Owner { pid: pid as u32 }) {
+            Ok(Reply::Owner { .. }) => true,
+            Ok(_) => false,
+            // A Core that does not answer in time is asked no more.
+            Err(_) => {
+                self.core = None;
+                false
+            }
+        }
+    }
 }
 
 pub(crate) fn inventory() -> Report {
@@ -256,9 +312,11 @@ fn read(child: &mut std::process::Child) -> Report {
                 if let Some(status) = child.try_wait().map_err(|_| READ_ERROR)? {
                     return if status.success() || (status.code() == Some(1) && data.is_empty()) {
                         let mut listeners = Vec::new();
+                        let mut known = None;
                         let rows = parse_inventory(
                             &data,
                             |pid| crate::sys::process(pid).map(|p| p.started),
+                            |pid| known.get_or_insert_with(Known::ask).keeps(pid),
                             |l| listeners.push(l),
                         );
                         *LISTENERS
@@ -523,6 +581,7 @@ mod tests {
             let servers = parse_inventory(
                 input.as_bytes(),
                 |pid| crate::sys::process(pid).map(|p| p.started),
+                |_| true,
                 |l| entry = Some(l),
             );
             let current = entry.unwrap();
@@ -567,6 +626,19 @@ mod tests {
         assert!(decode(&catalog(&[rows[0], rows[0]])[4..]).is_none());
         assert!(parse_fixture(b"cnode\ntIPv4\nn*:8080\n").is_empty());
         assert!(parse(SAMPLE, |_| None).is_empty());
+    }
+    /// A server is listed only where its process is kept, asked once a
+    /// process; the most listed are counted among those kept.
+    #[test]
+    fn preview_lists_only_the_servers_whose_process_is_kept() {
+        let mut asked = Vec::new();
+        let data = b"p123\ncpython3.14\ntIPv6\nn[::1]:5173\ntIPv4\nn127.0.0.1:5174\np456\ncjava\ntIPv4\nn*:8080\np789\ncsshd\ntIPv4\nn*:2222\n";
+        let rows = parse_inventory(data, |_| Some(1), |pid| { asked.push(pid); pid == 123 }, |_| {});
+        assert_eq!(rows.iter().map(|s| (s.runtime, s.port)).collect::<Vec<_>>(), [("Python", 5173), ("Python", 5174)]);
+        assert_eq!(asked, [123, 456], "asked once a process, and not of one that is no server");
+        let many: String = (0..300).map(|n| format!("p{}\ncnode\ntIPv4\nn*:{}\n", 1000 + n, 3000 + n)).collect();
+        let rows = parse_inventory(many.as_bytes(), |_| Some(1), |pid| pid >= 1100, |_| {});
+        assert_eq!((rows.len(), rows[0].port), (128, 3100));
     }
     #[test]
     fn preview_a_replacement_process_does_not_inherit_an_open_service() {

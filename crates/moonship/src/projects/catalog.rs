@@ -110,6 +110,18 @@ impl std::fmt::Debug for Snapshot {
 }
 
 impl Snapshot {
+    /// The folders of its workspaces, and of the projects they are of.
+    pub(crate) fn folders(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        for (w, _) in &self.rows {
+            all.extend(super::checkout::describe(&w.folder).map(|(root, _)| root));
+            all.push(w.folder.clone());
+        }
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     pub fn write(&self, w: &mut Writer) {
         w.u32(self.rows.len() as u32);
         for (workspace, terminals) in &self.rows {
