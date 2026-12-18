@@ -44,7 +44,7 @@ fn holding(after: u64) -> (Moonship, impl Fn() -> Vec<String>) {
 
 #[test]
 fn the_computer_is_kept_awake_while_an_agent_works_and_a_while_after_the_last_one_stopped() {
-    let (ms, held) = holding(1500);
+    let (ms, held) = holding(3000);
     let a = ms.open(&["sh", "-c", AGENT]);
     wait_for_status(&ms, &a, "working");
     let hold = holds(&held, 1).remove(0);
@@ -60,10 +60,10 @@ fn the_computer_is_kept_awake_while_an_agent_works_and_a_while_after_the_last_on
     let stopped = Instant::now();
     ms.ok(&["write", &b, "\r"]);
     wait_for_status(&ms, &b, "done");
-    std::thread::sleep(Duration::from_millis(700));
+    std::thread::sleep(Duration::from_millis(1500));
     assert!(alive(&hold), "ended at once");
-    gone_within(&hold, Duration::from_secs(5));
-    assert!(stopped.elapsed() >= Duration::from_millis(1500));
+    gone_within(&hold, Duration::from_secs(8));
+    assert!(stopped.elapsed() >= Duration::from_millis(3000));
     // One that works within the while goes on with the same hold.
     ms.ok(&["write", &a, "\r"]);
     wait_for_status(&ms, &a, "working");
@@ -77,8 +77,27 @@ fn the_computer_is_kept_awake_while_an_agent_works_and_a_while_after_the_last_on
     assert!(alive(&again) && held().len() == 2);
     // A Terminal closed while its agent works is one that stopped.
     ms.ok(&["close", &a]);
-    gone_within(&again, Duration::from_secs(5));
+    gone_within(&again, Duration::from_secs(8));
     ms.ok(&["close", &b]);
+}
+
+#[test]
+fn an_agent_that_waits_for_the_person_or_whose_program_ended_works_no_more() {
+    let (ms, held) = holding(300);
+    let asks = ms.open(&["sh", "-c", BLOCKS]);
+    wait_for_status(&ms, &asks, "working");
+    let hold = holds(&held, 1).remove(0);
+    ms.ok(&["write", &asks, "\r"]);
+    wait_for_status(&ms, &asks, "blocked");
+    gone_within(&hold, Duration::from_secs(5));
+    // Its program ends while it works; its Terminal stays.
+    let ends = ms.open(&["sh", "-c", r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; exit 3"]);
+    wait_for_status(&ms, &ends, "working");
+    let hold = holds(&held, 2)[1].clone();
+    ms.ok(&["write", &ends, "\r"]);
+    assert_eq!(ms.exit_code(&ends), Some(3));
+    assert!(ms.ok(&["layout"]).contains(&format!(" {ends}")), "{}", ms.ok(&["layout"]));
+    gone_within(&hold, Duration::from_secs(5));
 }
 
 #[test]

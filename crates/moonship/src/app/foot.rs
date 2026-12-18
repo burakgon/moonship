@@ -490,13 +490,15 @@ impl Looking {
     }
 
     /// How long until the window is to be woken to look again, while it is
-    /// the key window and no wake for that is on its way.
+    /// the key window and no wake for that is on its way: never at once,
+    /// where a look that was due did not start, as while its computer is
+    /// away, or one still goes on.
     pub fn wake_in(&mut self, key: bool, now: Instant) -> Option<Duration> {
         let (_, at) = self.last.as_ref().filter(|_| key)?;
         if self.woken.is_some_and(|woken| woken > now) {
             return None;
         }
-        let due = *at + LOOK;
+        let due = if *at + LOOK > now { *at + LOOK } else { now + LOOK };
         self.woken = Some(due);
         Some(due.saturating_duration_since(now))
     }
@@ -697,6 +699,11 @@ mod tests {
         assert!(looking.due(true, false, "studio", at(2)));
         assert!(!looking.due(false, true, "local", at(60)));
         assert_eq!(looking.wake_in(false, at(31)), None);
+        // A look that was due and did not start is waited for a while more,
+        // not at once again and again.
+        assert_eq!(looking.wake_in(true, at(31)), Some(LOOK));
+        assert_eq!(looking.wake_in(true, at(31)), None);
+        assert_eq!(looking.wake_in(true, at(62)), Some(LOOK));
     }
 
     #[test]

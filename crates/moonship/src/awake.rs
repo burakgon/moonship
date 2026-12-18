@@ -7,7 +7,7 @@
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -170,6 +170,9 @@ pub struct Keeping {
     held: Arc<AtomicU32>,
     /// What holds, while the thread has it.
     hold: Arc<Mutex<Hold>>,
+    /// Ended for the Core's Handoff: nothing holds anew until it is told
+    /// again, also what was told before.
+    ended: Arc<AtomicBool>,
 }
 
 impl Keeping {
@@ -177,9 +180,10 @@ impl Keeping {
         let (tell, heard) = mpsc::channel();
         let held = Arc::new(AtomicU32::new(0));
         let hold = Arc::new(Mutex::new(Hold::default()));
+        let ended = Arc::new(AtomicBool::new(false));
         let after = std::env::var(AFTER).ok().and_then(|ms| ms.parse().ok()).map_or(AFTER_DEFAULT, Duration::from_millis);
         let mut state = State::new(allowed(), after);
-        let (pid, keep) = (held.clone(), hold.clone());
+        let (pid, keep, stop) = (held.clone(), hold.clone(), ended.clone());
         let _ = std::thread::Builder::new().name("awake".into()).spawn(move || {
             loop {
                 let next = match state.wait(Instant::now()) {
@@ -192,7 +196,7 @@ impl Keeping {
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
                 let mut hold = keep.lock().unwrap_or_else(PoisonError::into_inner);
-                match (state.held, hold.held()) {
+                match (state.held && !stop.load(Ordering::SeqCst), hold.held()) {
                     (true, false) => hold.start(),
                     (false, true) => hold.end(),
                     _ => {}
@@ -211,7 +215,7 @@ impl Keeping {
                 });
             });
         }
-        Keeping { tell, works: false, held, hold }
+        Keeping { tell, works: false, held, hold, ended }
     }
 
     /// Whether any agent of the Core's Terminals works now: told only when
@@ -226,12 +230,16 @@ impl Keeping {
     /// Tells again what was told last, for the hold to be as it says: after
     /// a Handoff that did not happen.
     pub fn again(&self) {
+        self.ended.store(false, Ordering::SeqCst);
         let _ = self.tell.send(Told::Works(self.works));
     }
 
     /// Ends the hold at once, before the Core executes another program in
     /// its place, whose number the hold would follow.
     pub fn end(&self) {
+        // Set before the hold is taken: what the thread was told and has
+        // not done yet holds nothing either.
+        self.ended.store(true, Ordering::SeqCst);
         end(self.held.swap(0, Ordering::SeqCst));
         // The thread has it only while it starts or ends it.
         self.hold.lock().unwrap_or_else(PoisonError::into_inner).end();
