@@ -81,6 +81,9 @@ pub struct Values {
     /// The names it was asked with last; and the answer on its way.
     asked: Vec<String>,
     asking: Option<Answer>,
+    /// It told them once: while they are asked anew after a change, the
+    /// rows go on telling what is known.
+    answered: bool,
     /// Values asked alone, by name; whether its eye shows it once told,
     /// as one asked by its eye is.
     one: Vec<(String, Answer, bool)>,
@@ -98,7 +101,7 @@ impl Values {
     /// Values told of the profile `id` of the section `section`, as its
     /// computer's answer gives them.
     pub(super) fn told(section: usize, id: &str, told: Vec<(String, Option<String>)>) -> Self {
-        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, one: Vec::new(), earlier: false, shown: Vec::new(), again: None }
+        Values { section, id: id.to_owned(), told, asked: Vec::new(), asking: None, answered: true, one: Vec::new(), earlier: false, shown: Vec::new(), again: None }
     }
 }
 
@@ -203,9 +206,11 @@ impl Agents {
     }
 
     /// Whether the rows can say values: the form's always, a profile's
-    /// where its computer told them.
+    /// where its computer told them. While they are asked anew after a
+    /// change they still can: an eye stays where it was and a name stays a
+    /// field, however long its computer takes to answer.
     pub(super) fn tells_values(&self) -> bool {
-        self.adding.is_some() || self.values_of_chosen().is_some_and(|values| !values.earlier && values.asking.is_none())
+        self.adding.is_some() || self.values_of_chosen().is_some_and(|values| !values.earlier && (values.asking.is_none() || values.answered))
     }
 
     /// The value of the variable `name` as it is known: typed in the form,
@@ -360,7 +365,7 @@ impl Agents {
             return;
         }
         let asking = Some(ask(connection, vec!["values".to_owned(), profile.id.clone()], waker));
-        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, one: Vec::new(), earlier: false, shown: Vec::new(), again: None });
+        self.values = Some(Values { section: self.tab, id: profile.id, told: Vec::new(), asked: names, asking, answered: false, one: Vec::new(), earlier: false, shown: Vec::new(), again: None });
     }
 
     /// Takes what came of the values asked; whether anything did.
@@ -387,6 +392,7 @@ impl Agents {
                         }
                     }
                     values.told = told;
+                    values.answered = true;
                 }
                 // One of before does not know the question: dotted, no eye.
                 None => values.earlier = true,
@@ -954,6 +960,37 @@ mod tests {
         page.sections[0].told(&list(""));
         page.refill_env();
         assert!(page.focus.is_none());
+    }
+
+    #[test]
+    fn a_keys_eye_and_a_names_field_stay_while_the_values_are_asked_anew_after_a_change() {
+        use crate::app::agents::{Pick, Section, Show};
+        let list = |names: &str| format!(r#"{{"file":"/h/p","profiles":[{{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"","arguments":"","environment":[{names}],"model":"","effort":""}}]}}"#);
+        // A computer that is never reached: nothing is asked of a Core.
+        let connection = Connection::default();
+        connection.retire();
+        let mut section = Section::new("local".into(), "This Mac".into(), connection, None);
+        section.told(&list(r#""USED","PROXY_TOKEN""#));
+        let mut page = Agents::new(vec![section], Show::First);
+        page.chosen = Some(Pick::Profile("claude@work".into()));
+        // Asked for the first time, nothing told yet: no eye, no field.
+        let (_tx, rx) = mpsc::channel();
+        let mut values = Values::told(0, "claude@work", Vec::new());
+        values.answered = false;
+        values.asking = Some(rx);
+        page.values = Some(values);
+        page.refill_env();
+        let key = page.env.iter().position(|row| row.held.as_deref() == Some("PROXY_TOKEN")).unwrap();
+        assert!(!page.tells_values() && page.eye(key).is_none() && !page.name_editable(key));
+        // Told once, then asked anew after a change: the eye and the field
+        // stay while that answer is on its way.
+        let (_tx, rx) = mpsc::channel();
+        let mut values = Values::told(0, "claude@work", vec![("USED".into(), Some("19".into())), ("PROXY_TOKEN".into(), None)]);
+        values.asking = Some(rx);
+        page.values = Some(values);
+        assert!(page.tells_values());
+        assert_eq!(page.eye(key), Some(false));
+        assert!(page.name_editable(key));
     }
 
     #[test]
