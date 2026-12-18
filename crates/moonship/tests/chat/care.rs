@@ -112,25 +112,33 @@ fn a_quiet_chat_rests_its_agent_unless_it_works_in_the_background_and_the_next_m
 
 #[test]
 fn a_turn_keeps_the_computer_awake_until_it_ends() {
-    if !cfg!(target_os = "macos") {
-        return;
-    }
     let ms = stand_in();
+    let held = ms.awake();
     let (_, mut client) = chat_with(&ms, &[]);
     send(&mut client, "wait a while");
     client.until(|l| l.contains(r#""text":"Working""#));
     let program = pids(&log(&ms), "parent ").pop().unwrap();
-    let awake = || {
-        let out = Command::new("pgrep").args(["-f", &format!("caffeinate -i -w {program}")]).output().unwrap();
-        !out.stdout.is_empty()
-    };
-    assert!(awake());
+    // The chat's own hold, beside the Core's.
+    let hold = held().iter().find_map(|l| l.strip_suffix(&format!(" {program}")).map(str::to_owned)).expect("nothing kept it awake");
+    assert!(alive(&hold));
     client.ask(r#"{"do":"stop"}"#);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while awake() {
-        assert!(Instant::now() < deadline, "still kept awake");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    gone_within(&hold, 5);
+}
+
+/// Where the settings say `awake = off`, a chat's turn holds nothing, and
+/// neither does the Core for it.
+#[test]
+fn a_turn_keeps_nothing_awake_where_the_settings_say_off() {
+    let ms = stand_in();
+    let held = ms.awake();
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/settings"), "awake = off\n").unwrap();
+    let (_, mut client) = chat_with(&ms, &[]);
+    send(&mut client, "wait a while");
+    client.until(|l| l.contains(r#""text":"Working""#));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(held(), Vec::<String>::new());
+    client.ask(r#"{"do":"stop"}"#);
 }
 
 #[test]
@@ -215,20 +223,21 @@ fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
 /// long as the program does. A chat closed in the middle of a turn leaves
 /// no hold behind (review F10).
 #[test]
-#[cfg(target_os = "linux")]
 fn a_chat_closed_in_a_turn_leaves_nothing_keeping_the_computer_awake() {
     let ms = stand_in();
-    write_program(&ms.dir.join("bin/systemd-inhibit"), b"#!/bin/sh\necho $$ > \"$HOME/inhibit.pid\"\nshift 4\nexec \"$@\"\n");
+    let held = ms.awake();
     let (id, mut client) = chat_with(&ms, &[]);
     send(&mut client, "hang on");
     logged(&ms, "took ");
-    let pid_file = ms.dir.join("home/inhibit.pid");
+    let program = pids(&log(&ms), "parent ").pop().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !pid_file.exists() {
+    let hold = loop {
+        if let Some(hold) = held().iter().find_map(|l| l.strip_suffix(&format!(" {program}")).map(str::to_owned)) {
+            break hold;
+        }
         assert!(Instant::now() < deadline, "nothing kept it awake");
         std::thread::sleep(Duration::from_millis(20));
-    }
-    let hold = std::fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+    };
     assert!(alive(&hold));
     drop(client);
     ms.ok(&["close", &id]);

@@ -105,6 +105,7 @@ struct Directory {
     uploads: bool,
     conversations: bool,
     profiles: Option<Vec<super::new_tab::Profile>>,
+    awake: Option<bool>,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -269,6 +270,13 @@ fn decode(body: &str) -> Option<Directory> {
         conversations: says("conversations"),
         // Since 0.25: its agents as they were set up there.
         profiles: super::new_tab::profiles(&root),
+        // Since 0.26: whether its agents keep it awake while they work,
+        // where it can be kept awake.
+        awake: root.get("awake").and_then(Value::as_str).and_then(|said| match said {
+            "agents" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        }),
         agents,
     })
 }
@@ -330,6 +338,10 @@ pub struct Projects {
     /// Its agents as they were set up there, its profiles: none from a
     /// computer of before 0.25, which starts agents by their names.
     pub profiles: Option<Vec<super::new_tab::Profile>>,
+    /// Whether its agents keep the computer awake while they work, as it
+    /// said when it was last asked: nothing where it cannot be kept awake,
+    /// and from a computer of before 0.26.
+    pub awake: Option<bool>,
     by_terminal: HashMap<u32, usize>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
@@ -520,6 +532,7 @@ impl Projects {
                         self.uploads = rows.uploads;
                         self.conversations = rows.conversations;
                         self.profiles = rows.profiles;
+                        self.awake = rows.awake;
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;

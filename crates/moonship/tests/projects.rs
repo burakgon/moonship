@@ -25,6 +25,8 @@ impl Host {
             .env("MOONSHIP_RUNTIME_DIR", self.0.join("r"))
             .env("MOONSHIP_RESTORE", self.0.join("state/restore"))
             .env("MOONSHIP_SETTINGS", self.0.join("config/settings"))
+            // Nothing keeps the computer awake for a test.
+            .env("MOONSHIP_AWAKE_TOOL", "")
             .env("PATH", format!("{}/bin:/usr/bin:/bin", self.0.display()))
             .env("SHELL", "/bin/sh");
         cmd
@@ -59,7 +61,7 @@ impl Host {
         self.install("bin/ssh", &format!(r#"#!/bin/sh
 set -eu
 cd '{dir}'
-exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' '{bin}' bridge serve
+exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= '{bin}' bridge serve
 "#, dir = host.0.display(), bin = env!("CARGO_BIN_EXE_moonship")));
         self.ok(&["bridge", "add", "studio", "dev@studio"]);
         self.ok(&["bridge", "connect", "studio"]);

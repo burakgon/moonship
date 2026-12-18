@@ -875,6 +875,14 @@ impl Viewer {
             Action::Search => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
             Action::Computers => self.open_computers(view, None),
             Action::Settings => self.toggle_settings(view),
+            // Opens it, and never puts it away.
+            Action::Agents => {
+                if self.agents_card.is_none() {
+                    self.open_agents_card(view);
+                }
+            }
+            Action::Servers => self.search(view, crate::app::finder::Scope::Servers),
+            Action::Awake => self.awake_menu(view),
             Action::Notice => self.open_notice(view),
             Action::Computer(name) => match self.fleet.connected(&name) {
                 Some(false) => self.go_to_computer(view, name, Then::Show),

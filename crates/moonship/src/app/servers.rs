@@ -71,6 +71,12 @@ impl Servers {
         true
     }
 
+    /// Each server's tool and port, once the look ended: none where it
+    /// failed.
+    pub fn found(&self) -> Vec<(&'static str, u16)> {
+        self.rows.iter().map(|server| (server.runtime, server.port)).collect()
+    }
+
     /// The one that listens on a port.
     pub fn on(&self, port: u16) -> Option<Server> {
         self.rows.iter().find(|server| server.port == port).copied()

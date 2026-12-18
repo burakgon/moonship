@@ -312,6 +312,8 @@ struct Core {
     resuming: BTreeMap<u32, (&'static str, String, Instant)>,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
+    /// What keeps the computer from idle sleep while an agent works.
+    keeping: crate::awake::Keeping,
 }
 
 impl Core {
@@ -908,6 +910,7 @@ impl Core {
             finds: Vec::new(),
             resuming: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
+            keeping: crate::awake::Keeping::start(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -941,6 +944,9 @@ impl Core {
                 }
             }
             self.stamp();
+            // Any agent at work keeps the computer awake, as the list shows
+            // it: one that waits for the person or rests does not.
+            self.keeping.works(self.layout.works());
             // No follower needs to hear of it.
             if std::mem::take(&mut self.memory_changed) && self.keeper_current {
                 self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
@@ -2491,7 +2497,12 @@ impl Core {
         let state = self.state(requester).encode();
         let mut inherited = vec![self.listener.as_raw_fd(), self.keeper.stream.as_raw_fd()];
         inherited.extend(self.clients.keys());
+        // The next Core has this one's number, which the hold follows: it
+        // holds anew as it finds agents at work.
+        self.keeping.end();
         let reason = handoff::hand_over(&self.runtime, &self.exe, "core", HANDOFF_VAR, &state, &inherited);
+        // Still here: the hold is this Core's again.
+        self.keeping.again();
         if let Some(fd) = requester {
             let reason = format!("the Keeper runs the new version, but the Core could not follow: {reason}");
             self.send(fd, &Reply::Failed { reason });
@@ -2621,6 +2632,7 @@ impl Core {
 
     /// Asks the Keeper to hang up every Terminal, and leaves.
     fn stop(&mut self) {
+        self.keeping.end();
         self.keeper.outbox.push(&ToKeeper::Shutdown.encode());
         // Last words are written patiently, but never for ever.
         for peer in self.clients.values_mut().chain([&mut self.keeper]) {
@@ -2885,6 +2897,14 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     }
     if let Some(token) = token {
         env.push(("OSC7577_TOKEN".into(), token.to_owned()));
+    }
+    // A chat's own program keeps the computer awake as the settings this
+    // Core reads say, where they are not the person's own file, as in a
+    // test; with the stand-in tests give for what holds.
+    for name in ["MOONSHIP_SETTINGS", crate::awake::TOOL] {
+        if let Some(value) = std::env::var_os(name).and_then(|value| value.into_string().ok()) {
+            env.push((name.into(), value));
+        }
     }
     env
 }

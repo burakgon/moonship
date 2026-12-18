@@ -110,6 +110,18 @@ impl std::fmt::Debug for Snapshot {
 }
 
 impl Snapshot {
+    /// The folders of its workspaces, and of the projects they are of.
+    pub(crate) fn folders(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        for (w, _) in &self.rows {
+            all.extend(super::checkout::describe(&w.folder).map(|(root, _)| root));
+            all.push(w.folder.clone());
+        }
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     pub fn write(&self, w: &mut Writer) {
         w.u32(self.rows.len() as u32);
         for (workspace, terminals) in &self.rows {
@@ -229,6 +241,11 @@ impl Snapshot {
                 let installed: Vec<_> = crate::agents::OFFERED.into_iter().filter(|agent| available.iter().any(|name| name == agent.name())).collect();
                 let profiles = crate::profiles::read().json(&installed);
                 whole += &format!(",{}", &profiles[1..profiles.len() - 1]);
+                // Since 0.26 whether the computer is kept awake while its
+                // agents work: said only where it can be.
+                if crate::awake::tool().is_some() {
+                    whole += if crate::awake::allowed() { r#","awake":"agents""# } else { r#","awake":"off""# };
+                }
             }
         }
         whole.push('}');

@@ -71,6 +71,8 @@ pub enum Icon {
     Dot,
     /// An agent that opens as a chat: a bubble of words.
     Chat,
+    /// The computer kept awake: a cup, its steam above it.
+    Cup,
 }
 
 impl Icon {
@@ -388,6 +390,12 @@ fn shape(icon: Icon) -> Vec<Part> {
             edge.push((5.0, 2.8));
             vec![stroke(edge)]
         }
+        Icon::Cup => vec![
+            round([(2.6, 6.4), (2.6, 13.0), (10.6, 13.0), (10.6, 6.4), (2.6, 6.4)], 1.4),
+            stroke(arc((10.6, 9.4), 1.9, -0.25, 0.25)),
+            stroke(curve((5.2, 4.6), (4.4, 3.8), (6.0, 2.9), (5.2, 1.9))),
+            stroke(curve((8.0, 4.6), (7.2, 3.8), (8.8, 2.9), (8.0, 1.9))),
+        ],
     }
 }
 
@@ -395,7 +403,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 46] = [
+    const ALL: [Icon; 47] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -442,6 +450,7 @@ mod tests {
         Icon::Warn,
         Icon::Dot,
         Icon::Chat,
+        Icon::Cup,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

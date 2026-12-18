@@ -6,6 +6,7 @@ mod agents;
 mod antigravity;
 mod app;
 mod attach;
+mod awake;
 mod bridge;
 mod browser;
 mod capabilities;

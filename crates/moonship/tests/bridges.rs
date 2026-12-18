@@ -23,6 +23,9 @@ impl Client {
             .env("MOONSHIP_SETTINGS", self.0.join("config/settings"))
             .env("MOONSHIP_RUNTIME_DIR", self.0.join("r"))
             .env("MOONSHIP_RESTORE", self.0.join("state/restore"))
+            // Nothing keeps the computer awake for a test, but the
+            // stand-in one names in `awake-tool`.
+            .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.0.join("awake-tool")).unwrap_or_default().trim())
             .env_remove("MOONSHIP_TERMINAL")
             .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin");
@@ -46,6 +49,24 @@ impl Client {
         String::from_utf8(out.stdout).unwrap()
     }
 }
+/// What keeps the computer awake, for a test: it tells that it was
+/// started, and lasts as long as the real one would, until the program it
+/// holds for ends (`caffeinate -i -w PID`), or what it runs does
+/// (`systemd-inhibit … cat`).
+const AWAKE: &str = "#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\ncase \"$1\" in\n  -i) while kill -0 \"$3\" 2>/dev/null; do sleep 0.1; done ;;\n  *) shift 4; exec \"$@\" ;;\nesac\n";
+
+/// The stand-in keeps `home` awake from the Moonship started there next
+/// on: the processes it ran as, alive or not.
+fn awake(home: &Client) -> impl Fn() -> Vec<String> + use<> {
+    use std::os::unix::fs::PermissionsExt;
+    let tool = home.0.join("awake");
+    std::fs::write(&tool, AWAKE).unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(home.0.join("awake-tool"), tool.to_str().unwrap()).unwrap();
+    let pids = home.0.join("awake.pids");
+    move || std::fs::read_to_string(&pids).unwrap_or_default().lines().filter_map(|line| line.split(' ').next()).map(str::to_owned).collect()
+}
+
 impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.run(&["bridge", "disconnect", "studio"]);
@@ -90,7 +111,8 @@ my @asks = qw(ship push commit pr rename delete); my @tells = qw(workspaceTasks 
 if ($version eq "0.15") { push @asks, "share"; push @tells, qw(sharedWorkspaces workspaceCatalog) }
 if ($version eq "0.18") { @asks = qw(upload files); @tells = qw(uploads) }
 if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversations) }
-if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems) }
+if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems awake) }
+if ($version eq "0.25") { @asks = (); @tells = qw(awake) }
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
@@ -119,15 +141,26 @@ impl Pair {
         let filter = |way: &str| format!("/usr/bin/perl -e '{}' {way} {version}", EARLIER.replace('\'', r"'\''"));
         [format!("{} | ", filter("ask")), format!(" | {}", filter("tell"))]
     }
+    /// A computer over there of this version, or of one before as
+    /// `earlier` makes it, with the stand-in for what keeps it awake.
+    fn kept_awake(version: Option<&str>) -> (Self, impl Fn() -> Vec<String>) {
+        let [ask, tell] = version.map(Self::as_of).unwrap_or_default();
+        let there = Client::new();
+        let held = awake(&there);
+        (Self::through_to(there, &ask, &tell), held)
+    }
     fn through(ask: &str, tell: &str) -> Self {
+        Self::through_to(Client::new(), ask, tell)
+    }
+    fn through_to(there: Client, ask: &str, tell: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
-        let (here, there) = (Client::new(), Client::new());
+        let here = Client::new();
         let ssh = here.0.join("ssh");
         let bin = env!("CARGO_BIN_EXE_moonship");
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
         here.ok(&["bridge", "add", "studio", "dev@studio"]);
@@ -1579,7 +1612,8 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
     let (width, height) = (x + w, y + h);
     assert!(app.scene().contains(" scrolls\n") && width <= 640 && height <= 480);
     assert!(!app.scene().contains("setting folder "), "{}", app.scene());
-    for _ in 0..8 {
+    // The switch of the bar at the bottom is one stop more on the way.
+    for _ in 0..9 {
         send_key(&mut app, 0x30, 0);
     }
     let [fx, fy, fw, fh] = rect_of(&app.scene(), "field folder ");
@@ -1588,7 +1622,7 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
     send_key(&mut app, 0x24, 0);
     until(|| std::fs::read_to_string(c.0.join("config/settings")).unwrap_or_default().contains("folder = /usr"));
     // Shift-Tab goes back, a page at a time if need be.
-    for _ in 0..7 {
+    for _ in 0..8 {
         send_key(&mut app, 0x30, 1 << 17);
     }
     see(&mut app, "setting theme-auto ");

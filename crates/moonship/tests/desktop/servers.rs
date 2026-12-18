@@ -39,9 +39,13 @@ struct Server {
 }
 
 impl Server {
-    /// One on this port, or on any.
-    fn on(port: u16) -> Self {
-        let mut child = Command::new("python3").args(["-I", "-u", "-c", SERVER, &port.to_string()]).stdout(Stdio::piped()).spawn().unwrap();
+    /// One on this port, or on any, working in the project of the other
+    /// computer: a server is listed only where its computer's Moonship
+    /// knows the folder it works in, or runs it in a Terminal.
+    fn on(port: u16, pair: &Pair) -> Self {
+        let folder = pair.there.0.join("Atlas");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut child = Command::new("python3").args(["-I", "-u", "-c", SERVER, &port.to_string()]).current_dir(folder).stdout(Stdio::piped()).spawn().unwrap();
         let mut says = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
         says.read_line(&mut line).unwrap();
@@ -79,7 +83,7 @@ fn answer(mut socket: TcpStream, request: &str) -> String {
 /// whose Terminal shows `line`.
 fn at_studio(pair: &Pair, line: &str) -> App {
     terminal_in(&pair.here, "Orbit", "Shell");
-    std::fs::create_dir(pair.there.0.join("Atlas")).unwrap();
+    std::fs::create_dir_all(pair.there.0.join("Atlas")).unwrap();
     let script = format!("printf '%s\\n' '{line}'; exec cat");
     let out = pair.there.command(&["open", "--", "sh", "-c", &script]).current_dir(pair.there.0.join("Atlas")).output().unwrap();
     assert!(out.status.success());
@@ -125,8 +129,8 @@ fn a_server_of_another_computer_is_reached_through_a_port_of_this_one_until_that
     if !can_look() {
         return;
     }
-    let mut server = Server::on(0);
     let pair = Pair::new();
+    let mut server = Server::on(0, &pair);
     let mut app = at_studio(&pair, "");
     let port = open(&mut app, server.port);
     assert_ne!(port, server.port);
@@ -179,8 +183,8 @@ fn a_link_to_a_server_in_a_terminal_of_another_computer_opens_it_here_with_its_p
     if !can_look() {
         return;
     }
-    let server = Server::on(0);
     let pair = Pair::new();
+    let server = Server::on(0, &pair);
     let path = format!("workspace/{}?q=fast#intro", "demo/".repeat(34));
     let link = format!("http://localhost:{}/{path}", server.port);
     let mut app = at_studio(&pair, &link);
@@ -204,15 +208,15 @@ fn a_port_kept_for_a_server_reaches_no_other_program_and_closes_with_its_compute
     if !can_look() {
         return;
     }
-    let server = Server::on(0);
     let pair = Pair::new();
+    let server = Server::on(0, &pair);
     let mut app = at_studio(&pair, "");
     let port = open(&mut app, server.port);
     // Another program on the same port there cannot get what a page of the
     // first one left in the browser.
     let there = server.port;
     drop(server);
-    let _other = Server::on(there);
+    let _other = Server::on(there, &pair);
     let reply = answer(connect(port), "GET / HTTP/1.0\r\nCookie: private-test-value\r\n\r\n");
     assert!(reply.starts_with("HTTP/1.1 503") && !reply.contains("private-test-value"), "{}", &reply[..reply.len().min(256)]);
     app.click("workspace local.Orbit");

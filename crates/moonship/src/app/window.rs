@@ -408,6 +408,10 @@ fn open(
         (path, seen)
     });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
+    let bar = bar.map(|mut bar| {
+        bar.foot.on = settings.bar;
+        bar
+    });
     for kind in ["notes", "forms"] {
         super::kept::tidy(kind);
     }
@@ -534,6 +538,9 @@ fn open(
         next_step: None,
         updater,
         relaunched: None,
+        asking: Default::default(),
+        looking: Default::default(),
+        look: None,
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
@@ -1157,6 +1164,13 @@ struct Viewer {
     /// In control mode, the bundle the App would have opened anew once an
     /// update was installed.
     relaunched: Option<std::path::PathBuf>,
+    /// When the bar at the window's bottom last asked what the plans of the
+    /// computer in front have left.
+    asking: super::foot::Asking,
+    /// When it last looked for the servers of the computer in front, and
+    /// the look under way.
+    looking: super::foot::Looking,
+    look: Option<super::servers::Servers>,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -1203,6 +1217,8 @@ impl Handler for Viewer {
         };
         let navigating = self.navigating(&event);
         let wake = matches!(event, Event::Wake);
+        let became_key = matches!(event, Event::Focus(true)) && !self.key;
+        let focus = matches!(event, Event::Focus(_));
         // A prompt can arrive between the wake for the initial blank
         // screen and its frame. The stream coalesces those two wakes.
         let prompt = matches!(event, Event::Frame) && self.waiting_for_prompt();
@@ -1258,6 +1274,11 @@ impl Handler for Viewer {
             self.glyphs.empty();
             view.request_frame();
         }
+        // What the plans have left comes with a wake, and so do the
+        // profiles; another computer comes in front with a press.
+        if wake || focus || self.asking.computer().is_some_and(|computer| computer != self.connection.name()) {
+            self.tend_foot(view, became_key);
+        }
         if claim_after && !navigating {
             self.claim_size();
         }
@@ -1280,6 +1301,76 @@ impl Handler for Viewer {
 }
 
 impl Viewer {
+    /// Tells the bar at the window's bottom what the plans of the computer
+    /// in front have left, and asks them anew when it is time: only while
+    /// this is the key window, as the start card asks, and never while the
+    /// bar is off.
+    fn tend_foot(&mut self, view: View, became_key: bool) {
+        self.tend_foot_end(view, became_key);
+        let Some(bar) = &mut self.bar else { return };
+        let computer = self.connection.name();
+        let (plans, ids) = {
+            let profiles = bar.projects.profiles.as_deref().filter(|_| bar.foot.on && bar.projects.ready).unwrap_or_default();
+            let ids: Vec<String> = profiles.iter().map(|profile| profile.id.clone()).collect();
+            (super::foot::plans(profiles, |id| self.connection.reading(id)), ids)
+        };
+        if bar.tell_foot(computer, plans) {
+            view.request_frame();
+        }
+        let now = Instant::now();
+        if self.asking.due(self.key, became_key, computer, &ids, now) {
+            self.connection.ask_usage(&ids, &view.waker(), false);
+            self.asking.asked(computer, &ids, now);
+        }
+        if let Some(wait) = self.asking.wake_in(self.key && !ids.is_empty(), now) {
+            view.waker().wake_after(wait);
+        }
+    }
+
+    /// Tells the bar's end how many development servers the computer in
+    /// front runs, looked for as the window becomes the key window and
+    /// every half a minute while it stays it, never while it is not; and
+    /// whether that computer is kept awake: while one of its agents works,
+    /// where it said it keeps itself awake for them, and for this computer
+    /// as its settings say now.
+    fn tend_foot_end(&mut self, view: View, became_key: bool) {
+        let computer = self.connection.name().to_owned();
+        let now = Instant::now();
+        if self.look.as_ref().is_some_and(|look| look.route.name() != computer) {
+            self.look = None;
+        }
+        let found = self.look.as_mut().and_then(|look| look.poll().then(|| look.found()));
+        if found.is_some() {
+            self.look = None;
+        }
+        let Some(bar) = &self.bar else { return };
+        let on = bar.foot.on;
+        if on && self.look.is_none() && !self.connection.stale() && self.looking.due(self.key, became_key, &computer, now) {
+            self.look = Some(self.read_servers(view));
+            self.looking.looked(&computer, now);
+        }
+        if let Some(wait) = self.looking.wake_in(self.key && on, now) {
+            view.waker().wake_after(wait);
+        }
+        let here = !self.connection.remote();
+        let Some(bar) = &mut self.bar else { return };
+        let allowed = bar.projects.awake.map(|said| if here { self.settings.awake } else { said });
+        let awake = (allowed == Some(true) && bar.any_works()).then_some(here);
+        if bar.tell_foot_end(found, awake) {
+            view.request_frame();
+        }
+    }
+
+    /// Whether the event is a press, or its release, on a plan of the bar at
+    /// the bottom or on its last chip.
+    fn presses_a_plan(&self, event: &Event) -> bool {
+        use super::foot::Piece;
+        let Event::Mouse(mouse) = event else { return false };
+        matches!(mouse.kind, MouseKind::Down | MouseKind::Up)
+            && mouse.button == 0
+            && self.bar.as_ref().and_then(|bar| bar.foot.at(mouse.x, mouse.y)).is_some_and(|piece| matches!(piece, Piece::Plan(_) | Piece::More))
+    }
+
     fn claim_size(&mut self) {
         for pane in &mut self.panes {
             pane.reclaim_size();
@@ -1447,6 +1538,11 @@ impl Viewer {
         // still take the keys: what is written by now is the name.
         if matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Mouse(_)) && self.renaming.is_some() && self.name_field().is_none() {
             self.keep_name(view);
+        }
+        // A press on a plan of the bar at the bottom opens the Agents card,
+        // and never puts it away as a press outside a card does.
+        if self.agents_card.is_some() && self.presses_a_plan(&event) {
+            return;
         }
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
@@ -2197,12 +2293,17 @@ impl Viewer {
         if settings.option != self.settings.option {
             view.set_option(settings.option);
         }
+        if let Some(bar) = &mut self.bar {
+            bar.foot.on = settings.bar;
+        }
         self.settings = settings;
         let repaint = self.theme.background != theme.background && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty());
         self.theme = theme;
         if repaint {
             self.paint_pages(view);
         }
+        // The cup goes at once where agents are to keep nothing awake.
+        self.tend_foot(view, false);
         self.place();
         view.request_frame();
     }

@@ -471,6 +471,8 @@ pub struct Bar {
     measured: bool,
     /// What is told of an update, if one is on its way.
     update: Option<(&'static str, String, bool)>,
+    /// The bar at the window's bottom.
+    pub foot: super::foot::Foot,
 }
 
 impl Bar {
@@ -524,6 +526,7 @@ impl Bar {
             widths: Widths::default(),
             measured: false,
             update: None,
+            foot: Default::default(),
         }
     }
 
@@ -543,6 +546,7 @@ impl Bar {
         self.list = std::mem::take(&mut old.list);
         self.list.reveal = true;
         self.update = old.update.take();
+        self.foot.on = old.foot.on;
     }
 
     pub fn read_notes(&mut self) {
@@ -662,7 +666,7 @@ impl Bar {
     /// The list's edge, which a drag makes it as wide as.
     fn edge(&self) -> Option<Rect> {
         let width = self.px(8.);
-        self.beside().then(|| Rect { x: self.side() - self.px(6.), y: 0, width, height: self.size.1 as i32 })
+        self.beside().then(|| Rect { x: self.side() - self.px(6.), y: 0, width, height: self.above() })
     }
 
     pub fn edge_at(&self, x: f64, y: f64) -> bool {
@@ -725,7 +729,14 @@ impl Bar {
         let edge = self.px(size::EDGE);
         let x = if self.beside() { self.side() } else { edge };
         let end = self.panel_beside().map_or(self.size.0 as i32, |panel| panel.x) - edge;
-        Rect { x, y: edge, width: (end - x).max(1), height: (self.size.1 as i32 - 2 * edge).max(1) }
+        Rect { x, y: edge, width: (end - x).max(1), height: (self.above() - 2 * edge).max(1) }
+    }
+
+    /// Where what stands above the bar at the window's bottom ends, in
+    /// pixels from its top: the window's height where it has no bar.
+    pub(super) fn above(&self) -> i32 {
+        let bar = if self.foot.on { self.px(super::foot::HEIGHT) } else { 0 };
+        (self.size.1 as i32 - bar).max(0)
     }
 
     /// What the card shows its Panes in: all of it under the strip.
@@ -825,6 +836,7 @@ impl Bar {
         let at = |find: &dyn Fn(f64, f64) -> Option<u32>| self.pointer.and_then(|(x, y)| find(x, y));
         (
             self.pointer.and_then(|(x, y)| self.list_action_at(x, y)),
+            self.pointer.and_then(|(x, y)| self.foot.at(x, y)),
             self.pointer.and_then(|(x, y)| self.button_at(x, y)),
             self.pointer.and_then(|(x, y)| self.document_at(x, y)),
             at(&|x, y| self.tab_at(x, y)),
@@ -1672,6 +1684,39 @@ impl Bar {
         }
         self.lay_out_list();
         self.lay_out_main();
+        self.lay_out_foot();
+    }
+
+    /// Lays out the bar at the window's bottom: its first part as wide as
+    /// the Sidebar while that stands beside the work.
+    fn lay_out_foot(&mut self) {
+        let side = self.beside().then(|| self.side());
+        self.foot.lay_out(self.size, self.scale, side);
+    }
+
+    /// What the plans of the computer in front have left now, for the bar
+    /// at the window's bottom: whether that changes what it shows.
+    pub fn tell_foot(&mut self, computer: &str, plans: Vec<super::foot::Plan>) -> bool {
+        if !self.foot.tell(computer, plans) {
+            return false;
+        }
+        self.lay_out_foot();
+        true
+    }
+
+    /// Tells the bar's end the servers looked for, if a look ended, and
+    /// whether the computer is kept awake.
+    pub fn tell_foot_end(&mut self, servers: Option<Vec<(&'static str, u16)>>, awake: Option<bool>) -> bool {
+        if !self.foot.tell_end(servers, awake) {
+            return false;
+        }
+        self.lay_out_foot();
+        true
+    }
+
+    /// Whether an agent of the computer in front works, as its row says.
+    pub fn any_works(&self) -> bool {
+        self.facts.keys().any(|&id| self.state(id) == State::Working)
     }
 
     /// How far what turns has turned.
@@ -1949,6 +1994,8 @@ impl Bar {
         if self.beside() {
             self.list_marks(theme, &mut marks);
         }
+        let over = self.pointer.and_then(|(x, y)| self.foot.at(x, y));
+        self.foot.marks(over, theme, &mut marks, self.scale);
         card_face(self.card(), self.scale, theme, &mut marks);
         self.tab_marks(theme, &mut marks);
         if self.panel_over().is_none() {
@@ -2129,7 +2176,7 @@ impl Bar {
             self.button_mark(Button::Close(shown.id), r, 13., theme, &mut marks);
         }
         if self.narrow() && self.peeking {
-            let rect = Rect { x: 0, y: 0, width: self.side(), height: self.size.1 as i32 };
+            let rect = Rect { x: 0, y: 0, width: self.side(), height: self.above() };
             let soft = self.px(24.) as u16;
             let behind = Rect { x: rect.width, width: self.size.0 as i32 - rect.width, ..rect };
             marks.push(filled(behind, 0., self.scale, tint(c.window, c.dim)));
@@ -2172,6 +2219,7 @@ impl Bar {
         use std::fmt::Write as _;
         let mut text = String::new();
         self.describe_list(&mut text);
+        self.foot.describe(&mut text);
         if let Some(panel) = self.panel() {
             let _ = writeln!(text, "panel {} {panel}", if self.panel_over().is_some() { "over" } else { "right" });
         }
@@ -2851,16 +2899,16 @@ mod tests {
         let mut bar = window(&[1], (1200, 700));
         bar.lay_out((2400, 1400), 2.0);
         // As it starts: the edge is the margin between the rows and the
-        // card, the window's height down.
-        assert_eq!((bar.width(), bar.edge(), bar.card().x), (284.0, Some(Rect { x: 556, y: 0, width: 16, height: 1400 }), 568));
+        // card, down to the bar at the window's bottom.
+        assert_eq!((bar.width(), bar.edge(), bar.card().x), (284.0, Some(Rect { x: 556, y: 0, width: 16, height: 1400 - 60 }), 568));
         // Made wider, on whole points: the rows, the card and what the list
         // owns go with its edge.
         assert!(bar.set_width(300.4));
         bar.lay_out((2400, 1400), 2.0);
         assert_eq!((bar.width(), bar.card().x), (300.0, 600));
         assert!(bar.owns(599.0) && !bar.owns(600.0));
-        assert!(bar.edge_at(588.0, 0.0) && bar.edge_at(603.0, 1399.0));
-        assert!(!bar.edge_at(587.0, 700.0) && !bar.edge_at(604.0, 700.0) && !bar.edge_at(590.0, 1400.0));
+        assert!(bar.edge_at(588.0, 0.0) && bar.edge_at(603.0, 1339.0));
+        assert!(!bar.edge_at(587.0, 700.0) && !bar.edge_at(604.0, 700.0) && !bar.edge_at(590.0, 1340.0));
         assert!(!bar.set_width(300.0), "where it is already");
         // From its least to its most.
         assert!(bar.set_width(1000.0));

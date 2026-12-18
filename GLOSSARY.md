@@ -14,7 +14,7 @@ _Avoid_: session, block, space, workspace, process
 A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Disconnecting keeps the Terminals on that computer running.
 
 **Computers**
-The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the foot of the Sidebar, Go ▸ Computers… or a computer's heading.
+The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the bar at the bottom, Go ▸ Computers… or a computer's heading.
 
 **Project**
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
@@ -53,10 +53,22 @@ The card between the Sidebar and the optional right panel. It shows the tabs and
 Changes or Files of the workspace in front, beside the Main area.
 _Avoid_: inspector, drawer
 
+**Bar at the bottom**:
+One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; Computers and Settings then stand at the Sidebar's foot.
+_Avoid_: status bar, footer
+
+**Kept awake**:
+A computer whose Core holds off idle sleep while any Agent there works, in a Terminal or as a chat, and a minute after the last one stopped; the display still sleeps. A setting turns it off.
+_Avoid_: caffeinated, no sleep
+
 **Search**:
-The one field that finds workspaces, tabs, files, commands and development servers on every connected computer.
+The one field that finds workspaces, tabs, files, commands and Development servers on every connected computer.
 _Avoid_: quick open, command palette, switcher
 _Avoid_: canvas, viewport, stage
+
+**Development server**:
+A program of the work on a computer that listens on one of its ports: one that runs in a Terminal there, or below one, or works in the folder of a project or workspace there. What a computer runs for itself, such as the build daemons of Gradle and Kotlin, is none.
+_Avoid_: listener, port
 
 **Tab**:
 A way to select a Terminal, a Split, a browser page or a file in the workspace in front.

@@ -1370,7 +1370,8 @@ fn much_at_the_foot_of_a_low_window_leaves_the_feed_its_room_and_the_card_scroll
     );
     play(&host, &script);
     let mut app = open(&host);
-    app.ask("resize 1280 500");
+    // As low as 500 points with the bar at the bottom 30 of them.
+    app.ask("resize 1280 530");
     see(&mut app, "\ntalk-code i7 ");
     let scene = app.scene();
     // The command takes its room before the feed and the plan do: the feed

@@ -672,6 +672,11 @@ impl Layout {
         true
     }
 
+    /// Whether an Agent of any Terminal works, as the list shows it.
+    pub fn works(&self) -> bool {
+        self.since.values().any(|&(phase, _)| phase == Phase::Works)
+    }
+
     /// Whether it is known what went on in Terminal `id` before.
     pub fn stamped(&self, id: u32) -> bool {
         self.since.contains_key(&id)

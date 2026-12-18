@@ -35,7 +35,7 @@ impl Bare {
         // very computer is none of that one's.
         let ssh = r#"for last; do :; done
 last=$(printf %s "$last" | sed 's#/Applications/Moonship.app#/nowhere#g; s#/usr/local/bin/moonship#/nowhere#g; s#/usr/bin/moonship#/nowhere#g')
-exec /usr/bin/env -i HOME='THERE' SHELL=/bin/sh PATH='THERE/bin:/usr/bin:/bin' MOONSHIP_RUNTIME_DIR='THERE/r' MOONSHIP_RESTORE='THERE/state/restore' MOONSHIP_SETTINGS='THERE/config/settings' /usr/bin/perl 'THERE/line' /bin/sh -c "$last""#;
+exec /usr/bin/env -i HOME='THERE' SHELL=/bin/sh PATH='THERE/bin:/usr/bin:/bin' MOONSHIP_RUNTIME_DIR='THERE/r' MOONSHIP_RESTORE='THERE/state/restore' MOONSHIP_SETTINGS='THERE/config/settings' MOONSHIP_AWAKE_TOOL= /usr/bin/perl 'THERE/line' /bin/sh -c "$last""#;
         std::fs::write(there.0.join("line"), LINE).unwrap();
         program(&here.0.join("ssh"), &ssh.replace("THERE", there.0.to_str().unwrap()));
         // The program to put there is this test's Moonship, by another name.

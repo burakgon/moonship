@@ -306,6 +306,16 @@ impl Viewer {
         self.offer_at(view, menu, Some(under));
     }
 
+    /// When this computer is kept awake, under the cup at the bar's end:
+    /// the one in force ticked.
+    pub(super) fn awake_menu(&mut self, view: View) {
+        let Some(under) = self.bar.as_ref().and_then(|bar| bar.foot.cup()) else { return };
+        let mut menu = Menu::new();
+        menu.choose("While Agents Work", self.settings.awake, Offer::Setting("awake", "agents".into()));
+        menu.choose("Never", !self.settings.awake, Offer::Setting("awake", "off".into()));
+        self.offer_at(view, menu, Some(under));
+    }
+
     /// What can be done to a computer of the card, under its "…".
     pub(super) fn computer_menu(&mut self, view: View, name: &str, under: Rect) {
         let Some(machine) = self.fleet.machines(&self.connection).into_iter().find(|m| m.name == name) else { return };

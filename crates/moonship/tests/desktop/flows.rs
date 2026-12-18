@@ -17,6 +17,8 @@ mod dropping;
 mod earlier;
 #[path = "editing.rs"]
 mod editing;
+#[path = "foot.rs"]
+mod foot;
 #[path = "handing.rs"]
 mod handing;
 #[path = "list.rs"]
