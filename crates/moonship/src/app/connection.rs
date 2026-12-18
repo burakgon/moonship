@@ -316,6 +316,10 @@ impl Connection {
     pub fn reading(&self, profile: &str) -> Option<Told> {
         self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|reading| reading.0.clone())
     }
+    /// Whether what the profile's plan has left is being asked now.
+    pub fn asking_usage(&self, profile: &str) -> bool {
+        self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).is_some_and(|reading| reading.1)
+    }
     /// Asks this computer which version of each profile's agent it has,
     /// and the newest, as `ask_usage` asks the plans. Asked only of a
     /// computer that told it can say: one of before 0.26 cannot. One asked

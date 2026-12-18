@@ -1986,6 +1986,24 @@ impl Bar {
         self.projects.profiles.as_ref()?.iter().find(|listed| listed.id == *profile).map(|listed| listed.title.as_str())
     }
 
+    /// The profile a Terminal's agent runs in, where its computer lists
+    /// profiles: the one it was started in, else the agent's own.
+    pub fn profile_of(&self, id: u32) -> Option<&crate::app::new_tab::Profile> {
+        let listed = self.projects.profiles.as_ref()?;
+        match self.sidebar.profiles.iter().find(|(terminal, _)| *terminal == id) {
+            Some((_, profile)) => listed.iter().find(|listed| listed.id == *profile),
+            None => {
+                let agent = crate::agents::Agent::offered(self.facts.get(&id)?.agent())?;
+                listed.iter().find(|listed| listed.id == agent.name())
+            }
+        }
+    }
+
+    /// The agent a Terminal runs, where it says which.
+    pub fn agent_in(&self, id: u32) -> Option<crate::agents::Agent> {
+        crate::agents::Agent::offered(self.facts.get(&id)?.agent())
+    }
+
     /// What the Terminal's Agent reports, if it runs one.
     fn agent(&self, id: u32) -> Option<&Facts> {
         self.facts.get(&id).filter(|facts| !facts.status.is_empty())

@@ -23,6 +23,8 @@ mod starting;
 mod dropping;
 mod finding;
 mod new_tab;
+mod agent_picker;
+mod agent_chosen;
 mod agents_card;
 mod resuming;
 mod upkeep;
@@ -488,6 +490,7 @@ fn open(
         notes: None,
         finding: None,
         new_tab_card: None,
+        agent_picker: None,
         agents_card: None,
         started_last: HashMap::new(),
         linked: None,
@@ -1117,6 +1120,8 @@ struct Viewer {
     /// The card of a new tab, while it shows; and the profile started last
     /// from this window, by its computer.
     new_tab_card: Option<super::new_tab::NewTab>,
+    /// The agent picker, while it shows.
+    agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
     started_last: HashMap<String, String>,
@@ -1602,7 +1607,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.agent_picker_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1668,6 +1673,7 @@ impl Viewer {
                     self.place();
                     self.projects_came(view);
                     self.new_tab_listed(view);
+                    self.agent_picker_listed(view);
                 }
                 self.tend_starts(view);
                 self.tend_drops(view);
@@ -2565,6 +2571,7 @@ impl Viewer {
             self.put_away_cards(view);
             self.finding = None;
             self.new_tab_card = None;
+            self.agent_picker = None;
             self.agents_card = None;
             self.computers = None;
             self.notes = None;
@@ -3252,6 +3259,7 @@ impl Viewer {
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_new_tab_card());
+        rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
@@ -3513,6 +3521,7 @@ impl Viewer {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
         self.draw_new_tab_card(view, &mut over);
+        self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
@@ -3914,6 +3923,19 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::Computers as isize));
                 reply(Ok(()));
             }
+            // The agent picker as the composer of new work opens it: under
+            // a rectangle, on a profile (`-` for the shell), a model, an
+            // effort and arguments.
+            ["choose-agent", x, y, width, height, rest @ ..] => match [x, y, width, height].map(|n| n.parse::<i32>()) {
+                [Ok(x), Ok(y), Ok(width), Ok(height)] => {
+                    let word = |at: usize| rest.get(at).copied().filter(|word| *word != "-").unwrap_or_default().to_owned();
+                    let chosen = super::agent_picker::Chosen { profile: Some(word(0)).filter(|id| !id.is_empty()), model: word(1), effort: word(2), arguments: rest.get(3..).unwrap_or_default().join(" ") };
+                    let connection = self.connection.clone();
+                    self.choose_agent(view, &connection, Rect { x, y, width, height }, &chosen);
+                    reply(Ok(()));
+                }
+                _ => reply(Err(format!("not a place: {line}"))),
+            },
             ["describe"] => reply_text(&self.describe()),
             ["menus"] => match view.menus() {
                 Ok(menus) => reply_text(&menus),

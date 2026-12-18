@@ -149,6 +149,7 @@ impl Talk {
             full: self.full(),
             lost: self.lost.as_deref(),
             placeholder,
+            who: self.held_by.as_ref().map(super::composer::HeldBy::who),
         };
         if fresh {
             let folder = self.conv.hello.str("folder").unwrap_or_default();

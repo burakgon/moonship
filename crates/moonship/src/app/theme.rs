@@ -554,6 +554,32 @@ impl Theme {
         if self.is_dark() { (dark, [r, g, b, 0x2b]) } else { (light, [r, g, b, 0x22]) }
     }
 
+    /// An agent's tile where it is chosen or managed, and its glyph on it:
+    /// its maker's colour, faint over a card, under a lighter tone of it;
+    /// in a light theme a pale tint under a dark one. Agents without a
+    /// colour of their own, and the shell (`None`), have a plain tile.
+    pub fn agent_tint(&self, agent: Option<crate::agents::Agent>) -> (Rgb, Rgb) {
+        use crate::agents::Agent;
+        let c = &self.chrome;
+        // A colour over the card, as much of it as `alpha`.
+        let over = |color: Rgb, alpha: f64| -> Rgb { std::array::from_fn(|i| (f64::from(c.card[i]) + alpha * (f64::from(color[i]) - f64::from(c.card[i]))).round() as u8) };
+        let plain = match (self.is_dark(), self.background == [0, 0, 0]) {
+            (false, _) => over([20, 40, 90], 0.07),
+            (true, true) => over([0xff; 3], 0.11),
+            (true, false) => over([0xff; 3], 0.09),
+        };
+        match (agent, self.is_dark()) {
+            (Some(Agent::Claude), true) => (over([217, 119, 87], 0.22), [0xee, 0x9a, 0x7b]),
+            (Some(Agent::Claude), false) => ([0xfb, 0xe3, 0xd9], [0xb9, 0x53, 0x2f]),
+            (Some(Agent::Antigravity), true) => (over([110, 140, 255], 0.22), [0x93, 0xab, 0xff]),
+            (Some(Agent::Antigravity), false) => ([0xdf, 0xe6, 0xff], [0x3d, 0x5b, 0xd6]),
+            (Some(Agent::Pi), true) => (over([170, 130, 255], 0.20), [0xc0, 0xa8, 0xff]),
+            (Some(Agent::Pi), false) => ([0xec, 0xe4, 0xff], [0x6a, 0x45, 0xc4]),
+            (Some(Agent::OpenCode), _) => (plain, c.secondary),
+            (Some(Agent::Codex) | None, _) => (plain, c.label),
+        }
+    }
+
     // Small text is read over both the plain and the selected card.
     // The brighter status dots used in the sidebar don't have enough contrast here.
     pub fn status_label(&self, status: &str) -> Rgb {
@@ -603,6 +629,27 @@ impl Theme {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn an_agents_tile_is_its_makers_colour_over_the_card_and_a_pale_tint_in_light() {
+        use crate::agents::Agent;
+        // A fifth of Claude's orange over the OLED card, under a lighter
+        // tone of it.
+        assert_eq!(OLED.agent_tint(Some(Agent::Claude)), ([65, 43, 37], [0xee, 0x9a, 0x7b]));
+        assert_eq!(LIGHT.agent_tint(Some(Agent::Claude)), ([0xfb, 0xe3, 0xd9], [0xb9, 0x53, 0x2f]));
+        // Codex and the shell have the plain tile, with the label's ink;
+        // OpenCode the secondary's.
+        assert_eq!(DARK.agent_tint(Some(Agent::Codex)), DARK.agent_tint(None));
+        assert_eq!(DARK.agent_tint(None).1, DARK.chrome.label);
+        assert_eq!(DARK.agent_tint(Some(Agent::OpenCode)).1, DARK.chrome.secondary);
+        // Each one's tile is lighter than the card in a dark theme, darker
+        // in a light one.
+        let sum = |c: Rgb| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+        for agent in crate::agents::OFFERED.map(Some).into_iter().chain([None]) {
+            assert!(sum(OLED.agent_tint(agent).0) > sum(OLED.chrome.card), "{agent:?}");
+            assert!(sum(LIGHT.agent_tint(agent).0) < sum(LIGHT.chrome.card), "{agent:?}");
+        }
+    }
 
     #[test]
     fn names_and_letters_can_be_read_on_what_they_lie_on() {
