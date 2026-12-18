@@ -64,6 +64,9 @@ pub struct LastStart {
     /// By the root of each project that says one: empty where its last
     /// new workspace was a Terminal only.
     pub projects: Vec<(String, String)>,
+    /// By the root of each project that says it: whether its last new
+    /// workspace worked in the project's folder, or on a branch of its own.
+    pub places: Vec<(String, bool)>,
 }
 
 impl LastStart {
@@ -75,7 +78,31 @@ impl LastStart {
             .iter()
             .filter_map(|row| Some((text(row, "root")?, text(row.get("lastStart")?, "profile")?)))
             .collect();
-        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects })
+        let places = array(root, "workspaces")
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|row| {
+                let folder = match text(row.get("lastStart")?, "place")?.as_str() {
+                    "folder" => true,
+                    "branch" => false,
+                    _ => return None,
+                };
+                Some((text(row, "root")?, folder))
+            })
+            .collect();
+        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects, places })
+    }
+
+    /// The profile the project at `root` was last started with, as said:
+    /// empty for a Terminal only, which the page opens on again.
+    pub fn of_project(&self, root: &str) -> Option<&str> {
+        self.projects.iter().find(|(at, _)| at == root).map(|(_, id)| id.as_str())
+    }
+
+    /// Whether the last new workspace of the project at `root` worked in
+    /// its folder; none where it is not known.
+    pub fn in_folder(&self, root: &str) -> Option<bool> {
+        self.places.iter().find(|(at, _)| at == root).map(|(_, folder)| *folder)
     }
 
     /// The profile a start in the project at `root` opens on: the one
@@ -289,6 +316,10 @@ mod tests {
         let body = r#"{"version":1,"workspaces":[{"id":"a","root":"/orbit","folder":"/orbit","lastStart":{"profile":"claude@work","place":"branch"}},{"id":"b","root":"/orbit","folder":"/orbit/.w/b"},{"id":"c","root":"/moon","folder":"/moon","lastStart":{"profile":""}},{"id":"d","root":"/gone","folder":"/gone","lastStart":{"profile":"claude@old"}},{"id":"e","root":"/new","folder":"/new","lastStart":{"place":"folder"}}],"profiles":[],"lastStart":{"profile":"codex"}}"#;
         let last = LastStart::read(&crate::json::parse(body).unwrap()).unwrap();
         assert_eq!(last.profile("/orbit", &profiles), Some("claude@work"));
+        // As said, for the page, which opens a Terminal only on one again;
+        // and where each project's last new workspace went.
+        assert_eq!((last.of_project("/moon"), last.of_project("/new")), (Some(""), None));
+        assert_eq!(["/orbit", "/moon", "/new"].map(|root| last.in_folder(root)), [Some(false), None, Some(true)]);
         // A Terminal only, a profile no longer there, a project started
         // only by its place and one never started: the computer's.
         for root in ["/moon", "/gone", "/new", "/elsewhere"] {

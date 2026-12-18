@@ -2446,9 +2446,9 @@ impl Viewer {
                 self.renaming = None;
             }
             if !std::mem::replace(&mut self.told, true) {
-                // Wait for the first project snapshot before adding a shell.
+                // Wait for the first project snapshot before showing the
+                // page a window with nothing in it shows.
                 if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
-                    // A later shell is a separate choice, even on this computer.
                     self.project_actions.startup = Some(self.connection.clone());
                 }
                 if !self.connection.remote() {

@@ -1321,30 +1321,42 @@ fn atlas(host: &Client, git: bool) {
     }
 }
 
-/// A window of a computer with no project: its first shell closed, and
-/// the home folder that made a project forgotten. The page stays, asking
-/// for a folder.
+/// The window of a new library: no shell is opened, and the page asks for
+/// a folder.
 fn first_run(host: &Client) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
-    // Closed once the window has it in front, not while it is opening.
-    let mut first = None;
-    until(|| {
-        let scene = app.scene();
-        first = scene.lines().find_map(|l| l.strip_prefix("pane ")).and_then(|l| l.split(' ').next()).map(str::to_owned);
-        first.is_some() && !scene.contains("\nopening ")
-    });
-    host.ok(&["close", &first.unwrap()]);
     see(&mut app, "new-workspace page ");
-    until(|| chip(&mut app, "project") == "Home");
-    let list = host.ok(&["projects", "list"]);
-    let ids = list.split(r#""id":""#).skip(1).filter_map(|rest| rest.split('"').next()).filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
-    for id in ids {
-        host.ok(&["projects", "forget", id]);
-    }
     until(|| chip(&mut app, "project") == "Choose a folder…");
-    assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
     app
+}
+
+#[test]
+fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which_is_a_project_then() {
+    let host = Client::new();
+    let mut app = first_run(&host);
+    // Nothing was started, nothing was made a project; the page's foot
+    // says where a shell is.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(!scene.contains("\npane ") && !scene.contains("\nbutton start-folder "), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(" ⌘T opens a Terminal in your home folder")), "{scene}");
+    assert_eq!(host.ok(&["layout"]), "");
+    assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
+    // ⌘T, as the keyboard sends it: the shell in the home folder, which is
+    // a project from then on.
+    for kind in ["down", "up"] {
+        app.ask(&format!("key {kind} 11 100000 74 74 54"));
+    }
+    until(|| app.scene().contains("\npane ") && !app.scene().contains("new-workspace page "));
+    let terminal = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("tab ")).map(str::to_owned).unwrap();
+    assert_terminal_folder(&host, &terminal, ".");
+    until(|| host.ok(&["projects", "list"]).matches(r#""project":"#).count() == 1);
+    // Closed, the page stands on it, and says no more of ⌘T.
+    host.ok(&["close", &terminal]);
+    see(&mut app, "new-workspace page ");
+    until(|| chip(&mut app, "project") != "Choose a folder…");
+    assert!(!app.scene().contains("\nnew-shell "), "{}", app.scene());
 }
 
 #[test]
@@ -1377,6 +1389,112 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     let row = app.row("local.Fix_the_login").unwrap();
     assert_eq!(row.aside, "Atlas");
     until(|| host.ok(&["read", &row.terminal]).contains("told Fix the login"));
+}
+
+/// Orbit with a commit, Claude Code and Codex, and a second profile of
+/// Claude Code called Work.
+fn orbit_with_work(host: &Client) {
+    install_in(host, ".local/bin/claude", AGENT);
+    install_in(host, ".local/bin/codex", AGENT);
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), "[claude@work]\nname = Work\n").unwrap();
+    github_fixture(host);
+    git(host, &["commit", "-qm", "First", "--allow-empty"]);
+}
+
+fn window_on(host: &Client, computer: &[&str], row: &str) -> App {
+    let mut app = App::start(host, &[computer, &["app", "--control"]].concat());
+    app.ask("resize 1280 800");
+    until(|| app.row(row).is_some());
+    app
+}
+
+/// What the page opens with: its profile and its place.
+fn opens_with(app: &mut App) -> (String, String) {
+    app.ask("command 81");
+    see(app, "new-workspace page ");
+    // Once the project's branches are read.
+    until(|| app.scene().contains("\nchip place ") && chip(app, "place") != "New branch");
+    let says = (chip(app, "agent"), chip(app, "place"));
+    app.ask(ESCAPE);
+    until(|| !app.scene().contains("new-workspace page "));
+    says
+}
+
+#[test]
+fn the_page_opens_with_what_its_project_was_last_started_with_in_every_window_and_after_the_core_started_again() {
+    let host = Client::new();
+    orbit_with_work(&host);
+    let mut first = window_on(&host, &[], "local.Orbit");
+    assert_eq!(opens_with(&mut first), ("Claude Code".to_owned(), "New branch from main".to_owned()));
+    new_card(&mut first);
+    pick(&mut first, "agent", "Claude Code · Work");
+    pick(&mut first, "place", "Work in the Project Folder");
+    first.ask("commit Tidy the notes");
+    first.ask(RETURN);
+    until(|| first.row("local.Tidy_the_notes").is_some_and(|row| row.front));
+    // A second window opens the page as that start was made.
+    let mut second = window_on(&host, &[], "local.Tidy_the_notes");
+    let work = ("Claude Code · Work".to_owned(), "In the project folder".to_owned());
+    until(|| opens_with(&mut second) == work);
+    drop((first, second));
+    // So does one after the Core started again.
+    host.ok(&["shutdown"]);
+    let mut again = window_on(&host, &[], "local.Orbit");
+    assert_eq!(opens_with(&mut again), work);
+    // A profile that is gone since: the first there is, where it went.
+    host.ok(&["profiles", "remove", "claude@work"]);
+    until(|| opens_with(&mut again) == ("Claude Code".to_owned(), "In the project folder".to_owned()));
+}
+
+#[test]
+fn another_project_chosen_on_the_page_brings_its_own_last_start_unless_a_profile_was_chosen_there_and_that_comes_back_with_the_words() {
+    let host = Client::new();
+    orbit_with_work(&host);
+    atlas(&host, true);
+    let added = host.ok(&["projects", "add", host.0.join("Atlas").to_str().unwrap()]);
+    let atlas_id = added.split(r#""id":""#).find(|row| row.contains(r#""project":"Atlas""#)).and_then(|row| row.split('"').next()).unwrap().to_owned();
+    // Atlas was last started with Codex, in its folder.
+    host.ok(&["projects", "share", &atlas_id, "Look around", "--agent", "codex"]);
+    let mut app = window_on(&host, &[], "local.Orbit");
+    app.click("workspace local.Orbit");
+    new_card(&mut app);
+    until(|| chip(&mut app, "place") == "New branch from main");
+    assert_eq!(chip(&mut app, "agent"), "Codex");
+    // Orbit has no start of its own yet: the computer's last, Codex. Atlas
+    // chosen, its own.
+    pick(&mut app, "project", "Atlas");
+    until(|| chip(&mut app, "project") == "Atlas");
+    until(|| chip(&mut app, "place") == "In the project folder");
+    assert_eq!(chip(&mut app, "agent"), "Codex");
+    // A profile chosen here by hand stays when the project changes, and
+    // comes back with the words when the page is put away.
+    pick(&mut app, "agent", "Claude Code · Work");
+    pick(&mut app, "project", "Orbit");
+    until(|| chip(&mut app, "place") == "New branch from main");
+    assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
+    app.ask("commit Keep me");
+    app.ask(ESCAPE);
+    until(|| !app.scene().contains("new-workspace page "));
+    new_card(&mut app);
+    assert_eq!((chip(&mut app, "agent"), words(&mut app)), ("Claude Code · Work".to_owned(), "Keep me".to_owned()));
+}
+
+#[test]
+fn a_start_another_computer_was_told_counts_and_an_earlier_one_opens_the_page_as_before() {
+    for earlier in [false, true] {
+        let pair = if earlier { Pair::earlier("0.26") } else { Pair::new() };
+        orbit_with_work(&pair.there);
+        let mut app = window_on(&pair.here, &["--on", "studio"], "studio.Orbit");
+        // A start through its Bridge, as a phone makes one, with Work.
+        let list = pair.there.ok(&["projects", "list"]);
+        let id = list.split(r#""id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
+        pair.here.ok(&["--on", "studio", "projects", "create", &id, "From the phone", "--agent", "agent:claude@work"]);
+        until(|| app.row("studio.From_the_phone").is_some());
+        let opens = opens_with(&mut app);
+        let expected = if earlier { "Claude Code" } else { "Claude Code · Work" };
+        assert_eq!(opens, (expected.to_owned(), "New branch from main".to_owned()), "earlier: {earlier}");
+    }
 }
 
 /// The Core of a test's computer, stopped until this is dropped.

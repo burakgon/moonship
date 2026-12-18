@@ -29,6 +29,8 @@ const RECENT: f64 = 36.;
 const RECENT_MOST: usize = 3;
 /// What the heading's link says.
 const ALL: &str = "All conversations ⌘Y";
+/// What the foot of the page says where the computer has no project yet.
+const SHELL: &str = "⌘T opens a Terminal in your home folder";
 /// The corners of the card the Main area shows, as the Sidebar draws it.
 const CORNER: f64 = 12.;
 
@@ -68,6 +70,9 @@ pub(super) struct Form {
     /// What the row says at its end: what went wrong, or what Return does.
     pub note: Rect,
     pub recent: Option<Recent>,
+    /// Where the computer has no project at all: that a Terminal is a key
+    /// away, at the foot of the column, where there is room for it.
+    pub shell: Option<Rect>,
     /// How much further it can scroll, and how far it is.
     pub most: i32,
 }
@@ -285,6 +290,8 @@ impl NewWorkspace {
         });
         let mut chips = vec![(Part::Project, project), (Part::Agent, hit(Press::Model))];
         chips.extend(placed.then_some((Part::Place, branch)));
+        let shell = Rect { x: column.x, y: area.y + area.height - px(MARGIN + ROW), width: column.width, height: px(ROW) };
+        let shell = (self.source.is_none() && bar.projects.workspaces.is_empty() && most == 0 && y + px(total + MARGIN) <= shell.y).then_some(shell);
         Form {
             area,
             column,
@@ -302,6 +309,7 @@ impl NewWorkspace {
             args,
             note,
             recent,
+            shell,
             most,
         }
     }
@@ -524,6 +532,9 @@ impl NewWorkspace {
                 }
             }
         }
+        if let Some(shell) = form.shell {
+            p.text(shell, SHELL, Style::Message, Align::Center, c.tertiary);
+        }
         if let (Some(menu), Some((r, _))) = (&self.composer.menu, form.menu) {
             composer::paint_menu_in(&mut p, theme, menu, r, self.menu_none());
         }
@@ -619,6 +630,9 @@ impl NewWorkspace {
                     let _ = writeln!(out, "new-resume {n} {resume}");
                 }
             }
+        }
+        if let Some(shell) = form.shell {
+            let _ = writeln!(out, "new-shell page {shell} {SHELL}");
         }
         if form.most > 0 {
             let _ = writeln!(out, "new-scroll page {} {} of {}", form.area, (self.scrolled * room.scale).round() as i32, form.most);
