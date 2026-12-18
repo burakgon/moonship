@@ -44,6 +44,10 @@ impl Viewer {
         let Some(card) = &mut self.hooking else { return };
         if card.of_agents() {
             *card = set_up(agents::carry_out(&[], true, false, false));
+            // The settings' row says what is set up now.
+            if let Some(screen) = &mut self.screen {
+                screen.read_skill(view.waker());
+            }
         } else {
             claude::answered("yes");
             match claude::change(true) {

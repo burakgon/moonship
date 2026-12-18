@@ -1775,6 +1775,15 @@ impl App {
     fn scene(&mut self) -> String {
         self.ask("describe").replace("\\n", "\n")
     }
+    /// Scrolls the settings card to its end, where the rows of the agents
+    /// are: once it shows, with the wheel over its middle.
+    #[track_caller]
+    fn settings_to_end(&mut self) {
+        see(self, "\nsetting card ");
+        let scene = self.scene();
+        let card: Vec<i32> = scene.lines().find_map(|line| line.strip_prefix("setting card ")).unwrap().split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+        self.ask(&format!("wheel {} {} -60", card[0] + card[2] / 2, card[1] + card[3] / 2));
+    }
     fn click(&mut self, what: &str) {
         self.ask(&format!("click-on {what}"));
     }
@@ -2102,11 +2111,11 @@ fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under
     app.ask("commit /nowhere/at/all");
     for _ in 0..2 {
         send_key(&mut app, 0x24, 0);
-        see(&mut app, "setting-says runs ");
+        see(&mut app, "setting-says new-terminals-run ");
         assert!(app.scene().contains("field command ") && app.scene().contains("/nowhere/at/all is not executable on this computer"));
     }
     send_key(&mut app, 0x35, 0);
-    assert!(!app.scene().contains("field command ") && !app.scene().contains("setting-says runs "));
+    assert!(!app.scene().contains("field command ") && !app.scene().contains("setting-says new-terminals-run "));
     assert!(file().contains("command = /bin/sh -l"));
     // Closing keeps what a field says.
     app.click("setting folder");
@@ -2131,6 +2140,8 @@ fn set_up_on_the_settings_card_asks_over_it_and_escape_goes_back_to_it() {
     let mut app = App::start(&c, &["app", "--control"]);
     until(|| app.scene().contains(&format!("pane {} ", id.trim())));
     app.ask("settings");
+    app.settings_to_end();
+    see(&mut app, "\nsetting agents ");
     app.click("setting agents");
     see(&mut app, "agents card ");
     assert!(app.scene().contains("setting card "));
