@@ -1632,7 +1632,29 @@ impl Agents {
                     }
                     // In that form ⌘Return adds; Return goes on to the next
                     // field, and adds from the last.
-                    (0x24 | 0x4c, modifiers::COMMAND) if self.adding.is_some() => self.add(&waker),
+                    // The row being typed is kept first, as a press on the
+                    // button keeps it; refused, nothing is added.
+                    (0x24 | 0x4c, modifiers::COMMAND) if self.adding.is_some() => {
+                        let kept = match field.and_then(Self::env_field) {
+                            Some((at, _)) => {
+                                let typed = self.env.get(at).is_some_and(|row| row.held.is_none());
+                                let control = if typed { Control::EnvValue(environment::field_at(at)) } else { field.unwrap_or(Control::Add) };
+                                self.focus = None;
+                                let kept = self.keep(control, &waker);
+                                if !kept {
+                                    self.focus = Some(Spot::Field(control));
+                                }
+                                kept
+                            }
+                            None => {
+                                self.blur(&waker);
+                                true
+                            }
+                        };
+                        if kept {
+                            self.add(&waker);
+                        }
+                    }
                     (0x24 | 0x4c, 0) if self.adding.is_some() && self.section().is_some_and(|section| section.setup) && matches!(field, Some(Control::Add | Control::NewHome | Control::NewProgram | Control::NewArguments)) => match field {
                         Some(Control::Add) if self.adding.as_ref().is_some_and(|adding| adding.folder && has_login(adding.agent)) => self.focus = Some(Spot::Field(Control::NewHome)),
                         Some(Control::Add | Control::NewHome) => self.focus = Some(Spot::Field(Control::NewProgram)),

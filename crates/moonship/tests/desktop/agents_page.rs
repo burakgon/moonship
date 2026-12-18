@@ -2280,3 +2280,36 @@ fn a_key_typed_pasted_or_refused_is_dotted_once_its_field_has_not_the_keys() {
     app.click("agents-field env-value +MOONSHIP_KEY");
     holds(&mut app, "agents-field env-value +MOONSHIP_KEY ", " | sk-live-1");
 }
+
+const COMMAND: usize = 1 << 20;
+
+#[test]
+fn command_return_in_the_form_keeps_the_row_being_typed_first_and_adds_nothing_where_it_is_refused() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    app.ask("commit Keyed");
+    to_variables(&mut app);
+    // Refused: nothing is added, and the row says why.
+    app.click("agents-field env-name +");
+    app.ask("commit MOONSHIP_X");
+    send_key(&mut app, TAB, 0);
+    app.ask("commit 1");
+    send_key(&mut app, RETURN, COMMAND);
+    holds(&mut app, "agents-field env-name +MOONSHIP_X ", " refused");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!profiles_file(&host.0).contains("[claude@keyed]"), "{}", profiles_file(&host.0));
+    // Put right: added with it.
+    app.click("agents-field env-name +MOONSHIP_X");
+    app.ask("command 21");
+    app.ask("commit ANTHROPIC_API_KEY");
+    send_key(&mut app, TAB, 0);
+    app.ask("command 21");
+    app.ask("commit sk-ant-typed");
+    send_key(&mut app, RETURN, COMMAND);
+    until(|| profiles_file(&host.0).contains("\n[claude@keyed]\nname = Keyed\nenvironment = ANTHROPIC_API_KEY=sk-ant-typed\n"));
+}
