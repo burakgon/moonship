@@ -27,6 +27,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -173,10 +174,15 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
         keyboardVisible = ime
     }
     ShipWatch(host)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Panes of a Split are tabs on a phone; a wide screen shows the Split.
-        val wide = maxWidth >= 700.dp
-        LaunchedEffect(wide) { host.expandWorkspace(wide) }
+    // Panes of a Split are tabs on a phone; a wide screen shows the Split. The width comes from the layout, as
+    // BoxWithConstraints would compose all of this inside a measure pass: when the tab on screen changes in the frame
+    // that a sheet closes with its keyboard, a Terminal holding the focus would leave there, and Android hands the
+    // focus on, Compose searching for it while it measures. That throws, and the tree can then not be let go.
+    val density = LocalDensity.current
+    var wide by remember { mutableStateOf<Boolean?>(null) }
+    val measured = wide
+    LaunchedEffect(measured) { if (measured != null) host.expandWorkspace(measured) }
+    Box(Modifier.fillMaxSize().onSizeChanged { wide = with(density) { it.width.toDp() } >= 700.dp }) {
         // One surface with the terminal, as in the mock-up: no band around it.
         Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt()))) {
             if (!host.fullScreen) WorkspaceHeader(state, back)
