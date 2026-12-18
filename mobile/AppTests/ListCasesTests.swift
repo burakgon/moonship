@@ -21,14 +21,16 @@ private final class ListCasesMarker {}
         var folded = Set<String>()
         var said = [String]()
 
-        func page() throws -> ListPage {
+        func page(search: String = "") throws -> ListPage {
             let catalog = try ProjectCatalog(
                 reading: JSONSerialization.data(withJSONObject: ["version": 1, "workspaces": workspaces, "agents": []]))
             let positions = Dictionary(uniqueKeysWithValues: layout.ordered.enumerated().map { ($1, $0) })
             let computer = ListComputer(
                 rows: catalog.workspaces.map { Projects.row($0, positions: positions) }, facts: facts, layout: layout,
                 selected: layout.focus)
-            return ListPage(computer.entries(now: TheListsCases.clock), folded: folded)
+            return ListPage(
+                computer.entries(now: TheListsCases.clock), folded: folded, search: CommandSearch(search),
+                computer: "Studio")
         }
     }
 
@@ -129,6 +131,47 @@ private final class ListCasesMarker {}
         return said.split(separator: "\t", omittingEmptySubsequences: false).map { field in
             translated.contains(String(field)) ? String(localized: String.LocalizationValue(String(field))) : String(field)
         }.joined(separator: "\t")
+    }
+
+    /// What is typed finds an agent by its name, by what it says and by its
+    /// maker's name, under its project's heading; a task's name stands over
+    /// the agents found in it; a project or task found shows all of it; and
+    /// nothing is folded meanwhile.
+    @Test func theSearchFindsAgentsUnderTheirProjects() throws {
+        var made = Self.make(
+            [
+                "workspace w1 orbit orbit main 1,2", "workspace w2 orbit Skip_idle_frames skip 3,4",
+                "workspace w3 atlas atlas main 5",
+                "terminal 1 claude claude-code working Running_cargo_test Fix_the_list -",
+                "terminal 2 codex codex done Two_findings Review_of_render.rs -",
+                "terminal 3 claude claude-code working Measuring_frame_times Skip_the_frames -",
+                "terminal 4 codex codex idle Reviewing Second_opinion -",
+                "terminal 5 agy agy done All_tests_pass Limits_for_four_routes -",
+            ].map { Substring($0.replacingOccurrences(of: " ", with: "\t").replacingOccurrences(of: "_", with: " ")) })
+        made.folded = ["/code/orbit"]
+        func found(_ query: String) throws -> [String] {
+            let page = try made.page(search: query)
+            return page.rows.map { row in
+                let entry = page.entries[row.entry]
+                return switch row.kind {
+                case .project: "project " + entry.project
+                case .task: "task " + entry.name
+                case .agent(let n): "agent " + entry.agents[n].name
+                case .helper(let n): "helper " + entry.helpers[n].name
+                }
+            }
+        }
+        #expect(try found("render") == ["project orbit", "agent Review of render.rs"])
+        #expect(try found("measuring") == ["project orbit", "task Skip idle frames", "agent Skip the frames"])
+        #expect(
+            try found("codex")
+                == ["project orbit", "agent Review of render.rs", "task Skip idle frames", "agent Second opinion"])
+        #expect(try found("antigravity") == ["project atlas", "agent Limits for four routes"])
+        #expect(try found("skip idle") == ["project orbit", "task Skip idle frames", "agent Skip the frames", "agent Second opinion"])
+        #expect(try found("atlas") == ["project atlas", "agent Limits for four routes"])
+        #expect(try found("nothing like it").isEmpty)
+        // Not typing, the folded project shows its heading alone.
+        #expect(try found("") == ["project orbit", "project atlas", "agent Limits for four routes"])
     }
 
     @Test func theListShowsWhatTheCasesSay() throws {
