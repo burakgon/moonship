@@ -4,6 +4,14 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The user's shell in a test: bash, reading no startup file, the
+/// system's either. A login shell that read /etc/profile would put the
+/// folders of /etc/paths.d (on a Mac Homebrew's, where the real agents may
+/// be) before the test's own, and an agent a profile starts by its word is
+/// looked for there first. A test that needs real startup files says so
+/// itself.
+const LAB_SHELL: &str = "#!/bin/sh\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n";
+
 struct Client(PathBuf);
 impl Client {
     fn new() -> Self {
@@ -14,8 +22,19 @@ impl Client {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir(&dir).unwrap();
-        std::fs::create_dir(dir.join("system-bin")).unwrap();
-        Self(dir)
+        let client = Self(dir);
+        let lab = client.lab();
+        std::fs::create_dir_all(lab.join("system-bin")).unwrap();
+        stand_ins::program(&lab.join("shell/sh"), LAB_SHELL);
+        client
+    }
+    /// The test's own folder beside its home, for what is no file of the
+    /// home's: the user's shell, and the folder that stands for the
+    /// system-wide installations.
+    fn lab(&self) -> PathBuf {
+        let mut lab = self.0.clone().into_os_string();
+        lab.push(".lab");
+        lab.into()
     }
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_moonship"));
@@ -30,12 +49,12 @@ impl Client {
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.0.join("awake-tool")).unwrap_or_default().trim())
             .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.0.join("awake-after")).unwrap_or_default().trim())
             .env_remove("MOONSHIP_TERMINAL")
-            .env("SHELL", "/bin/sh")
+            .env("SHELL", self.lab().join("shell/sh"))
             .env("PATH", "/usr/bin:/bin")
             // Where a test gives it the Finder's PATH, the system-wide
             // folders it adds are this one of the test's own, empty unless
             // the test puts a stand-in there.
-            .env("MOONSHIP_TEST_SYSTEM_BIN", self.0.join("system-bin"))
+            .env("MOONSHIP_TEST_SYSTEM_BIN", self.lab().join("system-bin"))
             // The addresses that tell the newest version of each agent:
             // files here, never the network.
             .env("MOONSHIP_AGENT_RELEASES", self.0.join("releases"));
@@ -94,6 +113,7 @@ impl Drop for Client {
         let _ = self.run(&["bridge", "disconnect", "studio"]);
         let _ = self.run(&["shutdown"]);
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(self.lab());
     }
 }
 
@@ -280,7 +300,7 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i HOME='{remote}' SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
