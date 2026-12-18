@@ -605,7 +605,16 @@ pub fn search_path() -> std::ffi::OsString {
             file.parent().map(|dir| format!("{system}:{}", dir.display()))
         });
         if path == system || with_bundle.is_some_and(|p| path == p.as_str()) {
-            path.push(":/opt/homebrew/bin:/usr/local/bin");
+            match std::env::var_os(paths::SYSTEM_FOLDERS_STAND_IN) {
+                // A test's own, in their place.
+                Some(list) => {
+                    for dir in std::env::split_paths(&list).filter(|dir| dir.is_absolute()) {
+                        path.push(":");
+                        path.push(dir);
+                    }
+                }
+                None => path.push(":/opt/homebrew/bin:/usr/local/bin"),
+            }
         }
     }
     path

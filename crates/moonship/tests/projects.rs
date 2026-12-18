@@ -13,6 +13,7 @@ impl Host {
             std::env::temp_dir().join(format!("mp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        std::fs::create_dir(dir.join("system-bin")).unwrap();
         Self(dir.canonicalize().unwrap())
     }
 
@@ -28,6 +29,9 @@ impl Host {
             // Nothing keeps the computer awake for a test.
             .env("MOONSHIP_AWAKE_TOOL", "")
             .env("PATH", format!("{}/bin:/usr/bin:/bin", self.0.display()))
+            // Where a test gives it the Finder's PATH, the system-wide
+            // folders it adds are this one of the test's own.
+            .env("MOONSHIP_TEST_SYSTEM_BIN", self.0.join("system-bin"))
             .env("SHELL", "/bin/sh");
         cmd
     }
@@ -62,7 +66,7 @@ impl Host {
         self.install("bin/ssh", &format!(r#"#!/bin/sh
 set -eu
 cd '{dir}'
-exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= '{bin}' bridge serve
+exec /usr/bin/env -i HOME='{dir}' SHELL='{shell}' PATH='{path}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='{dir}/system-bin' '{bin}' bridge serve
 "#, dir = host.0.display(), bin = env!("CARGO_BIN_EXE_moonship")));
         self.ok(&["bridge", "add", "studio", "dev@studio"]);
         self.ok(&["bridge", "connect", "studio"]);
