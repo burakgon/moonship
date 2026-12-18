@@ -48,6 +48,8 @@ pub enum Part {
     /// The bar at the window's bottom, on or off.
     Bar,
     Sounds,
+    /// Whether agents at work keep the computer awake.
+    Awake,
     Updates,
     OpenAs,
     /// The Agents card, where each computer's profiles are set up.
@@ -105,6 +107,7 @@ enum Row {
     Folder,
     Option,
     Sounds,
+    Awake,
     Updates,
     OpenAs,
     Agents,
@@ -113,7 +116,7 @@ enum Row {
 const GROUPS: [(&str, &[Row]); 3] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Updates, Row::OpenAs, Row::Agents]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Agents]),
 ];
 
 impl Row {
@@ -130,6 +133,7 @@ impl Row {
             Row::Option if cfg!(target_os = "linux") => "Alt key",
             Row::Option => "Option key",
             Row::Sounds => "Sounds",
+            Row::Awake => "Keep awake while agents work",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::Agents => "Agents",
@@ -147,6 +151,7 @@ impl Row {
             "folder" => Row::Folder,
             "option" => Row::Option,
             "sounds" => Row::Sounds,
+            "awake" => Row::Awake,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
             _ => return None,
@@ -165,6 +170,7 @@ impl Row {
             Part::Folder => Row::Folder,
             Part::Option => Row::Option,
             Part::Sounds => Row::Sounds,
+            Part::Awake => Row::Awake,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
             Part::Agents | Part::Profiles => Row::Agents,
@@ -418,7 +424,7 @@ impl SettingsScreen {
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Close | Part::File => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::Close | Part::File => String::new(),
         }
     }
 
@@ -486,6 +492,7 @@ impl SettingsScreen {
                     Row::Folder => controls.push((Part::Folder, at(right, px(FIELD).min(room), CONTROL))),
                     Row::Bar => controls.push((Part::Bar, at(right, px(34.), 20.))),
                     Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
+                    Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
                     Row::Agents => {
                         let set_up = at(right, wide(Style::Tab, "Set Up…") + px(24.), CONTROL);
                         controls.extend([(Part::Profiles, at(set_up.x - px(8.), wide(Style::Tab, "Profiles…") + px(24.), CONTROL)), (Part::Agents, set_up)]);
@@ -566,6 +573,7 @@ impl SettingsScreen {
             Part::Folder,
             Part::Option,
             Part::Sounds,
+            Part::Awake,
             Part::Updates,
             Part::OpenAs,
             Part::Profiles,
@@ -659,6 +667,7 @@ impl SettingsScreen {
             }
             Part::Bar => write("bar", if settings.bar { "off" } else { "on" }.into()),
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
+            Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
             Part::File => Outcome::File.into(),
@@ -888,7 +897,7 @@ impl SettingsScreen {
             }
             for &(part, r) in &laid.controls {
                 if self.focus == Some(part) && !matches!(part, Part::Look(_)) {
-                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar) { 10. } else { 8. }, theme);
+                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar | Part::Awake) { 10. } else { 8. }, theme);
                 }
                 if let Some(at) = self.control(part, r, now, theme, &mut p) {
                     caret = Some(at);
@@ -957,8 +966,12 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() { (empty.to_owned(), c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Entry, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar => {
-                let on = if part == Part::Bar { now.settings.bar } else { now.settings.sounds };
+            Part::Sounds | Part::Bar | Part::Awake => {
+                let on = match part {
+                    Part::Bar => now.settings.bar,
+                    Part::Awake => now.settings.awake,
+                    _ => now.settings.sounds,
+                };
                 p.fill(r, 10., if on { tint(theme.accent(), 0xff) } else { tint(c.label, 0x26) });
                 let side = p.px(16.);
                 let x = if on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
@@ -1004,6 +1017,7 @@ impl SettingsScreen {
                 Part::Option => "option",
                 Part::Bar => "bar",
                 Part::Sounds => "sounds",
+                Part::Awake => "awake",
                 Part::Updates => "updates",
                 Part::OpenAs => "agents-open-as",
                 Part::Agents => "agents",
@@ -1015,6 +1029,7 @@ impl SettingsScreen {
                 Part::Look(choice) if look(now.settings) == choice => "on".into(),
                 Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
+                Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
                 // The text size is said once, beside the larger.
                 Part::Smaller => String::new(),
                 _ if !Self::usable(part, now) => format!("off {}", Self::shows(part, now)),
@@ -1066,20 +1081,22 @@ mod tests {
         // `rest.html`: 620 wide, 18 and 14 points at its ends, three groups
         // of 40-point rows, and the row of how agents open; nothing to
         // scroll in a window 800 high.
-        assert_eq!(form.card, Rect { x: 330, y: 29, width: 620, height: 712 });
+        assert_eq!(form.card, Rect { x: 330, y: 16, width: 620, height: 752 });
         assert_eq!(form.most, 0);
-        assert_eq!((form.title.x, form.title.y), (352, 29 + 18));
+        assert_eq!((form.title.x, form.title.y), (352, 16 + 18));
         let first = &form.rows[0];
-        assert_eq!((first.label.x, first.label.y, first.label.height), (352, 29 + 78, 40));
+        assert_eq!((first.label.x, first.label.y, first.label.height), (352, 16 + 78, 40));
         let runs = form.rect(Part::Command).unwrap();
-        assert_eq!(runs, Rect { x: 928 - 250, y: 29 + 354 + 6, width: 250, height: 28 });
+        assert_eq!(runs, Rect { x: 928 - 250, y: 16 + 354 + 6, width: 250, height: 28 });
         assert_eq!(form.rect(Part::Larger).unwrap().x + 28, 928);
-        assert_eq!(form.rect(Part::Sounds).unwrap(), Rect { x: 928 - 34, y: 29 + 510 + 10, width: 34, height: 20 });
+        assert_eq!(form.rect(Part::Sounds).unwrap(), Rect { x: 928 - 34, y: 16 + 510 + 10, width: 34, height: 20 });
+        // Agents keep the computer awake, a switch after Sounds.
+        assert_eq!(form.rect(Part::Awake).unwrap(), Rect { x: 928 - 34, y: 16 + 550 + 10, width: 34, height: 20 });
         // The bar at the bottom is a look of the window, last of them.
-        assert_eq!(form.rect(Part::Bar).unwrap(), Rect { x: 928 - 34, y: 29 + 278 + 10, width: 34, height: 20 });
-        assert_eq!(form.file.y, 29 + 640 + 40);
+        assert_eq!(form.rect(Part::Bar).unwrap(), Rect { x: 928 - 34, y: 16 + 278 + 10, width: 34, height: 20 });
+        assert_eq!(form.file.y, 16 + 680 + 40);
         assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship"]));
-        assert_eq!(form.heads[1].1.y, 29 + 334);
+        assert_eq!(form.heads[1].1.y, 16 + 334);
     }
 
     #[test]
@@ -1151,7 +1168,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..16 {
+        for _ in 0..17 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1160,8 +1177,9 @@ mod tests {
         }
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
-        assert_eq!(seen[11..15], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
-        assert_eq!(seen[15], Part::Look(Look::Dark));
+        assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
+        assert_eq!(seen[12..16], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
+        assert_eq!(seen[16], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
@@ -1198,6 +1216,7 @@ mod tests {
         let size = form.rows.iter().find(|laid| laid.row == Row::Size).unwrap();
         assert_eq!(size.says.len(), 1);
         assert!(size.rule.y > size.says[0].1.y && form.end.len() == 1 && form.end[0].1.y > size.rule.y);
-        assert_eq!(form.card.height, 712 + (16 + 2) + (8 + 16));
+        // Too high for the window: it scrolls.
+        assert_eq!((form.card.height, form.most), (800 - 16 - 8, 752 + (16 + 2) + (8 + 16) - (800 - 16 - 8)));
     }
 }

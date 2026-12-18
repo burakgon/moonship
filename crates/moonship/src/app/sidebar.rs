@@ -1704,6 +1704,21 @@ impl Bar {
         true
     }
 
+    /// Tells the bar's end the servers looked for, if a look ended, and
+    /// whether the computer is kept awake.
+    pub fn tell_foot_end(&mut self, servers: Option<Vec<(&'static str, u16)>>, awake: Option<bool>) -> bool {
+        if !self.foot.tell_end(servers, awake) {
+            return false;
+        }
+        self.lay_out_foot();
+        true
+    }
+
+    /// Whether an agent of the computer in front works, as its row says.
+    pub fn any_works(&self) -> bool {
+        self.facts.keys().any(|&id| self.state(id) == State::Working)
+    }
+
     /// How far what turns has turned.
     pub fn step(&self) -> u8 {
         self.spin

@@ -200,9 +200,10 @@ pub struct Host {
     /// another in its place.
     exe: Option<(PathBuf, u64)>,
     /// What keeps the computer from sleeping while a turn runs.
-    awake: Option<std::process::Child>,
-    /// This program's end of what that reads, on Linux.
-    awake_pipe: Option<std::os::unix::net::UnixStream>,
+    awake: crate::awake::Hold,
+    /// Whether the settings let this turn keep it awake: read as the turn
+    /// begins, so that a change applies from the next one.
+    awake_allowed: Option<bool>,
     /// The Terminal's own mode, kept while the chat reads its keys.
     raw: Option<sys::RawMode>,
     /// While the form is Terminal: the agent's own program, in front.
@@ -259,8 +260,8 @@ impl Host {
             rested: false,
             back: Back::default(),
             exe,
-            awake: None,
-            awake_pipe: None,
+            awake: Default::default(),
+            awake_allowed: None,
             raw,
             front: None,
             going: None,
@@ -498,46 +499,15 @@ impl Host {
         self.own = identity(&self.path);
     }
 
-    /// Keeps the computer awake while a turn runs; it may still sleep when
-    /// its lid is closed on battery.
+    /// Keeps the computer awake while a turn runs, where the settings let
+    /// agents do so; it may still sleep when its lid is closed on battery.
     fn awake(&mut self, on: bool) {
         if !on {
-            self.awake_pipe = None;
-            if let Some(mut child) = self.awake.take() {
-                let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGKILL);
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            return;
+            self.awake_allowed = None;
+            self.awake.end();
+        } else if !self.awake.held() && *self.awake_allowed.get_or_insert_with(crate::awake::allowed) {
+            self.awake.start();
         }
-        if self.awake.is_some() {
-            return;
-        }
-        use std::os::unix::process::CommandExt;
-        let me = std::process::id().to_string();
-        let mut command = if cfg!(target_os = "macos") {
-            let mut c = std::process::Command::new("/usr/bin/caffeinate");
-            c.args(["-i", "-w", &me]);
-            c
-        } else {
-            let on_path = std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|dir| dir.join("systemd-inhibit")).find(|p| p.is_file()));
-            let Some(inhibit) = on_path.or_else(|| ["/usr/bin/systemd-inhibit", "/bin/systemd-inhibit"].into_iter().map(PathBuf::from).find(|p| p.exists())) else { return };
-            let mut c = std::process::Command::new(inhibit);
-            // It holds while `cat` reads from this program: when the program
-            // ends, however it ends, its end of the pipe closes, and so does
-            // the hold (caffeinate -w does the same on macOS).
-            c.args(["--what=idle", "--who=Moonship", "--why=An agent is working", "--mode=block", "cat"]);
-            c
-        };
-        let stdin = if cfg!(target_os = "macos") {
-            std::process::Stdio::null()
-        } else {
-            let Ok((ours, theirs)) = std::os::unix::net::UnixStream::pair() else { return };
-            self.awake_pipe = Some(ours);
-            std::process::Stdio::from(std::os::fd::OwnedFd::from(theirs))
-        };
-        command.stdin(stdin).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
-        self.awake = command.spawn().ok();
     }
 
     /// Waits on the descriptors the driver has now. A new agent's pipes

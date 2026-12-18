@@ -277,6 +277,10 @@ pub enum Action {
     Settings,
     /// The Agents card, from a plan in the bar at the window's bottom.
     Agents,
+    /// The development servers, and the menu of what keeps the computer
+    /// awake, from the bar's end.
+    Servers,
+    Awake,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1032,11 +1036,14 @@ impl Bar {
         // The bar at the window's bottom keeps Computers and Settings in
         // reach, the list shown or not.
         if let Some(piece) = self.foot.at(x, y) {
-            return Some(match piece {
-                Piece::Computers => Action::Computers,
-                Piece::Settings => Action::Settings,
-                Piece::Plan(_) | Piece::More => Action::Agents,
-            });
+            return match piece {
+                Piece::Computers => Some(Action::Computers),
+                Piece::Settings => Some(Action::Settings),
+                Piece::Plan(_) | Piece::More => Some(Action::Agents),
+                Piece::Servers => Some(Action::Servers),
+                // Another computer's is a sign: its setting is its own.
+                Piece::Awake => self.foot.awake_here().then_some(Action::Awake),
+            };
         }
         if !self.owns(x) {
             return None;

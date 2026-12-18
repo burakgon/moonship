@@ -2,7 +2,9 @@
 //! window, on its own ground, that says what is about the whole computer in
 //! front and has no row in the list. At its start Computers and Settings,
 //! as the Sidebar's foot had them; after the Sidebar's edge what each plan
-//! of that computer has left. A piece with nothing to say is not there.
+//! of that computer has left; at its end how many development servers it
+//! runs, and a cup while it is kept awake. A piece with nothing to say is
+//! not there.
 use super::{
     card::Paint,
     glyphs::Style,
@@ -38,6 +40,11 @@ const LEAST: f64 = 520.;
 /// again, and how often it asks while it stays the key window.
 pub const FRESH: Duration = Duration::from_secs(5 * 60);
 pub const EVERY: Duration = Duration::from_secs(10 * 60);
+/// How often the window looks for the servers of the computer in front
+/// while it is the key window.
+pub const LOOK: Duration = Duration::from_secs(30);
+/// The air round the cup's mark in its square.
+const INSIDE: f64 = (SQUARE - 16.) / 2.;
 
 /// What a profile of the computer in front has left, as a chip says it.
 #[derive(Debug, Clone, PartialEq)]
@@ -133,12 +140,17 @@ pub struct Foot {
     /// The computer in front, and what its plans have left.
     computer: String,
     plans: Vec<Plan>,
+    /// Its development servers, each its tool and port, as last looked.
+    servers: Vec<(&'static str, u16)>,
+    /// While it is kept awake: whether it is this computer, whose cup has a
+    /// menu; another's is a sign only.
+    awake: Option<bool>,
     laid: Laid,
 }
 
 impl Default for Foot {
     fn default() -> Self {
-        Foot { on: true, computer: String::new(), plans: Vec::new(), laid: Laid::default() }
+        Foot { on: true, computer: String::new(), plans: Vec::new(), servers: Vec::new(), awake: None, laid: Laid::default() }
     }
 }
 
@@ -155,6 +167,9 @@ pub struct Laid {
     /// one, with those that do not.
     pub chips: Vec<(usize, Rect)>,
     pub more: Option<(Rect, Vec<usize>)>,
+    /// At its end: how many servers, and the cup.
+    pub servers: Option<Rect>,
+    pub awake: Option<Rect>,
 }
 
 /// A piece of the bar.
@@ -164,6 +179,8 @@ pub enum Piece {
     Settings,
     Plan(usize),
     More,
+    Servers,
+    Awake,
 }
 
 impl Foot {
@@ -173,9 +190,37 @@ impl Foot {
         if self.computer == computer && self.plans == plans {
             return false;
         }
+        if self.computer != computer {
+            self.servers.clear();
+        }
         self.computer = computer.to_owned();
         self.plans = plans;
         true
+    }
+
+    /// The servers of the computer in front, and whether it is kept awake,
+    /// and if so whether it is this one: whether that changes what it shows.
+    pub fn tell_end(&mut self, servers: Option<Vec<(&'static str, u16)>>, awake: Option<bool>) -> bool {
+        let servers = servers.unwrap_or_else(|| self.servers.clone());
+        if self.servers == servers && self.awake == awake {
+            return false;
+        }
+        (self.servers, self.awake) = (servers, awake);
+        true
+    }
+
+    /// What its end says of the servers: `3 servers`.
+    fn servers_word(&self) -> String {
+        match self.servers.len() {
+            1 => "1 server".into(),
+            n => format!("{n} servers"),
+        }
+    }
+
+    /// Whether the cup is a button: this computer's, whose setting it
+    /// changes.
+    pub fn awake_here(&self) -> bool {
+        self.awake == Some(true)
     }
 
     /// Lays it out along the bottom of a window `size` pixels, `scale` to a
@@ -200,9 +245,23 @@ impl Foot {
                 (computers, settings, settings.x + square + px(AIR))
             }
         };
-        let mut laid = Laid { bar, computers, words: side.is_some(), settings, chips: Vec::new(), more: None };
+        let mut laid = Laid { bar, computers, words: side.is_some(), settings, chips: Vec::new(), more: None, servers: None, awake: None };
+        let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+        // From the window's edge back: the cup, then the servers, each where
+        // it fits after the buttons; the chips end the gap before them.
+        let mut end = width - px(AIR);
+        if self.awake.is_some() && end - square + px(INSIDE) >= start {
+            let cup = Rect { x: end + px(INSIDE) - square, y, width: square, height: square };
+            laid.awake = Some(cup);
+            end = cup.x + px(INSIDE) - px(GAP);
+        }
+        if !self.servers.is_empty() && end - wide(&self.servers_word()) >= start {
+            let words = wide(&self.servers_word());
+            let servers = Rect { x: end - words - px(PAD), y, width: words + px(2. * PAD), height: square };
+            laid.servers = Some(servers);
+            end = servers.x + px(PAD) - px(GAP);
+        }
         if f64::from(width) >= LEAST * scale && !self.plans.is_empty() {
-            let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
             let chip = |plan: &Plan| {
                 let name = if plan.name.is_empty() { 0 } else { wide(&plan.name) + px(BEFORE_NUMBER) };
                 px(PAD + MARK + AFTER_MARK + PAD) + name + wide(&plan.number())
@@ -211,7 +270,7 @@ impl Foot {
             let widths: Vec<i32> = self.plans.iter().map(chip).collect();
             let lefts: Vec<f32> = self.plans.iter().map(|plan| plan.left).collect();
             // From the first words to the last, the chips' own air outside.
-            let (from, to) = (start - px(PAD), width - px(AIR) + px(PAD));
+            let (from, to) = (start - px(PAD), end + px(PAD));
             let (standing, folded) = fold(&widths, &lefts, to - from, px(GAP - 2. * PAD), more);
             let mut x = from;
             for at in standing {
@@ -230,6 +289,11 @@ impl Foot {
         &self.laid
     }
 
+    /// Where the cup is, for its menu to go under.
+    pub fn cup(&self) -> Option<Rect> {
+        self.laid.awake.filter(|_| self.on)
+    }
+
     /// The piece at a pixel of the window.
     pub fn at(&self, x: f64, y: f64) -> Option<Piece> {
         let laid = &self.laid;
@@ -237,7 +301,11 @@ impl Foot {
             return None;
         }
         let chip = laid.chips.iter().find(|(_, r)| r.contains(x, y)).map(|&(at, _)| Piece::Plan(at));
-        let pieces = [(laid.computers, Piece::Computers), (laid.settings, Piece::Settings)].into_iter().chain(laid.more.as_ref().map(|(r, _)| (*r, Piece::More)));
+        let pieces = [(laid.computers, Piece::Computers), (laid.settings, Piece::Settings)]
+            .into_iter()
+            .chain(laid.more.as_ref().map(|(r, _)| (*r, Piece::More)))
+            .chain(laid.servers.map(|r| (r, Piece::Servers)))
+            .chain(laid.awake.map(|r| (r, Piece::Awake)));
         chip.or_else(|| pieces.into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, piece)| piece))
     }
 
@@ -251,6 +319,9 @@ impl Foot {
                 let (_, folded) = self.laid.more.as_ref()?;
                 Some(folded.iter().filter_map(|&at| self.plans.get(at)).map(|plan| plan.tip(now, offset)).collect::<Vec<_>>().join("\n"))
             }
+            Piece::Servers => Some(self.servers.iter().map(|(tool, port)| format!("{tool} on {port}")).collect::<Vec<_>>().join(", ")),
+            Piece::Awake if self.awake_here() => Some("Kept awake while agents work".into()),
+            Piece::Awake => Some(format!("{} is kept awake while its agents work", self.computer)),
             Piece::Computers | Piece::Settings => None,
         }
     }
@@ -302,6 +373,20 @@ impl Foot {
             }
             p.text(*r, &format!("+{}", folded.len()), Style::Note, Align::Center, quiet(Piece::More));
         }
+        if let Some(r) = laid.servers {
+            if over == Some(Piece::Servers) {
+                p.fill(r, 8., c.hover);
+            }
+            p.text(r, &self.servers_word(), Style::Note, Align::Center, quiet(Piece::Servers));
+        }
+        if let Some(r) = laid.awake {
+            // Another computer's is a sign, which lights for nothing.
+            let lit = over == Some(Piece::Awake) && self.awake_here();
+            if lit {
+                p.fill(r, 8., c.hover);
+            }
+            p.icon(r, Icon::Cup, if lit { c.label } else { c.secondary });
+        }
     }
 
     /// Where it is and what it says, a line each, as the window's tests
@@ -322,6 +407,12 @@ impl Foot {
         }
         if let Some((r, folded)) = &laid.more {
             let _ = writeln!(out, "foot-more more {r} +{}", folded.len());
+        }
+        if let Some(r) = laid.servers {
+            let _ = writeln!(out, "foot-servers servers {r} {}", self.servers_word());
+        }
+        if let Some(r) = laid.awake {
+            let _ = writeln!(out, "foot-awake awake {r} {}", if self.awake_here() { "button" } else { "sign" });
         }
     }
 }
@@ -370,6 +461,42 @@ impl Asking {
             return None;
         }
         let due = *at + EVERY;
+        self.woken = Some(due);
+        Some(due.saturating_duration_since(now))
+    }
+}
+
+/// When the window last looked for the servers of the computer in front:
+/// as it becomes the key window, and every `LOOK` while it stays it; never
+/// while it is not.
+#[derive(Debug, Default)]
+pub struct Looking {
+    last: Option<(String, Instant)>,
+    woken: Option<Instant>,
+}
+
+impl Looking {
+    pub fn due(&self, key: bool, became_key: bool, computer: &str, now: Instant) -> bool {
+        if !key {
+            return false;
+        }
+        let Some((looked_at, at)) = &self.last else { return true };
+        let since = now.saturating_duration_since(*at) + Duration::from_secs(1);
+        looked_at != computer || became_key || since >= LOOK
+    }
+
+    pub fn looked(&mut self, computer: &str, now: Instant) {
+        self.last = Some((computer.to_owned(), now));
+    }
+
+    /// How long until the window is to be woken to look again, while it is
+    /// the key window and no wake for that is on its way.
+    pub fn wake_in(&mut self, key: bool, now: Instant) -> Option<Duration> {
+        let (_, at) = self.last.as_ref().filter(|_| key)?;
+        if self.woken.is_some_and(|woken| woken > now) {
+            return None;
+        }
+        let due = *at + LOOK;
         self.woken = Some(due);
         Some(due.saturating_duration_since(now))
     }
@@ -499,6 +626,77 @@ mod tests {
         let mut said = String::new();
         foot.describe(&mut said);
         assert!(said.is_empty());
+    }
+
+    #[test]
+    fn the_servers_and_the_cup_stand_at_the_bars_end_and_the_chips_end_before_them() {
+        let mut foot = Foot::default();
+        let profiles: Vec<_> = (0..8).map(|n| profile(&format!("claude@{n}"), Agent::Claude, &format!("Account {n}"))).collect();
+        let readings = |id: &str| Some(left(&[(Kind::Week, "", if id.ends_with('3') { 90. } else { 40. })], Some(0)));
+        foot.tell("local", plans(&profiles, readings));
+        foot.lay_out((1000, 800), 1., Some(284));
+        let before = foot.laid().clone();
+        assert!(before.servers.is_none() && before.awake.is_none());
+        assert!(foot.tell_end(Some(vec![("Vite", 5173), ("Python", 8000)]), Some(true)));
+        // A look under way keeps the number as it was.
+        assert!(!foot.tell_end(None, Some(true)));
+        foot.lay_out((1000, 800), 1., Some(284));
+        let laid = foot.laid().clone();
+        let (servers, cup) = (laid.servers.unwrap(), laid.awake.unwrap());
+        // The cup's mark ends 12 points before the window's edge, the
+        // servers' words 14 before the cup's mark, and the last chip 14
+        // before those.
+        assert_eq!(cup, Rect { x: 1000 - 12 + 5 - 26, y: 772, width: 26, height: 26 });
+        assert_eq!(servers.x + servers.width - 7, cup.x + 5 - 14);
+        let (last, _) = laid.more.clone().unwrap();
+        assert!(last.x + last.width - 7 <= servers.x + 7 - 14, "{laid:?}");
+        assert!(laid.chips.len() < before.chips.len());
+        assert_eq!(foot.at(f64::from(cup.x + 2), 785.), Some(Piece::Awake));
+        assert_eq!(foot.at(f64::from(servers.x + 2), 785.), Some(Piece::Servers));
+        assert_eq!(foot.tip(Piece::Servers).unwrap(), "Vite on 5173, Python on 8000");
+        assert_eq!(foot.tip(Piece::Awake).unwrap(), "Kept awake while agents work");
+        let mut said = String::new();
+        foot.describe(&mut said);
+        assert!(said.contains(&format!("\nfoot-servers servers {servers} 2 servers\nfoot-awake awake {cup} button\n")), "{said}");
+        // Another computer in front: none of this one's servers, and its cup
+        // a sign that says whose it is.
+        foot.tell("studio", Vec::new());
+        assert!(foot.tell_end(None, Some(false)));
+        foot.lay_out((1000, 800), 1., Some(284));
+        assert!(foot.laid().servers.is_none() && !foot.awake_here());
+        assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is kept awake while its agents work");
+        assert!(foot.tell_end(Some(vec![("Node.js", 3000)]), Some(false)));
+        foot.lay_out((1000, 800), 1., Some(284));
+        let mut said = String::new();
+        foot.describe(&mut said);
+        assert!(said.contains(" 1 server\nfoot-awake awake ") && said.ends_with(" sign\n"), "{said}");
+        // Not kept awake: the servers stand at the end.
+        foot.tell_end(None, None);
+        foot.lay_out((1000, 800), 1., Some(284));
+        let laid = foot.laid();
+        assert!(laid.awake.is_none() && laid.servers.unwrap().x + laid.servers.unwrap().width - 7 == 1000 - 12);
+        // Where nothing but the buttons fits, nothing stands after them.
+        foot.tell_end(None, Some(false));
+        foot.lay_out((60, 800), 1., None);
+        assert!(foot.laid().servers.is_none() && foot.laid().awake.is_none());
+    }
+
+    #[test]
+    fn the_key_window_alone_looks_for_servers_as_it_becomes_it_and_every_half_minute() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut looking = Looking::default();
+        assert!(!looking.due(false, true, "local", start));
+        assert!(looking.due(true, false, "local", start));
+        looking.looked("local", start);
+        assert_eq!(looking.wake_in(true, start), Some(LOOK));
+        assert_eq!(looking.wake_in(true, at(1)), None, "one is on its way");
+        assert!(!looking.due(true, false, "local", at(20)));
+        assert!(looking.due(true, false, "local", at(30) - Duration::from_millis(300)));
+        assert!(looking.due(true, true, "local", at(2)), "as it becomes the key window");
+        assert!(looking.due(true, false, "studio", at(2)));
+        assert!(!looking.due(false, true, "local", at(60)));
+        assert_eq!(looking.wake_in(false, at(31)), None);
     }
 
     #[test]

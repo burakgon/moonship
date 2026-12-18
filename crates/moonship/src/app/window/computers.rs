@@ -881,6 +881,8 @@ impl Viewer {
                     self.open_agents_card(view);
                 }
             }
+            Action::Servers => self.search(view, crate::app::finder::Scope::Servers),
+            Action::Awake => self.awake_menu(view),
             Action::Notice => self.open_notice(view),
             Action::Computer(name) => match self.fleet.connected(&name) {
                 Some(false) => self.go_to_computer(view, name, Then::Show),

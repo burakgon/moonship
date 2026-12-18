@@ -33,6 +33,12 @@ fn write_program(path: &std::path::Path, contents: &[u8]) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// What keeps the computer awake, for a test: it tells that it was
+/// started, and lasts as long as the real one would, until the program it
+/// holds for ends (`caffeinate -i -w PID`), or what it runs does
+/// (`systemd-inhibit … cat`).
+const AWAKE: &str = "#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\ncase \"$1\" in\n  -i) while kill -0 \"$3\" 2>/dev/null; do sleep 0.1; done ;;\n  *) shift 4; exec \"$@\" ;;\nesac\n";
+
 /// Copies the binary cargo built, the same way.
 fn copy_build(to: &std::path::Path) {
     let binary = env!("CARGO_BIN_EXE_moonship");
@@ -69,6 +75,17 @@ impl Moonship {
         ms
     }
 
+    /// The stand-in keeps the computer awake for the Core started from now
+    /// on, and for its chats: the processes it ran as, alive or not, each
+    /// with the process that started it.
+    fn awake(&self) -> impl Fn() -> Vec<String> + use<> {
+        let tool = self.dir.join("awake");
+        write_program(&tool, AWAKE.as_bytes());
+        std::fs::write(self.dir.join("awake-tool"), tool.to_str().unwrap()).unwrap();
+        let pids = self.dir.join("home/awake.pids");
+        move || std::fs::read_to_string(&pids).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+
     /// The installed binary: the one a Core is started from, and the one a
     /// Handoff executes.
     fn command(&self, args: &[&str]) -> Command {
@@ -99,6 +116,12 @@ impl Moonship {
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
+            // Nothing keeps the computer awake for a test, but the
+            // stand-in one names in `awake-tool`.
+            .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.dir.join("awake-tool")).unwrap_or_default().trim())
+            // And for as long after the last agent stopped as `awake-after`
+            // says, in milliseconds, or a minute.
+            .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.dir.join("awake-after")).unwrap_or_default().trim())
             .env("HOME", &home)
             .env("SHELL", "/bin/sh")
             .env_remove("MOONSHIP_TERMINAL")
@@ -7112,6 +7135,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "font-size = 13",
             "bar = on",
             "sounds = on",
+            "awake = agents",
             "updates = download",
             "option = automatic",
             "command =",
@@ -7136,6 +7160,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "font-size = 15.5",
             "bar = on",
             "sounds = off",
+            "awake = agents",
             "updates = check",
             "option = left-alt",
             "command = tmux new -A -s main",
@@ -7144,9 +7169,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
         ]
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
-    assert_eq!(settings(&ms).1[8], format!("folder = {}", ms.dir.display()));
+    assert_eq!(settings(&ms).1[9], format!("folder = {}", ms.dir.display()));
     write_settings(&ms, "updates = off\n");
-    assert_eq!(settings(&ms).1[5], "updates = off");
+    assert_eq!(settings(&ms).1[6], "updates = off");
     write_settings(&ms, "theme = light/oled\n");
     assert_eq!(settings(&ms).1[0], "theme = light/oled");
     // Each problem is told with its line, and leaves that setting as it is
@@ -7162,6 +7187,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "font-size = 14",
             "bar = on",
             "sounds = on",
+            "awake = agents",
             "updates = download",
             "option = automatic",
             "command =",
@@ -7508,14 +7534,20 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
     assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1, "only colour is a problem: {}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("\nfont = {font}\n")));
     // The file itself opens in the text editor; in control mode, it is
-    // only told.
-    app.click_at(shown.center("setting", "open-file"));
+    // only told. With what is wrong said at its end, the card is higher
+    // than the window: its link is scrolled to.
+    let (x, y) = shown.center("setting", "card");
+    assert_eq!(app.ask(&format!("wheel {x} {y} -20")), "ok");
+    let scrolled = app.describe_until(|d| d.find("setting", "open-file").is_some());
+    app.click_at(scrolled.center("setting", "open-file"));
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.ask("opened") != format!("ok {}", path.display()) {
         assert!(Instant::now() < deadline, "the file was never opened");
         std::thread::sleep(Duration::from_millis(10));
     }
     // Put away and shown again, the card still knows Dark was chosen.
+    assert_eq!(app.ask(&format!("wheel {x} {y} 20")), "ok");
+    app.describe_until(|d| d.find("setting", "theme-light") == shown.find("setting", "theme-light"));
     app.click_at(shown.center("setting", "theme-light"));
     file_until(&path, |text| text.contains("\ntheme = light   # black"));
     key(&mut app, "down", 0x35, 0, ["\u{1b}", "\u{1b}", "\u{1b}"]);
@@ -7562,7 +7594,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\n"
         )
     );
     // Changed, one that is not there is made with that setting alone.
@@ -15945,6 +15977,7 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
     assert_eq!(ms.ok(&["read", &id]).trim(), "");
 }
 
+mod awake;
 mod chat;
 mod consultations;
 mod usage;

@@ -1,0 +1,118 @@
+//! The Core keeps its computer from idle sleep while any agent of its
+//! Terminals works, and a while after the last one stopped, as the
+//! settings let it: with the stand-in for what holds, never the real one.
+use super::*;
+
+/// An agent that works, then is done at each line it reads, and works
+/// again at the next.
+const AGENT: &str = r"printf '\033]7501;state=working:app=test-agent\033\\'; while read x; do printf '\033]7501;state=done\033\\'; read x; printf '\033]7501;state=working\033\\'; done";
+
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+/// The holds the stand-in was started for, once there are `count`.
+fn holds(held: &impl Fn() -> Vec<String>, count: usize) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let all: Vec<String> = held().iter().map(|line| line.split(' ').next().unwrap().to_owned()).collect();
+        if all.len() >= count {
+            assert_eq!(all.len(), count, "{all:?}");
+            return all;
+        }
+        assert!(Instant::now() < deadline, "held {} times, not {count}", all.len());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn gone_within(pid: &str, within: Duration) {
+    let deadline = Instant::now() + within;
+    while alive(pid) {
+        assert!(Instant::now() < deadline, "{pid} still holds");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A Moonship whose Core holds with the stand-in, `after` milliseconds
+/// after the last agent stopped.
+fn holding(after: u64) -> (Moonship, impl Fn() -> Vec<String>) {
+    let ms = Moonship::new();
+    let held = ms.awake();
+    std::fs::write(ms.dir.join("awake-after"), after.to_string()).unwrap();
+    (ms, held)
+}
+
+#[test]
+fn the_computer_is_kept_awake_while_an_agent_works_and_a_while_after_the_last_one_stopped() {
+    let (ms, held) = holding(1500);
+    let a = ms.open(&["sh", "-c", AGENT]);
+    wait_for_status(&ms, &a, "working");
+    let hold = holds(&held, 1).remove(0);
+    assert!(alive(&hold));
+    // Two at work, one stops: the hold stays, and is not started anew.
+    let b = ms.open(&["sh", "-c", AGENT]);
+    wait_for_status(&ms, &b, "working");
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "done");
+    std::thread::sleep(Duration::from_millis(2000));
+    assert!(alive(&hold) && held().len() == 1);
+    // The last one stops: held a while more, then not.
+    let stopped = Instant::now();
+    ms.ok(&["write", &b, "\r"]);
+    wait_for_status(&ms, &b, "done");
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(alive(&hold), "ended at once");
+    gone_within(&hold, Duration::from_secs(5));
+    assert!(stopped.elapsed() >= Duration::from_millis(1500));
+    // One that works within the while goes on with the same hold.
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "working");
+    let again = holds(&held, 2)[1].clone();
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "done");
+    std::thread::sleep(Duration::from_millis(500));
+    ms.ok(&["write", &a, "\r"]);
+    wait_for_status(&ms, &a, "working");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(alive(&again) && held().len() == 2);
+    // A Terminal closed while its agent works is one that stopped.
+    ms.ok(&["close", &a]);
+    gone_within(&again, Duration::from_secs(5));
+    ms.ok(&["close", &b]);
+}
+
+#[test]
+fn nothing_is_kept_awake_where_the_settings_say_off_and_turning_it_off_ends_the_hold_at_once() {
+    let (ms, held) = holding(60_000);
+    let settings = ms.dir.join("config/settings");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(&settings, "awake = off\n").unwrap();
+    let a = ms.open(&["sh", "-c", AGENT]);
+    wait_for_status(&ms, &a, "working");
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(held(), Vec::<String>::new());
+    // Turned on, by hand or by the window: it holds for the agent at work.
+    std::fs::write(&settings, "awake = agents\n").unwrap();
+    let hold = holds(&held, 1).remove(0);
+    // Turned off: at once, not a minute later.
+    std::fs::write(&settings, "awake = off\n").unwrap();
+    gone_within(&hold, Duration::from_secs(3));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(held().len(), 1);
+}
+
+#[test]
+fn a_handoff_ends_the_old_cores_hold_and_the_new_core_holds_anew() {
+    let (ms, held) = holding(60_000);
+    let a = ms.open(&["sh", "-c", AGENT]);
+    wait_for_status(&ms, &a, "working");
+    let hold = holds(&held, 1).remove(0);
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    gone_within(&hold, Duration::from_secs(5));
+    let again = holds(&held, 2)[1].clone();
+    assert!(alive(&again));
+    // And ends with the Core.
+    ms.ok(&["shutdown"]);
+    gone_within(&again, Duration::from_secs(5));
+}

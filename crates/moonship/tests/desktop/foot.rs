@@ -237,3 +237,198 @@ fn another_computer_in_front_shows_its_own_plans_and_one_of_before_none() {
     assert!(scene.contains("\nfoot bar ") && !scene.contains("\nfoot-plan ") && !scene.contains("\nfoot-more "), "{scene}");
     assert!(!pair.here.0.join("asked-of-earlier").exists() && asked(&pair.there) == 0);
 }
+
+/// An agent that works until it reads a line, and is done then.
+const WORKS: &str = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; exec cat";
+
+/// The cup at the bar's end, and whether it is a button or a sign.
+fn cup(app: &mut App) -> Option<([i32; 4], String)> {
+    let scene = app.scene();
+    let line = scene.lines().find(|line| line.starts_with("foot-awake awake "))?;
+    Some((rect_of(line, "foot-awake awake "), line.rsplit(' ').next().unwrap().to_owned()))
+}
+
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
+}
+
+#[test]
+fn this_computer_kept_awake_shows_a_cup_whose_menu_turns_it_off() {
+    let host = Client::new();
+    let held = awake(&host);
+    computer(&host, "");
+    let mut app = window(&host, true);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(cup(&mut app).is_none() && held().is_empty(), "{}", app.scene());
+    // An agent at work: the Core holds, and the cup says so, a button at
+    // the bar's end, its mark 12 points before the window's edge.
+    let agent = host.ok(&["open", "--", "sh", "-c", WORKS]).trim().to_owned();
+    until(|| cup(&mut app).is_some());
+    let (rect, kind) = cup(&mut app).unwrap();
+    assert_eq!((kind.as_str(), rect[0] + rect[2] - 10, rect[1], rect[3]), ("button", 2560 - 24, 1544, 52));
+    until(|| held().len() == 1);
+    let hold = held()[0].clone();
+    assert_eq!(tip_of(&mut app, rect), "Kept awake while agents work");
+    // Its menu: the one in force ticked. Never ends the hold at once and
+    // writes the setting; the cup goes.
+    app.click("foot-awake awake");
+    until(|| app.menu() == ["While Agents Work", "Never"]);
+    assert!(app.scene().contains("\ncontext-holds 0 0 0 0 0 While Agents Work\n"), "{}", app.scene());
+    app.ask("context-choose Never");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).unwrap_or_default().contains("awake = off\n"));
+    until(|| cup(&mut app).is_none() && !alive(&hold));
+    // Turned on again, in the file as on the Settings card: back while the
+    // agent works, and gone as it stops, at once.
+    std::fs::write(host.0.join("config/settings"), "awake = agents\n").unwrap();
+    until(|| cup(&mut app).is_some() && held().len() == 2);
+    host.ok(&["write", &agent, "\r"]);
+    until(|| cup(&mut app).is_none());
+}
+
+#[test]
+fn another_computer_kept_awake_shows_its_cup_as_a_sign_and_one_of_before_none() {
+    for version in [None, Some("0.25")] {
+        let (pair, held) = Pair::kept_awake(version);
+        computer(&pair.here, "");
+        computer(&pair.there, "");
+        let mut app = window(&pair.here, true);
+        until(|| app.row("studio.Orbit").is_some());
+        app.click("workspace studio.Orbit");
+        see(&mut app, "active-computer studio ");
+        pair.there.ok(&["open", "--", "sh", "-c", WORKS]);
+        // It holds over there either way.
+        until(|| held().len() == 1);
+        if version.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            assert!(cup(&mut app).is_none(), "{}", app.scene());
+            continue;
+        }
+        until(|| cup(&mut app).is_some());
+        let (rect, kind) = cup(&mut app).unwrap();
+        assert_eq!(kind, "sign");
+        assert_eq!(tip_of(&mut app, rect), "studio is kept awake while its agents work");
+        // Its setting is its own: a press asks nothing of it.
+        app.click("foot-awake awake");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(app.menu().is_empty(), "{}", app.scene());
+        // This computer in front, where nothing works: none.
+        app.click("workspace local.Orbit");
+        see(&mut app, "active-computer local ");
+        until(|| cup(&mut app).is_none());
+    }
+}
+
+/// A development server of Python's, working in no folder of anyone's,
+/// that says the port it listens on.
+const SERVES: &str = "import os, http.server as h\nos.chdir('/')\ns = h.HTTPServer(('127.0.0.1', 0), h.BaseHTTPRequestHandler)\nprint(s.server_port, flush=True)\ns.serve_forever()\n";
+
+/// A server started outside every Terminal, working in `folder`: its
+/// process, ended with it, and its port.
+struct Serving(std::process::Child, u16);
+
+impl Serving {
+    fn start(program: &std::path::Path, args: &[&str], folder: &std::path::Path) -> Self {
+        use std::io::BufRead;
+        std::fs::create_dir_all(folder).unwrap();
+        let mut child = Command::new(program).args(args).current_dir(folder).env_clear().env("PATH", "/usr/bin:/bin").stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        Serving(child, line.trim().parse().unwrap_or_else(|_| panic!("no port: {line:?}")))
+    }
+
+    /// Python, working in `folder` itself.
+    fn python(folder: &std::path::Path) -> Self {
+        Self::start("/usr/bin/python3".as_ref(), &["-I", "-c", &SERVES.replace("os.chdir('/')", "")], folder)
+    }
+
+    /// A program called `java`, as the build daemons of Gradle and Kotlin
+    /// are, working in `folder`.
+    fn java(home: &Client, folder: &std::path::Path) -> Self {
+        let java = home.0.join("daemons/java");
+        std::fs::create_dir_all(java.parent().unwrap()).unwrap();
+        std::fs::copy("/usr/bin/perl", &java).unwrap();
+        let listen = r#"use IO::Socket::INET; $| = 1; my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 0, Listen => 5) or die; print $s->sockport, "\n"; sleep 120"#;
+        Self::start(&java, &["-e", listen], folder)
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A server in a Terminal of `home`, which works elsewhere: its port.
+fn served_in_a_terminal(home: &Client) -> u16 {
+    let out = home.command(&["open", "--", "/usr/bin/python3", "-I", "-c", SERVES]).current_dir(home.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    let mut port = None;
+    until(|| {
+        port = home.ok(&["read", &id]).lines().find_map(|line| line.trim().parse::<u16>().ok());
+        port.is_some()
+    });
+    port.unwrap()
+}
+
+/// What the bar's end says of the servers: its rect and words.
+fn servers(app: &mut App) -> Option<([i32; 4], String)> {
+    let scene = app.scene();
+    let line = scene.lines().find(|line| line.starts_with("foot-servers servers "))?;
+    Some((rect_of(line, "foot-servers servers "), line.splitn(7, ' ').nth(6).unwrap().to_owned()))
+}
+
+#[test]
+fn the_bar_counts_the_servers_of_this_computers_work_looked_for_only_by_the_key_window() {
+    let host = Client::new();
+    computer(&host, "");
+    // One in a Terminal, one outside with its folder in a project, one
+    // outside both: a build daemon's, which is no one's work.
+    let in_terminal = served_in_a_terminal(&host);
+    let in_project = Serving::python(&host.0.join("Orbit/web"));
+    let daemon = Serving::java(&host, &host.0.join("daemons"));
+    let mut app = window(&host, false);
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert!(servers(&mut app).is_none(), "looked for while not the key window: {}", app.scene());
+    app.ask("focus in");
+    until(|| servers(&mut app).is_some());
+    let (rect, words) = servers(&mut app).unwrap();
+    assert_eq!(words, "2 servers");
+    // At the bar's end, its words 12 points before the window's edge.
+    assert_eq!((rect[0] + rect[2] - 14, rect[1], rect[3]), (2560 - 24, 1544, 52));
+    let mut ports = [in_terminal, in_project.1];
+    ports.sort_unstable();
+    assert_eq!(tip_of(&mut app, rect), format!("Python on {}, Python on {}", ports[0], ports[1]));
+    // A press opens them, as the command does: the same two.
+    app.click("foot-servers servers");
+    see(&mut app, "\nsearch servers ");
+    let listed = |app: &mut App| app.picks().into_iter().filter(|row| row.trim_start_matches('*').starts_with("localhost:")).collect::<Vec<_>>();
+    until(|| listed(&mut app).len() == 2);
+    let picks = listed(&mut app);
+    assert!(ports.iter().all(|port| picks.iter().any(|row| row.trim_start_matches('*').starts_with(&format!("localhost:{port} |")))), "{picks:?}");
+    assert!(!picks.iter().any(|row| row.contains(&format!(":{} ", daemon.1))), "{picks:?}");
+}
+
+#[test]
+fn another_computer_in_front_counts_its_own_servers_and_one_of_before_too() {
+    for earlier in [false, true] {
+        let pair = if earlier { Pair::earlier("0.25") } else { Pair::new() };
+        computer(&pair.here, "");
+        computer(&pair.there, "");
+        let _here = Serving::python(&pair.here.0.join("Orbit"));
+        let there = served_in_a_terminal(&pair.there);
+        // Here, a server of the other's project folder is no one's work.
+        let _stray = Serving::python(&pair.there.0.join("Orbit/stray"));
+        let mut app = window(&pair.here, true);
+        until(|| servers(&mut app).is_some_and(|(_, words)| words == "1 server"));
+        until(|| app.row("studio.Orbit").is_some());
+        app.click("workspace studio.Orbit");
+        see(&mut app, "active-computer studio ");
+        // Its own Terminals and folders decide there: the stray one is in
+        // its project, the other's is in neither.
+        until(|| servers(&mut app).is_some_and(|(_, words)| words == "2 servers"));
+        let (rect, _) = servers(&mut app).unwrap();
+        assert!(tip_of(&mut app, rect).contains(&format!("Python on {there}")));
+    }
+}

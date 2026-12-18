@@ -539,6 +539,8 @@ fn open(
         updater,
         relaunched: None,
         asking: Default::default(),
+        looking: Default::default(),
+        look: None,
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
@@ -1165,6 +1167,10 @@ struct Viewer {
     /// When the bar at the window's bottom last asked what the plans of the
     /// computer in front have left.
     asking: super::foot::Asking,
+    /// When it last looked for the servers of the computer in front, and
+    /// the look under way.
+    looking: super::foot::Looking,
+    look: Option<super::servers::Servers>,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -1300,6 +1306,7 @@ impl Viewer {
     /// this is the key window, as the start card asks, and never while the
     /// bar is off.
     fn tend_foot(&mut self, view: View, became_key: bool) {
+        self.tend_foot_end(view, became_key);
         let Some(bar) = &mut self.bar else { return };
         let computer = self.connection.name();
         let (plans, ids) = {
@@ -1317,6 +1324,40 @@ impl Viewer {
         }
         if let Some(wait) = self.asking.wake_in(self.key && !ids.is_empty(), now) {
             view.waker().wake_after(wait);
+        }
+    }
+
+    /// Tells the bar's end how many development servers the computer in
+    /// front runs, looked for as the window becomes the key window and
+    /// every half a minute while it stays it, never while it is not; and
+    /// whether that computer is kept awake: while one of its agents works,
+    /// where it said it keeps itself awake for them, and for this computer
+    /// as its settings say now.
+    fn tend_foot_end(&mut self, view: View, became_key: bool) {
+        let computer = self.connection.name().to_owned();
+        let now = Instant::now();
+        if self.look.as_ref().is_some_and(|look| look.route.name() != computer) {
+            self.look = None;
+        }
+        let found = self.look.as_mut().and_then(|look| look.poll().then(|| look.found()));
+        if found.is_some() {
+            self.look = None;
+        }
+        let Some(bar) = &self.bar else { return };
+        let on = bar.foot.on;
+        if on && self.look.is_none() && !self.connection.stale() && self.looking.due(self.key, became_key, &computer, now) {
+            self.look = Some(self.read_servers(view));
+            self.looking.looked(&computer, now);
+        }
+        if let Some(wait) = self.looking.wake_in(self.key && on, now) {
+            view.waker().wake_after(wait);
+        }
+        let here = !self.connection.remote();
+        let Some(bar) = &mut self.bar else { return };
+        let allowed = bar.projects.awake.map(|said| if here { self.settings.awake } else { said });
+        let awake = (allowed == Some(true) && bar.any_works()).then_some(here);
+        if bar.tell_foot_end(found, awake) {
+            view.request_frame();
         }
     }
 
@@ -2261,6 +2302,8 @@ impl Viewer {
         if repaint {
             self.paint_pages(view);
         }
+        // The cup goes at once where agents are to keep nothing awake.
+        self.tend_foot(view, false);
         self.place();
         view.request_frame();
     }

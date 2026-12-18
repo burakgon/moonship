@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 10] = ["theme", "font", "font-size", "bar", "sounds", "updates", "option", "command", "folder", "agents-open-as"];
+pub const NAMES: [&str; 11] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -50,6 +50,8 @@ pub struct Settings {
     pub bar: bool,
     /// Whether Alerts sound.
     pub sounds: bool,
+    /// Whether the computer is kept from idle sleep while agents work.
+    pub awake: bool,
     /// What the App does of itself about updates.
     pub updates: Mode,
     /// What Option does to the keys pressed with it.
@@ -74,6 +76,7 @@ impl Default for Settings {
             font_size: crate::app::FONT_SIZE,
             bar: true,
             sounds: true,
+            awake: true,
             updates: Mode::Download,
             option: OptionKey::AltOnUsLayouts,
             command: String::new(),
@@ -153,6 +156,13 @@ impl Settings {
                     _ => return Err(format!("sounds is on or off, not {value:?}")),
                 };
             }
+            "awake" => {
+                self.awake = match value {
+                    "agents" => true,
+                    "off" => false,
+                    _ => return Err(format!("awake is agents or off, not {value:?}")),
+                };
+            }
             "updates" => {
                 self.updates = match value {
                     "download" => Mode::Download,
@@ -211,6 +221,7 @@ impl Settings {
             "font-size" => self.font_size = now.font_size,
             "bar" => self.bar = now.bar,
             "sounds" => self.sounds = now.sounds,
+            "awake" => self.awake = now.awake,
             "updates" => self.updates = now.updates,
             "option" => self.option = now.option,
             "command" => self.command.clone_from(&now.command),
@@ -234,6 +245,7 @@ impl fmt::Display for Settings {
         writeln!(f, "font-size = {}", self.font_size)?;
         writeln!(f, "bar = {}", if self.bar { "on" } else { "off" })?;
         writeln!(f, "sounds = {}", if self.sounds { "on" } else { "off" })?;
+        writeln!(f, "awake = {}", if self.awake { "agents" } else { "off" })?;
         writeln!(f, "updates = {}", self.updates.name())?;
         writeln!(f, "option = {}", option_name(self.option))?;
         if self.command.is_empty() {
@@ -613,6 +625,17 @@ mod tests {
         // One not understood leaves it as it is.
         let (settings, problems) = Settings::parse("bar = hidden\n", &settings);
         assert!(problems.len() == 1 && problems[0].1 == "bar is on or off, not \"hidden\"" && !settings.bar, "{problems:?}");
+    }
+
+    #[test]
+    fn agents_keep_the_computer_awake_until_that_is_turned_off() {
+        assert!(Settings::default().awake);
+        let (settings, problems) = Settings::parse("awake = off\n", &Settings::default());
+        assert!(problems.is_empty() && !settings.awake, "{problems:?}");
+        assert!(settings.to_string().contains("\nawake = off\n"));
+        let (settings, problems) = Settings::parse("awake = always\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1 == "awake is agents or off, not \"always\"" && !settings.awake, "{problems:?}");
+        assert!(Settings::parse("awake = agents\n", &settings).0.awake);
     }
 
     #[test]
