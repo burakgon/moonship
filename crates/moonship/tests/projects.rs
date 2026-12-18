@@ -250,13 +250,16 @@ fn revision_of(frame: &[u8]) -> u64 {
 const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// The agents a command of the test finds on this computer, with the
-/// harness's PATH or this one: those `agents --json` names, and those
-/// `profiles --json` sets up.
-fn agents_found(host: &Host, path: Option<&str>) -> Vec<String> {
+/// harness's PATH and shell or these: those `agents --json` names, and
+/// those `profiles --json` sets up.
+fn agents_found(host: &Host, path: Option<&str>, shell: Option<&str>) -> Vec<String> {
     let said = |args: &[&str]| {
         let mut command = host.command(args);
         if let Some(path) = path {
             command.env("PATH", path);
+        }
+        if let Some(shell) = shell {
+            command.env("SHELL", shell);
         }
         String::from_utf8(command.output().unwrap().stdout).unwrap()
     };
@@ -274,14 +277,18 @@ fn agents_found(host: &Host, path: Option<&str>) -> Vec<String> {
 #[test]
 fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders() {
     let host = Host::new();
-    for path in [None, Some(FINDER_PATH)] {
-        assert_eq!(agents_found(&host, path), Vec::<String>::new(), "with PATH {path:?}");
+    // The harness's own; the Finder's PATH; and the widest, the Finder's
+    // PATH with the user's real login shell, which reads the system's
+    // startup files (on a Mac, /etc/paths.d with Homebrew's folder).
+    let login = if std::path::Path::new("/bin/zsh").exists() { "/bin/zsh" } else { "/bin/bash" };
+    for (path, shell) in [(None, None), (Some(FINDER_PATH), None), (Some(FINDER_PATH), Some(login))] {
+        assert_eq!(agents_found(&host, path, shell), Vec::<String>::new(), "with PATH {path:?} and SHELL {shell:?}");
     }
     // The rule itself, by a stand-in in the test's own folder of the
     // system-wide installations: found with the Finder's PATH alone.
-    host.install("system-bin/codex", "#!/bin/sh\nexit 1\n");
-    assert_eq!(agents_found(&host, Some("/usr/bin:/bin")), Vec::<String>::new());
-    assert_eq!(agents_found(&host, Some(FINDER_PATH)), ["codex", "profile codex"]);
+    stand_ins::program(&host.lab().join("system-bin/codex"), "#!/bin/sh\nexit 1\n");
+    assert_eq!(agents_found(&host, Some("/usr/bin:/bin"), None), Vec::<String>::new());
+    assert_eq!(agents_found(&host, Some(FINDER_PATH), None), ["codex", "profile codex"]);
 }
 
 #[path = "projects/bridge.rs"]
