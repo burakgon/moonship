@@ -187,7 +187,9 @@ class ProtocolTest {
             assertThrows(LinkException::class.java) { Reply.decode(cut) }
         }
         // Told by a clock an hour behind this phone's: a minute ago is a minute ago here.
-        read(whole).byClock(8660).let { assertEquals(mapOf(1 to 8600L, 2 to 8000L) to 8660L, it.since to it.clock) }
+        read(whole).byClock(8660).let { assertEquals(mapOf(1 to 8600L, 2 to 8000L) to 0L, it.since to it.clock) }
+        // The same message a second later is the same Sidebar: nothing in the list is drawn again for it.
+        assertEquals(read(whole).byClock(8660), read(whole).copy(clock = read(whole).clock + 1).byClock(8661))
         // Ahead of it: a second not yet come is now.
         assertEquals(mapOf(1 to 100L, 2 to 100L), read(whole).copy(clock = 4000).byClock(100).since)
         assertEquals(read(frame), read(frame).byClock(100))
