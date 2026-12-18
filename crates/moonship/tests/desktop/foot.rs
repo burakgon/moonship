@@ -79,7 +79,7 @@ fn tip_of(app: &mut App, [x, y, w, h]: [i32; 4]) -> String {
 }
 
 #[test]
-fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_the_agents_card() {
+fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_what_they_have_left_over_it() {
     let host = Client::new();
     computer(&host, &four(&host));
     let mut app = window(&host, true);
@@ -111,12 +111,16 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_the_agents
     assert!(tip.starts_with("Claude Code · Low: Week 12% left · Opus week 59% left · resets "), "{tip}");
     assert!(tip_of(&mut app, chips[2].1).starts_with("Claude Code · Out: Week used up · Opus week 59% left · resets "));
     assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
-    // A press opens the Agents card, and another does not put it away.
+    // A press opens what each has left over the bar, the one pressed shown
+    // apart, and another does not put it away: it shows that one apart.
     app.click("foot-plan local.claude@low");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nusage popover ");
+    until(|| app.scene().lines().any(|line| line.starts_with("usage-block local.claude@low ") && line.contains(" pressed")));
     app.click("foot-plan local.claude@work");
+    until(|| app.scene().lines().any(|line| line.starts_with("usage-block local.claude@work ") && line.contains(" pressed")));
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(app.scene().contains("\nagents card "), "{}", app.scene());
+    assert!(app.scene().contains("\nusage popover "), "{}", app.scene());
+    assert!(!app.scene().lines().any(|line| line.starts_with("usage-block local.claude@low ") && line.contains(" pressed")), "{}", app.scene());
 }
 
 #[test]
@@ -181,7 +185,7 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
     assert_eq!(chips(&mut app)[0].1[0] + 14, settings[0] + settings[2] + 24);
     // Too narrow for all: those with most left go into the last chip
-    // first, which tells of each, and opens the Agents card.
+    // first, which tells of each, and opens what each has left over it.
     app.click("button sidebar");
     see(&mut app, "\nedge sidebar ");
     app.ask("resize 640 560");
@@ -195,7 +199,10 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     let tip = tip_of(&mut app, more);
     assert!(tip.lines().count() == 5 - standing.len() && tip.lines().any(|line| line.starts_with("Claude Code · Work: Week 81% left")), "{tip}");
     app.click("foot-more more");
-    see(&mut app, "\nagents card ");
+    see(&mut app, "\nusage popover ");
+    assert!(!app.scene().lines().any(|line| line.starts_with("usage-block ") && line.contains(" pressed")), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nusage popover "));
     // Under 520 points, none at all; the buttons stay.
     app.ask("resize 500 560");
     until(|| !app.scene().contains("\nfoot-plan ") && !app.scene().contains("\nfoot-more "));
@@ -219,6 +226,37 @@ fn a_computer_brought_in_front_shows_its_plans_in_place_of_those_of_the_one_befo
     until(|| shown(&mut app) == ["local.claude@work plain Work 81%"]);
     // Each was asked once: back within five minutes, what was read stands.
     assert_eq!((asked(&pair.here), asked(&pair.there)), (1, 1));
+}
+
+/// Another computer in front whose bar has nothing to ask, as one with no
+/// profiles: its bar is tended as it comes in front, and not again at
+/// every move of the pointer after.
+#[test]
+fn a_computer_in_front_with_nothing_to_ask_has_its_bar_tended_once_and_not_at_every_event() {
+    let pair = Pair::new();
+    computer(&pair.here, &plan(&pair.here, "work", "Work", 19));
+    terminal_in(&pair.there, "Orbit", "Shell");
+    let mut app = window(&pair.here, true);
+    until(|| app.row("studio.Orbit").is_some());
+    until(|| chips(&mut app).len() == 1);
+    app.click("workspace studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    until(|| chips(&mut app).is_empty());
+    // Each line of the test comes with a wake, at which the bar is tended,
+    // as what the plans have left comes with one; a move of the pointer is
+    // no wake.
+    let tended = |app: &mut App| app.ask("tended").trim().trim_start_matches("ok").trim().parse::<u64>().unwrap();
+    let start = tended(&mut app);
+    for _ in 0..50 {
+        tended(&mut app);
+    }
+    let asked = tended(&mut app) - start;
+    let start = tended(&mut app);
+    for x in 0..50 {
+        app.ask(&format!("mouse move 0 {} 300", 400 + x));
+    }
+    let moved = tended(&mut app) - start;
+    assert!(moved <= asked + 5, "tended {moved} times for 50 moves of the pointer, {asked} for 50 lines that moved nothing");
 }
 
 #[test]
@@ -375,6 +413,7 @@ impl Serving {
         let java = home.0.join("daemons/java");
         std::fs::create_dir_all(java.parent().unwrap()).unwrap();
         std::fs::copy("/usr/bin/perl", &java).unwrap();
+        crate::stand_ins::ready_to_run(&java);
         let listen = r#"use IO::Socket::INET; $| = 1; my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 0, Listen => 5) or die; print $s->sockport, "\n"; sleep 120"#;
         Self::start(&java, &["-e", listen], folder)
     }
@@ -405,6 +444,25 @@ fn servers(app: &mut App) -> Option<([i32; 4], String)> {
     let scene = app.scene();
     let line = scene.lines().find(|line| line.starts_with("foot-servers servers "))?;
     Some((rect_of(line, "foot-servers servers "), line.splitn(7, ' ').nth(6).unwrap().to_owned()))
+}
+
+/// A Terminal opened in the home folder makes Home a workspace of the
+/// list: a server outside every Terminal counts by a folder below the home
+/// folder that is a project's, and the home folder itself makes none the
+/// work's, as it would every daemon that works under it.
+#[test]
+fn a_workspace_at_home_makes_no_server_that_works_under_the_home_folder_the_works() {
+    let host = Client::new();
+    computer(&host, "");
+    terminal_in(&host, "", "Home");
+    let in_project = Serving::python(&host.0.join("Orbit/web"));
+    let daemon = Serving::java(&host, &host.0.join("daemons"));
+    let mut app = window(&host, true);
+    until(|| app.row("local.Home").is_some());
+    until(|| servers(&mut app).is_some());
+    let (rect, words) = servers(&mut app).unwrap();
+    let tip = tip_of(&mut app, rect);
+    assert_eq!((words.as_str(), tip.as_str()), ("1 server", format!("Python on {}", in_project.1).as_str()), "the daemon's on {}", daemon.1);
 }
 
 #[test]

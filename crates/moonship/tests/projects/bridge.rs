@@ -28,7 +28,9 @@ fn shared_folder_older_bridge_clients_receive_one_folder_and_all_of_its_terminal
     there.ok(&["close", "2"]);
     let updated = here.ok(&["--on", "studio", "projects", "forget", second]);
     assert_eq!(updated, there.ok(&["projects", "list"]));
-    assert_eq!(updated, saved.replace("terminals\":[]", "terminals\":[1]"));
+    // The workspace it shared was started as a Terminal only, in the
+    // project's folder: the project's own row says so from then on.
+    assert_eq!(updated, saved.replace(r#""terminals":[],"issue":"""#, r#""terminals":[1],"issue":"","lastStart":{"profile":"","place":"folder"}"#));
 }
 
 #[test]

@@ -30,7 +30,7 @@ Claude Code, Codex and Antigravity have two looks. In a **terminal** you work wi
 | Codex | From version 0.156 and from the first message on, also when started with options such as `--yolo` or `-m`. Model, effort and mode can be changed in the chat. One that runs by itself stays in the terminal, as with `-c`, `-p` or `--no-daemon`. What a sub-agent asks is answered there |
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
 
-**To start as a chat**, which Claude Code, Codex (from version 0.156) and Antigravity can, choose **Chat** beside **Open as** on the card behind **+**, or **Chat** above the **New workspace** page. Moonship remembers it. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
+**To start as a chat**, which Claude Code, Codex (from version 0.156) and Antigravity can, choose **Chat** beside **Open as** in the list under **+**, or **Chat** above the **New workspace** page. Moonship remembers it. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** above the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
 
 | To | Do this |
 |---|---|
@@ -58,25 +58,21 @@ For programs: [what is said with a chat](chat.md).
 
 ## Start an agent as you want it
 
-Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on Linux. The card lists your agents, each with the model and effort it starts with and what your plan has left, such as `Week 24% left · resets Sat 00:00`. Type to narrow the list. Return starts the agent in front, as a chat or in a terminal as **Open as** at the foot says.
+Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on Linux. One list opens under it: a terminal, **Resume a conversation…**, the browser, and every profile of the computer in front, each with what its plan has left. Type to narrow it. Return opens the row that is lit, as a chat or in a terminal as **Open as** at the foot says. The row that is lit is the profile this project was started with last, from any window or phone.
 
-**›** at the end of a row, Tab or → opens what this start can say:
+**›** at the end of a row, or →, opens beside the profile that is lit its **Model** and its **Effort**, from the agent’s own list. What you pick is where that profile’s next start begins, and **Default** leaves the choice to the agent again. Under them the picker says what else the profile starts with: its arguments, and how many variables.
 
-| | |
-|---|---|
-| **Model** and **Effort** | From the agent’s own list. What you pick is where its next start begins. **Default** leaves the choice to the agent again |
-| **Open as** | A chat or a terminal |
-| **Arguments** | Added to the agent’s command as in a shell, such as `--add-dir ../shared`. They stay with the conversation: it has them again after a restart, and as a chat where the agent takes them there. Tick **Always use these arguments** to start every time with them |
+Nothing more is typed at a start. Arguments, variables, another program and another sign-in belong to a profile, which you set up once: **Edit profile…** opens the one that is lit on the Agents page, and **New profile…** makes another. To start the same agent in two ways, make two profiles of it: they can share one sign-in, and one plan.
 
-What cannot work is said under the field before anything starts: an open quote, or an option that would pick another conversation. The same choices are in the agent picker of the **New workspace** page, in Search, and under **+** on the iPhone, iPad and Android. An agent on another computer starts by what is set up on that computer.
+The same picker opens from the chip in the field of the **New workspace** page, and from the model chip of a chat that runs, where it changes that chat’s model and effort. An agent on another computer starts by what is set up on that computer. From a shell, one start can still take words of its own: `moonship open -- agent:claude@work --arguments '--add-dir ../shared'`.
 
-### A second account
+### Profiles
 
-**Agents…** at the foot of that card, or **Profiles…** in Settings, shows the agents of each computer with what their plans have left. **Add a Profile…** makes another of an agent under a name of yours, such as Work. With **Its own login** it keeps its settings, its conversations and its sign-in in a folder of its own. Press **Open to Sign In** once and sign in there, as you do in the agent itself.
+**Edit profile…** or **New profile…** in the picker, **Agents…** where the bar at the bottom shows your plans, or **Profiles…** in Settings, opens the Agents page: the profiles of each computer at the left with what their plans have left, and the one chosen at the right, with its limits, its sign-in, the program it runs, what it starts with and its variables, which show by name alone. **New profile** makes another of an agent under a name of yours, such as Work, all at once: whose sign-in it uses, its program, model, effort, arguments and variables. With **Its own** sign-in it keeps its settings, its conversations and its sign-in in a folder of its own, and **Add and sign in…** opens its sign-in at once, as you do in the agent itself. **A folder…** takes one that is signed in already, such as `~/.claude-work`. **Duplicate…** starts one like the profile chosen. The sign-in of a profile shows the address its agent says it is signed in with, where Claude Code or Codex says one: on that page alone, and kept only beside what its plan has left, in a folder only you can read. A computer with an older Moonship makes a profile with its name and sign-in only, until it is updated.
 
 From then on it stands beside the first wherever you choose an agent, each with its own plan, so you see which account has room before you start. A row in the list says which account its agent runs in, and so does its tab when you point at it. **Resume a Conversation…** lists the conversations of both, and each goes on in its own.
 
-Moonship holds no key of yours and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, and never changes accounts by itself. **Refresh** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
+Moonship holds no key of yours and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, asks once for profiles that share a sign-in and add the same variables, and never changes accounts by itself. **Refresh** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
 
 A profile can also name another program for its agent, and variables for its environment. It is a few lines of `~/.config/moonship/profiles` on the computer that runs the agent. **Open Profiles File** shows them, and `moonship profiles` reads and changes them:
 
@@ -94,15 +90,18 @@ home = ~/.config/moonship/homes/claude-work
 | See what each plan has left | `moonship usage` |
 | Start a profile in a tab | `moonship open -- agent:claude@work` |
 | With a model, an effort and arguments | `moonship open -- agent:claude@work --model opus --effort high --arguments '--add-dir ../shared'` |
-| The same in a new workspace | `moonship projects create WORKSPACE "Shared" --agent agent:claude@work --model opus --arguments '--add-dir ../shared'` |
 | The same profile as a chat | `moonship open -- chat:claude@work` |
+| Make a profile whole at once | `moonship profiles add claude Nightly program ~/bin/claude-nightly sign-in own model opus` |
+| Make one like another, but for what you say | `moonship profiles add claude "Work 2" like claude@work effort high` |
+| Sign in apart, or as another profile does | `moonship profiles set claude@work sign-in own`, `… sign-in claude@personal` |
+| Add or replace one variable, or take it away | `moonship profiles set claude@work variable HTTPS_PROXY=http://proxy:3128`, `… variable HTTPS_PROXY` |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 
 ### Keep them current
 
-The **Agents…** card shows at the end of each row the version of its agent. One that is behind shows the newest beside it, `0.178.0 → 0.179.0`, and **Update**. That opens a tab named for it, such as “Update Codex”, in front, in the workspace you work in on the computer that runs the agent. While it runs, the row says **Updating…**; once the new version is there, the row shows it, even while the tab still waits for Return. If agents of that program are at work when you press it, Moonship asks first and tells how many. Where the command is yours to run, **Copy Command** copies it. Where the agent is updated by its app or by Nix, the row shows its versions alone. **Update All** at a computer’s foot updates there every agent Moonship can, each program once, one after another in one tab. The card asks when it opens and keeps the newest of each for an hour; **Refresh** asks again. A computer with a Moonship older than 0.26 shows no versions, and one with no agent says so.
+The Agents page shows under each profile the version of its agent. One that is behind shows the newest beside it, `0.178.0 → 0.179.0`, and **Update** when it is chosen. That opens a tab named for it, such as “Update Codex”, in front, in the workspace you work in on the computer that runs the agent. While it runs, the row says **Updating…**; once it ended, the row shows the version that is there then, even while the tab still waits for Return: the new one, or the one before with **Update** again where the update failed. If agents of that program are at work when you press it, Moonship asks first and tells how many. Where the command is yours to run, **Copy Command** copies it. Where the agent is updated by its app or by Nix, the row shows its versions alone. **Update 2 agents** at the top, with as many as are behind, updates on the computer shown every agent Moonship can, each program once, one after another in one tab. The page asks when it opens and keeps the newest of each for an hour; **Refresh** asks again. A computer with a Moonship older than 0.26 shows no versions, and one with no agent says so.
 
-`moonship agents versions` tells, for each agent on the computer, the version installed, the newest that the way it was installed brings, and the command that brings it. It asks the agent's own program for its version, and the one place that tells the newest for that way: the agent's own channel, npm or Homebrew. Nothing else is sent, and `agent-updates = off` in the settings stops it.
+`moonship agents versions` tells, for each agent on the computer, the version installed, the newest that the way it was installed brings, and the command that brings it. It asks the agent's own program for its version, and the one place that tells the newest for that way: the agent's own channel, npm or Homebrew. Nothing else is sent. `agent-updates = off` in a computer's settings stops it there and only there: another computer asks as its own settings say, also when its agents show in this computer's window.
 
 `moonship agents update codex` runs that command in a new Terminal on that computer, where you see all of it and answer what it asks. When it ends, the Terminal says which version is there now. `--all` updates every agent that is behind, each program once. An agent at work is left alone unless you add `--anyway`. Moonship does not run an update that would need a password, such as npm in a folder only the system may write, or that belongs to mise: it shows the command for you to run. Nix and an app update their own.
 
@@ -111,6 +110,18 @@ The **Agents…** card shows at the end of each row the version of its agent. On
 | See which agents are behind | `moonship agents versions` |
 | Update one, or all | `moonship agents update codex`, `moonship agents update --all` |
 | On another computer | `moonship --on studio agents update --all` |
+
+### What is left, all the time
+
+A quiet bar along the window’s bottom is about the computer in front: what each of your plans has left, how many agents can be updated, how many development servers run there, and a cup while the computer is kept awake. A plan that runs low turns amber, one that is used up red; rest the pointer on it to see when it starts anew. A press on a plan opens what every plan of that computer has left: each limit with its bar, a mark where an even pace would stand, and when it starts anew. **Agents…** there, or a press on the agents to update, opens the Agents page. A piece with nothing to say is not there, and a narrow window gathers the plans with most left into one, `+2`.
+
+The bar asks only while the window is in front, and nothing that the picker and the Agents page do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away; Computers and Settings then stand at the foot of the list.
+
+### Awake while they work
+
+While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. The display still turns off, and closing the lid still sends the computer to sleep. An agent that waits for your answer lets it sleep: the question is there when it wakes.
+
+**Keep awake while agents work** in Settings, the cup in the bar, or `awake = off` turns it off. Each computer follows its own setting.
 
 ## Set your agents up
 

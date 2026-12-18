@@ -81,12 +81,8 @@ pub(super) enum Offer {
     PageBeside(u32),
     /// A value of an option of the chat in a Terminal.
     Talk(u32, String, String),
-    /// A value of a line of the options on the card of a new tab.
-    StartOption(crate::app::new_tab::Line, String),
-    /// What a ⋯ of the Agents card does to a profile of a computer there,
-    /// and the agent a profile is added for.
+    /// What a ⋯ of the Agents card does to a profile of a computer there.
     AgentChange(usize, String, crate::app::agents::Change),
-    AgentPick(agents::Agent),
     /// A chat's own: its form, and what its "…" did.
     TalkDo(u32, TalkDo),
     /// The conversation of a Terminal as a chat, or in its Terminal.
@@ -347,10 +343,9 @@ impl Viewer {
     pub(super) fn press_menu(&mut self, view: View, button: Button) -> bool {
         let mut menu = Menu::new();
         match button {
-            // What a new tab can be is on a card of its own, under it.
+            // What a new tab can be is in the agent picker, under it.
             Button::Add => {
-                let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
-                self.open_new_tab_card(view, under);
+                self.open_agent_picker(view);
                 return true;
             }
             Button::More => {
@@ -676,9 +671,7 @@ impl Viewer {
             }
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
-            Offer::StartOption(line, value) => self.new_tab_option(view, line, value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
-            Offer::AgentPick(agent) => self.agent_pick(view, agent),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),

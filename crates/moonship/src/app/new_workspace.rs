@@ -12,7 +12,7 @@ use super::{
     glyphs::Style,
     icons::Icon,
     multiline::Editor,
-    new_tab::Profile,
+    new_tab::{Profile, Told},
     picker::{self, Face, Item, Pick, Picker},
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
@@ -29,6 +29,7 @@ use crate::{
     chat::js::J,
     models::{Choice, effort_label},
     review::workspaces::{self, Answer, Base, Call, DEFAULT, Issue, Project},
+    usage::Problem,
 };
 
 mod page;
@@ -44,7 +45,7 @@ use std::{
 
 /// The saved workspace a new one is made from: the project's own folder, or
 /// the row it was asked for on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Source {
     pub id: String,
     pub root: String,
@@ -53,10 +54,16 @@ pub struct Source {
     pub folder: String,
     pub branch: String,
     pub git: bool,
+    /// The profile the project was last started with, as its computer
+    /// tells it (empty for a Terminal only), and whether its last new
+    /// workspace worked in its folder.
+    pub started: Option<String>,
+    pub in_folder: Option<bool>,
 }
 
 impl Source {
     pub fn of(ws: &Workspace, bar: &Bar) -> Self {
+        let last = bar.projects.last_start.as_ref();
         Self {
             id: ws.id.clone(),
             root: ws.root.clone(),
@@ -64,7 +71,21 @@ impl Source {
             folder: ws.folder.clone(),
             branch: ws.branch.clone(),
             git: ws.git,
+            started: last.and_then(|last| last.of_project(&ws.root)).map(str::to_owned),
+            in_folder: last.and_then(|last| last.in_folder(&ws.root)),
         }
+    }
+
+    /// Where its last new workspace went: there again, a branch of its own
+    /// where nothing says.
+    fn place(&self) -> Place {
+        if self.in_folder == Some(true) { Place::Folder } else { Place::Fresh }
+    }
+
+    /// The profile it was last started with, where it is one there still:
+    /// a Terminal only, again.
+    fn profile(&self, profiles: &[Profile]) -> Option<String> {
+        self.started.clone().filter(|id| id.is_empty() || profiles.iter().any(|profile| profile.id == *id))
     }
 }
 
@@ -124,9 +145,6 @@ pub struct Order {
     pub default: bool,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
-    /// What is added to the agent's command this time, one line as it was
-    /// typed in the picker: none for the shell.
-    pub arguments: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,7 +218,20 @@ enum Known {
 
 pub struct NewWorkspace {
     pub connection: Connection,
-    pub source: Source,
+    /// None in a window with no project yet: its folder is asked for.
+    pub source: Option<Source>,
+    /// A folder was chosen for it and is being made a project; and Return
+    /// was pressed meanwhile, to start once it is.
+    adding: bool,
+    waiting: bool,
+    /// Its project was in the list since it was chosen: gone from it, it
+    /// was forgotten.
+    listed: bool,
+    /// Its folder was made a project here a moment ago, and the list does
+    /// not have its row yet.
+    added: bool,
+    /// Its profile is signed out, and a Return here opened its sign-in.
+    signing: bool,
     /// The chat's own composer: the words, and the pictures and files that
     /// go with them.
     pub composer: Composer,
@@ -214,9 +245,13 @@ pub struct NewWorkspace {
     /// which begin at the profile's own.
     profiles: Option<Vec<Profile>>,
     profile: String,
+    /// The computer notes what its starts are made with: then the page
+    /// opens with what its project was last started with.
+    notes_starts: bool,
+    /// A profile was chosen on this page by hand: another project chosen
+    /// keeps it.
+    by_hand: bool,
     choice: Choice,
-    /// This start's arguments, after the account's own.
-    arguments: String,
     tasks: bool,
     /// The agents that can be a chat on this computer, and whether the one
     /// chosen opens as one.
@@ -236,9 +271,6 @@ pub struct NewWorkspace {
     focus: Part,
     /// Whether the computer tells an agent a model at its start.
     models: bool,
-    /// A new workspace on its computer takes arguments of this start: since
-    /// 0.27.
-    start_arguments: bool,
     /// Whether the computer runs a project's setup in a new workspace, and
     /// each project's as it was told; what is shown of this one, and what
     /// the computer said of it last, to go back to where a change fails.
@@ -284,6 +316,12 @@ pub fn setup_says(command: &str) -> String {
     format!("Run {short}{} first", if more { "…" } else { "" })
 }
 
+/// What the agent chip says of a program: the shell as the picker names
+/// it.
+fn shell_or(program: &str) -> &str {
+    if program.is_empty() { "Terminal only" } else { title(program) }
+}
+
 /// What a program is called.
 pub fn title(program: &str) -> &str {
     match agent_title(program) {
@@ -301,23 +339,11 @@ pub fn agent_title(name: &str) -> Option<&'static str> {
     }
 }
 
-/// What is said of computer `name` that starts no new workspace with
-/// arguments of a start, in their place: its version where the window knows
-/// it. The window's own computer is that of before an update, still
-/// running.
-fn untaken(name: &str, version: Option<crate::update::Version>) -> String {
-    match (name, version) {
-        ("local", _) => "Quit Moonship and open it again to add arguments to a start".into(),
-        (name, Some(version)) => format!("{name} runs Moonship {version} · update it to add arguments to a start"),
-        (name, None) => format!("Update Moonship on {name} to add arguments to a start"),
-    }
-}
-
 /// A project's id and the key of a branch of it, or "" for its folder.
 type Naming = (String, String);
 
 impl NewWorkspace {
-    pub fn open(view: View, bar: &Bar, connection: Connection, source: Source, here: bool, (words, files): (String, Vec<String>)) -> Self {
+    pub fn open(view: View, bar: &Bar, connection: Connection, source: Option<Source>, here: bool, (words, files): (String, Vec<String>)) -> Self {
         let agents = bar.projects.task_agents.clone();
         let profiles: Option<Vec<Profile>> = bar.projects.profiles.as_ref().map(|all| all.iter().filter(|profile| agents.iter().any(|name| name == profile.agent.name())).cloned().collect());
         let agent = connection
@@ -325,22 +351,36 @@ impl NewWorkspace {
             .filter(|name| name.is_empty() || agents.contains(name))
             .or_else(|| agents.first().cloned())
             .unwrap_or_default();
-        // The profile chosen on this card last, else the first.
+        let started = bar.projects.last_start.as_ref();
         let profile = profiles
             .as_ref()
             .and_then(|profiles| {
-                let last = connection.last_program();
-                last.filter(|id| id.is_empty() || profiles.iter().any(|profile| profile.id == *id)).or_else(|| profiles.first().map(|profile| profile.id.clone()))
+                let known = |id: &String| id.is_empty() || profiles.iter().any(|profile| profile.id == *id);
+                let first = || profiles.first().map(|profile| profile.id.clone());
+                match started {
+                    // The one the project was last started with, else the
+                    // one the computer was, where they are there still;
+                    // else the first.
+                    Some(computer) => source.as_ref().and_then(|source| source.profile(profiles)).or_else(|| computer.computer.clone().filter(known)).or_else(first),
+                    // A computer that tells none of it: the one chosen on
+                    // this page last, else the first.
+                    None => connection.last_program().filter(known).or_else(first),
+                }
             })
             .unwrap_or_default();
         let known_setups: HashMap<_, _> = bar.projects.mains().filter_map(|ws| Some((ws.root.clone(), ws.setup.clone()?))).collect();
-        let setup = known_setups.get(&source.root).cloned();
+        let setup = source.as_ref().and_then(|source| known_setups.get(&source.root).cloned());
         let connection_of_recent = connection.clone();
         let mut card = Self {
             lost: connection.disconnected(),
             connection,
-            place: if here { Place::Here } else { Place::Fresh },
+            place: if here { Place::Here } else { source.as_ref().map_or(Place::Fresh, Source::place) },
             source,
+            adding: false,
+            waiting: false,
+            listed: false,
+            added: false,
+            signing: false,
             composer: {
                 let mut composer = Composer::new(None);
                 composer.set(&words);
@@ -351,8 +391,9 @@ impl NewWorkspace {
             agents,
             profiles,
             profile: String::new(),
+            notes_starts: started.is_some(),
+            by_hand: false,
             choice: Choice::default(),
-            arguments: String::new(),
             tasks: bar.projects.tasks,
             chat_agents: bar.projects.chat_agents.clone(),
             chat: false,
@@ -366,7 +407,6 @@ impl NewWorkspace {
             setups: bar.projects.setups,
             uploads: bar.projects.uploads,
             models: bar.projects.agent_models,
-            start_arguments: bar.projects.start_arguments,
             known_setups,
             told: setup.clone(),
             setup,
@@ -392,10 +432,28 @@ impl NewWorkspace {
             card.connection.ask_models(&card.agents, &view.waker());
         }
         if let Some(profiles) = &card.profiles {
-            card.connection.ask_usage(&profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>(), &view.waker(), false);
+            // One read as signed out is read anew: it may be signed in since.
+            let (out, read): (Vec<String>, Vec<String>) =
+                profiles.iter().map(|profile| profile.id.clone()).partition(|id| matches!(card.connection.reading(id), Some(Told::Problem(Problem::SignedOut))));
+            card.connection.ask_usage(&out, &view.waker(), true);
+            card.connection.ask_usage(&read, &view.waker(), false);
             card.take_profile(profile);
         }
         card
+    }
+
+    /// The profile chosen, where its computer read it as signed out: a
+    /// start with it could only fail, and Return opens its sign-in instead.
+    /// A computer that cannot tell it says nothing, and it starts as ever.
+    pub fn signed_out(&self) -> Option<&Profile> {
+        self.chosen_profile().filter(|profile| matches!(self.connection.reading(&profile.id), Some(Told::Problem(Problem::SignedOut))))
+    }
+
+    /// A Return here opened the sign-in of the profile `id`: while it is
+    /// read as signed out, the page says so.
+    pub fn signing_in(mut self, id: Option<&str>) -> Self {
+        self.signing = id.is_some_and(|id| id == self.profile);
+        self
     }
 
     /// Chooses a profile, or the shell: the agent is its, and what it starts
@@ -412,9 +470,34 @@ impl NewWorkspace {
         self.profiles.as_ref()?.iter().find(|profile| profile.id == self.profile)
     }
 
+    /// Follows the profiles as its computer lists them now, `all`: the one
+    /// chosen starts as it is set up now and the chip says so, unless
+    /// another model or effort was chosen on this page. One that is gone
+    /// stays as it was shown: Return says that it is gone. Whether what
+    /// the chip says changed.
+    pub fn follow_profiles(&mut self, all: Option<&[Profile]>) -> bool {
+        let (Some(was), Some(all)) = (&self.profiles, all) else { return false };
+        let agents = &self.agents;
+        let listed = all.iter().filter(|profile| agents.iter().any(|name| name == profile.agent.name()));
+        if was.iter().eq(listed.clone()) {
+            return false;
+        }
+        let now: Vec<Profile> = listed.cloned().collect();
+        let set_up = |profiles: &[Profile]| profiles.iter().find(|profile| profile.id == self.profile).map(|profile| (profile.model.clone(), profile.effort.clone()));
+        let follows = match (set_up(was), set_up(&now)) {
+            (Some(_), None) => return false,
+            (Some(before), Some(since)) if before != since && before == (self.choice.model.clone(), self.choice.effort.clone()) => Some(since),
+            _ => None,
+        };
+        self.profiles = Some(now);
+        let Some((model, effort)) = follows else { return false };
+        self.choice = Choice { model, effort, ..Default::default() };
+        true
+    }
+
     /// With what was asked for before, and why it came to nothing.
     pub fn again(view: View, bar: &Bar, connection: Connection, order: Order, says: String) -> Self {
-        let mut card = Self::open(view, bar, connection, order.source, false, (order.words, order.files));
+        let mut card = Self::open(view, bar, connection, Some(order.source), false, (order.words, order.files));
         (card.agent, card.place, card.says, card.chat) = (order.agent, order.place, Some(says), order.chat);
         if card.profiles.is_some() {
             card.take_profile(order.profile);
@@ -424,20 +507,7 @@ impl NewWorkspace {
                 card.choice = order.choice;
             }
         }
-        card.arguments = order.arguments;
         card
-    }
-
-    /// What is said in place of this start's arguments where the computer
-    /// in front starts no new workspace with them, a Moonship of before
-    /// 0.27: its version where the window knows it, else what it takes.
-    /// Here that is the Moonship of before an update, still running. None
-    /// where it takes them.
-    pub fn arguments_untaken(&self, version: Option<crate::update::Version>) -> Option<String> {
-        if self.start_arguments {
-            return None;
-        }
-        Some(untaken(self.connection.name(), version))
     }
 
     /// What stands in the way of a start, in the card.
@@ -449,6 +519,22 @@ impl NewWorkspace {
     pub fn with_form(mut self, chat: bool) -> Self {
         self.chat = chat;
         self
+    }
+
+    /// With the profile chosen on the page put away before, where it is
+    /// one there still: it is part of what was written.
+    pub fn with_chosen(mut self, chosen: Option<String>) -> Self {
+        if let Some(id) = chosen.filter(|id| self.profiles.as_ref().is_some_and(|profiles| id.is_empty() || profiles.iter().any(|profile| profile.id == *id))) {
+            self.by_hand = true;
+            self.take_profile(id);
+        }
+        self
+    }
+
+    /// The profile chosen on it by hand, to come back with what was
+    /// written on it.
+    pub fn chosen_by_hand(&self) -> Option<String> {
+        (self.by_hand && self.profiles.is_some()).then(|| self.profile.clone())
     }
 
     /// Whether the agent chosen can be a chat here: only then does its
@@ -465,7 +551,7 @@ impl NewWorkspace {
 
     pub fn order(&self) -> Order {
         Order {
-            source: self.source.clone(),
+            source: self.source.clone().unwrap_or_default(),
             words: self.composer.editor.field.value.trim().to_owned(),
             agent: self.agent.clone(),
             place: if self.branching() { self.place.clone() } else { Place::Folder },
@@ -481,13 +567,13 @@ impl NewWorkspace {
             },
             default: self.chosen_profile().is_some_and(|profile| self.choice.model.is_empty() && !profile.model.is_empty()),
             files: self.paths(),
-            arguments: if self.agent.is_empty() { String::new() } else { self.arguments.trim().to_owned() },
         }
     }
 
     /// What is chosen, as the agent picker is told it: the profile, or on
     /// a computer of before profiles the agent's name, none for the shell;
-    /// the model and effort it starts with; this start's arguments.
+    /// the model and effort it starts with. A new workspace takes no
+    /// arguments of its own.
     pub fn chosen(&self) -> Chosen {
         let choice = if self.profiles.is_some() { self.choice.clone() } else { self.connection.chosen(&self.agent) };
         let profile = if self.profiles.is_some() { &self.profile } else { &self.agent };
@@ -495,7 +581,6 @@ impl NewWorkspace {
             profile: Some(profile.clone()).filter(|said| !said.is_empty()),
             model: choice.model,
             effort: choice.effort,
-            arguments: self.arguments.clone(),
         }
     }
 
@@ -515,7 +600,6 @@ impl NewWorkspace {
                 self.change(view, Change::Effort(chosen.effort.clone()));
             }
         }
-        self.arguments.clone_from(&chosen.arguments);
     }
 
     /// Where the files are, on this computer.
@@ -575,13 +659,13 @@ impl NewWorkspace {
     /// Whether there is a commit to start a branch from. While that is not
     /// known, a repository is taken to have one.
     fn branching(&self) -> bool {
-        self.source.git && !matches!(&self.known, Known::Read(project) if project.bases.is_empty())
+        self.source.as_ref().is_some_and(|source| source.git) && !matches!(&self.known, Known::Read(project) if project.bases.is_empty())
     }
 
     /// Asks the computer what the project's setup is now: its file may say
     /// something else since the list was read.
     fn read_setup(&mut self) {
-        if self.setups {
+        if self.setups && self.source.is_some() {
             self.send(vec![], false);
         }
     }
@@ -595,9 +679,10 @@ impl NewWorkspace {
             }
             return;
         }
+        let Some(root) = self.source.as_ref().map(|source| source.root.clone()) else { return };
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), self.waker.clone());
-        let mut args = vec!["setup".to_owned(), self.source.root.clone()];
+        let mut args = vec!["setup".to_owned(), root];
         args.extend(change);
         let asking = std::thread::Builder::new().name("setup".into()).spawn(move || {
             let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -622,10 +707,12 @@ impl NewWorkspace {
         match answer {
             Ok(body) => {
                 let state = Setup::of(&body);
-                match &state {
-                    Some(state) => self.known_setups.insert(self.source.root.clone(), state.clone()),
-                    None => self.known_setups.remove(&self.source.root),
-                };
+                if let Some(root) = self.source.as_ref().map(|source| source.root.clone()) {
+                    match &state {
+                        Some(state) => self.known_setups.insert(root, state.clone()),
+                        None => self.known_setups.remove(&root),
+                    };
+                }
                 self.told.clone_from(&state);
                 if self.queued.is_none() {
                     self.setup = state;
@@ -759,12 +846,10 @@ impl NewWorkspace {
 
     fn read(&mut self, view: View) {
         self.known = Known::Nothing;
-        if !self.source.git {
-            return;
-        }
+        let Some(source) = self.source.as_ref().filter(|source| source.git) else { return };
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), view.waker());
-        let (id, folder, names) = (self.source.id.clone(), self.source.folder.clone(), self.names);
+        let (id, folder, names) = (source.id.clone(), source.folder.clone(), self.names);
         let reading = std::thread::Builder::new().name("branches".into()).spawn(move || {
             if tx.send(branches(&connection, &id, &folder, names)).is_ok() {
                 waker.wake();
@@ -789,7 +874,7 @@ impl NewWorkspace {
     /// from or "" for its folder as it is; none while the branch is not
     /// known.
     fn naming_key(&self) -> Option<Naming> {
-        let id = self.source.id.clone();
+        let id = self.source.as_ref()?.id.clone();
         if !self.branching() || self.place == Place::Folder {
             return Some((id, String::new()));
         }
@@ -800,7 +885,9 @@ impl NewWorkspace {
     /// follows an "@", asked for of the computer the first time. A "/"
     /// opens nothing here.
     fn follow(&mut self) {
-        let Some((true, at, query)) = composer::token_in(&self.composer.editor.field) else {
+        // Without a project there are no files to name.
+        let found = composer::token_in(&self.composer.editor.field).filter(|_| self.source.is_some());
+        let Some((true, at, query)) = found else {
             self.composer.menu = None;
             return;
         };
@@ -921,7 +1008,7 @@ impl NewWorkspace {
     fn here(&self) -> &str {
         match &self.known {
             Known::Read(project) => Place::Here.find(project).map_or("", said),
-            _ => &self.source.branch,
+            _ => self.source.as_ref().map_or("", |source| &source.branch),
         }
     }
 
@@ -932,8 +1019,13 @@ impl NewWorkspace {
         if self.connection.disconnected() {
             return Some((format!("{} is not connected.", self.computer()), true));
         }
-        if !self.names && (!self.branching() || self.place == Place::Folder) {
-            return Some((format!("It opens as a tab of {}. Update Moonship on {} to keep it apart.", visible(&self.source.project), self.computer()), false));
+        if self.signed_out().is_some() {
+            // The chip names it; the words wait on the page for it.
+            let says = if self.signing { "Finish the sign-in in its Terminal, then press Return" } else { "Not signed in: Return opens its sign-in" };
+            return Some((says.into(), false));
+        }
+        if let Some(source) = self.source.as_ref().filter(|_| !self.names && (!self.branching() || self.place == Place::Folder)) {
+            return Some((format!("It opens as a tab of {}. Update Moonship on {} to keep it apart.", visible(&source.project), self.computer()), false));
         }
         match &self.known {
             Known::Failed(Issue::Old) if self.place != Place::Folder => {
@@ -994,7 +1086,7 @@ impl NewWorkspace {
                 let mut lines: Vec<_> = bar
                     .projects
                     .mains()
-                    .map(|ws| Line::Choice(bar.called(&ws.root, &ws.project), ws.root == self.source.root, Change::Project(Source::of(ws, bar))))
+                    .map(|ws| Line::Choice(bar.called(&ws.root, &ws.project), self.source.as_ref().is_some_and(|source| ws.root == source.root), Change::Project(Source::of(ws, bar))))
                     .collect();
                 lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder)]);
                 lines
@@ -1036,12 +1128,22 @@ impl NewWorkspace {
         self.focus = Part::Words;
         match change {
             Change::Project(source) => {
-                if source.root != self.source.root {
+                (self.adding, self.added) = (false, false);
+                if self.source.as_ref().is_none_or(|known| known.root != source.root) {
+                    self.listed = false;
                     self.settle();
-                    self.source = source;
-                    // A choice of files or a branch was about the last one.
-                    self.place = Place::Fresh;
-                    self.setup = self.known_setups.get(&self.source.root).cloned();
+                    self.setup = self.known_setups.get(&source.root).cloned();
+                    // A choice of files or a branch was about the last one:
+                    // the place is where this one's last new workspace was,
+                    // and so is the profile, unless one was chosen here.
+                    self.place = source.place();
+                    if !self.by_hand
+                        && self.notes_starts
+                        && let Some(id) = self.profiles.as_deref().and_then(|profiles| source.profile(profiles))
+                    {
+                        self.take_profile(id);
+                    }
+                    self.source = Some(source);
                     self.told.clone_from(&self.setup);
                     self.read(view);
                     self.read_setup();
@@ -1053,6 +1155,7 @@ impl NewWorkspace {
             }
             Change::Profile(id) => {
                 self.connection.remember_program(&id);
+                self.by_hand = true;
                 self.take_profile(id);
             }
             Change::Place(place) => {
@@ -1105,17 +1208,18 @@ impl NewWorkspace {
 
     fn label(&self, part: Part) -> String {
         match part {
-            Part::Project => visible(&self.source.project),
+            Part::Project => self.source.as_ref().map_or_else(|| "Choose a folder…".into(), |source| visible(&source.project)),
             // The model chosen says enough: the form is in its menu and
             // its tip.
             // A profile of a name of its own says it.
+            Part::Agent if let Some(profile) = self.signed_out() => format!("{} · Sign in", profile.title),
             Part::Agent if self.profiles.is_some() => {
                 let name = self.chosen_profile().map(|profile| profile.name.clone()).unwrap_or_default();
                 match (name.is_empty(), self.model_says()) {
                     (true, Some(model)) => model,
                     (false, Some(model)) => format!("{name} · {model}"),
                     _ => {
-                        let named = self.chosen_profile().map_or_else(|| title(&self.agent).to_owned(), |profile| profile.title.clone());
+                        let named = self.chosen_profile().map_or_else(|| shell_or(&self.agent).to_owned(), |profile| profile.title.clone());
                         if self.order().chat { format!("{named} as a Chat") } else { named }
                     }
                 }
@@ -1123,16 +1227,21 @@ impl NewWorkspace {
             Part::Agent => match self.model_says() {
                 Some(model) => model,
                 None if self.order().chat => format!("{} as a Chat", title(&self.agent)),
-                None => title(&self.agent).into(),
+                None => shell_or(&self.agent).into(),
             },
             Part::Place => visible(&self.where_to()),
             Part::Words | Part::Start | Part::Setup | Part::Edit | Part::Unfile(_) | Part::Plus | Part::Resume(_) | Part::All => String::new(),
         }
     }
 
-    /// What the empty composer says.
+    /// What the empty composer says; with a project whose files "@" names,
+    /// that too: since 0.19, with files taken from another computer.
     fn hint(&self) -> String {
-        if self.takes_task() { format!("Describe a task for {}", title(&self.agent)) } else { "Name the workspace".into() }
+        match (self.takes_task(), self.source.is_some() && self.uploads) {
+            (false, _) => "Name the workspace".into(),
+            (true, false) => format!("Describe a task for {}", title(&self.agent)),
+            (true, true) => format!("Describe a task for {}. @ names a file", title(&self.agent)),
+        }
     }
 
     /// The keys go to the words again: ⌘N, or "New workspace" in the
@@ -1337,7 +1446,7 @@ impl NewWorkspace {
             Part::Resume(_) => Outcome::Stay,
             part => {
                 self.held = None;
-                let rect = form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect);
+                let rect = if part == Part::Agent { form.dock.card } else { form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect) };
                 if self.opens(part) { Outcome::Menu(part, rect) } else { Outcome::Stay }
             }
         }
@@ -1460,6 +1569,72 @@ impl NewWorkspace {
 
     pub fn failed(&mut self, reason: String) {
         self.says = Some(reason);
+        (self.adding, self.waiting) = (false, false);
+    }
+
+    /// Follows the list: a project that was in it and is gone was
+    /// forgotten, and the page goes on with `next`, or with none. Whether
+    /// that was so.
+    pub fn follow_list(&mut self, view: View, bar: &Bar, next: impl FnOnce() -> Option<Source>) -> bool {
+        let Some(source) = &self.source else { return false };
+        if bar.projects.workspaces.iter().any(|ws| ws.root == source.root) {
+            self.listed = true;
+            return false;
+        }
+        if !self.listed {
+            return false;
+        }
+        match next() {
+            Some(next) => self.change(view, Change::Project(next)),
+            None => {
+                self.settle();
+                (self.source, self.listed, self.place, self.setup, self.told, self.known) = (None, false, Place::Fresh, None, None, Known::Nothing);
+            }
+        }
+        true
+    }
+
+    /// A folder was chosen for a page with no project: it is being made
+    /// one.
+    pub fn adding_folder(&mut self) {
+        if self.source.is_none() {
+            (self.adding, self.says) = (true, None);
+        }
+    }
+
+    /// Whether its folder is being made a project: Return waits for it.
+    pub fn adding(&self) -> bool {
+        self.adding
+    }
+
+    /// Return was pressed while its folder is being made a project: it
+    /// starts once it is.
+    pub fn wait_for_folder(&mut self) {
+        self.waiting = true;
+    }
+
+    /// Whether Return waited for the folder, which is known now: once.
+    pub fn take_waiting(&mut self) -> bool {
+        std::mem::take(&mut self.waiting) && self.source.is_some()
+    }
+
+    /// Its folder was just made a project: until the list has its row, a
+    /// start in its folder could not be a tab of that row, and Return
+    /// waits.
+    pub fn just_added(&mut self) {
+        self.added = self.source.is_some();
+    }
+    pub fn unlisted(&mut self, bar: &Bar) -> bool {
+        if self.source.as_ref().is_some_and(|source| bar.projects.workspaces.iter().any(|ws| ws.id == source.id)) {
+            self.added = false;
+        }
+        self.added
+    }
+
+    /// Return waited for the list to have the project just made, and it
+    /// has it now: once.
+    pub fn take_listed(&mut self, bar: &Bar) -> bool {
+        self.waiting && self.source.is_some() && !self.unlisted(bar) && self.take_waiting()
     }
 
     pub fn select_all(&mut self) {
@@ -1484,13 +1659,13 @@ impl NewWorkspace {
         }
         let (part, _) = form.chips.iter().find(|(_, rect)| rect.contains(x, y))?;
         Some(match part {
-            Part::Project => self.source.folder.clone(),
+            Part::Project => self.source.as_ref().map_or_else(|| "The folder of the project to start in".into(), |source| source.folder.clone()),
             Part::Agent => {
                 let model = self.model_says()?;
                 let form = if self.order().chat { " as a chat" } else if self.can_chat() { " in a Terminal" } else { "" };
                 format!("{}{form}, with {model}", title(&self.agent))
             }
-            _ if !self.source.git => "Without Git there are no branches: it works in the project folder".into(),
+            _ if !self.source.as_ref().is_some_and(|source| source.git) => "Without Git there are no branches: it works in the project folder".into(),
             _ if !self.branching() => "Make the first commit to start branches".into(),
             _ if self.place == Place::Folder => "In the project folder: it works on the same files as the project".into(),
             _ => "A folder and a branch of its own. What is not committed stays where it is".into(),
@@ -1545,15 +1720,21 @@ mod tests {
         let folder = "/work/orbit".to_owned();
         NewWorkspace {
             connection: Connection::default(),
-            source: Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git },
+            source: Some(Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git, started: None, in_folder: None }),
+            adding: false,
+            waiting: false,
+            listed: false,
+            added: false,
+            signing: false,
             composer: Composer::new(None),
             agent: String::new(),
             place: Place::Fresh,
             agents: vec![],
             profiles: None,
             profile: String::new(),
+            notes_starts: false,
+            by_hand: false,
             choice: Choice::default(),
-            arguments: String::new(),
             tasks: names,
             chat_agents: vec![],
             chat: false,
@@ -1568,7 +1749,6 @@ mod tests {
             setups: true,
             uploads: true,
             models: false,
-            start_arguments: true,
             known_setups: HashMap::new(),
             setup: None,
             told: None,
@@ -1588,24 +1768,74 @@ mod tests {
     /// A window of 1360 by 850 points on a screen of twice as many pixels,
     /// its main area beside the Sidebar.
     fn room() -> Room {
-        Room { size: (2720, 1700), area: Rect { x: 600, y: 100, width: 1500, height: 1500 }, scale: 2. }
+        Room { size: (2720, 1700), area: Rect { x: 600, y: 100, width: 1500, height: 1500 }, scale: 2., keys: true }
     }
 
     #[test]
-    fn a_computer_of_before_is_said_in_place_of_the_arguments_of_a_start() {
+    fn the_composer_stands_where_it_stands_whatever_is_written_and_the_conversations_give_way_before_the_headline() {
+        let bar = Bar::new(super::super::sidebar::Shared::default());
         let mut card = card(true, true);
-        assert_eq!(card.arguments_untaken(None), None);
-        card.start_arguments = false;
-        assert_eq!(card.arguments_untaken(None).as_deref(), Some("Quit Moonship and open it again to add arguments to a start"));
-        let version = crate::update::Version::parse("0.26.0");
-        assert_eq!(untaken("studio", version), "studio runs Moonship 0.26.0 · update it to add arguments to a start");
-        assert_eq!(untaken("studio", None), "Update Moonship on studio to add arguments to a start");
+        let form = card.form(&bar, room());
+        // The middle of the empty composer at so much of the main area.
+        let middle = f64::from(form.dock.card.y + form.dock.card.height / 2 - room().area.y);
+        assert!((middle - f64::from(room().area.height) * page::MIDDLE).abs() <= 1., "{middle}");
+        let lead = form.lead;
+        // Three conversations under it do not move it, nor does what is
+        // written.
+        let talk = |n: u64| Conversation { agent: "claude".into(), id: n.to_string(), title: format!("Task {n}"), folder: "/work/orbit".into(), used: n, chat: false, running: false, terminal: None, profile: String::new() };
+        card.recent.rows = (1..=3).map(talk).collect();
+        let form = card.form(&bar, room());
+        assert_eq!((form.lead, form.recent.as_ref().map(|r| r.rows.len())), (lead, Some(3)));
+        let empty = form.dock.card.height;
+        card.composer.set("One\ntwo\nthree\nfour\nfive");
+        let form = card.form(&bar, room());
+        assert!(form.dock.card.height > empty && form.lead == lead, "{} {:?}", form.dock.card.height, form.lead);
+        card.composer.set("");
+        // Lower, the conversations give way, the last of them first, and
+        // the headline stands where it stands with none.
+        let low = |height: i32| Room { area: Rect { height, ..room().area }, ..room() };
+        let mut fewer = false;
+        for height in (500..=1500).rev().step_by(10) {
+            card.recent.rows.clear();
+            let alone = card.form(&bar, low(height));
+            card.recent.rows = (1..=3).map(talk).collect();
+            let form = card.form(&bar, low(height));
+            let rows = form.recent.as_ref().map_or(0, |r| r.rows.len());
+            assert_eq!(form.lead, alone.lead, "{height}");
+            fewer |= (1..3).contains(&rows);
+        }
+        assert!(fewer);
+        // Lower still, the headline rises toward the margin; written to
+        // the most, the composer pushes it up before anything under the
+        // composer leaves the page.
+        assert!(card.form(&bar, low(500)).lead.y < lead.y);
+        card.composer.set(&["A line"; 12].join("\n"));
+        for height in (720..=1500).rev().step_by(10) {
+            let form = card.form(&bar, low(height));
+            let bottom = low(height).area.y + low(height).area.height;
+            assert!(form.most == 0 && form.note.y + form.note.height <= bottom, "{height}: {:?} {}", form.note, form.most);
+        }
+    }
+
+    #[test]
+    fn the_empty_field_says_that_at_names_a_file_where_there_are_files_to_name() {
+        let mut card = card(true, true);
+        card.agent = "claude".into();
+        assert_eq!(card.hint(), "Describe a task for Claude Code. @ names a file");
+        // A computer of before 0.19 names no files.
+        card.uploads = false;
+        assert_eq!(card.hint(), "Describe a task for Claude Code");
+        card.uploads = true;
+        card.source = None;
+        assert_eq!(card.hint(), "Describe a task for Claude Code");
+        card.agent = String::new();
+        assert_eq!(card.hint(), "Name the workspace");
     }
 
     #[test]
     fn it_goes_on_from_the_branch_its_computer_told_not_from_what_the_list_still_says() {
         let mut card = card(true, true);
-        (card.source.branch, card.place) = ("fix/scroll".into(), Place::Here);
+        (card.source.as_mut().unwrap().branch, card.place) = ("fix/scroll".into(), Place::Here);
         assert_eq!(card.where_to(), "New branch from fix/scroll");
         let base = |name: &str, detail: &str, key: u8| Base { key: [key; 32], name: name.into(), detail: detail.into(), short: "1f13b37c0".into() };
         let told = |bases| Known::Read(Project { name: "orbit".into(), destination: String::new(), checkouts: vec![], bases, agents: vec![] });
@@ -1658,12 +1888,96 @@ mod tests {
         assert_eq!((card.label(Part::Agent), card.order().chat, card.form_shown()), ("Claude Code".to_owned(), false, Some(false)));
         card.chat = true;
         assert_eq!((card.label(Part::Agent), card.order().chat, card.form_shown()), ("Claude Code as a Chat".to_owned(), true, Some(true)));
-        // A shell is no chat, whatever was chosen for agents, and has no
-        // arguments.
+        // A shell is no chat, whatever was chosen for agents.
         card.agent = String::new();
-        card.arguments = "--verbose".into();
-        assert!(!card.order().chat && card.order().arguments.is_empty());
-        assert_eq!((card.label(Part::Agent), card.chosen().profile), ("Terminal".to_owned(), None));
+        assert!(!card.order().chat);
+        assert_eq!((card.label(Part::Agent), card.chosen().profile), ("Terminal only".to_owned(), None));
+    }
+
+    #[test]
+    fn a_profile_its_computer_read_as_signed_out_says_so_and_return_is_to_sign_it_in() {
+        let mut card = card(true, true);
+        let profile = Profile {
+            id: "claude".into(),
+            agent: Agent::Claude,
+            title: "Claude Code".into(),
+            name: String::new(),
+            arguments: String::new(),
+            home: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            environment: vec![],
+            program: String::new(),
+            sign_in: String::new(),
+            usage_of: String::new(),
+        };
+        (card.agents, card.agent, card.profile, card.profiles) = (vec!["claude".into()], "claude".into(), "claude".into(), Some(vec![profile]));
+        // A computer that told nothing of it: it starts as ever.
+        assert!(card.signed_out().is_none() && card.note().is_none_or(|(says, _)| !says.contains("sign")));
+        assert_eq!(card.label(Part::Agent), "Claude Code");
+        card.connection.keep("claude", Some(Told::Problem(Problem::SignedOut)), None);
+        assert_eq!(card.signed_out().map(|profile| profile.id.as_str()), Some("claude"));
+        assert_eq!(card.label(Part::Agent), "Claude Code · Sign in");
+        assert_eq!(card.note(), Some(("Not signed in: Return opens its sign-in".into(), false)));
+        // Once a Return opened its sign-in, the page says that it did; of
+        // another profile it says nothing of the kind.
+        let card = card.signing_in(Some("claude"));
+        assert_eq!(card.note(), Some(("Finish the sign-in in its Terminal, then press Return".into(), false)));
+        let card = card.signing_in(Some("claude@work"));
+        assert_eq!(card.note().map(|(says, _)| says).as_deref(), Some("Not signed in: Return opens its sign-in"));
+        // Signed in, it is the profile as ever.
+        card.connection.keep("claude", Some(Told::Left(crate::usage::Usage { plan: "Max".into(), windows: vec![] }, None)), None);
+        assert!(card.signed_out().is_none());
+        assert_eq!(card.label(Part::Agent), "Claude Code");
+    }
+
+    #[test]
+    fn a_profile_set_up_anew_while_the_page_is_open_starts_as_its_chip_then_says() {
+        let work = |model: &str, effort: &str, arguments: &str| Profile {
+            id: "claude@work".into(),
+            agent: Agent::Claude,
+            title: "Claude Code · Work".into(),
+            name: "Work".into(),
+            arguments: arguments.into(),
+            home: String::new(),
+            model: model.into(),
+            effort: effort.into(),
+            environment: vec![],
+            program: String::new(),
+            sign_in: String::new(),
+            usage_of: String::new(),
+        };
+        let mut card = card(true, true);
+        (card.agents, card.profiles) = (vec!["claude".into()], Some(vec![work("claude-opus-5-5", "high", "")]));
+        card.take_profile("claude@work".into());
+        let says = |card: &NewWorkspace| (card.choice.model.clone(), card.choice.effort.clone());
+        let sent = |card: &NewWorkspace| (card.order().choice.model, card.order().choice.effort, card.order().default);
+        assert_eq!(says(&card), ("claude-opus-5-5".into(), "high".into()));
+        // Told as it was: nothing changes.
+        assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "high", "")])));
+        // Another model since, from another window: the chip says it, and
+        // the start names nothing, which starts the profile as it is.
+        assert!(card.follow_profiles(Some(&[work("claude-sonnet-5", "", "")])));
+        assert_eq!(says(&card), ("claude-sonnet-5".into(), String::new()));
+        assert_eq!(sent(&card), (String::new(), String::new(), false));
+        // Something else of it: the chip says what it said.
+        assert!(!card.follow_profiles(Some(&[work("claude-sonnet-5", "", "--chrome")])));
+        assert_eq!(card.chosen_profile().map(|profile| profile.arguments.as_str()), Some("--chrome"));
+        // What was chosen on the page holds, and is what the start names.
+        card.choice = Choice { model: "claude-haiku-5-5".into(), effort: "low".into(), ..Default::default() };
+        assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "max", "--chrome")])));
+        assert_eq!(says(&card), ("claude-haiku-5-5".into(), "low".into()));
+        assert_eq!(sent(&card), ("claude-haiku-5-5".into(), "low".into(), false));
+        // Default chosen on the page, though the profile names a model
+        // since: the start says so itself.
+        card.choice = Choice::default();
+        assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "low", "--chrome")])));
+        assert_eq!(sent(&card), (String::new(), String::new(), true));
+        // Gone from its computer: the page stays as it was shown.
+        assert!(!card.follow_profiles(Some(&[])));
+        assert_eq!(card.chosen_profile().map(|profile| profile.id.as_str()), Some("claude@work"));
+        // A computer that tells no profiles: nothing to follow.
+        assert!(!card.follow_profiles(None));
     }
 
     #[test]
@@ -1746,7 +2060,7 @@ mod tests {
         card.agent = "claude".into();
         card.agents = vec!["claude".into()];
         let bar = Bar::new(super::super::sidebar::Shared::default());
-        let has = |card: &NewWorkspace| card.describe(&bar, room()).lines().find(|line| line.starts_with("setup-line ")).map(str::to_owned);
+        let has = |card: &NewWorkspace| card.describe(&bar, room()).lines().find(|line| line.starts_with("setup-line page ")).map(str::to_owned);
         // Nothing known: no line.
         assert_eq!(has(&card), None);
         card.setup = Some(Setup { command: "pnpm install --frozen-lockfile".into(), on: false, from: "pnpm-lock.yaml".into() });
@@ -1774,10 +2088,43 @@ mod tests {
         card.edit_setup();
         assert_eq!(card.focus, Part::Edit);
         assert_eq!(has(&card), None);
-        let field = card.describe(&bar, room()).lines().find(|line| line.starts_with("setup-field ")).map(str::to_owned);
+        let field = card.describe(&bar, room()).lines().find(|line| line.starts_with("setup-field page ")).map(str::to_owned);
         assert!(field.is_some_and(|line| line.ends_with(" text pnpm install --frozen-lockfile")));
         card.leave_setup();
         assert_eq!((card.focus, card.command.is_none()), (Part::Words, true));
+    }
+
+    #[test]
+    fn without_a_project_return_asks_for_its_folder_and_waits_while_it_is_read() {
+        let mut card = card(true, true);
+        card.source = None;
+        card.composer.set("Fix the login");
+        assert_eq!((card.label(Part::Project), card.label(Part::Agent)), ("Choose a folder…".to_owned(), "Terminal only".to_owned()));
+        assert!(!card.branching() && card.naming_key().is_none() && card.ready());
+        assert_eq!(card.opens_says().as_deref(), Some("Return asks for the folder to start in"));
+        // Chosen, the folder is read: the place's room says so, and a
+        // Return meanwhile waits for it.
+        card.adding_folder();
+        assert_eq!((card.place_says().as_str(), card.opens_says()), ("Reading the folder…", None));
+        card.wait_for_folder();
+        assert_eq!(card.opens_says().as_deref(), Some("It starts once the folder is read"));
+        assert!(!card.take_waiting(), "never before the folder is known");
+        card.wait_for_folder();
+        card.source = Some(Source { id: "8a".into(), root: "/work/atlas".into(), project: "atlas".into(), folder: "/work/atlas".into(), branch: "main".into(), git: true, started: None, in_folder: None });
+        card.adding = false;
+        assert!(card.take_waiting() && !card.take_waiting(), "once");
+        assert_eq!(card.order().source.project, "atlas");
+        // Made a project a moment ago, it waits again until the list has
+        // its row, which a start in its folder is a tab of.
+        card.just_added();
+        card.wait_for_folder();
+        assert!(card.added && card.waiting);
+        // Refused, it waits no longer.
+        card.source = None;
+        card.adding_folder();
+        card.wait_for_folder();
+        card.failed("The folder could not be added. Try again.".into());
+        assert!(!card.adding() && !card.waiting);
     }
 
     #[test]

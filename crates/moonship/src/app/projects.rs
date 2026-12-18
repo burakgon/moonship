@@ -5,7 +5,7 @@ use crate::json::{self, Kind, Value};
 use desktop::window::View;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Weak};
 
 #[derive(Clone)]
 pub struct Workspace {
@@ -106,7 +106,7 @@ struct Directory {
     conversations: bool,
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
-    start_arguments: bool,
+    last_start: Option<super::new_tab::LastStart>,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -273,8 +273,8 @@ fn decode(body: &str) -> Option<Directory> {
         profiles: super::new_tab::profiles(&root),
         // Since 0.26: it tells the version of each profile's agent.
         versions: says("agentVersions"),
-        // Since 0.27: a new workspace takes arguments of its start.
-        start_arguments: says("startArguments"),
+        // Since 0.27: what each project was last started with.
+        last_start: super::new_tab::LastStart::read(&root),
         agents,
     })
 }
@@ -309,6 +309,38 @@ pub fn older(computer: &Connection) -> String {
     }
 }
 
+/// A Terminal this window opened itself, by the workspace it asked for.
+struct Own {
+    workspace: String,
+    /// The Sidebar has shown it since its number came.
+    seen: bool,
+    /// A listing was asked for while the Sidebar showed it: what that one
+    /// says of it is true.
+    asked: bool,
+    /// One listing came that was asked before the Sidebar showed it.
+    passed: bool,
+}
+
+/// A profile this window started itself, by the root of its project: what
+/// that project and the computer were last started with, until a listing
+/// asked for after its computer said yes tells what it knows.
+struct OwnStart {
+    root: String,
+    profile: String,
+    /// A listing was asked for since: what that one says is true.
+    asked: bool,
+}
+
+/// A Terminal this window asked to open in a workspace, whose number has
+/// not come yet.
+struct Coming {
+    workspace: String,
+    /// The Terminals there were when it was asked for.
+    known: Vec<u32>,
+    /// Alive while the window waits for the number.
+    waiting: Weak<()>,
+}
+
 #[derive(Default)]
 pub struct Projects {
     pub workspaces: Vec<Workspace>,
@@ -338,10 +370,16 @@ pub struct Projects {
     pub profiles: Option<Vec<super::new_tab::Profile>>,
     /// The computer tells the version of each profile's agent: since 0.26.
     pub versions: bool,
-    /// A new workspace there starts its agent with arguments of that start
-    /// alone, after the account's own: since 0.27.
-    pub start_arguments: bool,
+    /// What each project, and the computer, was last started with: since
+    /// 0.27.
+    pub last_start: Option<super::new_tab::LastStart>,
     by_terminal: HashMap<u32, usize>,
+    /// What this window opened itself, where no listing told of it yet.
+    own: HashMap<u32, Own>,
+    /// The profile this window started last, where no listing asked for
+    /// since has told of it.
+    own_start: Option<OwnStart>,
+    coming: Vec<Coming>,
     last_used: HashMap<u32, u64>,
     sequence: u64,
     pub error: Option<String>,
@@ -412,7 +450,7 @@ impl Projects {
         distinguish_projects(&mut rows);
         self.workspaces = rows;
         self.by_terminal = index;
-        self.last_used.retain(|id, _| self.by_terminal.contains_key(id));
+        self.keep_own();
         true
     }
 
@@ -430,16 +468,114 @@ impl Projects {
 
     /// Where the user worked last, of the Terminals still open.
     pub fn latest(&self) -> Option<&Workspace> {
-        let (&id, _) = self.last_used.iter().max_by_key(|&(id, &used)| (used, *id))?;
+        let listed = self.last_used.iter().filter(|(id, _)| self.by_terminal.contains_key(id));
+        let (&id, _) = listed.max_by_key(|&(id, &used)| (used, *id))?;
         self.workspace(id)
     }
 
-    /// Which workspace each Terminal is in.
+    /// Which workspace each Terminal is in. What this window opened itself
+    /// stays where it asked for until a listing asked since the Sidebar
+    /// showed it tells where it is: a listing asked before can know nothing
+    /// of it.
     pub(super) fn index(&mut self) {
         self.by_terminal.clear();
         for (i, ws) in self.workspaces.iter().enumerate() {
             self.by_terminal.extend(ws.terminals.iter().map(|&id| (id, i)));
         }
+        let listed = &self.by_terminal;
+        self.own.retain(|id, own| {
+            let keep = !listed.contains_key(id) && !own.asked && !own.passed;
+            own.passed = !own.seen;
+            keep
+        });
+        self.keep_own();
+    }
+
+    fn keep_own(&mut self) {
+        for (&id, own) in &self.own {
+            if let Some(at) = self.workspaces.iter().position(|ws| ws.id == own.workspace)
+                && !self.by_terminal.contains_key(&id)
+            {
+                self.workspaces[at].terminals.push(id);
+                self.by_terminal.insert(id, at);
+            }
+        }
+    }
+
+    /// Terminal `id`, which this window opened in `workspace`, is in it
+    /// from now on, unless a listing told of it already. `shown`: the
+    /// Sidebar shows it.
+    pub fn opened(&mut self, id: u32, workspace: &str, shown: bool) {
+        if self.by_terminal.contains_key(&id) {
+            return;
+        }
+        self.own.insert(id, Own { workspace: workspace.to_owned(), seen: shown, asked: false, passed: false });
+        self.keep_own();
+    }
+
+    /// The window started `profile` in the project at `root` and its
+    /// computer said yes: that project and the computer were last started
+    /// with it, whatever a listing asked for before that says.
+    pub fn started(&mut self, root: &str, profile: &str) {
+        self.own_start = Some(OwnStart { root: root.to_owned(), profile: profile.to_owned(), asked: false });
+        self.keep_own_start();
+    }
+
+    fn keep_own_start(&mut self) {
+        if let (Some(own), Some(last)) = (&self.own_start, &mut self.last_start) {
+            last.started(&own.root, &own.profile);
+        }
+    }
+
+    /// A listing came and says `told` of the last starts: of this window's
+    /// own too, where it was asked for after that one.
+    fn told_starts(&mut self, told: Option<super::new_tab::LastStart>) {
+        self.last_start = told;
+        if self.own_start.as_ref().is_some_and(|own| own.asked) {
+            self.own_start = None;
+        }
+        self.keep_own_start();
+    }
+
+    /// The window asks to open a Terminal in `workspace` while `known` are
+    /// open: until its number comes, a new one in front is taken for it.
+    /// It waits as long as what is returned is kept.
+    pub fn asking(&mut self, workspace: String, known: Vec<u32>) -> Arc<()> {
+        self.coming.retain(|coming| coming.waiting.strong_count() > 0);
+        let waiting = Arc::new(());
+        self.coming.push(Coming { workspace, known, waiting: Arc::downgrade(&waiting) });
+        waiting
+    }
+
+    /// The workspace new Terminal `id` is taken to be in, while the window
+    /// waits for the number of one it asked for there.
+    pub fn coming(&self, id: u32) -> Option<&str> {
+        let waits = |coming: &&Coming| coming.waiting.strong_count() > 0 && !coming.known.contains(&id);
+        self.coming.iter().rev().find(waits).map(|coming| coming.workspace.as_str())
+    }
+
+    /// A listing is asked for: what it says of those the Sidebar showed is
+    /// true.
+    fn asked(&mut self) {
+        for own in self.own.values_mut() {
+            own.asked |= own.seen;
+        }
+        if let Some(own) = &mut self.own_start {
+            own.asked = true;
+        }
+    }
+
+    /// What the Sidebar shows now: one of the window's own that it showed
+    /// and shows no more is gone. When a Terminal was used is kept as long
+    /// as it is open, whatever a listing knew of it.
+    pub fn showing(&mut self, shows: impl Fn(u32) -> bool) {
+        self.last_used.retain(|&id, _| shows(id));
+        self.own.retain(|&id, own| {
+            let now = shows(id);
+            let gone = own.seen && !now;
+            own.seen |= now;
+            !gone
+        });
     }
 
     /// The one used last of some Terminals.
@@ -478,10 +614,10 @@ impl Projects {
         ws.terminals.iter().filter_map(|id| self.last_used.get(id)).max().map_or(0, |used| used + 1)
     }
 
+    /// Terminal `id` is in front: also before a listing names it, as a
+    /// Terminal is in front often as soon as it opens.
     pub fn remember(&mut self, id: u32) {
-        if self.by_terminal.contains_key(&id)
-            && self.last_used.get(&id) != Some(&self.sequence)
-        {
+        if self.last_used.get(&id) != Some(&self.sequence) {
             self.sequence = self.sequence.wrapping_add(1);
             self.last_used.insert(id, self.sequence);
         }
@@ -532,7 +668,7 @@ impl Projects {
                         self.conversations = rows.conversations;
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
-                        self.start_arguments = rows.start_arguments;
+                        self.told_starts(rows.last_start);
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
@@ -540,13 +676,13 @@ impl Projects {
                         self.error = None;
                         self.workspaces = rows.workspaces;
                         self.index();
-                        self.last_used.retain(|id, _| self.by_terminal.contains_key(id));
                     }
                 }
             }
         }
         if !self.requested {
             self.requested = true;
+            self.asked();
             let route = computer.clone();
             let (tx, rx) = mpsc::channel();
             let waker = view.waker();
@@ -575,6 +711,174 @@ impl Projects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listed(workspaces: &[(&str, &[u32])]) -> Vec<Workspace> {
+        let row = |&(id, terminals): &(&str, &[u32])| Workspace {
+            id: id.into(),
+            root: format!("/code/{id}"),
+            project: id.into(),
+            shared_prefix: 0,
+            folder: format!("/code/{id}"),
+            name: id.into(),
+            branch: String::new(),
+            git: false,
+            own: true,
+            deletable: false,
+            terminals: terminals.to_vec(),
+            setup: None,
+        };
+        workspaces.iter().map(row).collect()
+    }
+
+    /// A listing comes, which says these.
+    fn list(projects: &mut Projects, workspaces: &[(&str, &[u32])]) {
+        projects.workspaces = listed(workspaces);
+        projects.index();
+    }
+
+    #[test]
+    fn a_profile_the_window_started_is_its_projects_last_until_a_listing_asked_for_after_it_tells_what_the_computer_knows() {
+        use super::super::new_tab::LastStart;
+        let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], places: Vec::new() });
+        let last = |projects: &Projects| {
+            let last = projects.last_start.as_ref().unwrap();
+            (last.of_project("/code/orbit").unwrap().to_owned(), last.computer.clone().unwrap())
+        };
+        let both = |profile: &str| (profile.to_owned(), profile.to_owned());
+        let mut projects = Projects::default();
+        projects.told_starts(told("claude@work"));
+        assert_eq!(last(&projects), both("claude@work"));
+        // Started here: said at once, of the project and of the computer,
+        // on every row of that project.
+        projects.started("/code/orbit", "codex");
+        assert_eq!(last(&projects), both("codex"));
+        assert!(projects.last_start.as_ref().unwrap().projects.iter().all(|(_, profile)| profile == "codex"));
+        // A listing asked for before the start comes after it and knows
+        // nothing of it: the window's own word stands.
+        projects.told_starts(told("claude@work"));
+        assert_eq!(last(&projects), both("codex"));
+        // One asked for since tells what the computer knows: the same, and
+        // from then on another window's start as the computer says it.
+        projects.asked();
+        projects.told_starts(told("codex"));
+        assert_eq!(last(&projects), both("codex"));
+        projects.told_starts(told("claude"));
+        assert_eq!(last(&projects), both("claude"));
+        // Also where the first listing asked for since says another's.
+        projects.started("/code/orbit", "codex");
+        projects.asked();
+        projects.told_starts(told("agy"));
+        assert_eq!(last(&projects), both("agy"));
+        // A project the computer said nothing of yet has its row; a start
+        // outside a project is the computer's alone.
+        projects.started("/code/moon", "codex");
+        assert_eq!(projects.last_start.as_ref().unwrap().of_project("/code/moon"), Some("codex"));
+        projects.started("", "pi");
+        assert_eq!(projects.last_start.as_ref().unwrap().computer.as_deref(), Some("pi"));
+        assert_eq!(projects.last_start.as_ref().unwrap().of_project(""), None);
+        // A computer of before 0.27 says none of it, and none is made up.
+        let mut earlier = Projects::default();
+        earlier.started("/code/orbit", "codex");
+        earlier.told_starts(None);
+        assert!(earlier.last_start.is_none());
+    }
+
+    fn of(projects: &Projects, id: u32) -> Option<&str> {
+        projects.workspace(id).map(|ws| ws.id.as_str())
+    }
+
+    #[test]
+    fn a_terminal_the_window_opened_is_where_it_asked_until_a_listing_asked_since_the_sidebar_showed_it_says_otherwise() {
+        let mut projects = Projects::default();
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[])]);
+        // Its number came before the Sidebar showed it: a listing asked
+        // before it was there knows nothing of it.
+        projects.opened(2, "orbit", false);
+        assert_eq!(of(&projects, 2), Some("orbit"));
+        assert_eq!(projects.workspaces[0].terminals, [1, 2]);
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[])]);
+        assert_eq!(of(&projects, 2), Some("orbit"));
+        // The Sidebar shows it, a listing is asked for, and that one says
+        // where it is.
+        projects.showing(|id| id <= 2);
+        projects.asked();
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[2])]);
+        assert_eq!(of(&projects, 2), Some("atlas"));
+        // That one is true from then on: a Terminal is the window's own
+        // only until a listing tells of it.
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[])]);
+        assert_eq!(of(&projects, 2), None);
+
+        // One a listing asked since leaves out is in no workspace there.
+        projects.opened(3, "orbit", true);
+        assert_eq!(of(&projects, 3), Some("orbit"));
+        projects.asked();
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[])]);
+        assert_eq!(of(&projects, 3), None);
+
+        // One that the Sidebar showed and shows no more is gone.
+        projects.opened(4, "orbit", true);
+        projects.showing(|id| id == 1);
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[])]);
+        assert_eq!(of(&projects, 4), None);
+
+        // One the Sidebar never showed outlasts one listing, not two.
+        projects.opened(5, "orbit", false);
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[])]);
+        assert_eq!(of(&projects, 5), Some("orbit"));
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[])]);
+        assert_eq!(of(&projects, 5), None);
+
+        // One a listing told of already is where that one says; one whose
+        // workspace went is in none.
+        list(&mut projects, &[("orbit", &[1]), ("atlas", &[6])]);
+        projects.opened(6, "orbit", true);
+        assert_eq!(of(&projects, 6), Some("atlas"));
+        projects.opened(7, "orbit", false);
+        list(&mut projects, &[("atlas", &[6])]);
+        assert_eq!(of(&projects, 7), None);
+    }
+
+    #[test]
+    fn a_new_terminal_is_taken_for_the_one_asked_for_only_while_its_number_is_awaited() {
+        let mut projects = Projects::default();
+        list(&mut projects, &[("orbit", &[1, 2]), ("atlas", &[9])]);
+        let waiting = projects.asking("orbit".into(), vec![1, 2, 5, 9]);
+        assert_eq!(projects.coming(3), Some("orbit"));
+        // One that was there when it was asked for is not it.
+        assert_eq!(projects.coming(5), None);
+        let later = projects.asking("atlas".into(), vec![1, 2, 5, 9]);
+        assert_eq!(projects.coming(3), Some("atlas"));
+        drop(later);
+        assert_eq!(projects.coming(3), Some("orbit"));
+        drop(waiting);
+        assert_eq!(projects.coming(3), None);
+    }
+
+    /// The pane a tab comes back to is the one in front last, also where
+    /// no listing named it yet, or a listing asked before it was there
+    /// comes after; until the Sidebar shows it no more.
+    #[test]
+    fn a_terminal_in_front_before_a_listing_names_it_is_the_one_used_last_until_it_closes() {
+        let mut projects = Projects::default();
+        list(&mut projects, &[("orbit", &[1, 2])]);
+        projects.showing(|id| id <= 4);
+        // A Split of 3 and 4 in front, its right pane last, before a
+        // listing names either; then 1.
+        for id in [3, 4, 1] {
+            projects.remember(id);
+        }
+        list(&mut projects, &[("orbit", &[1, 2, 3, 4])]);
+        assert_eq!(projects.most_recent(&[3, 4]), Some(4));
+        // A listing that knows nothing of them comes, then one that does.
+        list(&mut projects, &[("orbit", &[1, 2])]);
+        assert_eq!(projects.latest().map(|ws| ws.id.as_str()), Some("orbit"));
+        list(&mut projects, &[("orbit", &[1, 2, 3, 4])]);
+        assert_eq!(projects.most_recent(&[3, 4]), Some(4));
+        // Closed, it is forgotten.
+        projects.showing(|id| id != 4);
+        assert_eq!(projects.most_recent(&[3, 4]), Some(3));
+    }
 
     #[test]
     fn a_project_tells_its_setup_on_its_own_row_and_the_computer_that_it_runs_them() {

@@ -6,6 +6,10 @@ Two Moonships of their own in folders of their own, sample projects, and
 stand-ins for the agents, which show a screen, say what they do and tell
 what a plan has left. Nothing of yours is read. Ask before you replace the
 stand-ins by real agents: they cost money and show what is yours.
+
+It relies on its own login shell finding the stand-ins first: its .zshrc
+puts their folder before those /etc/paths.d adds (Homebrew's, where your
+agents may be), and it stops before any window if it finds them elsewhere.
 """
 import base64, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
@@ -66,7 +70,10 @@ class Moonship:
         version = subprocess.check_output([self.exe, "--version"], text=True).split()[1]
         self.write("config/settings", "updates = off\n")
         self.write("config/release-read", version)
-        self.write(".zshrc", "PROMPT='%1~ %% '\nunsetopt PROMPT_SP\n")
+        # A profile's agent is started by its word, from the PATH this
+        # login shell ends with, in which macOS's own startup files put
+        # /etc/paths.d first: the stand-ins first again.
+        self.write(".zshrc", "PROMPT='%1~ %% '\nunsetopt PROMPT_SP\nexport PATH=\"$HOME/bin:$PATH\"\n")
         self.write(".gitconfig", "[user]\nname = Sample\nemail = sample@example.com\n[init]\ndefaultBranch = main\n")
         for agent in ("claude", "codex"):
             shutil.copy2(f"{HERE}/{agent}.sh", f"{self.home}/bin/{agent}")
@@ -79,8 +86,17 @@ class Moonship:
             "LANG": "en_US.UTF-8", "TMPDIR": self.home, "PATH": f"{self.home}/bin:/usr/bin:/bin:/usr/sbin:/sbin",
             "MOONSHIP_RUNTIME_DIR": f"{self.home}/run", "MOONSHIP_SETTINGS": f"{self.home}/config/settings",
             "MOONSHIP_RESTORE": f"{self.home}/config/restore",
+            # The folder that stands for the system-wide installations, where
+            # an app the Finder starts looks for agents too: the stand-ins'.
+            "MOONSHIP_TEST_SYSTEM_BIN": f"{self.home}/bin",
         }
         self.window = None
+
+    def stand_ins_first(self):
+        """Stops unless its login shell finds the stand-ins as Claude Code and Codex."""
+        found = subprocess.run(["/bin/zsh", "-i", "-l", "-c", "command -v claude; command -v codex"], env=self.env, cwd=self.home, capture_output=True, text=True, timeout=30).stdout.split()
+        if found != [f"{self.home}/bin/claude", f"{self.home}/bin/codex"]:
+            raise SystemExit(f"Stopped before any window: its login shell finds {' and '.join(found) or 'nothing'} as Claude Code and Codex, not the stand-ins in {self.home}/bin.")
 
     def write(self, path, text, mode=0o644):
         path = os.path.join(self.home, path)
@@ -175,6 +191,8 @@ def lines(word, count):
 
 here, there = Moonship(PROFILES), Moonship()
 try:
+    for ms in (here, there):
+        ms.stand_ins_first()
     env = " ".join(f"{name}={shlex.quote(value)}" for name, value in there.env.items())
     here.write("bin/ssh", f"#!/bin/sh\ncd {shlex.quote(there.home)}\nexec /usr/bin/env -i {env} {shlex.quote(there.exe)} bridge serve\n", 0o755)
     orbit = here.project("orbit", {"README.md": "# orbit\n", "src/render.rs": RENDER, "src/pane.rs": lines("pane", 40), "CHANGELOG.md": "# Changes\n\n- One\n"})
@@ -215,19 +233,21 @@ try:
         for said in (("model", "claude-opus-5-5"), ("effort", "high")):
             here.run("profiles", "set", "claude", *said)
         here.ask("command 84")
-        for row in range(3):
-            here.find(f"pick {row} ", "% left")
+        # Under Terminal and Resume, the three profiles with their plans.
+        for row in (2, 3, 4):
+            here.find(f"pick {row} ", "%")
         here.picture("agents", look)
         here.key(0x35, "1b")
         for key in ("effort", "model"):
             here.run("profiles", "set", "claude", key)
-        # The window hears of a profile's change a moment later.
-        for _ in range(50):
-            here.ask("command 81")
-            if here.find("chip agent ").endswith(" Claude Code"):
-                break
-            here.key(0x35, "1b")
-            time.sleep(0.1)
+        # The page of new work, with the agent chosen in the picker its
+        # chip opens: the lab's workspaces were made without one.
+        here.ask("command 81")
+        here.find("new-workspace page ")
+        here.click("chip agent")
+        here.click("pick ", "Claude Code |")
+        here.key(0x35, "1b")
+        here.find("chip agent ", "Claude Code")
         here.ask("commit Make the retry test wait for the server instead of sleeping")
         here.picture("start", look)
         here.key(0x35, "1b")

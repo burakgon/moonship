@@ -80,6 +80,7 @@ fn the_same_call_starts_one_visible_tab_and_only_its_opener_can_collect_the_resu
         "#!/bin/sh\ncat >/dev/null\necho run >>\"$HOME/count\"\necho 'verified result'\n",
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let args = r#"{"agent":"codex","message":"Check the result.","key":"mcp-test"}"#;
     let calls = [request(2, "ask", args), request(3, "ask", args)];
     let (parent, rows) = send(
@@ -230,6 +231,7 @@ echo "checked"
         request(2, "assign", args)
     );
     std::fs::write(ms.dir.join("bin/codex"), start).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let first = ms.ok(&["ask", "--parent", &parent, "--json", "codex", "inspect"]);
     let target = first
         .split(r#""terminal":"#)

@@ -879,9 +879,11 @@ impl Viewer {
             // Opens it, and never puts it away.
             Action::Agents => {
                 if self.agents_card.is_none() {
-                    self.open_agents_card(view);
+                    self.open_agents(view, crate::app::agents::Show::Updates);
                 }
             }
+            // A chip opens the usage popover over it, or points it there.
+            Action::Usage(at) => self.open_usage(view, at),
             Action::Servers => self.search(view, crate::app::finder::Scope::Servers),
             Action::Awake => self.awake_menu(view),
             Action::Notice => self.open_notice(view),
@@ -970,7 +972,6 @@ impl Viewer {
             || self.hooking.is_some()
             || self.confirmation.is_some()
             || self.finding.is_some()
-            || self.new_tab_card.is_some()
             || self.agent_picker.is_some()
             || self.agents_card.is_some()
             || self.renaming.is_some()

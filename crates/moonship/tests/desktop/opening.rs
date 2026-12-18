@@ -84,6 +84,7 @@ fn first_line_without_a_prompt(program: &str) {
         "#!/bin/sh\nIFS= read -r line\nprintf %s \"$line\" > \"$HOME/received\"\nexec cat\n",
     )
     .unwrap();
+    crate::stand_ins::ready_to_run(&silent);
     std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut app = App::launch(host.command(&["app", "--control"]).env("SHELL", silent));
     app.ask("new-terminal");
@@ -120,6 +121,7 @@ exec cat
 "#,
     )
     .unwrap();
+    crate::stand_ins::ready_to_run(&shell);
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut app = App::launch(host.command(&["app", "--control"]).env("SHELL", shell));
     app.ask("new-terminal");
@@ -198,7 +200,7 @@ fn multiline_paste_needs_the_same_terminal_and_an_explicit_choice() {
 }
 
 #[test]
-fn the_automatic_first_shell_cannot_take_text_from_an_open_settings_field() {
+fn the_page_of_a_new_library_cannot_take_text_from_an_open_settings_field() {
     let pair = Pair::new();
     // Hold the initial empty project list until the field owns the keys.
     let paused = pause_bridge(&pair);
@@ -208,23 +210,28 @@ fn the_automatic_first_shell_cannot_take_text_from_an_open_settings_field() {
     app.click("setting command");
     drop(paused);
     let mut expected = String::new();
-    for _ in 0..80 {
+    let mut typed = |app: &mut App| {
         app.ask("commit xx");
         expected.push_str("xx");
         let s = app.scene();
         let field = s.lines().find(|l| l.starts_with("field command ")).unwrap_or_default();
         assert_eq!(field.split_whitespace().last(), Some(expected.as_str()), "{s}");
-        if s.contains("pane 1 ") && !s.contains("opening ") {
-            break;
-        }
+    };
+    // While the list comes, and after: every key is the field's.
+    for _ in 0..20 {
+        typed(&mut app);
     }
-    until(|| app.scene().contains("pane 1 "));
-    assert!(app.scene().contains("field command "));
+    until(|| app.scene().contains("\nopen-folder studio "));
+    for _ in 0..20 {
+        typed(&mut app);
+    }
     send_key(&mut app, 0x35, 0);
     send_key(&mut app, 0x35, 0);
-    until(|| app.scene().contains("pane 1 "));
-    let shell = pair.there.ok(&["read", "1"]);
-    assert!(!shell.contains("xx"), "{shell:?}");
+    // Then the page stands there, with none of it, and no shell was opened.
+    see(&mut app, "new-workspace page ");
+    let words = app.scene().lines().find(|l| l.starts_with("new-words field ")).unwrap_or_default().to_owned();
+    assert!(words.ends_with(" text "), "{words}");
+    assert_eq!(pair.there.ok(&["layout"]), "");
 }
 
 fn studio(pair: &Pair) -> App {

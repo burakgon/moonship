@@ -127,15 +127,10 @@ pub(crate) fn home() -> Option<PathBuf> {
 
 /// The host resolves the program by name. Never interpret a branch, a
 /// title or a user-supplied executable path as a command. The model and
-/// effort chosen go before the first words, as the agent's own flags; the
-/// arguments of this start, which go with an agent named in Moonship's
-/// words alone, after the account's own, as a tab's start puts them.
-pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::Choice, arguments: &str) -> Result<(Vec<String>, Vec<String>)> {
+/// effort chosen go before the first words, as the agent's own flags.
+pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::Choice) -> Result<(Vec<String>, Vec<String>)> {
     if !choice.model.is_empty() && (agent.is_empty() || !crate::models::told(&choice.model, &choice.effort)) {
         return Err(Issue::Invalid);
-    }
-    if task.is_some_and(|text| !valid_task(agent, text)) {
-        return Err(Issue::Unavailable);
     }
     let (mut argv, _, mut env) = cli::local_shell(&settings::current());
     env.retain(|s| !s.starts_with("SSH_"));
@@ -149,7 +144,14 @@ pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::C
         if !installed {
             return Err(Issue::Unavailable);
         }
-        let argv = said(agent, task, choice, arguments);
+        argv = vec![agent.to_owned()];
+        argv.extend(crate::chat::told(choice));
+        if let Some(text) = task {
+            if !valid_task(agent, text) {
+                return Err(Issue::Unavailable);
+            }
+            argv.extend(["--first".to_owned(), text.to_owned()]);
+        }
         // What the Terminal will not start leaves no workspace behind.
         crate::profiles::read().start(&argv, None, "").map_err(|_| Issue::Unavailable)?;
         return Ok((argv, env));
@@ -158,14 +160,15 @@ pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::C
         if !crate::chat::agents().contains(&chat) {
             return Err(Issue::Unavailable);
         }
-        let argv = said(agent, task, choice, arguments);
-        if !arguments.is_empty() {
-            crate::profiles::read().start(&argv, None, "").map_err(|_| Issue::Unavailable)?;
+        argv = vec![agent.to_owned()];
+        argv.extend(crate::chat::told(choice));
+        if let Some(text) = task {
+            if !valid_task(agent, text) {
+                return Err(Issue::Unavailable);
+            }
+            argv.extend(["--first".to_owned(), text.to_owned()]);
         }
         return Ok((argv, env));
-    }
-    if !arguments.is_empty() {
-        return Err(Issue::Invalid);
     }
     if !agent.is_empty() {
         if !agents::interactive(agent) {
@@ -180,34 +183,12 @@ pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::C
         }
     }
     if let Some(text) = task {
+        if !valid_task(agent, text) {
+            return Err(Issue::Unavailable);
+        }
         argv.extend(first_words(agent, text));
     }
     Ok((argv, env))
-}
-
-/// The words of a start of `agent`, named in Moonship's words, as a chat
-/// reads them: the model and effort chosen, this start's arguments as one
-/// line, then its first words.
-fn said(agent: &str, task: Option<&str>, choice: &crate::models::Choice, arguments: &str) -> Vec<String> {
-    let mut argv = vec![agent.to_owned()];
-    argv.extend(crate::chat::told(choice));
-    if !arguments.is_empty() {
-        argv.extend(["--arguments".to_owned(), arguments.to_owned()]);
-    }
-    if let Some(text) = task {
-        argv.extend(["--first".to_owned(), text.to_owned()]);
-    }
-    argv
-}
-
-/// Why a start of `agent` cannot take `arguments` of its own, in the words
-/// a tab's start says it: read by the same function, with the profiles of
-/// this computer, before anything is made.
-pub(crate) fn refused_arguments(agent: &str, choice: &crate::models::Choice, arguments: &str) -> std::result::Result<(), String> {
-    if profile_word(agent).is_none() && crate::chat::named(agent).is_none() {
-        return Err(format!("The arguments of a start go with an agent in Moonship's words, as agent:claude or chat:claude, not {agent:?}."));
-    }
-    crate::profiles::read().start(&said(agent, None, choice, arguments), None, "").map(drop)
 }
 
 /// The first words of a task as each agent's own program takes them: a

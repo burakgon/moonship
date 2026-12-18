@@ -1095,7 +1095,12 @@ impl Core {
                 // before a first Status. A stale inherited id opens a Tab.
                 let parent = env.iter().find_map(|pair| pair.strip_prefix("MOONSHIP_TERMINAL="))
                     .and_then(|id| id.parse().ok()).filter(|id| self.terminals.contains_key(id));
-                self.open_at(&argv, &cwd, &env, parent, false)
+                let reply = self.open_at(&argv, &cwd, &env, parent, false);
+                // A tab of one's own, not a Helper an agent opens.
+                if let (Reply::Opened { id }, None) = (&reply, parent) {
+                    self.note_tab(*id, crate::projects::started::profile_of(&argv));
+                }
+                reply
             }
             Request::WorkspaceProgram { workspace, argv, cwd, env } => {
                 if self.projects.folder(&workspace).as_deref() != Ok(cwd.as_str()) {
@@ -1104,6 +1109,7 @@ impl Core {
                 match self.open_in(&argv, &cwd, &env, None, Some(&workspace), None) {
                     Ok(id) => {
                         self.keep_layout_now();
+                        self.note_tab(id, crate::projects::started::profile_of(&argv));
                         Reply::Opened { id }
                     }
                     Err(e) => Reply::Failed { reason: e.to_string() },

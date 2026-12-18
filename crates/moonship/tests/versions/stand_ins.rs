@@ -21,6 +21,20 @@ pub fn program(file: &Path, script: &str) {
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Makes the program just written at `file` one that runs. On Linux a file
+/// still open for writing cannot be run, and the descriptor a test wrote
+/// it through is also held by a child another test forked meanwhile until
+/// that child runs its own program: there the file is made again by `cp`,
+/// a child alone in writing it, as the one at `file`.
+pub fn ready_to_run(file: &Path) {
+    if cfg!(target_os = "linux") {
+        let mut again = file.as_os_str().to_owned();
+        again.push(".again");
+        assert!(std::process::Command::new("/bin/cp").arg("-p").arg("--").arg(file).arg(&again).status().unwrap().success());
+        std::fs::rename(&again, file).unwrap();
+    }
+}
+
 /// A link at `link` to `to`, as written.
 pub fn link(link: &Path, to: &Path) {
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();

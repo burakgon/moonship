@@ -141,8 +141,20 @@ In a **Chat**, what an Agent asks the user: an approval, with the Agent's own an
 _Avoid_: prompt, dialog, popup
 
 **Profile**:
-An **Agent** as its user set it up on one computer: a name and, where they differ from the agent as it is installed, its program, a home folder of its own, what is added to its command and to its environment, and the model and effort it starts with. Every installed agent has one, and a second with a home of its own is another account of that agent. Written `claude@work`. Kept in a text file on the computer that runs the agent, which alone reads it, and remembered by each Terminal that was started through it (ADR-0025).
+An **Agent** as its user set it up on one computer: a name and, where they differ from the agent as it is installed, its program, a home folder of its own, what is added to its command and to its environment, and the model and effort it starts with. Every installed agent has one, and a second with a home of its own is another account of that agent. Written `claude@work`. Kept in a text file on the computer that runs the agent, which alone reads it, and remembered by each Terminal that was started through it (ADR-0025). A start names a profile and adds nothing to it but a model and an effort: another way to start the same agent is another profile (ADR-0029).
 _Avoid_: account (for the whole), instance, preset, configuration; profile (for a shell’s startup files)
+
+**Agent picker**:
+The one list a start is chosen from: every **Profile** of the computer in front with what its plan has left, and beside the one that is lit its models and efforts and what it starts with. It opens under the "+" of a **Workspace**, where a Terminal, Resume and the browser come first, from the chip in the field of the **New workspace page**, and above the model chip of a **Chat** that runs (ADR-0029).
+_Avoid_: start card, new-tab card, launcher, model picker
+
+**New workspace page**:
+The **Main area** while new work is started: the **Project** in its headline, the chat's own field for the **Task**, the place of the work under it and the project's recent conversations. It stands too wherever the window has nothing else to show.
+_Avoid_: New Workspace card, start page, home
+
+**Agents page**:
+Where the **Profiles** of each computer are set up: listed at the left with their plans and versions, the one chosen at the right with its limits, its sign-in, its program, what it starts with and its **Agent update**. A new one is made there in one form.
+_Avoid_: Agents card, accounts, providers
 
 **Helper**:
 A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers.
@@ -179,7 +191,7 @@ A newer version of Moonship that BGN Research signed, fetched from the feed of i
 _Avoid_: upgrade, patch, OTA
 
 **Agent update**:
-A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings say `agent-updates = off`.
+A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings of the computer that runs the agent say `agent-updates = off`: each computer's setting governs what that computer asks of the network, whichever window shows its agents.
 _Avoid_: upgrade; auto-update (Moonship never updates an agent by itself); **Update** (Moonship's own)
 
 **Restore**:

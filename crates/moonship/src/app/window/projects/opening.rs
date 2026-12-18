@@ -70,6 +70,9 @@ pub(in super::super) struct Opening {
     /// It starts a chat: what is typed for it waits until its program said
     /// it is one, for the chat's field.
     chat: bool,
+    /// The workspace it opens in, where the window names it, and what keeps
+    /// a new Terminal in front taken for it there until its number comes.
+    into: Option<(String, Arc<()>)>,
 }
 
 impl Opening {
@@ -220,6 +223,7 @@ impl Viewer {
             words: None,
             profile: None,
             chat: false,
+            into: None,
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
         view.waker().wake_after(SHOW_AFTER + Duration::from_millis(1));
@@ -269,7 +273,7 @@ impl Viewer {
         });
         let selects = matches!(request, Request::Beside { .. } | Request::Helper { focus: true, .. });
         let answer = self.begin_opening(view, label.into(), selects);
-        self.opening_chat(starts_chat(&request));
+        self.opening_for(&request);
         if self
             .requests
             .send((request, Some(Asker::Opened(answer))))
@@ -308,6 +312,31 @@ impl Viewer {
         }
     }
 
+    /// What the launch on its way opens: whether it is a chat, and the
+    /// workspace it opens in where the request names it, or a Split opens
+    /// beside a Terminal of one.
+    pub(in super::super) fn opening_for(&mut self, request: &Request) {
+        self.opening_chat(starts_chat(request));
+        self.opening_in(self.opens_in(request));
+    }
+
+    fn opens_in(&self, request: &Request) -> Option<String> {
+        match request {
+            Request::WorkspaceProgram { workspace, .. } => Some(workspace.clone()),
+            Request::Beside { id, .. } => self.bar.as_ref().and_then(|bar| bar.workspace_id(*id)).map(str::to_owned),
+            _ => None,
+        }
+    }
+
+    /// The workspace the launch on its way opens in: its Terminal is that
+    /// one's from when its number comes, and a new Terminal in front is
+    /// taken for it until then.
+    fn opening_in(&mut self, workspace: Option<String>) {
+        let (Some(workspace), Some(bar), Some(job)) = (workspace, &mut self.bar, &mut self.project_actions.opening) else { return };
+        let waiting = bar.projects.asking(workspace.clone(), bar.ids());
+        job.into = Some((workspace, waiting));
+    }
+
     /// Whether the window waits for a start to go there.
     pub(in super::super) fn waits_for(&self, start: u64) -> bool {
         self.project_actions.opening.as_ref().is_some_and(|job| job.start == Some(start))
@@ -333,6 +362,7 @@ impl Viewer {
             })
             .unwrap_or_else(|| "terminal".into());
         let tx = self.begin_opening(view, label, false);
+        self.opening_in(Some(id.clone()));
         let waker = view.waker();
         if std::thread::Builder::new()
             .name("open-project".into())
@@ -531,8 +561,24 @@ impl Viewer {
             Launch::Opened(id) => *id,
             Launch::Sent { result, .. } => match result.try_recv() {
                 Ok(Ok(id)) => {
-                    if let Some(profile) = job.profile.take() {
-                        self.started_last.insert(job.route.name().to_owned(), profile);
+                    let started = job.profile.take();
+                    if let Some(profile) = &started {
+                        self.started_last.insert(job.route.name().to_owned(), profile.clone());
+                    }
+                    if let Some((workspace, _)) = job.into.take()
+                        && let Some(bar) = &mut self.bar
+                    {
+                        bar.opened(id, &workspace);
+                        view.request_frame();
+                    }
+                    // Its project was last started with it from now on, also
+                    // before a listing says so: "+" opens on it at once.
+                    if let Some(profile) = started
+                        && job.route.name() == self.connection.name()
+                        && let Some(bar) = &mut self.bar
+                        && let Some(root) = bar.workspace_of(id).or_else(|| bar.workspace_in_front()).map(|workspace| workspace.root.clone())
+                    {
+                        bar.projects.started(&root, &profile);
                     }
                     job.launch = Launch::Opened(id);
                     self.leave_document();
