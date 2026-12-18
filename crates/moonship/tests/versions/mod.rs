@@ -65,6 +65,7 @@ fn installed() -> Moonship {
     release(&ms, "releases.openai.com/codex/channels/latest", r#"{"tag_name":"rust-v0.179.0","name":"0.179.0","assets":[]}"#);
     // Pi by npm, in a prefix of its own.
     agent(&ms, "npm/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js", "echo 1.9.0");
+    agent(&ms, "npm/bin/npm", "true");
     link(&ms, "bin/pi", Path::new("../npm/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"));
     release(&ms, "registry.npmjs.org/@earendil-works/pi-coding-agent/latest", r#"{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}"#);
     // OpenCode by Homebrew, current.
@@ -146,8 +147,8 @@ fn each_agent_is_told_with_the_newest_its_way_of_installing_brings_and_the_comma
         [
             format!(r#"{{"profile":"claude","program":"{dir}/bin/claude","installed":"2.1.352","newest":"2.1.360","state":"behind","method":"own","command":"{dir}/bin/claude update","runs":true,"busy":0}}"#),
             format!(r#"{{"profile":"codex","program":"{dir}/bin/codex","installed":"0.178.0","newest":"0.179.0","state":"behind","method":"own","command":"{dir}/bin/codex update","runs":true,"busy":0}}"#),
-            format!(r#"{{"profile":"opencode","program":"{dir}/bin/opencode","installed":"2.5.1","newest":"2.5.1","state":"current","method":"brew","command":"brew upgrade opencode","runs":true,"busy":0}}"#),
-            format!(r#"{{"profile":"pi","program":"{dir}/bin/pi","installed":"1.9.0","newest":"1.10.0","state":"behind","method":"npm","command":"npm install -g --prefix {real}/npm --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest","runs":true,"busy":0}}"#),
+            format!(r#"{{"profile":"opencode","program":"{dir}/bin/opencode","installed":"2.5.1","newest":"2.5.1","state":"current","method":"brew","command":"{real}/brew/bin/brew upgrade opencode","runs":true,"busy":0}}"#),
+            format!(r#"{{"profile":"pi","program":"{dir}/bin/pi","installed":"1.9.0","newest":"1.10.0","state":"behind","method":"npm","command":"{real}/npm/bin/npm install -g --prefix {real}/npm --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest","runs":true,"busy":0}}"#),
             format!(r#"{{"profile":"agy","program":"{dir}/bin/agy","installed":"1.6.0","state":"unknown","method":"own","command":"{dir}/bin/agy update","runs":true,"said":"{host} has no answer here.","busy":0}}"#),
         ]
     );
@@ -189,7 +190,7 @@ fn each_agent_is_told_with_the_newest_its_way_of_installing_brings_and_the_comma
             format!("Claude Code  2.1.352  2.1.360  {dir}/bin/claude update"),
             format!("Codex        0.178.0  0.179.0  {dir}/bin/codex update"),
             "OpenCode     2.5.1    current".to_owned(),
-            format!("Pi           1.9.0    1.10.0   npm install -g --prefix {real}/npm --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest"),
+            format!("Pi           1.9.0    1.10.0   {real}/npm/bin/npm install -g --prefix {real}/npm --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest"),
             format!("Antigravity  1.6.0    1.6.1    {dir}/bin/agy update"),
         ]
         .map(|line| line + "\n")
@@ -340,7 +341,12 @@ fn updatables() -> Moonship {
         real = std::fs::canonicalize(&ms.dir).unwrap().display(),
         cli = std::fs::canonicalize(&cli).unwrap().display(),
     );
-    write_program(&ms.dir.join("bin/npm"), npm.as_bytes());
+    write_program(&ms.dir.join("npm/bin/npm"), npm.as_bytes());
+    // Another npm and brew first on the PATH, as a login shell may put
+    // them: never the ones that keep these agents.
+    for decoy in ["npm", "brew"] {
+        write_program(&ms.dir.join("bin").join(decoy), format!("#!/bin/sh\necho \"decoy {decoy} $*\" >> \"$HOME/versions.log\"\nexit 9\n").as_bytes());
+    }
     ms
 }
 
@@ -485,7 +491,7 @@ fn all_updates_one_program_once_in_one_terminal_after_another() {
             "Updated to 0.179.0.".to_owned(),
             "Codex is now 0.179.0.".to_owned(),
             "Updating Pi from 1.9.0:".to_owned(),
-            format!("npm install -g --prefix {real}/npm --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest"),
+            format!("{real}/npm/bin/npm install -g --prefix {real}/npm --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest"),
             "changed 1 package".to_owned(),
             "Pi is now 1.10.0.".to_owned(),
             "Press Return to close.".to_owned(),
@@ -495,7 +501,7 @@ fn all_updates_one_program_once_in_one_terminal_after_another() {
     for updated in ["claude update", "codex update", "npm install"] {
         assert_eq!(ran.iter().filter(|line| line.starts_with(updated)).count(), 1, "{updated}: {ran:?}");
     }
-    assert!(ran.iter().all(|line| !line.starts_with("agy update") && !line.starts_with("opencode upgrade") && !line.starts_with("brew")), "{ran:?}");
+    assert!(ran.iter().all(|line| !line.starts_with("agy update") && !line.starts_with("opencode upgrade") && !line.starts_with("decoy")), "{ran:?}");
     // Then there is nothing left to do.
     assert_eq!(ok(&ms, &["agents", "update", "--all"]), "Every agent on this computer that Moonship can update is current.\n");
     // As the stand-ins told it, read anew in that Terminal.

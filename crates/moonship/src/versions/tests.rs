@@ -144,12 +144,20 @@ fn an_npm_global_is_updated_by_npm_in_its_prefix_where_the_person_may_write() {
     // Pi on this Mac, under Homebrew's Node: npm's, not Homebrew's.
     t.program("opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js", "echo 1.9.0");
     let program = t.link("opt/homebrew/bin/pi", "../lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-    let way = way::way(Agent::Pi, &program, None, &here(&home));
     let prefix = t.at("opt/homebrew");
-    assert_eq!((way.method, way.runs, &way.source), (Method::Npm, true, &Source::Npm("@earendil-works/pi-coding-agent")));
+    // Without the npm of its prefix, which keeps it, it is the person's to run.
+    let way = way::way(Agent::Pi, &program, None, &here(&home));
+    assert_eq!((way.method, way.runs, &way.source), (Method::Npm, false, &Source::Npm("@earendil-works/pi-coding-agent")));
     assert_eq!(
         words(&way),
         format!("npm install -g --prefix {} --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest", prefix.display())
+    );
+    let npm = t.program("opt/homebrew/bin/npm", "");
+    let way = way::way(Agent::Pi, &program, None, &here(&home));
+    assert_eq!((way.method, way.runs), (Method::Npm, true));
+    assert_eq!(
+        words(&way),
+        format!("{} install -g --prefix {} --allow-scripts=@earendil-works/pi-coding-agent @earendil-works/pi-coding-agent@latest", npm.display(), prefix.display())
     );
     // One only root may write to is the person's to run.
     std::fs::set_permissions(t.at("opt/homebrew/lib/node_modules"), std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -180,11 +188,13 @@ fn a_homebrew_keg_is_upgraded_by_brew_where_its_brew_is_there() {
     let program = t.link("opt/homebrew/bin/claude", &cask.to_string_lossy());
     let way = way::way(Agent::Claude, &program, None, &here(&home));
     assert_eq!((way.method, way.runs, words(&way), &way.source), (Method::Brew, false, "brew upgrade --cask claude-code".to_owned(), &Source::Cask("claude-code".into())));
-    t.program("opt/homebrew/bin/brew", "");
-    assert!(way::way(Agent::Claude, &program, None, &here(&home)).runs);
+    // Where it is there, the brew of its prefix: another may be first on the PATH.
+    let brew = t.program("opt/homebrew/bin/brew", "");
+    let way = way::way(Agent::Claude, &program, None, &here(&home));
+    assert_eq!((way.runs, words(&way)), (true, format!("{} upgrade --cask claude-code", brew.display())));
     let formula = t.program("opt/homebrew/Cellar/opencode/2.5.1/bin/opencode", "");
     let way = way::way(Agent::OpenCode, &t.link("opt/homebrew/bin/opencode", "../Cellar/opencode/2.5.1/bin/opencode"), None, &here(&home));
-    assert_eq!((way.method, way.runs, words(&way), &way.source), (Method::Brew, true, "brew upgrade opencode".to_owned(), &Source::Formula("opencode".into())));
+    assert_eq!((way.method, way.runs, words(&way), &way.source), (Method::Brew, true, format!("{} upgrade opencode", brew.display()), &Source::Formula("opencode".into())));
     assert!(formula.exists());
 }
 

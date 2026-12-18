@@ -220,15 +220,23 @@ pub fn way(agent: Agent, program: &Path, installed: Option<Version>, here: &Here
         if prefix.is_empty() || before.contains("/node_modules/") || before.contains("/mise/installs/") && !before.contains("/mise/installs/node/") {
             continue;
         }
-        let words = ["npm", "install", "-g", "--prefix", prefix, &format!("--allow-scripts={package}"), &format!("{package}@latest")];
-        // A prefix only root can write to needs a password: the person runs it.
-        let runs = crate::sys::writable(&Path::new(prefix).join("lib/node_modules"));
+        // The npm of that prefix, which keeps it: another found first on
+        // the PATH would be another Node's. A prefix only root can write to
+        // needs a password: the person runs it.
+        let npm = Path::new(prefix).join("bin/npm");
+        let ours = crate::sys::executable(&npm);
+        let npm = if ours { npm.to_string_lossy().into_owned() } else { "npm".to_owned() };
+        let words = [npm.as_str(), "install", "-g", "--prefix", prefix, &format!("--allow-scripts={package}"), &format!("{package}@latest")];
+        let runs = ours && crate::sys::writable(&Path::new(prefix).join("lib/node_modules"));
         return Way { method: Method::Npm, words: words.map(str::to_owned).to_vec(), env: Vec::new(), runs, source: Source::Npm(package) };
     }
-    // 7. A Homebrew keg, whose brew is there.
+    // 7. A Homebrew keg, by the brew of its prefix, where it is there: a
+    // computer may have two.
     if let Some((prefix, cask, name)) = keg(&real) {
-        let words = if cask { vec!["brew", "upgrade", "--cask", name] } else { vec!["brew", "upgrade", name] };
-        let runs = crate::sys::executable(&Path::new(prefix).join("bin/brew"));
+        let brew = Path::new(prefix).join("bin/brew");
+        let runs = crate::sys::executable(&brew);
+        let brew = if runs { brew.to_string_lossy().into_owned() } else { "brew".to_owned() };
+        let words = if cask { vec![brew.as_str(), "upgrade", "--cask", name] } else { vec![brew.as_str(), "upgrade", name] };
         let source = if cask { Source::Cask(name.to_owned()) } else { Source::Formula(name.to_owned()) };
         return Way { method: Method::Brew, words: words.into_iter().map(str::to_owned).collect(), env: Vec::new(), runs, source };
     }
