@@ -2072,8 +2072,25 @@ internal class ShotsTest : ProjectClient() {
      * did. */
     @Test fun profilesEarlier() {
         home()
-        openMain()
+        // No rings in its heading: an earlier computer says nothing of plans.
         val host = ui.runOnUiThread { fleet.saved.first() }
+        ui.onNodeWithTag("computer-" + host.id).assertExists()
+        Thread.sleep(1_500)
+        assertEquals(0, ui.onAllNodesWithTag("usage-rings").fetchSemanticsNodes().size)
+        capture("heading-earlier-$theme")
+        // A new workspace keeps 0.24's agent menu, without a chip of a profile or a picker.
+        press("new-workspace")
+        waitFor("sheet") { fleet.panel is StartForm }
+        tap("new-agent")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-terminal").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, ui.onAllNodesWithTag("picker-sheet").fetchSemanticsNodes().size)
+        Thread.sleep(500)
+        capture("new-workspace-earlier-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        Thread.sleep(300)
+        ui.runOnUiThread { fleet.home() }
+        waitFor("sheet put away") { fleet.panel !is StartForm }
+        openMain()
         press("workspace-new-tab")
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-agent-claude").fetchSemanticsNodes().isNotEmpty() }
         assertNull(ui.runOnUiThread { host.agentProfiles })
@@ -2332,6 +2349,46 @@ internal class ShotsTest : ProjectClient() {
         waitFor("the sheet put away") { ui.onAllNodesWithTag("chat-start-sheet").fetchSemanticsNodes().isEmpty() }
         Thread.sleep(500)
         capture("chat-chip-changed-$theme")
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+    }
+
+
+    /** The heading of a computer: rings of the plans read, in one capsule that opens Usage with each profile's windows, how
+     * old they are and why the others are left out; its refresh asks anew, past what the computer read a moment ago. */
+    @Test fun usageRings() {
+        val host = profiles()
+        plans27(host)
+        // The week of `claude@work` used more from now; the computer keeps what it read a moment ago until asked anew.
+        val set = computer(host, "sed -i '' 's/\"percent\":19/\"percent\":50/' ~/work-home/usage; echo set=$(grep -c '\"percent\":50' ~/work-home/usage)")
+        assertTrue(set, "set=1" in set)
+        ui.runOnUiThread { fleet.home() }
+        ui.waitUntil(20_000) { ui.onAllNodesWithTag("usage-rings").fetchSemanticsNodes().isNotEmpty() }
+        // In English the words; in another language their figures.
+        val en = context.resources.configuration.locales[0].language == "en"
+        ui.waitUntil(10_000) { told("usage-rings").contains(if (en) "Claude Code · Work, Week 81% left" else "81") }
+        assertTrue(told("usage-rings"), told("usage-rings").startsWith(if (en) "Claude Code, Week 24% left" else "Claude Code,"))
+        assertTrue(told("usage-rings"), "Pi" !in told("usage-rings"))
+        // As high as the heading was: the capsule does not make it taller.
+        assertTrue(part("usage-rings").height <= part("computer-" + host.id).height + 1f)
+        Thread.sleep(500)
+        capture("usage-heading-$theme")
+        tap("usage-rings")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("usage-sheet").fetchSemanticsNodes().isNotEmpty() }
+        for (id in listOf("claude", "claude@work", "codex")) ui.onNodeWithTag("usage-$id").assertExists()
+        ui.onNodeWithTag("usage-pi").assertDoesNotExist()
+        if (en) ui.onNodeWithTag("usage-left-out").assertTextEquals("Pi runs on its own key.")
+        else ui.onNodeWithTag("usage-left-out").assertExists()
+        if (en) ui.onNodeWithText("81% left").assertExists()
+        Thread.sleep(600)
+        capture("usage-sheet-$theme")
+        tap("usage-refresh")
+        ui.waitUntil(20_000) { ui.onAllNodesWithText(if (en) "50% left" else "50", substring = !en).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("usage-refresh").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(600)
+        capture("usage-refreshed-$theme")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("usage-sheet").fetchSemanticsNodes().isEmpty() }
+        ui.waitUntil(10_000) { told("usage-rings").contains(if (en) "Claude Code · Work, Week 50% left" else "50") }
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 }

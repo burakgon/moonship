@@ -42,4 +42,6 @@
     <string name="start_with">Neyle başlasın</string>
     <string name="picker_agent">Ajan</string>
     <string name="picker_terminal_only">Yalnızca Terminal</string>
+    <string name="usage">Kullanım</string>
+    <string name="usage_signed_out">%1$s için giriş yapılmadı.</string>
 </resources>

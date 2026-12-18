@@ -46,4 +46,6 @@
     <string name="start_with">Start with</string>
     <string name="picker_agent">Agent</string>
     <string name="picker_terminal_only">Terminal only</string>
+    <string name="usage">Usage</string>
+    <string name="usage_signed_out">%1$s is not signed in.</string>
 </resources>

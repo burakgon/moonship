@@ -228,6 +228,21 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, compact: Boolean, modifi
     LaunchedEffect(query.isNotEmpty(), askable) {
         if (query.isNotEmpty()) for (host in fleet.saved) if (host.conversations.able) host.conversations.freshen()
     }
+    // What each connected computer's plans have left: when the list comes on screen, when the app comes to the front, when a
+    // computer connects, and every five minutes while it is seen; never behind, never for a computer that is not connected.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val plannable = fleet.saved.filter { it.interactive && it.agentProfiles != null }.map { it.connectionId }
+    LaunchedEffect(plannable) {
+        if (plannable.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                kotlinx.coroutines.coroutineScope {
+                    for (host in fleet.saved) if (host.interactive && host.agentProfiles != null) launch { host.readPlans() }
+                }
+                kotlinx.coroutines.delay(300_000)
+            }
+        }
+    }
     // Why a conversation found here did not go on, for as long as the same words are there.
     val refusals = remember { mutableStateMapOf<String, ResumeNote>() }
     LaunchedEffect(query) { refusals.clear() }
@@ -839,6 +854,9 @@ private fun SearchField(fleet: Fleet, compact: Boolean, modifier: Modifier = Mod
 @Composable
 private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
     var menu by remember { mutableStateOf(false) }
+    var usage by remember { mutableStateOf(false) }
+    // The rings of its plans stand at its end, a press of their own, the heading no taller.
+    val ringed = host.interactive && UsageList.rings(host.agentProfiles.orEmpty(), host.plans).isNotEmpty()
     val allow = localNetwork()
     fun connect() {
         if (host.needsLogin) fleet.signIn(host) else allow { host.start() }
@@ -846,7 +864,7 @@ private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
     val compact = size === columnList
     Box(Modifier.padding(top = 10.dp)) {
         Row(Modifier.fillMaxWidth().combinedClickable(onClick = { menu = true }, onLongClick = { menu = true })
-            .heightIn(min = 34.dp).padding(start = 20.dp, end = if (host.interactive || host.connecting) 20.dp else 8.dp)
+            .heightIn(min = 34.dp).padding(start = 20.dp, end = if (ringed) 12.dp else if (host.interactive || host.connecting) 20.dp else 8.dp)
             .testTag("computer-" + host.id),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(host.profile.name, Modifier.widthIn(max = 220.dp).semantics { heading() }, fontWeight = FontWeight.SemiBold,
@@ -856,6 +874,7 @@ private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
                     val online = t(R.string.online)
                     Box(Modifier.size(7.dp).background(ink.good, CircleShape).semantics { contentDescription = online })
                     Spacer(Modifier.weight(1f))
+                    HeadingRings(host, usage) { usage = true }
                 }
                 host.connecting -> {
                     CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = ink.muted)
@@ -882,6 +901,7 @@ private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
             MenuChoice(R.string.computer_details) { menu = false; fleet.open(Panel.Manage(host)) }
         }
     }
+    if (usage) UsageSheet(host) { usage = false }
 }
 
 @Composable
