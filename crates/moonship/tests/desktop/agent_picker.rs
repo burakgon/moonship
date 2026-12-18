@@ -48,7 +48,7 @@ fn reads(app: &mut App, start: &str, end: &str) {
 }
 
 /// What is chosen, as the picker says it: a profile, a model, an effort,
-/// `-` for none, and the arguments.
+/// `-` for none.
 #[track_caller]
 fn chosen(app: &mut App, said: &str) {
     reads(app, "picker-chosen ", &format!("picker-chosen {said}"));
@@ -91,7 +91,7 @@ fn choose(app: &mut App, chosen: &str) {
 }
 
 #[test]
-fn choosing_an_account_its_model_and_effort_and_this_starts_arguments_with_keys_and_presses() {
+fn choosing_a_profile_its_model_and_effort_with_keys_and_presses() {
     let host = Client::new();
     let mut app = window(&host);
     choose(&mut app, "claude@work claude-haiku-5-5 high");
@@ -104,19 +104,19 @@ fn choosing_an_account_its_model_and_effort_and_this_starts_arguments_with_keys_
     // two to a point.
     let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     assert_eq!(card[..3], [300, 452, 1280], "{card:?}");
-    // Its model and effort columns, from what is chosen; this start's
-    // arguments follow its own.
+    // Its model and effort columns, from what is chosen; under them what
+    // it starts with besides.
     until(|| column(&mut app, "model").first().map(String::as_str) == Some("Default"));
     assert!(column(&mut app, "model").contains(&"*Haiku 5.5".to_owned()), "{:?}", column(&mut app, "model"));
     assert!(column(&mut app, "effort").contains(&"*High".to_owned()), "{:?}", column(&mut app, "effort"));
-    reads(&mut app, "picker-arguments field ", " |  | after --chrome");
-    chosen(&mut app, "claude@work claude-haiku-5-5 high | ");
+    reads(&mut app, "picker-starts line ", " whole | --chrome |  | --chrome");
+    chosen(&mut app, "claude@work claude-haiku-5-5 high");
     // ↓ highlights the next account, which starts as it is set up; ↑ comes
     // back to Work as it is set up.
     send_key(&mut app, DOWN, 0);
-    chosen(&mut app, "codex - - | ");
+    chosen(&mut app, "codex - -");
     send_key(&mut app, UP, 0);
-    chosen(&mut app, "claude@work claude-haiku-5-5 high | ");
+    chosen(&mut app, "claude@work claude-haiku-5-5 high");
     // → moves to the models, where ↑ chooses the one above; ← goes back.
     send_key(&mut app, RIGHT, 0);
     see(&mut app, "\npicker-keys model\n");
@@ -127,32 +127,24 @@ fn choosing_an_account_its_model_and_effort_and_this_starts_arguments_with_keys_
     assert!(!line(&mut app, "picker-chosen ").contains(" claude-haiku-5-5 "), "{}", app.scene());
     send_key(&mut app, LEFT, 0);
     see(&mut app, "\npicker-keys agent\n");
-    // Tab goes to the arguments, where what is typed is this start's; Esc
-    // goes back to the list, and Tab and Tab there and back.
-    send_key(&mut app, TAB, 0);
-    see(&mut app, "\npicker-keys arguments\n");
-    app.ask("commit --verbose");
-    reads(&mut app, "picker-chosen ", " | --verbose");
-    send_key(&mut app, ESCAPE, 0);
-    see(&mut app, "\npicker-keys agent\n");
-    send_key(&mut app, TAB, 0);
+    // Nothing is typed but what is looked for: Tab leaves the keys where
+    // they are.
     send_key(&mut app, TAB, 0);
     see(&mut app, "\npicker-keys agent\n");
+    assert!(line(&mut app, "picker-find field ").ends_with(" focused | "), "{}", app.scene());
     // A press on a row chooses it and stays; on the shell, the other
-    // columns are empty.
+    // columns are empty, and so is the line under them.
     app.pick("Terminal only");
-    chosen(&mut app, "- - - | ");
-    assert!(column(&mut app, "model").is_empty() && !app.scene().contains("\npicker-arguments "), "{}", app.scene());
-    // What was typed for this start stays in its field for the account
-    // chosen next.
+    chosen(&mut app, "- - -");
+    assert!(column(&mut app, "model").is_empty() && !app.scene().contains("\npicker-starts ") && !app.scene().contains("\nbutton picker-edit "), "{}", app.scene());
     app.pick("Claude Code · Work");
-    chosen(&mut app, "claude@work claude-haiku-5-5 high | --verbose");
+    chosen(&mut app, "claude@work claude-haiku-5-5 high");
     // A press on an effort chooses it, and stays.
     let low = app.scene().lines().find(|line| line.starts_with("picker-effort ") && line.ends_with(" Low")).unwrap_or_default().to_owned();
     let r: Vec<i32> = low.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     assert_eq!(r.len(), 4, "{}", app.scene());
     app.ask(&format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2));
-    chosen(&mut app, "claude@work claude-haiku-5-5 low | --verbose");
+    chosen(&mut app, "claude@work claude-haiku-5-5 low");
     see(&mut app, "\nagent-picker choose ");
     // Return closes it, Esc too, and a press outside it.
     send_key(&mut app, RETURN, 0);
@@ -161,9 +153,74 @@ fn choosing_an_account_its_model_and_effort_and_this_starts_arguments_with_keys_
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     choose(&mut app, "-");
-    chosen(&mut app, "- - - | ");
+    chosen(&mut app, "- - -");
     app.ask("click 20 780");
     until(|| !app.scene().contains("\nagent-picker "));
+}
+
+/// Two more profiles: Long, whose arguments are longer than the line has
+/// room for, with two variables; and Keys, with a variable alone.
+const LONG: &str = "--add-dir '/a b' --add-dir /srv/shared/projects/orbit --append-system-prompt 'keep every answer short' --verbose";
+
+fn long_and_keys(host: &Client) {
+    let mut file = std::fs::read_to_string(host.0.join("config/profiles")).unwrap();
+    file.push_str(&format!("\n[claude@long]\nname = Long\narguments = {LONG}\nenvironment = HTTPS_PROXY=http://proxy:8080 NOTE=x\n\n[codex@keys]\nname = Keys\nenvironment = OPENAI_BASE_URL=http://localhost:1234\n"));
+    std::fs::write(host.0.join("config/profiles"), file).unwrap();
+}
+
+#[test]
+fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doors_open_agents_on_it() {
+    let host = Client::new();
+    let mut app = window(&host);
+    long_and_keys(&host);
+    choose(&mut app, "claude@work claude-haiku-5-5 high");
+    until(|| rows(&mut app).iter().any(|row| row == "Codex · Keys"));
+    // Work: its arguments in a word, whole; at the end of the line Edit
+    // profile…, and the agent column ends in New profile….
+    reads(&mut app, "picker-starts line ", " whole | --chrome |  | --chrome");
+    assert!(line(&mut app, "button picker-edit ").ends_with(" Edit profile…"), "{}", app.scene());
+    assert!(line(&mut app, "button picker-add ").ends_with(" New profile…"), "{}", app.scene());
+    // Long: its arguments cut where the line ends, quietly two variables
+    // after them; the tip says all of it.
+    app.pick("Claude Code · Long");
+    reads(&mut app, "picker-starts line ", &format!(" | · 2 variables | {LONG} / Variables: HTTPS_PROXY, NOTE"));
+    assert!(line(&mut app, "picker-starts line ").contains(&format!(" cut | {LONG} | ")), "{}", app.scene());
+    let starts = rect_after_words(&line(&mut app, "picker-starts line "), 2);
+    let edit = rect_after_words(&line(&mut app, "button picker-edit "), 2);
+    assert!(inside(edit, starts) && edit[0] + edit[2] > starts[0] + starts[2] - 2 * 16, "{edit:?} at the end of {starts:?}");
+    // Codex: nothing extra; Keys: one variable and no arguments.
+    app.pick("Codex");
+    reads(&mut app, "picker-starts line ", " none |  | nothing extra | ");
+    app.pick("Codex · Keys");
+    reads(&mut app, "picker-starts line ", " none |  | 1 variable | Variables: OPENAI_BASE_URL");
+    // Over the words the pointer stays an arrow; over Edit profile… it is
+    // a hand. Nothing in the line takes a key.
+    app.pick("Claude Code · Long");
+    reads(&mut app, "picker-starts line ", " NOTE");
+    let [x, y, _, h] = rect_after_words(&line(&mut app, "picker-starts line "), 2);
+    app.ask(&format!("mouse move 0 {} {}", x + 2 * 40, y + h / 2));
+    assert_eq!(app.ask("pointer").trim(), "ok arrow");
+    let [x, y, w, h] = rect_after_words(&line(&mut app, "button picker-edit "), 2);
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    assert_eq!(app.ask("pointer").trim(), "ok link");
+    // Edit profile… opens the Agents page on Long, the caret at the end of
+    // its Arguments, the picker gone.
+    app.click("button picker-edit");
+    see(&mut app, "\nagents page ");
+    until(|| line(&mut app, "agents-account local.claude@long ").contains(" chosen | "));
+    let field = line(&mut app, "agents-field arguments ");
+    assert!(field.contains(" focused") && field.ends_with(&format!(" | {LONG}")), "{}", app.scene());
+    assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
+    // Esc leaves the field, and then the page.
+    until(|| {
+        send_key(&mut app, ESCAPE, 0);
+        !app.scene().contains("\nagents page ")
+    });
+    // New profile… opens its form for the agent highlighted: Codex.
+    choose(&mut app, "codex@keys - -");
+    app.click("button picker-add");
+    see(&mut app, "\nagents page ");
+    reads(&mut app, "agents-select add ", " | Codex");
 }
 
 #[test]
@@ -193,7 +250,7 @@ fn typing_finds_accounts_and_models_by_letters_in_order_and_return_chooses_the_f
     until(|| rows(&mut app).get(1).is_some_and(|row| row.starts_with('*')));
     // Return chooses it, and the columns show again, the field empty.
     send_key(&mut app, RETURN, 0);
-    chosen(&mut app, "claude@work claude-haiku-5-5 high | ");
+    chosen(&mut app, "claude@work claude-haiku-5-5 high");
     rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal only"]);
     see(&mut app, "\npicker-keys model\n");
     reads(&mut app, "picker-find field ", " focused | ");
@@ -401,7 +458,7 @@ fn inside(r: [i32; 4], within: [i32; 4]) -> bool {
 /// the card, and each of its middle inside what scrolls.
 #[track_caller]
 fn told_through(app: &mut App, size: [i32; 2]) -> (std::collections::BTreeSet<String>, bool) {
-    const MIDDLE: [&str; 5] = ["pick ", "picker-model ", "picker-effort ", "button picker-add ", "picker-arguments field "];
+    const MIDDLE: [&str; 6] = ["pick ", "picker-model ", "picker-effort ", "button picker-add ", "picker-starts line ", "button picker-edit "];
     const FOOT: [&str; 4] = ["button picker-open ", "button picker-agents ", "picker-open-as ", "picker-find field "];
     let mut told = std::collections::BTreeSet::new();
     let mut scrolled = None;
@@ -494,17 +551,21 @@ fn in_a_window_700_wide_or_500_high_or_lower_the_picker_lies_inside_it_in_each_u
             let (told, scrolled) = told_through(&mut app, [2 * wide, 2 * high]);
             assert_eq!(&told, all, "{use_} in {wide}×{high}");
             assert!(scrolled || high > 340, "{use_} in {wide}×{high}");
-            // Scrolled back to its top, Tab brings the arguments in sight.
+            // Scrolled to its end, past the row highlighted, the arrows
+            // bring the row they reach in sight.
             if *use_ == "choose" && scrolled {
                 let band = rect_after_words(&line(&mut app, "picker-scroll "), 2);
-                app.ask(&format!("wheel {} {} 50", band[0] + band[2] / 2, band[1] + band[3] / 2));
-                until(|| line(&mut app, "picker-scroll ").split(' ').nth(1) == Some("0") && !app.scene().contains("\npicker-arguments "));
-                send_key(&mut app, TAB, 0);
-                see(&mut app, "\npicker-arguments field ");
-                // Esc back to the list brings its highlighted row in sight.
-                send_key(&mut app, ESCAPE, 0);
-                see(&mut app, "\npicker-keys agent\n");
-                until(|| rows(&mut app).iter().any(|row| row.starts_with('*')));
+                app.ask(&format!("wheel {} {} -50", band[0] + band[2] / 2, band[1] + band[3] / 2));
+                until(|| {
+                    let scroll = line(&mut app, "picker-scroll ");
+                    scroll.split(' ').nth(1) == scroll.split(' ').nth(7) && app.scene().contains("\npicker-starts ")
+                });
+                if !rows(&mut app).iter().any(|row| row.starts_with('*')) {
+                    send_key(&mut app, DOWN, 0);
+                    send_key(&mut app, UP, 0);
+                    see(&mut app, "\npicker-keys agent\n");
+                    until(|| rows(&mut app).iter().any(|row| row.starts_with('*')));
+                }
             }
             maybe_save_frame(&mut app, &host.0, &format!("small-{}-{wide}x{high}", use_.replace(' ', "-")));
             close_use(&mut app, use_);

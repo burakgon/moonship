@@ -624,7 +624,7 @@ mod tests {
 
     fn profile(id: &str, agent: Agent, name: &str) -> Profile {
         let title = if name.is_empty() { agent.title().to_owned() } else { format!("{} · {name}", agent.title()) };
-        Profile { id: id.into(), agent, title, name: name.into(), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new() }
+        Profile { id: id.into(), agent, title, name: name.into(), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new(), environment: vec![] }
     }
 
     fn left(windows: &[(Kind, &str, f32)], show: Option<usize>) -> Told {

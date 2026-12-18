@@ -10,8 +10,8 @@
 //! - **choose**, from the composer of new work:
 //!   `Viewer::choose_agent(view, &connection, composer, chosen)` opens it
 //!   under the rectangle `composer`, as wide, with what is chosen now
-//!   (`Chosen`: a profile's id or none for the shell, a model, an effort,
-//!   the extra arguments of this start). Each change comes back at once,
+//!   (`Chosen`: a profile's id or none for the shell, a model, an effort).
+//!   Each change comes back at once,
 //!   whole, through `Viewer::agent_chosen(view, &chosen)`
 //!   (`app/window/agent_chosen.rs`), whose body the page fills in. It closes
 //!   by Return, Esc or a press outside; nothing chosen is lost by that.
@@ -19,8 +19,8 @@
 //!   `Viewer::open_agent_picker(view)` opens it slim under the "+", on the
 //!   account started last, with what else a tab can be first. A press on an
 //!   account opens it as it starts; its › or → widens it with the model and
-//!   effort columns and this start's arguments, where Return or Open opens
-//!   it with what they say. What is opened comes back as `Outcome::Open`,
+//!   effort columns, where Return or Open opens it with what they say.
+//!   What is opened comes back as `Outcome::Open`,
 //!   which the window starts through its opening job; a Terminal, a
 //!   resumed conversation and a browser as their commands.
 //! - **fixed**, from the model chip of a chat that runs:
@@ -30,6 +30,12 @@
 //!   as `Outcome::Talk`, which goes to the chat as its menu's did; a model
 //!   leaves it open, an effort closes it. It goes for good once that chat
 //!   is not the one in front.
+//!
+//! Nothing is typed in it but what is looked for. Wide, a line under the
+//! model and effort says what else the profile starts with, its arguments
+//! and how many variables, and its "Edit profile…" opens the Agents page on
+//! that profile (`Outcome::Arguments`); "New profile…", the last row, its
+//! form for the agent highlighted (`Outcome::AddAccount`).
 //!
 //! In every use it lies inside the window: on its side of what opened it
 //! where it fits there, else on the other side, else over the main area
@@ -56,8 +62,8 @@ use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers}
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, mpsc};
 
-/// What is chosen: an account, the model and effort it starts with this
-/// time, and what is added to its command this time.
+/// What is chosen: a profile, and the model and effort it starts with this
+/// time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Chosen {
     /// A profile, by its id; on a computer of before profiles, the agent's
@@ -67,8 +73,8 @@ pub struct Chosen {
     /// an effort, none for the model's own.
     pub model: String,
     pub effort: String,
-    /// One line, as it was typed: the computer that runs the agent splits
-    /// it.
+    /// What is added to its command this time, one line: never anything
+    /// from the picker, where a profile starts with its own alone.
     pub arguments: String,
 }
 
@@ -100,8 +106,8 @@ impl Offers {
 /// Where it is opened, and so what it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
-    /// Under the composer of new work: an account, a model and an effort
-    /// to start with, and arguments for this start.
+    /// Under the composer of new work: a profile, a model and an effort
+    /// to start with.
     Choose,
     /// Under "+": what a new tab can be, slim, or wide with the columns of
     /// the account highlighted.
@@ -206,8 +212,11 @@ pub enum Outcome {
     OpenAs(bool),
     /// The Agents card, where accounts are set up.
     Agents,
-    /// Its form that adds an account.
+    /// Its form that makes a profile, for the agent highlighted.
     AddAccount,
+    /// The Agents page on the profile highlighted, the caret in its
+    /// Arguments field: "Edit profile…".
+    Arguments,
     /// The chat's option of that id takes that value; and whether that
     /// was the last step, which closes it.
     Talk(String, String, bool),
@@ -365,6 +374,34 @@ const LEAST: f64 = 262.;
 /// The fewest rows the model and effort columns keep room for.
 const OPTIONS: usize = 4;
 
+/// The pointer over a part.
+fn pointer_of(part: Option<&Part>) -> Pointer {
+    match part {
+        Some(Part::Find) => Pointer::Text,
+        Some(Part::Starts) | None => Pointer::Arrow,
+        Some(_) => Pointer::Link,
+    }
+}
+
+/// The words of the line that says what a profile starts with besides.
+const STARTS: &str = "Starts with";
+const EDIT: &str = "Edit profile…";
+/// The last row of the agent column.
+const NEW: &str = "New profile…";
+
+/// That line, laid out: its label; the profile's arguments, and whether
+/// they are cut there; what follows them quietly, the variables or
+/// "nothing extra"; and whether a chat starts without the arguments.
+struct StartsWith {
+    label: Rect,
+    own: String,
+    own_rect: Rect,
+    cut: bool,
+    after: String,
+    after_rect: Rect,
+    chat: bool,
+}
+
 /// What a press finds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
@@ -375,7 +412,10 @@ enum Part {
     Found(usize),
     Model(String),
     Effort(String),
-    Arguments,
+    /// What the profile starts with besides, whose tip says all of it; and
+    /// "Edit profile…".
+    Starts,
+    Edit,
     Add,
     Agents,
     OpenAs(bool),
@@ -409,8 +449,10 @@ struct Layout {
     add: Option<Rect>,
     models: Vec<(Choice, Rect)>,
     efforts: Vec<(Choice, Rect)>,
-    /// The line for this start's arguments, and its field.
-    arguments: Option<(Rect, Rect)>,
+    /// The line that says what the profile starts with, and its "Edit
+    /// profile…".
+    starts: Option<Rect>,
+    edit: Option<Rect>,
     /// What typing found, in place of the columns, and how many rows of
     /// it there is room for.
     found: Vec<(usize, Rect)>,
@@ -438,10 +480,7 @@ impl Layout {
         self.rows.iter_mut().for_each(|(_, r)| by(r));
         self.rules.iter_mut().for_each(by);
         self.models.iter_mut().chain(self.efforts.iter_mut()).for_each(|(_, r)| by(r));
-        if let Some((line, field)) = &mut self.arguments {
-            by(line);
-            by(field);
-        }
+        self.starts.iter_mut().chain(self.edit.as_mut()).for_each(by);
     }
 
     /// Whether a part of the middle is in sight whole.
@@ -471,13 +510,8 @@ pub struct AgentPicker {
     found: Vec<Found>,
     found_at: usize,
     found_top: usize,
-    arguments: TextField,
-    /// The caret is in the field of arguments.
-    in_arguments: bool,
     /// Agents open as chats, where they can be.
     chat: bool,
-    /// What was wrong with a start, in words.
-    problem: Option<String>,
     hover: Option<Part>,
     /// The profiles as the computer tells them now: asked as it opens.
     asked: Option<mpsc::Receiver<Option<Vec<Profile>>>>,
@@ -511,7 +545,6 @@ impl AgentPicker {
             Some(id) => this.row_of(id).unwrap_or(Row::Shell),
         };
         (this.model, this.effort) = (chosen.model.clone(), chosen.effort.clone());
-        this.arguments = TextField::new(chosen.arguments.clone(), false);
         this.ask_profiles(view);
         this.ask(view);
         this
@@ -550,10 +583,7 @@ impl AgentPicker {
             found: vec![],
             found_at: 0,
             found_top: 0,
-            arguments: TextField::default(),
-            in_arguments: false,
             chat: false,
-            problem: None,
             hover: None,
             asked: None,
             held: RefCell::new(None),
@@ -862,14 +892,12 @@ impl AgentPicker {
 
     /// All that is chosen now.
     pub fn chosen(&self) -> Chosen {
-        let arguments = if self.takes_arguments() { self.arguments.value.trim().to_owned() } else { String::new() };
-        Chosen { profile: self.id_of(self.at), model: self.model.clone(), effort: self.effort.clone(), arguments }
+        Chosen { profile: self.id_of(self.at), model: self.model.clone(), effort: self.effort.clone(), arguments: String::new() }
     }
 
-    /// Whether the account highlighted takes arguments of this start: a
-    /// chat takes them of Claude Code alone.
-    fn takes_arguments(&self) -> bool {
-        let Some(profile) = self.account(self.at) else { return false };
+    /// Whether a profile starts with its arguments: a chat of Claude Code
+    /// alone does, of the agents that open as chats under "+".
+    fn takes_arguments(&self, profile: &Profile) -> bool {
         !(self.opens() && self.as_chat(profile) && profile.agent != Agent::Claude)
     }
 
@@ -884,7 +912,6 @@ impl AgentPicker {
             return;
         }
         self.at = row;
-        self.problem = None;
         self.at_set_up();
         if !matches!(row, Row::Account(_)) {
             self.column = Column::Agent;
@@ -978,31 +1005,17 @@ impl AgentPicker {
             Row::Resume => Outcome::Command(Command::ResumeConversation),
             Row::Browser => Outcome::Command(Command::BrowserTab),
             Row::Agent(agent) => Outcome::Agent(agent),
-            Row::Account(_) => match self.start() {
-                Ok(start) => Outcome::Open(start),
-                Err(problem) => {
-                    self.problem = Some(problem);
-                    Outcome::Stay
-                }
-            },
+            Row::Account(_) => self.start().map_or(Outcome::Stay, Outcome::Open),
         }
     }
 
     /// The start of the account highlighted: as a chat where agents open
-    /// so and it can be one; with the model and effort chosen, and, wide,
-    /// this start's arguments, which are checked here as its computer
-    /// would check them.
-    fn start(&self) -> Result<Start, String> {
-        let profile = self.account(self.at).ok_or_else(String::new)?;
+    /// so and it can be one; with the model and effort chosen. What else
+    /// it starts with is the profile's own.
+    fn start(&self) -> Option<Start> {
+        let profile = self.account(self.at)?;
         let chat = self.as_chat(profile);
-        let typed = if self.columns() && self.takes_arguments() { self.arguments.value.trim() } else { "" };
-        if crate::settings::words(typed).is_none() {
-            return Err("A quote is left open.".to_owned());
-        }
-        if !typed.is_empty() {
-            crate::profiles::check(profile.agent, "arguments", typed)?;
-        }
-        Ok(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &self.model, &self.effort, typed) })
+        Some(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &self.model, &self.effort, "") })
     }
 
     /// The start of an account as it is set up, as a press on its row
@@ -1124,12 +1137,14 @@ impl AgentPicker {
             };
             let effort = Rect { x: x + wide - px(EFFORT), y, width: px(EFFORT), height: high };
             let model = Rect { x, y, width: effort.x - x, height: high };
+            // What the profile starts with besides, and "Edit profile…"
+            // at its end, its words twelve points from it.
             let line = Rect { x, y: y + high, width: wide, height: px(ARGUMENTS) };
-            let label = px(Style::Message.wide("Extra arguments"));
-            let own = self.own_arguments().map_or(0, |own| px(Style::Note.wide("after ") + Style::Code.wide(&own)) + px(10.));
-            let input = Rect { x: line.x + px(16.) + label + px(10.), y: line.y + (line.height - px(26.)) / 2, width: 0, height: px(26.) };
-            let input = Rect { width: (line.x + line.width - px(12.) - own - input.x).max(px(40.)), ..input };
-            layout.arguments = Some((line, input));
+            layout.starts = Some(line);
+            if self.account(self.at).is_some() {
+                let words = px(Style::Message.wide(EDIT)) + 1;
+                layout.edit = Some(Rect { x: line.x + line.width - px(12. + 10.) - words, y: line.y + (line.height - px(26.)) / 2, width: words + px(20.), height: px(26.) });
+            }
             let fit = |column: Rect, choices| option_rows(column, choices, scale).into_iter().filter(|(_, r)| r.y + r.height <= column.y + column.height).collect();
             layout.models = fit(model, self.model_choices());
             layout.efforts = fit(effort, self.effort_choices());
@@ -1242,9 +1257,40 @@ impl AgentPicker {
         most.min(9)
     }
 
-    /// The highlighted account's own arguments, which this start's follow.
-    fn own_arguments(&self) -> Option<String> {
-        self.account(self.at).map(|profile| profile.arguments.trim().to_owned()).filter(|own| !own.is_empty())
+    /// What the line under the model and effort says the profile
+    /// highlighted starts with: where its arguments go, cut to there; and
+    /// after them, or alone, how many variables, or "nothing extra".
+    fn starts_with(&self, layout: &Layout, scale: f64) -> Option<StartsWith> {
+        let px = |n: f64| (n * scale).round() as i32;
+        let (profile, line) = (self.account(self.at)?, layout.starts?);
+        let label = Rect { x: line.x + px(16.), width: px(Style::Message.wide(STARTS)) + 1, ..line };
+        let x = label.x + label.width + px(10.);
+        let stop = layout.edit.map_or(line.x + line.width - px(12.), |edit| edit.x);
+        let own = profile.arguments.trim().to_owned();
+        let count = profile.environment.len();
+        let mut more = match count {
+            0 => String::new(),
+            1 => "1 variable".to_owned(),
+            n => format!("{n} variables"),
+        };
+        if own.is_empty() && more.is_empty() {
+            more = "nothing extra".to_owned();
+        }
+        let chat = !self.takes_arguments(profile);
+        if chat && !own.is_empty() {
+            more = [more.as_str(), "not in a chat"].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
+        }
+        let after = if own.is_empty() || more.is_empty() { more.clone() } else { format!("· {more}") };
+        let after_wide = if after.is_empty() { 0 } else { px(Style::Message.wide(&after)) + 1 };
+        let gap = if own.is_empty() || after.is_empty() { 0 } else { px(6.) };
+        let own_wide = if own.is_empty() { 0 } else { px(Style::Code.wide(&own)) + 1 };
+        // Where both do not fit, the arguments keep half the room at the
+        // least, and what follows is cut instead.
+        let all = (stop - x).max(0);
+        let room = (all - gap - after_wide).max(own_wide.min(all / 2));
+        let own_rect = Rect { x, width: own_wide.min(room), ..line };
+        let after_rect = Rect { x: own_rect.x + own_rect.width + gap, width: after_wide.min(stop - own_rect.x - own_rect.width - gap).max(0), ..line };
+        Some(StartsWith { label, cut: own_wide > room, own, own_rect, after, after_rect, chat })
     }
 
     /// Where the › of a row is, under "+", where it shows: on the row
@@ -1298,11 +1344,43 @@ impl AgentPicker {
         if layout.add.is_some_and(|r| r.contains(x, y)) {
             return Some(Part::Add);
         }
-        layout.arguments.filter(|(_, field)| field.contains(x, y) && self.takes_arguments()).map(|_| Part::Arguments)
+        if layout.edit.is_some_and(|r| r.contains(x, y)) {
+            return Some(Part::Edit);
+        }
+        layout.starts.filter(|r| r.contains(x, y) && self.account(self.at).is_some()).map(|_| Part::Starts)
+    }
+
+    /// The pointer where it rests: a bar in the search, a hand on what a
+    /// press does something with.
+    pub fn pointer(&self, x: f64, y: f64, size: (usize, usize), scale: f64) -> Pointer {
+        let layout = self.lay_out(size, scale);
+        pointer_of(self.part_at(&layout, x, y, scale).as_ref())
+    }
+
+    /// What the tip says where the pointer rests: all the profile starts
+    /// with besides, where the line says it short; where "Edit profile…"
+    /// leads.
+    pub fn tip(&self, x: f64, y: f64, size: (usize, usize), scale: f64) -> Option<String> {
+        if self.use_ == Use::Fixed || self.finding() {
+            return None;
+        }
+        let layout = self.lay_out(size, scale);
+        match self.part_at(&layout, x, y, scale)? {
+            Part::Edit => Some("Opens this profile in Agents".to_owned()),
+            Part::Starts => {
+                let profile = self.account(self.at)?;
+                let own = profile.arguments.trim();
+                let names = (!profile.environment.is_empty()).then(|| format!("Variables: {}", profile.environment.join(", ")));
+                let chat = (!own.is_empty() && !self.takes_arguments(profile)).then(|| format!("A chat with {} takes no arguments: open it in a Terminal to use them.", profile.agent.title()));
+                let said: Vec<String> = [(!own.is_empty()).then(|| own.to_owned()), names, chat].into_iter().flatten().collect();
+                (!said.is_empty()).then(|| said.join("\n"))
+            }
+            _ => None,
+        }
     }
 
     pub fn select_all(&mut self) {
-        if self.in_arguments { self.arguments.select_all() } else { self.find.select_all() }
+        self.find.select_all();
     }
 
     /// The columns the arrows move between.
@@ -1383,11 +1461,6 @@ impl AgentPicker {
             Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Copy if self.use_ == Use::Fixed => Outcome::Stay,
             Event::Text(words) | Event::Paste(words) => {
                 let pasted = matches!(event, Event::Paste(_));
-                if self.in_arguments {
-                    self.arguments.clear_composing();
-                    self.problem = None;
-                    return if self.arguments.insert(words, pasted) { self.changed() } else { Outcome::Stay };
-                }
                 self.find.clear_composing();
                 if self.find.insert(words, pasted) {
                     self.refind();
@@ -1395,14 +1468,12 @@ impl AgentPicker {
                 Outcome::Stay
             }
             Event::Marked { text, selected } => {
-                let field = if self.in_arguments { &mut self.arguments } else { &mut self.find };
-                field.composing.clone_from(text);
-                field.composing_cursor = *selected;
+                self.find.composing.clone_from(text);
+                self.find.composing_cursor = *selected;
                 Outcome::Stay
             }
             Event::Copy => {
-                let field = if self.in_arguments { &self.arguments } else { &self.find };
-                if let Some(words) = field.selected_text() {
+                if let Some(words) = self.find.selected_text() {
                     let _ = view.set_pasteboard_text(words);
                 }
                 Outcome::Stay
@@ -1417,14 +1488,13 @@ impl AgentPicker {
     }
 
     /// Scrolls the middle, where it scrolls, so that what the keys are on
-    /// is in sight whole: the field of arguments, the row highlighted, or
-    /// the value that holds in the column the arrows move in.
+    /// is in sight whole: the row highlighted, or the value that holds in
+    /// the column the arrows move in.
     fn reveal(&self, size: (usize, usize), scale: f64) {
         let layout = self.lay_out(size, scale);
         let Some(band) = layout.band else { return };
         let holding = |choices: &[(Choice, Rect)]| choices.iter().find(|(choice, _)| choice.holds).map(|(_, r)| *r);
         let target = match self.column {
-            _ if self.in_arguments => layout.arguments.map(|(line, _)| line),
             Column::Agent => layout.rows.iter().find(|(row, _)| *row == self.at).map(|(_, r)| *r),
             Column::Model => holding(&layout.models),
             Column::Effort => holding(&layout.efforts),
@@ -1445,12 +1515,10 @@ impl AgentPicker {
             return self.key_held(key);
         }
         if key.composing {
-            let field = if self.in_arguments { &mut self.arguments } else { &mut self.find };
-            let changed = field.edit_key(view, key);
-            if changed && !self.in_arguments {
+            if self.find.edit_key(view, key) {
                 self.refind();
             }
-            return if changed && self.in_arguments { self.changed() } else { Outcome::Stay };
+            return Outcome::Stay;
         }
         let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
         const TAB: u16 = 0x30;
@@ -1462,21 +1530,6 @@ impl AgentPicker {
         const DOWN: u16 = 0x7d;
         const UP: u16 = 0x7e;
         let returned = matches!(key.code, RETURN | ENTER) && !key.repeat;
-        if self.in_arguments {
-            return match key.code {
-                ESCAPE | TAB if !key.repeat => {
-                    self.in_arguments = false;
-                    Outcome::Stay
-                }
-                _ if returned && self.opens() => self.open_at(),
-                _ if returned => Outcome::Close,
-                _ if self.arguments.edit_key(view, key) => {
-                    self.problem = None;
-                    self.changed()
-                }
-                _ => Outcome::Stay,
-            };
-        }
         if self.finding() {
             return match (key.code, held) {
                 (UP | DOWN, 0) => {
@@ -1522,13 +1575,8 @@ impl AgentPicker {
                 self.column = columns[(at + by).clamp(0, columns.len() as isize - 1) as usize];
                 Outcome::Stay
             }
-            (TAB, _) => {
-                if self.offers.profiles.is_some() && self.takes_arguments() {
-                    self.widen(true);
-                    self.in_arguments = true;
-                }
-                Outcome::Stay
-            }
+            // Nothing is typed but what is looked for.
+            (TAB, _) => Outcome::Stay,
             _ if returned && self.opens() => self.open_at(),
             (RETURN | ENTER | ESCAPE, _) if !key.repeat => Outcome::Close,
             // Held to clear what was typed, it stops at nothing.
@@ -1572,11 +1620,7 @@ impl AgentPicker {
         let part = self.part_at(layout, mouse.x, mouse.y, scale);
         match mouse.kind {
             MouseKind::Moved => {
-                window::set_pointer(match &part {
-                    Some(Part::Find | Part::Arguments) => Pointer::Text,
-                    Some(_) => Pointer::Link,
-                    None => Pointer::Arrow,
-                });
+                window::set_pointer(pointer_of(part.as_ref()));
                 self.hover = part;
                 Outcome::Stay
             }
@@ -1603,18 +1647,11 @@ impl AgentPicker {
                 let shift = mouse.modifiers & modifiers::SHIFT != 0;
                 match part {
                     Some(Part::Find) => {
-                        self.in_arguments = false;
                         self.find.locate_in(Style::Cell, mouse.x, layout.field, scale, shift, mouse.clicks);
                         Outcome::Stay
                     }
-                    Some(Part::Arguments) => {
-                        self.in_arguments = true;
-                        if let Some((_, field)) = layout.arguments {
-                            let text = Rect { x: field.x + (9. * scale) as i32, width: field.width - (18. * scale) as i32, ..field };
-                            self.arguments.locate_in(Style::Code, mouse.x, text, scale, shift, mouse.clicks);
-                        }
-                        Outcome::Stay
-                    }
+                    Some(Part::Edit) => Outcome::Arguments,
+                    Some(Part::Starts) => Outcome::Stay,
                     Some(Part::Found(at)) => self.take(at),
                     Some(Part::Go(row)) => self.widen_on(row),
                     Some(Part::Row(row)) => self.press_row(row),
@@ -1646,7 +1683,6 @@ impl AgentPicker {
     /// else a tab can be opens, and so does an account as it starts while
     /// it is slim; wide, an account is chosen.
     fn press_row(&mut self, row: Row) -> Outcome {
-        self.in_arguments = false;
         match (self.use_, row) {
             (Use::Choose, _) => {
                 self.go_to(row);
@@ -1687,11 +1723,10 @@ impl AgentPicker {
         let rule = p.px(0.5).max(1);
         // The head: what is looked for.
         p.sized(Rect { x: layout.card.x + p.px(14.), width: p.px(16.), ..layout.head }, Icon::Search, 16., c.tertiary);
-        let focused = !self.in_arguments;
         if self.find.value.is_empty() && self.find.composing.is_empty() {
             p.text(layout.field, "Search agents and models", Style::Cell, Align::Start, c.tertiary);
         }
-        let mut caret = self.find.paint_in(Style::Cell, &mut p, theme, layout.field, focused, "");
+        let caret = self.find.paint_in(Style::Cell, &mut p, theme, layout.field, true, "");
         p.fill(Rect { y: layout.head.y + layout.head.height - rule, height: rule, ..layout.head }, 0., c.rule);
         if self.finding() {
             self.draw_found(&mut p, theme, &layout);
@@ -1699,9 +1734,7 @@ impl AgentPicker {
             if let Some(band) = layout.band {
                 p.marks.push(Mark::Clip(Some(band)));
             }
-            if let Some(at) = self.draw_columns(&mut p, theme, &layout) {
-                caret = Some(at).filter(|at| layout.seen(*at));
-            }
+            self.draw_columns(&mut p, theme, &layout);
             if layout.band.is_some() {
                 p.marks.push(Mark::Clip(None));
             }
@@ -1711,7 +1744,7 @@ impl AgentPicker {
         caret
     }
 
-    fn draw_columns(&self, p: &mut Paint<'_, '_>, theme: &Theme, layout: &Layout) -> Option<Rect> {
+    fn draw_columns(&self, p: &mut Paint<'_, '_>, theme: &Theme, layout: &Layout) {
         let c = &theme.chrome;
         let rule = p.px(0.5).max(1);
         let heading = |p: &mut Paint<'_, '_>, column: Rect, words: &str| {
@@ -1743,12 +1776,12 @@ impl AgentPicker {
                 p.fill(r, 8., c.hover);
             }
             p.icon(Rect { x: r.x + p.px(8.), width: p.px(16.), ..r }, Icon::Plus, c.secondary);
-            p.text(Rect { x: r.x + p.px(8. + 16. + 9.), width: r.width - p.px(8. + 16. + 9.), ..r }, "Add an account…", Style::Quiet, Align::Start, if lit { c.label } else { c.secondary });
+            p.text(Rect { x: r.x + p.px(8. + 16. + 9.), width: r.width - p.px(8. + 16. + 9.), ..r }, NEW, Style::Quiet, Align::Start, if lit { c.label } else { c.secondary });
         }
-        let (Some(model), Some(effort)) = (layout.model, layout.effort) else { return None };
+        let (Some(model), Some(effort), Some(line)) = (layout.model, layout.effort, layout.starts) else { return };
         // The rules between the columns: the agent column's goes down the
-        // whole of it, the effort's down to the arguments.
-        let (line, input) = layout.arguments?;
+        // whole of it, the effort's down to the line of what it starts
+        // with.
         match layout.stacked {
             false => p.fill(Rect { x: model.x, y: layout.agent.y, width: rule, height: layout.agent.height }, 0., c.rule),
             true => p.fill(Rect { x: model.x, y: model.y, width: layout.card.width, height: rule }, 0., c.rule),
@@ -1764,33 +1797,27 @@ impl AgentPicker {
         for (choices, column) in [(&layout.models, Column::Model), (&layout.efforts, Column::Effort)] {
             for (choice, r) in choices {
                 let part = if column == Column::Model { Part::Model(choice.value.clone()) } else { Part::Effort(choice.value.clone()) };
-                let keys = self.column == column && !self.in_arguments;
-                draw_option(p, theme, *r, choice, keys, self.hover.as_ref() == Some(&part));
+                draw_option(p, theme, *r, choice, self.column == column, self.hover.as_ref() == Some(&part));
             }
         }
-        // This start's arguments, after the account's own; or what is wrong
-        // with them.
-        if !self.takes_arguments() {
-            return None;
+        // What the profile starts with besides: its arguments as they are
+        // set, which a chat other than Claude Code's goes without; then
+        // quietly how many variables, or that there is nothing.
+        let Some(starts) = self.starts_with(layout, p.scale) else { return };
+        p.text(starts.label, STARTS, Style::Message, Align::Start, c.secondary);
+        if !starts.own.is_empty() {
+            p.text(starts.own_rect, &starts.own, Style::Code, Align::Start, if starts.chat { c.tertiary } else { c.label });
         }
-        let label = Rect { x: line.x + p.px(16.), width: input.x - line.x - p.px(16.), ..line };
-        p.text(label, "Extra arguments", Style::Message, Align::Start, c.secondary);
-        p.fill(input, 7., c.tile);
-        let text = Rect { x: input.x + p.px(9.), width: input.width - p.px(18.), ..input };
-        if self.arguments.value.is_empty() && self.arguments.composing.is_empty() {
-            p.text(text, "For this start", Style::Code, Align::Start, c.tertiary);
+        if !starts.after.is_empty() {
+            p.text(starts.after_rect, &starts.after, Style::Message, Align::Start, c.tertiary);
         }
-        let caret = self.arguments.paint_in(Style::Code, p, theme, text, self.in_arguments, "");
-        let x = input.x + input.width + p.px(10.);
-        let room = Rect { x, width: line.x + line.width - p.px(12.) - x, ..line };
-        if let Some(problem) = &self.problem {
-            p.text(room, problem, Style::Note, Align::Start, ink(Tone::Error, theme));
-        } else if let Some(own) = self.own_arguments() {
-            let after = p.px(Style::Note.wide("after "));
-            p.text(Rect { width: after + 2, ..room }, "after ", Style::Note, Align::Start, c.tertiary);
-            p.text(Rect { x: x + after, width: room.width - after, ..room }, &own, Style::Code, Align::Start, c.tertiary);
+        if let Some(r) = layout.edit {
+            let lit = self.hover == Some(Part::Edit);
+            if lit {
+                p.fill(r, 7., c.hover);
+            }
+            p.text(r, EDIT, Style::Message, Align::Center, if lit { c.label } else { c.secondary });
         }
-        caret
     }
 
     /// *fixed*: whose chat it is, its plan's name at the end; its model and
@@ -2040,9 +2067,8 @@ impl AgentPicker {
             Use::Fixed => "fixed",
         };
         let mut out = format!("agent-picker {use_} {} {}{}\n", layout.card, self.connection.name(), if layout.stacked { " stacked" } else { "" });
-        out += &format!("picker-find field {}{}{} | {}\n", layout.field, self.find.describe(), if self.in_arguments { "" } else { " focused" }, self.find.value);
+        out += &format!("picker-find field {}{} focused | {}\n", layout.field, self.find.describe(), self.find.value);
         let column = match self.column {
-            _ if self.in_arguments => "arguments",
             Column::Agent => "agent",
             Column::Model => "model",
             Column::Effort => "effort",
@@ -2050,10 +2076,7 @@ impl AgentPicker {
         out += &format!("picker-keys {column}\n");
         let chosen = self.chosen();
         let said = |words: &str| if words.is_empty() { "-".to_owned() } else { words.to_owned() };
-        out += &format!("picker-chosen {} {} {} | {}\n", said(chosen.profile.as_deref().unwrap_or_default()), said(&chosen.model), said(&chosen.effort), chosen.arguments);
-        if let Some(problem) = &self.problem {
-            out += &format!("picker-problem {problem}\n");
-        }
+        out += &format!("picker-chosen {} {} {}\n", said(chosen.profile.as_deref().unwrap_or_default()), said(&chosen.model), said(&chosen.effort));
         if self.finding() {
             for &(at, r) in &layout.found {
                 let reads = match &self.found[at] {
@@ -2088,12 +2111,17 @@ impl AgentPicker {
                 out += &format!("picker-note {r} {missing}\n");
             }
             if let Some(r) = layout.add.filter(|r| layout.seen(*r)) {
-                out += &format!("button picker-add {r}\n");
+                out += &format!("button picker-add {r} {NEW}\n");
             }
             out += &describe_options(&layout);
-            if let Some((_, field)) = layout.arguments.filter(|(line, _)| self.takes_arguments() && layout.seen(*line)) {
-                let own = self.own_arguments().map(|own| format!(" | after {own}")).unwrap_or_default();
-                out += &format!("picker-arguments field {field}{}{} | {}{own}\n", self.arguments.describe(), if self.in_arguments { " focused" } else { "" }, self.arguments.value);
+            if let Some(starts) = self.starts_with(&layout, scale).filter(|_| layout.starts.is_some_and(|line| layout.seen(line))) {
+                let line = layout.starts.unwrap_or_default();
+                let state = if starts.own.is_empty() { "none" } else if starts.cut { "cut" } else { "whole" };
+                let tip = self.tip(f64::from(starts.own_rect.x + 1), f64::from(line.y + line.height / 2), size, scale).unwrap_or_default().replace('\n', " / ");
+                out += &format!("picker-starts line {line} {state} | {} | {} | {tip}\n", starts.own, starts.after);
+            }
+            if let Some(r) = layout.edit.filter(|r| layout.seen(*r)) {
+                out += &format!("button picker-edit {r} {EDIT}\n");
             }
         }
         if let Some(profile) = self.account(self.at).filter(|_| self.columns())
@@ -2403,8 +2431,49 @@ mod tests {
     }
 
     #[test]
+    fn the_line_under_the_columns_says_what_a_profile_starts_with_cut_where_it_ends_and_what_a_chat_goes_without() {
+        let profile = |id: &str, agent: Agent, arguments: &str, environment: &[&str]| Profile { id: id.into(), agent, title: agent.title().into(), name: String::new(), arguments: arguments.into(), home: String::new(), model: String::new(), effort: String::new(), environment: environment.iter().map(|name| (*name).to_owned()).collect() };
+        let long = format!("--add-dir {}", "/srv/shared/projects/orbit ".repeat(8));
+        let profiles = vec![
+            profile("claude", Agent::Claude, "--chrome", &[]),
+            profile("claude@long", Agent::Claude, &long, &["HTTPS_PROXY", "NOTE"]),
+            profile("codex", Agent::Codex, "--search", &["OPENAI_BASE_URL"]),
+            profile("pi", Agent::Pi, "", &[]),
+        ];
+        let offers = Offers { profiles: Some(profiles), chats: vec![Agent::Codex.chat_name().to_owned(), Agent::Claude.chat_name().to_owned()], ..Offers::default() };
+        let mut picker = AgentPicker::new(Connection::default(), offers, Use::Open { wide: true }, Rect::default());
+        let line = |picker: &mut AgentPicker, at: usize| {
+            picker.at = Row::Account(at);
+            let layout = picker.lay_out((2720, 1700), 2.);
+            let starts = picker.starts_with(&layout, 2.).expect("the line");
+            assert!(starts.own_rect.x >= starts.label.x + starts.label.width && layout.edit.is_some_and(|edit| starts.after_rect.x + starts.after_rect.width <= edit.x), "in order, before Edit profile…");
+            (starts.own, starts.cut, starts.after, starts.chat)
+        };
+        assert_eq!(line(&mut picker, 0), ("--chrome".into(), false, String::new(), false));
+        assert_eq!(line(&mut picker, 1), (long.trim().to_owned(), true, "· 2 variables".into(), false));
+        assert_eq!(line(&mut picker, 3), (String::new(), false, "nothing extra".into(), false));
+        // As a chat: Codex's goes without its arguments, Claude Code's not.
+        picker.chat = true;
+        assert_eq!(line(&mut picker, 2), ("--search".into(), false, "· 1 variable · not in a chat".into(), true));
+        assert_eq!(line(&mut picker, 0), ("--chrome".into(), false, String::new(), false));
+        // Its tip says all: the arguments, the variables by name, and what
+        // a chat goes without.
+        picker.at = Row::Account(2);
+        let layout = picker.lay_out((2720, 1700), 2.);
+        let line = layout.starts.unwrap();
+        let tip = picker.tip(f64::from(line.x + 40), f64::from(line.y + line.height / 2), (2720, 1700), 2.);
+        assert_eq!(tip.as_deref(), Some("--search\nVariables: OPENAI_BASE_URL\nA chat with Codex takes no arguments: open it in a Terminal to use them."));
+        let edit = layout.edit.unwrap();
+        assert_eq!(picker.tip(f64::from(edit.x + 4), f64::from(edit.y + 4), (2720, 1700), 2.).as_deref(), Some("Opens this profile in Agents"));
+        // In a Terminal, nothing: the row of the shell has no line to say.
+        picker.at = Row::Shell;
+        let layout = picker.lay_out((2720, 1700), 2.);
+        assert!(picker.starts_with(&layout, 2.).is_none() && layout.edit.is_none());
+    }
+
+    #[test]
     fn a_profile_told_anew_starts_as_it_is_told_unless_another_model_or_effort_was_chosen_in_it() {
-        let work = |model: &str, effort: &str, name: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: format!("Claude Code · {name}"), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into() };
+        let work = |model: &str, effort: &str, name: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: format!("Claude Code · {name}"), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![] };
         let offers = |profile: Profile| Offers { profiles: Some(vec![profile]), ..Offers::default() };
         let mut picker = AgentPicker::new(Connection::default(), offers(work("claude-haiku-5-5", "high", "Work")), Use::Open { wide: true }, Rect::default());
         picker.at = Row::Account(0);

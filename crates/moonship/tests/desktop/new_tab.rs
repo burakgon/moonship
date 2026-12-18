@@ -213,9 +213,14 @@ fn the_plus_opens_the_picker_on_the_account_started_last_and_a_press_opens_one_a
 }
 
 #[test]
-fn wide_it_opens_an_account_with_another_model_effort_and_arguments_and_says_what_is_wrong_with_them() {
+fn wide_it_opens_a_profile_with_another_model_and_effort_and_the_arguments_it_says_it_starts_with() {
     let host = Client::new();
     let mut app = window(&host);
+    // Claude Code and Codex as they are installed start with arguments of
+    // their own, which a computer splits as a shell does, ~ its home.
+    let mut file = profiles_file(&host);
+    file.push_str("\n[claude]\narguments = --add-dir \"/a b\" ~/x\n\n[codex]\narguments = --search\n");
+    std::fs::write(host.0.join("config/profiles"), file).unwrap();
     until(|| {
         app.new_tab();
         rows(&mut app).iter().any(|row| row == "*Claude Code")
@@ -230,18 +235,17 @@ fn wide_it_opens_an_account_with_another_model_effort_and_arguments_and_says_wha
     }
     // ↓ chooses the next model; → goes to its efforts, where ↓ chooses too.
     send_key(&mut app, DOWN, 0);
-    reads(&mut app, "picker-chosen ", "picker-chosen claude claude-haiku-5-5 - | ");
+    reads(&mut app, "picker-chosen ", "picker-chosen claude claude-haiku-5-5 -");
     column_is(&mut app, "effort", &["*Default", "Low", "High"]);
     send_key(&mut app, RIGHT, 0);
     see(&mut app, "\npicker-keys effort\n");
     send_key(&mut app, DOWN, 0);
-    reads(&mut app, "picker-chosen ", "picker-chosen claude claude-haiku-5-5 low | ");
-    // Tab goes to this start's arguments, which its computer splits as a
-    // shell does, ~ its home.
+    reads(&mut app, "picker-chosen ", "picker-chosen claude claude-haiku-5-5 low");
+    // Under them what it starts with besides, which is nothing to type:
+    // Tab leaves the keys where they are.
+    reads(&mut app, "picker-starts line ", " whole | --add-dir \"/a b\" ~/x |  | --add-dir \"/a b\" ~/x");
     send_key(&mut app, TAB, 0);
-    see(&mut app, "\npicker-keys arguments\n");
-    app.ask("commit --add-dir \"/a b\" ~/x");
-    reads(&mut app, "picker-arguments field ", "| --add-dir \"/a b\" ~/x");
+    see(&mut app, "\npicker-keys effort\n");
     send_key(&mut app, RETURN, 0);
     claude_starts(&host, &format!("--add-dir /a b {}/x --model claude-haiku-5-5 --effort low", host.0.display()));
     until(|| tabs(&host) == 2 && !app.scene().contains("\nagent-picker "));
@@ -252,30 +256,15 @@ fn wide_it_opens_an_account_with_another_model_effort_and_arguments_and_says_wha
     send_key(&mut app, RIGHT, 0);
     column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
     column_is(&mut app, "effort", &["Default", "*Low", "High"]);
-    // What its computer would refuse is said, and nothing opens.
-    send_key(&mut app, TAB, 0);
-    app.ask("commit --resume x");
-    send_key(&mut app, RETURN, 0);
-    see(&mut app, "\npicker-problem ");
-    assert!(line(&mut app, "picker-problem ").contains("--resume"), "{}", app.scene());
-    erase(&mut app, "--resume x".len());
-    app.ask("commit \"half");
-    send_key(&mut app, RETURN, 0);
-    see(&mut app, "\npicker-problem A quote is left open.\n");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(tabs(&host), 2);
-    erase(&mut app, "\"half".len());
-    // Esc leaves the field first, for the column it came from; a chat with
-    // another agent than Claude Code takes no arguments, one with it does.
-    send_key(&mut app, ESCAPE, 0);
-    see(&mut app, "\npicker-keys model\n");
+    // A chat with another agent than Claude Code starts without its
+    // arguments, and the line says so; one with it starts with them.
     app.click("picker-open-as chat");
     until(|| line(&mut app, "picker-open-as chat ").ends_with(" chosen"));
     app.pick("Codex");
-    reads(&mut app, "picker-chosen ", "picker-chosen codex - - | ");
-    assert!(!app.scene().contains("\npicker-arguments "), "{}", app.scene());
+    reads(&mut app, "picker-chosen ", "picker-chosen codex - -");
+    reads(&mut app, "picker-starts line ", " whole | --search | · not in a chat | --search / A chat with Codex takes no arguments: open it in a Terminal to use them.");
     app.pick("Claude Code");
-    see(&mut app, "\npicker-arguments ");
+    reads(&mut app, "picker-starts line ", " whole | --add-dir \"/a b\" ~/x |  | --add-dir \"/a b\" ~/x");
     app.click("picker-open-as terminal");
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = terminal")));
     // ← from the models narrows it again; Esc puts it away.
@@ -283,7 +272,7 @@ fn wide_it_opens_an_account_with_another_model_effort_and_arguments_and_says_wha
     see(&mut app, "\npicker-keys model\n");
     send_key(&mut app, LEFT, 0);
     see(&mut app, "\nagent-picker open ");
-    assert!(!app.scene().contains("\nagent-picker open wide ") && !app.scene().contains("\npicker-model "), "{}", app.scene());
+    assert!(!app.scene().contains("\nagent-picker open wide ") && !app.scene().contains("\npicker-model ") && !app.scene().contains("\npicker-starts "), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     assert_eq!(tabs(&host), 2);
@@ -714,7 +703,7 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     press_value(&mut app, "model", "Gemini 4 Flash");
     column_is(&mut app, "effort", &["*Low", "High"]);
     press_value(&mut app, "effort", "High");
-    reads(&mut app, "picker-chosen ", "picker-chosen agy flash high | ");
+    reads(&mut app, "picker-chosen ", "picker-chosen agy flash high");
     app.click("button picker-open");
     until(|| !app.scene().contains("\nagent-picker "));
     let agy = || std::fs::read_to_string(host.0.join("agy.args")).unwrap_or_default();
@@ -746,25 +735,16 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     until(|| host.ok(&["layout"]).lines().filter(|line| line.starts_with("chat ")).count() == 3);
 
     // Work's model taken back to the agent's default: its effort goes with
-    // it, and it starts with neither; what its computer refuses opens
-    // nothing and keeps nothing.
+    // it, and it starts with neither.
     app.new_tab();
     app.click("picker-open-as terminal");
     widen_on(&mut app, "Claude Code · Work");
     column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
     press_value(&mut app, "model", "Default");
-    reads(&mut app, "picker-chosen ", "picker-chosen claude@work - - | ");
+    reads(&mut app, "picker-chosen ", "picker-chosen claude@work - -");
     assert!(column(&mut app, "effort").is_empty(), "{}", app.scene());
+    assert!(profiles_file(&host).contains("model = claude-haiku-5-5\neffort = high\n"), "{}", profiles_file(&host));
     let before = tabs(&host);
-    app.click("picker-arguments field");
-    app.ask("commit --resume x");
-    send_key(&mut app, RETURN, 0);
-    see(&mut app, "\npicker-problem ");
-    assert!(line(&mut app, "picker-problem ").contains("--resume"), "{}", app.scene());
-    assert!(profiles_file(&host).contains("model = claude-haiku-5-5\neffort = high\n") && !profiles_file(&host).contains("--resume"), "{}", profiles_file(&host));
-    assert_eq!(tabs(&host), before);
-    erase(&mut app, "--resume x".len());
-    reads(&mut app, "picker-arguments field ", " | ");
     send_key(&mut app, RETURN, 0);
     until(|| tabs(&host) == before + 1);
     until(|| {
@@ -799,7 +779,7 @@ fn a_start_from_the_wide_picker_changes_nothing_of_its_profile_and_what_its_comp
     install_in(there, "usage-claude", include_str!("../usage/claude.sh"));
     let file = there.0.join("config/profiles");
     std::fs::create_dir_all(there.0.join("config")).unwrap();
-    std::fs::write(&file, format!("[claude@work]\nname = Work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", there.0.join("usage-claude").display())).unwrap();
+    std::fs::write(&file, format!("[claude@work]\nname = Work\nprogram = {}\narguments = --verbose\nmodel = claude-haiku-5-5\neffort = high\n", there.0.join("usage-claude").display())).unwrap();
     terminal_in(there, "Orbit", "Shell");
     let mut app = App::start(here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
@@ -810,26 +790,12 @@ fn a_start_from_the_wide_picker_changes_nothing_of_its_profile_and_what_its_comp
     };
     let args = || std::fs::read_to_string(there.0.join("claude.args")).unwrap_or_default();
 
-    // Default with a line its computer would refuse: said at once, and
-    // nothing is asked, changed or started.
+    // Default: it starts with neither and with its own arguments, as the
+    // line said, and the profile names neither once it is there.
     open(&mut app);
     column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
     press_value(&mut app, "model", "Default");
-    let before = (std::fs::read(&file).unwrap(), tabs(there));
-    app.click("picker-arguments field");
-    app.ask("commit fix it");
-    send_key(&mut app, RETURN, 0);
-    see(&mut app, "\npicker-problem ");
-    assert!(line(&mut app, "picker-problem ").contains("\"fix\" would be said to the agent on every start"), "{}", app.scene());
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!((std::fs::read(&file).unwrap(), tabs(there)), before);
-    // (Its plan's reading writes there too, not a start.)
-    assert!(!args().contains("fix"), "{}", args());
-
-    // Default with a good line: it starts with neither, and the profile
-    // names neither once it is there.
-    erase(&mut app, "fix it".len());
-    app.ask("commit --verbose");
+    reads(&mut app, "picker-starts line ", " whole | --verbose |  | --verbose");
     send_key(&mut app, RETURN, 0);
     until(|| args().trim() == "--verbose");
     until(|| !std::fs::read_to_string(&file).unwrap().contains("model"));
@@ -838,8 +804,6 @@ fn a_start_from_the_wide_picker_changes_nothing_of_its_profile_and_what_its_comp
     // Refused only at the start: the picker is gone, and its computer's
     // words are said where the tab was to be.
     open(&mut app);
-    app.click("picker-arguments field");
-    app.ask("commit --add-dir ~/x");
     std::fs::write(here.0.join("refuse-start"), "").unwrap();
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nopening failed ");

@@ -99,6 +99,7 @@ impl Viewer {
 
     pub(super) fn close_agent_picker(&mut self, view: View) {
         self.agent_picker = None;
+        view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
     }
@@ -159,7 +160,16 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        match picker.input(view, event, self.size, self.glyphs.scale) {
+        let outcome = picker.input(view, event, self.size, self.glyphs.scale);
+        // What the line of what a profile starts with says short, its tip
+        // says whole.
+        if let Event::Mouse(mouse) = event
+            && mouse.kind == MouseKind::Moved
+        {
+            view.tool_tip(picker.tip(mouse.x, mouse.y, self.size, self.glyphs.scale).as_deref());
+            self.pointer = picker.pointer(mouse.x, mouse.y, self.size, self.glyphs.scale);
+        }
+        match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_agent_picker(view),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
@@ -176,6 +186,7 @@ impl Viewer {
             Outcome::OpenAs(chat) => self.set_open_as(view, chat),
             Outcome::Agents => self.agents_from_picker(view, super::agents_card::Door::Agents),
             Outcome::AddAccount => self.agents_from_picker(view, super::agents_card::Door::Add),
+            Outcome::Arguments => self.agents_from_picker(view, super::agents_card::Door::Arguments),
             Outcome::Talk(option, value, last) => {
                 if let Some(id) = self.agent_picker.as_ref().and_then(AgentPicker::held_terminal) {
                     self.talks.choose(&self.connection, id, &option, &value);
