@@ -67,6 +67,9 @@ public struct Sidebar: Sendable, Equatable {
     public var since: [TerminalID: UInt64] = [:]
     /// That clock when the computer told this; 0 from a computer of before.
     public var clock: UInt64 = 0
+    /// The Terminals started through a profile that is not their agent's
+    /// own, with the profile's id (0.25): `claude@work`.
+    public var profiles: [TerminalID: String] = [:]
     public init() {}
 
     public var ordered: [TerminalID] {
@@ -182,6 +185,12 @@ public enum Request: Sendable {
     case text(TerminalID)
     case programs
     case models(String)
+    /// The computer's profiles anew, or with `set ID KEY VALUE` one changed
+    /// first (0.25).
+    case profiles([String])
+    /// What the plan behind a profile has left; `fresh`: not a reading of
+    /// the last minutes (0.25).
+    case usage(String, fresh: Bool)
     case review(GitReview)
     case workspace(WorkspaceRequest)
     case projects(ProjectRequest)
@@ -345,6 +354,13 @@ public enum Request: Sendable {
         case .models(let agent):
             w.tag(41)
             w.string(agent)
+        case .profiles(let words):
+            w.tag(62, UInt32(words.count))
+            for word in words { w.string(word) }
+        case .usage(let profile, let fresh):
+            w.tag(64)
+            w.string(profile)
+            w.flag(fresh)
         }
         guard w.data.count <= 16 << 20 else { throw BridgeFailure.overflow }
         return Data(little: UInt32(w.data.count)) + w.data
@@ -577,7 +593,6 @@ struct Reader {
             }
         }
         // Since when each agent is as it is, and the clock that says so (0.24).
-        // What comes after the clock is of a computer to come, and left unread.
         if available > 0 {
             for _ in 0..<(try count(stride: 12)) {
                 let id = try u32()
@@ -587,6 +602,18 @@ struct Reader {
                 guard layout.since.updateValue(since, forKey: id) == nil else { throw BridgeFailure.malformed }
             }
             layout.clock = try u64()
+        }
+        // The Terminals started through another profile than their agent's
+        // own (0.25). What comes after them is of a computer to come.
+        if available > 0 {
+            for _ in 0..<(try count(stride: 8)) {
+                let id = try u32()
+                let profile = try string()
+                guard ids.contains(id) else { continue }
+                guard !profile.isEmpty, layout.profiles.updateValue(profile, forKey: id) == nil else {
+                    throw BridgeFailure.malformed
+                }
+            }
         }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
         return layout

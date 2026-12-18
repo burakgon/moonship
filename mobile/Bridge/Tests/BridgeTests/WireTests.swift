@@ -117,9 +117,9 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     let now = try sidebar(told.data)
     #expect(now.since == [7: 5000, 9: 4400] && now.clock == 5060)
     #expect(now.ordered == before.ordered && now.talks == before.talks)
-    // What a computer to come writes after the clock is left unread.
+    // After the clock come the Terminals of other profiles (0.25): none here.
     var more = told
-    more.u32(1)
+    more.u32(0)
     more.string("later")
     #expect(try sidebar(more.data) == now)
     // Cut anywhere inside it, or one Terminal twice: refused, as the rest is.
@@ -139,6 +139,95 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     torn.u32(9)
     torn.u64(5060)
     #expect(throws: BridgeFailure.malformed) { try Reply.decode(torn.data) }
+}
+
+@Test func aSidebarNamesTheProfileOfEachTerminalStartedThroughAnother() throws {
+    func sidebar(_ data: Data) throws -> Sidebar {
+        guard case .sidebar(let layout) = try Reply.decode(data) else { throw BridgeFailure.malformed }
+        return layout
+    }
+    var head = Writer()
+    head.tag(13, 2, 0, 7, 0, 9, 0, 0, 0, 8)
+    head.u64(17)
+    head.u64(32)
+    head.u32(0)
+    head.u32(0)
+    head.u32(1)
+    head.u32(7)
+    head.u64(5000)
+    head.u64(5060)
+    // A computer of 0.24 ends with the clock: no Terminal has a profile.
+    let before = try sidebar(head.data)
+    #expect(before.profiles.isEmpty && before.clock == 5060)
+    var told = head
+    told.u32(3)
+    for (id, profile) in [(7, "claude@work"), (12, "codex@home"), (9, "agy@work")] as [(UInt32, String)] {
+        told.u32(id)
+        told.string(profile)
+    }
+    // One the list hasn't is left out; the rest stands.
+    let now = try sidebar(told.data)
+    #expect(now.profiles == [7: "claude@work", 9: "agy@work"])
+    #expect(now.ordered == before.ordered && now.since == before.since && now.clock == before.clock)
+    // What a computer to come writes after them is left unread.
+    var more = told
+    more.u32(1)
+    more.string("later")
+    #expect(try sidebar(more.data) == now)
+    // Cut anywhere inside it, one Terminal twice or a profile without a name: refused.
+    for cut in 1..<(told.data.count - head.data.count) {
+        #expect(throws: BridgeFailure.malformed) { try Reply.decode(told.data.dropLast(cut)) }
+    }
+    for wrong in [[(7, "claude@work"), (7, "claude@home")], [(9, "")]] as [[(UInt32, String)]] {
+        var frame = head
+        frame.u32(UInt32(wrong.count))
+        for (id, profile) in wrong {
+            frame.u32(id)
+            frame.string(profile)
+        }
+        #expect(throws: BridgeFailure.malformed) { try Reply.decode(frame.data) }
+    }
+}
+
+@Test func profilesAndWhatAPlanHasLeftAreAskedInTheComputersWords() throws {
+    var profiles = Writer()
+    profiles.tag(62, 4)
+    for word in ["set", "claude@work", "model", ""] { profiles.string(word) }
+    #expect(try Request.profiles(["set", "claude@work", "model", ""]).encode() == frame(profiles.data))
+    var usage = Writer()
+    usage.tag(64)
+    usage.string("claude@work")
+    usage.u32(0)
+    #expect(try Request.usage("claude@work", fresh: false).encode() == frame(usage.data))
+}
+
+@Test func aComputersListCarriesItsProfilesAndOneOfBeforeNone() throws {
+    let before = try ProjectCatalog(reading: Data(#"{"version":1,"workspaces":[],"agents":["claude"]}"#.utf8))
+    #expect(before.profiles == nil)
+    // Members it does not know are left unread; an agent it does not know,
+    // or an id that is not of its agent, leaves that profile out.
+    let json = #"""
+        {"version":1,"workspaces":[],"agents":["claude","codex"],"profiles":[
+        {"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":""},
+        {"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"/x","home":"~/w","arguments":"--chrome","environment":["KEY"],"model":"claude-haiku-5-5","effort":"high","colour":"blue"},
+        {"id":"grok","agent":"grok","title":"Grok"},
+        {"id":"codex@work","agent":"claude","title":"Codex"},
+        7,
+        {"id":"codex","agent":"codex"}
+        ],"profileProblems":[{"line":3,"problem":"no"}]}
+        """#
+    let list = try #require(try ProjectCatalog(reading: Data(json.utf8)).profiles)
+    #expect(list.map(\.id) == ["claude", "claude@work", "codex"])
+    #expect(list[1] == AgentProfile(
+        id: "claude@work", agent: "claude", title: "Claude Code · Work", name: "Work", arguments: "--chrome",
+        model: "claude-haiku-5-5", effort: "high"))
+    #expect(list[1].slug == "work" && list[0].slug == "" && list[2].title == "Codex")
+    // Inside the whole list, where workspaces share a folder.
+    let whole = #"{"version":1,"workspaces":[],"agents":[],"workspaceCatalog":{"version":1,"workspaces":[],"agents":[],"profiles":[]}}"#
+    #expect(try ProjectCatalog(reading: Data(whole.utf8)).profiles == [])
+    // The answer to `profiles`, asked anew.
+    #expect(AgentProfile.list(reading: #"{"profiles":[{"id":"pi","agent":"pi","more":1}],"profileProblems":[]}"#)?.map(\.id) == ["pi"])
+    #expect(AgentProfile.list(reading: "There is no profile") == nil)
 }
 
 @Test @MainActor func projectsIncludePlainFoldersWithNoTerminals() async throws {

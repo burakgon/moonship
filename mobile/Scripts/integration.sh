@@ -137,6 +137,22 @@ PLAN
     export PATH="$fixture_path$PATH"
     [[ "$(command -v claude)" == "$dir/.local/bin/claude" ]] || exit 2
 fi
+if [[ "${MS_TEST_PROFILES:-}" == 1 ]]; then
+    # Profiles (0.25): Claude Code as it is, `claude@work` signed out in a
+    # home of its own, and Codex. Their stand-ins tell what their plans have
+    # left and write down in $dir/started how each was started; Claude
+    # Code's is the engine's chat stand-in otherwise.
+    mkdir -p "$dir/.local/bin" "$dir/config" "$dir/work-home" "$dir/.claude"
+    install -m 600 crates/moonship/tests/chat/claude.pl "$dir/claude.pl"
+    install -m 700 mobile/Scripts/profile-claude.sh "$dir/.local/bin/claude"
+    install -m 700 mobile/Scripts/profile-codex.sh "$dir/.local/bin/codex"
+    touch "$dir/work-home/signed-out"
+    printf '[claude@work]\nname = Work\nhome = %s/work-home\n' "$dir" >"$dir/config/profiles"
+    fixture_path="$dir/.local/bin:"
+    # No real agent is found, nor asked what its plan has left.
+    export PATH="$fixture_path/usr/bin:/bin:/usr/sbin:/sbin"
+    [[ "$(command -v claude)" == "$dir/.local/bin/claude" && -z "$(command -v agy pi opencode)" ]] || exit 2
+fi
 if [[ -n "${MS_TEST_MUX_BIN:-}" ]]; then
     [[ -x "$MS_TEST_MUX_BIN/tmux" && -x "$MS_TEST_MUX_BIN/zellij" ]] || exit 2
     mkdir -p "$dir/.config/tmux"

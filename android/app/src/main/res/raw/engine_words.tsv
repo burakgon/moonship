@@ -293,3 +293,9 @@ Claude Code cannot go on as a chat yet. Resume it in a Terminal.	Claude Code hen
 Codex cannot go on as a chat yet. Resume it in a Terminal.	Codex henüz sohbet olarak sürdürülemiyor. Terminalde sürdürün.
 Antigravity cannot go on as a chat yet. Resume it in a Terminal.	Antigravity henüz sohbet olarak sürdürülemiyor. Terminalde sürdürün.
 Name claude, codex or antigravity, and the id of one of its conversations.	claude, codex ya da antigravity ile konuşmalarından birinin kimliğini yazın.
+arguments has a quote or a backslash left open	Argümanlarda açık kalmış bir tırnak ya da ters eğik çizgi var
+arguments are options, as --chrome: %s would be said to the agent on every start	Argümanlar --chrome gibi seçeneklerdir: %s her başlatmada ajana söylenirdi
+%s picks the conversation, which Moonship does: leave it out	%s konuşmayı seçer, bunu Moonship yapar: onu çıkarın
+A chat with %s takes no arguments: open it in a Terminal to use them.	%s ile sohbet argüman almaz: kullanmak için Terminalde açın.
+A chat is told an effort only with a model: choose a model too.	Sohbete çaba yalnızca modelle birlikte söylenir: bir model de seçin.
+There is no profile called %s on this computer.	Bu bilgisayarda %s adında bir profil yok.
