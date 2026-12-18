@@ -11,9 +11,10 @@ use crate::app::{conversations::Conversation, talk::composer::Dock};
 const COLUMN: f64 = 640.;
 const SIDE: f64 = 28.;
 const MARGIN: f64 = 16.;
-/// How far down the headline stands where there is room: so much of the
-/// main area.
-const TOP: f64 = 0.12;
+/// How far down the middle of the composer stands where there is room, as
+/// it is with nothing written: so much of the main area. What is written
+/// grows down from there; the headline does not move.
+pub(super) const MIDDLE: f64 = 0.40;
 /// The headline's row, and what parts it from the composer.
 const LEAD: f64 = 30.;
 const LEAD_GAP: f64 = 20.;
@@ -213,6 +214,7 @@ impl NewWorkspace {
         let wide = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
         let column = Rect { x: area.x + (area.width - px(wide)) / 2, y: area.y, width: px(wide), height: area.height };
         let card = self.composer.card_height(wide, scale);
+        let empty = Composer::new(None).card_height(wide, scale);
         // The row: the branch, the setup's line, the profile's arguments,
         // and at its end what Return does or what went wrong; that goes on
         // a line of its own where the rest leaves it no room.
@@ -232,15 +234,22 @@ impl NewWorkspace {
         let row = if wraps { 2. * ROW } else { ROW };
         let field = self.editing().map(|editor| f64::from(editor.height(px(wide), scale)) / scale).map(|h| h.clamp(28., 5. * 18. + 10.));
         let below = field.map_or(0., |h| 10. + h);
-        let shown = self.recent(bar).len();
         let recent = |n: usize| if n == 0 { 0. } else { RECENT_GAP + HEAD + HEAD_GAP + n as f64 * RECENT };
         let whole = LEAD + LEAD_GAP + card + ROW_GAP + row + below;
-        // Low, the conversations give way first.
-        let shown = if whole + recent(shown) > high - 2. * MARGIN { 0 } else { shown };
+        let anchor = (high * MIDDLE - (LEAD + LEAD_GAP + empty / 2.)).max(MARGIN);
+        // Low, the conversations give way first, the last of them first.
+        let mut shown = self.recent(bar).len();
+        while shown > 0 && anchor + whole + recent(shown) > high - MARGIN {
+            shown -= 1;
+        }
         let total = whole + recent(shown);
-        let mut top = (high * TOP).max(MARGIN);
-        if top + total > high - MARGIN {
-            top = (high - MARGIN - total).max(MARGIN);
+        // Lower still, the headline rises as far as the margin, as it
+        // would with nothing written: what is written and the files grow
+        // down, and the page scrolls to them.
+        let still = whole - card + empty;
+        let mut top = anchor;
+        if top + still > high - MARGIN {
+            top = (high - MARGIN - still).max(MARGIN);
         }
         let most = px((top + total + MARGIN - high).max(0.));
         let shift = px(self.scrolled).clamp(0, most);

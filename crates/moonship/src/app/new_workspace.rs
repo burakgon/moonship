@@ -1786,6 +1786,40 @@ mod tests {
     }
 
     #[test]
+    fn the_composer_stands_where_it_stands_whatever_is_written_and_the_conversations_give_way_before_the_headline() {
+        let bar = Bar::new(super::super::sidebar::Shared::default());
+        let mut card = card(true, true);
+        let form = card.form(&bar, room());
+        // The middle of the empty composer at so much of the main area.
+        let middle = f64::from(form.dock.card.y + form.dock.card.height / 2 - room().area.y);
+        assert!((middle - f64::from(room().area.height) * page::MIDDLE).abs() <= 1., "{middle}");
+        let lead = form.lead;
+        // Three conversations under it do not move it, nor does what is
+        // written.
+        let talk = |n: u64| Conversation { agent: "claude".into(), id: n.to_string(), title: format!("Task {n}"), folder: "/work/orbit".into(), used: n, chat: false, running: false, terminal: None, profile: String::new() };
+        card.recent.rows = (1..=3).map(talk).collect();
+        let form = card.form(&bar, room());
+        assert_eq!((form.lead, form.recent.as_ref().map(|r| r.rows.len())), (lead, Some(3)));
+        let empty = form.dock.card.height;
+        card.composer.set("One\ntwo\nthree\nfour\nfive");
+        let form = card.form(&bar, room());
+        assert!(form.dock.card.height > empty && form.lead == lead, "{} {:?}", form.dock.card.height, form.lead);
+        card.composer.set("");
+        // Lower, the conversations give way, the last of them first, and
+        // the headline stays where it is with none.
+        let low = |height: i32| Room { area: Rect { height, ..room().area }, ..room() };
+        card.recent.rows.clear();
+        let alone = card.form(&bar, low(760)).lead;
+        card.recent.rows = (1..=3).map(talk).collect();
+        let form = card.form(&bar, low(760));
+        assert_eq!((form.lead, form.recent.as_ref().map(|r| r.rows.len())), (alone, Some(2)));
+        // Lower still, none of them is shown, the headline rises toward
+        // the margin, and nothing is cut.
+        let form = card.form(&bar, low(500));
+        assert!(form.recent.is_none() && form.lead.y < alone.y && form.most == 0, "{:?}", form.lead);
+    }
+
+    #[test]
     fn the_empty_field_says_that_at_names_a_file_where_there_are_files_to_name() {
         let mut card = card(true, true);
         card.agent = "claude".into();

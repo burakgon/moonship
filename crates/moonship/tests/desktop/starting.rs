@@ -2450,3 +2450,72 @@ fn pictures_of_the_page() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     shoot(&mut app, "signing-in");
 }
+
+#[test]
+#[ignore = "pictures, made by hand: MOONSHIP_PAGE_PICTURES=<folder> cargo test --test bridges -- --ignored pictures_of_where_the_page_stands"]
+fn pictures_of_where_the_page_stands() {
+    let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") else { return };
+    let folder = std::path::PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let shoot = |app: &mut App, name: &str| {
+        app.ask("appearance dark");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        app.ask("theme oled");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        app.ask(&format!("frame {}", folder.join(format!("oled-{name}.png")).display()));
+        std::fs::write(folder.join(format!("oled-{name}.txt")), app.scene()).unwrap();
+    };
+    for (width, height) in [(980, 610), (1600, 1000)] {
+        // As the design shows it.
+        let host = Client::new();
+        as_designed(&host);
+        let mut app = App::start(&host, &["app", "--control"]);
+        app.ask(&format!("resize {width} {height}"));
+        see(&mut app, "\nworkspace local.Orbit ");
+        app.click("button new-workspace");
+        see(&mut app, "new-workspace page ");
+        until(|| app.scene().contains("\nnew-recent 2 "));
+        until(|| chip(&mut app, "place") == "New branch from main");
+        pick(&mut app, "agent", "Claude Code · Work");
+        pick(&mut app, "agent", "Haiku 5.5");
+        pick(&mut app, "agent", "High");
+        until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · High");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        shoot(&mut app, &format!("new-{width}x{height}"));
+        drop(app);
+        // A project with no conversation yet.
+        let host = Client::new();
+        as_designed(&host);
+        for home in [".claude", ".claude-work", ".codex"] {
+            let _ = std::fs::remove_dir_all(host.0.join(home).join(if home == ".codex" { "sessions" } else { "projects" }));
+        }
+        let mut app = App::start(&host, &["app", "--control"]);
+        app.ask(&format!("resize {width} {height}"));
+        see(&mut app, "\nworkspace local.Orbit ");
+        app.ask("command 81");
+        see(&mut app, "new-workspace page ");
+        until(|| chip(&mut app, "place") == "New branch from main");
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        shoot(&mut app, &format!("no-recent-{width}x{height}"));
+        drop(app);
+    }
+    // Narrow, the row with what Return does while a profile is signed in.
+    let host = Client::new();
+    as_designed(&host);
+    std::fs::write(host.0.join("signed-out"), "").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 980 610");
+    see(&mut app, "\nworkspace local.Orbit ");
+    app.click("button new-workspace");
+    see(&mut app, "new-workspace page ");
+    until(|| chip(&mut app, "place") == "New branch from main");
+    pick(&mut app, "agent", "Claude Code · Work");
+    until(|| chip(&mut app, "agent").ends_with(" · Sign in"));
+    app.ask("commit Make the retry test wait for the upload to end");
+    app.ask(RETURN);
+    until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
+    app.ask("command 81");
+    see(&mut app, " Finish the sign-in in its Terminal, then press Return\n");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    shoot(&mut app, "signing-in-980x610");
+}
