@@ -2456,6 +2456,15 @@ fn pictures_of_where_the_page_stands() {
         until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · High");
         std::thread::sleep(std::time::Duration::from_millis(300));
         shoot(&mut app, &format!("new-{width}x{height}"));
+        // The picker and the menu of "@" under the composer where it stands.
+        picker(&mut app);
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        shoot(&mut app, &format!("picker-{width}x{height}"));
+        close_picker(&mut app);
+        app.ask("commit Look at @");
+        until(|| app.scene().contains("\nnew-menu"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        shoot(&mut app, &format!("at-{width}x{height}"));
         drop(app);
         // A project with no conversation yet.
         let host = Client::new();
