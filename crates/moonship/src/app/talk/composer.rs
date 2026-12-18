@@ -692,7 +692,7 @@ mod tests {
             let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;
             let inside = |x: i32| x >= r.x && x < r.x + r.width;
             let words: Vec<String> = marks.iter().filter_map(|m| if let Mark::Label { text, x, .. } = m { inside(*x).then(|| text.to_string()) } else { None }).collect();
-            let arrow = marks.iter().filter_map(|m| if let Mark::Icon { icon: Icon::Down, x, side, .. } = m { inside(*x).then(|| x + i32::from(*side)) } else { None }).last().unwrap();
+            let arrow = marks.iter().filter_map(|m| if let Mark::Icon { icon: Icon::Down, x, side, .. } = m { inside(*x).then(|| x + i32::from(*side)) } else { None }).next_back().unwrap();
             (words, r.x + r.width - arrow)
         };
         // An account: its name after a dot, then the ring.
