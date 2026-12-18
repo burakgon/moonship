@@ -110,7 +110,14 @@ impl Entry {
             // A conversation's words are found as they were said, not
             // letter by letter.
             let near = near.filter(|grade| !matches!(self.goal, Goal::Resume(..)) || *grade <= 4);
-            near.or_else(|| more.contains(word.as_str()).then_some(4))
+            // A command's other words are not in sight: one is found where
+            // what was typed begins it, as "pref" does "preferences" and
+            // "ren" does not.
+            let hidden = match self.goal {
+                Goal::Command(_) => more.split_whitespace().any(|said| said.starts_with(word.as_str())),
+                _ => more.contains(word.as_str()),
+            };
+            near.or_else(|| hidden.then_some(4))
         });
         found.sum()
     }
@@ -984,6 +991,20 @@ mod tests {
     fn every_word_has_to_be_found() {
         assert_eq!(names(&finder("idle orbit")), ["Workspaces", "Skip idle frames"]);
         assert!(names(&finder("idle atlas")).is_empty());
+    }
+
+    #[test]
+    fn a_word_a_command_is_found_by_and_does_not_show_counts_from_where_a_word_of_it_begins() {
+        let has = |typed: &str, name: &str| names(&finder(typed)).contains(&name.to_owned());
+        assert!(has("pref", "Settings") && has("font", "Settings"));
+        assert!(!has("ren", "Settings"), "{:?}", names(&finder("ren")));
+        assert!(!has("eferences", "Settings"));
+        // Each of its words, as they are written: "notes" of "release
+        // notes", and "what's" with the quote a keyboard types.
+        assert!(has("notes", "What’s New") && !has("otes", "What’s New"));
+        assert!(has("what's", "What’s New"));
+        // What the row shows is found as before: "ttings" stands in its name.
+        assert!(has("ttings", "Settings"));
     }
 
     #[test]

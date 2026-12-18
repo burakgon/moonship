@@ -263,6 +263,59 @@ fn what_each_plan_has_left_is_named_window_by_window_on_its_options() {
     until(|| !app.scene().contains("\nnew-tab "));
 }
 
+/// The rectangle a line of the scene that begins so tells first.
+fn rect_after(app: &mut App, start: &str) -> [i32; 4] {
+    let line = line(app, start);
+    let mut numbers = line[start.len()..].split(' ').map(|n| n.parse().unwrap_or_else(|_| panic!("{line}")));
+    std::array::from_fn(|_| numbers.next().unwrap())
+}
+
+#[test]
+fn a_computer_without_an_agent_says_so_under_the_rows_while_nothing_is_typed() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
+    assert_eq!(app.new_tab(), ["Terminal"]);
+    let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    see(&mut app, &format!("No agent was found on {here}\n"));
+    // Under the row, as tall as one, and the card as tall as both: no row
+    // of its own, and the foot's "Agents…" stays.
+    let [x, y, width, height] = rect_after(&mut app, "pick 0 ");
+    assert_eq!(rect_after(&mut app, "new-tab-note "), [x, y + height, width, height]);
+    assert_eq!(app.picks().len(), 1);
+    assert!(app.scene().contains("\nbutton new-tab-agents "), "{}", app.scene());
+    let card = rect_after(&mut app, "picker card ");
+    // Typed, the row it finds is all.
+    app.ask("commit t");
+    until(|| !line(&mut app, "new-tab-note ").contains("No agent"));
+    assert_eq!(rows(&mut app), ["*Terminal"]);
+    let typed = rect_after(&mut app, "picker card ");
+    assert_eq!((typed[1], typed[3]), (card[1], card[3] - height), "{card:?} {typed:?}");
+    erase(&mut app, 1);
+    see(&mut app, &format!("No agent was found on {here}\n"));
+    // Once there is one, the card has its row and says nothing of it.
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nnew-tab "));
+    claude(&host.0);
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), "").unwrap();
+    until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));
+    assert!(!app.scene().contains("No agent was found"), "{}", app.scene());
+}
+
+#[test]
+fn another_computer_without_an_agent_is_named_where_none_was_found() {
+    let pair = Pair::new();
+    terminal_in(&pair.there, "Orbit", "Shell");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    assert_eq!(app.new_tab(), ["Terminal"]);
+    see(&mut app, "No agent was found on studio\n");
+}
+
 #[test]
 fn another_computer_tells_what_its_plans_have_left() {
     let pair = Pair::new();

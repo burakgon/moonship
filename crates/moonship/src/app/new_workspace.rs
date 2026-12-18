@@ -41,6 +41,7 @@ use std::{
 pub struct Source {
     pub id: String,
     pub root: String,
+    /// What the list calls its project.
     pub project: String,
     pub folder: String,
     pub branch: String,
@@ -48,11 +49,11 @@ pub struct Source {
 }
 
 impl Source {
-    pub fn of(ws: &Workspace) -> Self {
+    pub fn of(ws: &Workspace, bar: &Bar) -> Self {
         Self {
             id: ws.id.clone(),
             root: ws.root.clone(),
-            project: ws.project.clone(),
+            project: bar.called(&ws.root, &ws.project),
             folder: ws.folder.clone(),
             branch: ws.branch.clone(),
             git: ws.git,
@@ -909,7 +910,7 @@ impl NewWorkspace {
                 let mut lines: Vec<_> = bar
                     .projects
                     .mains()
-                    .map(|ws| Line::Choice(ws.project.clone(), ws.root == self.source.root, Change::Project(Source::of(ws))))
+                    .map(|ws| Line::Choice(bar.called(&ws.root, &ws.project), ws.root == self.source.root, Change::Project(Source::of(ws, bar))))
                     .collect();
                 lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder)]);
                 lines

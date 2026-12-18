@@ -673,11 +673,11 @@ impl Bar {
             root: start.root.clone(),
             project: start.project.clone(),
             terminal: None,
-            letters: letters(&start.project),
+            letters: self.badge(&start.root, &start.project),
             hue,
             name: start.name.clone(),
             shared: 0,
-            aside: start.project.clone(),
+            aside: self.called(&start.root, &start.project),
             folder: String::new(),
             line: start.failed.clone().unwrap_or_else(|| "Starting…".into()),
             age: String::new(),
@@ -696,7 +696,18 @@ impl Bar {
     pub fn tile(&self, root: &str, project: &str) -> (String, usize) {
         let mut seen = HashSet::new();
         let roots = self.projects.workspaces.iter().filter(|ws| seen.insert(ws.root.as_str()));
-        (letters(project), hues(roots).get(root).copied().unwrap_or(0))
+        (self.badge(root, project), hues(roots).get(root).copied().unwrap_or(0))
+    }
+
+    /// What a project is called here, wherever it is named: the folder a
+    /// shell starts in is no project of that name, but Home.
+    pub fn called(&self, root: &str, project: &str) -> String {
+        if self.abbreviate(root) == "~" { "Home".into() } else { project.to_owned() }
+    }
+
+    /// The letters on a project's tile, Home's a "~".
+    fn badge(&self, root: &str, project: &str) -> String {
+        if self.abbreviate(root) == "~" { "~".into() } else { letters(project) }
     }
 
     fn entry(&self, ws: &Workspace, hue: usize, own: bool, order: &HashMap<u32, usize>) -> Entry {
@@ -731,19 +742,19 @@ impl Bar {
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
         let main = own || ws.main() || ws.name == ws.project;
-        // The folder a shell starts in is no project of that name.
-        let home = main && self.abbreviate(&ws.folder) == "~";
+        let called = self.called(&ws.root, &ws.project);
         Entry {
             workspace: ws.id.clone(),
             root: ws.root.clone(),
             project: ws.project.clone(),
             // A press goes back to where the user was, unless one wants them.
             terminal: if matches!(state, State::Quiet | State::Working) { last } else { speaks },
-            letters: if home { "~".into() } else { letters(&ws.project) },
+            letters: self.badge(&ws.root, &ws.project),
             hue,
-            name: if home { "Home".into() } else if main { ws.project.clone() } else { ws.name.clone() },
-            shared: if main { ws.shared_prefix } else { 0 },
-            aside: if main { ws.branch.clone() } else { ws.project.clone() },
+            name: if main { called.clone() } else { ws.name.clone() },
+            // What it shares with another project's name is of the name.
+            shared: if main && called == ws.project { ws.shared_prefix } else { 0 },
+            aside: if main { ws.branch.clone() } else { called },
             folder: self.abbreviate(&ws.folder),
             line: if leaving {
                 "Deleting…".into()
@@ -1573,6 +1584,21 @@ mod tests {
         bar.projects.index();
         bar.projects.ready = true;
         bar
+    }
+
+    #[test]
+    fn the_folder_a_shell_starts_in_is_home_with_its_tile_wherever_its_project_is_named() {
+        let mut bar = listing(&[("someone", "", "someone", "", &[1]), ("someone", "/code/someone/notes", "Notes for later", "", &[2])]);
+        bar.home = "/code/someone".into();
+        bar.starting.push(starts::Row { id: 7, root: "/code/someone".into(), project: "someone".into(), name: "Write it down".into(), failed: None });
+        let entries = bar.entries();
+        let of = |name: &str| entries.iter().find(|entry| entry.name == name).map(|entry| (entry.letters.as_str(), entry.aside.as_str()));
+        assert_eq!(of("Home"), Some(("~", "")));
+        assert_eq!(of("Notes for later"), Some(("~", "Home")));
+        assert_eq!(of("Write it down"), Some(("~", "Home")));
+        assert_eq!((bar.called("/code/someone", "someone"), bar.tile("/code/someone", "someone").0), ("Home".into(), "~".into()));
+        // Any other folder goes by its own name.
+        assert_eq!((bar.called("/code/orbit", "orbit"), bar.tile("/code/orbit", "orbit").0), ("orbit".into(), letters("orbit")));
     }
 
     fn agent(bar: &mut Bar, id: u32, status: &str, message: &str) {

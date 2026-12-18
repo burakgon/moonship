@@ -229,7 +229,7 @@ impl Viewer {
                     menu.items.push(MenuItem::Heading(if name == "local" { "This Computer".into() } else { name.to_owned() }));
                 }
                 for ws in projects {
-                    menu.add(ws.project.clone(), Offer::Elsewhere(name.to_owned(), ws.id.clone()));
+                    menu.add(bar.called(&ws.root, &ws.project), Offer::Elsewhere(name.to_owned(), ws.id.clone()));
                 }
             }
         }

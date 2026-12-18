@@ -707,9 +707,28 @@ impl NewTab {
         Some(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &profile.model, &profile.effort, ""), first: vec![], stays: false })
     }
 
-    /// The layout of the list, with room at its foot for how agents open.
+    /// The layout of the list, with room at its foot for how agents open,
+    /// and under the rows for what is missing, where it fits.
     fn lay_out(&self, size: (usize, usize), scale: f64) -> picker::Layout {
-        self.list.lay_out(size, scale, (self.found.len(), self.offers.rows().len()), Some("Agents…")).without_button()
+        let (count, all) = (self.found.len(), self.offers.rows().len());
+        let lay_out = |more: usize| self.list.lay_out(size, scale, (count + more, all + more), Some("Agents…")).without_button();
+        match self.missing() {
+            Some(_) => lay_out(1).with_line().unwrap_or_else(|| lay_out(0)),
+            None => lay_out(0),
+        }
+    }
+
+    /// What is said under the rows where the computer has no agent to
+    /// start, as the Agents card names it: only while nothing is typed, as
+    /// all it can start is in sight then.
+    fn missing(&self) -> Option<String> {
+        let none = self.offers.profiles.as_ref().is_some_and(Vec::is_empty);
+        let place = match self.connection.name() {
+            "local" if cfg!(target_os = "macos") => "this Mac",
+            "local" => "this computer",
+            name => name,
+        };
+        (none && self.list.text.value.is_empty()).then(|| format!("No agent was found on {place}"))
     }
 
     fn foot(&self, layout: &picker::Layout, scale: f64) -> (Rect, Option<[Rect; 2]>) {
@@ -1114,6 +1133,9 @@ impl NewTab {
         let layout = self.lay_out(size, scale);
         let caret = self.list.draw(&layout, theme, "New tab", &self.note(), None, |at| self.item(self.found[at], theme), marks);
         let mut p = Paint { marks, scale };
+        if let (Some(r), Some(missing)) = (layout.line(), self.missing()) {
+            p.text(r, &missing, Style::Title, Align::Center, c.secondary);
+        }
         let rule = p.px(0.5).max(1);
         // A line between the agents and the rest.
         let first = self.found.iter().position(|row| !matches!(row, Row::Profile(_) | Row::Agent(_)));
@@ -1304,6 +1326,9 @@ impl NewTab {
         }
         if self.found.is_empty() {
             out += &format!("new-tab-note 0 0 0 0 {}\n", self.note());
+        }
+        if let (Some(r), Some(missing)) = (layout.line(), self.missing()) {
+            out += &format!("new-tab-note {r} {missing}\n");
         }
         if let (_, Some(segments)) = self.foot(&layout, scale) {
             for (r, (name, holds)) in segments.iter().zip([("chat", chat), ("terminal", !chat)]) {

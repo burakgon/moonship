@@ -92,7 +92,7 @@ impl Viewer {
         if self.starting.card.is_some() {
             return;
         }
-        if let Some(source) = bar.creation_source().map(Source::of) {
+        if let Some(source) = bar.creation_source().map(|ws| Source::of(ws, bar)) {
             self.compose(view, source, false);
         } else if bar.projects.ready {
             self.want_folder(view, Wanted::Card);
@@ -110,7 +110,7 @@ impl Viewer {
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
         let here = ws.linked();
         let source = if here { Some(ws) } else { bar.projects.main(&ws.root) };
-        if let Some(source) = source.map(Source::of) {
+        if let Some(source) = source.map(|ws| Source::of(ws, bar)) {
             self.compose(view, source, here);
         }
     }
@@ -119,7 +119,7 @@ impl Viewer {
     pub(super) fn new_workspace_of(&mut self, view: View, project: &str) {
         let Some(bar) = &self.bar else { return };
         let of = bar.projects.main(project).or_else(|| bar.projects.workspaces.iter().find(|ws| ws.root == project));
-        match of.map(Source::of) {
+        match of.map(|ws| Source::of(ws, bar)) {
             Some(source) => self.compose(view, source, false),
             // Not known any more: the card asks for the project itself.
             None => self.new_selected_workspace(view),
@@ -201,11 +201,12 @@ impl Viewer {
                 if let Some(bar) = &mut self.bar {
                     bar.projects.refresh();
                 }
-                let source = Source::of(&ws);
-                match (&mut self.starting.card, wanted) {
-                    (Some(card), Wanted::Card) => card.change(view, Change::Project(source)),
-                    (None, Wanted::Card) => self.compose(view, source, false),
-                    (_, Wanted::Project) => self.resume_or_open(view, &ws),
+                let source = self.bar.as_ref().map(|bar| Source::of(&ws, bar));
+                match (&mut self.starting.card, wanted, source) {
+                    (Some(card), Wanted::Card, Some(source)) => card.change(view, Change::Project(source)),
+                    (None, Wanted::Card, Some(source)) => self.compose(view, source, false),
+                    (_, Wanted::Project, _) => self.resume_or_open(view, &ws),
+                    (_, Wanted::Card, None) => {}
                 }
                 view.waker().wake();
             }
@@ -402,7 +403,7 @@ impl Viewer {
     pub(super) fn setup_command(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
-        let Some(source) = bar.projects.main(&ws.root).map(Source::of) else { return };
+        let Some(source) = bar.projects.main(&ws.root).map(|ws| Source::of(ws, bar)) else { return };
         if self.starting.card.is_none() {
             self.compose(view, source, false);
         }
@@ -415,7 +416,8 @@ impl Viewer {
     pub(super) fn card_elsewhere(&mut self, view: View, computer: &str, id: &str) {
         self.put_card_away(view);
         if self.go_to(view, computer)
-            && let Some(source) = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id)).map(Source::of)
+            && let Some(bar) = &self.bar
+            && let Some(source) = bar.projects.workspaces.iter().find(|ws| ws.id == id).map(|ws| Source::of(ws, bar))
         {
             self.compose(view, source, false);
         }
