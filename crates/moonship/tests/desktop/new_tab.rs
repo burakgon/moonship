@@ -15,13 +15,15 @@ const RIGHT: u16 = 0x7c;
 const DOWN: u16 = 0x7d;
 
 /// A window on this computer, which has Claude Code with a second profile,
-/// Work, whose program tells what its plan has left, and Codex.
+/// Work, signed in in a folder of its own, whose program tells what its
+/// plan has left, and Codex.
 fn window(host: &Client) -> App {
     claude(&host.0);
     agent(&host.0, "codex");
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
-    let work = format!("[claude@work]\nname = Work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
+    let work = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
     std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     std::fs::write(host.0.join("config/profiles"), work).unwrap();
     terminal_in(host, "Orbit", "Shell");
     let mut app = App::start(host, &["app", "--control"]);
@@ -332,7 +334,8 @@ fn an_account_tells_its_plan_once_read_and_says_so_when_it_has_no_reading_or_nob
     agent(&host.0, "codex");
     install_in(&host, ".local/bin/agy", "#!/bin/sh\ncase \"$1\" in models) exit 0;; usage) echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1;; esac\nexec cat\n");
     std::fs::create_dir_all(host.0.join("config")).unwrap();
-    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\n", host.0.join("usage-claude").display())).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\n", host.0.join("usage-claude").display())).unwrap();
     terminal_in(&host, "Orbit", "Shell");
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
@@ -675,18 +678,21 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     reads(&mut app, "agents-field arguments ", " | --add-dir '~/x y'");
     assert!(!app.scene().contains("\nagents-refused "), "{}", app.scene());
 
-    // Its own sign-in, then the agent's usual one again. Its folder shows
-    // while it has one.
+    // The agent's usual sign-in, then one of its own again. Its folder
+    // shows while it has one. (Work begins in one of its own: two profiles
+    // of one folder are one sign-in, and one plan read once.)
     choose(&mut app, "local.claude@work");
+    holds_line(&mut app, "agents-says local.claude@work ", " | ~/.claude-work");
+    settled(&mut app);
+    app.click("button agents-shared-login local.claude@work");
+    until(|| !profiles_file(&host).contains(".claude-work"));
+    see(&mut app, "\nbutton agents-own-login local.claude@work ");
     assert!(!app.scene().contains("homes/claude-work"), "{}", app.scene());
+    settled(&mut app);
     app.click("button agents-own-login local.claude@work");
     until(|| profiles_file(&host).contains("\nhome = ~/.config/moonship/homes/claude-work\n"));
     see(&mut app, "\nbutton agents-shared-login local.claude@work ");
     holds_line(&mut app, "agents-says local.claude@work ", " | ~/.config/moonship/homes/claude-work");
-    settled(&mut app);
-    app.click("button agents-shared-login local.claude@work");
-    until(|| !profiles_file(&host).contains("homes/claude-work"));
-    see(&mut app, "\nbutton agents-own-login local.claude@work ");
 
     // Remove asks first.
     choose(&mut app, "local.claude@office");
@@ -817,7 +823,7 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     until(|| {
         let file = profiles_file(&host);
         let work = file.split("\n\n").find(|part| part.starts_with("[claude@work]")).unwrap_or_default().to_owned();
-        work.starts_with("[claude@work]\nname = Work\nprogram = ") && !work.contains("model") && !work.contains("effort")
+        work.starts_with("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = ") && !work.contains("model") && !work.contains("effort")
     });
     until(|| app.new_tab().len() > 3);
     widen_on(&mut app, "Claude Code · Work");

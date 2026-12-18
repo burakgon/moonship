@@ -15,14 +15,15 @@ const DOWN: u16 = 0x7d;
 const UP: u16 = 0x7e;
 
 /// A window on this computer, which has Claude Code with a second profile,
-/// Work, whose program tells what its plan has left and which adds an
-/// argument of its own, and Codex.
+/// Work, signed in in a folder of its own, whose program tells what its
+/// plan has left and which adds an argument of its own, and Codex.
 fn window(host: &Client) -> App {
     claude(&host.0);
     agent(&host.0, "codex");
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
-    let work = format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
+    let work = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\nmodel = claude-haiku-5-5\neffort = high\n", host.0.join("usage-claude").display());
     std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
     std::fs::write(host.0.join("config/profiles"), work).unwrap();
     terminal_in(host, "Orbit", "Shell");
     let mut app = App::start(host, &["app", "--control"]);
@@ -390,10 +391,14 @@ fn work_chat(host: &Client) -> App {
     let wrapper = format!("#!/bin/sh\ncase \" $* \" in *' --no-session-persistence '*) exec '{}' \"$@\";; esac\nexec '{}' \"$@\"\n", usage.display(), chat.display());
     install_in(host, "work-claude", &wrapper);
     std::fs::create_dir_all(host.0.join("config")).unwrap();
-    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\n", host.0.join("work-claude").display())).unwrap();
+    // Work signs in in a folder of its own: its plan is not the agent's.
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\n", host.0.join("work-claude").display())).unwrap();
     terminal_in(host, "Orbit", "Shell");
     let orbit = host.0.join("Orbit").canonicalize().unwrap();
-    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    let trusted = format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display());
+    std::fs::write(host.0.join(".claude.json"), &trusted).unwrap();
+    std::fs::write(host.0.join(".claude-work/.claude.json"), &trusted).unwrap();
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));

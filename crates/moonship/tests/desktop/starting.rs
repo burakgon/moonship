@@ -954,7 +954,8 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     let file = host.0.join("config/profiles");
-    std::fs::write(&file, format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
+    std::fs::write(&file, format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
     github_fixture(&host);
     git(&host, &["commit", "-qm", "First", "--allow-empty"]);
     let mut app = App::start(&host, &["app", "--control"]);
@@ -1018,7 +1019,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     app.ask("commit --fix it again");
     app.ask(RETURN);
     until(|| args().trim() == "--chrome -- --fix it again");
-    let set_up = format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
+    let set_up = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
     until(|| std::fs::read_to_string(&file).unwrap().ends_with(&set_up));
     until(|| !app.scene().contains("new-workspace page "));
     // It names a model again, for the same in the project's folder.
