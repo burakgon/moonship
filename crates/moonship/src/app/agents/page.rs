@@ -379,15 +379,11 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
     (style.wide(text) * scale).ceil() as i32
 }
 
-/// What Saved says beside a field its computer took.
-const SAVED: &str = "Saved";
+/// What Saved says beside a field its computer took, and how wide it
+/// is with its tick: the same on every card.
+use card::{SAVED, saved_wide};
 /// What a value being typed in the detail says at its end.
 const RETURN_SAVES: &str = "Return saves";
-
-/// How wide Saved and its tick are.
-fn saved_wide(scale: f64) -> i32 {
-    wide(Style::Note, SAVED, scale) + (16. * scale).round() as i32
-}
 
 /// The folder a sign-in made by hand is in, as an example.
 fn folder_example(agent: Agent) -> &'static str {
@@ -2140,11 +2136,7 @@ impl Agents {
                     p.sized(Rect { x: r.x + (r.width - p.px(12.)) / 2, width: p.px(12.), ..*r }, Icon::Close, 11., ink);
                 }
                 Part::Asks(_) => p.text(*r, "Remove this key?", Style::Note, Align::End, c.secondary),
-                Part::Saved(_) => {
-                    let ink = ink_of(Ink::Done, theme);
-                    p.sized(Rect { x: r.x, width: p.px(11.), ..*r }, Icon::Check, 10., ink);
-                    p.text(Rect { x: r.x + p.px(14.), width: r.width - p.px(14.), ..*r }, SAVED, Style::Note, Align::Start, ink);
-                }
+                Part::Saved(_) => p.saved(*r, theme),
                 Part::AgentChip(agent, chosen) => {
                     let spot = Spot::FormAgent(*agent);
                     if focused(&spot) {

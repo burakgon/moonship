@@ -17,8 +17,9 @@ pub const DOTS: &str = "••••••••••••";
 /// What is said under the rows.
 pub const NOTE: &str = "Set for every start of this profile. Paste NAME=value or a whole .env file into a name.";
 const NO_NAME: &str = "A variable needs a name, as HTTPS_PROXY.";
-/// How long Saved stands beside a field its computer took.
-pub const SAVED_FOR: Duration = Duration::from_secs(2);
+/// How long Saved stands beside a field its computer took: as on every
+/// card.
+pub use crate::app::card::SAVED_FOR;
 
 /// A variable, as a row.
 #[derive(Clone, Debug, Default)]
