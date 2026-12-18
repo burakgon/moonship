@@ -267,6 +267,10 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     app.ask("commit --verbose");
     app.click("agents-field add");
     picture(&mut app, &dir, &named("agents-form-filled"));
+    // Its program is not there: refused under its field, nothing made.
+    app.click("button agents-form-add local.claude@work");
+    holds(&mut app, "agents-refused local.claude@work ", " | nothing to run at ~/bin/claude-nightly");
+    picture(&mut app, &dir, &named("agents-form-refused"));
     app.click("button agents-new-sign-in local.own");
     holds(&mut app, "button agents-form-add ", " | Add and sign in…");
     picture(&mut app, &dir, &named("agents-form-own"));
@@ -1263,6 +1267,8 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     // and nothing was made.
     app.ask("key down 24 100000 0d 0d 0d");
     holds(&mut app, "agents-refused local.claude@work ", " | nothing to run at /nowhere/claude");
+    // The field it is about takes the keys.
+    holds(&mut app, "agents-field new-program ", " focused");
     // Under the program's field.
     let scene = app.scene();
     let order: Vec<&str> = scene.lines().filter(|line| line.starts_with("agents-field new-program ") || line.starts_with("agents-refused ")).collect();

@@ -770,6 +770,11 @@ impl Agents {
     /// else as read lately. A computer of before profiles is asked nothing.
     pub fn ask(&mut self, waker: &Waker, fresh: bool) {
         for section in &mut self.sections {
+            // Its profiles, which a window that has not read the
+            // computer's list yet does not know: asked all the same.
+            if section.asking.is_none() {
+                section.asking = Some(send(section.connection.clone(), vec![vec![]], false, waker.clone()));
+            }
             if section.profiles.is_none() {
                 continue;
             }
@@ -780,9 +785,6 @@ impl Agents {
             }
             let agents: Vec<String> = section.installed().iter().map(|agent| agent.name().to_owned()).collect();
             section.connection.ask_models(&agents, waker);
-            if section.asking.is_none() {
-                section.asking = Some(send(section.connection.clone(), vec![vec![]], false, waker.clone()));
-            }
         }
     }
 
@@ -857,6 +859,10 @@ impl Agents {
             came = true;
             if let Some(body) = answer.body {
                 section.told(&body);
+                // What the plans of those it lists have left, where it was
+                // not asked yet: the page opened before they were known.
+                let unread: Vec<String> = section.ids().into_iter().filter(|id| section.connection.reading(id).is_none() && !section.connection.asking_usage(id)).collect();
+                section.connection.ask_usage(&unread, waker, false);
                 // Those it lists that were not asked yet, now that it said
                 // whether it can tell.
                 if section.versions {
@@ -943,6 +949,18 @@ impl Agents {
                     self.signing_after = false;
                 }
                 self.refused = Some((job.section, job.id.clone(), job.control, why));
+                // The form's field it is about takes the keys, or its
+                // select.
+                if job.control == Control::Add
+                    && self.adding.is_some()
+                    && let Some((control, _)) = self.form_refusal()
+                {
+                    self.focus = match control {
+                        Control::NewModel | Control::NewEffort => Some(Spot::Select(control)),
+                        Control::Add | Control::NewProgram | Control::NewArguments => Some(Spot::Field(control)),
+                        _ => self.focus.take(),
+                    };
+                }
             }
         }
         self.keep_chosen();
