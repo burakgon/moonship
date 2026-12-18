@@ -119,11 +119,29 @@ pub fn window_words(window: &crate::usage::Window, resets: bool, now: u64, offse
         scope => format!("{scope} {kind}"),
     };
     let when = window.resets.filter(|_| resets && low(window)).map(|at| format!(" · resets {}", crate::usage::when(at, now, offset))).unwrap_or_default();
-    if window.used >= 100.0 {
-        return (format!("{name} used up{when}"), Tone::Error);
+    match left_of(window) {
+        (_, Tone::Error) => (format!("{name} used up{when}"), Tone::Error),
+        (left, tone) => (format!("{name} {left}% left{when}"), tone),
     }
-    let left = (100.0 - window.used).floor();
-    (format!("{name} {left}% left{when}"), if low(window) { Tone::Warning } else { Tone::Plain })
+}
+
+/// What is left of a window, in whole percent, and the tone it is said
+/// in, wherever it is said: plain, the warning colour under a quarter, and
+/// the error colour where nothing is.
+pub fn left_of(window: &crate::usage::Window) -> (f32, Tone) {
+    if window.used >= 100.0 {
+        return (0.0, Tone::Error);
+    }
+    ((100.0 - window.used).floor(), if low(window) { Tone::Warning } else { Tone::Plain })
+}
+
+/// The window of a plan a profile's row shows: the one its computer says
+/// to show beside a start of it.
+pub fn shown_window(told: &Told) -> Option<&crate::usage::Window> {
+    match told {
+        Told::Left(usage, show) => usage.windows.get((*show)?),
+        Told::Problem(_) => None,
+    }
 }
 
 /// What stands at the end of a profile's row: what its plan has left by
@@ -133,7 +151,7 @@ pub fn row_end(told: &Told, now: u64, offset: i64) -> Option<(String, Tone)> {
     match told {
         Told::Problem(Problem::SignedOut) => Some(("signed out".into(), Tone::Dim)),
         Told::Problem(_) => None,
-        Told::Left(usage, show) => Some(window_words(usage.windows.get((*show)?)?, true, now, offset)),
+        Told::Left(..) => Some(window_words(shown_window(told)?, true, now, offset)),
     }
 }
 

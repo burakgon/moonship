@@ -59,7 +59,7 @@ impl Bar {
 
     /// Whether the window has room for the panel beside the card.
     pub fn panel_fits(&self) -> bool {
-        self.panel_room() >= self.px(LEAST) && self.size.1 as i32 >= self.px(300.)
+        self.panel_room() >= self.px(LEAST) && self.above() >= self.px(300.)
     }
 
     /// The panel's column, from the window's top to its bottom: beside the
@@ -85,7 +85,7 @@ impl Bar {
 
     fn panel_column(&self, room: i32) -> Rect {
         let width = room.min(self.px(self.panel_width));
-        Rect { x: self.size.0 as i32 - self.px(size::EDGE) - width, y: 0, width, height: self.size.1 as i32 }
+        Rect { x: self.size.0 as i32 - self.px(size::EDGE) - width, y: 0, width, height: self.above() }
     }
 
     /// Whether the panel covers what else is at a pixel of the window.

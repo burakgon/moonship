@@ -1579,7 +1579,8 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
     let (width, height) = (x + w, y + h);
     assert!(app.scene().contains(" scrolls\n") && width <= 640 && height <= 480);
     assert!(!app.scene().contains("setting folder "), "{}", app.scene());
-    for _ in 0..8 {
+    // The switch of the bar at the bottom is one stop more on the way.
+    for _ in 0..9 {
         send_key(&mut app, 0x30, 0);
     }
     let [fx, fy, fw, fh] = rect_of(&app.scene(), "field folder ");
@@ -1588,7 +1589,7 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
     send_key(&mut app, 0x24, 0);
     until(|| std::fs::read_to_string(c.0.join("config/settings")).unwrap_or_default().contains("folder = /usr"));
     // Shift-Tab goes back, a page at a time if need be.
-    for _ in 0..7 {
+    for _ in 0..8 {
         send_key(&mut app, 0x30, 1 << 17);
     }
     see(&mut app, "setting theme-auto ");

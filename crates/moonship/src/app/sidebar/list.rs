@@ -3,6 +3,7 @@
 //! for a task, each agent with the Helpers it has at work. What a press does
 //! carries names: two computers may use the same numbers.
 use super::*;
+use crate::app::foot::Piece;
 use crate::app::projects::{self, Workspace};
 use std::fmt::Write as _;
 
@@ -274,6 +275,8 @@ pub enum Action {
     Notice,
     Computers,
     Settings,
+    /// The Agents card, from a plan in the bar at the window's bottom.
+    Agents,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -843,9 +846,12 @@ impl Bar {
         self.px(if self.size.1 as f64 >= 330. * self.scale { 120. } else { 46. })
     }
 
+    /// With the bar at the window's bottom, Computers and Settings are in
+    /// it, and the list gains the height their row took.
     fn list_bottom(&self) -> i32 {
         let notice = if self.notice().is_some() { 38. } else { 0. };
-        (self.size.1 as i32 - self.px(44. + notice)).max(self.list_top())
+        let foot = if self.foot.on { 0. } else { 44. };
+        (self.above() - self.px(foot + notice)).max(self.list_top())
     }
 
     /// What a line above the foot says: an update, or that there is
@@ -875,7 +881,11 @@ impl Bar {
             fixed.push((line(self.px(86.), 34.), Action::Search));
         }
         if self.notice().is_some() {
-            fixed.push((line(bottom - self.px(82.), 34.), Action::Notice));
+            let y = if self.foot.on { self.above() - self.px(38.) } else { bottom - self.px(82.) };
+            fixed.push((line(y, 34.), Action::Notice));
+        }
+        if self.foot.on {
+            return fixed;
         }
         let square = self.px(30.);
         let settings = Rect { x: side - self.px(10.) - square, y: bottom - self.px(39.), width: square, height: square };
@@ -1019,6 +1029,15 @@ impl Bar {
     }
 
     pub fn list_action_at(&self, x: f64, y: f64) -> Option<Action> {
+        // The bar at the window's bottom keeps Computers and Settings in
+        // reach, the list shown or not.
+        if let Some(piece) = self.foot.at(x, y) {
+            return Some(match piece {
+                Piece::Computers => Action::Computers,
+                Piece::Settings => Action::Settings,
+                Piece::Plan(_) | Piece::More => Action::Agents,
+            });
+        }
         if !self.owns(x) {
             return None;
         }
@@ -1028,6 +1047,9 @@ impl Bar {
 
     pub(super) fn list_tip(&self, x: f64, y: f64) -> Option<Cow<'_, str>> {
         let keys = |mac: &'static str, linux: &'static str| if cfg!(target_os = "linux") { linux } else { mac };
+        if let Some(tip) = self.foot.at(x, y).and_then(|piece| self.foot.tip(piece)) {
+            return Some(tip.into());
+        }
         if let Some(place) = self.place_at(x, y) {
             return Some(Cow::Owned(match place.kind {
                 Kind::Start(at) => format!("New workspace on {}", self.list.groups[at].title()),
@@ -1093,7 +1115,7 @@ impl Bar {
         let [r, g, b] = theme.chrome.window;
         let width = self.side() - self.px(1.);
         marks.push(filled(Rect { x: 0, y: 0, width, height: top }, 0., self.scale, [r, g, b, 255]));
-        marks.push(filled(Rect { x: 0, y: bottom, width, height: self.size.1 as i32 - bottom }, 0., self.scale, [r, g, b, 255]));
+        marks.push(filled(Rect { x: 0, y: bottom, width, height: self.above() - bottom }, 0., self.scale, [r, g, b, 255]));
         self.fixed_marks(theme, marks);
     }
 

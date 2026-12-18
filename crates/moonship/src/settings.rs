@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 9] = ["theme", "font", "font-size", "sounds", "updates", "option", "command", "folder", "agents-open-as"];
+pub const NAMES: [&str; 10] = ["theme", "font", "font-size", "bar", "sounds", "updates", "option", "command", "folder", "agents-open-as"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -46,6 +46,8 @@ pub struct Settings {
     /// The Terminals' font, by name, and its size in points.
     pub font: String,
     pub font_size: f64,
+    /// Whether the window has the bar at its bottom.
+    pub bar: bool,
     /// Whether Alerts sound.
     pub sounds: bool,
     /// What the App does of itself about updates.
@@ -70,6 +72,7 @@ impl Default for Settings {
             theme: (crate::app::theme::LIGHT, crate::app::theme::DARK),
             font: SYSTEM_FONT.into(),
             font_size: crate::app::FONT_SIZE,
+            bar: true,
             sounds: true,
             updates: Mode::Download,
             option: OptionKey::AltOnUsLayouts,
@@ -136,6 +139,13 @@ impl Settings {
             "font-size" => {
                 self.font_size = value.parse().ok().filter(|size: &f64| FONT_SIZES.contains(size)).ok_or_else(|| format!("font-size is a size in points from 6 to 72, not {value:?}"))?;
             }
+            "bar" => {
+                self.bar = match value {
+                    "on" | "true" => true,
+                    "off" | "false" => false,
+                    _ => return Err(format!("bar is on or off, not {value:?}")),
+                };
+            }
             "sounds" => {
                 self.sounds = match value {
                     "on" | "true" => true,
@@ -199,6 +209,7 @@ impl Settings {
             "theme" => self.theme = now.theme,
             "font" => self.font.clone_from(&now.font),
             "font-size" => self.font_size = now.font_size,
+            "bar" => self.bar = now.bar,
             "sounds" => self.sounds = now.sounds,
             "updates" => self.updates = now.updates,
             "option" => self.option = now.option,
@@ -221,6 +232,7 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "font = {}", self.font)?;
         writeln!(f, "font-size = {}", self.font_size)?;
+        writeln!(f, "bar = {}", if self.bar { "on" } else { "off" })?;
         writeln!(f, "sounds = {}", if self.sounds { "on" } else { "off" })?;
         writeln!(f, "updates = {}", self.updates.name())?;
         writeln!(f, "option = {}", option_name(self.option))?;
@@ -590,6 +602,17 @@ mod tests {
         assert!(!Settings::parse("theme = dark\n", &Settings::default()).0.chat);
         assert!(!Settings::default().chat);
         assert!(Settings::parse("agents-open-as = soon\n", &Settings::default()).1.len() == 1);
+    }
+
+    #[test]
+    fn the_bar_at_the_bottom_is_there_until_it_is_turned_off() {
+        assert!(Settings::default().bar && Settings::parse("theme = dark\n", &Settings::default()).0.bar);
+        let (settings, problems) = Settings::parse("bar = off\n", &Settings::default());
+        assert!(problems.is_empty() && !settings.bar, "{problems:?}");
+        assert!(settings.to_string().contains("\nbar = off\n"));
+        // One not understood leaves it as it is.
+        let (settings, problems) = Settings::parse("bar = hidden\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1 == "bar is on or off, not \"hidden\"" && !settings.bar, "{problems:?}");
     }
 
     #[test]

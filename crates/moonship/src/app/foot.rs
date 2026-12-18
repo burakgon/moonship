@@ -1,0 +1,523 @@
+//! The bar at the bottom of the window: one quiet line, as wide as the
+//! window, on its own ground, that says what is about the whole computer in
+//! front and has no row in the list. At its start Computers and Settings,
+//! as the Sidebar's foot had them; after the Sidebar's edge what each plan
+//! of that computer has left. A piece with nothing to say is not there.
+use super::{
+    card::Paint,
+    glyphs::Style,
+    icons::Icon,
+    new_tab::{self, Profile, Told, Tone},
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    theme::Theme,
+};
+use crate::agents::Agent;
+use std::time::{Duration, Instant};
+
+/// Its height, in points.
+pub const HEIGHT: f64 = 30.;
+/// The side of a button in it.
+const SQUARE: f64 = 26.;
+/// The air before the first chip, after the Sidebar's edge or the
+/// buttons, and after the last one at the window's edge.
+const AIR: f64 = 12.;
+/// Between one chip's words and the next's.
+const GAP: f64 = 14.;
+/// Round a chip's words, where the pointer lights it: half the gap, so
+/// that the next one is lit as soon as this one is not.
+const PAD: f64 = 7.;
+/// An agent's mark, and the air after it and before the number.
+const MARK: f64 = 14.;
+const AFTER_MARK: f64 = 5.;
+const BEFORE_NUMBER: f64 = 4.;
+/// A window narrower than this, in points, has no chips at all.
+const LEAST: f64 = 520.;
+
+/// How long what the window asked will do when it becomes the key window
+/// again, and how often it asks while it stays the key window.
+pub const FRESH: Duration = Duration::from_secs(5 * 60);
+pub const EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// What a profile of the computer in front has left, as a chip says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub id: String,
+    pub agent: Agent,
+    /// How a person calls it, and the name it was given: none for the agent
+    /// as it is installed.
+    pub title: String,
+    pub name: String,
+    /// What is left of the window its row on the start card shows, in whole
+    /// percent, and its tone there.
+    pub left: f32,
+    pub tone: Tone,
+    told: Told,
+}
+
+impl Plan {
+    /// Its number: `12%`.
+    pub fn number(&self) -> String {
+        format!("{}%", self.left)
+    }
+
+    /// Its name and its number, as the chip has them.
+    pub fn words(&self) -> String {
+        if self.name.is_empty() { self.number() } else { format!("{} {}", self.name, self.number()) }
+    }
+
+    /// What is told of it under the pointer: the start card's row in words,
+    /// and every further window after it.
+    pub fn tip(&self, now: u64, offset: i64) -> String {
+        format!("{}: {}", self.title, new_tab::head_words(&self.told, now, offset))
+    }
+}
+
+/// The chips of a computer's profiles, in their order: each one with a
+/// reading that has a window to show. One that is signed out, or whose
+/// reading is a problem, has none.
+pub fn plans(profiles: &[Profile], reading: impl Fn(&str) -> Option<Told>) -> Vec<Plan> {
+    profiles
+        .iter()
+        .filter_map(|profile| {
+            let told = reading(&profile.id)?;
+            let (left, tone) = new_tab::left_of(new_tab::shown_window(&told)?);
+            Some(Plan { id: profile.id.clone(), agent: profile.agent, title: profile.title.clone(), name: profile.name.clone(), left, tone, told })
+        })
+        .collect()
+}
+
+/// The word the seam says a tone in.
+fn tone_word(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Warning => "waiting",
+        Tone::Error => "failed",
+        Tone::Plain | Tone::Dim => "plain",
+    }
+}
+
+/// Which chips stand, in the plans' order, and which go into the last one,
+/// `+N`, in theirs: each is `widths` wide, `gap` from the next, and all
+/// that stand, with `+N` where there is one, fit in `room`. Those with most
+/// left go into `+N` first, of two alike the later one. `more` is how
+/// wide `+N` is for N. Where not even `+N` fits, nothing stands.
+pub fn fold(widths: &[i32], lefts: &[f32], room: i32, gap: i32, more: impl Fn(usize) -> i32) -> (Vec<usize>, Vec<usize>) {
+    let mut standing: Vec<usize> = (0..widths.len()).collect();
+    let mut order = standing.clone();
+    order.sort_by(|&a, &b| lefts[b].total_cmp(&lefts[a]).then(b.cmp(&a)));
+    let mut folded = Vec::new();
+    let wide = |standing: &[usize], folded: usize| {
+        let pieces = standing.len() + usize::from(folded > 0);
+        let chips: i32 = standing.iter().map(|&at| widths[at]).sum::<i32>() + if folded > 0 { more(folded) } else { 0 };
+        chips + gap * (pieces as i32 - 1).max(0)
+    };
+    for at in order {
+        if wide(&standing, folded.len()) <= room {
+            break;
+        }
+        standing.retain(|&one| one != at);
+        folded.push(at);
+    }
+    if wide(&standing, folded.len()) > room {
+        return (Vec::new(), Vec::new());
+    }
+    folded.sort_unstable();
+    (standing, folded)
+}
+
+/// What the bar shows, as the window last told it, and where.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Foot {
+    /// Whether the window has it, as the settings say.
+    pub on: bool,
+    /// The computer in front, and what its plans have left.
+    computer: String,
+    plans: Vec<Plan>,
+    laid: Laid,
+}
+
+impl Default for Foot {
+    fn default() -> Self {
+        Foot { on: true, computer: String::new(), plans: Vec::new(), laid: Laid::default() }
+    }
+}
+
+/// Where its pieces are, in pixels.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Laid {
+    pub bar: Rect,
+    /// Computers, with its word while the Sidebar stands beside the work
+    /// and its sign alone while not, and Settings.
+    pub computers: Rect,
+    pub words: bool,
+    pub settings: Rect,
+    /// The chips that stand, by their place among the plans, and the last
+    /// one, with those that do not.
+    pub chips: Vec<(usize, Rect)>,
+    pub more: Option<(Rect, Vec<usize>)>,
+}
+
+/// A piece of the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece {
+    Computers,
+    Settings,
+    Plan(usize),
+    More,
+}
+
+impl Foot {
+    /// What the plans of the computer in front have left now: whether that
+    /// changes what it shows.
+    pub fn tell(&mut self, computer: &str, plans: Vec<Plan>) -> bool {
+        if self.computer == computer && self.plans == plans {
+            return false;
+        }
+        self.computer = computer.to_owned();
+        self.plans = plans;
+        true
+    }
+
+    /// Lays it out along the bottom of a window `size` pixels, `scale` to a
+    /// point, the Sidebar `side` pixels wide where it stands beside the
+    /// work.
+    pub fn lay_out(&mut self, size: (usize, usize), scale: f64, side: Option<i32>) {
+        let px = |n: f64| (n * scale).round() as i32;
+        let (width, height) = (size.0 as i32, size.1 as i32);
+        let bar = Rect { x: 0, y: (height - px(HEIGHT)).max(0), width, height: px(HEIGHT).min(height) };
+        let square = px(SQUARE);
+        let y = bar.y + (bar.height - square) / 2;
+        let (computers, settings, start) = match side {
+            // Where the Sidebar's foot had them, on the bar's line.
+            Some(side) => {
+                let settings = Rect { x: side - px(25.) - square / 2, y, width: square, height: square };
+                (Rect { x: px(10.), y, width: settings.x - px(14.), height: square }, settings, side + px(AIR))
+            }
+            // Its sign where it has it beside the word.
+            None => {
+                let computers = Rect { x: px(28.) - square / 2, y, width: square, height: square };
+                let settings = Rect { x: computers.x + square + px(4.), ..computers };
+                (computers, settings, settings.x + square + px(AIR))
+            }
+        };
+        let mut laid = Laid { bar, computers, words: side.is_some(), settings, chips: Vec::new(), more: None };
+        if f64::from(width) >= LEAST * scale && !self.plans.is_empty() {
+            let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+            let chip = |plan: &Plan| {
+                let name = if plan.name.is_empty() { 0 } else { wide(&plan.name) + px(BEFORE_NUMBER) };
+                px(PAD + MARK + AFTER_MARK + PAD) + name + wide(&plan.number())
+            };
+            let more = |folded: usize| px(2. * PAD) + wide(&format!("+{folded}"));
+            let widths: Vec<i32> = self.plans.iter().map(chip).collect();
+            let lefts: Vec<f32> = self.plans.iter().map(|plan| plan.left).collect();
+            // From the first words to the last, the chips' own air outside.
+            let (from, to) = (start - px(PAD), width - px(AIR) + px(PAD));
+            let (standing, folded) = fold(&widths, &lefts, to - from, px(GAP - 2. * PAD), more);
+            let mut x = from;
+            for at in standing {
+                laid.chips.push((at, Rect { x, y, width: widths[at], height: square }));
+                x += widths[at] + px(GAP - 2. * PAD);
+            }
+            if !folded.is_empty() {
+                laid.more = Some((Rect { x, y, width: more(folded.len()), height: square }, folded));
+            }
+        }
+        self.laid = laid;
+    }
+
+    #[cfg(test)]
+    pub fn laid(&self) -> &Laid {
+        &self.laid
+    }
+
+    /// The piece at a pixel of the window.
+    pub fn at(&self, x: f64, y: f64) -> Option<Piece> {
+        let laid = &self.laid;
+        if !self.on || !laid.bar.contains(x, y) {
+            return None;
+        }
+        let chip = laid.chips.iter().find(|(_, r)| r.contains(x, y)).map(|&(at, _)| Piece::Plan(at));
+        let pieces = [(laid.computers, Piece::Computers), (laid.settings, Piece::Settings)].into_iter().chain(laid.more.as_ref().map(|(r, _)| (*r, Piece::More)));
+        chip.or_else(|| pieces.into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, piece)| piece))
+    }
+
+    /// What is told of a chip under the pointer: the start card's row in
+    /// words; and of `+N`, that of each in it, a line each.
+    pub fn tip(&self, piece: Piece) -> Option<String> {
+        let (now, offset) = (new_tab::now(), new_tab::offset());
+        match piece {
+            Piece::Plan(at) => Some(self.plans.get(at)?.tip(now, offset)),
+            Piece::More => {
+                let (_, folded) = self.laid.more.as_ref()?;
+                Some(folded.iter().filter_map(|&at| self.plans.get(at)).map(|plan| plan.tip(now, offset)).collect::<Vec<_>>().join("\n"))
+            }
+            Piece::Computers | Piece::Settings => None,
+        }
+    }
+
+    /// Draws it on the window's own ground: no card, no border, no line
+    /// above it. `over` is the piece under the pointer.
+    pub fn marks(&self, over: Option<Piece>, theme: &Theme, marks: &mut Vec<Mark<'_>>, scale: f64) {
+        if !self.on {
+            return;
+        }
+        let c = &theme.chrome;
+        let laid = &self.laid;
+        let mut p = Paint { marks, scale };
+        let quiet = |piece: Piece| if over == Some(piece) { c.label } else { c.secondary };
+        for (r, piece) in [(laid.computers, Piece::Computers), (laid.settings, Piece::Settings)] {
+            if over == Some(piece) {
+                p.fill(r, 8., c.hover);
+            }
+            if piece == Piece::Settings {
+                p.icon(r, Icon::Settings, quiet(piece));
+            } else if laid.words {
+                p.icon(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, Icon::Computers, quiet(piece));
+                p.text(Rect { x: r.x + p.px(36.), width: r.width - p.px(46.), ..r }, "Computers", Style::Message, Align::Start, quiet(piece));
+            } else {
+                p.icon(r, Icon::Computers, quiet(piece));
+            }
+        }
+        for &(at, r) in &laid.chips {
+            let Some(plan) = self.plans.get(at) else { continue };
+            let piece = Piece::Plan(at);
+            if over == Some(piece) {
+                p.fill(r, 8., c.hover);
+            }
+            let ink = quiet(piece);
+            let mut x = r.x + p.px(PAD);
+            p.sized(Rect { x, width: p.px(MARK), ..r }, Icon::agent(plan.agent.name()), MARK, ink);
+            x += p.px(MARK + AFTER_MARK);
+            if !plan.name.is_empty() {
+                let wide = (Style::Note.wide(&plan.name) * scale).ceil() as i32;
+                p.text(Rect { x, width: wide + 1, ..r }, &plan.name, Style::Note, Align::Start, ink);
+                x += wide + p.px(BEFORE_NUMBER);
+            }
+            let number = if plan.tone == Tone::Plain { ink } else { new_tab::ink(plan.tone, theme) };
+            p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Note, Align::Start, number);
+        }
+        if let Some((r, folded)) = &laid.more {
+            if over == Some(Piece::More) {
+                p.fill(*r, 8., c.hover);
+            }
+            p.text(*r, &format!("+{}", folded.len()), Style::Note, Align::Center, quiet(Piece::More));
+        }
+    }
+
+    /// Where it is and what it says, a line each, as the window's tests
+    /// read it: Computers and Settings as the Sidebar's foot named them.
+    pub fn describe(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        if !self.on {
+            return;
+        }
+        let laid = &self.laid;
+        let _ = writeln!(out, "foot {}", laid.bar);
+        let _ = writeln!(out, "button computers {} Computers", laid.computers);
+        let _ = writeln!(out, "button settings {} Settings", laid.settings);
+        for &(at, r) in &laid.chips {
+            if let Some(plan) = self.plans.get(at) {
+                let _ = writeln!(out, "foot-plan {}.{} {r} {} {}", self.computer, plan.id, tone_word(plan.tone), plan.words());
+            }
+        }
+        if let Some((r, folded)) = &laid.more {
+            let _ = writeln!(out, "foot-more {r} +{}", folded.len());
+        }
+    }
+}
+
+/// When the window last asked what the plans of the computer in front have
+/// left, and of which; and when it is woken next to ask again.
+#[derive(Debug, Default)]
+pub struct Asking {
+    last: Option<(String, Vec<String>, Instant)>,
+    woken: Option<Instant>,
+}
+
+impl Asking {
+    /// Whether the window asks now what these profiles of `computer` have
+    /// left: never while it is not the key window, nor of no profile. It
+    /// asks as it becomes the key window where it last asked more than
+    /// `FRESH` ago, when another computer is in front or it has other
+    /// profiles, and every `EVERY` while it stays the key window. A wake
+    /// may come a little early.
+    pub fn due(&self, key: bool, became_key: bool, computer: &str, ids: &[String], now: Instant) -> bool {
+        if !key || ids.is_empty() {
+            return false;
+        }
+        let Some((asked_of, asked, at)) = &self.last else { return true };
+        if asked_of != computer || asked != ids {
+            return true;
+        }
+        let since = now.saturating_duration_since(*at) + Duration::from_secs(1);
+        since >= if became_key { FRESH } else { EVERY }
+    }
+
+    pub fn asked(&mut self, computer: &str, ids: &[String], now: Instant) {
+        self.last = Some((computer.to_owned(), ids.to_vec(), now));
+    }
+
+    /// The computer it last asked of.
+    pub fn computer(&self) -> Option<&str> {
+        self.last.as_ref().map(|(computer, ..)| computer.as_str())
+    }
+
+    /// How long until the window is to be woken to ask again, while it is
+    /// the key window and no wake for that is on its way.
+    pub fn wake_in(&mut self, key: bool, now: Instant) -> Option<Duration> {
+        let (.., at) = self.last.as_ref().filter(|_| key)?;
+        if self.woken.is_some_and(|woken| woken > now) {
+            return None;
+        }
+        let due = *at + EVERY;
+        self.woken = Some(due);
+        Some(due.saturating_duration_since(now))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::usage::{Kind, Usage, Window};
+
+    fn profile(id: &str, agent: Agent, name: &str) -> Profile {
+        let title = if name.is_empty() { agent.title().to_owned() } else { format!("{} · {name}", agent.title()) };
+        Profile { id: id.into(), agent, title, name: name.into(), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new() }
+    }
+
+    fn left(windows: &[(Kind, &str, f32)], show: Option<usize>) -> Told {
+        let windows = windows.iter().map(|&(kind, scope, used)| Window { kind, scope: scope.into(), used, resets: None, binds: false }).collect();
+        Told::Left(Usage { plan: "Max".into(), windows }, show)
+    }
+
+    #[test]
+    fn a_chip_says_what_is_left_of_the_window_the_start_card_shows_in_its_tone() {
+        let profiles = [
+            profile("claude", Agent::Claude, ""),
+            profile("claude@work", Agent::Claude, "Work"),
+            profile("claude@away", Agent::Claude, "Away"),
+            profile("codex", Agent::Codex, ""),
+            profile("codex@spare", Agent::Codex, "Spare"),
+            profile("agy", Agent::Antigravity, ""),
+            profile("opencode", Agent::OpenCode, ""),
+        ];
+        let reading = |id: &str| match id {
+            "claude" => Some(left(&[(Kind::Week, "", 88.2), (Kind::Week, "Opus", 41.)], Some(0))),
+            "claude@work" => Some(left(&[(Kind::Week, "", 19.), (Kind::Week, "Opus", 41.)], Some(0))),
+            "claude@away" => Some(Told::Problem(crate::usage::Problem::SignedOut)),
+            "codex" => Some(left(&[(Kind::Week, "", 100.)], Some(0))),
+            // No window to show, and nothing read yet.
+            "codex@spare" => Some(left(&[(Kind::Week, "", 10.)], None)),
+            "agy" => Some(Told::Problem(crate::usage::Problem::Failed("Could not read it.".into()))),
+            _ => None,
+        };
+        let plans = plans(&profiles, reading);
+        let said: Vec<_> = plans.iter().map(|plan| (plan.id.as_str(), plan.words(), tone_word(plan.tone))).collect();
+        assert_eq!(said, [("claude", "11%".into(), "waiting"), ("claude@work", "Work 81%".into(), "plain"), ("codex", "0%".into(), "failed")]);
+        // As its row on the start card says it, every window after it.
+        assert_eq!(plans[1].tip(0, 0), "Claude Code · Work: Week 81% left · Opus week 59% left");
+        assert_eq!(plans[2].tip(0, 0), "Codex: Week used up");
+        // At 25 left it is plain, under it the warning's.
+        let quarter = plans_of(left(&[(Kind::Week, "", 75.)], Some(0)));
+        let under = plans_of(left(&[(Kind::Week, "", 75.5)], Some(0)));
+        assert_eq!((quarter.number(), quarter.tone, under.number(), under.tone), ("25%".into(), Tone::Plain, "24%".into(), Tone::Warning));
+        // A whole window used is red, and a moment before it not yet.
+        let almost = plans_of(left(&[(Kind::Week, "", 99.5)], Some(0)));
+        assert_eq!((almost.number(), almost.tone), ("0%".into(), Tone::Warning));
+    }
+
+    fn plans_of(told: Told) -> Plan {
+        plans(&[profile("claude", Agent::Claude, "")], |_| Some(told.clone())).remove(0)
+    }
+
+    #[test]
+    fn chips_that_do_not_fit_go_into_the_last_one_those_with_most_left_first() {
+        let more = |n: usize| if n < 10 { 20 } else { 26 };
+        // All fit.
+        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 160, 5, more), (vec![0, 1, 2], vec![]));
+        // One goes, the one with most left, and +1 takes its place.
+        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 159, 5, more), (vec![0, 2], vec![1]));
+        // Two go; those that stand keep their order.
+        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 100, 5, more), (vec![0], vec![1, 2]));
+        // Of two alike, the later one first.
+        assert_eq!(fold(&[50, 50, 50], &[40., 10., 40.], 130, 5, more), (vec![0, 1], vec![2]));
+        // Nothing stands but +3, and where not even that fits, nothing.
+        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 30, 5, more), (vec![], vec![0, 1, 2]));
+        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 10, 5, more), (vec![], vec![]));
+        assert_eq!(fold(&[], &[], 0, 5, more), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_buttons_stand_where_the_sidebars_foot_had_them_and_the_chips_after_its_edge() {
+        let mut foot = Foot::default();
+        let profiles: Vec<_> = (0..8).map(|n| profile(&format!("claude@{n}"), Agent::Claude, &format!("Account {n}"))).collect();
+        assert!(foot.tell("local", plans(&profiles, |id| Some(left(&[(Kind::Week, "", if id.ends_with('3') { 90. } else { 40. })], Some(0))))));
+        assert!(!foot.tell("local", foot.plans.clone()));
+        foot.lay_out((1000, 800), 1., Some(284));
+        let laid = foot.laid().clone();
+        assert_eq!(laid.bar, Rect { x: 0, y: 770, width: 1000, height: 30 });
+        // Centred on the bar's line, the square where the old one was.
+        assert_eq!(laid.settings, Rect { x: 284 - 38, y: 772, width: 26, height: 26 });
+        assert_eq!(laid.computers, Rect { x: 10, y: 772, width: 284 - 38 - 14, height: 26 });
+        // The first words 12 points after the Sidebar's edge, the next 14
+        // after the last.
+        let (first, second) = (laid.chips[0].1, laid.chips[1].1);
+        assert_eq!((first.x + 7, second.x + 7 - (first.x + first.width - 7)), (284 + 12, 14));
+        // Not all fit: the one with least left stands, and the last chip
+        // ends 12 points before the window's.
+        let (more, folded) = laid.more.clone().unwrap();
+        assert!(laid.chips.iter().any(|&(at, _)| at == 3) && !folded.contains(&3), "{laid:?}");
+        assert!(more.x + more.width - 7 <= 1000 - 12 && laid.chips.len() + folded.len() == 8);
+        assert_eq!(foot.at(f64::from(first.x + 2), 785.), Some(Piece::Plan(laid.chips[0].0)));
+        assert_eq!(foot.at(f64::from(more.x + 2), 785.), Some(Piece::More));
+        assert_eq!(foot.at(20., 785.), Some(Piece::Computers));
+        assert_eq!(foot.at(20., 760.), None);
+        assert_eq!(foot.tip(Piece::More).unwrap().lines().count(), folded.len());
+        // With the Sidebar put away, Computers is its sign alone, Settings
+        // beside it, and the chips after both.
+        foot.lay_out((1280, 800), 1., None);
+        let laid = foot.laid();
+        assert!(!laid.words && laid.computers.width == 26 && laid.settings.x == laid.computers.x + 30);
+        assert_eq!(laid.chips[0].1.x + 7, laid.settings.x + 26 + 12);
+        // A narrow window has none; one that is off has nothing.
+        foot.lay_out((519, 800), 1., None);
+        assert!(foot.laid().chips.is_empty() && foot.laid().more.is_none());
+        foot.lay_out((1040, 1600), 2., None);
+        assert!(!foot.laid().chips.is_empty());
+        foot.on = false;
+        assert_eq!(foot.at(20., 785.), None);
+        let mut said = String::new();
+        foot.describe(&mut said);
+        assert!(said.is_empty());
+    }
+
+    #[test]
+    fn the_key_window_alone_asks_and_not_more_often_than_it_has_to() {
+        let (start, ids) = (Instant::now(), vec!["claude".to_owned(), "claude@work".to_owned()]);
+        let mut asking = Asking::default();
+        let minutes = |n: u64| start + Duration::from_secs(n * 60);
+        // Not while another window is in front, nor before there are profiles.
+        assert!(!asking.due(false, false, "local", &ids, start));
+        assert!(!asking.due(true, true, "local", &[], start));
+        assert!(asking.due(true, false, "local", &ids, start));
+        asking.asked("local", &ids, start);
+        assert_eq!(asking.wake_in(true, start), Some(EVERY));
+        assert_eq!(asking.wake_in(true, minutes(1)), None, "one is on its way");
+        // Back in front within five minutes: what it has will do.
+        assert!(!asking.due(true, true, "local", &ids, minutes(4)));
+        assert!(asking.due(true, true, "local", &ids, minutes(5)));
+        // While it stays in front, every ten minutes, a wake a moment early
+        // too.
+        assert!(!asking.due(true, false, "local", &ids, minutes(9)));
+        assert!(asking.due(true, false, "local", &ids, minutes(10) - Duration::from_millis(300)));
+        assert!(!asking.due(false, false, "local", &ids, minutes(30)));
+        // Another computer in front, or another profile.
+        assert!(asking.due(true, false, "studio", &ids, minutes(1)));
+        assert!(asking.due(true, false, "local", &ids[..1], minutes(1)));
+        // The wake that came was for the last asking: once it is past, the
+        // next is ten minutes after that.
+        assert_eq!(asking.wake_in(false, minutes(11)), None);
+        asking.asked("local", &ids, minutes(11));
+        assert_eq!(asking.wake_in(true, minutes(11)), Some(EVERY));
+    }
+}

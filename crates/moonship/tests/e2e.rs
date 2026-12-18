@@ -333,7 +333,11 @@ impl AppWindow {
                 // What a question says has no place of its own.
                 .filter(|line| !line.is_empty() && !line.split(' ').next().unwrap().ends_with("-says"))
                 .filter_map(|line| {
-                    let words: Vec<&str> = line.split(' ').collect();
+                    let mut words: Vec<&str> = line.split(' ').collect();
+                    // The bar at the bottom is one of a kind: `foot RECT`.
+                    if words.len() == 5 {
+                        words.insert(1, "");
+                    }
                     let rect = [2, 3, 4, 5].map(|i| words[i].parse::<i64>().unwrap_or_else(|_| panic!("bad rectangle in {line:?}")));
                     // A row scrolled away above is nowhere in the window.
                     let rect = rect.iter().all(|n| *n >= 0).then(|| rect.map(|n| n as usize))?;
@@ -6032,7 +6036,8 @@ fn the_sidebar_is_as_wide_as_its_edge_is_dragged_from_its_least_to_its_most_and_
     let described = app.describe_until(|d| d.find("pane", &shell).is_some() && d.find("workspace", "local.orbit").is_some());
     assert_eq!(side(&described), Some(284));
     let [x, y, w, h] = described.find("edge", "sidebar").unwrap();
-    assert!(x < 284 * scale && x + w > 284 * scale && (y, h) == (0, height), "{:?}", [x, y, w, h]);
+    // Down to the bar at the bottom, which is the whole window's.
+    assert!(x < 284 * scale && x + w > 284 * scale && (y, h) == (0, height - 30 * scale), "{:?}", [x, y, w, h]);
     let cols = fitted_until(&|cols| cols > 90);
     let at = edge(&mut app);
     assert_eq!(app.ask(&format!("mouse move 0 {} {}", at.0, at.1)), "ok");
@@ -7109,6 +7114,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "theme = light/dark",
             SYSTEM_FONT_SETTING,
             "font-size = 13",
+            "bar = on",
             "sounds = on",
             "updates = download",
             "option = automatic",
@@ -7132,6 +7138,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "theme = oled",
             SYSTEM_FONT_SETTING,
             "font-size = 15.5",
+            "bar = on",
             "sounds = off",
             "updates = check",
             "option = left-alt",
@@ -7141,9 +7148,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
         ]
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
-    assert_eq!(settings(&ms).1[7], format!("folder = {}", ms.dir.display()));
+    assert_eq!(settings(&ms).1[8], format!("folder = {}", ms.dir.display()));
     write_settings(&ms, "updates = off\n");
-    assert_eq!(settings(&ms).1[4], "updates = off");
+    assert_eq!(settings(&ms).1[5], "updates = off");
     write_settings(&ms, "theme = light/oled\n");
     assert_eq!(settings(&ms).1[0], "theme = light/oled");
     // Each problem is told with its line, and leaves that setting as it is
@@ -7157,6 +7164,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "theme = light/dark",
             SYSTEM_FONT_SETTING,
             "font-size = 14",
+            "bar = on",
             "sounds = on",
             "updates = download",
             "option = automatic",
@@ -7431,9 +7439,11 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
     let path = ms.dir.join("config").join("settings");
     write_settings(&ms, "# mine\ncolour = red\ntheme = oled   # black, for my screen\n");
     let mut app = AppWindow::open_app(&ms);
-    let [x, y, w, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
+    let [x, y, _, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
     let (width, _, _) = app.frame(&ms);
-    let at = ((y + h - 4) * width + x + w - 4) * 4;
+    // At its bottom left, which the card, as high as it is with the bar's
+    // row, does not stand over.
+    let at = ((y + h - 4) * width + x + 4) * 4;
     // The Terminal's background, dimmed as the window is under a card: the
     // light one bright, OLED's black, the dark one a dark grey.
     let background_until = |app: &mut AppWindow, wanted: fn(u8) -> bool| {
@@ -7556,7 +7566,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\n"
         )
     );
     // Changed, one that is not there is made with that setting alone.

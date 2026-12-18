@@ -408,6 +408,10 @@ fn open(
         (path, seen)
     });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
+    let bar = bar.map(|mut bar| {
+        bar.foot.on = settings.bar;
+        bar
+    });
     for kind in ["notes", "forms"] {
         super::kept::tidy(kind);
     }
@@ -534,6 +538,7 @@ fn open(
         next_step: None,
         updater,
         relaunched: None,
+        asking: Default::default(),
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
@@ -1157,6 +1162,9 @@ struct Viewer {
     /// In control mode, the bundle the App would have opened anew once an
     /// update was installed.
     relaunched: Option<std::path::PathBuf>,
+    /// When the bar at the window's bottom last asked what the plans of the
+    /// computer in front have left.
+    asking: super::foot::Asking,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -1203,6 +1211,8 @@ impl Handler for Viewer {
         };
         let navigating = self.navigating(&event);
         let wake = matches!(event, Event::Wake);
+        let became_key = matches!(event, Event::Focus(true)) && !self.key;
+        let focus = matches!(event, Event::Focus(_));
         // A prompt can arrive between the wake for the initial blank
         // screen and its frame. The stream coalesces those two wakes.
         let prompt = matches!(event, Event::Frame) && self.waiting_for_prompt();
@@ -1258,6 +1268,11 @@ impl Handler for Viewer {
             self.glyphs.empty();
             view.request_frame();
         }
+        // What the plans have left comes with a wake, and so do the
+        // profiles; another computer comes in front with a press.
+        if wake || focus || self.asking.computer().is_some_and(|computer| computer != self.connection.name()) {
+            self.tend_foot(view, became_key);
+        }
         if claim_after && !navigating {
             self.claim_size();
         }
@@ -1280,6 +1295,31 @@ impl Handler for Viewer {
 }
 
 impl Viewer {
+    /// Tells the bar at the window's bottom what the plans of the computer
+    /// in front have left, and asks them anew when it is time: only while
+    /// this is the key window, as the start card asks, and never while the
+    /// bar is off.
+    fn tend_foot(&mut self, view: View, became_key: bool) {
+        let Some(bar) = &mut self.bar else { return };
+        let computer = self.connection.name();
+        let (plans, ids) = {
+            let profiles = bar.projects.profiles.as_deref().filter(|_| bar.foot.on && bar.projects.ready).unwrap_or_default();
+            let ids: Vec<String> = profiles.iter().map(|profile| profile.id.clone()).collect();
+            (super::foot::plans(profiles, |id| self.connection.reading(id)), ids)
+        };
+        if bar.tell_foot(computer, plans) {
+            view.request_frame();
+        }
+        let now = Instant::now();
+        if self.asking.due(self.key, became_key, computer, &ids, now) {
+            self.connection.ask_usage(&ids, &view.waker(), false);
+            self.asking.asked(computer, &ids, now);
+        }
+        if let Some(wait) = self.asking.wake_in(self.key && !ids.is_empty(), now) {
+            view.waker().wake_after(wait);
+        }
+    }
+
     fn claim_size(&mut self) {
         for pane in &mut self.panes {
             pane.reclaim_size();
@@ -2196,6 +2236,9 @@ impl Viewer {
         }
         if settings.option != self.settings.option {
             view.set_option(settings.option);
+        }
+        if let Some(bar) = &mut self.bar {
+            bar.foot.on = settings.bar;
         }
         self.settings = settings;
         let repaint = self.theme.background != theme.background && self.bar.as_ref().is_some_and(|b| !b.browsers.is_empty());

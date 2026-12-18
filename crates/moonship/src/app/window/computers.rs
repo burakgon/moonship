@@ -875,6 +875,7 @@ impl Viewer {
             Action::Search => self.handle(view, Event::Command(Command::GoToTerminal as isize)),
             Action::Computers => self.open_computers(view, None),
             Action::Settings => self.toggle_settings(view),
+            Action::Agents => self.open_agents_card(view),
             Action::Notice => self.open_notice(view),
             Action::Computer(name) => match self.fleet.connected(&name) {
                 Some(false) => self.go_to_computer(view, name, Then::Show),
