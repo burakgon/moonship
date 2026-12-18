@@ -60,7 +60,8 @@ fn work_in_a_folder_of_a_0_15_computer_is_a_tab_of_its_row_and_the_card_says_so(
     app.click("button new-workspace");
     see(&mut app, "\nnew-workspace page ");
     app.click("chip place");
-    app.choose("Work in the Project Folder");
+    see(&mut app, "\nnew-place folder ");
+    app.click("new-place folder");
     see(&mut app, " It opens as a tab of Orbit. Update Moonship on studio to keep it apart.\n");
     app.ask("commit Reading list");
     app.ask(RETURN);

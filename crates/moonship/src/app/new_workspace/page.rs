@@ -555,8 +555,12 @@ impl NewWorkspace {
         if let Some(shell) = form.shell {
             p.text(shell, &shell_says(), Style::Message, Align::Center, c.tertiary);
         }
+        let places = self.place_laid(&form, room);
         if let (Some(menu), Some((r, _))) = (&self.composer.menu, form.menu) {
             composer::paint_menu_in(&mut p, theme, menu, r, self.menu_none());
+        }
+        if let Some(laid) = places {
+            self.draw_places(&mut p, theme, &laid);
         }
         p.marks.push(Mark::Clip(None));
         // The branches, over the window.
@@ -613,6 +617,9 @@ impl NewWorkspace {
             let _ = writeln!(out, "chip {name} {rect}{focus} {says}");
         }
         let _ = writeln!(out, "button start {}{}", form.start, if self.ready() { "" } else { " off" });
+        if let Some(laid) = self.place_laid(&form, room) {
+            self.describe_places(&mut out, &laid);
+        }
         match (form.setup, self.editing(), self.setup_line()) {
             (Some(rect), Some(editor), _) => {
                 let _ = writeln!(out, "setup-field page {rect}{} text {}", editor.field.describe(), visible(&editor.field.value.replace('\n', "⏎")));

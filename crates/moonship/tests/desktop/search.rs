@@ -263,9 +263,8 @@ fn holding_backspace_in_the_list_of_branches_deletes_nothing_of_the_task() {
     app.ask("commit Keep this task");
     until(|| app.scene().contains(" New branch from main"));
     app.click("chip place");
-    let items = app.menu();
-    let other = items.iter().find(|item| item.ends_with('…')).unwrap_or_else(|| panic!("{items:?}")).clone();
-    app.choose(&other);
+    see(&mut app, "\nnew-place branches ");
+    app.click("new-place branches");
     see(&mut app, "picker card ");
     app.ask("commit ot");
     app.ask("key down 33 0 7f 7f 7f");

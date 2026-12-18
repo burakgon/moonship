@@ -33,6 +33,7 @@ use crate::{
 };
 
 mod page;
+mod place;
 pub use page::Room;
 use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::{
@@ -300,6 +301,9 @@ pub struct NewWorkspace {
     /// How far the page is scrolled, in points, where it is higher than
     /// the window.
     scrolled: f64,
+    /// The menu of the place, while it stands: the choice lit, by its
+    /// place among them.
+    place_menu: Option<usize>,
 }
 
 /// What the line says of a setup: the command by its first words, and "…"
@@ -423,6 +427,7 @@ impl NewWorkspace {
                 Conversations::new(connection_of_recent, !bar.projects.ready || bar.projects.conversations, move || waker.wake())
             },
             scrolled: 0.,
+            place_menu: None,
         };
         card.read(view);
         card.read_setup();
@@ -1091,38 +1096,21 @@ impl NewWorkspace {
                 lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder)]);
                 lines
             }
-            Part::Place if self.branching() => {
-                let mut lines = Vec::new();
-                let mut offer = |name: &str, place: Place| {
-                    let holds = self.place == place;
-                    lines.push(Line::Choice(format!("New Branch from {name}"), holds, Change::Place(place)));
-                };
-                let mut named = Vec::new();
-                if let Known::Read(project) = &self.known
-                    && let Some(base) = Place::Fresh.find(project)
-                {
-                    offer(said(base), Place::Fresh);
-                    named.push(said(base).to_owned());
-                }
-                let here = self.here().to_owned();
-                if !here.is_empty() && !named.contains(&here) {
-                    offer(&here, Place::Here);
-                    named.push(here);
-                }
-                if let Place::From(name, _) = &self.place {
-                    offer(name, self.place.clone());
-                }
-                if matches!(&self.known, Known::Read(project) if project.bases.len() > named.len()) {
-                    lines.push(Line::Choice("Other Branch…".into(), false, Change::Branches));
-                }
-                lines.extend([Line::Rule, Line::Choice("Work in the Project Folder".into(), self.place == Place::Folder, Change::Place(Place::Folder))]);
-                lines
-            }
+            // The page draws it, a line under each title: see `place`.
+            Part::Place => self
+                .places()
+                .into_iter()
+                .filter_map(|way| match way {
+                    None => Some(Line::Rule),
+                    Some(way) => way.change.map(|change| Line::Choice(way.title, way.holds, change)),
+                })
+                .collect(),
             _ => vec![],
         }
     }
 
     pub fn change(&mut self, view: View, change: Change) {
+        self.place_menu = None;
         self.keep_setup();
         self.says = None;
         self.focus = Part::Words;
@@ -1201,9 +1189,10 @@ impl NewWorkspace {
         project.bases.iter().filter(has).collect()
     }
 
-    /// Whether a chip opens a menu.
+    /// Whether a chip opens a menu: the place's once there is a project,
+    /// which says why it is in its own folder where it has no branches.
     fn opens(&self, part: Part) -> bool {
-        part != Part::Place || self.branching()
+        part != Part::Place || self.source.is_some()
     }
 
     fn label(&self, part: Part) -> String {
@@ -1267,6 +1256,14 @@ impl NewWorkspace {
         view.request_frame();
         if self.branches.is_some() {
             return self.branch_input(view, event, room.size, room.scale);
+        }
+        // The menu of the place takes the keys and the pointer while it
+        // stands; anything else puts it away first.
+        if self.place_menu.is_some() {
+            if matches!(event, Event::Key(_) | Event::Text(_) | Event::Marked { .. } | Event::Mouse(_) | Event::Scroll(_) | Event::Left) {
+                return self.place_input(view, event, bar, room);
+            }
+            self.place_menu = None;
         }
         let before = (self.composer.editor.field.value.len(), self.composer.editor.field.cursor, self.composer.editor.field.value.clone());
         let files = self.composer.files.len();
@@ -1444,6 +1441,11 @@ impl NewWorkspace {
             Part::All => Outcome::Conversations,
             // Only a press resumes one: see `input_page`.
             Part::Resume(_) => Outcome::Stay,
+            Part::Place if self.opens(part) => {
+                self.held = None;
+                self.open_places();
+                Outcome::Stay
+            }
             part => {
                 self.held = None;
                 let rect = if part == Part::Agent { form.dock.card } else { form.chips.iter().find(|(chip, _)| *chip == part).map_or(form.start, |(_, rect)| *rect) };
@@ -1762,6 +1764,7 @@ mod tests {
             naming: None,
             recent: Conversations::default(),
             scrolled: 0.,
+            place_menu: None,
         }
     }
 
@@ -1843,14 +1846,59 @@ mod tests {
         // Back on main since the list last heard.
         card.known = told(vec![base("main", "Current branch", 1), base("fix/scroll", "Local branch", 2)]);
         assert_eq!((card.where_to().as_str(), card.base().unwrap().key), ("New branch from main", [1; 32]));
-        assert_eq!(offered(&card), ["New Branch from main", "Other Branch…", "Work in the Project Folder"]);
+        assert_eq!(offered(&card), ["New branch from main", "Another branch…", "orbit's own folder"]);
         // On no branch, the commit is said.
         card.known = told(vec![base("HEAD", "Current branch", 3), base("origin/main", DEFAULT, 1)]);
         assert_eq!(card.where_to(), "New branch from 1f13b37c0");
-        assert_eq!(offered(&card), ["New Branch from main", "New Branch from 1f13b37c0", "Work in the Project Folder"]);
+        assert_eq!(offered(&card), ["New branch from main", "New branch from 1f13b37c0", "orbit's own folder"]);
         // Nothing committed yet: no branch can start.
         card.known = told(vec![]);
         assert_eq!(card.where_to(), "In the project folder");
+    }
+
+    #[test]
+    fn each_place_says_what_will_happen_before_it_is_chosen() {
+        let base = |name: &str, detail: &str, key: u8| Base { key: [key; 32], name: name.into(), detail: detail.into(), short: "1f13b37c0".into() };
+        let told = |bases| Known::Read(Project { name: "orbit".into(), destination: String::new(), checkouts: vec![], bases, agents: vec![] });
+        let said = |card: &NewWorkspace| card.places().into_iter().map(|way| way.map(|way| (way.word, way.title, way.line, way.holds))).collect::<Vec<_>>();
+        let mut card = card(true, true);
+        card.known = told(vec![base("main", "Current branch", 1), base("fix/scroll", "Local branch", 2)]);
+        let apart = "orbit's own folder stays as it is.";
+        assert_eq!(
+            said(&card),
+            [
+                Some(("fresh", "New branch from main".into(), format!("A folder of its own for this work. {apart}"), true)),
+                Some(("branches", "Another branch…".into(), "A new branch from a branch other than main, in a folder of its own.".into(), false)),
+                None,
+                Some(("folder", "orbit's own folder".into(), "No new branch. The work happens in /work/orbit, on main.".into(), false)),
+            ]
+        );
+        // Gone on from another branch, that one is offered too.
+        card.place = Place::From("fix/scroll".into(), "Local branch".into());
+        assert!(said(&card).contains(&Some(("from", "New branch from fix/scroll".into(), format!("A folder of its own, from fix/scroll. {apart}"), true))), "{:?}", said(&card));
+        // A folder without Git has its own folder alone, and says why.
+        let plain = super::tests::card(true, false);
+        assert_eq!(said(&plain), [Some(("folder", "orbit's own folder".into(), "Not a Git repository: the work happens in the folder itself, /work/orbit.".into(), true))]);
+        assert!(plain.opens(Part::Place) && plain.places()[0].as_ref().unwrap().change.is_none());
+        // Open, under its chip: each title with its line under it, the rule
+        // between, inside the column; the choice that holds lit.
+        let mut card = card;
+        card.place = Place::Fresh;
+        card.open_places();
+        assert_eq!(card.place_menu, Some(0));
+        let room = Room { size: (1280, 800), area: Rect { x: 300, y: 50, width: 900, height: 740 }, scale: 1., keys: true };
+        let form = card.form(&Bar::new(Default::default()), room);
+        let laid = card.place_laid(&form, room).unwrap();
+        let chip = form.chips.iter().find(|(part, _)| *part == Part::Place).unwrap().1;
+        assert!(laid.card.y >= chip.y + chip.height && laid.card.x >= form.column.x && laid.card.x + laid.card.width <= form.column.x + form.column.width, "{:?} {chip:?}", laid.card);
+        assert_eq!(laid.rows.iter().map(|(n, ..)| *n).collect::<Vec<_>>(), [0, 1, 3]);
+        for (_, row, title, lines) in &laid.rows {
+            assert!(!lines.is_empty() && lines.iter().all(|(_, r)| r.y >= title.y + title.height && r.y + r.height <= row.y + row.height));
+        }
+        assert!(laid.rules.len() == 1 && laid.rules[0].y > laid.rows[1].1.y + laid.rows[1].1.height - 1 && laid.rules[0].y < laid.rows[2].1.y);
+        let mut out = String::new();
+        card.describe_places(&mut out, &laid);
+        assert!(out.contains(" holds lit New branch from main | A folder of its own for this work. orbit's own folder stays as it is.\n"), "{out}");
     }
 
     #[test]
