@@ -156,13 +156,19 @@ pub fn posix(shell: &str) -> bool {
 /// wait for it and catch Control-C, then exec what a new Terminal runs.
 /// Only the agent launcher probes the user's login shell. This way fish
 /// and nu never have to interpret POSIX words or the resume arguments.
-pub fn wrapped(shell: &str, then: &[String], command: Vec<String>) -> Option<Vec<String>> {
+///
+/// `theirs` names what the agent's profile gave the Terminal's environment:
+/// the shell that follows is none of the profile's.
+pub fn wrapped(shell: &str, then: &[String], command: Vec<String>, theirs: &[String]) -> Option<Vec<String>> {
     if !(posix(shell) || shell.ends_with("/fish") || shell.ends_with("/nu")) || then.is_empty() || command.is_empty() {
         return None;
     }
     // Each word of `then` quoted whole: in '…', each ' as '\''.
     let then: Vec<String> = then.iter().map(|word| format!("'{}'", word.replace('\'', r"'\''"))).collect();
-    let script = format!(r#"trap : INT; "$@"; exec {}"#, then.join(" "));
+    // Names only: one sh could not unset would end it before the shell.
+    let theirs: Vec<&str> = theirs.iter().map(String::as_str).filter(|name| !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).collect();
+    let unset = if theirs.is_empty() { String::new() } else { format!("unset {}; ", theirs.join(" ")) };
+    let script = format!(r#"trap : INT; "$@"; {unset}exec {}"#, then.join(" "));
     Some(["/bin/sh", "-c", &script, shell].into_iter().map(str::to_owned).chain(command).collect())
 }
 
@@ -336,7 +342,7 @@ mod tests {
     #[test]
     fn a_resumed_program_is_followed_by_what_a_new_terminal_runs_each_word_as_it_is() {
         let then = ["/bin/echo", "it's", "$(touch pwned)", "a b"].map(str::to_owned);
-        let argv = wrapped("/bin/sh", &then, vec!["/usr/bin/true".to_owned()]).unwrap();
+        let argv = wrapped("/bin/sh", &then, vec!["/usr/bin/true".to_owned()], &[]).unwrap();
         let home = std::env::temp_dir().join(format!("moonship-wrapped-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let out = std::process::Command::new(&argv[0]).args(&argv[1..]).current_dir(&home).env("HOME", &home).env("ENV", "/dev/null").stdin(std::process::Stdio::null()).output().unwrap();
@@ -345,8 +351,20 @@ mod tests {
         std::fs::remove_dir(&home).unwrap();
         // Only under a shell whose words are known, and with something to
         // go on to.
-        assert_eq!(wrapped("/usr/local/bin/fish", &then, Vec::new()), None);
-        assert_eq!(wrapped("sh", &then, Vec::new()), None);
-        assert_eq!(wrapped("/bin/sh", &[], Vec::new()), None);
+        assert_eq!(wrapped("/usr/local/bin/fish", &then, Vec::new(), &[]), None);
+        assert_eq!(wrapped("sh", &then, Vec::new(), &[]), None);
+        assert_eq!(wrapped("/bin/sh", &[], Vec::new(), &[]), None);
+    }
+
+    #[test]
+    fn what_follows_a_resumed_program_has_nothing_of_the_profile_it_ran_in() {
+        // The agent sees its profile's home; the shell after it does not,
+        // nor is it told of a profile. A word that is no name unsets nothing.
+        let then = ["/bin/sh", "-c", "echo after ${A_HOME-none} ${MOONSHIP_PROFILE-none} ${OTHER-none}"].map(str::to_owned);
+        let command = ["/bin/sh", "-c", "echo agent $A_HOME $MOONSHIP_PROFILE"].map(str::to_owned).to_vec();
+        let theirs = ["A_HOME", "MOONSHIP_PROFILE", "", "1X", "OTHER; exit"].map(str::to_owned);
+        let argv = wrapped("/bin/sh", &then, command, &theirs).unwrap();
+        let out = std::process::Command::new(&argv[0]).args(&argv[1..]).env("A_HOME", "/homes/work").env("MOONSHIP_PROFILE", "claude@work").env("OTHER", "kept").env("ENV", "/dev/null").stdin(std::process::Stdio::null()).output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), "agent /homes/work claude@work\nafter none none kept\n");
     }
 }

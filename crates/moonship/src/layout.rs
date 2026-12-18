@@ -263,6 +263,10 @@ pub struct Layout {
     /// The program each Terminal was opened to run, which names it in the
     /// Sidebar until its program gives it a title.
     programs: BTreeMap<u32, String>,
+    /// The profile each Terminal's agent was started through, by its id:
+    /// what comes back after a reboot, or goes on in its place as a chat or
+    /// in a Terminal, is the same agent in the same home.
+    profiles: BTreeMap<u32, String>,
     /// The Status guessed for each Agent that asks for attention but
     /// reports no Status, with what it asked for.
     inferred: BTreeMap<u32, (vt::Status, String)>,
@@ -529,6 +533,7 @@ impl Layout {
         self.judged.remove(&id);
         self.marks.remove(&id);
         self.programs.remove(&id);
+        self.profiles.remove(&id);
         self.inferred.remove(&id);
         self.since.remove(&id);
         self.fronts.remove(&id);
@@ -591,7 +596,7 @@ impl Layout {
         named.extend(self.programs.keys().chain(self.inferred.keys()).chain(self.focus.as_ref()));
         named.extend(self.fronts.keys().chain(&self.gone).chain(self.folders.keys()));
         named.extend(self.tokens.keys().chain(self.resumes.keys()));
-        named.extend(self.names.keys().chain(self.workspaces.keys()).chain(self.since.keys()));
+        named.extend(self.names.keys().chain(self.workspaces.keys()).chain(self.since.keys()).chain(self.profiles.keys()));
         for gone in named.into_iter().filter(|id| !held.contains(id)) {
             self.remove(gone);
         }
@@ -702,6 +707,16 @@ impl Layout {
 
     pub fn set_program(&mut self, id: u32, program: String) {
         self.programs.insert(id, program);
+    }
+
+    /// Notes the profile Terminal `id`'s agent was started through.
+    pub fn set_profile(&mut self, id: u32, profile: String) {
+        self.profiles.insert(id, profile);
+    }
+
+    /// The profile Terminal `id`'s agent was started through; empty if none.
+    pub fn profile(&self, id: u32) -> &str {
+        self.profiles.get(&id).map_or("", String::as_str)
     }
 
     /// Each Terminal whose program reported that it is a chat, with the
@@ -976,6 +991,7 @@ impl Layout {
     /// how its programs may be resumed. No secret.
     pub fn restorable(&self) -> Layout {
         let (rows, pinned, focus, folders, names) = (self.rows.clone(), self.pinned.clone(), self.focus, self.folders.clone(), self.names.clone());
+        let profiles = self.profiles.clone();
         let resumes = self
             .resumes
             .iter()
@@ -983,7 +999,7 @@ impl Layout {
             .filter(|(_, by)| !by.is_empty())
             .collect();
         let mut saved = Layout {
-            rows, pinned, focus, folders, workspaces: self.workspaces.clone(), resumes, names,
+            rows, pinned, focus, folders, workspaces: self.workspaces.clone(), resumes, names, profiles,
             helpers: self.helpers.clone(), ..Layout::default()
         };
         // The Ask of a bot from before 0.17, which is still open. Reopening
@@ -1089,7 +1105,7 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        let version = if !self.since.is_empty() { VERSION } else if !self.workspaces.is_empty() { 13 } else if !self.launches.is_empty() { 12 }
+        let version = if !self.profiles.is_empty() { VERSION } else if !self.since.is_empty() { 14 } else if !self.workspaces.is_empty() { 13 } else if !self.launches.is_empty() { 12 }
             else if !self.questions.is_empty() { 11 } else if self.consultations.all().is_empty() { 8 } else { 9 };
         w.tag(version);
         self.helpers.write_rows(&self.rows, &mut w);
@@ -1162,6 +1178,12 @@ impl Layout {
             w.u32(self.since.len() as u32);
             for (&id, &(phase, since)) in &self.since {
                 w.u32(id).u32(phase as u32).u64(since);
+            }
+        }
+        if version >= 15 {
+            w.u32(self.profiles.len() as u32);
+            for (&id, profile) in &self.profiles {
+                w.u32(id).str(profile);
             }
         }
         w.finish()
@@ -1285,6 +1307,11 @@ impl Layout {
                 layout.since.insert(id, (*PHASES.get(phase as usize)?, since));
             }
         }
+        if version >= 15 {
+            for _ in 0..r.u32()? {
+                layout.profiles.insert(r.u32()?, r.str()?);
+            }
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -1302,9 +1329,10 @@ impl Layout {
 /// 9 live consultations, 10 active questions and 11 recently closed item
 /// digests to ignore replayed hook messages. Version 12 remembers recent
 /// agent tab launches across a live upgrade. Version 13 remembers the
-/// launch workspace, 14 since when each Agent is as it is. Write older
-/// encodings when no new data is present.
-const VERSION: u8 = 14;
+/// launch workspace, 14 since when each Agent is as it is, 15 the profile
+/// each was started through. Write older encodings when no new data is
+/// present.
+const VERSION: u8 = 15;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.
@@ -1798,6 +1826,21 @@ mod tests {
     }
 
     #[test]
+    fn the_profile_an_agent_was_started_through_outlives_the_core_and_a_reboot() {
+        let mut layout = Layout::default();
+        layout.add(1);
+        layout.add(2);
+        layout.set_profile(2, "claude@work".into());
+        let read = Layout::decode(&layout.encode()).unwrap();
+        assert_eq!((read.profile(1), read.profile(2)), ("", "claude@work"));
+        assert_eq!(Layout::decode(&layout.restorable().encode()).unwrap().profile(2), "claude@work");
+        layout.remove(2);
+        // Without any the bytes are those of before.
+        assert_eq!(layout.profile(2), "");
+        assert!(layout.encode()[4] < VERSION);
+    }
+
+    #[test]
     fn since_when_an_agent_is_as_it_is_outlives_the_core_and_goes_with_its_terminal() {
         let mut layout = Layout::default();
         layout.add(1);
@@ -1816,7 +1859,7 @@ mod tests {
         assert!(!layout.stamped(1));
         // Without any the bytes are those of before.
         assert_eq!(Layout::decode(&layout.encode()).unwrap().sidebar().since, []);
-        assert!(layout.encode()[4] < VERSION);
+        assert!(layout.encode()[4] < 14);
     }
 
     #[test]

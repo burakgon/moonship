@@ -93,7 +93,7 @@ impl Own {
     /// it joins `thread` at the server; before there is one, it begins as
     /// chosen. Options of its own (`-c`) would give it a server of its own.
     pub fn terminal(&self, folder: &str, thread: &str) -> Result<Command, String> {
-        let program = crate::agents::Agent::Codex.program().ok_or(MISSING)?;
+        let program = crate::profiles::program(crate::agents::Agent::Codex).ok_or(MISSING)?;
         let mut command = crate::agents::command(&program);
         match (thread, &self.chosen.model) {
             ("", Some(model)) => {
@@ -112,7 +112,7 @@ impl Own {
 /// `codex app-server daemon start`: the server that runs, or the one it
 /// starts, as its one line of JSON says; warnings go to its errors.
 fn server() -> Result<PathBuf, String> {
-    let program = crate::agents::Agent::Codex.program().ok_or(MISSING)?;
+    let program = crate::profiles::program(crate::agents::Agent::Codex).ok_or(MISSING)?;
     let mut command = crate::agents::command(&program);
     // Not the chat's: it outlives it, as it does Codex's own program.
     command.args(["app-server", "daemon", "start"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID").env_remove(MARK);

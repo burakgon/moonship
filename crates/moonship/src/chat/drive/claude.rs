@@ -272,14 +272,16 @@ impl Claude {
             }
             self.after = None;
         }
-        let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
+        let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
         // Claude keeps its transcript once a message went: from then on it
         // is resumed, and `--session-id` would collide (orca.md, trap 2).
         // Resumed once Claude has taken a message of it, which the journal
         // knows wherever Claude keeps its files; its files tell the rest.
         self.resume = !self.fresh && (self.begun || transcript(&self.session).is_some());
         let mut command = crate::agents::command(&path);
-        command.args([
+        // What the profile adds comes first: where both say a thing, the
+        // chat's own word is the later one.
+        command.args(profile_words()).args([
             "-p",
             "--input-format",
             "stream-json",
@@ -1519,8 +1521,9 @@ impl Driver for Claude {
             self.stop_behind();
         }
         self.ready = false;
-        let path = crate::agents::Agent::Claude.program().ok_or("Claude Code is not installed on this computer.")?;
+        let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
         let mut command = crate::agents::command(&path);
+        command.args(profile_words());
         if self.begun || transcript(&self.session).is_some() {
             command.args(["--resume", &self.session]);
         } else {
@@ -2122,13 +2125,19 @@ pub(super) fn iso_ms(text: &str) -> Option<f64> {
     Some(((days * 86_400 + h * 3600 + min * 60 + s) * 1000 + ms) as f64)
 }
 
+/// The words this chat's profile adds to Claude Code's command, as far as
+/// a chat passes them on.
+fn profile_words() -> Vec<String> {
+    crate::profiles::chat_words(crate::agents::Agent::Claude, &crate::profiles::told(crate::agents::Agent::Claude).words)
+}
+
 /// Where Claude keeps the transcript of `session`, if it has one.
 /// A variable of the environment Claude Code's program is given: the
 /// login profile's, which may move its files.
 fn claude_env(key: &str) -> Option<PathBuf> {
     static ENV: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
     let env = ENV.get_or_init(|| {
-        let Some(path) = crate::agents::Agent::Claude.program() else { return Vec::new() };
+        let Some(path) = crate::profiles::program(crate::agents::Agent::Claude) else { return Vec::new() };
         let command = crate::agents::command(&path);
         command
             .get_envs()

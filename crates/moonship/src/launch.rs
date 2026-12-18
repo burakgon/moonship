@@ -79,14 +79,19 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
     crate::sys::launcher_signals();
     let path = std::path::Path::new(program);
     let name = path.file_name().and_then(|n| n.to_str()).filter(|n| agents::interactive(n)).ok_or("Unknown agent")?;
-    let path = if path.is_absolute() {
+    // What this Terminal was told of the profile its agent goes through:
+    // its program and its words, on a first start and when it is resumed.
+    let told = agents::OFFERED.into_iter().find(|agent| agent.name() == name).map(crate::profiles::told).unwrap_or_default();
+    let path = if let Some(own) = told.program {
+        own
+    } else if path.is_absolute() {
         path.to_owned()
     } else if program == name {
         agents::resolve(name).ok_or("Agent unavailable")?
     } else {
         return Err("Unknown agent".into());
     };
-    let e = agents::command(&path).args(args).exec();
+    let e = agents::command(&path).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(told.words).args(args).exec();
     Err(format!("Could not start {name}. {e}"))
 }
 
@@ -100,14 +105,17 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     if !snapshot.can_signal() || crate::bridge::selected().is_some() {
         return Err("Start an interactive agent inside its own Moonship Terminal. Start the client on the computer that runs the work.".into());
     }
-    let program = agent
-        .program()
+    // What this Terminal was told of the profile its agent goes through.
+    let told = crate::profiles::told(agent);
+    let program = told
+        .program
+        .or_else(|| agent.program())
         .ok_or_else(|| format!("Install {} on this computer first", agent.title()))?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = me.to_str().ok_or("Use a UTF-8 executable path")?;
     crate::sys::launcher_signals();
     let mut command = agents::command(&program);
-    command.env("MOONSHIP_EXE", exe);
+    command.env("MOONSHIP_EXE", exe).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(told.words);
     attach(&mut command, exe, agent, options)?;
     command.args(extra);
     let e = command.exec();

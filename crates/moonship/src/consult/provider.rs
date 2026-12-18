@@ -108,7 +108,11 @@ fn prompt(turns: &[Turn], token: &str, may_delegate: bool, results: &str, questi
 
 fn command(turn: &Turn) -> Result<Command, String> {
     let q = &turn.question;
-    let path = directory::program(&q.agent).ok_or_else(|| format!("{} is unavailable in this Helper", q.agent))?;
+    // In the home of the profile this Helper goes through, by its program;
+    // its words are for the agent a person works with, not for a turn
+    // whose tools and rights Moonship sets.
+    let own = Agent::offered(&q.agent).and_then(|agent| crate::profiles::told(agent).program);
+    let path = own.or_else(|| directory::program(&q.agent)).ok_or_else(|| format!("{} is unavailable in this Helper", q.agent))?;
     let mut command = crate::agents::command(&path);
     // Some programs prefer PWD to getcwd. A background shell can pass
     // another directory, and a folder can disappear between turns.

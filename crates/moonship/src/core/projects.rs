@@ -194,12 +194,17 @@ impl Core {
         }
         let workspace = self.projects.remember(folder)?;
         let (shell, env) = startup("", "", None, &Default::default())?;
+        // It goes on as the agent was set up: a chat is named so by its
+        // first word, the agent's own program is behind a shell's.
+        let profile = crate::agents::Agent::offered(agent).filter(|_| !chat).and_then(|agent| crate::profiles::read().alone(agent, "").cloned());
+        let theirs: Vec<String> = profile.iter().flat_map(crate::profiles::Profile::environment).map(|(name, _)| name).collect();
         let argv = match chat {
             true if crate::chat::resumes_as_chat(agent) => vec![format!("chat:{agent}"), "--resume".into(), id.to_owned()],
             true => return Err(crate::conversations::not_as_chat(agent)),
-            false => self.resumed(trusted, &shell, &env).ok_or("Cannot start the shell. Check the settings on this computer.")?,
+            false => self.resumed(trusted, &shell, &env, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?,
         };
-        let terminal = self.open_in(&argv, folder, &env, None, Some(&workspace)).map_err(|e| match e.kind() {
+        let through = profile.map(|profile| profile.id());
+        let terminal = self.open_in(&argv, folder, &env, None, Some(&workspace), through.as_deref()).map_err(|e| match e.kind() {
             std::io::ErrorKind::Other => e.to_string(),
             _ => "Cannot start the shell. Check the settings on this computer.".into(),
         })?;
@@ -215,7 +220,7 @@ impl Core {
     fn open_workspace(&mut self, id: &str, (argv, env): Startup) -> Result<u32, String> {
         let folder = self.projects.folder(id)?;
         let terminal = self
-            .open_in(&argv, &folder, &env, None, Some(id))
+            .open_in(&argv, &folder, &env, None, Some(id), None)
             .map_err(|_| "Cannot start the shell. Check the settings on this computer.")?;
         self.keep_layout_now();
         Ok(terminal)

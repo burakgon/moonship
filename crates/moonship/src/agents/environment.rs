@@ -75,6 +75,15 @@ pub fn command(program: &Path) -> Command {
         // A profile can unset a variable too. Only the launcher's own
         // bindings survive independently of what the shell exported.
         cmd.envs(login.exports.iter().map(|(k, v)| (k, v)));
+        // And what the agent's own profile gave this Terminal, the last
+        // word: its home, and so its login, is no shell's to change.
+        let kept = std::env::var(crate::profiles::KEEP).unwrap_or_default();
+        for name in kept.split(',').filter(|name| !name.is_empty() && !reserved(OsStr::new(name))) {
+            match std::env::var_os(name) {
+                Some(value) => cmd.env(name, value),
+                None => cmd.env_remove(name),
+            };
+        }
     }
     if let Ok(folder) = std::env::current_dir() {
         cmd.env("PWD", folder).env_remove("OLDPWD");

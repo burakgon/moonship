@@ -32,6 +32,7 @@ mod mcp;
 mod models;
 mod palette;
 mod projects;
+mod profiles;
 mod questions;
 mod restore;
 mod resume;
@@ -140,6 +141,10 @@ fn main() -> ExitCode {
         ["bridge", args @ ..] => bridge::run(args),
         ["browser", args @ ..] => browser::run(args),
         ["settings"] => match settings::run() {
+            Ok(fine) => return if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE },
+            Err(message) => Err(message),
+        },
+        ["profiles", args @ ..] => match profiles::run(args) {
             Ok(fine) => return if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE },
             Err(message) => Err(message),
         },
@@ -336,6 +341,15 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          appearance unless --theme names one
        moonship settings                 print the settings the App applies, as a
                                          settings file, and tell each problem in it
+       moonship profiles [--json]        print the agents as they are set up here,
+                                         as a profiles file, and tell each problem
+                                         in it
+       moonship profiles set <id> <key> [<value>]
+                                         change one line of a profile, as
+                                         claude@work; without a value it goes.
+                                         Keys: name, program, home, arguments,
+                                         environment, model, effort
+       moonship profiles remove <id>     take a profile away
        moonship theme list               list every theme, built-in and imported
        moonship theme import <source> [<name>]
                                          import a Ghostty or iTerm2 theme file, or a

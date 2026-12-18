@@ -41,8 +41,10 @@ impl Core {
         // A sibling tab has no layout parent. Keep the validated opener's
         // workspace even when another card uses the same working directory.
         let workspace = self.layout.workspaces.get(&tab.parent).cloned();
+        // As a Helper: in its opener's home where that is the same agent's.
+        let through = crate::profiles::read().alone(agent, self.layout.profile(tab.parent)).map(crate::profiles::Profile::id);
         let id = self
-            .open_in(&args, &tab.folder, &env, None, workspace.as_deref())
+            .open_in(&args, &tab.folder, &env, None, workspace.as_deref(), through.as_deref())
             .map_err(|e| e.to_string())?;
         self.layout.set_program(id, agent.name().into());
         self.layout.launches.record(&tab, id);

@@ -538,7 +538,9 @@ impl Core {
         let argv: Vec<String> = [exe.as_str(), "chat", "--agent", "claude", "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
         let workspace = self.layout.workspaces.get(&id).cloned();
         let place = self.layout.place(id);
-        match self.open_in(&argv, &folder, &[], None, workspace.as_deref()) {
+        // The same agent in the same home: its conversation is there.
+        let profile = Some(self.layout.profile(id).to_owned()).filter(|profile| !profile.is_empty());
+        match self.open_in(&argv, &folder, &[], None, workspace.as_deref(), profile.as_deref()) {
             Ok(new) => {
                 let _ = self.layout.tab(new, place);
                 self.close(id);
@@ -798,9 +800,14 @@ impl Core {
         }
         self.kept = Some(bytes);
         let Some((_, saved)) = saved else { return Reply::Restored { ids: Vec::new() } };
+        let profiles = crate::profiles::read();
         let (mut opened, mut ids) = (BTreeMap::new(), Vec::new());
         for old in saved.terminals() {
             let folder = saved.folder(old).filter(|folder| Path::new(folder).is_dir()).unwrap_or(cwd).to_owned();
+            // What is resumed goes on as it was set up, in its profile's
+            // home; the shell that follows it is none of the profile's.
+            let profile = profiles.of(saved.profile(old));
+            let theirs: Vec<String> = profile.map(|profile| profile.environment().into_iter().map(|(name, _)| name).collect()).unwrap_or_default();
             // A program that told how to resume it comes back resumed, the
             // nearest to the Terminal's own of those that can: what they told
             // is a command Moonship trusts, heard by this user, and the
@@ -814,18 +821,19 @@ impl Core {
                         ("", _) => &folder,
                         (named, _) => Some(named).filter(|named| Path::new(named).is_dir())?,
                     };
-                    let program = self.resumed(resume::trusted(&r.argv)?, argv, &env)?;
+                    let program = self.resumed(resume::trusted(&r.argv)?, argv, &env, &theirs)?;
                     Some(((r.depth, std::cmp::Reverse(r.time)), program, place.to_owned()))
                 })
                 .min_by(|a, b| a.0.cmp(&b.0))
                 .map(|(_, program, place)| (program, place));
+            let through = profile.filter(|_| resumed.is_some()).map(crate::profiles::Profile::id);
             let (program, folder) = resumed.unwrap_or_else(|| (argv.to_vec(), folder));
             // Older layouts have no workspace IDs. Parents are restored
             // first, so a Helper can inherit its opener's new association.
             let parent = saved.opener(old).and_then(|p| opened.get(&p));
             let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
                 .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
-            if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref()) {
+            if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through.as_deref()) {
                 // Keep the name of the lasting program, not the sh that
                 // waits for Resume and then execs it.
                 if let Some(name) = argv.first().and_then(|s| Path::new(s).file_name()) {
@@ -843,7 +851,7 @@ impl Core {
     /// The program of a Terminal that resumes `trusted`, a command ADR 0006
     /// knows, and is the shell `argv` once it ends. A chat opens again in
     /// this very Moonship; an agent is found by its bare name.
-    fn resumed(&self, trusted: Vec<String>, argv: &[String], env: &[String]) -> Option<Vec<String>> {
+    fn resumed(&self, trusted: Vec<String>, argv: &[String], env: &[String], theirs: &[String]) -> Option<Vec<String>> {
         let mut command = vec![self.exe.to_str()?.to_owned()];
         match trusted.first().map(String::as_str) {
             Some("moonship") => command.extend(trusted.into_iter().skip(1)),
@@ -852,7 +860,7 @@ impl Core {
         // A configured command may itself be an agent. The first word then
         // says nothing about the login shell.
         let shell = env.iter().find_map(|s| s.strip_prefix("SHELL=")).or_else(|| argv.first().map(String::as_str))?;
-        resume::wrapped(shell, &self.launch_argv(argv).ok()?, command)
+        resume::wrapped(shell, &self.launch_argv(argv, false).ok()?, command, theirs)
     }
 
     fn new(runtime: Runtime, listener: UnixListener, keeper: Peer, next_id: u32) -> io::Result<Self> {
@@ -1075,7 +1083,7 @@ impl Core {
                 if self.projects.folder(&workspace).as_deref() != Ok(cwd.as_str()) {
                     return Reply::Failed { reason: "This workspace changed. Select its folder again.".into() };
                 }
-                match self.open_in(&argv, &cwd, &env, None, Some(&workspace)) {
+                match self.open_in(&argv, &cwd, &env, None, Some(&workspace), None) {
                     Ok(id) => {
                         self.keep_layout_now();
                         Reply::Opened { id }
@@ -1151,7 +1159,7 @@ impl Core {
                     Some(Err(reason)) => return Reply::Failed { reason },
                     None => (!t.ended).then(|| sys::folder(t.pid)).flatten().unwrap_or(cwd),
                 };
-                match self.open_in(&argv, &folder, &env, None, workspace.as_deref()) {
+                match self.open_in(&argv, &folder, &env, None, workspace.as_deref(), None) {
                     Ok(new) => {
                         let placed = self.layout.join(new, id, side).and_then(|()| self.layout.focus(new));
                         self.keep_layout_now();
@@ -2205,17 +2213,19 @@ impl Core {
     }
 
     fn open(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>) -> io::Result<u32> {
-        self.open_in(argv, cwd, env, parent, None)
+        self.open_in(argv, cwd, env, parent, None, None)
     }
 
     /// Workspaces and interactive Helpers name the checked agent by its
     /// absolute path. Read the profile in the new Terminal, keeping the
-    /// original argv for the Sidebar and Restore.
-    fn launch_argv(&self, argv: &[String]) -> io::Result<Vec<String>> {
+    /// original argv for the Sidebar and Restore. An agent started through
+    /// one of the user's profiles is named by its word alone: the launcher
+    /// finds the program the profile says, or the agent's own.
+    fn launch_argv(&self, argv: &[String], profile: bool) -> io::Result<Vec<String>> {
         let mut start = Vec::new();
-        if let Some(path) = argv.first().map(Path::new)
-            && path.is_absolute()
-            && path.file_name().and_then(|n| n.to_str()).is_some_and(crate::agents::interactive)
+        if let Some(first) = argv.first()
+            && (first.starts_with('/') || profile && !first.contains('/'))
+            && Path::new(first).file_name().and_then(|n| n.to_str()).is_some_and(crate::agents::interactive)
         {
             let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
             start.extend([exe.to_owned(), "exec-agent".into()]);
@@ -2224,7 +2234,14 @@ impl Core {
         Ok(start)
     }
 
-    fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>) -> io::Result<u32> {
+    /// Opens a Terminal that runs `argv`. `through` is the profile of the
+    /// Terminal this one stands in for, where it does.
+    fn open_in(&mut self, argv: &[String], cwd: &str, env: &[String], parent: Option<u32>, workspace: Option<&str>, through: Option<&str>) -> io::Result<u32> {
+        // `claude@work`, from any client and over a Bridge: the agent as
+        // it was set up on this computer, the one place its file is read.
+        let opener = parent.map_or("", |parent| self.layout.profile(parent));
+        let profile = crate::profiles::read().start(argv, through, opener).map_err(io::Error::other)?;
+        let argv = profile.as_ref().map_or(argv, |start| &start.argv[..]);
         // `chat:claude`, from any client and over a Bridge: a chat with it.
         let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
         let chat = crate::chat::program_of(exe, argv).transpose().map_err(io::Error::other)?;
@@ -2233,8 +2250,18 @@ impl Core {
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
-        let env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
-        let mut start = self.launch_argv(argv)?;
+        let mut env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
+        for (name, value) in profile.iter().flat_map(|start| &start.env) {
+            env.retain(|(known, _)| known != name);
+            env.push((name.clone(), value.clone()));
+        }
+        // A home of its own is there from its first start: Codex takes no
+        // folder that is not, and what is kept there is its owner's alone.
+        if let Some(home) = profile.as_ref().and_then(|start| start.home.as_deref()).filter(|home| !home.exists()) {
+            use std::os::unix::fs::DirBuilderExt;
+            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(home);
+        }
+        let mut start = self.launch_argv(argv, profile.is_some())?;
         // A new workspace's setup runs first, in the same Terminal; a chat
         // runs it as its first step.
         if let Some([command, root, path, name]) = self.begin.take() {
@@ -2288,6 +2315,9 @@ impl Core {
         self.changed.insert(id);
         let program = argv.first().and_then(|name| Path::new(name).file_name());
         self.layout.set_program(id, program.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
+        if let Some(profile) = profile {
+            self.layout.set_profile(id, profile.id);
+        }
         self.layout.set_folder(id, cwd.to_owned());
         if let Some(workspace) = workspace {
             self.layout.workspaces.insert(id, workspace.into());
@@ -2775,8 +2805,11 @@ fn program_env(runtime: &Runtime, exe: &Path, id: u32, opener: &[String], token:
     } else {
         opener.iter().filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
     };
+    // What a profile gave the opener's Terminal is that Terminal's: a
+    // Helper is given its own, or none.
+    let theirs: Vec<String> = base.iter().find(|(k, _)| k == crate::profiles::KEEP).map(|(_, names)| names.split(',').map(str::to_owned).collect()).unwrap_or_default();
     let mut env: Vec<(String, String)> =
-        base.into_iter().filter(|(k, _)| !foreign(k) && !OURS.contains(&k.as_str()) && !k.starts_with("MOONSHIP_")).collect();
+        base.into_iter().filter(|(k, _)| !foreign(k) && !OURS.contains(&k.as_str()) && !k.starts_with("MOONSHIP_") && !theirs.contains(k)).collect();
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Moonship".into()));

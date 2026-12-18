@@ -106,7 +106,8 @@ impl Acp {
             "antigravity" => ("agy", &["acp"]),
             other => return Err(format!("{other} speaks no ACP that Moonship knows.")),
         };
-        let path = crate::agents::Paths::default().find(program).ok_or_else(|| format!("{} is not installed on this computer.", Self::name(&self.agent)))?;
+        let own = crate::agents::OFFERED.into_iter().find(|agent| agent.name() == program).and_then(|agent| crate::profiles::told(agent).program);
+        let path = own.or_else(|| crate::agents::Paths::default().find(program)).ok_or_else(|| format!("{} is not installed on this computer.", Self::name(&self.agent)))?;
         let mut command = crate::agents::command(&path);
         command.args(args).current_dir(&self.folder).env("PWD", &self.folder);
         // The updater could replace agy while it runs (orca.md 1.3).
