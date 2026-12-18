@@ -481,3 +481,13 @@ fn what_moonship_does_not_update_is_told_with_why() {
     assert_eq!(not(r#"{"state":"unknown","said":"There is no profile called codex@x on this computer.","runs":false}"#).as_deref(), Some("There is no profile called codex@x on this computer."));
     assert_eq!(and(&[]), "");
 }
+
+#[test]
+fn moonship_runs_only_a_program_it_names_by_its_place() {
+    let t = Folder::new();
+    let home = t.at("home");
+    let relative = way::way(Agent::OpenCode, Path::new("opencode"), None, &here(&home));
+    assert_eq!((relative.method, relative.runs, words(&relative)), (Method::Own, false, "opencode upgrade".to_owned()));
+    let absolute = way::way(Agent::OpenCode, &t.program("bin/opencode", ""), None, &here(&home));
+    assert!(absolute.runs && Path::new(&absolute.words[0]).is_absolute());
+}

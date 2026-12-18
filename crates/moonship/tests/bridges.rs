@@ -325,10 +325,10 @@ fn the_versions_of_another_computers_agents_are_read_there_and_an_earlier_one_is
         install_codex(&earlier.there);
         for args in [&["--on", "studio", "agents", "versions"][..], &["--on", "studio", "agents", "versions", "--json", "codex"], &["--on", "studio", "agents", "update", "codex"], &["--on", "studio", "agents", "update", "--all"]] {
             let out = earlier.here.command(args).env("PATH", format!("{}:/usr/bin:/bin", earlier.here.0.display())).output().unwrap();
+            let asked = std::fs::read_to_string(earlier.here.0.join("asked-of-earlier")).unwrap_or_default();
+            assert!(!asked.lines().any(|tag| tag == "65"), "{version} {args:?}: asked {asked:?}");
             assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("older and tells no versions of its agents"), "{version} {args:?}: {out:?}");
         }
-        let asked = std::fs::read_to_string(earlier.here.0.join("asked-of-earlier")).unwrap_or_default();
-        assert!(!asked.lines().any(|tag| tag == "65"), "{version}: {asked}");
         assert!(!earlier.there.0.join("codex.log").exists());
         assert!(earlier.run(&["--on", "studio", "agents"]).contains("codex"));
         assert!(earlier.there.ok(&["layout"]).is_empty(), "{}", earlier.there.ok(&["layout"]));

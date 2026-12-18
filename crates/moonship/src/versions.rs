@@ -723,7 +723,8 @@ fn update_here(id: &str, title: &str) -> Result<(), String> {
     let places = Places { kept: kept.then_some(folder.as_path()), runs_in: &runtime.dir, home: home.as_deref(), checks: crate::settings::current().agent_updates, stand_in: stand_in.as_deref() };
     let before = read(id, &runs, &places, false);
     let told = J::parse(&before.json()).unwrap_or_else(J::obj);
-    let way = before.way.as_ref().filter(|way| way.runs && !way.words.is_empty()).ok_or_else(|| not_updated(title, &told).unwrap_or_else(|| format!("Moonship does not update {title}.")))?;
+    let named = |way: &&Way| way.runs && way.words.first().is_some_and(|first| Path::new(first).is_absolute());
+    let way = before.way.as_ref().filter(named).ok_or_else(|| not_updated(title, &told).unwrap_or_else(|| format!("Moonship does not update {title}.")))?;
     let shown: Vec<String> = way.env.iter().map(|(name, value)| format!("{name}={}", crate::profiles::join(std::slice::from_ref(value)))).collect();
     println!("Updating {title}{}:", before.installed.as_ref().map_or_else(String::new, |installed| format!(" from {installed}")));
     println!("{}", [shown.join(" "), way.command()].join(" ").trim_start());

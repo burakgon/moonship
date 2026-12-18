@@ -166,6 +166,14 @@ fn keg(path: &str) -> Option<(&str, bool, &str)> {
 /// and else what each agent does by itself. `installed` tells which of
 /// OpenCode's packages it is.
 pub fn way(agent: Agent, program: &Path, installed: Option<Version>, here: &Here) -> Way {
+    let mut way = found(agent, program, installed, here);
+    // Moonship runs only a program it names by its place: a word alone is
+    // whichever the login shell finds first.
+    way.runs &= way.words.first().is_some_and(|first| Path::new(first).is_absolute());
+    way
+}
+
+fn found(agent: Agent, program: &Path, installed: Option<Version>, here: &Here) -> Way {
     let hops = hops(program);
     let texts: Vec<String> = hops.iter().map(|hop| hop.to_string_lossy().into_owned()).collect();
     let lower: Vec<String> = texts.iter().map(|text| text.to_ascii_lowercase()).collect();

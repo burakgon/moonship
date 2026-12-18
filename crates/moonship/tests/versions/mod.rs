@@ -531,3 +531,14 @@ fn an_agent_at_work_is_updated_only_when_the_person_says_so() {
     ms.ok(&["write", &working, "\r"]);
     answered(&ms);
 }
+
+#[test]
+fn an_update_that_was_running_comes_back_as_a_shell_after_a_reboot_and_runs_nothing() {
+    let ms = updatables();
+    std::fs::write(ms.dir.join("home/update-asks"), "").unwrap();
+    let id = started(&ms, &["codex"], "Codex");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.ends_with("Update now? [y/N]")));
+    assert_eq!(after_reboot(&ms), ["shell"]);
+    // Its updater ended with it, and nothing started it again.
+    assert_eq!(runs(&ms).iter().filter(|line| line.starts_with("codex update")).count(), 1, "{:?}", runs(&ms));
+}
