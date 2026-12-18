@@ -36,12 +36,12 @@ struct NewTabSheet: View {
                     NewTabOptions(host: host, profile: profile, listChat: chat) { close(nil) }
                 }
             }
-            .background(theme.sheet)
+            .background(theme.raisedSheet)
         }
         .frame(width: popover, height: popover != nil ? (path.isEmpty ? min(height, 680) : 640) : nil)
         .presentationDetents(path.isEmpty ? [.height(max(height + 24, 120))] : [.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(theme.sheet)
+        .presentationBackground(theme.raisedSheet)
         .presentationCompactAdaptation(.sheet)
         .tint(.primary)
         .accessibilityIdentifier("new-tab-sheet")
@@ -278,7 +278,7 @@ struct NewTabOptions: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom) { start }
-        .background(theme.sheet)
+        .background(theme.raisedSheet)
         .navigationTitle(Text(verbatim: profile.title)).navigationBarTitleDisplayMode(.inline)
         .task { await host.readModels(profile.agent) }
         // A refusal is of the words it was given.
@@ -374,7 +374,7 @@ struct NewTabOptions: View {
             .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
         }
         .buttonStyle(.plain).disabled(sending || !host.canInteract)
-        .padding(.horizontal, 18).padding(.vertical, 10).background(theme.sheet)
+        .padding(.horizontal, 18).padding(.vertical, 10).background(theme.raisedSheet)
         .accessibilityLabel("Start").accessibilityIdentifier("new-tab-start")
     }
 

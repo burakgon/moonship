@@ -4801,6 +4801,25 @@ final class Flows: XCTestCase {
         return seen
     }
 
+    /// A chat's agent starts with its first message: one, with the folder
+    /// trusted where it asks.
+    private func firstMessage() {
+        let field = element("chat-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        write("Hello", in: field)
+        let allow = element("ask-allow")
+        if allow.waitForExistence(timeout: 15) { press(allow) }
+        XCTAssertTrue(said("You said: Hello").waitForExistence(timeout: 30), app.debugDescription)
+    }
+
+    /// The control "Open as" of the options.
+    private func openAs(_ form: String) {
+        let control = element("new-tab-open-as")
+        XCTAssertTrue(control.waitForExistence(timeout: 4), app.debugDescription)
+        let segment = control.buttons[form].firstMatch
+        if !segment.isSelected { segment.tap() }
+    }
+
     /// The options of a profile, from "+".
     private func options(_ id: String) {
         button("workspace-new-tab").tap()
@@ -4840,7 +4859,7 @@ final class Flows: XCTestCase {
         button("workspace-new-tab").tap()
         openAgents(as: "Chat")
         element("new-tab-profile-claude@work").tap()
-        XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
+        firstMessage()
         XCTAssertTrue(computer("grep work-home ~/started | grep -q stream-json && echo found=chat", shows: "found=chat"))
     }
 
@@ -4867,9 +4886,11 @@ final class Flows: XCTestCase {
         XCTAssertEqual(field.value as? String, "--add-dir '/a b'")
         choose("new-tab-model", "Haiku 5.5")
         choose("new-tab-effort", "Low")
+        openAs("Chat")
         capture("Options", fold: false)
         button("new-tab-start").tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 15), app.debugDescription)
+        firstMessage()
         XCTAssertTrue(
             computer(
                 "grep work-home ~/started | grep -q -e \"--add-dir /a b.*--model claude-haiku-5-5 --effort low\" && echo found=all",
@@ -4890,9 +4911,10 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("new-tab-refusal").waitForExistence(timeout: 15), app.debugDescription)
         app.navigationBars["Claude Code · Work"].buttons.firstMatch.tap()
         XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "Haiku 5.5 · Low"), app.debugDescription)
-        // And then said: the start alone takes it back.
+        // And then said: the start alone takes it back, in a Terminal.
         button("new-tab-options-claude@work").tap()
         choose("new-tab-model", "Default")
+        openAs("Terminal")
         button("new-tab-start").tap()
         XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(computer("grep work-home ~/started | tail -1 | grep -q -e --model -e --effort || echo found=neither", shows: "found=neither"))
