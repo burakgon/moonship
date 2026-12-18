@@ -167,6 +167,27 @@ import Testing
                 == ["chat:antigravity@work"])
     }
 
+    @Test func aTerminalOfAnotherProfileIsCalledByItsTitleWhereItsMakersNameWouldBe() {
+        var facts = Facts(id: 7)
+        facts.program = "claude"
+        facts.app = "claude-code"
+        var layout = Sidebar()
+        layout.rows = [.terminal(7)]
+        layout.profiles = [7: "claude@work"]
+        let row = Projects.Row(workspace: nil, folder: "/w", terminals: [7])
+        var list = ListComputer(rows: [row], facts: [7: facts], layout: layout, profiles: [7: "Claude Code · Work"])
+        let agent = list.entries(now: nil).flatMap(\.agents).first
+        #expect(agent?.name == "Claude Code · Work" && agent?.maker == "Claude Code · Work")
+        #expect(agent?.mark == "claude")
+        // One that names itself keeps its name; its maker is the profile.
+        list.facts[7]?.title = "Fix the list"
+        let named = list.entries(now: nil).flatMap(\.agents).first
+        #expect(named?.name == "Fix the list" && named?.line == "Claude Code · Work")
+        // Without a profile, as before.
+        list.profiles = [:]
+        let plain = list.entries(now: nil).flatMap(\.agents).first
+        #expect(plain?.name == "Fix the list" && plain?.line == "Claude Code" && plain?.maker == "Claude Code")
+    }
 }
 
 private final class NewTabMarker {}

@@ -22,9 +22,11 @@ extension Computer {
             names[row.workspace?.root ?? row.folder] = projects.projectName(row)
             last[row.id] = projects.preferred(in: row)
         }
+        var titles = [TerminalID: String]()
+        for id in layout.profiles.keys { titles[id] = profileTitle(of: id) }
         return ListComputer(
             rows: rows, facts: facts, layout: layout, selected: selected, starts: projects.starts, names: names,
-            last: last, user: profile.endpoint.user, plain: plain)
+            last: last, user: profile.endpoint.user, plain: plain, profiles: titles)
     }
 
     /// This computer's clock at `date`, where it told how far it is from
@@ -743,7 +745,7 @@ struct WorkspaceList: View {
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
-        .accessibilityLabel(Text(verbatim: [entry.name, one.flatMap { $0.mark }.map(AgentName.title) ?? ""]
+        .accessibilityLabel(Text(verbatim: [entry.name, one?.maker ?? ""]
             .filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(told(state, line, age))
         .accessibilityIdentifier("workspace-row-" + entry.name)
@@ -765,7 +767,7 @@ struct WorkspaceList: View {
     }
 
     private func agent(_ agent: ListAgent, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
-        let maker = agent.mark.map(AgentName.title)
+        let maker = agent.maker
         return Button {
             if host.online { fleet.select(host, agent.id) } else { fleet.connect(host) }
         } label: {
