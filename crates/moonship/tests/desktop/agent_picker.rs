@@ -220,7 +220,8 @@ fn under_its_model_and_effort_it_says_what_a_profile_starts_with_and_its_two_doo
         send_key(&mut app, ESCAPE, 0);
         !app.scene().contains("\nagents page ")
     });
-    // New profile… opens its form for the agent highlighted: Codex.
+    // New profile… opens its form for the agent of the profile the picker
+    // opened on: Codex.
     choose(&mut app, "codex@keys - -");
     app.click("button picker-add");
     see(&mut app, "\nagents page ");
@@ -244,21 +245,32 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     let host = Client::new();
     let mut app = window(&host);
     // Under the composer: ↓ past Terminal only is New profile…, which
-    // chooses nothing; ↑ goes back to the row.
-    choose(&mut app, "claude@work claude-haiku-5-5 high");
-    rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal only"]);
+    // chooses nothing; ↑ goes back to the row. On either, no profile is
+    // lit: the right side is one pane that says what it is, with no foot
+    // under it.
+    choose(&mut app, "codex - -");
+    rows_are(&mut app, &["Claude Code", "Claude Code · Work", "*Codex", "Terminal only"]);
     down_to(&mut app, "new-profile");
     chosen(&mut app, "- - -");
+    reads(&mut app, "picker-pane says ", " | Another sign-in, program or set of arguments for an agent.");
     send_key(&mut app, UP, 0);
     see(&mut app, "\npicker-keys agent\n");
     chosen(&mut app, "- - -");
     rows_are(&mut app, &["Claude Code", "Claude Code · Work", "Codex", "*Terminal only"]);
-    // Return on it opens the form of a new profile.
+    reads(&mut app, "picker-pane says ", " | A Terminal in the workspace. No agent starts.");
+    let card: Vec<i32> = line(&mut app, "agent-picker choose ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    let pane: Vec<i32> = line(&mut app, "picker-pane says ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    assert_eq!(pane[1] + pane[3], card[1] + card[3], "{pane:?} {card:?}");
+    assert!(column(&mut app, "model").is_empty() && !app.scene().contains("\npicker-starts ") && !app.scene().contains("\nbutton picker-edit "), "{}", app.scene());
+    // Return on it opens the form of a new profile, for the agent of the
+    // profile the picker opened on: Codex, though the keys came from
+    // Terminal only.
     send_key(&mut app, DOWN, 0);
     see(&mut app, "\npicker-keys new-profile\n");
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents page ");
     see(&mut app, "\nagents-field add ");
+    reads(&mut app, "agents-select add ", " | Codex");
     assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
     until(|| {
         send_key(&mut app, ESCAPE, 0);
@@ -300,15 +312,17 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     // Under "+": ↓ past the last profile is New profile…, whose form is
-    // for the agent of the row it came from.
+    // for the agent of the profile "+" opened on, not of the row the keys
+    // came from.
     app.new_tab();
     see(&mut app, "\nagent-picker open ");
     until(|| app.scene().contains("\nbutton picker-add "));
+    assert!(app.picks().iter().any(|row| row.starts_with("*Claude Code | ")), "{:?}", app.picks());
     down_to(&mut app, "new-profile");
     assert!(app.picks().last().is_some_and(|row| row == "*Codex"), "{:?}", app.picks());
     send_key(&mut app, RETURN, 0);
     see(&mut app, "\nagents page ");
-    reads(&mut app, "agents-select add ", " | Codex");
+    reads(&mut app, "agents-select add ", " | Claude Code");
 }
 
 #[test]

@@ -8,7 +8,8 @@ use crate::app::agents::{Agents, Change, Outcome, Section, Show};
 pub(super) enum Door {
     /// "Agents…": the page on the account.
     Agents,
-    /// "New profile…": its form, for the agent of the row highlighted.
+    /// "New profile…": its form, for the agent of the profile the picker
+    /// opened on; the first agent where it opened on none.
     Add,
     /// "Edit profile…", at the end of the line of what the profile starts
     /// with: the page on it, the caret in its Arguments field.
@@ -30,12 +31,13 @@ impl Viewer {
     /// What a door of the picker opens, on the account chosen there.
     pub(super) fn agents_from_picker(&mut self, view: View, door: Door) {
         let chosen = self.agent_picker.as_ref().and_then(|picker| picker.chosen().profile);
+        let opened_on = self.agent_picker.as_ref().and_then(|picker| picker.opened_on());
         self.close_agent_picker(view);
         self.open_agents(
             view,
             match door {
                 Door::Agents => chosen.map_or(Show::First, Show::Account),
-                Door::Add => Show::Add(chosen),
+                Door::Add => Show::Add(opened_on),
                 Door::Arguments => chosen.map_or(Show::First, Show::Arguments),
             },
         );

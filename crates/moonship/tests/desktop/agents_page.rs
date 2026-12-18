@@ -842,13 +842,14 @@ fn the_pickers_agents_opens_the_page_on_its_account_and_add_an_account_the_form_
     assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagents page "));
-    // Codex highlighted: Add an account… opens the form for Codex, its
+    // New profile… opens the form for the agent of the profile "+" opened
+    // on, Claude Code, though Codex is highlighted when it is pressed; its
     // name typed next.
     app.new_tab();
     highlight(&mut app, "Codex");
     app.click("button picker-add");
     see(&mut app, "\nagents page ");
-    holds(&mut app, "agents-select add ", " | Codex");
+    holds(&mut app, "agents-select add ", " | Claude Code");
     holds(&mut app, "agents-field add ", " focused");
     app.ask("commit Spare");
     holds(&mut app, "agents-field add ", " | Spare");
