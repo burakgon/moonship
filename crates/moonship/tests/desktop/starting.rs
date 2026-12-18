@@ -1340,13 +1340,15 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = app.scene();
     assert!(!scene.contains("\npane ") && !scene.contains("\nbutton start-folder "), "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(" ⌘T opens a Terminal in your home folder")), "{scene}");
+    // The key as the menus have it on this computer.
+    let (says, key) = if cfg!(target_os = "macos") { ("⌘T", "11 100000 74 74 54") } else { ("Ctrl+Shift+T", "11 60000 14 74 54") };
+    assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(&format!(" {says} opens a Terminal in your home folder"))), "{scene}");
     assert_eq!(host.ok(&["layout"]), "");
     assert!(host.ok(&["projects", "list"]).contains(r#""workspaces":[]"#));
-    // ⌘T, as the keyboard sends it: the shell in the home folder, which is
-    // a project from then on.
+    // That key, as the keyboard sends it: the shell in the home folder,
+    // which is a project from then on.
     for kind in ["down", "up"] {
-        app.ask(&format!("key {kind} 11 100000 74 74 54"));
+        app.ask(&format!("key {kind} {key}"));
     }
     until(|| app.scene().contains("\npane ") && !app.scene().contains("new-workspace page "));
     let terminal = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("tab ")).map(str::to_owned).unwrap();

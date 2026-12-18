@@ -142,8 +142,9 @@ impl Moonship {
             .env_remove("XDG_CONFIG_HOME")
             // The system's own folders: never those where the real agents
             // are, which the page new work starts on asks for their models
-            // as it opens, and a resume would find and run.
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+            // as it opens, and a resume would find and run. Not the
+            // Finder's whole PATH either, to which Moonship adds Homebrew's.
+            .env("PATH", "/usr/bin:/bin");
         for folder in [
             "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX", "NVM_BIN", "NVM_DIR", "FNM_MULTISHELL_PATH", "FNM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR",
             "PNPM_HOME", "NPM_CONFIG_PREFIX", "npm_config_prefix", "YARN_PREFIX", "BUN_INSTALL", "DENO_INSTALL", "CARGO_HOME",
@@ -8191,8 +8192,12 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder() {
     app.settles();
     assert_eq!(ms.ok(&["layout"]), "");
     // Its composer asked the agents found for their models: none of the
-    // real ones, which would have left their folders in this home.
-    let left: Vec<_> = std::fs::read_dir(ms.dir.join("home")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    // real ones, which would have left their own folders in this home. Not
+    // that the home stays empty: the toolkit and the fonts keep caches
+    // there on Linux.
+    let home = ms.dir.join("home");
+    let agents = [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
+    let left: Vec<_> = agents.into_iter().filter(|own| home.join(own).exists()).collect();
     assert!(left.is_empty(), "{left:?}");
     // ⌘T opens the user's shell, in the home folder.
     key(&mut app, "down", 0x11, COMMAND, ["t"; 3]);
@@ -14059,6 +14064,15 @@ fn a_shell_the_app_opens_reads_the_users_startup_files_whatever_launchd_gave_it(
     let stand_in = tools.join("moonship-stand-in-7f3a");
     std::fs::write(&stand_in, "#!/bin/sh\necho stand-in ran\n").unwrap();
     std::fs::set_permissions(&stand_in, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // With that PATH Moonship looks in Homebrew's folders too: the page a
+    // new library shows asks each agent there for its models. Stand-ins
+    // in the home's own folder are found first, never the real ones.
+    let local = home.join(".local/bin");
+    std::fs::create_dir_all(&local).unwrap();
+    for agent in ["claude", "codex", "agy", "opencode", "pi"] {
+        std::fs::write(local.join(agent), "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(local.join(agent), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
     // The App as launchd starts it from the Finder: the bare PATH, zsh.
     let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("SHELL", "/bin/zsh").env_remove("ZDOTDIR"));
     app.describe();
