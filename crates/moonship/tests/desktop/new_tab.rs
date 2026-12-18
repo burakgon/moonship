@@ -1,6 +1,7 @@
-//! The card "+" opens: each profile of the computer in front, started as
-//! last time with a press, or with the options of one start; what each
-//! plan has left; and a computer of before profiles, whose agents start as
+//! The agent picker "+" opens: what a new tab can be, then each profile of
+//! the computer in front with what its plan has left, one opened as it
+//! starts with a press; wide, with the model, the effort and the arguments
+//! of one start; and a computer of before profiles, whose agents start as
 //! they always did. Stand-ins take the agents' places.
 use super::*;
 use crate::made_up::{agent, claude, started};
@@ -9,8 +10,9 @@ const TAB: u16 = 0x30;
 const RETURN: u16 = 0x24;
 const ESCAPE: u16 = 0x35;
 const DELETE: u16 = 0x33;
-const DOWN: u16 = 0x7d;
+const LEFT: u16 = 0x7b;
 const RIGHT: u16 = 0x7c;
+const DOWN: u16 = 0x7d;
 
 /// A window on this computer, which has Claude Code with a second profile,
 /// Work, whose program tells what its plan has left, and Codex.
@@ -28,9 +30,21 @@ fn window(host: &Client) -> App {
     app
 }
 
-/// The rows of the card by their names, a star before the chosen one.
+/// The rows of the picker, or of what typing found, by their names, a star
+/// before the highlighted one.
 fn rows(app: &mut App) -> Vec<String> {
     app.picks().into_iter().map(|row| row.split(" | ").next().unwrap_or_default().to_owned()).collect()
+}
+
+/// Its rows but the browser's, which a window has where it can show pages.
+fn rows_but_browser(app: &mut App) -> Vec<String> {
+    app.new_tab().into_iter().filter(|row| row != "Browser").collect()
+}
+
+/// The place of the row of that name.
+#[track_caller]
+fn at_of(app: &mut App, name: &str) -> usize {
+    rows(app).iter().position(|row| row.trim_start_matches('*') == name).unwrap_or_else(|| panic!("no {name}: {}", app.scene()))
 }
 
 /// The line of the window's scene that begins so.
@@ -47,6 +61,57 @@ fn reads(app: &mut App, start: &str, end: &str) {
         assert!(std::time::Instant::now() < deadline, "{start}… never ends with {end:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// The values of the model or effort column, a star before the one that
+/// holds.
+fn column(app: &mut App, name: &str) -> Vec<String> {
+    let start = format!("picker-{name} ");
+    app.scene()
+        .lines()
+        .filter_map(|line| line.strip_prefix(&start))
+        .map(|line| {
+            let said = line.splitn(6, ' ').nth(5).unwrap_or_default();
+            said.strip_prefix("chosen ").map_or_else(|| said.to_owned(), |said| format!("*{said}"))
+        })
+        .collect()
+}
+
+/// Waits for a column to say so.
+#[track_caller]
+fn column_is(app: &mut App, name: &str, wanted: &[&str]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while column(app, name) != wanted {
+        assert!(std::time::Instant::now() < deadline, "{name} {:?}, not {wanted:?}: {}", column(app, name), app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Presses a value of the model or effort column.
+#[track_caller]
+fn press_value(app: &mut App, name: &str, value: &str) {
+    let start = format!("picker-{name} ");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let found = loop {
+        let scene = app.scene();
+        let found = scene.lines().filter_map(|line| line.strip_prefix(&start)).find(|line| line.ends_with(&format!(" {value}"))).map(str::to_owned);
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(std::time::Instant::now() < deadline, "no {value} among the {name}s: {scene}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let r: Vec<i32> = found.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
+    app.ask(&format!("click {} {}", r[0] + r[2] / 2, r[1] + r[3] / 2));
+}
+
+/// Widens the picker on the row of that name, as a right press does.
+#[track_caller]
+fn widen_on(app: &mut App, name: &str) {
+    let at = at_of(app, name);
+    app.right_click(&format!("pick {at}"));
+    see(app, "\nagent-picker open wide ");
+    until(|| line(app, &format!("pick {at} ")).contains(" chosen "));
 }
 
 fn erase(app: &mut App, characters: usize) {
@@ -76,54 +141,58 @@ fn tabs(host: &Client) -> usize {
     host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count()
 }
 
+/// The profile each Terminal runs in, as its computer tells.
+fn profiles_of(host: &Client) -> Vec<String> {
+    host.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("profile ")).map(str::to_owned).collect()
+}
+
 #[test]
-fn the_plus_opens_a_card_that_starts_a_profile_as_last_time_and_narrows_as_one_types() {
+fn the_plus_opens_the_picker_on_the_account_started_last_and_a_press_opens_one_as_it_starts() {
     let host = Client::new();
     let mut app = window(&host);
     let orbit = host.0.join("Orbit").canonicalize().unwrap();
-    // Each profile in the computer's order, then what else a tab can be;
-    // the first is chosen.
-    until(|| app.new_tab().starts_with(&["Claude Code".to_owned(), "Claude Code · Work".to_owned(), "Codex".to_owned(), "Terminal".to_owned()]));
-    assert_eq!(rows(&mut app)[0], "*Claude Code");
-    assert_eq!(app.scene().matches("\nnew-tab-more ").count(), 3, "a › on each profile: {}", app.scene());
-    // What a profile starts with, as the models list calls it, and what its
-    // plan has left: little, so when it starts anew, in the warning colour.
-    // The agent as it is installed names neither, and its stand-in tells of
-    // no account: signed out, dim. Codex tells nothing.
-    see(&mut app, "\nnew-tab-left 1 warning\n");
-    let work = line(&mut app, "pick 1 ");
-    assert!(work.contains(" Claude Code · Work | ") && work.contains(" | Week 24% left · resets "), "{work}");
-    // Its model as the list calls it, once the agent told it.
-    let resets = work.rsplit(" | ").next().unwrap().to_owned();
-    reads(&mut app, "pick 1 ", &format!(" Claude Code · Work | Haiku 5.5 · High | {resets}"));
-    reads(&mut app, "pick 0 ", " chosen Claude Code | signed out");
-    see(&mut app, "\nnew-tab-left 0 dim\n");
-    assert!(line(&mut app, "pick 2 ").ends_with(" Codex"), "{}", app.scene());
-    // Typing narrows by a word of the title or the id, and chooses the first
-    // it begins.
+    // What else a tab can be first, then each account in the computer's
+    // order; with none started yet, the first account is highlighted.
+    until(|| rows_but_browser(&mut app) == ["Terminal", "Resume a conversation…", "Claude Code", "Claude Code · Work", "Codex"]);
+    let (own, work, codex) = (at_of(&mut app, "Claude Code"), at_of(&mut app, "Claude Code · Work"), at_of(&mut app, "Codex"));
+    reads(&mut app, &format!("pick {own} "), " chosen Claude Code | Sign in");
+    assert!(line(&mut app, "pick 0 ").ends_with(" Terminal | ⌘T") && line(&mut app, "pick 1 ").ends_with(" Resume a conversation… | ⌘Y"), "{}", app.scene());
+    // Its › on the row highlighted; what each plan has left: Work little,
+    // so in the warning colour; the agent as it is installed is signed out;
+    // Codex tells nothing.
+    see(&mut app, &format!("\npicker-go {own} "));
+    reads(&mut app, &format!("pick {work} "), " Claude Code · Work | 24%");
+    see(&mut app, &format!("\npicker-left {work} warning\n"));
+    assert!(line(&mut app, &format!("pick {codex} ")).ends_with(" Codex"), "{}", app.scene());
+    // Slim, 316 points wide, under the "+" and flush with it.
+    let card: Vec<i32> = line(&mut app, "agent-picker open ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    let plus: Vec<i32> = line(&mut app, "button new-tab ").split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    assert_eq!((card[0], card[1], card[2]), (plus[0], plus[1] + plus[3] + 12, 632), "{card:?} {plus:?}");
+    // Typing narrows to what has its letters, best first: a name it begins.
     app.ask("commit co");
-    until(|| rows(&mut app) == ["Claude Code", "Claude Code · Work", "*Codex", "Resume a Conversation…"]);
+    until(|| rows(&mut app) == ["*Codex", "Resume a conversation…", "Claude Code", "Claude Code · Work"]);
     erase(&mut app, 2);
     app.ask("commit work");
     until(|| rows(&mut app) == ["*Claude Code · Work"]);
     app.ask("commit zz");
-    see(&mut app, "\nnew-tab-note 0 0 0 0 Nothing called “workzz”\n");
-    assert!(rows(&mut app).is_empty());
+    see(&mut app, "\npicker-note ");
+    assert!(line(&mut app, "picker-note ").ends_with(" Nothing called “workzz”") && rows(&mut app).is_empty(), "{}", app.scene());
     erase(&mut app, 2);
-    // Return starts it as it is set up, in the workspace in front.
+    // Return opens it as it is set up, in the workspace in front.
     send_key(&mut app, RETURN, 0);
-    until(|| tabs(&host) == 2 && !app.scene().contains("\nnew-tab "));
-    // The card opens on it next time.
+    until(|| tabs(&host) == 2 && !app.scene().contains("\nagent-picker "));
+    until(|| profiles_of(&host).iter().any(|profile| profile.ends_with(" claude@work")));
+    // The picker opens on it next time: "+" and Return opens it again.
     until(|| app.new_tab().len() > 3);
-    assert_eq!(rows(&mut app)[1], "*Claude Code · Work");
-    // A press on a row starts it too.
+    assert_eq!(rows(&mut app)[work], "*Claude Code · Work");
+    // A press on a row opens it too.
     app.pick("Codex");
     until(|| started(&host.0).lines().any(|line| line.starts_with("codex ") && line.ends_with(&format!(" in {}", orbit.display()))));
     until(|| tabs(&host) == 3);
     app.new_tab();
-    assert_eq!(rows(&mut app)[2], "*Codex");
+    assert_eq!(rows(&mut app)[codex], "*Codex");
     // One its computer refuses is not the one started last: here it is gone
-    // from the file since the card was shown.
+    // from the file since the picker was shown.
     std::fs::write(host.0.join("config/profiles"), "").unwrap();
     app.pick("Claude Code · Work");
     see(&mut app, "\nopening failed ");
@@ -132,135 +201,155 @@ fn the_plus_opens_a_card_that_starts_a_profile_as_last_time_and_narrows_as_one_t
     until(|| !app.scene().contains("\nopening "));
     app.new_tab();
     assert_eq!(rows(&mut app).iter().find(|row| row.starts_with('*')).map(String::as_str), Some("*Codex"));
-    // Esc puts it away.
+    // A Terminal, and Esc puts it away.
     send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nnew-tab "));
+    until(|| !app.scene().contains("\nagent-picker "));
+    app.add_tab("Terminal");
+    until(|| tabs(&host) == 4);
+    assert_eq!(profiles_of(&host).len(), 1, "a Terminal runs in no profile: {:?}", profiles_of(&host));
 }
 
 #[test]
-fn the_options_start_one_with_its_own_model_effort_and_arguments_and_say_what_was_refused() {
+fn wide_it_opens_an_account_with_another_model_effort_and_arguments_and_says_what_is_wrong_with_them() {
     let host = Client::new();
     let mut app = window(&host);
-    until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));
-    // Tab, →, a right press or the › lead to the options of the row.
-    send_key(&mut app, TAB, 0);
-    see(&mut app, "\nnew-tab options ");
-    see(&mut app, "\nnew-tab-head back ");
-    // What its plan has left, once read: it is signed out here.
-    let head = line(&mut app, "new-tab-head back ");
-    assert!(head.ends_with(" Claude Code | ") || head.ends_with(" Claude Code | signed out"), "{}", app.scene());
-    // A profile that names no model leaves it to the agent: so does the effort.
-    reads(&mut app, "new-tab-line model ", "focused | Default");
-    reads(&mut app, "new-tab-line effort ", " off | Default");
-    assert!(line(&mut app, "new-tab-arguments field ").contains(" | "), "{}", app.scene());
-    // The models of the agent's list, under the value.
-    app.click("new-tab-line model");
-    assert_eq!(app.menu(), ["Default", "Haiku 5.5"]);
-    app.choose("Haiku 5.5");
-    reads(&mut app, "new-tab-line model ", "| Haiku 5.5");
-    reads(&mut app, "new-tab-line effort ", " | Default");
-    // ↓ goes to the effort, → to its next level.
-    send_key(&mut app, DOWN, 0);
+    until(|| {
+        app.new_tab();
+        rows(&mut app).iter().any(|row| row == "*Claude Code")
+    });
+    // → widens it onto the models of the account highlighted; a profile
+    // that names none leaves it to the agent.
     send_key(&mut app, RIGHT, 0);
-    reads(&mut app, "new-tab-line effort ", "focused | Low");
-    // What is typed is the arguments of this start, which its computer
-    // splits as a shell does, ~ its home.
+    see(&mut app, "\nagent-picker open wide ");
+    column_is(&mut app, "model", &["*Default", "Haiku 5.5"]);
+    while !app.scene().contains("\npicker-keys model\n") {
+        send_key(&mut app, RIGHT, 0);
+    }
+    // ↓ chooses the next model; → goes to its efforts, where ↓ chooses too.
+    send_key(&mut app, DOWN, 0);
+    reads(&mut app, "picker-chosen ", "picker-chosen claude claude-haiku-5-5 - | ");
+    column_is(&mut app, "effort", &["*Default", "Low", "High"]);
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys effort\n");
+    send_key(&mut app, DOWN, 0);
+    reads(&mut app, "picker-chosen ", "picker-chosen claude claude-haiku-5-5 low | ");
+    // Tab goes to this start's arguments, which its computer splits as a
+    // shell does, ~ its home.
+    send_key(&mut app, TAB, 0);
+    see(&mut app, "\npicker-keys arguments\n");
     app.ask("commit --add-dir \"/a b\" ~/x");
-    reads(&mut app, "new-tab-arguments field ", "| --add-dir \"/a b\" ~/x");
+    reads(&mut app, "picker-arguments field ", "| --add-dir \"/a b\" ~/x");
     send_key(&mut app, RETURN, 0);
     claude_starts(&host, &format!("--add-dir /a b {}/x --model claude-haiku-5-5 --effort low", host.0.display()));
-    until(|| tabs(&host) == 2 && !app.scene().contains("\nnew-tab "));
+    until(|| tabs(&host) == 2 && !app.scene().contains("\nagent-picker "));
 
     // What a start chose is the profile's from then on: the next one
     // starts as this one did.
     app.new_tab();
-    reads(&mut app, "pick 0 ", " chosen Claude Code | Haiku 5.5 · Low | signed out");
+    send_key(&mut app, RIGHT, 0);
+    column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
+    column_is(&mut app, "effort", &["Default", "*Low", "High"]);
+    // What its computer would refuse is said, and nothing opens.
     send_key(&mut app, TAB, 0);
-    reads(&mut app, "new-tab-line model ", "focused | Haiku 5.5");
-    reads(&mut app, "new-tab-line effort ", " | Low");
-    // What the computer refuses is said on the card, which stays.
     app.ask("commit --resume x");
     send_key(&mut app, RETURN, 0);
-    until(|| line(&mut app, "new-tab-says ").starts_with("new-tab-says problem "));
-    let said = line(&mut app, "new-tab-says ");
-    assert!(said.contains("--resume"), "{said}");
-    assert_eq!(tabs(&host), 2);
-    // An open quote is said before, and keeps Start off.
+    see(&mut app, "\npicker-problem ");
+    assert!(line(&mut app, "picker-problem ").contains("--resume"), "{}", app.scene());
     erase(&mut app, "--resume x".len());
     app.ask("commit \"half");
-    reads(&mut app, "new-tab-says ", "problem A quote is left open.");
-    assert!(line(&mut app, "button new-tab-start ").ends_with(" off"), "{}", app.scene());
     send_key(&mut app, RETURN, 0);
+    see(&mut app, "\npicker-problem A quote is left open.\n");
+    std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(tabs(&host), 2);
-
-    // Always adds them to the profile's own first, and the start says none.
+    erase(&mut app, "\"half".len());
+    // Esc leaves the field first, for the column it came from; a chat with
+    // another agent than Claude Code takes no arguments, one with it does.
     send_key(&mut app, ESCAPE, 0);
-    see(&mut app, "\nnew-tab list ");
-    send_key(&mut app, TAB, 0);
-    app.ask("commit --verbose");
-    app.click("new-tab-always check");
-    reads(&mut app, "new-tab-always check ", " on");
-    send_key(&mut app, RETURN, 0);
-    claude_starts(&host, "--verbose --model claude-haiku-5-5 --effort low");
-    let profiles = std::fs::read_to_string(host.0.join("config/profiles")).unwrap();
-    assert!(profiles.contains("\narguments = --verbose\n"), "{profiles}");
-    // Under the field, the next time: what the profile adds already.
-    until(|| tabs(&host) == 3);
-    app.new_tab();
-    send_key(&mut app, TAB, 0);
-    reads(&mut app, "new-tab-says ", "note After the profile's own: --verbose");
-
-    // A chat with another agent than Claude Code takes no arguments.
+    see(&mut app, "\npicker-keys model\n");
+    app.click("picker-open-as chat");
+    until(|| line(&mut app, "picker-open-as chat ").ends_with(" chosen"));
+    app.pick("Codex");
+    reads(&mut app, "picker-chosen ", "picker-chosen codex - - | ");
+    assert!(!app.scene().contains("\npicker-arguments "), "{}", app.scene());
+    app.pick("Claude Code");
+    see(&mut app, "\npicker-arguments ");
+    app.click("picker-open-as terminal");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = terminal")));
+    // ← from the models narrows it again; Esc puts it away.
+    send_key(&mut app, RIGHT, 0);
+    see(&mut app, "\npicker-keys model\n");
+    send_key(&mut app, LEFT, 0);
+    see(&mut app, "\nagent-picker open ");
+    assert!(!app.scene().contains("\nagent-picker open wide ") && !app.scene().contains("\npicker-model "), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
-    app.ask("commit codex");
-    until(|| rows(&mut app) == ["*Codex"]);
-    send_key(&mut app, TAB, 0);
-    see(&mut app, "\nnew-tab-form chat ");
-    app.click("new-tab-form chat");
-    reads(&mut app, "new-tab-says ", "note A chat with Codex takes no arguments");
-    assert!(line(&mut app, "new-tab-arguments field ").contains(" off"), "{}", app.scene());
-    // ← on the head, or Esc, goes back.
-    send_key(&mut app, ESCAPE, 0);
-    see(&mut app, "\nnew-tab list ");
+    until(|| !app.scene().contains("\nagent-picker "));
+    assert_eq!(tabs(&host), 2);
 }
 
 #[test]
-fn what_each_plan_has_left_is_named_window_by_window_on_its_options() {
+fn wide_it_names_what_each_window_of_a_plan_has_left_and_a_model_found_opens_with_its_account() {
     let host = Client::new();
     let mut app = window(&host);
     until(|| app.new_tab().len() > 3);
-    see(&mut app, "\nnew-tab-left 1 warning\n");
-    let left = format!("Haiku 5.5 · High | {}", line(&mut app, "pick 1 ").rsplit(" | ").next().unwrap());
-    reads(&mut app, "pick 1 ", &left);
-    // A right press on the row leads to its options.
-    let (x, y) = app.center_of("pick 1");
-    app.ask(&format!("mouse down 1 {x} {y}"));
-    app.ask(&format!("mouse up 1 {x} {y}"));
-    see(&mut app, "\nnew-tab options ");
-    // In the same words as its row, every window.
-    let head = format!(" Claude Code · Work | Week 24% left · Fable week 14% left · resets {}", left.rsplit(" · resets ").next().unwrap());
-    reads(&mut app, "new-tab-head back ", &head);
-    reads(&mut app, "new-tab-line model ", "focused | Haiku 5.5");
-    reads(&mut app, "new-tab-line effort ", "| High");
-    // ← on the head goes back to the list; Esc there puts it away.
-    send_key(&mut app, 0x7e, 0);
-    see(&mut app, "\nnew-tab-focus head\n");
-    send_key(&mut app, 0x7b, 0);
-    see(&mut app, "\nnew-tab list ");
-    let under = line(&mut app, "new-tab list ");
-    // It hangs from the + as a menu does, off the sidebar.
-    let x = |line: &str| line.split(' ').nth(2).unwrap().parse::<i32>().unwrap();
-    let plus = line(&mut app, "button new-tab ");
-    assert_eq!(x(&under), plus.split(' ').nth(2).unwrap().parse::<i32>().unwrap(), "{under} / {plus}");
+    let work = at_of(&mut app, "Claude Code · Work");
+    see(&mut app, &format!("\npicker-left {work} warning\n"));
+    // A right press on the row widens it there: what it starts with, and
+    // every window of its plan at the foot, little left in its tone.
+    widen_on(&mut app, "Claude Code · Work");
+    column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
+    column_is(&mut app, "effort", &["Default", "Low", "*High"]);
+    see(&mut app, "\npicker-meter Week 24% warning\n");
+    see(&mut app, "\npicker-meter Fable 14% warning\n");
+    see(&mut app, "\nbutton picker-open ");
+    assert!(!app.scene().contains("\nbutton picker-agents "), "{}", app.scene());
+    let wide: Vec<i32> = line(&mut app, "agent-picker open wide ").split(' ').skip(3).take(4).map(|n| n.parse().unwrap()).collect();
+    assert_eq!(wide[2], 1364, "682 points: {wide:?}");
     send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nnew-tab "));
-    // Its key, ⌃⌘T, opens it in the middle of the window, and puts it away.
+    until(|| !app.scene().contains("\nagent-picker "));
+    // Its key, ⌃⌘T, opens it under "+" too, and puts it away.
     app.ask("command 84");
-    see(&mut app, "\nnew-tab list ");
-    let middle = line(&mut app, "new-tab list ");
-    assert_ne!(x(&middle), x(&under), "{under} / {middle}");
+    see(&mut app, "\nagent-picker open ");
     app.ask("command 84");
-    until(|| !app.scene().contains("\nnew-tab "));
+    until(|| !app.scene().contains("\nagent-picker "));
+    // A model found opens with the account it was found with, at the
+    // effort it had.
+    app.new_tab();
+    app.ask("commit haiku wo");
+    until(|| rows(&mut app).first().is_some_and(|row| row == "*Haiku 5.5 · Claude Code · Work"));
+    send_key(&mut app, RETURN, 0);
+    until(|| tabs(&host) == 2 && !app.scene().contains("\nagent-picker "));
+    until(|| profiles_of(&host).iter().any(|profile| profile.ends_with(" claude@work")));
+}
+
+#[test]
+fn an_account_tells_its_plan_once_read_and_says_so_when_it_has_no_reading_or_nobody_signed_in() {
+    let host = Client::new();
+    // Work's plan answers once `hold` is gone; Pi runs on a key of its own;
+    // nobody is signed in to Antigravity.
+    let held = include_str!("../usage/claude.sh").replace("    *'\"get_usage\"'*)\n", "    *'\"get_usage\"'*)\n      while [ -e \"$HOME/hold\" ]; do sleep 0.05; done\n");
+    assert_ne!(held, include_str!("../usage/claude.sh"));
+    std::fs::write(host.0.join("hold"), "").unwrap();
+    claude(&host.0);
+    install_in(&host, "usage-claude", &held);
+    agent(&host.0, "pi");
+    install_in(&host, ".local/bin/agy", "#!/bin/sh\ncase \"$1\" in models) exit 0;; usage) echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2; exit 1;; esac\nexec cat\n");
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nprogram = {}\n", host.0.join("usage-claude").display())).unwrap();
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
+    until(|| ["Claude Code · Work", "Pi", "Antigravity"].iter().all(|name| app.new_tab().iter().any(|row| row == name)));
+    // Asked, and not told yet: the ring alone.
+    let work = at_of(&mut app, "Claude Code · Work");
+    see(&mut app, &format!("\npicker-left {work} asking\n"));
+    std::fs::remove_file(host.0.join("hold")).unwrap();
+    see(&mut app, &format!("\npicker-left {work} warning\n"));
+    reads(&mut app, &format!("pick {work} "), " Claude Code · Work | 24%");
+    let (pi, agy) = (at_of(&mut app, "Pi"), at_of(&mut app, "Antigravity"));
+    reads(&mut app, &format!("pick {pi} "), " Pi | Its own key");
+    reads(&mut app, &format!("pick {agy} "), " Antigravity | Sign in");
+    maybe_save_frame(&mut app, &host.0, "plus-readings");
 }
 
 /// The rectangle a line of the scene that begins so tells first.
@@ -277,31 +366,28 @@ fn a_computer_without_an_agent_says_so_under_the_rows_while_nothing_is_typed() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
-    assert_eq!(app.new_tab(), ["Terminal"]);
+    assert_eq!(rows_but_browser(&mut app), ["Terminal"]);
     let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
-    see(&mut app, &format!("No agent was found on {here}\n"));
-    // Under the row, as tall as one, and the card as tall as both: no row
-    // of its own, and the foot's "Agents…" stays.
-    let [x, y, width, height] = rect_after(&mut app, "pick 0 ");
-    assert_eq!(rect_after(&mut app, "new-tab-note "), [x, y + height, width, height]);
-    assert_eq!(app.picks().len(), 1);
-    assert!(app.scene().contains("\nbutton new-tab-agents "), "{}", app.scene());
-    let card = rect_after(&mut app, "picker card ");
+    see(&mut app, &format!(" No agent was found on {here}\n"));
+    // Under the rows, as tall as one, and the foot's "Agents…" stays.
+    let last = app.picks().len() - 1;
+    let [x, y, width, height] = rect_after(&mut app, &format!("pick {last} "));
+    let note = rect_after(&mut app, "picker-note ");
+    assert!(note[0] == x && note[2] == width && note[3] == height && note[1] > y, "{note:?}");
+    assert!(app.scene().contains("\nbutton picker-agents "), "{}", app.scene());
     // Typed, the row it finds is all.
-    app.ask("commit t");
-    until(|| !line(&mut app, "new-tab-note ").contains("No agent"));
-    assert_eq!(rows(&mut app), ["*Terminal"]);
-    let typed = rect_after(&mut app, "picker card ");
-    assert_eq!((typed[1], typed[3]), (card[1], card[3] - height), "{card:?} {typed:?}");
-    erase(&mut app, 1);
-    see(&mut app, &format!("No agent was found on {here}\n"));
-    // Once there is one, the card has its row and says nothing of it.
+    app.ask("commit term");
+    until(|| rows(&mut app) == ["*Terminal"]);
+    assert!(!app.scene().contains("No agent"), "{}", app.scene());
+    erase(&mut app, 4);
+    see(&mut app, &format!(" No agent was found on {here}\n"));
+    // Once there is one, the picker has its row and says nothing of it.
     send_key(&mut app, ESCAPE, 0);
-    until(|| !app.scene().contains("\nnew-tab "));
+    until(|| !app.scene().contains("\nagent-picker "));
     claude(&host.0);
     std::fs::create_dir_all(host.0.join("config")).unwrap();
     std::fs::write(host.0.join("config/profiles"), "").unwrap();
-    until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
     assert!(!app.scene().contains("No agent was found"), "{}", app.scene());
 }
 
@@ -313,7 +399,7 @@ fn another_computer_without_an_agent_is_named_where_none_was_found() {
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     assert_eq!(app.new_tab(), ["Terminal"]);
-    see(&mut app, "No agent was found on studio\n");
+    see(&mut app, " No agent was found on studio\n");
 }
 
 #[test]
@@ -324,10 +410,11 @@ fn another_computer_tells_what_its_plans_have_left() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
-    until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
     // Asked of its own program there, over the bridge.
-    see(&mut app, "\nnew-tab-left 0 warning\n");
-    assert!(line(&mut app, "pick 0 ").contains(" Claude Code | Week 24% left · resets "), "{}", app.scene());
+    let own = at_of(&mut app, "Claude Code");
+    see(&mut app, &format!("\npicker-left {own} warning\n"));
+    assert!(line(&mut app, &format!("pick {own} ")).ends_with(" Claude Code | 24%"), "{}", app.scene());
     assert!(pair.there.0.join("claude.args").exists() && !pair.here.0.join("claude.args").exists());
     // A page of the browser is one of this computer's.
     assert!(!app.new_tab().iter().any(|row| row == "Browser"), "{}", app.scene());
@@ -341,12 +428,14 @@ fn a_computer_of_before_profiles_starts_its_agents_as_it_always_did() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
-    until(|| app.new_tab().first().is_some_and(|row| row == "Codex"));
-    // A row for each agent, with no options and nothing of its plan.
+    until(|| app.new_tab().iter().any(|row| row == "Codex"));
+    // A plain row for each agent: nothing of its plan, no › and no columns.
     let scene = app.scene();
-    assert!(!scene.contains("\nnew-tab-more ") && !scene.contains("\nnew-tab-left "), "{scene}");
+    assert!(!scene.contains("\npicker-go ") && !scene.contains("\npicker-left ") && !scene.contains("\nbutton picker-agents "), "{scene}");
+    send_key(&mut app, RIGHT, 0);
     send_key(&mut app, TAB, 0);
-    assert!(!app.scene().contains("\nnew-tab options "));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!app.scene().contains("\nagent-picker open wide ") && !app.scene().contains("\npicker-model "), "{}", app.scene());
     app.pick("Codex");
     let orbit = pair.there.0.join("Orbit").canonicalize().unwrap();
     until(|| started(&pair.there.0).lines().any(|line| line.starts_with("codex ") && line.ends_with(&format!(" in {}", orbit.display()))));
@@ -413,11 +502,11 @@ fn change(app: &mut App, row: &str, item: &str, form: &str) {
 fn the_agents_card_lists_each_profile_with_its_plan_and_changes_them_on_their_computer() {
     let host = Client::new();
     let mut app = window(&host);
-    // From the start card's foot.
+    // From the foot of the picker "+" opens.
     until(|| app.new_tab().len() > 3);
-    app.click("button new-tab-agents");
+    app.click("button picker-agents");
     see(&mut app, "\nagents card ");
-    assert!(!app.scene().contains("\nnew-tab "));
+    assert!(!app.scene().contains("\nagent-picker "));
     reads(&mut app, "agents-section local ", if cfg!(target_os = "macos") { " | This Mac" } else { " | This computer" });
     // The plan and every window, in the same words as the start card's.
     until(|| line(&mut app, "agents-row local.claude@work ").contains(" | Claude Code · Work | Max · Week 24% left · Fable week 14% left · resets "));
@@ -530,8 +619,8 @@ fn the_agents_card_has_a_section_for_another_computer_whose_changes_go_there() {
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
-    until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));
-    app.click("button new-tab-agents");
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
+    app.click("button picker-agents");
     see(&mut app, "\nagents card ");
     reads(&mut app, "agents-section studio ", " | studio");
     until(|| line(&mut app, "agents-row studio.claude ").contains(" | Claude Code | Max · Week 24% left · "));
@@ -552,101 +641,77 @@ fn the_agents_card_has_a_section_for_another_computer_whose_changes_go_there() {
 const AGY: &str = "#!/bin/sh\ncase \"$1\" in models) printf 'flash-low\\tGemini 4 Flash (Low)\\nflash-high\\tGemini 4 Flash (High)\\n'; exit 0;; usage) exit 1;; esac\necho \"$*\" >> \"$HOME/agy.args\"\nexec cat\n";
 
 #[test]
-fn the_options_start_antigravity_at_a_level_a_chat_and_a_profile_back_at_default_and_save_nothing_refused() {
+fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_default() {
     let host = Client::new();
     install_in(&host, ".local/bin/agy", AGY);
     let mut app = window(&host);
     // Antigravity at a level of its model: a level is chosen, never none.
     until(|| app.new_tab().iter().any(|row| row == "Antigravity"));
-    app.ask("commit anti");
-    until(|| rows(&mut app) == ["*Antigravity"]);
-    send_key(&mut app, TAB, 0);
-    see(&mut app, "\nnew-tab options ");
-    until(|| {
-        app.click("new-tab-line model");
-        let menu = app.menu();
-        let listed = menu.iter().any(|item| item == "Gemini 4 Flash");
-        if let Some(item) = if listed { Some("Gemini 4 Flash") } else { menu.first().map(String::as_str) } {
-            app.choose(item);
-        }
-        listed
-    });
-    reads(&mut app, "new-tab-line effort ", "| Low");
-    app.click("new-tab-line effort");
-    assert_eq!(app.menu(), ["Low", "High"]);
-    app.choose("High");
-    send_key(&mut app, RETURN, 0);
-    until(|| !app.scene().contains("\nnew-tab "));
+    widen_on(&mut app, "Antigravity");
+    press_value(&mut app, "model", "Gemini 4 Flash");
+    column_is(&mut app, "effort", &["*Low", "High"]);
+    press_value(&mut app, "effort", "High");
+    reads(&mut app, "picker-chosen ", "picker-chosen agy flash high | ");
+    app.click("button picker-open");
+    until(|| !app.scene().contains("\nagent-picker "));
     let agy = || std::fs::read_to_string(host.0.join("agy.args")).unwrap_or_default();
     until(|| !agy().is_empty());
     assert!(agy().contains("flash") && agy().contains("high"), "{}", agy());
     until(|| profiles_file(&host).contains("\n[agy]\nmodel = flash\neffort = high\n"));
-    // As a chat, and one of its profiles as a chat: an Antigravity in a
-    // Terminal is its chat.
+    // As chats, from now on: it, and one of its profiles; an Antigravity
+    // in a Terminal is its chat.
     let mut file = profiles_file(&host);
     file.push_str("\n[agy@fast]\nname = Fast\n");
     std::fs::write(host.0.join("config/profiles"), file).unwrap();
-    for (typed, row) in [("anti", "*Antigravity"), ("fast", "*Antigravity · Fast")] {
+    until(|| app.new_tab().iter().any(|row| row == "Antigravity · Fast"));
+    app.click("picker-open-as chat");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    for row in ["Antigravity", "Antigravity · Fast"] {
         let before = tabs(&host);
-        until(|| app.new_tab().iter().any(|row| row == "Antigravity · Fast"));
-        app.ask(&format!("commit {typed}"));
-        until(|| rows(&mut app).first().is_some_and(|first| first == row));
-        send_key(&mut app, TAB, 0);
-        see(&mut app, "\nnew-tab options ");
-        app.click("new-tab-form chat");
-        until(|| line(&mut app, "new-tab-form chat ").contains(" chosen"));
-        send_key(&mut app, RETURN, 0);
-        until(|| !app.scene().contains("\nnew-tab "));
+        until(|| app.new_tab().iter().any(|listed| listed == "Antigravity · Fast"));
+        app.pick(row);
+        until(|| !app.scene().contains("\nagent-picker "));
         until(|| tabs(&host) == before + 1);
         // Its tab is there a moment before it is known to hold a chat.
         until(|| host.ok(&["layout"]).lines().any(|line| line.starts_with(&format!("chat {} ", before + 1))));
         let layout = host.ok(&["layout"]);
-        assert_eq!(layout.contains(&format!("profile {} agy@fast", before + 1)), typed == "fast", "{layout}");
+        assert_eq!(layout.contains(&format!("profile {} agy@fast", before + 1)), row.ends_with("Fast"), "{layout}");
     }
+    // Claude Code as a chat.
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
+    app.pick("Claude Code");
+    until(|| host.ok(&["layout"]).lines().filter(|line| line.starts_with("chat ")).count() == 3);
 
-    // A chat from the options.
-    until(|| app.new_tab().first().is_some_and(|row| row == "Claude Code"));
-    app.ask("commit claude code");
-    until(|| rows(&mut app).first().is_some_and(|row| row == "*Claude Code"));
-    send_key(&mut app, TAB, 0);
-    see(&mut app, "\nnew-tab options ");
-    app.click("new-tab-form chat");
-    until(|| line(&mut app, "new-tab-form chat ").contains(" chosen"));
-    send_key(&mut app, RETURN, 0);
-    until(|| host.ok(&["layout"]).lines().any(|line| line.starts_with("chat ")));
-
-    // Work's model taken back to the agent's default: its effort goes, then
-    // its model, and it starts with neither; its row names neither.
-    until(|| app.new_tab().len() > 3);
-    app.ask("commit work");
-    until(|| rows(&mut app) == ["*Claude Code · Work"]);
-    send_key(&mut app, TAB, 0);
-    reads(&mut app, "new-tab-line model ", "| Haiku 5.5");
-    app.click("new-tab-line model");
-    app.choose("Default");
-    reads(&mut app, "new-tab-line effort ", " off | Default");
-    // Always, with what its computer refuses: nothing is kept, nothing starts.
+    // Work's model taken back to the agent's default: its effort goes with
+    // it, and it starts with neither; what its computer refuses opens
+    // nothing and keeps nothing.
+    app.new_tab();
+    app.click("picker-open-as terminal");
+    widen_on(&mut app, "Claude Code · Work");
+    column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
+    press_value(&mut app, "model", "Default");
+    reads(&mut app, "picker-chosen ", "picker-chosen claude@work - - | ");
+    assert!(column(&mut app, "effort").is_empty(), "{}", app.scene());
     let before = tabs(&host);
+    app.click("picker-arguments field");
     app.ask("commit --resume x");
-    app.click("new-tab-always check");
     send_key(&mut app, RETURN, 0);
-    until(|| line(&mut app, "new-tab-says ").starts_with("new-tab-says problem "));
-    assert!(line(&mut app, "new-tab-says ").contains("--resume"), "{}", app.scene());
+    see(&mut app, "\npicker-problem ");
+    assert!(line(&mut app, "picker-problem ").contains("--resume"), "{}", app.scene());
     assert!(profiles_file(&host).contains("model = claude-haiku-5-5\neffort = high\n") && !profiles_file(&host).contains("--resume"), "{}", profiles_file(&host));
     assert_eq!(tabs(&host), before);
-    app.click("new-tab-always check");
-    reads(&mut app, "new-tab-always check ", " off");
-    app.click("new-tab-arguments field");
     erase(&mut app, "--resume x".len());
-    reads(&mut app, "new-tab-arguments field ", "| ");
+    reads(&mut app, "picker-arguments field ", " | ");
     send_key(&mut app, RETURN, 0);
     until(|| tabs(&host) == before + 1);
-    let file = profiles_file(&host);
-    let work = file.split("\n\n").find(|part| part.starts_with("[claude@work]")).unwrap_or_default();
-    assert!(work.starts_with("[claude@work]\nname = Work\nprogram = ") && !work.contains("model") && !work.contains("effort"), "{file}");
+    until(|| {
+        let file = profiles_file(&host);
+        let work = file.split("\n\n").find(|part| part.starts_with("[claude@work]")).unwrap_or_default().to_owned();
+        work.starts_with("[claude@work]\nname = Work\nprogram = ") && !work.contains("model") && !work.contains("effort")
+    });
     until(|| app.new_tab().len() > 3);
-    until(|| line(&mut app, "pick 1 ").contains(" Claude Code · Work | Week "));
-    assert!(!line(&mut app, "pick 1 ").contains("Haiku"), "{}", app.scene());
+    widen_on(&mut app, "Claude Code · Work");
+    column_is(&mut app, "model", &["*Default", "Haiku 5.5"]);
 }
 
 /// On the way to the computer over there: what it is asked of its
@@ -664,7 +729,7 @@ while (1) {
 "#;
 
 #[test]
-fn a_start_from_the_options_changes_nothing_of_its_profile_before_it_is_there_and_keeps_a_line_once() {
+fn a_start_from_the_wide_picker_changes_nothing_of_its_profile_and_what_its_computer_refuses_is_said_where_the_tab_was_to_be() {
     let pair = Pair::through(&format!("/usr/bin/perl -e '{}' | ", LOGGED.replace('\'', r"'\''")), "");
     let (here, there) = (&pair.here, &pair.there);
     claude(&there.0);
@@ -678,24 +743,21 @@ fn a_start_from_the_options_changes_nothing_of_its_profile_before_it_is_there_an
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     let open = |app: &mut App| {
         until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
-        app.ask("commit work");
-        until(|| rows(app) == ["*Claude Code · Work"]);
-        send_key(app, TAB, 0);
-        see(app, "\nnew-tab options ");
+        widen_on(app, "Claude Code · Work");
     };
     let args = || std::fs::read_to_string(there.0.join("claude.args")).unwrap_or_default();
 
     // Default with a line its computer would refuse: said at once, and
     // nothing is asked, changed or started.
     open(&mut app);
-    reads(&mut app, "new-tab-line model ", "| Haiku 5.5");
-    app.click("new-tab-line model");
-    app.choose("Default");
+    column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
+    press_value(&mut app, "model", "Default");
     let before = (std::fs::read(&file).unwrap(), tabs(there));
+    app.click("picker-arguments field");
     app.ask("commit fix it");
-    reads(&mut app, "new-tab-says ", "\"fix\" would be said to the agent on every start");
-    assert!(line(&mut app, "button new-tab-start ").ends_with(" off"), "{}", app.scene());
     send_key(&mut app, RETURN, 0);
+    see(&mut app, "\npicker-problem ");
+    assert!(line(&mut app, "picker-problem ").contains("\"fix\" would be said to the agent on every start"), "{}", app.scene());
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!((std::fs::read(&file).unwrap(), tabs(there)), before);
     // (Its plan's reading writes there too, not a start.)
@@ -710,25 +772,18 @@ fn a_start_from_the_options_changes_nothing_of_its_profile_before_it_is_there_an
     until(|| !std::fs::read_to_string(&file).unwrap().contains("model"));
     assert!(!std::fs::read_to_string(&file).unwrap().contains("effort"));
 
-    // Always, refused only at the start: the line is the profile's own
-    // then, and a second Start does not add it again.
+    // Refused only at the start: the picker is gone, and its computer's
+    // words are said where the tab was to be.
     open(&mut app);
-    app.click("new-tab-arguments field");
+    app.click("picker-arguments field");
     app.ask("commit --add-dir ~/x");
-    app.click("new-tab-always check");
     std::fs::write(here.0.join("refuse-start"), "").unwrap();
     send_key(&mut app, RETURN, 0);
-    reads(&mut app, "new-tab-says ", "There is no profile called claude@wurk on this computer.");
-    reads(&mut app, "new-tab-arguments field ", "| ");
-    reads(&mut app, "new-tab-always check ", " off");
-    send_key(&mut app, RETURN, 0);
-    until(|| args().trim() == format!("--add-dir {}/x", there.0.canonicalize().unwrap().display()) || args().trim() == format!("--add-dir {}/x", there.0.display()));
-    assert_eq!(std::fs::read_to_string(&file).unwrap().matches("--add-dir ~/x").count(), 1, "{}", std::fs::read_to_string(&file).unwrap());
+    see(&mut app, "\nopening failed ");
+    assert!(line(&mut app, "opening failed ").contains("There is no profile called claude@wurk"), "{}", app.scene());
+    assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
 
-    // Of the profile, the window asked its list and the line kept, once:
-    // never a model or an effort.
+    // Of the profile, the window asked its list alone: never to change it.
     let asked = std::fs::read_to_string(here.0.join("profiles-asked")).unwrap_or_default();
-    let sets: Vec<&str> = asked.lines().filter(|line| line.split(' ').any(|word| word == "set")).collect();
-    assert_eq!(sets.len(), 1, "{asked}");
-    assert!(sets[0].contains(" arguments ") && !asked.split(' ').any(|word| word == "model" || word == "effort"), "{asked}");
+    assert!(!asked.lines().any(|line| line.split(' ').any(|word| word == "set")), "{asked}");
 }

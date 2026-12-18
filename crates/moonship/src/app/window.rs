@@ -22,7 +22,6 @@ mod shipping;
 mod starting;
 mod dropping;
 mod finding;
-mod new_tab;
 mod agent_picker;
 mod agent_chosen;
 mod agents_card;
@@ -489,7 +488,6 @@ fn open(
         confirmation: None,
         notes: None,
         finding: None,
-        new_tab_card: None,
         agent_picker: None,
         agents_card: None,
         started_last: HashMap::new(),
@@ -1117,10 +1115,8 @@ struct Viewer {
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
-    /// The card of a new tab, while it shows; and the profile started last
+    /// The agent picker, while it shows; and the profile started last
     /// from this window, by its computer.
-    new_tab_card: Option<super::new_tab::NewTab>,
-    /// The agent picker, while it shows.
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
@@ -1606,7 +1602,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.agent_picker_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1671,7 +1667,6 @@ impl Viewer {
                     // Update PTY geometry when the project layout changes.
                     self.place();
                     self.projects_came(view);
-                    self.new_tab_listed(view);
                     self.agent_picker_listed(view);
                 }
                 self.tend_starts(view);
@@ -1782,7 +1777,7 @@ impl Viewer {
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
-                        Command::NewTabCard => self.open_new_tab_card(view, None),
+                        Command::NewTabCard => self.open_agent_picker(view),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -2569,7 +2564,6 @@ impl Viewer {
             // front, as with a command that goes to a Terminal.
             self.put_away_cards(view);
             self.finding = None;
-            self.new_tab_card = None;
             self.agent_picker = None;
             self.agents_card = None;
             self.computers = None;
@@ -3257,7 +3251,6 @@ impl Viewer {
         rows.push_str(&self.describe_starting());
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
-        rows.push_str(&self.describe_new_tab_card());
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
@@ -3518,7 +3511,6 @@ impl Viewer {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
-        self.draw_new_tab_card(view, &mut over);
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }

@@ -1127,11 +1127,11 @@ fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
     // agents can be chats.
     until(|| {
         app.new_tab();
-        app.scene().contains("\nnew-tab-open-as chat ")
+        app.scene().contains("\npicker-open-as chat ")
     });
     let rows = app.new_tab();
     assert!(rows.iter().filter(|m| *m == "Claude Code").count() == 1, "{rows:?}");
-    assert!(app.scene().lines().any(|l| l.starts_with("new-tab-open-as terminal ") && l.ends_with(" chosen")), "{}", app.scene());
+    assert!(app.scene().lines().any(|l| l.starts_with("picker-open-as terminal ") && l.ends_with(" chosen")), "{}", app.scene());
     app.pick("Claude Code");
     until(|| tabs() == 2);
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1139,9 +1139,9 @@ fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
     assert!(!host.0.join("config/settings").exists());
     // Chosen once, chats are what follows, and the settings say so.
     app.new_tab();
-    app.click("new-tab-open-as chat");
+    app.click("picker-open-as chat");
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
-    until(|| app.scene().lines().any(|l| l.starts_with("new-tab-open-as chat ") && l.ends_with(" chosen")));
+    until(|| app.scene().lines().any(|l| l.starts_with("picker-open-as chat ") && l.ends_with(" chosen")));
     app.pick("Claude Code");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
     while chats() == 0 {
@@ -1166,10 +1166,10 @@ fn codex_starts_as_a_chat_of_its_own_from_the_window() {
     see(&mut app, "\nbutton new-tab ");
     until(|| {
         app.new_tab();
-        app.scene().contains("\nnew-tab-open-as chat ")
+        app.scene().contains("\npicker-open-as chat ")
     });
-    assert_eq!(app.new_tab(), ["Codex", "Terminal", "Resume a Conversation…"]);
-    app.click("new-tab-open-as chat");
+    assert_eq!(app.new_tab(), ["Terminal", "Resume a conversation…", "Codex"]);
+    app.click("picker-open-as chat");
     until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
     app.pick("Codex");
     until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
@@ -1245,10 +1245,10 @@ fn typed_while_on_its_way(app: &mut App, host: &Client) {
     see(app, "\nbutton new-tab ");
     until(|| {
         app.new_tab();
-        app.scene().contains("\nnew-tab-open-as chat ")
+        app.scene().contains("\npicker-open-as chat ")
     });
-    app.click("new-tab-open-as chat");
-    until(|| app.scene().lines().any(|l| l.starts_with("new-tab-open-as chat ") && l.ends_with(" chosen")));
+    app.click("picker-open-as chat");
+    until(|| app.scene().lines().any(|l| l.starts_with("picker-open-as chat ") && l.ends_with(" chosen")));
     let chats = || host.ok(&["layout"]).lines().filter_map(|l| Some(l.strip_prefix("chat ")?.split(' ').next()?.to_owned())).collect::<Vec<_>>();
     // The id of the chat that comes.
     let typed_ahead = |app: &mut App, typed: &[String]| {

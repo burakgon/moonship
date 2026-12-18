@@ -1,9 +1,8 @@
 //! The agent picker in the window: what it is told of the computer it
-//! chooses on, and where what is chosen on it goes. How each use opens it
-//! is written at the head of `app/agent_picker.rs`.
+//! chooses on, and where what is chosen or opened on it goes. How each use
+//! opens it is written at the head of `app/agent_picker.rs`.
 use super::*;
-use crate::app::agent_picker::{AgentPicker, Chosen, Outcome};
-use crate::app::new_tab::Offers;
+use crate::app::agent_picker::{AgentPicker, Chosen, Offers, Outcome, Start, Use};
 
 impl Viewer {
     /// Opens the picker in *choose*, as the composer of new work does:
@@ -14,8 +13,27 @@ impl Viewer {
         view.request_frame();
         let offers = self.offers_of(connection);
         self.finding = None;
-        self.new_tab_card = None;
         self.agent_picker = Some(AgentPicker::choose(view, connection.clone(), offers, under, chosen));
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    /// Opens the picker of "+" under it, on the computer in front and the
+    /// account started last from this window; or puts it away where it
+    /// shows already.
+    pub(super) fn open_agent_picker(&mut self, view: View) {
+        view.request_frame();
+        if self.agent_picker.take().is_some_and(|picker| matches!(picker.use_, Use::Open { .. })) {
+            return;
+        }
+        let Some(bar) = &self.bar else { return };
+        // Where "+" is, else where it would be.
+        let under = bar.place_of(Button::Add).unwrap_or(Rect { x: self.size.0 as i32 / 3, y: (60. * self.glyphs.scale) as i32, width: 0, height: 0 });
+        let connection = self.connection.clone();
+        let offers = self.offers_of(&connection);
+        let last = self.started_last.get(connection.name()).cloned();
+        self.finding = None;
+        self.agent_picker = Some(AgentPicker::open(view, connection, offers, under, last.as_deref(), self.settings.chat));
         self.pressed = None;
         self.forget_pointer(view);
     }
@@ -53,11 +71,14 @@ impl Viewer {
 
     pub(super) fn agent_picker_input(&mut self, view: View, event: &Event) -> bool {
         let Some(picker) = &mut self.agent_picker else { return false };
+        // What "+" offers is of the computer in front.
+        if matches!(picker.use_, Use::Open { .. }) && !picker.connection.same(&self.connection) {
+            self.close_agent_picker(view);
+            return false;
+        }
         match event {
             Event::Wake => {
-                if picker.poll(view) {
-                    view.request_frame();
-                }
+                picker.poll(view);
                 view.request_frame();
                 return false;
             }
@@ -68,6 +89,11 @@ impl Viewer {
                     return true;
                 }
                 Some(Command::CloseTerminal) => {
+                    self.close_agent_picker(view);
+                    return true;
+                }
+                // New Tab… puts away the picker it opened.
+                Some(Command::NewTabCard) if matches!(picker.use_, Use::Open { .. }) => {
                     self.close_agent_picker(view);
                     return true;
                 }
@@ -87,12 +113,40 @@ impl Viewer {
             Outcome::Stay => {}
             Outcome::Close => self.close_agent_picker(view),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
+            Outcome::Open(start) => self.start_from_picker(view, start),
+            Outcome::Agent(agent) => {
+                self.close_agent_picker(view);
+                self.set_aside();
+                self.open_agent(view, agent);
+            }
+            Outcome::Command(command) => {
+                self.close_agent_picker(view);
+                self.handle(view, Event::Command(command as isize));
+            }
+            Outcome::OpenAs(chat) => self.set_open_as(view, chat),
             Outcome::Agents => {
                 self.close_agent_picker(view);
                 self.open_agents_card(view);
             }
         }
         true
+    }
+
+    /// Starts a profile on the computer in front, in the workspace in
+    /// front, as an agent in a new tab is started: the picker goes, and
+    /// what the computer refuses is said where the tab was to be.
+    fn start_from_picker(&mut self, view: View, start: Start) {
+        let Some(bar) = &self.bar else { return };
+        let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
+        let (_, folder, env) = self.connection.shell(&self.settings);
+        let Some(request) = self.agent_request(workspace, start.argv, folder, env) else { return };
+        self.close_agent_picker(view);
+        self.set_aside();
+        let answer = self.begin_opening_profile(view, start.title, start.profile);
+        self.opening_chat(super::projects::starts_chat(&request));
+        if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
+            self.opening_failed(view, "Could not open terminal.");
+        }
     }
 
     pub(super) fn draw_agent_picker(&self, view: View, over: &mut Vec<Mark<'_>>) {
