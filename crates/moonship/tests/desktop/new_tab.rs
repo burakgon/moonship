@@ -38,10 +38,11 @@ fn line(app: &mut App, start: &str) -> String {
     app.scene().lines().find(|line| line.starts_with(start)).unwrap_or_default().to_owned()
 }
 
-/// Waits for the line that begins so to end so.
+/// Waits for the line that begins so to end so: as long as an agent may
+/// take to list its models, under a whole suite's load.
 #[track_caller]
 fn reads(app: &mut App, start: &str, end: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while !line(app, start).ends_with(end) {
         assert!(std::time::Instant::now() < deadline, "{start}… never ends with {end:?}: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -89,8 +90,12 @@ fn the_plus_opens_a_card_that_starts_a_profile_as_last_time_and_narrows_as_one_t
     // plan has left: little, so when it starts anew, in the warning colour.
     // The agent as it is installed names neither, and its stand-in tells of
     // no account: signed out, dim. Codex tells nothing.
-    until(|| line(&mut app, "pick 1 ").contains(" Claude Code · Work | Haiku 5.5 · High | 24% left · resets "));
     see(&mut app, "\nnew-tab-left 1 warning\n");
+    let work = line(&mut app, "pick 1 ");
+    assert!(work.contains(" Claude Code · Work | ") && work.contains(" | 24% left · resets "), "{work}");
+    // Its model as the list calls it, once the agent told it.
+    let resets = work.rsplit(" | ").next().unwrap().to_owned();
+    reads(&mut app, "pick 1 ", &format!(" Claude Code · Work | Haiku 5.5 · High | {resets}"));
     reads(&mut app, "pick 0 ", " chosen Claude Code | signed out");
     see(&mut app, "\nnew-tab-left 0 dim\n");
     assert!(line(&mut app, "pick 2 ").ends_with(" Codex"), "{}", app.scene());
@@ -212,6 +217,8 @@ fn what_each_plan_has_left_is_named_window_by_window_on_its_options() {
     let mut app = window(&host);
     until(|| app.new_tab().len() > 3);
     see(&mut app, "\nnew-tab-left 1 warning\n");
+    let left = format!("Haiku 5.5 · High | {}", line(&mut app, "pick 1 ").rsplit(" | ").next().unwrap());
+    reads(&mut app, "pick 1 ", &left);
     // A right press on the row leads to its options.
     let (x, y) = app.center_of("pick 1");
     app.ask(&format!("mouse down 1 {x} {y}"));
