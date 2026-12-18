@@ -84,6 +84,7 @@ impl Drop for Bare {
 fn program(path: &std::path::Path, script: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    crate::stand_ins::ready_to_run(path);
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 

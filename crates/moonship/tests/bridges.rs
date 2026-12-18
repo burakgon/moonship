@@ -71,6 +71,7 @@ fn awake(home: &Client) -> impl Fn() -> Vec<String> + use<> {
     use std::os::unix::fs::PermissionsExt;
     let tool = home.0.join("awake");
     std::fs::write(&tool, AWAKE).unwrap();
+    crate::stand_ins::ready_to_run(&tool);
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(home.0.join("awake-tool"), tool.to_str().unwrap()).unwrap();
     std::fs::write(home.0.join("awake-after"), AWAKE_AFTER.to_string()).unwrap();
@@ -199,6 +200,7 @@ set -eu
 echo $$ >> '{local}/connections'
 {ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
+        crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
         here.ok(&["bridge", "add", "studio", "dev@studio"]);
         let pair = Self { here, there };
@@ -264,6 +266,7 @@ fn what_a_plan_has_left_on_another_computer_is_asked_there_of_the_agents_own_pro
         let bin = host.0.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("claude"), include_str!("usage/claude.sh")).unwrap();
+        crate::stand_ins::ready_to_run(&bin.join("claude"));
         std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     };
     let pair = Pair::new();
@@ -332,7 +335,9 @@ fn install_codex(host: &Client) {
         new.display()
     );
     std::fs::write(&old, script("0.178.0")).unwrap();
+    crate::stand_ins::ready_to_run(&old);
     std::fs::write(old.with_extension("next"), script("0.179.0")).unwrap();
+    crate::stand_ins::ready_to_run(&old.with_extension("next"));
     for file in [&old, &old.with_extension("next")] {
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -408,6 +413,7 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
         let bin = host.0.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("claude"), "#!/bin/sh\n").unwrap();
+        crate::stand_ins::ready_to_run(&bin.join("claude"));
         std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     };
     let pair = Pair::new();
@@ -763,6 +769,49 @@ mod made_up;
 
 #[path = "versions/stand_ins.rs"]
 mod stand_ins;
+
+/// A program a test writes runs at once, also while a child that another
+/// test forked as it was written holds the descriptor it was written
+/// through, as long as that child has not run its own program yet: on
+/// Linux a file open for writing cannot be run.
+#[test]
+fn a_program_a_test_wrote_runs_while_the_fork_of_another_test_holds_it_open() {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    let client = Client::new();
+    let program = client.0.join("program");
+    let mut writing = std::fs::File::create(&program).unwrap();
+    // The other test's child tells that it was forked, then waits to be
+    // let go before it runs its program.
+    let (mut forked, mut tells) = std::io::pipe().unwrap();
+    let (mut waits, mut go) = std::io::pipe().unwrap();
+    let other = std::thread::spawn(move || {
+        let mut child = Command::new("/bin/sh");
+        child.args(["-c", "exit 0"]);
+        // SAFETY: only writes and reads of descriptors, between fork and exec.
+        unsafe {
+            child.pre_exec(move || {
+                tells.write_all(b"forked")?;
+                let mut byte = [0];
+                waits.read_exact(&mut byte)
+            });
+        }
+        child.status().unwrap()
+    });
+    let mut said = [0; 6];
+    forked.read_exact(&mut said).unwrap();
+    writing.write_all(b"#!/bin/sh\necho ran\n").unwrap();
+    drop(writing);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    stand_ins::ready_to_run(&program);
+    let ran = Command::new(&program).output();
+    go.write_all(b"!").unwrap();
+    assert!(other.join().unwrap().success());
+    assert_eq!(ran.unwrap().stdout, b"ran\n");
+}
 
 struct App {
     child: std::process::Child,
@@ -1170,7 +1219,8 @@ fn a_changed_ssh_key_stops_retries_and_leaves_a_bounded_reason() {
     let path = pair.here.0.join("connections");
     let pid = std::fs::read_to_string(&path).unwrap();
     let bin = pair.here.0.join("ssh");
-    std::fs::write(bin,format!("#!/bin/sh\necho $$ >> '{}'\ndd if=/dev/zero bs=65536 count=16 >&2 2>/dev/null\necho '\\033[31mHost key verification failed.' >&2\nexit 255\n",path.display())).unwrap();
+    std::fs::write(&bin,format!("#!/bin/sh\necho $$ >> '{}'\ndd if=/dev/zero bs=65536 count=16 >&2 2>/dev/null\necho '\\033[31mHost key verification failed.' >&2\nexit 255\n",path.display())).unwrap();
+    crate::stand_ins::ready_to_run(&bin);
     assert!(
         Command::new("kill")
             .args(["-KILL", pid.trim()])
@@ -1254,6 +1304,7 @@ echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
 "#,
     )
     .unwrap();
+    crate::stand_ins::ready_to_run(&agent);
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let entries = pair.run(&["--on", "studio", "agents"]);
     assert!(entries.contains("program\tcodex\tavailable\n"), "{entries}");
@@ -1322,6 +1373,7 @@ case "$input" in
        printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token";;
 esac
 "#).unwrap();
+    crate::stand_ins::ready_to_run(&agent);
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let parent = pair.run(&["--on", "studio", "open", "--", "cat"]);
     let id = parent.trim();
@@ -1392,6 +1444,7 @@ fn an_explicit_identity_is_an_ssh_argument_only_and_never_sent_to_the_host() {
     let ssh = client.0.join("ssh");
     std::fs::write(&identity, "dummy identity").unwrap();
     std::fs::write(&ssh, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/args\"\nexit 1\n").unwrap();
+    crate::stand_ins::ready_to_run(&ssh);
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
     let identity = identity.to_str().unwrap();
     client.ok(&["bridge", "add", "studio", "dev@studio", "--identity", identity]);

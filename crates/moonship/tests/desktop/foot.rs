@@ -375,6 +375,7 @@ impl Serving {
         let java = home.0.join("daemons/java");
         std::fs::create_dir_all(java.parent().unwrap()).unwrap();
         std::fs::copy("/usr/bin/perl", &java).unwrap();
+        crate::stand_ins::ready_to_run(&java);
         let listen = r#"use IO::Socket::INET; $| = 1; my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 0, Listen => 5) or die; print $s->sockport, "\n"; sleep 120"#;
         Self::start(&java, &["-e", listen], folder)
     }

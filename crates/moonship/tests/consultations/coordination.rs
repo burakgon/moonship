@@ -9,6 +9,7 @@ fn shared_folder_separate_conversation_inherits_its_openers_workspace() {
         ms.dir.join("bin/codex"),
         "#!/bin/sh\ncat >/dev/null\necho 'received'\n",
     ).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let main = ms.ok(&["projects", "add", ms.dir.to_str().unwrap()]);
     let id = main.split_once(r#""id":""#).unwrap().1.split('"').next().unwrap();
     ms.ok(&["projects", "open", id]);
@@ -32,6 +33,7 @@ fn a_delegated_tab_returns_to_its_opener_without_changing_focus_or_running_twice
         "#!/bin/sh\ncat >/dev/null\necho run >>\"$HOME/count\"\necho 'verified result'\n",
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = open_agent(&ms);
     let other = ms.open(&["sleep", "120"]);
     ms.ok(&["focus", &other]);

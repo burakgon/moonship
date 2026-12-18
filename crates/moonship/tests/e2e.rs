@@ -905,6 +905,7 @@ fn a_program_that_cannot_start_always_reports_exit_code_127() {
     // program is gone within microseconds of starting.
     let garbage = ms.dir.join("garbage");
     std::fs::write(&garbage, [0u8; 64]).unwrap();
+    crate::versions::stand_ins::ready_to_run(&garbage);
     std::fs::set_permissions(&garbage, std::fs::Permissions::from_mode(0o755)).unwrap();
     for _ in 0..200 {
         let id = ms.open(&[garbage.to_str().unwrap()]);
@@ -9939,6 +9940,7 @@ fn the_program_nearest_its_terminal_is_resumed_and_a_resume_that_fails_is_not_tr
     // resumed, is resumed again.
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(ms.dir.join("bin/claude"), claude).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(after_reboot(&ms), [codex_resumed, "shell".to_owned()]);
 }
@@ -9990,6 +9992,7 @@ fn control_c_ends_a_resumed_agent_alone_and_its_shell_takes_its_place() {
         let ms = Moonship::with_agents();
         let shell = ms.dir.join("shell").join(name);
         std::fs::write(&shell, format!("#!/bin/sh\nexport PS1='$ '\nexec {starts} \"$@\"\n")).unwrap();
+        crate::versions::stand_ins::ready_to_run(&shell);
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         let a = ms.open(&["sh", "-i"]);
         ms.wait_for_screen(&a, at_prompt);
@@ -10212,6 +10215,7 @@ fn claude_code_comes_back_in_its_conversation_after_a_reboot_by_its_hook() {
     use std::os::unix::fs::PermissionsExt;
     let ms = Moonship::with_agents();
     std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     claude_settings(&ms, &format!(r#"{{"hooks": {{"SessionStart": [{{"hooks": [{{"type": "command", "command": {CLAUDE_HOOK:?}}}]}}]}}}}"#));
     // In a folder whose name tells a hook that reads JSON's escapes from
@@ -10683,6 +10687,7 @@ fn skill_with(ms: &Moonship, programs: &[&str], args: &[&str], env: &[(&str, &st
     std::fs::create_dir_all(&bin).unwrap();
     for name in programs {
         std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        crate::versions::stand_ins::ready_to_run(&bin.join(name));
         std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let moonship = ms.dir.join("moonship").display().to_string();
@@ -11130,6 +11135,7 @@ fn claude_code_is_told_it_runs_in_moonship_once_the_skill_is_set_up_and_still_co
     use std::os::unix::fs::PermissionsExt;
     let ms = Moonship::with_agents();
     std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(ms.command(&["skill", "setup", "--agent", "claude"]).output().unwrap().status.success());
     assert_eq!(std::fs::read_to_string(ms.dir.join("home/.claude/settings.json")).unwrap(), FRESH);
@@ -11159,6 +11165,7 @@ fn claude_code_of_another_account_is_set_up_as_the_usual_one_is_and_comes_back_i
     use std::os::unix::fs::PermissionsExt;
     let ms = Moonship::with_agents();
     std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir_all(ms.dir.join("home")).unwrap();
     let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
@@ -11273,6 +11280,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     ];
     for (path, script) in programs {
         std::fs::write(ms.dir.join(path), script).unwrap();
+        crate::versions::stand_ins::ready_to_run(&ms.dir.join(path));
         std::fs::set_permissions(ms.dir.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     for (n, example) in examples.iter().enumerate() {
@@ -14009,6 +14017,7 @@ fn a_shell_the_app_opens_reads_the_users_startup_files_whatever_launchd_gave_it(
     std::fs::write(home.join(".zshrc"), "export PATH=\"$HOME/tools-of-their-own:$PATH\"\n").unwrap();
     let stand_in = tools.join("moonship-stand-in-7f3a");
     std::fs::write(&stand_in, "#!/bin/sh\necho stand-in ran\n").unwrap();
+    crate::versions::stand_ins::ready_to_run(&stand_in);
     std::fs::set_permissions(&stand_in, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     // The App as launchd starts it from the Finder: the bare PATH, zsh.
     let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("SHELL", "/bin/zsh").env_remove("ZDOTDIR"));

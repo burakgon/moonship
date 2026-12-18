@@ -30,6 +30,7 @@ esac
     );
     let ssh = here.0.join("ssh");
     std::fs::write(&ssh, script).unwrap();
+    crate::stand_ins::ready_to_run(&ssh);
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 

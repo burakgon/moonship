@@ -43,6 +43,7 @@ echo "Use a single transaction."
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = open_agent(&ms);
     let other = ms.open(&["sleep", "120"]);
     ms.ok(&["focus", &other]);
@@ -88,6 +89,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = open_agent(&ms);
     let id = ms.ok(&["assign", "--async", "--parent", &parent, "codex", "Name the file."]);
     let id = id.trim();
@@ -123,6 +125,7 @@ echo '{"type":"agent_settled","aborted":false}'
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/pi"));
     let parent = open_agent(&ms);
     let id = ms.ok(&["ask", "--parent", &parent, "--async", "pi", "first"]).trim().to_owned();
     let layout = ms.ok(&["layout"]);
@@ -178,6 +181,7 @@ echo '{"type":"step_finish","part":{"reason":"stop"}}'
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/opencode"));
     let mut command = ms.command(&["assign", "--parent", &parent, "opencode", "check here"]);
     let out = command.current_dir(cwd).env("PWD", "/").output().unwrap();
     assert!(out.status.success(), "{out:?}");
@@ -204,6 +208,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     std::fs::write(
         ms.dir.join("bin/claude"),
         r#"#!/bin/sh
@@ -216,6 +221,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' 
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     let parent = open_agent(&ms);
     assert_eq!(ms.ok(&["assign", "--parent", &parent, "codex", "collaborate"]), "Checked and completed.\n");
     let layout = ms.ok(&["layout"]);
@@ -278,6 +284,7 @@ echo '{"type":"agent_settled","aborted":false}'"#;
     for (name, answers) in [("codex", "echo Fine."), ("pi", pi)] {
         let script = format!("#!/bin/sh\nprintf '%s ' \"$@\" > \"$HOME/{name}-told\"\ncat >/dev/null\n{answers}\n");
         std::fs::write(ms.dir.join("bin").join(name), script).unwrap();
+        crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin").join(name));
     }
     let parent = ms.open(&["cat"]);
     let told = |name: &str| std::fs::read_to_string(ms.dir.join(format!("home/{name}-told"))).unwrap();
@@ -393,6 +400,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = open_agent(&ms);
     let id = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "Give a JSON example."]);
     assert!(ms.ok(&["answer", id.trim()]).contains("\"example\""));
@@ -410,6 +418,7 @@ esac
 fn a_shell_discovers_and_continues_its_own_conversation_even_without_the_environment_id() {
     let ms = Moonship::with_agents();
     std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\ncat >/dev/null\necho 'answer from codex'\n").unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let shell = ms.open(&[
         "/bin/sh",
         "-c",
@@ -448,6 +457,7 @@ fn permission_errors_malformed_events_and_missing_results_never_count_as_success
         ("codex", ""),
     ] {
         std::fs::write(ms.dir.join("bin").join(name), format!("#!/bin/sh\ncat >/dev/null\necho '{output}'\n")).unwrap();
+        crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin").join(name));
         let response = ms.run(&["ask", "--json", "--parent", &parent, name, "help"]);
         assert_eq!(response.status.code(), Some(1), "{response:?}");
         let answer = String::from_utf8(response.stdout).unwrap();
@@ -461,6 +471,7 @@ fn two_helpers_reply_in_reverse_order_without_stealing_focus_or_swapping_results
     let unrelated = ms.open(&["sleep", "120"]);
     ms.ok(&["focus", &unrelated]);
     std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\ncat >/dev/null\necho 'fast answer'\n").unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let second = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "quick review"]);
     assert_eq!(ms.ok(&["answer", second.trim(), "--timeout", "10"]), "fast answer\n");
     assert_eq!(ms.run(&["answer", &first, "--timeout", "0"]).status.code(), Some(2));
@@ -502,6 +513,7 @@ printf '%s\n' '{suffix}'
 "#
         );
         std::fs::write(ms.dir.join("bin").join(name), script).unwrap();
+        crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin").join(name));
         let mut target = name.to_owned();
         for mode in ["big", "empty", "fail", "safe"] {
             let out = ms.run(&["ask", "--json", "--parent", &parent, &target, mode]);
@@ -523,6 +535,7 @@ fn an_open_helper_keeps_its_address_after_old_receipts_expire() {
     let ms = Moonship::with_agents();
     let parent = open_agent(&ms);
     std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\ntail -1\n").unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let receipt = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "start"]);
     assert_eq!(ms.ok(&["answer", receipt.trim()]), "start\n");
     let layout = ms.ok(&["layout"]);
@@ -562,6 +575,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = open_agent(&ms);
     let first = ms.ok(&["ask", "--parent", &parent, "--async", "codex", "review"]);
     let first = first.trim();
@@ -653,6 +667,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let ask = |target: &str, text: &str| ms.ok(&["ask", "--parent", &parent, target, text]);
     let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "anchor"]);
     ms.ok(&["answer", first.trim()]);
@@ -692,6 +707,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&agy);
     std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(ms.ok(&["agents"]).contains("program\tagy\tavailable"));
     let parent = open_agent(&ms);
@@ -730,6 +746,7 @@ fn helper_reports_its_draft_mode_and_stops_with_ctrl_c_without_losing_the_conver
 fn an_async_result_waits_in_the_openers_inbox_until_it_is_collected() {
     let ms = Moonship::with_agents();
     std::fs::write(ms.dir.join("bin/codex"), "#!/bin/sh\ncat >/dev/null\necho 'Ready for review'\n").unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = ms.open(&[
         "sh",
         "-c",
@@ -799,6 +816,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     std::fs::write(
         ms.dir.join("bin/claude"),
         r#"#!/bin/sh
@@ -811,6 +829,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     let parent = open_agent(&ms);
     assert_eq!(ms.ok(&["ask", "--parent", &parent, "--timeout", "8", "codex", "please review both files"]), "Review complete.\n");
     assert_eq!(ms.ok(&["layout"]).matches("helper ").count(), 2);
@@ -831,6 +850,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     std::fs::write(
         ms.dir.join("bin/claude"),
         r#"#!/bin/sh
@@ -839,6 +859,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Review res
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     let parent = open_agent(&ms);
     ms.ok(&["ask", "--parent", &parent, "codex", "review"]);
     let layout = ms.ok(&["layout"]);
@@ -874,6 +895,7 @@ printf '{"moonship":"%s","clarify":"Which account?"}\n' "$token"
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = open_agent(&ms);
     let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "review"]);
     let layout = ms.ok(&["layout"]);
@@ -932,6 +954,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = ms.open(&[
         "sh",
         "-c",
@@ -1001,6 +1024,7 @@ echo "Reply from Codex"
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let parent = open_agent(&ms);
     let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", "before update"]);
     let layout = ms.ok(&["layout"]);
@@ -1034,6 +1058,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let shell = ms.open(&["cat"]);
     let id = |list: &str, of: &str| {
         let (_, list) = list.split_once(&format!(r#""{of}":[{{"id":""#)).unwrap();
@@ -1082,6 +1107,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let first = ms.ok(&["assign", "--async", "--parent", &parent, "codex", "edit one file"]);
     let first = first.trim();
     assert_eq!(ms.run(&["answer", first, "--timeout", "5"]).status.code(), Some(3));
@@ -1130,6 +1156,7 @@ esac
 "#,
         )
         .unwrap();
+        crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
         let parent = open_agent(&ms);
         let first = ms.ok(&["ask", "--async", "--parent", &parent, "codex", if blocked { "relay" } else { "review" }]);
         if blocked {
@@ -1171,6 +1198,7 @@ fn a_narrow_helper_wraps_prose_without_changing_the_collected_reply_or_code() {
         format!("#!/bin/sh\ncat >/dev/null\nwhile ! test -f \"$HOME/go\"; do sleep .04; done\nprintf '%s\\n' '{reply}'\n"),
     )
     .unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/codex"));
     let id = ms.ok(&["ask", "--parent", &parent, "--async", "codex", "check"]);
     let layout = ms.ok(&["layout"]);
     let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();

@@ -13,6 +13,7 @@ echo banner
 export FROM_PROFILE=ok
 exec /bin/bash --norc --noprofile "$@"
 "#).unwrap();
+    crate::stand_ins::ready_to_run(&shell);
     std::fs::write(&program, r#"#!/bin/sh
 if [ "$FROM_PROFILE" = ok ] && [ "$PPID" = "$(cat "$HOME/r/keeper.pid")" ] && [ "$PWD" = "$(cd "$HOME/Atlas" && pwd -P)" ]; then
     echo ready
@@ -21,6 +22,7 @@ else
 fi
 exec cat
 "#).unwrap();
+    crate::stand_ins::ready_to_run(&program);
     for path in [&shell, &program] {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }

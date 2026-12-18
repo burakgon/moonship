@@ -28,6 +28,7 @@ esac
 "#,
     )
     .unwrap();
+    crate::stand_ins::ready_to_run(&cmd);
     std::fs::set_permissions(cmd, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
