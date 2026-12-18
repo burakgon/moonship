@@ -4398,7 +4398,7 @@ final class Flows: XCTestCase {
     }
 
     /// How many texts in the chat say exactly these words: the list's rows,
-    /// which show a workspace's last line, aside.
+    /// which show what an agent says, aside.
     /// A chat's words as VoiceOver says them: who said them first.
     private func spoken(_ words: String) -> NSPredicate {
         NSPredicate(format: "label == %@ OR label ENDSWITH %@", words, " said, " + words)
@@ -4406,7 +4406,10 @@ final class Flows: XCTestCase {
 
     private func count(_ words: String) -> Int {
         let exact = spoken(words)
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
+        let rows = app.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH 'workspace-row-' OR identifier BEGINSWITH 'agent-row-'"
+                    + " OR identifier BEGINSWITH 'helper-'"))
         return app.staticTexts.matching(exact).count - rows.descendants(matching: .staticText).matching(exact).count
     }
 
