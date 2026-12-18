@@ -472,12 +472,17 @@ impl Profiles {
         let profile = match found {
             Some(profile) => profile,
             // A chat that says none of this starts as it always did.
-            None if chat && said.model.is_none() && said.effort.is_none() && said.extras.is_empty() => return Ok(None),
+            None if chat && said.model.is_none() && said.effort.is_none() && said.extras.is_empty() && said.arguments.is_none() => return Ok(None),
             // Said in Moonship's words, an agent starts as its own profile
             // also where the file says nothing of it.
             None => &own,
         };
-        let extras = join(said.extras);
+        // This start's arguments: one line as typed, or the words after --.
+        let extras = match said.arguments {
+            Some(_) if !said.extras.is_empty() => return Err("Give this start's arguments once: with --arguments or after --.".into()),
+            Some(line) => line.trim().to_owned(),
+            None => join(said.extras),
+        };
         if !extras.is_empty() {
             check(agent, "arguments", &extras)?;
             if chat && agent != Agent::Claude {
@@ -508,7 +513,8 @@ impl Profiles {
         }
         let flags = if said.model.is_some() || said.effort.is_some() { told.flags(chat) } else { told.chosen(chat, said.others) };
         let first = if chat { format!("chat:{}", agent.chat_name()) } else { agent.name().to_owned() };
-        Ok(Some(started(profile, std::iter::once(first).chain(flags).chain(said.others.iter().cloned()).collect(), &extras, chosen)))
+        let task = said.first.map(|text| crate::review::workspaces::first_words(agent.name(), text)).unwrap_or_default();
+        Ok(Some(started(profile, std::iter::once(first).chain(flags).chain(said.others.iter().cloned()).chain(task).collect(), &extras, chosen)))
     }
 }
 
@@ -520,11 +526,17 @@ struct Said<'a> {
     others: &'a [String],
     /// After `--`, the arguments of this start alone.
     extras: &'a [String],
+    /// The same as one line, as it was typed: split where the agent is
+    /// started, on its own computer.
+    arguments: Option<&'a String>,
+    /// The agent's own program's first words: a task, as a new workspace
+    /// gives it. A chat keeps its `--first` among its words.
+    first: Option<&'a String>,
 }
 
 impl<'a> Said<'a> {
     fn read(chat: bool, id: &str, rest: &'a [String]) -> Result<Self, String> {
-        let mut said = Said { model: None, effort: None, others: &rest[..0], extras: &rest[..0] };
+        let mut said = Said { model: None, effort: None, others: &rest[..0], extras: &rest[..0], arguments: None, first: None };
         let mut at = 0;
         if chat {
             // As a chat reads its words: each at most once and in this
@@ -540,6 +552,7 @@ impl<'a> Said<'a> {
             }
             said.model = value(rest, &mut at, "--model");
             said.effort = value(rest, &mut at, "--effort");
+            said.arguments = value(rest, &mut at, "--arguments");
             let begin = at;
             let _ = (value(rest, &mut at, "--resume"), value(rest, &mut at, "--first"));
             (said.others, said.extras) = match &rest[at..] {
@@ -557,12 +570,17 @@ impl<'a> Said<'a> {
                     said.extras = extras;
                     return Ok(said);
                 }
-                [flag, value, ..] if flag == "--model" || flag == "--effort" => {
-                    *(if flag == "--model" { &mut said.model } else { &mut said.effort }) = Some(value);
+                [flag, value, ..] if ["--model", "--effort", "--arguments", "--first"].contains(&flag.as_str()) => {
+                    *(match flag.as_str() {
+                        "--model" => &mut said.model,
+                        "--effort" => &mut said.effort,
+                        "--arguments" => &mut said.arguments,
+                        _ => &mut said.first,
+                    }) = Some(value);
                     at += 2;
                 }
-                [flag] if flag == "--model" || flag == "--effort" => return Err(format!("{flag} is followed by what it chooses")),
-                [other, ..] => return Err(format!("agent:{id} takes --model, --effort and, after --, the agent's own arguments, not {other:?}")),
+                [flag] if ["--model", "--effort", "--arguments", "--first"].contains(&flag.as_str()) => return Err(format!("{flag} is followed by what it chooses")),
+                [other, ..] => return Err(format!("agent:{id} takes --model, --effort, --arguments, --first and, after --, the agent's own arguments, not {other:?}")),
             }
         }
     }
@@ -1087,8 +1105,29 @@ mod tests {
         }
         assert_eq!(start(&["agent:agy"]).unwrap().unwrap().argv, ["agy", "--model", "pro-high", "--effort", "high"]);
         assert_eq!(start(&["chat:antigravity", "--model", "pro-high", "--effort", "high"]).unwrap().unwrap().chosen, []);
+        // Or as one line, as it was typed: kept with its quotes and its ~,
+        // which the computer that starts the agent splits and makes its home.
+        let line = start(&["agent:claude@work", "--model", "fable", "--effort", "high", "--arguments", " --add-dir '~/x y' --verbose "]).unwrap().unwrap();
+        assert_eq!((line.argv, line.extras.as_str()), (argv(&["claude", "--model", "fable", "--effort", "high"]), "--add-dir '~/x y' --verbose"));
+        assert!(line.env.contains(&(ARGUMENTS.to_owned(), "--chrome --add-dir '~/x y' --verbose".to_owned())), "{:?}", line.env);
+        let tilde = start(&["agent:codex", "--arguments", "--add-dir ~/x"]).unwrap().unwrap();
+        assert_eq!(tilde.extras, "--add-dir ~/x");
+        // A task, as a new workspace gives it: the agent's own first words.
+        let task = start(&["agent:claude@work", "--model", "fable", "--effort", "high", "--first", "--fix the build"]).unwrap().unwrap();
+        assert_eq!(task.argv, ["claude", "--model", "fable", "--effort", "high", "--", "--fix the build"]);
+        assert_eq!(start(&["agent:agy", "--first", "hello"]).unwrap().unwrap().argv, ["agy", "--model", "pro-high", "--effort", "high", "--prompt-interactive=hello"]);
+        // A chat's: before what it takes up and its first words, which stay words.
+        let chat = start(&["chat:claude@work", "--model", "fable", "--arguments", "--add-dir /x", "--first", "--arguments"]).unwrap().unwrap();
+        assert_eq!((chat.argv, chat.extras.as_str()), (argv(&["chat:claude", "--model", "fable", "--first", "--arguments"]), "--add-dir /x"));
+        assert_eq!(start(&["chat:claude", "--arguments", "--verbose"]).unwrap().unwrap().extras, "--verbose");
         // What cannot be is refused, and why is said.
         for (words, why) in [
+            (&["agent:claude@work", "--arguments", "--add-dir 'open"][..], "quote"),
+            (&["agent:claude@work", "--arguments", "--resume abc"][..], "--resume"),
+            (&["agent:claude@work", "--arguments", "fix it"][..], "options"),
+            (&["agent:claude@work", "--arguments", "--verbose", "--", "--chrome"][..], "Give this start's arguments once"),
+            (&["chat:codex", "--arguments", "--search"][..], "takes no arguments"),
+            (&["agent:claude@work", "--arguments"][..], "followed by"),
             (&["agent:claude@work", "--", "--resume", "abc"][..], "--resume"),
             (&["agent:claude@work", "--", "fix it"][..], "options"),
             (&["agent:claude@work", "--chrome"][..], "takes --model"),

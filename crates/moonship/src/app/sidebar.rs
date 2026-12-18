@@ -1846,7 +1846,7 @@ impl Bar {
                 let title = self.untitled(id);
                 // Agents told nothing yet are all alike: a number would only
                 // take the room of their name.
-                if crate::app::new_workspace::agent_title(f.agent()).is_some_and(|agent| agent == title) {
+                if self.agent_named(id).is_some_and(|agent| agent == title) {
                     continue;
                 }
                 if let Some(other) = seen.insert(title.clone(), id) {
@@ -1892,12 +1892,28 @@ impl Bar {
             Some(facts) if facts.conversation && let Some(title) = self.chat_titles.get(&id) => Cow::Borrowed(title),
             Some(facts) if facts.conversation && let Some((title, _)) = crate::consult::Mode::split(&facts.title) => Cow::Borrowed(title),
             Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
-            Some(facts) if let Some(agent) = crate::app::new_workspace::agent_title(facts.agent()) => Cow::Borrowed(agent),
+            Some(_) if let Some(agent) = self.agent_named(id) => Cow::Borrowed(agent),
             // A chat that has told nothing of itself yet.
             Some(facts) if facts.program == "moonship" => Cow::Borrowed("Chat"),
             Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),
             _ => Cow::Owned(format!("Terminal {id}")),
         }
+    }
+
+    /// The agent a Terminal runs by the name a person knows it by: the
+    /// title of the profile it runs in where that is not the agent's own,
+    /// `Claude Code · Work`, else the agent's.
+    pub fn agent_named(&self, id: u32) -> Option<&str> {
+        let facts = self.facts.get(&id)?;
+        let agent = crate::app::new_workspace::agent_title(facts.agent())?;
+        Some(self.profile_title(id).unwrap_or(agent))
+    }
+
+    /// The title of the profile a Terminal runs in, where it is not the
+    /// agent's own and the computer lists it.
+    pub fn profile_title(&self, id: u32) -> Option<&str> {
+        let (_, profile) = self.sidebar.profiles.iter().find(|(terminal, _)| *terminal == id)?;
+        self.projects.profiles.as_ref()?.iter().find(|listed| listed.id == *profile).map(|listed| listed.title.as_str())
     }
 
     /// What the Terminal's Agent reports, if it runs one.

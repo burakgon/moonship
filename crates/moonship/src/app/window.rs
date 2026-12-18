@@ -22,6 +22,8 @@ mod shipping;
 mod starting;
 mod dropping;
 mod finding;
+mod new_tab;
+mod agents_card;
 mod resuming;
 mod upkeep;
 mod link;
@@ -481,6 +483,9 @@ fn open(
         confirmation: None,
         notes: None,
         finding: None,
+        new_tab_card: None,
+        agents_card: None,
+        started_last: HashMap::new(),
         linked: None,
         secure_previews: false,
         renaming: None,
@@ -1072,6 +1077,12 @@ struct Viewer {
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
+    /// The card of a new tab, while it shows; and the profile started last
+    /// from this window, by its computer.
+    new_tab_card: Option<super::new_tab::NewTab>,
+    /// The profiles of each computer, and the forms that change them.
+    agents_card: Option<super::agents::Agents>,
+    started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
     secure_previews: bool,
     /// The Terminal being named, while the card that names it shows.
@@ -1437,7 +1448,7 @@ impl Viewer {
         if matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Mouse(_)) && self.renaming.is_some() && self.name_field().is_none() {
             self.keep_name(view);
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.new_tab_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1502,6 +1513,7 @@ impl Viewer {
                     // Update PTY geometry when the project layout changes.
                     self.place();
                     self.projects_came(view);
+                    self.new_tab_listed(view);
                 }
                 self.tend_starts(view);
                 self.tend_drops(view);
@@ -1611,6 +1623,7 @@ impl Viewer {
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
+                        Command::NewTabCard => self.open_new_tab_card(view, None),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -2384,6 +2397,8 @@ impl Viewer {
             // front, as with a command that goes to a Terminal.
             self.put_away_cards(view);
             self.finding = None;
+            self.new_tab_card = None;
+            self.agents_card = None;
             self.computers = None;
             self.notes = None;
             self.set_aside();
@@ -2722,14 +2737,10 @@ impl Viewer {
     fn open_agent_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, agent: agents::Agent, chat: Option<bool>) {
         let program = self.program_for(agent.chat_name(), chat);
         let Some(bar) = &self.bar else { return };
-        let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
-        // Another computer of before 0.17 looks for an agent outside its
-        // PATH only when it is asked by folder.
-        let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
-        let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
         let (mut argv, start, env) = self.connection.shell(&Settings { command: agent.name().into(), ..self.settings.clone() });
-        // The model and effort chosen on the card for this agent here.
-        let choice = if bar.projects.agent_models { self.connection.told(agent.name()) } else { Default::default() };
+        // The model and effort chosen on the card for this agent on an
+        // earlier computer: one with profiles starts it as its profile says.
+        let choice = if bar.projects.agent_models && bar.projects.profiles.is_none() { self.connection.told(agent.name()) } else { Default::default() };
         if program.starts_with("chat:") {
             // The computer makes its own chat program of the one word.
             argv = vec![program];
@@ -2742,13 +2753,62 @@ impl Viewer {
                 argv.extend(crate::models::flags(agent.name(), &choice.model, &choice.effort));
             }
         }
-        let request = match workspace {
+        if let Some(request) = self.agent_request(workspace, argv, start, env) {
+            self.start_terminal(view, request, Some(agent.title()));
+        }
+    }
+
+    /// Opens a profile in a tab of its own, in the workspace given or the
+    /// one in front, as a chat or in a Terminal, with the model and effort
+    /// of `choice` where it names one; the one started last once its
+    /// computer said yes.
+    /// `first` are changes of the profile its computer makes before, each
+    /// answered: where one is refused, nothing opens and it says why.
+    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, choice: &crate::models::Choice, first: Vec<Vec<String>>) {
+        let Some(bar) = &self.bar else { return };
+        let workspace = workspace.or_else(|| bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned());
+        let (_, start, env) = self.connection.shell(&self.settings);
+        let mut argv = super::new_tab::start_words(profile, chat, "", "", "");
+        argv.extend(crate::chat::told(choice));
+        let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
+        self.set_aside();
+        let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
+        if first.is_empty() {
+            if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
+                self.opening_failed(view, "Could not open terminal.");
+            }
+            return;
+        }
+        let (route, requests, waker) = (self.connection.clone(), self.requests.clone(), view.waker());
+        let sent = std::thread::Builder::new().name("profiles".into()).spawn(move || {
+            match first.iter().find_map(|words| route.profiles(words).err()) {
+                Some(reason) => drop(answer.send(Err(reason))),
+                None => drop(requests.send((request, Some(Asker::Opened(answer))))),
+            }
+            waker.wake();
+        });
+        if sent.is_err() {
+            self.opening_failed(view, "Could not change the profile.");
+        }
+    }
+
+    /// What opens an agent that runs `argv` in a tab of its own: in the
+    /// workspace given, by its name where the computer knows names, else by
+    /// its folder; with none, where the Terminal in front works, else in
+    /// `start`.
+    fn agent_request(&self, workspace: Option<super::projects::Workspace>, argv: Vec<String>, start: String, env: Vec<String>) -> Option<Request> {
+        let bar = self.bar.as_ref()?;
+        let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
+        // Another computer of before 0.17 looks for an agent outside its
+        // PATH only when it is asked by folder.
+        let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
+        let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
+        Some(match workspace {
             Some(ws) if named => Request::WorkspaceProgram { workspace: ws.id, argv, cwd: ws.folder, env },
             // The workspace is found by its folder.
             Some(ws) if !ws.folder.is_empty() => Request::Open { argv, cwd: ws.folder, env },
             _ => Request::Open { argv, cwd: if here.is_empty() { start } else { here }, env },
-        };
-        self.start_terminal(view, request, Some(agent.title()));
+        })
     }
 
     /// Opens a shell beside the Terminal keys go to, on a side as `Join`
@@ -3038,6 +3098,8 @@ impl Viewer {
         rows.push_str(&self.describe_starting());
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
+        rows.push_str(&self.describe_new_tab_card());
+        rows.push_str(&self.describe_agents_card());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
@@ -3296,6 +3358,8 @@ impl Viewer {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
+        self.draw_new_tab_card(view, &mut over);
+        self.draw_agents_card(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
@@ -3829,6 +3893,8 @@ impl Viewer {
             },
             ["badge"] => reply_text(&if self.badge > 0 { self.badge.to_string() } else { String::new() }),
             ["text-cursor"] => reply_text(&view.text_cursor().map(|pixels| pixels.to_string()).join(" ")),
+            // What is told of what the pointer rests on in the list and the tabs.
+            ["tip"] => reply_text(&self.bar.as_ref().and_then(Bar::tip).unwrap_or_default()),
             ["pointer"] => reply_text(match self.pointer {
                 Pointer::Arrow => "arrow",
                 Pointer::Text => "text",

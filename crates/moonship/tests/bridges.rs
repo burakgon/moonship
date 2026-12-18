@@ -97,7 +97,7 @@ while (1) {
     if ($way eq "tell") { for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge } }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }
-    elsif ($version eq "0.24" && $data =~ /^.{4}[\x3e-\x40]/s) { substr($data, 4, 1) = "\xff" }
+    elsif ($version eq "0.24" && $data =~ /^.{4}([\x3e-\x40])/s) { if (open(my $log, ">>", "$ENV{HOME}/asked-of-earlier")) { print $log ord($1), "\n" } substr($data, 4, 1) = "\xff" }
     elsif ($version eq "0.15" && $data =~ /^.{4}\x2e.{40}[\x05\x06]/s) { substr($data, 45, 1) = "\x09" }
     print $head, $data;
 }
@@ -1232,10 +1232,35 @@ impl App {
     fn choose(&mut self, item: &str) {
         self.ask(&format!("context-choose {item}"));
     }
-    /// Opens a tab with what the "+" of the strip offers.
+    /// Opens a tab with what the "+" of the strip offers: a row of the card
+    /// it opens.
+    #[track_caller]
     fn add_tab(&mut self, item: &str) {
         self.click("button new-tab");
-        self.choose(item);
+        see(self, "\nnew-tab list ");
+        self.pick(item);
+    }
+    /// Opens the card "+" opens, anew where it shows already, and tells its
+    /// rows by their names.
+    #[track_caller]
+    fn new_tab(&mut self) -> Vec<String> {
+        if self.scene().contains("\nnew-tab ") {
+            self.ask("command 84");
+        }
+        // A press may first put away a question that came by itself.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        until(|| self.scene().contains("\nbutton new-tab "));
+        while !self.scene().contains("\nnew-tab list ") {
+            assert!(std::time::Instant::now() < deadline, "no card: {}", self.scene());
+            self.click("button new-tab");
+            for _ in 0..10 {
+                if self.scene().contains("\nnew-tab list ") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+        self.picks().iter().map(|row| row.trim_start_matches('*').split(" | ").next().unwrap_or_default().to_owned()).collect()
     }
     /// Shows the panel's files, and waits until one of them is there.
     #[track_caller]

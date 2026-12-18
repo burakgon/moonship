@@ -783,38 +783,54 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
         let scene = app.scene();
         scene.lines().filter_map(|l| l.strip_prefix("context-holds ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect()
     };
-    // The list of models comes a moment after the card opened, and stays.
+    // The computer's profiles, each with what its plan has left: the
+    // stand-in tells of no account. The list of models comes a moment after
+    // the card opened, and stays.
     until(|| {
         app.click("chip agent");
-        app.menu().iter().any(|item| item == "Haiku 5.5")
+        let menu = app.menu();
+        menu.iter().any(|item| item == "Haiku 5.5") && menu.iter().any(|item| item == "Claude Code — signed out")
     });
-    assert_eq!(app.menu(), ["Claude Code", "Codex", "Terminal only", "As a Chat", "In a Terminal", "As Set in Claude Code", "Haiku 5.5"]);
+    assert_eq!(app.menu(), ["Claude Code — signed out", "Codex", "Terminal only", "As a Chat", "In a Terminal", "Default", "Haiku 5.5"]);
     assert!(app.scene().contains(" 0 0 0 0 Model\n"), "{}", app.scene());
-    assert_eq!(holds(&mut app), ["Claude Code", "In a Terminal", "As Set in Claude Code"]);
+    assert_eq!(holds(&mut app), ["Claude Code — signed out", "In a Terminal", "Default"]);
     app.choose("Haiku 5.5");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5");
     // Its levels of effort, once it is chosen.
     app.click("chip agent");
-    assert_eq!(app.menu()[5..], ["As Set in Claude Code", "Haiku 5.5", "As Set", "Low", "High"]);
+    assert_eq!(app.menu()[5..], ["Default", "Haiku 5.5", "Default", "Low", "High"]);
     app.choose("High");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
     pick(&mut app, "place", "Work in the Project Folder");
     app.ask("commit In a Terminal");
     app.ask(RETURN);
     until(|| started(&host).ends_with("--model claude-haiku-5-5 --effort high -- In a Terminal"));
-    // Kept for the next one, on this computer, and as a chat the chip says
-    // no more.
-    new_card(&mut app);
-    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    // Kept in the profile, which the next one begins at once the computer
+    // told it; as a chat the chip says no more. The agent's default is no
+    // choice of a start then.
+    until(|| {
+        new_card(&mut app);
+        let kept = chip(&mut app, "agent") == "Haiku 5.5 · High";
+        if !kept {
+            app.ask("key down 35 0 1b 1b 1b");
+            until(|| !app.scene().contains("new-workspace card "));
+        }
+        kept
+    });
+    assert!(std::fs::read_to_string(host.0.join("config/profiles")).unwrap().contains("[claude]\nmodel = claude-haiku-5-5\neffort = high\n"));
     pick(&mut app, "agent", "As a Chat");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
     // Codex can be a chat too: the form stays.
     pick(&mut app, "agent", "Codex");
     assert_eq!(chip(&mut app, "agent"), "Codex as a Chat");
     app.click("chip agent");
-    assert!(!app.menu().iter().any(|item| item == "As Set in Claude Code"), "{:?}", app.menu());
-    app.choose("Claude Code");
+    assert!(!app.menu().iter().any(|item| item == "Default"), "{:?}", app.menu());
+    app.choose("Claude Code — signed out");
     assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    app.click("chip agent");
+    // Default for the model, though the profile names one.
+    assert_eq!(app.menu()[5..], ["Default", "Haiku 5.5", "Default", "Low", "High"]);
+    app.choose("Haiku 5.5");
     pick(&mut app, "place", "Work in the Project Folder");
     app.ask("commit As a chat");
     app.ask(RETURN);
@@ -823,16 +839,91 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     until(|| host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count() == 1);
     let before = started(&host);
     // Once the window shows the new one.
-    until(|| {
-        app.click("button new-tab");
-        app.menu().iter().any(|item| item == "Claude Code")
-    });
-    app.choose("Claude Code");
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code"));
+    app.pick("Claude Code");
     until(|| host.ok(&["layout"]).lines().filter(|l| l.starts_with("chat ")).count() == 2);
     let chats: Vec<String> = host.ok(&["layout"]).lines().filter_map(|l| l.strip_prefix("chat ")).map(|l| l.split(' ').next().unwrap().to_owned()).collect();
     host.ok(&["chat", "send", &chats[1], "Hello"]);
     until(|| started(&host) != before);
     assert!(started(&host).contains("--model claude-haiku-5-5 --effort high "), "{}", started(&host));
+}
+
+#[test]
+fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_model_chosen() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    install_in(&host, ".local/bin/codex", AGENT);
+    // Work's own program tells what its plan has left, and what it was
+    // started with.
+    install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    let file = host.0.join("config/profiles");
+    std::fs::write(&file, format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    // Each profile, with what its plan has left in a row's words.
+    let work = |app: &mut App| app.menu().into_iter().find(|item| item.starts_with("Claude Code · Work — "));
+    until(|| {
+        app.click("chip agent");
+        let menu = app.menu();
+        work(&mut app).is_some_and(|item| item.contains(" — Week 24% left · resets ")) && menu.iter().any(|item| item == "Haiku 5.5") && menu[0] == "Claude Code — signed out"
+    });
+    let item = work(&mut app).unwrap();
+    assert_eq!(app.menu()[..4], ["Claude Code — signed out".to_owned(), item.clone(), "Codex".into(), "Terminal only".into()]);
+    // Its own model and effort first: it names none.
+    app.choose(&item);
+    assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
+    app.click("chip agent");
+    assert_eq!(app.menu()[4..], ["As a Chat", "In a Terminal", "Default", "Haiku 5.5"]);
+    app.choose("Haiku 5.5");
+    pick(&mut app, "agent", "Low");
+    assert_eq!(chip(&mut app, "agent"), "Work · Haiku 5.5 · Low");
+    pick(&mut app, "agent", "In a Terminal");
+    // Started through the profile: its arguments, the model chosen, and the
+    // words in the agent's own.
+    app.ask("commit --fix the build");
+    app.ask(RETURN);
+    let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
+    until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low -- --fix the build");
+    // Which are the profile's from then on.
+    until(|| std::fs::read_to_string(&file).unwrap().ends_with("arguments = --chrome\nmodel = claude-haiku-5-5\neffort = low\n"));
+    until(|| host.ok(&["layout"]).lines().any(|line| line.starts_with("profile ") && line.ends_with(" claude@work")));
+
+    // Search offers each profile by its title, both ways.
+    app.search("work");
+    until(|| app.picks().iter().any(|row| row.contains("Claude Code · Work in a Terminal")));
+    assert!(app.picks().iter().any(|row| row.contains("Claude Code · Work as a chat")), "{:?}", app.picks());
+    let started_before = host.ok(&["layout"]).lines().filter(|line| line.ends_with(" claude@work")).count();
+    app.ask("commit  in a terminal");
+    until(|| app.picks().iter().find(|row| row.starts_with('*')).is_some_and(|row| row.contains("Claude Code · Work in a Terminal")));
+    app.ask(RETURN);
+    until(|| host.ok(&["layout"]).lines().filter(|line| line.ends_with(" claude@work")).count() == started_before + 1);
+    until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low");
+
+    // Default, though the profile names a model: its model and effort go
+    // first, then it starts with neither.
+    std::fs::remove_file(host.0.join("claude.args")).unwrap();
+    new_card(&mut app);
+    until(|| {
+        app.click("chip agent");
+        app.menu().iter().any(|item| item.starts_with("Claude Code · Work"))
+    });
+    let item = work(&mut app).unwrap();
+    app.choose(&item);
+    assert_eq!(chip(&mut app, "agent"), "Work · Haiku 5.5 · Low");
+    app.click("chip agent");
+    assert_eq!(app.menu()[4..7], ["As a Chat", "In a Terminal", "Default"]);
+    app.choose("Default");
+    assert_eq!(chip(&mut app, "agent"), "Claude Code · Work");
+    app.ask("commit --fix it again");
+    app.ask(RETURN);
+    until(|| args().trim() == "--chrome -- --fix it again");
+    let profiles = std::fs::read_to_string(&file).unwrap();
+    assert!(profiles.ends_with(&format!("[claude@work]\nname = Work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())), "{profiles}");
 }
 
 /// The names of the files over the card's field, from the left.

@@ -1,6 +1,6 @@
 //! Search in the window: what it can find here, and where a choice leads.
 use super::*;
-use crate::app::finder::{Finder, Goal, Outcome, Scope};
+use crate::app::finder::{Finder, Goal, Outcome, Scope, Starts};
 
 impl Viewer {
     /// Opens it, or puts it away if it shows the same already.
@@ -12,11 +12,15 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let front = (self.connection.name(), bar);
         let bars = std::iter::once(front).chain(self.fleet.ready_bars().filter(|(name, _)| *name != front.0));
-        let agents: Vec<(agents::Agent, bool)> = agents::OFFERED
-            .into_iter()
-            .filter(|agent| self.connection.available(*agent))
-            .map(|agent| (agent, bar.projects.chat_agents.iter().any(|a| a == agent.chat_name())))
-            .collect();
+        let can_chat = |agent: agents::Agent| bar.projects.chat_agents.iter().any(|a| a == agent.chat_name());
+        let agents: Vec<Starts> = match &bar.projects.profiles {
+            Some(profiles) => profiles.iter().map(|profile| Starts { title: profile.title.clone(), agent: profile.agent, chat: can_chat(profile.agent), profile: Some(profile.id.clone()) }).collect(),
+            None => agents::OFFERED
+                .into_iter()
+                .filter(|agent| self.connection.available(*agent))
+                .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
+                .collect(),
+        };
         let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents);
         if scope == Scope::Servers {
             finder = finder.with_servers(self.read_servers(view));
@@ -134,6 +138,12 @@ impl Viewer {
             }
             // It does what its keys do from the same place.
             Goal::Agent(agent, chat) => self.open_agent_as(view, agent, Some(chat)),
+            Goal::Profile(id, chat) => {
+                let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()?.iter().find(|profile| profile.id == id).cloned());
+                if let Some(profile) = profile {
+                    self.open_profile_in(view, None, &profile, chat, &Default::default(), Vec::new());
+                }
+            }
             Goal::Resume(route, conversation, chat) => self.resume_conversation(view, route, conversation, chat),
             Goal::Command(command) => {
                 self.return_to_document(view);

@@ -206,6 +206,8 @@ impl Viewer {
 
     pub(super) fn show_notes(&mut self, view: View, check: bool) {
         self.finding = None;
+        self.new_tab_card = None;
+        self.agents_card = None;
         if !check && let Some(bar) = &mut self.bar {
             bar.read_notes();
         }

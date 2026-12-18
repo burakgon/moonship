@@ -20,7 +20,6 @@ pub(super) enum Offer {
     List(Action),
     /// Another tab of a workspace, with its shell.
     Shell(String),
-    Agent(agents::Agent),
     Tab(Tab),
     /// A workspace that goes on from this one's branch.
     From(String),
@@ -82,8 +81,12 @@ pub(super) enum Offer {
     PageBeside(u32),
     /// A value of an option of the chat in a Terminal.
     Talk(u32, String, String),
-    /// How agents open, as the settings say it: as chats, or in Terminals.
-    OpenAs(bool),
+    /// A value of a line of the options on the card of a new tab.
+    StartOption(crate::app::new_tab::Line, String),
+    /// What a ⋯ of the Agents card does to a profile of a computer there,
+    /// and the agent a profile is added for.
+    AgentChange(usize, String, crate::app::agents::Change),
+    AgentPick(agents::Agent),
     /// A chat's own: its form, and what its "…" did.
     TalkDo(u32, TalkDo),
     /// The conversation of a Terminal as a chat, or in its Terminal.
@@ -330,39 +333,16 @@ impl Viewer {
         self.offer_at(view, menu, Some(under));
     }
 
-    /// Under the agents: how they open, two lines with a tick, where this
-    /// computer can talk with any in a chat.
-    fn open_as_lines(&self, menu: &mut Menu) {
-        if self.bar.as_ref().is_none_or(|bar| bar.projects.chat_agents.is_empty()) {
-            return;
-        }
-        menu.rule();
-        menu.items.push(MenuItem::Heading("Agents open".into()));
-        menu.choose("As a Chat", self.settings.chat, Offer::OpenAs(true));
-        menu.choose("In a Terminal", !self.settings.chat, Offer::OpenAs(false));
-    }
-
     /// What a button opens when it is pressed: what goes in a new tab, or
     /// the tabs there is no room for.
     pub(super) fn press_menu(&mut self, view: View, button: Button) -> bool {
         let mut menu = Menu::new();
         match button {
+            // What a new tab can be is on a card of its own, under it.
             Button::Add => {
-                menu.command("Terminal", Offer::Command(Command::NewTerminal), "t", COMMAND);
-                let agents: Vec<_> = agents::OFFERED.into_iter().filter(|agent| self.connection.available(*agent)).collect();
-                for agent in &agents {
-                    menu.add(agent.title(), Offer::Agent(*agent));
-                }
-                // Where an agent is, and the computer is known to find the
-                // agents' conversations.
-                if !agents.is_empty() && self.bar.as_ref().is_some_and(|bar| bar.projects.conversations) {
-                    menu.command("Resume a Conversation…", Offer::Command(Command::ResumeConversation), "y", COMMAND);
-                }
-                self.open_as_lines(&mut menu);
-                if self.has_browser() {
-                    menu.rule();
-                    menu.add("Browser", Offer::Command(Command::BrowserTab));
-                }
+                let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
+                self.open_new_tab_card(view, under);
+                return true;
             }
             Button::More => {
                 let Some(bar) = &self.bar else { return false };
@@ -642,7 +622,7 @@ impl Viewer {
         // what a command of the menu bar opens does.
         let opens = matches!(
             &offer,
-            Offer::Shell(_) | Offer::Agent(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Setup(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..)
+            Offer::Shell(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Setup(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..)
                 | Offer::PageTab(_) | Offer::PageBeside(_)
         );
         if opens {
@@ -653,7 +633,6 @@ impl Viewer {
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
             Offer::List(action) => self.list_action(view, action),
             Offer::Shell(workspace) => self.open_workspace_tab(view, workspace),
-            Offer::Agent(agent) => self.open_agent(view, agent),
             Offer::Resume(route, conversation, chat) => {
                 self.put_search_away(view);
                 self.resume_conversation(view, route, conversation, Some(chat));
@@ -688,7 +667,9 @@ impl Viewer {
             }
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
-            Offer::OpenAs(chat) => self.set_open_as(view, chat),
+            Offer::StartOption(line, value) => self.new_tab_option(view, line, value),
+            Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
+            Offer::AgentPick(agent) => self.agent_pick(view, agent),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),

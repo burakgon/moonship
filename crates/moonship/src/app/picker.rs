@@ -18,7 +18,7 @@ pub const WIDTH: f64 = 620.;
 const FIELD: f64 = 54.;
 const ROW: f64 = 36.;
 const PAD: f64 = 8.;
-const FOOT: f64 = 46.;
+pub const FOOT: f64 = 46.;
 const ROWS: usize = 10;
 
 /// Where a card of `height` points goes in a window: in the middle, a little
@@ -31,6 +31,20 @@ pub fn place(size: (usize, usize), scale: f64, height: i32) -> Rect {
     let height = height.min(high - 2 * px(8.));
     let y = px(120.).min((high - height) / 3).max(px(8.));
     Rect { x: (wide - width) / 2, y, width, height }
+}
+
+/// Where a card of `height` points goes under `under`, the button that
+/// opened it: as a menu hangs, its left edge at the button's, moved left
+/// only as far as the window's right edge makes it, and never over its
+/// edges.
+pub fn place_under(size: (usize, usize), scale: f64, height: i32, under: Rect) -> Rect {
+    let px = |n: f64| (n * scale).round() as i32;
+    let (wide, high) = (size.0 as i32, size.1 as i32);
+    let margin = px(if wide < px(460.) { 8. } else { 12. });
+    let width = px(WIDTH).min(wide - 2 * margin).max(0);
+    let x = under.x.min(wide - margin - width).max(margin);
+    let y = under.y + under.height + px(6.);
+    Rect { x, y, width, height: height.min(high - y - px(8.)).max(0) }
 }
 
 /// What lies behind a card: the window, a little out of reach.
@@ -54,6 +68,8 @@ pub struct Item<'a> {
     /// Beside the name, and at the row's end.
     pub aside: Cow<'a, str>,
     pub end: Cow<'a, str>,
+    /// The color of `end`, where it is not that of what is beside it.
+    pub ink: Option<Rgb>,
     /// What goes on there, after everything else.
     pub state: Option<(Icon, Rgb)>,
 }
@@ -79,6 +95,8 @@ pub struct Picker {
     top: f64,
     hover: Option<usize>,
     over_button: bool,
+    /// The button it opens under, where it is not in the middle.
+    pub under: Option<Rect>,
 }
 
 pub struct Layout {
@@ -124,9 +142,16 @@ impl Picker {
         let full = px(FIELD) + 2 * px(PAD) + foot;
         // The card keeps its height while something is typed and the rows
         // get fewer, and shows no half rows.
-        let room = ((size.1 as i32 - 2 * px(8.) - full) / px(ROW)).clamp(1, ROWS as i32) as usize;
+        let high = match self.under {
+            Some(under) => size.1 as i32 - (under.y + under.height + px(6.)) - px(8.),
+            None => size.1 as i32 - 2 * px(8.),
+        };
+        let room = ((high - full) / px(ROW)).clamp(1, ROWS as i32) as usize;
         let most = all.clamp(room.min(4), room);
-        let card = place(size, scale, full + px(ROW) * most as i32);
+        let card = match self.under {
+            Some(under) => place_under(size, scale, full + px(ROW) * most as i32, under),
+            None => place(size, scale, full + px(ROW) * most as i32),
+        };
         let field = Rect { height: px(FIELD), ..card };
         let list = Rect { x: card.x + px(PAD), y: field.y + field.height + px(PAD), width: card.width - 2 * px(PAD), height: px(ROW) * most as i32 };
         let top = (self.top.clamp(0., count.saturating_sub(most) as f64)).round() as usize;
@@ -331,7 +356,7 @@ impl Picker {
             let wide = |style: Style, text: &str| (style.wide(text) * layout.scale).ceil() as i32 + 1;
             if !item.end.is_empty() {
                 let width = wide(Style::Message, &item.end).min((end - x) / 2);
-                p.text(Rect { x: end - width, width, ..r }, &item.end, Style::Message, Align::End, c.secondary);
+                p.text(Rect { x: end - width, width, ..r }, &item.end, Style::Message, Align::End, item.ink.unwrap_or(c.secondary));
                 end -= width + p.px(12.);
             }
             let name = visible(&item.name);
@@ -386,6 +411,13 @@ impl Picker {
 }
 
 impl Layout {
+    /// The same, with the room at its foot kept and no button there: the
+    /// card draws its own foot.
+    pub fn without_button(mut self) -> Self {
+        self.button = None;
+        self
+    }
+
     pub fn with_heads(mut self, heads: Vec<usize>) -> Self {
         self.heads = heads;
         self
@@ -417,6 +449,20 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_hangs_from_its_button_as_a_menu_does_and_stays_in_the_window() {
+        let plus = Rect { x: 775, y: 24, width: 56, height: 56 };
+        // Its left edge at the button's, just under it.
+        let card = place_under((2560, 1600), 2., 600, plus);
+        assert_eq!((card.x, card.y, card.width, card.height), (775, 92, 1240, 600));
+        // Moved left only as far as the right edge makes it.
+        let right = place_under((1800, 1600), 2., 600, plus);
+        assert_eq!(right.x + right.width, 1800 - 24);
+        // Never over an edge, nor below the window.
+        let narrow = place_under((900, 500), 2., 2000, plus);
+        assert!(narrow.x >= 16 && narrow.x + narrow.width <= 900 - 16 && narrow.y + narrow.height <= 500, "{narrow:?}");
+    }
 
     #[test]
     fn a_list_stays_in_the_window_and_keeps_the_chosen_row_in_sight() {

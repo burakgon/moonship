@@ -9638,6 +9638,14 @@ fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_the_profile_an
     assert_eq!(ran()[4], own("<--add-dir> </x y>"));
     assert!(!std::fs::read_to_string(&file).unwrap().contains("[claude]"));
 
+    // Or as one line, as it was typed: the computer that starts the agent
+    // splits it as a shell does, and ~ is that computer's home; a quoted
+    // one stays as it is.
+    let f = ms.open(&["agent:claude", "--arguments", "--add-dir ~/x '~/y z'"]);
+    reported(&f);
+    let tilde = format!("<--add-dir> <{dir}/home/x> <~/y z>");
+    assert_eq!(ran()[5], own(&tilde));
+
     // Which profile each runs in is told to who lists them: the agent's
     // own is no news.
     let layout = ms.ok(&["layout"]);
@@ -9655,22 +9663,24 @@ fn a_start_takes_a_model_an_effort_and_arguments_of_its_own_which_the_profile_an
         let refused = ms.run(&args);
         assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains(why), "{words:?}: {refused:?}");
     }
-    assert_eq!(ran().len(), 5);
+    assert_eq!(ran().len(), 6);
 
     // After a reboot each conversation goes on with the arguments its own
     // start was given, and with the model it has.
     ms.reboot();
-    assert_eq!(ms.ok(&["restore"]).lines().count(), 5);
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 6);
     let deadline = Instant::now() + Duration::from_secs(20);
-    while ran().len() < 10 {
+    while ran().len() < 12 {
         assert!(Instant::now() < deadline, "not all came back resumed: {:#?}", ran());
         std::thread::sleep(Duration::from_millis(20));
     }
-    let mut again: Vec<String> = ran()[5..].iter().filter(|line| line.contains("/bin/claude ")).cloned().collect();
+    let mut again: Vec<String> = ran()[6..].iter().filter(|line| line.contains("/bin/claude ")).cloned().collect();
     again.sort();
     let resumed = format!("<--resume> <{CONVERSATION}>");
-    assert_eq!(again, [own(&format!("<--add-dir> </x y> {resumed}")), work(&format!("<--chrome> <--add-dir> </a b> {resumed}")), work(&format!("<--chrome> {resumed}")), work(&format!("<--chrome> {resumed}"))]);
-    assert!(ran()[5..].iter().any(|line| line.starts_with(&format!("ran {dir}/bin/codex <--search> <resume> <{CONVERSATION}> "))), "{:#?}", ran());
+    let mut expected = [own(&format!("<--add-dir> </x y> {resumed}")), own(&format!("{tilde} {resumed}")), work(&format!("<--chrome> <--add-dir> </a b> {resumed}")), work(&format!("<--chrome> {resumed}")), work(&format!("<--chrome> {resumed}"))];
+    expected.sort();
+    assert_eq!(again, expected);
+    assert!(ran()[6..].iter().any(|line| line.starts_with(&format!("ran {dir}/bin/codex <--search> <resume> <{CONVERSATION}> "))), "{:#?}", ran());
 }
 
 #[test]

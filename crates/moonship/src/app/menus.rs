@@ -114,10 +114,13 @@ pub enum Command {
     SwitchForm = 82,
     /// Find a conversation an agent keeps, closed or not, to go on with it.
     ResumeConversation = 83,
+    /// The card of a new tab: an agent as it was set up, with the options
+    /// of this start, a Terminal, a conversation or a page.
+    NewTabCard = 84,
 }
 
 impl Command {
-    const ALL: [Command; 68] = [
+    const ALL: [Command; 69] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -186,6 +189,7 @@ impl Command {
         Command::NewWorkspace,
         Command::SwitchForm,
         Command::ResumeConversation,
+        Command::NewTabCard,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -228,7 +232,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
         }
     }
 }
@@ -350,6 +354,7 @@ pub const APP: [Menu; 7] = [
         title: "File",
         items: &[
             Do("New Workspace…", Command::NewWorkspace as isize, "n", COMMAND),
+            Do("New Tab…", Command::NewTabCard as isize, "t", CONTROL | COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
             Do("Resume a Conversation…", Command::ResumeConversation as isize, "y", COMMAND),
             Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),

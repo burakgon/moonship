@@ -9,6 +9,7 @@ use super::{
     glyphs::Style,
     icons::Icon,
     multiline::Editor,
+    new_tab::Profile,
     picker::{self, Face, Item, Pick, Picker},
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
@@ -98,6 +99,10 @@ pub struct Order {
     pub words: String,
     /// The program's name: none for the shell.
     pub agent: String,
+    /// The profile it starts, where its computer has profiles: then the
+    /// agent is that profile's, and the choice what this start says other
+    /// than the profile, both or neither.
+    pub profile: String,
     pub place: Place,
     /// Whether the agent gets the words as its first message. Otherwise
     /// they name the workspace.
@@ -106,6 +111,9 @@ pub struct Order {
     pub chat: bool,
     /// The model and effort the agent is told at its start.
     pub choice: Choice,
+    /// What is changed of the profile first, each answered before it
+    /// starts: a model and effort it names, back to the agent's default.
+    pub first: Vec<Vec<String>>,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
 }
@@ -132,6 +140,8 @@ pub enum Change {
     /// Another folder of this computer.
     Folder,
     Agent(String),
+    /// A profile, by its id; the shell where empty.
+    Profile(String),
     Place(Place),
     /// The list of all branches.
     Branches,
@@ -176,6 +186,12 @@ pub struct NewWorkspace {
     /// The programs of this computer that take a first message, and whether
     /// its Moonship can pass one on.
     agents: Vec<String>,
+    /// Where the computer has profiles, those of such programs: the one
+    /// chosen, none for the shell, and the model and effort it starts with,
+    /// which begin at the profile's own.
+    profiles: Option<Vec<Profile>>,
+    profile: String,
+    choice: Choice,
     tasks: bool,
     /// The agents that can be a chat on this computer, and whether the one
     /// chosen opens as one.
@@ -285,10 +301,19 @@ const CHIP: f64 = 30.;
 impl NewWorkspace {
     pub fn open(view: View, bar: &Bar, connection: Connection, source: Source, here: bool, (words, files): (String, Vec<String>)) -> Self {
         let agents = bar.projects.task_agents.clone();
+        let profiles: Option<Vec<Profile>> = bar.projects.profiles.as_ref().map(|all| all.iter().filter(|profile| agents.iter().any(|name| name == profile.agent.name())).cloned().collect());
         let agent = connection
             .last_program()
             .filter(|name| name.is_empty() || agents.contains(name))
             .or_else(|| agents.first().cloned())
+            .unwrap_or_default();
+        // The profile chosen on this card last, else the first.
+        let profile = profiles
+            .as_ref()
+            .and_then(|profiles| {
+                let last = connection.last_program();
+                last.filter(|id| id.is_empty() || profiles.iter().any(|profile| profile.id == *id)).or_else(|| profiles.first().map(|profile| profile.id.clone()))
+            })
             .unwrap_or_default();
         let known_setups: HashMap<_, _> = bar.projects.mains().filter_map(|ws| Some((ws.root.clone(), ws.setup.clone()?))).collect();
         let setup = known_setups.get(&source.root).cloned();
@@ -300,6 +325,9 @@ impl NewWorkspace {
             words: Editor::task(words),
             agent,
             agents,
+            profiles,
+            profile: String::new(),
+            choice: Choice::default(),
             tasks: bar.projects.tasks,
             chat_agents: bar.projects.chat_agents.clone(),
             chat: false,
@@ -334,13 +362,37 @@ impl NewWorkspace {
         if card.models {
             card.connection.ask_models(&card.agents, &view.waker());
         }
+        if let Some(profiles) = &card.profiles {
+            card.connection.ask_usage(&profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>(), &view.waker(), false);
+            card.take_profile(profile);
+        }
         card
+    }
+
+    /// Chooses a profile, or the shell: the agent is its, and what it starts
+    /// with its own.
+    fn take_profile(&mut self, id: String) {
+        let Some(profiles) = &self.profiles else { return };
+        let found = profiles.iter().find(|profile| profile.id == id);
+        self.agent = found.map(|profile| profile.agent.name().to_owned()).unwrap_or_default();
+        self.choice = found.map(|profile| Choice { model: profile.model.clone(), effort: profile.effort.clone() }).unwrap_or_default();
+        self.profile = if found.is_some() { id } else { String::new() };
+    }
+
+    fn chosen_profile(&self) -> Option<&Profile> {
+        self.profiles.as_ref()?.iter().find(|profile| profile.id == self.profile)
     }
 
     /// With what was asked for before, and why it came to nothing.
     pub fn again(view: View, bar: &Bar, connection: Connection, order: Order, says: String) -> Self {
         let mut card = Self::open(view, bar, connection, order.source, false, (order.words, order.files));
         (card.agent, card.place, card.says, card.chat) = (order.agent, order.place, Some(says), order.chat);
+        if card.profiles.is_some() {
+            card.take_profile(order.profile);
+            if !order.choice.model.is_empty() {
+                card.choice = order.choice;
+            }
+        }
         card
     }
 
@@ -369,7 +421,15 @@ impl NewWorkspace {
             place: if self.branching() { self.place.clone() } else { Place::Folder },
             task: self.takes_task() && (!self.words.field.value.trim().is_empty() || !self.files.is_empty()),
             chat: self.chat && self.can_chat(),
-            choice: if self.models && !self.agent.is_empty() { self.connection.told(&self.agent) } else { Choice::default() },
+            profile: self.profile.clone(),
+            choice: match self.chosen_profile() {
+                // What differs from the profile's own, both or neither.
+                Some(profile) if self.choice.model != profile.model || self.choice.effort != profile.effort => self.choice.clone(),
+                Some(_) => Choice::default(),
+                None if self.models && !self.agent.is_empty() && self.profiles.is_none() => self.connection.told(&self.agent),
+                None => Choice::default(),
+            },
+            first: self.chosen_profile().map(|profile| super::new_tab::changes_first(profile, &self.choice.model, None)).unwrap_or_default(),
             files: self.paths(),
         }
     }
@@ -404,6 +464,12 @@ impl NewWorkspace {
     fn model_says(&self) -> Option<String> {
         if !self.models || self.agent.is_empty() {
             return None;
+        }
+        if self.profiles.is_some() {
+            let model = &self.choice.model;
+            let model = self.connection.models(&self.agent).and_then(|models| models.iter().find(|m| m.id == *model).map(|m| m.label.clone())).unwrap_or_else(|| model.clone());
+            let says = [model, if self.choice.effort.is_empty() { String::new() } else { effort_label(&self.choice.effort) }];
+            return Some(says.into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")).filter(|said| !said.is_empty());
         }
         let chosen = self.connection.chosen(&self.agent);
         let model = self.connection.models(&self.agent)?.iter().find(|m| m.id == chosen.model)?.label.clone();
@@ -841,6 +907,7 @@ impl NewWorkspace {
                 lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder)]);
                 lines
             }
+            Part::Agent if self.profiles.is_some() => self.profile_menu(),
             Part::Agent => {
                 let offer = |name: &str, says: &str| Line::Choice(says.into(), self.agent == name, Change::Agent(name.into()));
                 let mut lines: Vec<_> = self.agents.iter().map(|name| offer(name, title(name))).collect();
@@ -855,11 +922,10 @@ impl NewWorkspace {
                 let models = self.connection.models(&self.agent).filter(|models| self.models && !self.agent.is_empty() && !models.is_empty());
                 if let Some(models) = models {
                     let chosen = self.connection.chosen(&self.agent);
-                    let set = format!("As Set in {}", title(&self.agent));
-                    lines.extend([Line::Rule, Line::Heading("Model".into()), Line::Choice(set, chosen.model.is_empty(), Change::Model(String::new()))]);
+                    lines.extend([Line::Rule, Line::Heading("Model".into()), Line::Choice("Default".into(), chosen.model.is_empty(), Change::Model(String::new()))]);
                     lines.extend(models.iter().map(|m| Line::Choice(m.label.clone(), m.id == chosen.model, Change::Model(m.id.clone()))));
                     if let Some(model) = models.iter().find(|m| m.id == chosen.model && !m.efforts.is_empty()) {
-                        lines.extend([Line::Rule, Line::Heading("Effort".into()), Line::Choice("As Set".into(), chosen.effort.is_empty(), Change::Effort(String::new()))]);
+                        lines.extend([Line::Rule, Line::Heading("Effort".into()), Line::Choice("Default".into(), chosen.effort.is_empty(), Change::Effort(String::new()))]);
                         lines.extend(model.efforts.iter().map(|level| Line::Choice(effort_label(level), *level == chosen.effort, Change::Effort(level.clone()))));
                     }
                 }
@@ -896,6 +962,43 @@ impl NewWorkspace {
         }
     }
 
+    /// The agent chip's menu where the computer has profiles: each with
+    /// what its plan has left, how it opens, and the model and effort it
+    /// starts with, the profile's own at first.
+    fn profile_menu(&self) -> Vec<Line> {
+        let Some(profiles) = &self.profiles else { return vec![] };
+        let mut lines: Vec<_> = profiles
+            .iter()
+            .map(|profile| {
+                let says = match super::new_tab::left(&self.connection, &profile.id) {
+                    Some(left) => format!("{} — {left}", profile.title),
+                    None => profile.title.clone(),
+                };
+                Line::Choice(says, self.profile == profile.id, Change::Profile(profile.id.clone()))
+            })
+            .collect();
+        lines.push(Line::Choice("Terminal only".into(), self.profile.is_empty(), Change::Profile(String::new())));
+        if self.can_chat() {
+            let chat = self.chat;
+            lines.extend([Line::Rule, Line::Choice("As a Chat".into(), chat, Change::Form(true)), Line::Choice("In a Terminal".into(), !chat, Change::Form(false))]);
+        }
+        let (Some(profile), Some(models)) = (self.chosen_profile(), self.connection.models(&self.agent).filter(|models| self.models && !models.is_empty())) else { return lines };
+        let chosen = &self.choice;
+        lines.extend([Line::Rule, Line::Heading("Model".into())]);
+        // The agent's default: where the profile names a model, it is
+        // changed first, as the start card does.
+        lines.push(Line::Choice("Default".into(), chosen.model.is_empty(), Change::Model(String::new())));
+        lines.extend(models.iter().map(|m| Line::Choice(m.label.clone(), m.id == chosen.model, Change::Model(m.id.clone()))));
+        if let Some(model) = models.iter().find(|m| m.id == chosen.model && !m.efforts.is_empty()) {
+            lines.extend([Line::Rule, Line::Heading("Effort".into())]);
+            if profile.agent != Agent::Antigravity {
+                lines.push(Line::Choice("Default".into(), chosen.effort.is_empty(), Change::Effort(String::new())));
+            }
+            lines.extend(model.efforts.iter().map(|level| Line::Choice(effort_label(level), *level == chosen.effort, Change::Effort(level.clone()))));
+        }
+        lines
+    }
+
     pub fn change(&mut self, view: View, change: Change) {
         self.keep_setup();
         self.says = None;
@@ -917,6 +1020,10 @@ impl NewWorkspace {
                 self.connection.remember_program(&name);
                 self.agent = name;
             }
+            Change::Profile(id) => {
+                self.connection.remember_program(&id);
+                self.take_profile(id);
+            }
             Change::Place(place) => {
                 self.place = place;
                 self.menu = None;
@@ -929,6 +1036,15 @@ impl NewWorkspace {
             Change::Form(chat) => self.chat = chat,
             // Kept for the agent on this computer, beside the agent last
             // chosen: a level the next model has too stays.
+            // Where the computer has profiles, for this start: a level the
+            // next model has too stays, and one with levels starts at its
+            // default.
+            Change::Model(model) if self.profiles.is_some() => {
+                let levels = self.connection.models(&self.agent).and_then(|models| models.iter().find(|m| m.id == model).map(|m| (m.efforts.clone(), m.default.clone()))).unwrap_or_default();
+                let effort = if levels.0.contains(&self.choice.effort) { self.choice.effort.clone() } else { levels.1 };
+                self.choice = Choice { model, effort };
+            }
+            Change::Effort(effort) if self.profiles.is_some() => self.choice.effort = effort,
             Change::Model(model) => {
                 let effort = self.connection.chosen(&self.agent).effort;
                 self.connection.choose(&self.agent, Choice { model, effort });
@@ -1082,6 +1198,18 @@ impl NewWorkspace {
             Part::Project => visible(&self.source.project),
             // The model chosen says enough: the form is in its menu and
             // its tip.
+            // A profile of a name of its own says it.
+            Part::Agent if self.profiles.is_some() => {
+                let name = self.chosen_profile().map(|profile| profile.name.clone()).unwrap_or_default();
+                match (name.is_empty(), self.model_says()) {
+                    (true, Some(model)) => model,
+                    (false, Some(model)) => format!("{name} · {model}"),
+                    _ => {
+                        let named = self.chosen_profile().map_or_else(|| title(&self.agent).to_owned(), |profile| profile.title.clone());
+                        if self.order().chat { format!("{named} as a Chat") } else { named }
+                    }
+                }
+            }
             Part::Agent => match self.model_says() {
                 Some(model) => model,
                 None if self.order().chat => format!("{} as a Chat", title(&self.agent)),
@@ -1615,6 +1743,7 @@ fn branch(base: &Base) -> Item<'_> {
         name: if detached { "Current commit".into() } else { base.name.as_str().into() },
         aside: if detached { base.short.as_str().into() } else { "".into() },
         end: if base.detail == "Local branch" { "".into() } else { base.detail.as_str().into() },
+        ink: None,
         state: None,
     }
 }
@@ -1658,6 +1787,9 @@ mod tests {
             agent: String::new(),
             place: Place::Fresh,
             agents: vec![],
+            profiles: None,
+            profile: String::new(),
+            choice: Choice::default(),
             tasks: names,
             chat_agents: vec![],
             chat: false,
@@ -1791,10 +1923,10 @@ mod tests {
         let opus = model("claude-opus-5-5", "Opus 5.5", &["low", "medium", "high", "xhigh", "max"]);
         card.connection.listed("claude", vec![haiku.clone(), opus.clone()]);
         card.connection.listed("codex", vec![]);
-        assert_eq!(says(&card)[7..], ["—", "# Model", "✓ As Set in Claude Code", "Haiku 5.5", "Opus 5.5"]);
+        assert_eq!(says(&card)[7..], ["—", "# Model", "✓ Default", "Haiku 5.5", "Opus 5.5"]);
         assert_eq!(card.label(Part::Agent), "Claude Code");
         card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: String::new() });
-        assert_eq!(says(&card)[10..], ["✓ Haiku 5.5", "Opus 5.5", "—", "# Effort", "✓ As Set", "Low", "High"]);
+        assert_eq!(says(&card)[10..], ["✓ Haiku 5.5", "Opus 5.5", "—", "# Effort", "✓ Default", "Low", "High"]);
         assert_eq!(card.label(Part::Agent), "Haiku 5.5");
         card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), effort: "high".into() });
         assert_eq!(card.label(Part::Agent), "Haiku 5.5 · High");

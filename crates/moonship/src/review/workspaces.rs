@@ -136,6 +136,26 @@ pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::C
     env.retain(|s| !s.starts_with("SSH_"));
     // A chat: its name is its program, which the Core that opens the
     // Terminal makes `moonship chat`; the first words go with it.
+    // A profile in Moonship's words: the Core that opens the Terminal starts
+    // it as the profile says, told the model and effort chosen here, which
+    // are the profile's from then on, and its first words.
+    if let Some((chat, profile)) = profile_word(agent) {
+        let installed = if chat { crate::chat::agents().contains(&profile.chat_name()) } else { crate::directory::program(profile.name()).is_some() };
+        if !installed {
+            return Err(Issue::Unavailable);
+        }
+        argv = vec![agent.to_owned()];
+        argv.extend(crate::chat::told(choice));
+        if let Some(text) = task {
+            if !valid_task(agent, text) {
+                return Err(Issue::Unavailable);
+            }
+            argv.extend(["--first".to_owned(), text.to_owned()]);
+        }
+        // What the Terminal will not start leaves no workspace behind.
+        crate::profiles::read().start(&argv, None, "").map_err(|_| Issue::Unavailable)?;
+        return Ok((argv, env));
+    }
     if let Some(chat) = crate::chat::named(agent) {
         if !crate::chat::agents().contains(&chat) {
             return Err(Issue::Unavailable);
@@ -166,20 +186,40 @@ pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::C
         if !valid_task(agent, text) {
             return Err(Issue::Unavailable);
         }
-        // A single literal argument, even for flags or subcommand names.
-        // Pi still reads @file after --. Escape that form with a space.
-        match agent {
-            "opencode" => argv.push(format!("--prompt={text}")),
-            crate::directory::ANTIGRAVITY => argv.push(format!("--prompt-interactive={text}")),
-            "pi" if text.starts_with('@') => argv.extend(["--".into(), format!(" {text}")]),
-            _ => argv.extend(["--".into(), text.into()]),
-        }
+        argv.extend(first_words(agent, text));
     }
     Ok((argv, env))
 }
 
+/// The first words of a task as each agent's own program takes them: a
+/// single literal argument, even for flags or subcommand names. Pi still
+/// reads @file after --: that form is escaped with a space.
+pub(crate) fn first_words(agent: &str, text: &str) -> Vec<String> {
+    match agent {
+        "opencode" => vec![format!("--prompt={text}")],
+        crate::directory::ANTIGRAVITY => vec![format!("--prompt-interactive={text}")],
+        "pi" if text.starts_with('@') => vec!["--".into(), format!(" {text}")],
+        _ => vec!["--".into(), text.into()],
+    }
+}
+
+/// A profile named in Moonship's words, `agent:claude@work` or
+/// `chat:claude@work`: whether it is a chat, and its agent. None for any
+/// other word; a chat of an agent's own profile is its chat's name.
+pub(crate) fn profile_word(word: &str) -> Option<(bool, agents::Agent)> {
+    let (chat, id) = match word.split_once(':')? {
+        ("agent", id) => (false, id),
+        ("chat", id) if id.contains('@') => (true, id),
+        _ => return None,
+    };
+    let (name, slug) = id.split_once('@').unwrap_or((id, ""));
+    let agent = agents::OFFERED.into_iter().find(|agent| agent.name() == name || chat && agent.chat_name() == name)?;
+    (!id.contains('@') || crate::profiles::valid_slug(slug)).then_some((chat, agent))
+}
+
 pub(crate) fn valid_task(agent: &str, text: &str) -> bool {
-    (agents::interactive(agent) || crate::chat::named(agent).is_some()) && text.len() <= crate::projects::TASK_LIMIT && !text.contains('\0') && !text.trim().is_empty()
+    let profile = profile_word(agent).is_some_and(|(chat, agent)| chat || agents::interactive(agent.name()));
+    (agents::interactive(agent) || crate::chat::named(agent).is_some() || profile) && text.len() <= crate::projects::TASK_LIMIT && !text.contains('\0') && !text.trim().is_empty()
 }
 
 /// The preview and git use the same rule. Never pass the raw label to Git.

@@ -64,6 +64,9 @@ pub(in super::super) struct Opening {
     /// Words from a review or a file are among them: an Agent takes those,
     /// not the shell that starts it.
     words: Option<Words>,
+    /// The profile it starts, which is the one started last once its
+    /// computer said yes.
+    profile: Option<String>,
 }
 
 impl Opening {
@@ -212,6 +215,7 @@ impl Viewer {
             held: Vec::new(),
             bytes: 0,
             words: None,
+            profile: None,
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
         view.waker().wake_after(SHOW_AFTER + Duration::from_millis(1));
@@ -240,6 +244,16 @@ impl Viewer {
     pub(in super::super) fn begin_opening(&mut self, view: View, label: String, selects: bool) -> mpsc::Sender<Result<u32, String>> {
         let (tx, result) = mpsc::channel();
         self.track_opening(view, label, Launch::Sent { result, selects });
+        tx
+    }
+
+    /// The same for a profile, which counts as the one started last from
+    /// this window once its computer opened it.
+    pub(in super::super) fn begin_opening_profile(&mut self, view: View, label: String, profile: String) -> mpsc::Sender<Result<u32, String>> {
+        let tx = self.begin_opening(view, label, false);
+        if let Some(job) = &mut self.project_actions.opening {
+            job.profile = Some(profile);
+        }
         tx
     }
 
@@ -498,6 +512,9 @@ impl Viewer {
             Launch::Opened(id) => *id,
             Launch::Sent { result, .. } => match result.try_recv() {
                 Ok(Ok(id)) => {
+                    if let Some(profile) = job.profile.take() {
+                        self.started_last.insert(job.route.name().to_owned(), profile);
+                    }
                     job.launch = Launch::Opened(id);
                     self.leave_document();
                     // With no previous terminal the sidebar already displays

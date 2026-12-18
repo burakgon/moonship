@@ -94,6 +94,45 @@ fn stdin_and_a_lost_reply_never_send_the_task_again_after_handoff_or_restore() {
 }
 
 #[test]
+fn a_new_workspace_starts_a_profile_with_its_model_and_first_words_and_keeps_no_task() {
+    let host = Host::new();
+    host.install("bin/claude", RECORD);
+    let (_, id) = host.saved_repo();
+    let file = host.0.join("config/profiles");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "[claude@work]\narguments = --chrome\n").unwrap();
+    // What cannot start leaves no workspace: a profile that is not there,
+    // an agent that is not installed, a model said in no agent's words.
+    for args in [
+        &["--agent", "agent:claude@gone", "--task", "test"][..],
+        &["--agent", "agent:codex", "--task", "test"],
+        &["--agent", "chat:claude@gone", "--task", "test"],
+        &["--agent", "agent:claude@work", "--model", "a b", "--task", "test"],
+    ] {
+        for command in ["create", "share"] {
+            host.fails(&[&["projects", command, &id, "Review"][..], args].concat());
+        }
+    }
+    assert!(!host.0.join("Moonship Workspaces").exists());
+    // The profile as it is set up, the model and effort of this start, and
+    // the first words in the agent's own.
+    for (n, command) in ["create", "share"].into_iter().enumerate() {
+        let reply = host.ok(&["projects", command, &id, &format!("Fix {n}"), "--agent", "agent:claude@work", "--model", "fable", "--effort", "high", "--task", "--fix the build"]);
+        let terminal = integer(&reply, "terminal");
+        assert_eq!(recorded(&host, terminal), "--chrome\0--model\0fable\0--effort\0high\0--\0--fix the build\0");
+    }
+    // Which are the profile's from then on; the Terminals run in it.
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[claude@work]\narguments = --chrome\nmodel = fable\neffort = high\n");
+    let layout = host.ok(&["layout"]);
+    assert_eq!(layout.lines().filter(|line| line.starts_with("profile ") && line.ends_with(" claude@work")).count(), 2, "{layout}");
+    // The first words are not kept for a restore.
+    host.ok(&["shutdown"]);
+    for entry in fs::read_dir(host.0.join("state")).unwrap().flatten() {
+        assert!(!fs::read(entry.path()).unwrap().windows(9).any(|w| w == b"fix the b"), "{entry:?}");
+    }
+}
+
+#[test]
 fn an_invalid_first_message_or_program_never_leaves_a_workspace() {
     let host = Host::new();
     host.install("bin/codex", RECORD);

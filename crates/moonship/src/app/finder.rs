@@ -20,6 +20,15 @@ use desktop::window::{Event, KeyKind, MouseKind, View};
 use std::sync::{Arc, mpsc};
 
 /// Where a row leads.
+/// What Search offers to start: an agent, or one of its profiles.
+pub struct Starts {
+    pub title: String,
+    pub agent: crate::agents::Agent,
+    /// Whether it can be a chat there.
+    pub chat: bool,
+    pub profile: Option<String>,
+}
+
 #[derive(Clone)]
 pub enum Goal {
     /// What a press on its row in the list does.
@@ -33,6 +42,8 @@ pub enum Goal {
     /// An agent to start in the workspace in front: as a chat, or in a
     /// Terminal.
     Agent(crate::agents::Agent, bool),
+    /// The same of a profile, by its id, where the computer has profiles.
+    Profile(String, bool),
     /// A conversation of an agent on the computer it was found on, to go on
     /// with: as a chat, in a Terminal, or as agents open.
     Resume(Connection, Conversation, Option<bool>),
@@ -182,22 +193,27 @@ impl Finder {
         this
     }
 
-    /// The agents of the computer in front, each in its two forms where it
-    /// can be a chat there: "Claude Code as a chat", "Claude Code in a
+    /// The agents of the computer in front, or its profiles where it has
+    /// them, each in its two forms where it can be a chat there, by its
+    /// title: "Claude Code · Work as a chat", "Claude Code · Work in a
     /// Terminal".
-    pub fn with_agents(mut self, agents: &[(crate::agents::Agent, bool)]) -> Self {
+    pub fn with_agents(mut self, agents: &[Starts]) -> Self {
         if matches!(self.scope, Scope::Servers | Scope::Conversations) {
             return self;
         }
-        for &(agent, chat) in agents {
+        for Starts { title, agent, chat, profile } in agents {
+            let agent = *agent;
             for as_chat in [true, false] {
                 if as_chat && !chat {
                     continue;
                 }
-                let name = if as_chat { format!("{} as a chat", agent.title()) } else { format!("{} in a Terminal", agent.title()) };
-                let words = [fold(&name), fold("agent start new tab"), fold(if as_chat { "chat conversation sohbet" } else { "terminal tui" })];
+                let name = if as_chat { format!("{title} as a chat") } else { format!("{title} in a Terminal") };
+                let words = [fold(&name), fold("agent start new tab profile"), fold(if as_chat { "chat conversation sohbet" } else { "terminal tui" })];
                 self.commands.push(Entry {
-                    goal: Goal::Agent(agent, as_chat),
+                    goal: match profile {
+                        Some(id) => Goal::Profile(id.clone(), as_chat),
+                        None => Goal::Agent(agent, as_chat),
+                    },
                     face: Face::Icon(Icon::agent(agent.name())),
                     name,
                     aside: String::new(),
@@ -518,10 +534,11 @@ impl Finder {
             name: entry.name.as_str().into(),
             aside: entry.aside.as_str().into(),
             end: entry.end.as_str().into(),
+            ink: None,
             state: theme.and_then(|(theme, step)| entry.state.icon(entry.inferred, step, theme)),
         };
         match self.rows[at] {
-            Row::Head(name) => Item { face: Face::None, name: name.into(), aside: "".into(), end: "".into(), state: None },
+            Row::Head(name) => Item { face: Face::None, name: name.into(), aside: "".into(), end: "".into(), ink: None, state: None },
             Row::Place(at) => entry(&self.places[at]),
             Row::Command(at) => entry(&self.commands[at]),
             Row::Conversation(at) => entry(&self.talks[at]),
@@ -531,12 +548,12 @@ impl Finder {
                     let end = if computer == "local" { String::new() } else { computer.to_owned() };
                     (format!("localhost:{}", server.port), server.runtime, end)
                 });
-                Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), state: None }
+                Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), ink: None, state: None }
             }
             Row::File(at) => {
                 let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(at)).map_or("", String::as_str);
                 let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-                Item { face: Face::Icon(Icon::File), name: name.into(), aside: folder.into(), end: "".into(), state: None }
+                Item { face: Face::Icon(Icon::File), name: name.into(), aside: folder.into(), end: "".into(), ink: None, state: None }
             }
         }
     }
@@ -741,12 +758,12 @@ fn aliases(command: Command) -> &'static str {
 }
 
 #[cfg(target_os = "linux")]
-fn shortcut(key: &str, held: usize) -> String {
+pub(super) fn shortcut(key: &str, held: usize) -> String {
     desktop::window::shortcut_label(key, held)
 }
 
 #[cfg(target_os = "macos")]
-fn shortcut(key: &str, held: usize) -> String {
+pub(super) fn shortcut(key: &str, held: usize) -> String {
     use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
     if key.is_empty() {
         return String::new();
