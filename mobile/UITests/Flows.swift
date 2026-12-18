@@ -4876,10 +4876,21 @@ final class Flows: XCTestCase {
         // The profile's own from now on.
         button("workspace-new-tab").tap()
         XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "Haiku 5.5 · Low"), app.debugDescription)
-        // Back to the agent's own choice.
+        // Back to the agent's own choice, refused for its arguments: the
+        // profile keeps its model.
         button("new-tab-options-claude@work").tap()
         choose("new-tab-model", "Default")
         XCTAssertFalse(element("new-tab-effort").exists)
+        let again = element("new-tab-arguments")
+        again.tap()
+        again.typeText("--resume x")
+        button("new-tab-start").tap()
+        XCTAssertTrue(element("new-tab-refusal").waitForExistence(timeout: 15), app.debugDescription)
+        app.navigationBars["Claude Code · Work"].buttons.firstMatch.tap()
+        XCTAssertTrue(holds(element("new-tab-profile-claude@work"), "Haiku 5.5 · Low"), app.debugDescription)
+        // And then said: the start alone takes it back.
+        button("new-tab-options-claude@work").tap()
+        choose("new-tab-model", "Default")
         button("new-tab-start").tap()
         XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(computer("grep work-home ~/started | tail -1 | grep -q -e --model -e --effort || echo found=neither", shows: "found=neither"))

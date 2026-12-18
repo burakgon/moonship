@@ -377,7 +377,7 @@ struct NewTabOptions: View {
     }
 
     private func begin() {
-        let start = AgentStarts.options(
+        let words = AgentStarts.options(
             profile, chat: chat && host.canChat(profile.agent), chosen: chosen, models: hasModels,
             arguments: takesArguments ? arguments : "")
         let folder = host.selectedTerminal?.workspaceFolder ?? ""
@@ -385,15 +385,7 @@ struct NewTabOptions: View {
         refusal = nil
         Task {
             do {
-                // Back to the agent's own choice: the profile forgets its
-                // effort, then its model, each answered before the next.
-                for words in start.sets {
-                    guard case .text(let text) = try await host.request(.profiles(words)) else {
-                        throw BridgeFailure.malformed
-                    }
-                    if let list = AgentProfile.list(reading: text) { host.projects.profiles = list }
-                }
-                let reply = try await host.request(.open(start.words, folder))
+                let reply = try await host.request(.open(words, folder))
                 // What was chosen is the profile's own from now on.
                 host.projects.refresh(on: host)
                 if case .opened(let id) = reply { host.selectOpened(id) }

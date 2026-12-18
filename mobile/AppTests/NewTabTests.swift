@@ -121,50 +121,40 @@ import Testing
     @Test func theOptionsSendTheModelAndEffortOnlyWhereThePersonChangedThem() {
         let own = AgentStarts.own(work, models: true)
         #expect(own == ModelSelection(id: "claude-haiku-5-5", effort: "high"))
+        func words(_ profile: AgentProfile, chat: Bool = false, _ chosen: ModelSelection, models: Bool = true, _ line: String = "") -> [String] {
+            AgentStarts.options(profile, chat: chat, chosen: chosen, models: models, arguments: line)
+        }
         // Unchanged: the profile's own are used.
-        #expect(
-            AgentStarts.options(work, chat: false, chosen: own, models: true, arguments: "  ")
-                == AgentStart(words: ["agent:claude@work"]))
+        #expect(words(work, own, "  ") == ["agent:claude@work"])
         // Another model: both words, or the model alone at Default effort.
         #expect(
-            AgentStarts.options(
-                work, chat: false, chosen: ModelSelection(id: "claude-opus-5-5", effort: "max"), models: true,
-                arguments: ""
-            ).words == ["agent:claude@work", "--model", "claude-opus-5-5", "--effort", "max"])
+            words(work, ModelSelection(id: "claude-opus-5-5", effort: "max"))
+                == ["agent:claude@work", "--model", "claude-opus-5-5", "--effort", "max"])
         #expect(
-            AgentStarts.options(
-                work, chat: true, chosen: ModelSelection(id: "claude-opus-5-5"), models: true, arguments: ""
-            ).words == ["chat:claude@work", "--model", "claude-opus-5-5"])
+            words(work, chat: true, ModelSelection(id: "claude-opus-5-5"))
+                == ["chat:claude@work", "--model", "claude-opus-5-5"])
         // Only the effort changed: both are said.
         #expect(
-            AgentStarts.options(
-                work, chat: false, chosen: ModelSelection(id: "claude-haiku-5-5", effort: "low"), models: true,
-                arguments: ""
-            ).words == ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "low"])
-        // Back to Default: the profile forgets its effort, then its model.
-        let back = AgentStarts.options(work, chat: false, chosen: ModelSelection(), models: true, arguments: "")
-        #expect(back.sets == [["set", "claude@work", "effort", ""], ["set", "claude@work", "model", ""]])
-        #expect(back.words == ["agent:claude@work"])
-        // A profile that names no model: an effort alone is forgotten.
+            words(work, ModelSelection(id: "claude-haiku-5-5", effort: "low"))
+                == ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "low"])
+        // Back to Default: said by the start itself, an empty model and no effort.
+        let back = words(work, ModelSelection())
+        #expect(back == ["agent:claude@work", "--model", ""])
+        #expect(words(work, chat: true, ModelSelection()) == ["chat:claude@work", "--model", ""])
+        // A profile that names no model, left at Default: no word; an effort alone is forgotten.
         let plain = AgentProfile(id: "codex", agent: "codex", effort: "high")
-        #expect(AgentStarts.options(plain, chat: false, chosen: ModelSelection(), models: true, arguments: "")
-            == AgentStart(words: ["agent:codex"]))
-        // An agent that has no models: the effort alone.
+        #expect(words(plain, ModelSelection()) == ["agent:codex"])
+        // An agent that has efforts but no models.
         #expect(
-            AgentStarts.options(
-                AgentProfile(id: "pi", agent: "pi"), chat: false, chosen: ModelSelection(effort: "high"),
-                models: false, arguments: ""
-            ).words == ["agent:pi", "--effort", "high"])
+            words(AgentProfile(id: "pi", agent: "pi"), ModelSelection(effort: "high"), models: false)
+                == ["agent:pi", "--model", "", "--effort", "high"])
         // Arguments as one line, as typed; a chat takes them with Claude Code alone.
-        #expect(
-            AgentStarts.options(work, chat: false, chosen: own, models: true, arguments: " --add-dir '/a b' ").words
-                == ["agent:claude@work", "--arguments", "--add-dir '/a b'"])
-        #expect(
-            AgentStarts.options(work, chat: true, chosen: own, models: true, arguments: "--add-dir x").words
-                == ["chat:claude@work", "--arguments", "--add-dir x"])
-        #expect(
-            AgentStarts.options(agyWork, chat: true, chosen: ModelSelection(), models: true, arguments: "--x").words
-                == ["chat:antigravity@work"])
+        #expect(words(work, own, " --add-dir '/a b' ") == ["agent:claude@work", "--arguments", "--add-dir '/a b'"])
+        #expect(words(work, chat: true, own, "--add-dir x") == ["chat:claude@work", "--arguments", "--add-dir x"])
+        #expect(words(agyWork, chat: true, ModelSelection(), "--x") == ["chat:antigravity@work"])
+        // Where a workspace is made: the same words after the agent.
+        #expect(AgentStarts.choice(work, chosen: ModelSelection(id: "claude-opus-5-5"), models: true) == ["--model", "claude-opus-5-5"])
+        #expect(AgentStarts.choice(work, chosen: own, models: true) == [])
     }
 
     @Test func aTerminalOfAnotherProfileIsCalledByItsTitleWhereItsMakersNameWouldBe() {

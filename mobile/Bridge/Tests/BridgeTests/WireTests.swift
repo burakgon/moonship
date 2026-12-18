@@ -199,6 +199,16 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     usage.string("claude@work")
     usage.u32(0)
     #expect(try Request.usage("claude@work", fresh: false).encode() == frame(usage.data))
+    // Back to the agent's own model: an empty word, a string of length 0,
+    // among those of `open` and of a workspace's start.
+    var open = Writer()
+    open.tag(1)
+    open.u32(3)
+    for word in ["agent:claude@work", "--model", ""] { open.string(word) }
+    open.string("/w")
+    open.u32(0)
+    #expect(try Request.open(["agent:claude@work", "--model", ""], "/w").encode() == frame(open.data))
+    #expect(open.data.suffix(14) == Data([0, 0, 0, 0, 2, 0, 0, 0]) + Data("/w".utf8) + Data([0, 0, 0, 0]))
 }
 
 @Test func aComputersListCarriesItsProfilesAndOneOfBeforeNone() throws {

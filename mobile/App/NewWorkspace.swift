@@ -40,7 +40,7 @@ struct StartOrder {
     /// The profile `agent` names (0.25), and what its start says of the
     /// model and effort: `--model M --effort E`, and what is cleared first.
     var profile: AgentProfile?
-    var choice = AgentStart(words: [])
+    var choice = [String]()
     let place: StartPlace
     /// The computer takes a first message for an agent.
     let tasks: Bool
@@ -167,10 +167,6 @@ extension Fleet {
         let before = (focused, current?.selected, compactColumn)
         Task {
             do {
-                // Back to the agent's own model: the profile forgets its own first.
-                for words in order.choice.sets {
-                    guard case .text = try await host.request(.profiles(words)) else { throw BridgeFailure.malformed }
-                }
                 let made = try await make(order, on: host, bridge: bridge)
                 guard host.bridge === bridge else { throw WorkspaceIssue.check }
                 start.made = made.terminal
@@ -227,7 +223,7 @@ extension Fleet {
         return try await attempt(order, on: host) { name in
             try await bridge.start(
                 from: order.source, name: name, base: key, latest: order.tasks, agent: order.program,
-                task: order.task ? order.words : nil, choice: order.choice.words)
+                task: order.task ? order.words : nil, choice: order.choice)
         }
     }
 
@@ -235,7 +231,7 @@ extension Fleet {
         try await attempt(order, on: host) { name in
             try await bridge.start(
                 from: order.source, name: name, base: nil, latest: false, agent: order.program,
-                task: order.task ? order.words : nil, choice: order.choice.words)
+                task: order.task ? order.words : nil, choice: order.choice)
         }
     }
 
@@ -422,11 +418,8 @@ struct NewWorkspaceSheet: View {
         // changed here, as the options of "+" say them.
         if let profile {
             order.profile = profile
-            var start = AgentStarts.options(
-                profile, chat: order.chat, chosen: choice, models: computer.modelLists[program].map { !$0.isEmpty } ?? true,
-                arguments: "")
-            start.words.removeFirst()
-            order.choice = start
+            order.choice = AgentStarts.choice(
+                profile, chosen: choice, models: computer.modelLists[program].map { !$0.isEmpty } ?? true)
         }
         draft.words = ""
         draft.problem = nil
@@ -508,7 +501,10 @@ struct NewWorkspaceSheet: View {
                     let next = ModelSelection(id: id, effort: chosen.effort)
                     draft.model = models.contains { $0.id == id } ? next.validated(with: models) : ModelSelection(id: id)
                 })) {
-                    Text("Default").tag("")
+                    // A workspace's start cannot say "the agent's own" yet
+                    // (`projects create … --model ""` is refused): Default
+                    // only where the profile names no model.
+                    if profile?.model.isEmpty != false { Text("Default").tag("") }
                     ForEach(models) { Text(verbatim: $0.title).tag($0.id) }
                     if !chosen.id.isEmpty, !models.contains(where: { $0.id == chosen.id }) {
                         Text(verbatim: chosen.id).tag(chosen.id)

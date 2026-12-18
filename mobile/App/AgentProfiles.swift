@@ -181,14 +181,6 @@ enum EffortWords {
     }
 }
 
-/// What a start of an agent sends its computer.
-struct AgentStart: Equatable {
-    /// `profiles` words sent first, each answered before the next.
-    var sets: [[String]] = []
-    /// The words of `open`.
-    var words: [String]
-}
-
 enum AgentStarts {
     /// The word a profile is started with: `chat:antigravity@work` as a
     /// chat, else `agent:agy@work`.
@@ -215,27 +207,28 @@ enum AgentStarts {
         ModelSelection(id: profile.model, effort: profile.model.isEmpty && models ? "" : profile.effort)
     }
 
-    /// Start from the options: the model and effort only where the person
-    /// changed one of them there (both then, or the model alone where the
-    /// effort is Default), and back to the agent's own choice by clearing
-    /// the profile's first.
+    /// The words of `open` for a start from the options: the model and
+    /// effort only where the person changed one of them there (both then,
+    /// or the model alone where the effort is Default). Back to the agent's
+    /// own choice is `--model ""`: the computer starts it with neither, and
+    /// the profile forgets both once the Terminal is there.
     static func options(
         _ profile: AgentProfile, chat: Bool, chosen: ModelSelection, models: Bool, arguments: String
-    ) -> AgentStart {
-        var start = AgentStart(words: [program(profile, chat: chat)])
-        if chosen != own(profile, models: models) {
-            if !chosen.id.isEmpty {
-                start.words += ["--model", chosen.id]
-                if !chosen.effort.isEmpty { start.words += ["--effort", chosen.effort] }
-            } else if !profile.model.isEmpty {
-                start.sets = [["set", profile.id, "effort", ""], ["set", profile.id, "model", ""]]
-            } else if !models, !chosen.effort.isEmpty {
-                start.words += ["--effort", chosen.effort]
-            }
-        }
+    ) -> [String] {
+        var words = [program(profile, chat: chat)] + choice(profile, chosen: chosen, models: models)
         let line = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !line.isEmpty, !chat || profile.agent == "claude" { start.words += ["--arguments", line] }
-        return start
+        if !line.isEmpty, !chat || profile.agent == "claude" { words += ["--arguments", line] }
+        return words
+    }
+
+    /// What a start says of the model and effort: nothing where they are
+    /// the profile's own.
+    static func choice(_ profile: AgentProfile, chosen: ModelSelection, models: Bool) -> [String] {
+        guard chosen != own(profile, models: models) else { return [] }
+        if !chosen.id.isEmpty { return ["--model", chosen.id] + (chosen.effort.isEmpty ? [] : ["--effort", chosen.effort]) }
+        // An agent that has efforts but no models.
+        if !models, !chosen.effort.isEmpty { return ["--model", "", "--effort", chosen.effort] }
+        return profile.model.isEmpty ? [] : ["--model", ""]
     }
 }
 
