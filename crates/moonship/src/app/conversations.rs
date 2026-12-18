@@ -19,6 +19,9 @@ pub struct Conversation {
     pub running: bool,
     /// The Terminal of that computer it is open in.
     pub terminal: Option<u32>,
+    /// The profile that keeps it, where that is not in its agent's usual
+    /// home: `claude@work`. It goes on through it.
+    pub profile: String,
 }
 
 impl Conversation {
@@ -101,6 +104,7 @@ pub fn read(body: &str) -> Option<Vec<Conversation>> {
             chat: row.flag("chat"),
             running: row.flag("running"),
             terminal,
+            profile: text("profile").unwrap_or_default(),
         })
     });
     Some(rows.collect())
@@ -115,8 +119,11 @@ mod tests {
         let body = r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"Fix \"it\" 🚀","folder":"/w","used":5,"chat":true,"running":true,"terminal":3,"later":1},{"agent":"codex","id":"b","title":"","folder":"/w","used":4},{"agent":"codex","id":"c","title":"Bad\u001b[2J","folder":"/w","used":4},{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}]}"#;
         let rows = read(body).unwrap();
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3) });
+        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new() });
         assert!(!rows[0].elsewhere() && !rows[1].chat && !rows[1].running && rows[1].terminal.is_none());
+        // One another account keeps is told with its profile.
+        let theirs = read(r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"x","folder":"/w","used":5,"profile":"claude@work"}]}"#).unwrap();
+        assert_eq!(theirs[0].profile, "claude@work");
         assert_eq!(read(r#"{"version":2,"conversations":[]}"#), None);
     }
 }

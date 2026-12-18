@@ -26,7 +26,8 @@ impl Viewer {
             folders.push(front.root.clone());
             folders
         });
-        Belongs { here: here.unwrap_or_default(), projects }
+        let profiles = bar.projects.profiles.iter().flatten().map(|profile| (profile.id.clone(), profile.title.clone())).collect();
+        Belongs { here: here.unwrap_or_default(), projects, profiles }
     }
 
     /// Whether it goes on as a chat: its computer says it can, and it is

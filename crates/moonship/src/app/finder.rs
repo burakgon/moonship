@@ -64,6 +64,9 @@ pub enum Scope {
 pub struct Belongs {
     pub here: Vec<String>,
     pub projects: Vec<(String, String)>,
+    /// The profiles of that computer by their ids, each with its title: a
+    /// conversation another account keeps is named by it.
+    pub profiles: Vec<(String, String)>,
 }
 
 impl Belongs {
@@ -309,7 +312,7 @@ impl Finder {
         self.talks_here = here.len();
         let belongs = &self.belongs;
         let entry = |c: &Conversation, other: bool| {
-            let agent = crate::conversations::title(&c.agent);
+            let agent = belongs.profiles.iter().find(|(id, _)| *id == c.profile).map_or(crate::conversations::title(&c.agent), |(_, title)| title.as_str());
             let project = belongs.project(&c.folder);
             let end = match (c.terminal, c.elsewhere()) {
                 (Some(_), _) => "Open".to_owned(),
@@ -828,7 +831,7 @@ mod tests {
 
     fn talk(title: &str, agent: &str, folder: &str, terminal: Option<u32>, running: bool) -> Conversation {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, chat: true, running, terminal }
+        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, chat: true, running, terminal, profile: String::new() }
     }
 
     /// The conversations of a computer, newest first, with the project
@@ -850,7 +853,7 @@ mod tests {
             talk("Smaller previews", "antigravity", "/w/orbits", None, false),
         ];
         told.rows.extend((1..=8).map(|n| talk(&format!("Picker step {n}"), "claude", "/w/atlas", None, false)));
-        let belongs = Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())] };
+        let belongs = Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())], ..Default::default() };
         finder.belong(belongs);
         finder = finder.with_conversations(told);
         finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
@@ -883,6 +886,30 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_another_account_keeps_is_named_by_its_profile_and_found_by_it() {
+        let listed = |typed: &str, profiles: Vec<(String, String)>| {
+            let mut finder = finder("");
+            finder.scope = Scope::Conversations;
+            finder.places.clear();
+            finder.commands.clear();
+            let mut told = Conversations::default();
+            told.rows = vec![talk("Mine", "claude", "/w/orbit", None, false), talk("Theirs", "claude", "/w/orbit", None, false), talk("Elsewhere", "claude", "/w/atlas", None, false)];
+            told.rows[1].profile = "claude@work".into();
+            told.rows[2].profile = "claude@work".into();
+            finder.belong(Belongs { here: vec!["/w/orbit".into()], profiles, ..Default::default() });
+            finder = finder.with_conversations(told);
+            finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
+            finder.find();
+            shown(&finder)
+        };
+        let work = || vec![("claude@work".to_owned(), "Claude Code · Work".to_owned())];
+        assert_eq!(listed("", work()), ["Mine | Claude Code | 3h", "Theirs | Claude Code · Work | 3h", "Other projects |  | ", "Elsewhere | Claude Code · Work · atlas | 3h"]);
+        assert_eq!(listed("work", work()), ["Theirs | Claude Code · Work | 3h", "Other projects |  | ", "Elsewhere | Claude Code · Work · atlas | 3h"]);
+        // A profile its computer does not list: by its agent's name.
+        assert_eq!(listed("", vec![])[1], "Theirs | Claude Code | 3h");
+    }
+
+    #[test]
     fn a_list_of_projects_that_comes_late_puts_the_conversations_where_they_belong() {
         let mut finder = talking("", Scope::Conversations);
         // Nothing was known of the projects when they were read.
@@ -891,7 +918,7 @@ mod tests {
         assert_eq!(found[..2], ["Flaky bridge test | Claude Code · crates | Open", "Picker drawing | Claude Code · atlas | 3h"]);
         // The user went to the second one.
         finder.list.follow(1);
-        let belongs = || Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())] };
+        let belongs = || Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())], ..Default::default() };
         assert!(finder.belong(belongs()));
         assert_eq!(shown(&finder)[..4], shown(&talking("", Scope::Conversations))[..4]);
         assert_eq!(finder.item(finder.list.went_to().unwrap(), None).name, "Picker drawing");
