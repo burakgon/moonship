@@ -327,8 +327,9 @@ internal fun Fleet.again(item: Starting) {
     if (form.chats) form.chosen = order.chat
     order.profile?.let { profile ->
         val models = host.modelLists[profile.agent]
-        if (order.choice.isNotEmpty()) form.model = ModelPick(order.choice.getOrNull(1).orEmpty(), order.choice.getOrNull(3).orEmpty())
-            .let { if (models != null) it.validate(models).takeIf { pick -> pick.id.isNotEmpty() } ?: it else it }
+        fun said(word: String) = order.choice.indexOf(word).takeIf { it >= 0 }?.let { order.choice.getOrNull(it + 1) }
+        if (order.choice.isNotEmpty()) form.model = ModelPick(said("--model") ?: profile.model, said("--effort").orEmpty())
+            .let { if (models != null && it.id.isNotEmpty()) it.validate(models).takeIf { pick -> pick.id.isNotEmpty() } ?: it else it }
     }
     form.place = order.place
     form.says = (item.state as? Starting.State.Failed)?.reason
@@ -472,8 +473,7 @@ private fun AgentChip(form: StartForm) {
     }
 }
 
-/** A profile's model and effort, beginning at its own. Default only where the profile names no model: a workspace's start
- * cannot take a model back to the agent's own choice (`projects create` refuses an empty model); "+" can. */
+/** A profile's model and effort, beginning at its own; Default takes it back to the agent's own choice (`--model ""`). */
 @Composable
 private fun ModelChips(form: StartForm) {
     val profile = form.profile ?: return
@@ -485,15 +485,17 @@ private fun ModelChips(form: StartForm) {
         { Glyph(G.Bot, tint = ink.muted, size = 15.dp) }) { close ->
         @Composable fun item(name: String, id: String, tag: String) = DropdownMenuItem(text = { Text(name) },
             trailingIcon = { if (chosen.id == id) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
-            modifier = Modifier.testTag(tag), onClick = { close(); form.says = null; form.model = AgentStarts.pick(models, chosen, id) })
-        if (profile.model.isEmpty()) item(default, "", "new-model-default")
+            modifier = Modifier.testTag(tag), onClick = { close(); form.says = null; form.model = AgentStarts.pick(models, chosen, id, profile.program) })
+        item(default, "", "new-model-default")
         for (model in models) item(model.title, model.id, "new-model-" + model.id)
         if (profile.model.isNotEmpty() && models.none { it.id == profile.model }) item(profile.model, profile.model, "new-model-" + profile.model)
     }
-    val levels = models.firstOrNull { it.id == chosen.id }?.efforts.orEmpty()
+    val model = models.firstOrNull { it.id == chosen.id }
+    val levels = model?.efforts.orEmpty()
+    val none = if (AgentStarts.effortDefault(profile.program, model)) listOf("" to "default") else emptyList()
     if (levels.isNotEmpty()) Chip(if (chosen.effort.isEmpty()) default else effortName(chosen.effort), "new-effort", true,
         { Glyph(G.Activity, tint = ink.muted, size = 15.dp) }) { close ->
-        for ((level, tag) in listOf("" to "default") + levels.map { it to it }) DropdownMenuItem(
+        for ((level, tag) in none + levels.map { it to it }) DropdownMenuItem(
             text = { Text(if (level.isEmpty()) default else effortName(level)) },
             trailingIcon = { if (chosen.effort == level) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
             modifier = Modifier.testTag("new-effort-$tag"), onClick = { close(); form.says = null; form.model = chosen.copy(effort = level) })

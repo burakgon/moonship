@@ -103,10 +103,6 @@ private fun words(): Words {
     return { id, values -> context.getString(id, *values) }
 }
 
-/** Large text: a row's second line stands as two, so that the plan's words are never cut. */
-@Composable
-private fun large() = LocalDensity.current.fontScale >= 1.3f
-
 @Composable
 private fun NewTabList(fleet: Fleet, sheet: NewTab, chat: Boolean, form: (Boolean) -> Unit) {
     val host = sheet.host
@@ -182,28 +178,34 @@ private fun FormControl(label: String, tag: String, chat: Boolean, enabled: Bool
     }
 }
 
-/** A profile: its mark and title, what it starts with and what its plan has left, and its options at the end. A reading
- * that comes later moves nothing: the row is as high with words under it as without. */
+/** A profile: its mark and title, what its plan has left and what it starts with under it, and its options at the end. A
+ * reading that comes later moves nothing: an agent whose plan is asked keeps its second line, blank until then; one whose
+ * plan is never asked and that names no model has none, its name centred in a row of the same height. */
 @Composable
 private fun ProfileRow(host: Computer, profile: AgentProfile, say: Words, press: () -> Unit, options: () -> Unit) {
     val model = host.startsWith(profile)
     val plan = PlanWords.row(host.plans[profile.id], say)
     val label = t(R.string.new_tab_options, profile.title)
-    val value = listOf(model, plan?.first.orEmpty()).filter { it.isNotEmpty() }.joinToString(", ")
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+    val value = listOf(plan?.first.orEmpty(), model).filter { it.isNotEmpty() }.joinToString(", ")
+    val second = AgentStarts.secondLine(profile)
+    // Every row as tall as one with two lines, whether it has a second line or not.
+    val tall = with(LocalDensity.current) { (NAME.lineHeight.toDp() + LINE.lineHeight.toDp()) } + 12.dp
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = maxOf(60.dp, tall)), verticalAlignment = Alignment.CenterVertically) {
+        // Said as one: its name, then what its plan has left and what it starts with. Each part has a tag for the flows alone.
         Row(Modifier.weight(1f).fillMaxHeight().testTag("new-tab-profile-" + profile.id).clickable(role = Role.Button, onClick = press)
-            .clearAndSetSemantics {
+            .semantics(mergeDescendants = true) {
                 contentDescription = profile.title
                 stateDescription = value
                 role = Role.Button
                 onClick { press(); true }
             }.padding(start = 20.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { MakerMark(profile.program, 20.dp, ink.muted) }
+            Box(Modifier.width(30.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) { MakerMark(profile.program, 20.dp, ink.muted) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(profile.title, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, color = ink.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                SecondLine(model, plan)
+                Box(Modifier.testTag("new-tab-name-" + profile.id).clearAndSetSemantics {}) {
+                    Text(profile.title, style = NAME, fontWeight = FontWeight.Medium, color = ink.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (second) SecondLine(profile.id, plan, model)
             }
         }
         Box(Modifier.width(44.dp).fillMaxHeight().clickable(role = Role.Button, onClick = options)
@@ -214,20 +216,21 @@ private fun ProfileRow(host: Computer, profile: AgentProfile, say: Words, press:
     }
 }
 
-/** What a profile starts with at the line's start, what its plan has left at its end; the model gives way, never the plan.
- * Laid out also while empty, so that words that come later move nothing. */
+private val NAME = TextStyle(fontSize = 16.sp, lineHeight = 21.sp)
+private val LINE = TextStyle(fontSize = 14.sp, lineHeight = 19.sp)
+
+/** Under the name: what the plan has left in its ink, then what the profile starts with in the second ink. The model gives
+ * way, never the plan. Laid out also while empty, so that words that come later move nothing. */
 @Composable
-private fun SecondLine(model: String, plan: Pair<String, PlanInk>?) {
-    val style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp)
-    if (large()) {
-        Text(model.ifEmpty { " " }, style = style, color = ink.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(plan?.first ?: " ", style = style, color = plan?.second?.color ?: ink.muted, maxLines = 2)
-        return
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(model.ifEmpty { " " }, Modifier.weight(1f), style = style, color = ink.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (plan != null) Text(plan.first, Modifier.padding(start = 8.dp), style = style, color = plan.second.color, maxLines = 1,
-            softWrap = false)
+private fun SecondLine(id: String, plan: Pair<String, PlanInk>?, model: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        if (plan != null) Box(Modifier.testTag("new-tab-plan-$id").clearAndSetSemantics {}) {
+            Text(plan.first, style = LINE, color = plan.second.color, maxLines = 2)
+        }
+        val starts = if (plan != null && model.isNotEmpty()) " · $model" else model
+        Box(Modifier.weight(1f, fill = false).then(if (model.isEmpty()) Modifier else Modifier.testTag("new-tab-starts-$id")).clearAndSetSemantics {}) {
+            Text(starts.ifEmpty { if (plan == null) " " else "" }, style = LINE, color = ink.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -263,16 +266,17 @@ private fun StartOptionsPage(fleet: Fleet, sheet: NewTab, page: StartOptions) {
                         close(); page.chosen = AgentStarts.pick(models, chosen, "")
                     }
                     for (model in models) Item(model.title, chosen.id == model.id, "new-tab-model-" + model.id) {
-                        close(); page.chosen = AgentStarts.pick(models, chosen, model.id)
+                        close(); page.chosen = AgentStarts.pick(models, chosen, model.id, program)
                     }
                     if (profile.model.isNotEmpty() && models.none { it.id == profile.model }) Item(profile.model,
                         chosen.id == profile.model, "new-tab-model-" + profile.model) { close(); page.chosen = ModelPick(profile.model) }
                 }
             }
-            val levels = models.firstOrNull { it.id == chosen.id }?.efforts.orEmpty()
+            val model = models.firstOrNull { it.id == chosen.id }
+            val levels = model?.efforts.orEmpty()
             if (levels.isNotEmpty()) Setting(t(R.string.new_tab_effort)) {
                 Picker(if (chosen.effort.isEmpty()) t(R.string.new_tab_default) else effortName(chosen.effort), "new-tab-effort") { close ->
-                    Item(t(R.string.new_tab_default), chosen.effort.isEmpty(), "new-tab-effort-default") {
+                    if (AgentStarts.effortDefault(program, model)) Item(t(R.string.new_tab_default), chosen.effort.isEmpty(), "new-tab-effort-default") {
                         close(); page.chosen = chosen.copy(effort = "")
                     }
                     for (level in levels) Item(effortName(level), chosen.effort == level, "new-tab-effort-$level") {

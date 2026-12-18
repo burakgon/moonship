@@ -145,9 +145,29 @@ internal object AgentStarts {
             if (line.isEmpty() || !takesArguments(profile, chat)) emptyList() else listOf("--arguments", line)
     }
 
-    /** The model, and the effort that goes with it, once the person chose [id]: the rule of where a workspace is made. */
-    fun pick(models: List<AgentModel>, chosen: ModelPick, id: String) =
-        if (models.any { it.id == id }) ModelPick(id, chosen.effort).validate(models) else ModelPick(id)
+    /** The model, and the effort that goes with it, once the person chose [id]: the effort chosen where that model has it,
+     * else Default. Antigravity names each level of a model as a model of its own, so one level is always said there: the
+     * model's own, else its first (as the window's options do). */
+    fun pick(models: List<AgentModel>, chosen: ModelPick, id: String, agent: AgentProgram? = null): ModelPick {
+        val model = models.firstOrNull { it.id == id } ?: return ModelPick(id)
+        if (agent != AgentProgram.Antigravity || model.efforts.isEmpty() || chosen.effort in model.efforts)
+            return ModelPick(id, chosen.effort).validate(models)
+        return ModelPick(id, model.standard.takeIf { it in model.efforts } ?: model.efforts.first())
+    }
+
+    /** Whether the Effort menu begins with Default: not for a model of Antigravity's that has levels. */
+    fun effortDefault(agent: AgentProgram, model: AgentModel?) = agent != AgentProgram.Antigravity || model?.efforts.isNullOrEmpty()
+
+    /** What a profile starts with, `Haiku 5.5 · Low`: the model's id as it is until [models] names it, so that nothing
+     * changes place when that list comes; nothing where it names no model. */
+    fun startsWith(profile: AgentProfile, models: List<AgentModel>?): String {
+        if (profile.model.isEmpty()) return ""
+        val model = models?.firstOrNull { it.id == profile.model }?.title ?: profile.model
+        return (listOf(model) + listOfNotNull(profile.effort.takeIf { it.isNotEmpty() }?.let(::effortName))).joinToString(" · ")
+    }
+
+    /** Whether a profile's row has a second line: where its plan is asked, or it names a model. */
+    fun secondLine(profile: AgentProfile) = profile.program in PLANNED || profile.model.isNotEmpty()
 }
 
 /** The profiles "+" offers: of the agents installed there, in the computer's order; none from a computer of before them. */
@@ -204,11 +224,7 @@ private suspend fun Computer.said(request: Request): String? = try {
 }
 
 /** What a profile starts with, as the models list calls them: nothing where it names no model, or until the list is here. */
-internal fun Computer.startsWith(profile: AgentProfile): String {
-    if (profile.model.isEmpty()) return ""
-    val model = modelLists[profile.agent]?.firstOrNull { it.id == profile.model } ?: return ""
-    return (listOf(model.title) + listOfNotNull(profile.effort.takeIf { it.isNotEmpty() }?.let(::effortName))).joinToString(" · ")
-}
+internal fun Computer.startsWith(profile: AgentProfile) = AgentStarts.startsWith(profile, modelLists[profile.agent])
 
 /** The title of each profile a Terminal was started through, where the Sidebar names one: as the list has it, else the
  * id's name part. */

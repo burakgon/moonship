@@ -42,6 +42,7 @@ import androidx.compose.ui.test.hasTestTag
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import kotlin.math.abs
 import androidx.compose.ui.test.assertIsEnabled
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1777,10 +1778,13 @@ internal class ShotsTest : ProjectClient() {
         openMain()
         val host = ui.runOnUiThread { fleet.saved.first() }
         waitFor("its profiles", 20_000) {
-            host.agentProfiles?.map { it.id }?.toSet() == setOf("claude", "claude@work", "codex")
+            host.agentProfiles?.map { it.id }?.toSet() == setOf("claude", "claude@work", "codex", "pi")
         }
         return host
     }
+
+    /** Where a part of a row is, in the tree the flows alone read. */
+    private fun part(tag: String) = ui.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
     /** What TalkBack is told of a node, beyond its name. */
     private fun told(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription).orEmpty()
@@ -1813,6 +1817,15 @@ internal class ShotsTest : ProjectClient() {
             ui.onNodeWithTag(tag).assertExists()
         ui.onNodeWithTag("new-tab-profile-claude@work").assert(hasContentDescription("Claude Code · Work"))
         ui.onNodeWithTag("new-tab-options-claude@work").assert(hasContentDescription(context.getString(R.string.new_tab_options, "Claude Code · Work")))
+        // Pi: its plan is never asked and it names no model, so no second line: its name centred in a row as high as the rest.
+        val pi = part("new-tab-profile-pi")
+        val claude = part("new-tab-profile-claude")
+        assertEquals(claude.height, pi.height, 1.5f)
+        assertEquals(pi.center.y, part("new-tab-name-pi").center.y, 1.5f)
+        assertEquals(0, ui.onAllNodesWithTag("new-tab-plan-pi", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, ui.onAllNodesWithTag("new-tab-starts-pi", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Claude Code keeps its second line under its name, the plan at its start.
+        assertTrue(abs(part("new-tab-plan-claude").left - part("new-tab-name-claude").left) < 1.5f)
         Thread.sleep(500)
         capture("new-tab-$theme")
         // In a Terminal: the stand-in in its own home.
@@ -1900,7 +1913,15 @@ internal class ShotsTest : ProjectClient() {
         assertTrue(started, "said=1 resumed=0" in started)
         // The profile's own from now on.
         press("workspace-new-tab")
-        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").startsWith("Haiku 5.5 · Low") }
+        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Haiku 5.5 · Low") }
+        // Under the name: what the plan has left first, then what it starts with.
+        val name = part("new-tab-name-claude@work")
+        val plan = part("new-tab-plan-claude@work")
+        val starts = part("new-tab-starts-claude@work")
+        assertTrue("$name $plan", abs(plan.left - name.left) < 1.5f && plan.top >= name.bottom - 1.5f)
+        assertTrue("$plan $starts", starts.left >= plan.right - 1.5f && abs(starts.top - plan.top) < 1.5f)
+        Thread.sleep(400)
+        capture("new-tab-model-plan-$theme")
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         waitFor("the sheet put away") { fleet.panel !is NewTab }
         // Back to the agent's own choice, refused for its arguments: the profile keeps its model.
@@ -1912,7 +1933,7 @@ internal class ShotsTest : ProjectClient() {
         tap("new-tab-start")
         ui.waitUntil(15_000) { ui.onAllNodesWithTag("new-tab-refusal").fetchSemanticsNodes().isNotEmpty() }
         tap("new-tab-back")
-        ui.waitUntil(5_000) { told("new-tab-profile-claude@work").startsWith("Haiku 5.5 · Low") }
+        ui.waitUntil(5_000) { told("new-tab-profile-claude@work").endsWith("Haiku 5.5 · Low") }
         // And then said alone: the start takes it back.
         click("new-tab-options-claude@work")
         click("new-tab-model")
@@ -1977,6 +1998,35 @@ internal class ShotsTest : ProjectClient() {
         val said = computer(host, "for i in 1 2 3 4 5 6 7 8 9 10; do grep -q -e '--model $haiku --effort high' ~/started && break; sleep 1; done; " +
             "echo said=$(grep 'home .*work-home' ~/started | grep -c -e '--model $haiku --effort high')")
         assertTrue(said, "said=1" in said)
+        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
+        // The profile names that model now; a workspace made with Default takes it back to the agent's own choice.
+        waitFor("the profile's own model", 20_000) { host.agentProfiles?.first { it.id == "claude@work" }?.model == haiku }
+        ui.runOnUiThread { fleet.home() }
+        press("new-workspace")
+        waitFor("sheet") { fleet.panel is StartForm }
+        ui.onNodeWithTag("new-words").performTextInput("Default task")
+        waitFor("branches read") { (fleet.panel as? StartForm)?.bases != null }
+        waitFor("Claude Code · Work") { (fleet.panel as? StartForm)?.agent == "claude@work" }
+        press("new-agent")
+        Thread.sleep(400)
+        click("agent-as-terminal")
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("new-model").fetchSemanticsNodes().isNotEmpty() }
+        press("new-model")
+        click("new-model-default")
+        ui.onNodeWithTag("new-effort").assertDoesNotExist()
+        Thread.sleep(400)
+        capture("workspace-default-$theme")
+        val earlier = ui.runOnUiThread { host.projects.listing.workspaces.map { it.id }.toSet() }
+        press("new-start")
+        var second: com.bgnresearch.moonship.bridge.WorkspaceInfo? = null
+        waitFor("in the second workspace", 60_000) {
+            second = host.projects.listing.workspaces.firstOrNull { ws -> ws.id.isNotEmpty() && ws.id !in earlier && ws.terminals.any { host.sidebar.profiles[it] == "claude@work" } }
+            second != null && fleet.starts.isEmpty()
+        }
+        waitFor("the profile names no model", 20_000) { host.agentProfiles?.first { it.id == "claude@work" }?.model == "" }
+        val plain = computer(host, "for i in 1 2 3 4 5 6 7 8 9 10; do [ $(grep -c 'home .*work-home' ~/started) -ge 2 ] && break; sleep 1; done; " +
+            "echo starts=$(grep -c 'home .*work-home' ~/started) named=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --model -e --effort) kept=$(grep -c -e model -e effort ~/config/profiles)")
+        assertTrue(plain, "starts=2 named=0 kept=0" in plain)
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 

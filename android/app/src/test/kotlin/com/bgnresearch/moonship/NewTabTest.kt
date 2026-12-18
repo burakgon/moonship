@@ -83,6 +83,48 @@ class NewTabTest {
         assertEquals(ModelPick("sonnet"), AgentStarts.pick(models, ModelPick("opus", "high"), "sonnet"))
         assertEquals(ModelPick(), AgentStarts.pick(models, ModelPick("opus", "high"), ""))
         assertEquals(ModelPick("gone"), AgentStarts.pick(models, ModelPick("opus", "high"), "gone"))
+        // Every agent but Antigravity begins the Effort menu with Default.
+        assertEquals(true, AgentStarts.effortDefault(AgentProgram.Claude, models[0]))
+        assertEquals(true, AgentStarts.effortDefault(AgentProgram.Codex, models[0]))
+    }
+
+    /** Antigravity names a level of each model as a model of its own (as the window's options): one level is always said. */
+    @Test fun antigravityAlwaysSaysALevelOfAModelThatHasLevels() {
+        val flash = AgentModel("flash", "Gemini Flash", "", listOf("low", "high"))
+        val pro = AgentModel("pro", "Gemini Pro", "high", listOf("low", "high"))
+        val plain = AgentModel("plain", "Plain", "", emptyList())
+        val list = listOf(flash, pro, plain)
+        // No Default in its Effort menu for a model that has levels; where the model has none, nothing to choose.
+        assertEquals(false, AgentStarts.effortDefault(AgentProgram.Antigravity, pro))
+        assertEquals(true, AgentStarts.effortDefault(AgentProgram.Antigravity, plain))
+        assertEquals(true, AgentStarts.effortDefault(AgentProgram.Antigravity, null))
+        // A model chosen takes the level already chosen where it has it, else its own level, else its first.
+        assertEquals(ModelPick("pro", "low"), AgentStarts.pick(list, ModelPick("flash", "low"), "pro", AgentProgram.Antigravity))
+        assertEquals(ModelPick("pro", "high"), AgentStarts.pick(list, ModelPick(), "pro", AgentProgram.Antigravity))
+        assertEquals(ModelPick("flash", "low"), AgentStarts.pick(list, ModelPick("pro", "xhigh"), "flash", AgentProgram.Antigravity))
+        assertEquals(ModelPick("plain"), AgentStarts.pick(list, ModelPick("pro", "high"), "plain", AgentProgram.Antigravity))
+        assertEquals(ModelPick(), AgentStarts.pick(list, ModelPick("pro", "high"), "", AgentProgram.Antigravity))
+        // Any other agent: Default where the level chosen is not the model's.
+        assertEquals(ModelPick("flash"), AgentStarts.pick(list, ModelPick(), "flash", AgentProgram.Codex))
+        // Said as chosen: both words.
+        assertEquals(listOf("agent:agy@work", "--model", "flash", "--effort", "low"),
+            AgentStarts.options(agyWork, false, AgentStarts.pick(list, ModelPick(), "flash", AgentProgram.Antigravity), true, ""))
+    }
+
+    /** A row's second line: there for an agent whose plan is asked or a profile that names a model; the model as its id
+     * until the models list names it. */
+    @Test fun aRowHasASecondLineWhereItsPlanIsAskedOrItNamesAModel() {
+        assertEquals(true, AgentStarts.secondLine(claude))
+        assertEquals(true, AgentStarts.secondLine(agyWork))
+        assertEquals(true, AgentStarts.secondLine(AgentProfile("codex", "codex", "Codex")))
+        assertEquals(false, AgentStarts.secondLine(pi))
+        assertEquals(false, AgentStarts.secondLine(AgentProfile("opencode", "opencode", "OpenCode")))
+        assertEquals(true, AgentStarts.secondLine(AgentProfile("pi@fast", "pi", "Pi · Fast", model = "openai/gpt-5")))
+        assertEquals("opus · High", AgentStarts.startsWith(work, null))
+        assertEquals("Opus · High", AgentStarts.startsWith(work, models))
+        assertEquals("gpt-5 · Low", AgentStarts.startsWith(codex, models))
+        assertEquals("", AgentStarts.startsWith(claude, models))
+        assertEquals("", AgentStarts.startsWith(pi, models))
     }
 
     private fun week(used: Double, scope: String = "", kind: PlanWindow.Kind = PlanWindow.Kind.Week, resets: Long? = null) =
