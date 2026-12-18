@@ -4784,8 +4784,10 @@ final class Flows: XCTestCase {
     }
 
     /// Runs a line in a new Terminal of the computer, and waits for words on
-    /// its screen: what the stand-ins wrote down is read there.
+    /// its screen: what the stand-ins wrote down is read there. The line is
+    /// typed as `found''=`, so that its own echo never holds the words.
     private func computer(_ line: String, shows words: String) -> Bool {
+        let line = line.replacingOccurrences(of: "found=", with: "found''=")
         button("workspace-new-tab").tap()
         button("new-tab-terminal").tap()
         let grid = app.descendants(matching: .any).matching(
