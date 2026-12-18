@@ -16,6 +16,9 @@ struct Moonship {
     /// Whether its commands find the stand-in agents, and no real agent,
     /// on their PATH.
     agents: bool,
+    /// The user's shell where a test needs one that reads its startup
+    /// files: else the lab's, which reads none.
+    shell: Option<&'static str>,
 }
 
 /// Writes a program. On Linux only a short-lived child opens the file for
@@ -57,7 +60,7 @@ impl Moonship {
         let dir = std::env::temp_dir().join(format!("ms-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         copy_build(&dir.join("moonship"));
-        Self { dir, agents: false }
+        Self { dir, agents: false, shell: None }
     }
 
     /// A Moonship whose commands find the stand-in agents on their PATH
@@ -110,6 +113,18 @@ impl Moonship {
         // runs in, nor Git and GitHub be asked about it.
         let folder = self.dir.join("folder");
         std::fs::create_dir_all(&folder).unwrap();
+        let system = self.dir.join("system-bin");
+        std::fs::create_dir_all(&system).unwrap();
+        // The user's shell: one that reads no startup file, the system's
+        // either. A login shell that read /etc/profile would put the
+        // folders of /etc/paths.d before the test's own, Homebrew's among
+        // them, where the real agents may be. A test that needs the
+        // user's startup files says so itself.
+        let shell = self.dir.join("shell/sh");
+        if !shell.exists() {
+            std::fs::create_dir_all(shell.parent().unwrap()).unwrap();
+            write_program(&shell, STAND_INS[0].1.as_bytes());
+        }
         command
             .args(args)
             .current_dir(folder)
@@ -123,7 +138,7 @@ impl Moonship {
             // says, in milliseconds, or a minute.
             .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.dir.join("awake-after")).unwrap_or_default().trim())
             .env("HOME", &home)
-            .env("SHELL", "/bin/sh")
+            .env("SHELL", self.shell.map_or(shell, PathBuf::from))
             // A folder for the addresses that tell the newest version of
             // each agent: no test asks the network.
             .env("MOONSHIP_AGENT_RELEASES", self.dir.join("releases"))
@@ -139,11 +154,26 @@ impl Moonship {
             .env_remove("CODEX_HOME")
             .env_remove("OPENCODE_CONFIG_DIR")
             .env_remove("PI_CODING_AGENT_DIR")
-            .env_remove("XDG_CONFIG_HOME");
-        // The stand-ins, and the system's own folders: never the folders
-        // where the real agents are, which a resume would find and run.
+            .env_remove("XDG_CONFIG_HOME")
+            // The system's own folders: never those where the real agents
+            // are, which the card "+" opens asks for their models, the bar
+            // for their versions, and a resume would find and run. Not the
+            // Finder's whole PATH either, to which Moonship adds Homebrew's.
+            .env("PATH", "/usr/bin:/bin")
+            // And where a test gives it the Finder's PATH all the same,
+            // the folders it adds are this one of the test's own, empty
+            // unless the test puts a stand-in there.
+            .env("MOONSHIP_TEST_SYSTEM_BIN", system);
+        // Nor the folders the agents' installers name.
+        for folder in [
+            "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX", "NVM_BIN", "NVM_DIR", "FNM_MULTISHELL_PATH", "FNM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR",
+            "PNPM_HOME", "NPM_CONFIG_PREFIX", "npm_config_prefix", "YARN_PREFIX", "BUN_INSTALL", "DENO_INSTALL", "CARGO_HOME",
+        ] {
+            command.env_remove(folder);
+        }
+        // The stand-ins first, where there are.
         if self.agents {
-            command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display())).env("SHELL", self.dir.join("shell/sh"));
+            command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display()));
         }
         command
     }
@@ -905,6 +935,7 @@ fn a_program_that_cannot_start_always_reports_exit_code_127() {
     // program is gone within microseconds of starting.
     let garbage = ms.dir.join("garbage");
     std::fs::write(&garbage, [0u8; 64]).unwrap();
+    crate::versions::stand_ins::ready_to_run(&garbage);
     std::fs::set_permissions(&garbage, std::fs::Permissions::from_mode(0o755)).unwrap();
     for _ in 0..200 {
         let id = ms.open(&[garbage.to_str().unwrap()]);
@@ -6969,7 +7000,10 @@ fn write_settings(ms: &Moonship, text: &str) {
 
 #[test]
 fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_when_none_is_there_to_start_in() {
-    let ms = Moonship::new();
+    // The system's sh as the user's shell, whose startup files this is
+    // about; it starts no agent, only sh and cat.
+    let mut ms = Moonship::new();
+    ms.shell = Some("/bin/sh");
     let [start, other, gone, given] = ["start", "other", "gone", "given"].map(|name| {
         std::fs::create_dir_all(ms.dir.join(name)).unwrap();
         std::fs::canonicalize(ms.dir.join(name)).unwrap()
@@ -8163,6 +8197,153 @@ fn notice_until(app: &mut AppWindow, wanted: &str) -> Described {
 /// The tabs of the strip, by their first Terminal, in their order.
 fn tabs(described: &Described) -> Vec<String> {
     described.0.iter().filter(|(kind, _, _)| kind == "tab").map(|(_, id, _)| id.clone()).collect()
+}
+
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// What the agents leave in a home they ran in.
+const AGENTS_OWN: [&str; 10] =
+    [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH and shell or these: those `agents --json` names, and
+/// those `profiles --json` sets up.
+fn agents_found(ms: &Moonship, path: Option<&str>, shell: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = ms.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        if let Some(shell) = shell {
+            command.env("SHELL", shell);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).filter(|entry| !entry.contains(r#""availability":"missing""#)).map(|entry| entry.split('"').next().unwrap_or_default().to_owned()).collect()
+    };
+    let mut found = named(programs.split(r#""live":"#).next().unwrap_or_default(), "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+/// The folders of a PATH that are neither the base system's four nor the
+/// test's own (nor the folder of the Moonship it runs). A real login shell
+/// reads the system's startup files, which add those where this
+/// computer's own agents are: on a Mac /etc/paths.d with Homebrew's, on
+/// Linux /etc/profile with /usr/local/bin.
+fn foreign_folders(path: &str, own: &[&std::path::Path]) -> Vec<String> {
+    let moonship = std::path::Path::new(env!("CARGO_BIN_EXE_moonship")).parent().unwrap();
+    path.split(':')
+        .filter(|dir| !dir.is_empty() && !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(dir))
+        .filter(|dir| !own.iter().copied().chain([moonship]).any(|own| std::path::Path::new(dir).starts_with(own)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits for a file a program writes whole, by a rename, and reads it.
+fn written(file: &std::path::Path) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            return text;
+        }
+        assert!(std::time::Instant::now() < deadline, "{} was never written", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// What a shell typed into writes of its PATH, to `terminal-path` in its home.
+const TELL_PATH: &str = "printf %s \"$PATH\" > \"$HOME/.terminal-path\" && mv \"$HOME/.terminal-path\" \"$HOME/terminal-path\"\r";
+
+/// What the agent launcher's stand-in writes: the PATH it was given.
+const LAUNCHED: &str = "#!/bin/sh\nprintf %s \"$PATH\" > \"$HOME/.launched-path\" && mv \"$HOME/.launched-path\" \"$HOME/launched-path\"\n";
+
+#[test]
+fn a_login_shell_of_the_tests_leaves_the_system_wide_folders_off_the_path_a_bare_agent_word_and_a_terminal_look_in() {
+    let ms = Moonship::new();
+    // The route a bare word takes: a profile with no program of its own,
+    // and a resumed agent, start `exec-agent <word>`, which looks for the
+    // word in the PATH the user's login shell ends with before any other,
+    // and gives the agent that PATH first. The harness's shell reads no
+    // startup file, so that PATH is the test's own. A stand-in of the
+    // test's, started by its absolute path, tells it; a word is never
+    // looked for here.
+    let launched = ms.dir.join("launched/codex");
+    std::fs::create_dir_all(launched.parent().unwrap()).unwrap();
+    write_program(&launched, LAUNCHED.as_bytes());
+    let out = ms.command(&["exec-agent", launched.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let path = written(&ms.dir.join("home/launched-path"));
+    assert_eq!(foreign_folders(&path, &[&ms.dir]), Vec::<String>::new(), "the launcher's PATH {path}");
+    // And a Terminal's shell, where a word typed is looked for: the one
+    // the window opens where there is none.
+    let mut app = AppWindow::open_app(&ms);
+    app.describe();
+    let layout = wait_for_layout(&ms, |layout| layout.lines().any(|line| line.starts_with("focus ")));
+    let id = layout.lines().find_map(|line| line.strip_prefix("focus ")).unwrap().to_owned();
+    ms.ok(&["write", &id, TELL_PATH]);
+    let path = written(&ms.dir.join("home/terminal-path"));
+    assert_eq!(foreign_folders(&path, &[&ms.dir]), Vec::<String>::new(), "the Terminal's PATH {path}");
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
+    // The harness's own; the Finder's PATH; and the widest, the Finder's
+    // PATH with the user's real login shell, which reads the system's
+    // startup files (on a Mac, /etc/paths.d with Homebrew's folder).
+    let login = if std::path::Path::new("/bin/zsh").exists() { "/bin/zsh" } else { "/bin/bash" };
+    for (path, shell) in [(None, None), (Some(FINDER_PATH), None), (Some(FINDER_PATH), Some(login))] {
+        let ms = Moonship::new();
+        assert_eq!(agents_found(&ms, path, shell), Vec::<String>::new(), "with PATH {path:?} and SHELL {shell:?}");
+        // A window as it starts, and the card "+" opens, which asks each
+        // agent it finds for its models, while the bar asks their versions
+        // and what their plans have left: none of this computer's, which
+        // would leave their folders in the test's home.
+        let mut command = ms.command(&["app", "--control"]);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        if let Some(shell) = shell {
+            command.env("SHELL", shell).env_remove("ZDOTDIR");
+        }
+        let mut app = AppWindow::attend(&mut command);
+        let described = app.describe_until(|d| d.find("button", "new-tab").is_some());
+        app.click_at(described.center("button", "new-tab"));
+        // Read as it is told: the card's lines are not all places.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !app.ask("describe").contains("\\nnew-tab list ") {
+            assert!(Instant::now() < deadline, "no card");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Settled: the card and the bar show the same for half a second.
+        // The window still draws, as the caret of the card blinks.
+        let mut shown = app.ask("describe");
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = app.ask("describe");
+            if now == shown {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the window never settled: {now}");
+            shown = now;
+        }
+        let home = ms.dir.join("home");
+        let left: Vec<&str> = AGENTS_OWN.into_iter().filter(|own| home.join(own).exists()).collect();
+        assert!(left.is_empty(), "with PATH {path:?} and SHELL {shell:?}: {left:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    let ms = Moonship::new();
+    std::fs::create_dir_all(ms.dir.join("system-bin")).unwrap();
+    write_program(&ms.dir.join("system-bin/codex"), b"#!/bin/sh\nexit 1\n");
+    assert_eq!(agents_found(&ms, Some("/usr/bin:/bin"), None), Vec::<String>::new());
+    assert_eq!(agents_found(&ms, Some(FINDER_PATH), None), ["codex", "profile codex"]);
 }
 
 #[test]
@@ -9939,6 +10120,7 @@ fn the_program_nearest_its_terminal_is_resumed_and_a_resume_that_fails_is_not_tr
     // resumed, is resumed again.
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(ms.dir.join("bin/claude"), claude).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(after_reboot(&ms), [codex_resumed, "shell".to_owned()]);
 }
@@ -9990,6 +10172,7 @@ fn control_c_ends_a_resumed_agent_alone_and_its_shell_takes_its_place() {
         let ms = Moonship::with_agents();
         let shell = ms.dir.join("shell").join(name);
         std::fs::write(&shell, format!("#!/bin/sh\nexport PS1='$ '\nexec {starts} \"$@\"\n")).unwrap();
+        crate::versions::stand_ins::ready_to_run(&shell);
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         let a = ms.open(&["sh", "-i"]);
         ms.wait_for_screen(&a, at_prompt);
@@ -10212,6 +10395,7 @@ fn claude_code_comes_back_in_its_conversation_after_a_reboot_by_its_hook() {
     use std::os::unix::fs::PermissionsExt;
     let ms = Moonship::with_agents();
     std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     claude_settings(&ms, &format!(r#"{{"hooks": {{"SessionStart": [{{"hooks": [{{"type": "command", "command": {CLAUDE_HOOK:?}}}]}}]}}}}"#));
     // In a folder whose name tells a hook that reads JSON's escapes from
@@ -10683,6 +10867,7 @@ fn skill_with(ms: &Moonship, programs: &[&str], args: &[&str], env: &[(&str, &st
     std::fs::create_dir_all(&bin).unwrap();
     for name in programs {
         std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        crate::versions::stand_ins::ready_to_run(&bin.join(name));
         std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let moonship = ms.dir.join("moonship").display().to_string();
@@ -11130,6 +11315,7 @@ fn claude_code_is_told_it_runs_in_moonship_once_the_skill_is_set_up_and_still_co
     use std::os::unix::fs::PermissionsExt;
     let ms = Moonship::with_agents();
     std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(ms.command(&["skill", "setup", "--agent", "claude"]).output().unwrap().status.success());
     assert_eq!(std::fs::read_to_string(ms.dir.join("home/.claude/settings.json")).unwrap(), FRESH);
@@ -11159,6 +11345,7 @@ fn claude_code_of_another_account_is_set_up_as_the_usual_one_is_and_comes_back_i
     use std::os::unix::fs::PermissionsExt;
     let ms = Moonship::with_agents();
     std::fs::write(ms.dir.join("bin/claude"), CLAUDE_CODE).unwrap();
+    crate::versions::stand_ins::ready_to_run(&ms.dir.join("bin/claude"));
     std::fs::set_permissions(ms.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir_all(ms.dir.join("home")).unwrap();
     let home = std::fs::canonicalize(ms.dir.join("home")).unwrap();
@@ -11273,6 +11460,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     ];
     for (path, script) in programs {
         std::fs::write(ms.dir.join(path), script).unwrap();
+        crate::versions::stand_ins::ready_to_run(&ms.dir.join(path));
         std::fs::set_permissions(ms.dir.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     for (n, example) in examples.iter().enumerate() {
@@ -11859,6 +12047,11 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     // hook, which would come then, does not take its place.
     let ms = Moonship::new();
     std::fs::create_dir_all(ms.dir.join("home/.claude")).unwrap();
+    // With the Finder's PATH the App looks in the system-wide
+    // installations too: here the test's own folder, where Codex's
+    // stand-in is.
+    std::fs::create_dir_all(ms.dir.join("system-bin")).unwrap();
+    write_program(&ms.dir.join("system-bin/codex"), b"#!/bin/sh\nexit 1\n");
     ms.ok(&["layout"]);
     let core = ms.core_pid().trim().to_owned();
     assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
@@ -11871,8 +12064,9 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     wakes.join().unwrap();
     let shown = app.describe_until(|d| d.0.iter().any(|(kind, _, _)| kind == "workspace"));
     assert!(shown.find("agents", "card").is_some() && shown.find("hook", "card").is_none(), "{:?}", shown.0);
-    // With the Finder's PATH, agents of this computer's Homebrew may be named too.
-    assert!(agents_card(&mut app)[0].starts_with("title Set up Claude Code"));
+    // Claude Code by its folder, Codex found where the Finder's PATH
+    // looks besides.
+    assert_eq!(agents_card(&mut app)[0], CARD_ASKS);
 }
 
 #[test]
@@ -14009,8 +14203,11 @@ fn a_shell_the_app_opens_reads_the_users_startup_files_whatever_launchd_gave_it(
     std::fs::write(home.join(".zshrc"), "export PATH=\"$HOME/tools-of-their-own:$PATH\"\n").unwrap();
     let stand_in = tools.join("moonship-stand-in-7f3a");
     std::fs::write(&stand_in, "#!/bin/sh\necho stand-in ran\n").unwrap();
+    crate::versions::stand_ins::ready_to_run(&stand_in);
     std::fs::set_permissions(&stand_in, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     // The App as launchd starts it from the Finder: the bare PATH, zsh.
+    // The system-wide installations it then looks in besides are the
+    // test's own folder, empty: no agent of this computer's is asked.
     let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("SHELL", "/bin/zsh").env_remove("ZDOTDIR"));
     app.describe();
     // ⌘T: the shell finds what the user's startup files put on the PATH.

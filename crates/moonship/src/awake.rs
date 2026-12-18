@@ -57,11 +57,18 @@ pub struct Hold {
 impl Hold {
     /// Holds, if it does not already and the computer has the tool.
     pub fn start(&mut self) {
+        if self.child.is_none() {
+            self.start_with(tool().as_deref());
+        }
+    }
+
+    /// Holds with `tool`, found before, if it does not already.
+    fn start_with(&mut self, tool: Option<&Path>) {
         if self.child.is_some() {
             return;
         }
-        let Some(tool) = tool() else { return };
-        let (child, pipe) = start(&tool);
+        let Some(tool) = tool else { return };
+        let (child, pipe) = start(tool);
         (self.child, self.pipe) = (child, pipe);
     }
 
@@ -74,7 +81,17 @@ impl Hold {
         }
     }
 
-    pub fn held(&self) -> bool {
+    /// Whether it holds: while its program lives. One that ended by itself,
+    /// as systemd-inhibit does at once where no logind answers it, or a
+    /// caffeinate killed, holds nothing: it is collected, and the next
+    /// start tries again.
+    pub fn held(&mut self) -> bool {
+        if let Some(child) = &mut self.child
+            && !matches!(child.try_wait(), Ok(None))
+        {
+            // What it started reads the pipe, and ends with it.
+            (self.child, self.pipe) = (None, None);
+        }
         self.child.is_some()
     }
 
@@ -186,6 +203,24 @@ pub struct Keeping {
 
 impl Keeping {
     pub fn start() -> Self {
+        let keeping = Keeping::finding(tool, allowed());
+        // A change to the settings is told at once, also one by hand.
+        if let Some(path) = crate::settings::path() {
+            let tell = keeping.tell.clone();
+            let seen = crate::settings::snapshot(&path);
+            let _ = std::thread::Builder::new().name("awake-settings".into()).spawn(move || {
+                let _ = crate::settings::watch(&path, seen, || {
+                    let _ = tell.send(Told::Allowed(allowed()));
+                });
+            });
+        }
+        keeping
+    }
+
+    /// The hold, with the tool as `find` finds it: once, on the thread that
+    /// holds and before it takes what the Core takes to end the hold, as a
+    /// folder of the PATH may be a network's that no longer answers.
+    fn finding(find: impl FnOnce() -> Option<PathBuf> + Send + 'static, allowed: bool) -> Self {
         let (tell, heard) = mpsc::channel();
         let held = Arc::new(AtomicU32::new(0));
         let hold = Arc::new(Mutex::new(Hold::default()));
@@ -193,9 +228,10 @@ impl Keeping {
         let holding = Arc::new(AtomicBool::new(false));
         let (wake, mut waking) = UnixStream::pair().ok().filter(|(ours, theirs)| ours.set_nonblocking(true).and(theirs.set_nonblocking(true)).is_ok()).unzip();
         let after = std::env::var(AFTER).ok().and_then(|ms| ms.parse().ok()).map_or(AFTER_DEFAULT, Duration::from_millis);
-        let mut state = State::new(allowed(), after);
+        let mut state = State::new(allowed, after);
         let (pid, keep, stop, holds) = (held.clone(), hold.clone(), ended.clone(), holding.clone());
         let _ = std::thread::Builder::new().name("awake".into()).spawn(move || {
+            let tool = find();
             loop {
                 let next = match state.wait(Instant::now()) {
                     Some(wait) => heard.recv_timeout(wait),
@@ -208,7 +244,7 @@ impl Keeping {
                 }
                 let mut hold = keep.lock().unwrap_or_else(PoisonError::into_inner);
                 match (state.held && !stop.load(Ordering::SeqCst), hold.held()) {
-                    (true, false) => hold.start(),
+                    (true, false) => hold.start_with(tool.as_deref()),
                     (false, true) => hold.end(),
                     _ => {}
                 }
@@ -222,16 +258,6 @@ impl Keeping {
             }
             keep.lock().unwrap_or_else(PoisonError::into_inner).end();
         });
-        // A change to the settings is told at once, also one by hand.
-        if let Some(path) = crate::settings::path() {
-            let tell = tell.clone();
-            let seen = crate::settings::snapshot(&path);
-            let _ = std::thread::Builder::new().name("awake-settings".into()).spawn(move || {
-                let _ = crate::settings::watch(&path, seen, || {
-                    let _ = tell.send(Told::Allowed(allowed()));
-                });
-            });
-        }
         Keeping { tell, works: false, held, hold, ended, holding, wake, told: false }
     }
 
@@ -288,6 +314,33 @@ impl Keeping {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_core_ends_the_hold_at_once_while_the_tool_is_still_looked_for() {
+        // A folder of the PATH that does not answer, as a network's gone
+        // stale: the tool is looked for until the test lets it.
+        let (answer, asked) = mpsc::channel::<()>();
+        let mut keeping = Keeping::finding(
+            move || {
+                let _ = asked.recv();
+                None
+            },
+            true,
+        );
+        keeping.works(true);
+        std::thread::sleep(Duration::from_millis(100));
+        let (done, ended) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let keeping = &keeping;
+            scope.spawn(move || {
+                keeping.end();
+                let _ = done.send(());
+            });
+            let ended = ended.recv_timeout(Duration::from_secs(5));
+            let _ = answer.send(());
+            assert!(ended.is_ok(), "the Core waited for the tool to be found");
+        });
+    }
 
     #[test]
     fn the_hold_lasts_while_an_agent_works_and_a_while_after_the_last_one_stopped() {

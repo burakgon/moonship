@@ -18,7 +18,7 @@ for a in "$@"; do
 done
 echo "$host" >> '{here}/dialed'
 case "$host" in
-  studio|studio.local) echo $$ >> '{here}/connections'; exec /usr/bin/env -i HOME='{there}' SHELL=/bin/sh PATH=/usr/bin:/bin MOONSHIP_RUNTIME_DIR='{there}/r' MOONSHIP_RESTORE='{there}/state/restore' MOONSHIP_SETTINGS='{there}/config/settings' MOONSHIP_AWAKE_TOOL= '{bin}' bridge serve ;;
+  studio|studio.local) echo $$ >> '{here}/connections'; exec /usr/bin/env -i HOME='{there}' SHELL='{there}.lab/shell/sh' PATH=/usr/bin:/bin MOONSHIP_RUNTIME_DIR='{there}/r' MOONSHIP_RESTORE='{there}/state/restore' MOONSHIP_SETTINGS='{there}/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='{there}.lab/system-bin' '{bin}' bridge serve ;;
   slow-*) exec sleep 20 ;;
   refused-*) echo 'Permission denied (publickey).' >&2; exit 255 ;;
   *) echo "ssh: connect to host $host port 22: Operation timed out" >&2; exit 255 ;;
@@ -30,6 +30,7 @@ esac
     );
     let ssh = here.0.join("ssh");
     std::fs::write(&ssh, script).unwrap();
+    crate::stand_ins::ready_to_run(&ssh);
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 

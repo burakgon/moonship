@@ -966,19 +966,35 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     let mut folder = |model: &str, effort: Option<&str>, args_then: &str| {
         let _ = std::fs::remove_file(host.0.join("claude.args"));
         let tabs = host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
-        let rows = app.scene().lines().filter(|line| line.starts_with("workspace local.")).count();
         new_card(&mut app);
         // No words: the draft of the start before goes.
         for _ in 0..words(&mut app).chars().count() {
             app.ask("key down 33 0 7f 7f 7f");
         }
         assert_eq!(words(&mut app), "");
+        // A card takes the profiles as the window last heard of them, and
+        // the window hears of a change on its computer with the next list
+        // of projects: Default says something only where the profile it
+        // knows names a model. Until it knows the one set above, the card is
+        // opened again.
         until(|| {
             app.click("chip agent");
-            app.menu().iter().any(|item| item.starts_with("Claude Code · Work"))
+            match work(&mut app) {
+                Some(item) => app.choose(&item),
+                None => {
+                    app.ask(ESCAPE);
+                }
+            }
+            let told = chip(&mut app, "agent") == "Work · Haiku 5.5 · Low";
+            if !told {
+                app.ask(ESCAPE);
+                new_card(&mut app);
+            }
+            told
         });
-        let item = work(&mut app).unwrap();
-        app.choose(&item);
+        // The list that told the profile names the workspace started
+        // before too: its rows are all there is before this start.
+        let rows = app.scene().lines().filter(|line| line.starts_with("workspace local.")).count();
         app.click("chip agent");
         app.choose(model);
         if let Some(effort) = effort {

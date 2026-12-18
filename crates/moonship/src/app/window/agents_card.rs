@@ -186,6 +186,7 @@ impl Viewer {
         let argv = vec![format!("{}{}", crate::versions::UPDATE, ids.join(","))];
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         let answer = self.begin_opening(view, label, false);
+        self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }
@@ -281,13 +282,14 @@ pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
 
 /// What the Terminals that update agents on a computer are called after
 /// "Update ", as its list has them: those that run Moonship's own program
-/// and no agent, as the Core opens them for an update. A Terminal of the
-/// person's that they named so updates nothing.
+/// and no agent, as the Core opens them for an update, until its updates
+/// ended and it only waits for Return. A Terminal of the person's that
+/// they named so updates nothing.
 fn updates_in(bar: &Bar) -> Vec<String> {
     bar.ids()
         .into_iter()
         .filter_map(|id| bar.terminal_facts(id))
-        .filter(|facts| facts.exited.is_none() && facts.program == "moonship" && facts.app.is_empty())
+        .filter(|facts| facts.exited.is_none() && facts.program == "moonship" && facts.app.is_empty() && facts.title != crate::versions::ENDED)
         .filter_map(|facts| facts.name.strip_prefix("Update ").map(str::to_owned))
         .collect()
 }

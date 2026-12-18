@@ -18,12 +18,17 @@ use way::{Here, Way};
 /// How long `PROGRAM --version` has to answer, and the most it may say.
 const LIMIT: Duration = Duration::from_secs(10);
 const MOST: usize = 4096;
-/// How long, in seconds, a newest version found is told again before its
-/// address is asked anew; how long an address that could not tell one is
-/// not asked again; how long an installed version that could not be read
-/// is told so before it is read again.
+/// How long, in seconds, a version found is told again before it is asked
+/// anew: the newest of its address, and the installed one of a file that
+/// did not change; how long an address that could not tell one is not
+/// asked again, and an installed version that could not be read is told
+/// so before it is read again.
 const FOUND_KEPT: u64 = 3600;
 const MISS_KEPT: u64 = 60;
+/// The folders of version managers whose program for an agent stays the
+/// same file while the version it runs changes: a link to the manager's
+/// own program (mise, Volta) or a script of its own (asdf).
+const SHIMS: [&str; 3] = ["/mise/shims/", "/.volta/bin/", "/.asdf/shims/"];
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -282,16 +287,29 @@ fn stamp(real: &Path) -> String {
     format!("{:016x}", number(&told))
 }
 
+/// Whether `program` is run through a version manager's shim, whose file
+/// tells nothing of the version it runs.
+fn shimmed(program: &Path) -> bool {
+    way::hops(program).iter().any(|hop| {
+        let hop = hop.to_string_lossy().to_ascii_lowercase();
+        SHIMS.iter().any(|shim| hop.contains(shim))
+    })
+}
+
 /// The installed version `ask` reads of `program`, whose file is `real`,
-/// kept in `folder` until that file changes; one that could not be read is
-/// read again after a minute. When it was read, and it or why not.
+/// kept in `folder` until that file changes, and an hour at most; one that
+/// could not be read is read again after a minute. Through a shim it is
+/// read each time, by one asker of those that ask at once. When it was
+/// read, and it or why not.
 pub fn installed_in(folder: Option<&Path>, program: &Path, real: &Path, fresh: bool, ask: impl FnOnce() -> Result<String, String>) -> (u64, Result<String, String>) {
     let stamp = stamp(real);
     let file = folder.map(|folder| folder.join(format!("i{:016x}", number(&program.to_string_lossy()))));
     let young = |read: u64, text: &str| {
         let mut parts = text.splitn(3, '\t');
-        parts.next() == Some(stamp.as_str()) && (parts.next().is_some_and(|version| !version.is_empty()) || now().saturating_sub(read) < MISS_KEPT)
+        let kept = if parts.next() != Some(stamp.as_str()) { 0 } else if parts.next().is_some_and(|version| !version.is_empty()) { FOUND_KEPT } else { MISS_KEPT };
+        now().saturating_sub(read) < kept
     };
+    let fresh = fresh || shimmed(program);
     let (read, text) = keep(file.as_deref(), fresh, LIMIT + Duration::from_secs(8), young, |_| match ask() {
         Ok(version) => format!("{stamp}\t{version}\t"),
         Err(why) => format!("{stamp}\t\t{}", why.replace(['\t', '\n'], " ")),
@@ -398,7 +416,7 @@ pub fn read(profile: &str, runs: &crate::usage::Runs, places: &Places, fresh: bo
     let state = compare(installed_version.as_deref(), newest_version.as_deref());
     let said = match (&installed, &newest) {
         (Err(why), _) => Some(why.clone()),
-        (Ok(_), None) => Some("Moonship looks for no newer versions: agent-updates is off in the settings.".to_owned()),
+        (Ok(_), None) => Some("Moonship looks for no newer versions: agent-updates is off in the settings of the computer the agent is on.".to_owned()),
         (Ok(_), Some(Newest { version: None, missed, .. })) => missed.clone(),
         (Ok(installed), Some(Newest { version: Some(newest), .. })) if state == State::Unknown => Some(format!("Moonship cannot compare {installed} with {newest}.")),
         _ => None,
@@ -458,6 +476,10 @@ const USAGE: &str = "moonship agents versions [--json] [--fresh] [PROFILE…]\nm
 
 /// What an earlier Moonship on another computer is told it cannot.
 const OLDER: &str = "The Moonship on that computer is older and tells no versions of its agents: update it.";
+
+/// What is told where the Core here is of before 0.26, in the words of
+/// the other commands it cannot do.
+const OLDER_CORE: &str = "The Core is an older version, which cannot update agents: run moonship handoff first.";
 
 /// The profiles of the computer chosen, each with how a person calls it:
 /// this one's by its file, another's as it tells them, once it tells that
@@ -598,6 +620,10 @@ pub fn and(titles: &[String]) -> String {
 /// `profiles`, one after another: `update:codex,pi@work`.
 pub const UPDATE: &str = "update:";
 
+/// The title an update's Terminal takes once its updates ended, while it
+/// waits for Return: its name stays what the person sees.
+pub const ENDED: &str = "Update ended";
+
 /// What a Core runs for `update:codex,pi`, its own program `exe` updating
 /// those profiles' agents in a Terminal the person sees, and the
 /// Terminal's name: "Update Codex and Pi". None for any other start.
@@ -724,11 +750,18 @@ pub fn update(args: &[&str]) -> Result<(), String> {
                 std::env::vars().filter(|(name, _)| name != "MOONSHIP_TERMINAL").map(|(name, value)| format!("{name}={value}")).collect(),
             ),
         };
-        match crate::cli::ask(&Request::Open { argv: vec![format!("{UPDATE}{}", ids.join(","))], cwd, env }) {
-            Ok(Reply::Opened { id }) => println!("Updating {} in terminal {id}{}.", and(&titles), remote.as_ref().map_or_else(String::new, |name| format!(" on {name}"))),
-            Ok(Reply::Failed { reason }) => refused.push(reason),
-            Ok(_) => refused.push("The Core did not open a Terminal.".into()),
-            Err(e) => refused.push(e.to_string()),
+        // A Core here of before 0.26, not yet handed over to this version,
+        // would run the word as a program, which there is not: it takes
+        // the versions' request for a malformed one.
+        let older = remote.is_none() && matches!(crate::cli::ask_running(&Request::Versions { profile: ids[0].to_owned(), fresh: false }), Ok(Some(Reply::Failed { reason })) if reason == "malformed request");
+        match older {
+            true => refused.push(OLDER_CORE.into()),
+            false => match crate::cli::ask(&Request::Open { argv: vec![format!("{UPDATE}{}", ids.join(","))], cwd, env }) {
+                Ok(Reply::Opened { id }) => println!("Updating {} in terminal {id}{}.", and(&titles), remote.as_ref().map_or_else(String::new, |name| format!(" on {name}"))),
+                Ok(Reply::Failed { reason }) => refused.push(reason),
+                Ok(_) => refused.push("The Core did not open a Terminal.".into()),
+                Err(e) => refused.push(e.to_string()),
+            },
         }
     }
     match refused.is_empty() {
@@ -753,6 +786,9 @@ fn here(ids: &[&str], releases: Option<&str>) {
         }
     }
     println!();
+    // Its work is over, however it went: the title tells a window that
+    // it only waits for Return now, and updates nothing.
+    print!("\x1b]2;{ENDED}\x07");
     println!("Press Return to close.");
     let _ = std::io::stdin().read_line(&mut String::new());
 }

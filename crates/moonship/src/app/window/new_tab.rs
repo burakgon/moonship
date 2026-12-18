@@ -53,7 +53,17 @@ impl Viewer {
         }
     }
 
+    /// The card hangs from the "+" it was opened under, wherever the strip
+    /// has it since: a title that changes moves it.
+    pub(super) fn follow_plus(&mut self) {
+        let plus = self.bar.as_ref().and_then(|bar| bar.place_of(Button::Add));
+        if let Some(card) = &mut self.new_tab_card {
+            card.follow(plus);
+        }
+    }
+
     pub(super) fn new_tab_input(&mut self, view: View, event: &Event) -> bool {
+        self.follow_plus();
         let Some(card) = &mut self.new_tab_card else { return false };
         // What it offers is of the computer it opened on.
         if !card.connection.same(&self.connection) {
@@ -71,6 +81,7 @@ impl Viewer {
                         self.close_new_tab_card(view);
                         self.set_aside();
                         self.go_to_opened(view, start.title, id);
+                        self.card_started();
                     }
                 }
                 view.request_frame();
@@ -139,6 +150,7 @@ impl Viewer {
         // One from the options counts once its computer said yes.
         if start.stays {
             let (tx, answer) = mpsc::channel();
+            self.card_starts(&request);
             let sent = self.requests.send((request, Some(Asker::Opened(tx)))).is_ok();
             if let Some(card) = &mut self.new_tab_card {
                 match sent {
@@ -152,7 +164,7 @@ impl Viewer {
         self.close_new_tab_card(view);
         self.set_aside();
         let answer = self.begin_opening_profile(view, start.title, start.profile);
-        self.opening_chat(super::projects::starts_chat(&request));
+        self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");
         }

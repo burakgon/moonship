@@ -61,6 +61,65 @@ fn closing_a_chat_ends_its_agent_and_whatever_carries_its_mark() {
     gone_within(&left, 6);
 }
 
+/// The guard of a run whose program went without a word, as in a crash:
+/// it ends the agent's group, what the agent started as it left, and what
+/// carries the run's own mark though it descends from nothing noted; what
+/// carries the mark of another run of the chat, as an agent the chat's
+/// next program starts, it leaves.
+#[test]
+fn a_guard_ends_all_its_run_left_and_nothing_of_the_chats_next_program() {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::process::CommandExt;
+    let ms = Moonship::new();
+    let dir = ms.dir.join("guarded");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = "guarded/4242.0";
+    // The agent, in a group of its own with the run's mark: told to end, it
+    // starts a program that carries no mark, and goes.
+    let mut agent = Command::new("/bin/sh")
+        .args(["-c", "trap 'env -u MOONSHIP_CHAT /bin/sleep 300 & echo $! > left; : > told; /bin/sleep 1; exit 0' TERM; while :; do /bin/sleep 0.05; done"])
+        .current_dir(&dir)
+        .env("MOONSHIP_CHAT", run)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let (program, theirs) = UnixStream::pair().unwrap();
+    let mut guard = ms.command(&["chat", "--guard", &agent.id().to_string(), run]).stdin(Stdio::from(OwnedFd::from(theirs))).process_group(0).spawn().unwrap();
+    // A program of ours that waits for its input, with `mark`: macOS shows
+    // no environment of a program of its own (/bin/sh), as it shows a real
+    // agent's. Its own guard's group is none, and its chat has no process.
+    let waiting = |mark: &str| {
+        let (input, theirs) = UnixStream::pair().unwrap();
+        let child = ms.command(&["chat", "--guard", "2147483646", "nothing/0"]).env("MOONSHIP_CHAT", mark).stdin(Stdio::from(OwnedFd::from(theirs))).process_group(0).spawn().unwrap();
+        (child, input)
+    };
+    // The program goes. The guard reads what carries the chat's mark, then
+    // tells the agent's group to end: only then does the agent write.
+    drop(program);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !dir.join("told").exists() {
+        assert!(Instant::now() < deadline, "the agent was never told to end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (mut late, _late_input) = waiting(run);
+    let (mut next, _next_input) = waiting("guarded/5555.0");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while guard.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the guard never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = agent.wait();
+    let left = std::fs::read_to_string(dir.join("left")).unwrap().trim().to_owned();
+    let ended = |child: &mut Child| child.try_wait().unwrap().is_some();
+    let (late_ended, next_ended, left_ended) = (ended(&mut late), ended(&mut next), !alive(&left));
+    for child in [&mut late, &mut next] {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _ = Command::new("kill").args(["-9", &left]).stderr(Stdio::null()).status();
+    assert_eq!((late_ended, next_ended, left_ended), (true, false, true), "(the run's late one ended, the next program's ended, what the agent started as it left ended)");
+}
+
 #[test]
 fn a_crash_of_the_program_in_a_turn_ends_its_agent_and_the_turn_is_finished_from_claudes_transcript() {
     let ms = stand_in();
@@ -118,8 +177,16 @@ fn a_turn_keeps_the_computer_awake_until_it_ends() {
     send(&mut client, "wait a while");
     client.until(|l| l.contains(r#""text":"Working""#));
     let program = pids(&log(&ms), "parent ").pop().unwrap();
-    // The chat's own hold, beside the Core's.
-    let hold = held().iter().find_map(|l| l.strip_suffix(&format!(" {program}")).map(str::to_owned)).expect("nothing kept it awake");
+    // The chat's own hold, beside the Core's: started before the turn was
+    // told, its stand-in writes down that it runs once its shell is up.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let hold = loop {
+        if let Some(hold) = held().iter().find_map(|l| l.strip_suffix(&format!(" {program}")).map(str::to_owned)) {
+            break hold;
+        }
+        assert!(Instant::now() < deadline, "nothing kept it awake");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert!(alive(&hold));
     client.ask(r#"{"do":"stop"}"#);
     gone_within(&hold, 5);
@@ -214,9 +281,12 @@ fn after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself() {
     // not the one the chat had.
     let (mut client, _) = Client::hello(&ms, &back, r#"{"hello":1,"app":"test","last":0}"#);
     send(&mut client, "after the reboot");
-    quiet(&mut client);
+    let said = quiet(&mut client);
     let started = log(&ms).lines().rev().find(|l| l.starts_with("argv ")).unwrap().to_owned();
-    assert!(started.contains("--resume") && !started.contains("--permission-mode") && started.contains("--model haiku"), "{started}");
+    // Should it fall, it tells what the chat said until it was quiet, and
+    // all the agent wrote down.
+    let all = format!("{started}\n--- the chat ---\n{said}\n--- the agent ---\n{}", log(&ms));
+    assert!(started.contains("--resume") && !started.contains("--permission-mode") && started.contains("--model haiku"), "{all}");
 }
 
 /// Linux: what keeps the computer awake while a turn runs lives only as

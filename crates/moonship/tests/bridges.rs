@@ -4,6 +4,14 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The user's shell in a test: bash, reading no startup file, the
+/// system's either. A login shell that read /etc/profile would put the
+/// folders of /etc/paths.d (on a Mac Homebrew's, where the real agents may
+/// be) before the test's own, and an agent a profile starts by its word is
+/// looked for there first. A test that needs real startup files says so
+/// itself.
+const LAB_SHELL: &str = "#!/bin/sh\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n";
+
 struct Client(PathBuf);
 impl Client {
     fn new() -> Self {
@@ -14,7 +22,19 @@ impl Client {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir(&dir).unwrap();
-        Self(dir)
+        let client = Self(dir);
+        let lab = client.lab();
+        std::fs::create_dir_all(lab.join("system-bin")).unwrap();
+        stand_ins::program(&lab.join("shell/sh"), LAB_SHELL);
+        client
+    }
+    /// The test's own folder beside its home, for what is no file of the
+    /// home's: the user's shell, and the folder that stands for the
+    /// system-wide installations.
+    fn lab(&self) -> PathBuf {
+        let mut lab = self.0.clone().into_os_string();
+        lab.push(".lab");
+        lab.into()
     }
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_moonship"));
@@ -29,14 +49,23 @@ impl Client {
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.0.join("awake-tool")).unwrap_or_default().trim())
             .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.0.join("awake-after")).unwrap_or_default().trim())
             .env_remove("MOONSHIP_TERMINAL")
-            .env("SHELL", "/bin/sh")
+            .env("SHELL", self.lab().join("shell/sh"))
             .env("PATH", "/usr/bin:/bin")
+            // Where a test gives it the Finder's PATH, the system-wide
+            // folders it adds are this one of the test's own, empty unless
+            // the test puts a stand-in there.
+            .env("MOONSHIP_TEST_SYSTEM_BIN", self.lab().join("system-bin"))
             // The addresses that tell the newest version of each agent:
             // files here, never the network.
             .env("MOONSHIP_AGENT_RELEASES", self.0.join("releases"));
         // The agents' own folders are the made-up home's, never those of
-        // whoever runs the tests; and they are no commands of an agent's.
-        for folder in ["CODEX_THREAD_ID", "CLAUDE_JOB_DIR", "CLAUDE_CODE_SESSION_KIND", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "HOMEBREW_PREFIX"] {
+        // whoever runs the tests, nor the folders their installers name;
+        // and they are no commands of an agent's.
+        for folder in [
+            "CODEX_THREAD_ID", "CLAUDE_JOB_DIR", "CLAUDE_CODE_SESSION_KIND", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
+            "HOMEBREW_PREFIX", "NVM_BIN", "NVM_DIR", "FNM_MULTISHELL_PATH", "FNM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR", "PNPM_HOME", "NPM_CONFIG_PREFIX", "npm_config_prefix", "YARN_PREFIX",
+            "BUN_INSTALL", "DENO_INSTALL", "CARGO_HOME",
+        ] {
             c.env_remove(folder);
         }
         c
@@ -71,6 +100,7 @@ fn awake(home: &Client) -> impl Fn() -> Vec<String> + use<> {
     use std::os::unix::fs::PermissionsExt;
     let tool = home.0.join("awake");
     std::fs::write(&tool, AWAKE).unwrap();
+    crate::stand_ins::ready_to_run(&tool);
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(home.0.join("awake-tool"), tool.to_str().unwrap()).unwrap();
     std::fs::write(home.0.join("awake-after"), AWAKE_AFTER.to_string()).unwrap();
@@ -83,7 +113,149 @@ impl Drop for Client {
         let _ = self.run(&["bridge", "disconnect", "studio"]);
         let _ = self.run(&["shutdown"]);
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(self.lab());
     }
+}
+
+/// The PATH the Finder gives an App, to which Moonship adds the folders
+/// of the system-wide installations.
+const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// What the agents leave in a home they ran in.
+const AGENTS_OWN: [&str; 10] =
+    [".claude", ".claude.json", ".codex", ".gemini", ".pi", ".agents", ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode"];
+
+/// The agents a command of the test finds on this computer, with the
+/// harness's PATH and shell or these: those `agents --json` names, and
+/// those `profiles --json` sets up.
+fn agents_found(host: &Client, path: Option<&str>, shell: Option<&str>) -> Vec<String> {
+    let said = |args: &[&str]| {
+        let mut command = host.command(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        if let Some(shell) = shell {
+            command.env("SHELL", shell);
+        }
+        String::from_utf8(command.output().unwrap().stdout).unwrap()
+    };
+    let programs = said(&["agents", "--json"]);
+    let profiles = said(&["profiles", "--json"]);
+    assert!(programs.starts_with(r#"{"programs":["#) && profiles.starts_with(r#"{"profiles":["#), "{programs}{profiles}");
+    let named = |list: &str, field: &str| -> Vec<String> {
+        list.split(&format!(r#"{{"{field}":""#)).skip(1).filter(|entry| !entry.contains(r#""availability":"missing""#)).map(|entry| entry.split('"').next().unwrap_or_default().to_owned()).collect()
+    };
+    let mut found = named(programs.split(r#""live":"#).next().unwrap_or_default(), "name");
+    found.extend(named(profiles.split(r#""profileProblems""#).next().unwrap_or_default(), "id").into_iter().map(|id| format!("profile {id}")));
+    found
+}
+
+/// The folders of a PATH that are neither the base system's four nor the
+/// test's own (nor the folder of the Moonship it runs). A real login shell
+/// reads the system's startup files, which add those where this
+/// computer's own agents are: on a Mac /etc/paths.d with Homebrew's, on
+/// Linux /etc/profile with /usr/local/bin.
+fn foreign_folders(path: &str, own: &[&std::path::Path]) -> Vec<String> {
+    let moonship = std::path::Path::new(env!("CARGO_BIN_EXE_moonship")).parent().unwrap();
+    path.split(':')
+        .filter(|dir| !dir.is_empty() && !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(dir))
+        .filter(|dir| !own.iter().copied().chain([moonship]).any(|own| std::path::Path::new(dir).starts_with(own)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Waits for a file a program writes whole, by a rename, and reads it.
+fn written(file: &std::path::Path) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            return text;
+        }
+        assert!(std::time::Instant::now() < deadline, "{} was never written", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// What a shell typed into writes of its PATH, to `terminal-path` in its home.
+const TELL_PATH: &str = "printf %s \"$PATH\" > \"$HOME/.terminal-path\" && mv \"$HOME/.terminal-path\" \"$HOME/terminal-path\"\r";
+
+/// What the agent launcher's stand-in writes: the PATH it was given.
+const LAUNCHED: &str = "#!/bin/sh\nprintf %s \"$PATH\" > \"$HOME/.launched-path\" && mv \"$HOME/.launched-path\" \"$HOME/launched-path\"\n";
+
+#[test]
+fn a_login_shell_of_the_tests_leaves_the_system_wide_folders_off_the_path_a_bare_agent_word_and_a_terminal_look_in() {
+    let host = Client::new();
+    // The route a bare word takes: a profile with no program of its own,
+    // and a resumed agent, start `exec-agent <word>`, which looks for the
+    // word in the PATH the user's login shell ends with before any other,
+    // and gives the agent that PATH first. The harness's shell reads no
+    // startup file, so that PATH is the test's own. A stand-in of the
+    // test's, started by its absolute path, tells it; a word is never
+    // looked for here.
+    let launched = host.lab().join("launched/codex");
+    std::fs::create_dir_all(launched.parent().unwrap()).unwrap();
+    stand_ins::program(&launched, LAUNCHED);
+    let out = host.command(&["exec-agent", launched.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let own = [host.0.as_path(), &host.lab()];
+    let path = written(&host.0.join("launched-path"));
+    assert_eq!(foreign_folders(&path, &own), Vec::<String>::new(), "the launcher's PATH {path}");
+    // And a Terminal's shell, where a word typed is looked for.
+    let mut app = App::launch(&mut host.command(&["app", "--control"]));
+    app.ask("new-terminal");
+    until(|| app.scene().contains("pane 1 "));
+    host.ok(&["write", "1", TELL_PATH]);
+    let path = written(&host.0.join("terminal-path"));
+    assert_eq!(foreign_folders(&path, &own), Vec::<String>::new(), "the Terminal's PATH {path}");
+}
+
+#[test]
+fn the_tests_find_no_agent_of_this_computer_with_their_path_or_the_finders_and_their_windows_run_none() {
+    // The harness's own; the Finder's PATH; and the widest, the Finder's
+    // PATH with the user's real login shell, which reads the system's
+    // startup files (on a Mac, /etc/paths.d with Homebrew's folder).
+    let login = if std::path::Path::new("/bin/zsh").exists() { "/bin/zsh" } else { "/bin/bash" };
+    for (path, shell) in [(None, None), (Some(FINDER_PATH), None), (Some(FINDER_PATH), Some(login))] {
+        let host = Client::new();
+        assert_eq!(agents_found(&host, path, shell), Vec::<String>::new(), "with PATH {path:?} and SHELL {shell:?}");
+        // A window as it starts, and the card "+" opens, which asks each
+        // agent it finds for its models, while the bar asks their versions
+        // and what their plans have left: none of this computer's, which
+        // would leave their folders in the test's home.
+        let mut command = host.command(&["app", "--control"]);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        if let Some(shell) = shell {
+            command.env("SHELL", shell).env_remove("ZDOTDIR");
+        }
+        let mut app = App::launch(&mut command);
+        app.new_tab();
+        // Settled: the card and the bar show the same for half a second.
+        // The window still draws, as the caret of the card blinks.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut shown = app.scene();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let now = app.scene();
+            if now == shown {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the window never settled: {now}");
+            shown = now;
+        }
+        let left: Vec<&str> = AGENTS_OWN.into_iter().filter(|own| host.0.join(own).exists()).collect();
+        assert!(left.is_empty(), "with PATH {path:?} and SHELL {shell:?}: {left:?}");
+    }
+    // The rule itself, by a stand-in in the test's own folder of the
+    // system-wide installations: found with the Finder's PATH alone.
+    let host = Client::new();
+    let codex = host.lab().join("system-bin/codex");
+    std::fs::write(&codex, "#!/bin/sh\nexit 1\n").unwrap();
+    stand_ins::ready_to_run(&codex);
+    std::fs::set_permissions(&codex, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!(agents_found(&host, Some("/usr/bin:/bin"), None), Vec::<String>::new());
+    assert_eq!(agents_found(&host, Some(FINDER_PATH), None), ["codex", "profile codex"]);
 }
 
 #[test]
@@ -197,8 +369,9 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i HOME='{remote}' SHELL=/bin/sh PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i HOME='{remote}' SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
+        crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
         here.ok(&["bridge", "add", "studio", "dev@studio"]);
         let pair = Self { here, there };
@@ -264,6 +437,7 @@ fn what_a_plan_has_left_on_another_computer_is_asked_there_of_the_agents_own_pro
         let bin = host.0.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("claude"), include_str!("usage/claude.sh")).unwrap();
+        crate::stand_ins::ready_to_run(&bin.join("claude"));
         std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     };
     let pair = Pair::new();
@@ -332,7 +506,9 @@ fn install_codex(host: &Client) {
         new.display()
     );
     std::fs::write(&old, script("0.178.0")).unwrap();
+    crate::stand_ins::ready_to_run(&old);
     std::fs::write(old.with_extension("next"), script("0.179.0")).unwrap();
+    crate::stand_ins::ready_to_run(&old.with_extension("next"));
     for file in [&old, &old.with_extension("next")] {
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -408,6 +584,7 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
         let bin = host.0.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("claude"), "#!/bin/sh\n").unwrap();
+        crate::stand_ins::ready_to_run(&bin.join("claude"));
         std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
     };
     let pair = Pair::new();
@@ -763,6 +940,49 @@ mod made_up;
 
 #[path = "versions/stand_ins.rs"]
 mod stand_ins;
+
+/// A program a test writes runs at once, also while a child that another
+/// test forked as it was written holds the descriptor it was written
+/// through, as long as that child has not run its own program yet: on
+/// Linux a file open for writing cannot be run.
+#[test]
+fn a_program_a_test_wrote_runs_while_the_fork_of_another_test_holds_it_open() {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    let client = Client::new();
+    let program = client.0.join("program");
+    let mut writing = std::fs::File::create(&program).unwrap();
+    // The other test's child tells that it was forked, then waits to be
+    // let go before it runs its program.
+    let (mut forked, mut tells) = std::io::pipe().unwrap();
+    let (mut waits, mut go) = std::io::pipe().unwrap();
+    let other = std::thread::spawn(move || {
+        let mut child = Command::new("/bin/sh");
+        child.args(["-c", "exit 0"]);
+        // SAFETY: only writes and reads of descriptors, between fork and exec.
+        unsafe {
+            child.pre_exec(move || {
+                tells.write_all(b"forked")?;
+                let mut byte = [0];
+                waits.read_exact(&mut byte)
+            });
+        }
+        child.status().unwrap()
+    });
+    let mut said = [0; 6];
+    forked.read_exact(&mut said).unwrap();
+    writing.write_all(b"#!/bin/sh\necho ran\n").unwrap();
+    drop(writing);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    stand_ins::ready_to_run(&program);
+    let ran = Command::new(&program).output();
+    go.write_all(b"!").unwrap();
+    assert!(other.join().unwrap().success());
+    assert_eq!(ran.unwrap().stdout, b"ran\n");
+}
 
 struct App {
     child: std::process::Child,
@@ -1170,7 +1390,8 @@ fn a_changed_ssh_key_stops_retries_and_leaves_a_bounded_reason() {
     let path = pair.here.0.join("connections");
     let pid = std::fs::read_to_string(&path).unwrap();
     let bin = pair.here.0.join("ssh");
-    std::fs::write(bin,format!("#!/bin/sh\necho $$ >> '{}'\ndd if=/dev/zero bs=65536 count=16 >&2 2>/dev/null\necho '\\033[31mHost key verification failed.' >&2\nexit 255\n",path.display())).unwrap();
+    std::fs::write(&bin,format!("#!/bin/sh\necho $$ >> '{}'\ndd if=/dev/zero bs=65536 count=16 >&2 2>/dev/null\necho '\\033[31mHost key verification failed.' >&2\nexit 255\n",path.display())).unwrap();
+    crate::stand_ins::ready_to_run(&bin);
     assert!(
         Command::new("kill")
             .args(["-KILL", pid.trim()])
@@ -1254,6 +1475,7 @@ echo "$ORIGIN:$PWD:${PRIVATE_TEST_VALUE-absent}"
 "#,
     )
     .unwrap();
+    crate::stand_ins::ready_to_run(&agent);
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let entries = pair.run(&["--on", "studio", "agents"]);
     assert!(entries.contains("program\tcodex\tavailable\n"), "{entries}");
@@ -1322,6 +1544,7 @@ case "$input" in
        printf '{"moonship":"%s","clarify":"Which file?"}\n' "$token";;
 esac
 "#).unwrap();
+    crate::stand_ins::ready_to_run(&agent);
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let parent = pair.run(&["--on", "studio", "open", "--", "cat"]);
     let id = parent.trim();
@@ -1392,6 +1615,7 @@ fn an_explicit_identity_is_an_ssh_argument_only_and_never_sent_to_the_host() {
     let ssh = client.0.join("ssh");
     std::fs::write(&identity, "dummy identity").unwrap();
     std::fs::write(&ssh, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/args\"\nexit 1\n").unwrap();
+    crate::stand_ins::ready_to_run(&ssh);
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
     let identity = identity.to_str().unwrap();
     client.ok(&["bridge", "add", "studio", "dev@studio", "--identity", identity]);

@@ -211,6 +211,15 @@ pub fn process(pid: Pid) -> Option<Process> {
     Some(process)
 }
 
+/// Now, on the clock `process` tells starts by: this boot's beginning, as
+/// it is kept, and the time since, as the kernel counts a start's.
+pub fn now() -> u64 {
+    let uptime = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
+    let (seconds, hundredths) = uptime.split_whitespace().next().and_then(|up| up.split_once('.')).unwrap_or_default();
+    let since = seconds.parse::<u64>().unwrap_or(0) * 1_000_000 + hundredths.parse::<u64>().unwrap_or(0) * 10_000;
+    booted() * 1_000_000 + since
+}
+
 /// Process `pid`, as started so many microseconds after boot.
 fn since_boot(pid: Pid) -> Option<Process> {
     // comm can contain spaces, newlines, parentheses and non-UTF-8 bytes.

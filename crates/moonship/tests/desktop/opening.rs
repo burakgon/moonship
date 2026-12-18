@@ -84,6 +84,7 @@ fn first_line_without_a_prompt(program: &str) {
         "#!/bin/sh\nIFS= read -r line\nprintf %s \"$line\" > \"$HOME/received\"\nexec cat\n",
     )
     .unwrap();
+    crate::stand_ins::ready_to_run(&silent);
     std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut app = App::launch(host.command(&["app", "--control"]).env("SHELL", silent));
     app.ask("new-terminal");
@@ -120,6 +121,7 @@ exec cat
 "#,
     )
     .unwrap();
+    crate::stand_ins::ready_to_run(&shell);
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut app = App::launch(host.command(&["app", "--control"]).env("SHELL", shell));
     app.ask("new-terminal");

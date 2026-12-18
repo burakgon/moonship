@@ -117,6 +117,11 @@ pub fn children(pid: Pid) -> Vec<Pid> {
     found
 }
 
+/// Now, on the clock `process` tells starts by: the time of day.
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_micros() as u64)
+}
+
 /// What the kernel tells of process `pid`, if it is still running: of one
 /// that has exited, still to be collected by its parent, it tells nothing.
 pub fn process(pid: Pid) -> Option<Process> {

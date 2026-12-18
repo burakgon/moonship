@@ -497,6 +497,62 @@ impl Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::projects::Workspace;
+
+    /// Orbit with Terminals 1 and 2, the first in front, and Atlas with 9.
+    fn orbit() -> Bar {
+        let mut bar = Bar::new(Default::default());
+        for (name, terminals) in [("orbit", vec![1, 2]), ("atlas", vec![9])] {
+            bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
+            bar.projects.workspaces.push(Workspace {
+                id: name.into(),
+                root: format!("/code/{name}"),
+                project: name.into(),
+                shared_prefix: 0,
+                folder: format!("/code/{name}"),
+                name: name.into(),
+                branch: String::new(),
+                git: false,
+                own: true,
+                deletable: false,
+                terminals,
+                setup: None,
+            });
+        }
+        bar.projects.index();
+        bar.projects.ready = true;
+        bar.look_at(1);
+        bar
+    }
+
+    #[test]
+    fn a_new_terminal_in_front_keeps_the_tabs_of_the_workspace_the_window_asked_for_it_in() {
+        let mut bar = orbit();
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2]]);
+        // The window asks for one in Orbit; the Sidebar shows a new one in
+        // front before its number came.
+        let waiting = bar.projects.asking("orbit".into(), bar.ids());
+        bar.sidebar.rows.push(Node::Terminal(3));
+        bar.look_at(3);
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2], vec![3]]);
+        assert_eq!(bar.workspace_id(3), Some("orbit"));
+        // Behind, it is no tab of Orbit's until its number came.
+        bar.look_at(1);
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2]]);
+        // Its number is another's: this one stands alone, as one opened
+        // elsewhere does until a listing tells of it.
+        drop(waiting);
+        bar.look_at(3);
+        assert_eq!(bar.workspace_tabs().0, [vec![3]]);
+        bar.opened(3, "orbit");
+        assert_eq!(bar.workspace_tabs().0, [vec![1], vec![2], vec![3]]);
+        // One that was there when the window asked is not taken for it.
+        bar.sidebar.rows.push(Node::Terminal(4));
+        let waiting = bar.projects.asking("orbit".into(), bar.ids());
+        bar.look_at(4);
+        assert_eq!(bar.workspace_tabs().0, [vec![4]]);
+        drop(waiting);
+    }
 
     #[test]
     fn short_names_leave_their_room_to_long_ones() {
