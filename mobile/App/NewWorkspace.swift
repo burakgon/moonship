@@ -22,6 +22,8 @@ final class StartDraft {
     var agent: String?
     /// nil: as last time; true: the agent as a chat.
     var chat: Bool?
+    /// The model and effort chosen for a profile's start; nil: its own.
+    var model: ModelSelection?
     var place = StartPlace.main
     var problem: String?
 }
@@ -35,12 +37,16 @@ struct StartOrder {
     let agent: String
     /// The agent as a chat, where the computer can.
     var chat = false
+    /// The profile `agent` names (0.25), and what its start says of the
+    /// model and effort: `--model M --effort E`, and what is cleared first.
+    var profile: AgentProfile?
+    var choice = AgentStart(words: [])
     let place: StartPlace
     /// The computer takes a first message for an agent.
     let tasks: Bool
     var task: Bool { tasks && !agent.isEmpty && !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// What the computer is told to start: `chat:claude` for a chat.
-    var program: String { Self.program(agent, chat: chat) }
+    var program: String { profile.map { AgentStarts.program($0, chat: chat) } ?? Self.program(agent, chat: chat) }
     static func program(_ agent: String, chat: Bool) -> String {
         chat && !agent.isEmpty ? "chat:" + AgentName.chatName(agent) : agent
     }
@@ -161,6 +167,10 @@ extension Fleet {
         let before = (focused, current?.selected, compactColumn)
         Task {
             do {
+                // Back to the agent's own model: the profile forgets its own first.
+                for words in order.choice.sets {
+                    guard case .text = try await host.request(.profiles(words)) else { throw BridgeFailure.malformed }
+                }
                 let made = try await make(order, on: host, bridge: bridge)
                 guard host.bridge === bridge else { throw WorkspaceIssue.check }
                 start.made = made.terminal
@@ -217,7 +227,7 @@ extension Fleet {
         return try await attempt(order, on: host) { name in
             try await bridge.start(
                 from: order.source, name: name, base: key, latest: order.tasks, agent: order.program,
-                task: order.task ? order.words : nil)
+                task: order.task ? order.words : nil, choice: order.choice.words)
         }
     }
 
@@ -225,7 +235,7 @@ extension Fleet {
         try await attempt(order, on: host) { name in
             try await bridge.start(
                 from: order.source, name: name, base: nil, latest: false, agent: order.program,
-                task: order.task ? order.words : nil)
+                task: order.task ? order.words : nil, choice: order.choice.words)
         }
     }
 
@@ -279,11 +289,23 @@ struct NewWorkspaceSheet: View {
     }
     private var source: ProjectWorkspace? { draft.source ?? workspace ?? computer.projects.start() }
     private var tasks: Bool { computer.projects.catalog?.workspaceTasks == true }
-    private var chat: Bool { computer.canChat(agent) && (draft.chat ?? fleet.startsChats(on: computer)) }
+    private var chat: Bool { computer.canChat(program) && (draft.chat ?? fleet.startsChats(on: computer)) }
 
+    /// The agent chosen: a profile's id where the computer has profiles.
     private var agent: String {
         let chosen = draft.agent ?? fleet.lastAgent(on: computer)
+        if let profiles = computer.agentProfiles { return profiles.contains { $0.id == chosen } ? chosen : "" }
         return chosen.isEmpty || computer.installedAgents.contains(chosen) ? chosen : ""
+    }
+    private var profile: AgentProfile? { computer.agentProfiles?.first { $0.id == agent } }
+    /// The agent's program: claude, codex…
+    private var program: String { profile?.agent ?? agent }
+    private var agentTitle: String { profile?.title ?? AgentName.title(agent) }
+    private var models: [ModelChoice] { computer.modelLists[program] ?? [] }
+    /// The model and effort a profile starts with here: its own, until
+    /// one is chosen.
+    private var choice: ModelSelection {
+        draft.model ?? profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection()
     }
     private var git: Bool { source?.isGit == true && !unborn }
     private var defaultBranch: String? {
@@ -296,7 +318,7 @@ struct NewWorkspaceSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             TextField(
                 agent.isEmpty || !tasks
-                    ? "Name this workspace" : "What should \(AgentName.title(agent)) do?",
+                    ? "Name this workspace" : "What should \(agentTitle) do?",
                 text: Binding(get: { draft.words }, set: { draft.words = $0 }), axis: .vertical
             )
             .font(.title3).lineLimit(3...8).focused($focused)
@@ -314,10 +336,11 @@ struct NewWorkspaceSheet: View {
             ChipFlow(spacing: 8) {
                 projectChip
                 agentChip
+                modelChips
                 branchChip
             }
             // Chat or Terminal, where the computer can talk with this agent; remembered.
-            if computer.canChat(agent) {
+            if computer.canChat(program) {
                 Picker("Form", selection: Binding(get: { chat }, set: { draft.chat = $0 })) {
                     Text("Chat").tag(true)
                     Text("Terminal").tag(false)
@@ -352,6 +375,12 @@ struct NewWorkspaceSheet: View {
             focused = true
         }
         .task(id: source?.id.key) { await readBranches() }
+        .task(id: program) {
+            guard computer.agentProfiles != nil else { return }
+            async let plans: Void = computer.readPlans()
+            if !program.isEmpty { await computer.readModels(program) }
+            await plans
+        }
         .sheet(isPresented: $choosingBranch) {
             NavigationStack {
                 BranchPicker(bases: listing?.bases ?? []) { name in
@@ -383,14 +412,25 @@ struct NewWorkspaceSheet: View {
         var order = StartOrder(
             computer: computer.id, source: source, row: draft.row, words: draft.words, agent: agent,
             place: git ? draft.place : .folder, tasks: tasks)
-        if computer.canChat(agent) {
+        if computer.canChat(program) {
             order.chat = chat
             if let chosen = draft.chat {
                 UserDefaults.standard.set(chosen, forKey: "workspace-chat-" + computer.id.uuidString)
             }
         }
+        // Through the profile: the model and effort only where they were
+        // changed here, as the options of "+" say them.
+        if let profile {
+            order.profile = profile
+            var start = AgentStarts.options(
+                profile, chat: order.chat, chosen: choice, models: computer.modelLists[program].map { !$0.isEmpty } ?? true,
+                arguments: "")
+            start.words.removeFirst()
+            order.choice = start
+        }
         draft.words = ""
         draft.problem = nil
+        draft.model = nil
         fleet.panel = nil
         fleet.begin(order)
     }
@@ -432,17 +472,70 @@ struct NewWorkspaceSheet: View {
 
     private var agentChip: some View {
         Menu {
-            ForEach(computer.installedAgents, id: \.self) { name in
-                Button(AgentName.title(name), systemImage: "sparkle") { draft.agent = name }
+            if let profiles = computer.agentProfiles {
+                // Each profile, with what its plan has left under it.
+                ForEach(profiles) { profile in
+                    Button {
+                        draft.agent = profile.id
+                        draft.model = nil
+                    } label: {
+                        Text(verbatim: profile.title)
+                        if let plan = PlanWords.row(computer.plans[profile.id]) { Text(verbatim: plan.words) }
+                        Image(systemName: "sparkle")
+                    }
+                }
+            } else {
+                ForEach(computer.installedAgents, id: \.self) { name in
+                    Button(AgentName.title(name), systemImage: "sparkle") { draft.agent = name }
+                }
             }
             Button("Terminal", systemImage: "apple.terminal") { draft.agent = "" }
         } label: {
             Chip {
                 Image(systemName: agent.isEmpty ? "apple.terminal" : "sparkle").foregroundStyle(Ink.secondary)
-                Text(agent.isEmpty ? String(localized: "Terminal") : AgentName.title(agent))
+                Text(agent.isEmpty ? String(localized: "Terminal") : agentTitle)
             }
         }
         .accessibilityIdentifier("new-workspace-agent")
+    }
+
+    /// A profile's model and effort, beginning at its own.
+    @ViewBuilder private var modelChips: some View {
+        if profile != nil, !models.isEmpty {
+            let chosen = choice
+            Menu {
+                Picker("Model", selection: Binding(get: { chosen.id }, set: { id in
+                    let next = ModelSelection(id: id, effort: chosen.effort)
+                    draft.model = models.contains { $0.id == id } ? next.validated(with: models) : ModelSelection(id: id)
+                })) {
+                    Text("Default").tag("")
+                    ForEach(models) { Text(verbatim: $0.title).tag($0.id) }
+                    if !chosen.id.isEmpty, !models.contains(where: { $0.id == chosen.id }) {
+                        Text(verbatim: chosen.id).tag(chosen.id)
+                    }
+                }
+            } label: {
+                Chip {
+                    Image(systemName: "cpu").foregroundStyle(Ink.secondary)
+                    Text(verbatim: models.first { $0.id == chosen.id }?.title ?? (chosen.id.isEmpty ? String(localized: "Default") : chosen.id))
+                }
+            }
+            .accessibilityIdentifier("new-workspace-model")
+            if let model = models.first(where: { $0.id == chosen.id }), !model.efforts.isEmpty {
+                Menu {
+                    Picker("Effort", selection: Binding(get: { chosen.effort }, set: { draft.model = ModelSelection(id: chosen.id, effort: $0) })) {
+                        Text("Default").tag("")
+                        ForEach(model.efforts, id: \.self) { Text(verbatim: EffortWords.name($0)).tag($0) }
+                    }
+                } label: {
+                    Chip {
+                        Image(systemName: "gauge.with.dots.needle.50percent").foregroundStyle(Ink.secondary)
+                        Text(verbatim: chosen.effort.isEmpty ? String(localized: "Default") : EffortWords.name(chosen.effort))
+                    }
+                }
+                .accessibilityIdentifier("new-workspace-effort")
+            }
+        }
     }
 
     @ViewBuilder private var branchChip: some View {
