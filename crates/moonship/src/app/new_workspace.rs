@@ -556,7 +556,6 @@ impl NewWorkspace {
             profile: Some(profile.clone()).filter(|said| !said.is_empty()),
             model: choice.model,
             effort: choice.effort,
-            arguments: String::new(),
         }
     }
 

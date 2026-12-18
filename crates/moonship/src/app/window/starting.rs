@@ -548,7 +548,7 @@ impl Viewer {
             return;
         }
         let program = match &profile {
-            Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "", "").remove(0),
+            Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "").remove(0),
             None => self.program_for(&order.agent, Some(order.chat)),
         };
         let Some(bar) = &self.bar else { return };

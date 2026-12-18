@@ -259,13 +259,14 @@ pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
 }
 
 /// The words a start of `profile` sends its computer: a chat or the
-/// agent's own program, the model and effort chosen where they are not the
-/// profile's (both, or the model alone where it takes no effort), and the
-/// arguments of this start as one line as it was typed, which the
-/// computer that runs the agent splits. A model of none where the profile
-/// names one is the agent's default, said as `--model ""`: its computer
-/// forgets the profile's once the Terminal is there, and never before.
-pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, line: &str) -> Vec<String> {
+/// agent's own program, and the model and effort chosen where they are not
+/// the profile's (both, or the model alone where it takes no effort). A
+/// model of none where the profile names one is the agent's default, said
+/// as `--model ""`: its computer forgets the profile's once the Terminal
+/// is there, and never before. Nothing in the window adds arguments of a
+/// start's own: a profile starts with its own. A start of 0.25's CLI or
+/// phones that names some still goes, through the Core.
+pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str) -> Vec<String> {
     // A chat is named by the agent's chat name: `chat:antigravity@x`.
     let slug = profile.id.find('@').map_or("", |at| &profile.id[at..]);
     let mut argv = vec![if chat { format!("chat:{}{slug}", profile.agent.chat_name()) } else { format!("agent:{}", profile.id) }];
@@ -280,9 +281,6 @@ pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str, lin
         if !effort.is_empty() {
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
         }
-    }
-    if !line.trim().is_empty() {
-        argv.extend(["--arguments".to_owned(), line.trim().to_owned()]);
     }
     argv
 }
@@ -392,25 +390,23 @@ mod tests {
     }
 
     #[test]
-    fn a_start_says_the_model_and_effort_only_where_they_are_not_the_profiles_and_its_arguments_after_dashes() {
+    fn a_start_says_the_model_and_effort_only_where_they_are_not_the_profiles() {
         let [own, work] = [profile("claude", "Claude Code", "claude-fable-5-2", "high"), profile("claude@work", "Claude Code · Work", "", "")];
-        assert_eq!(start_words(&own, true, "claude-fable-5-2", "high", ""), ["chat:claude"]);
+        assert_eq!(start_words(&own, true, "claude-fable-5-2", "high"), ["chat:claude"]);
         // Default where the profile names a model: the start says so.
-        assert_eq!(start_words(&own, false, "", "", ""), ["agent:claude", "--model", ""]);
-        assert_eq!(start_words(&own, false, "", "low", ""), ["agent:claude", "--model", "", "--effort", "low"]);
-        assert_eq!(start_words(&own, true, "", "low", ""), ["chat:claude", "--model", ""]);
-        assert_eq!(start_words(&work, false, "", "", ""), ["agent:claude@work"]);
+        assert_eq!(start_words(&own, false, "", ""), ["agent:claude", "--model", ""]);
+        assert_eq!(start_words(&own, false, "", "low"), ["agent:claude", "--model", "", "--effort", "low"]);
+        assert_eq!(start_words(&own, true, "", "low"), ["chat:claude", "--model", ""]);
+        assert_eq!(start_words(&work, false, "", ""), ["agent:claude@work"]);
         // A chat is named by the agent's chat name, a profile's name after it.
         let [agy, fast] = [profile("agy", "Antigravity", "", ""), profile("agy@fast", "Antigravity · Fast", "", "")];
-        assert_eq!(start_words(&agy, true, "flash", "low", ""), ["chat:antigravity", "--model", "flash", "--effort", "low"]);
-        assert_eq!(start_words(&fast, true, "", "", ""), ["chat:antigravity@fast"]);
-        assert_eq!(start_words(&fast, false, "", "", ""), ["agent:agy@fast"]);
-        assert_eq!(start_words(&own, false, "claude-fable-5-2", "high", " "), ["agent:claude"]);
-        assert_eq!(start_words(&own, false, "claude-fable-5-2", "low", ""), ["agent:claude", "--model", "claude-fable-5-2", "--effort", "low"]);
+        assert_eq!(start_words(&agy, true, "flash", "low"), ["chat:antigravity", "--model", "flash", "--effort", "low"]);
+        assert_eq!(start_words(&fast, true, "", ""), ["chat:antigravity@fast"]);
+        assert_eq!(start_words(&fast, false, "", ""), ["agent:agy@fast"]);
+        assert_eq!(start_words(&own, false, "claude-fable-5-2", "high"), ["agent:claude"]);
+        assert_eq!(start_words(&own, false, "claude-fable-5-2", "low"), ["agent:claude", "--model", "claude-fable-5-2", "--effort", "low"]);
         // An effort of none is the model alone.
-        assert_eq!(start_words(&own, false, "claude-fable-5-2", "", ""), ["agent:claude", "--model", "claude-fable-5-2"]);
-        // The arguments go as typed, ~ and quotes too: the computer that
-        // runs the agent splits them.
-        assert_eq!(start_words(&work, false, "claude-haiku-5-5", "high", " --add-dir '~/my shared' "), ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "high", "--arguments", "--add-dir '~/my shared'"]);
+        assert_eq!(start_words(&own, false, "claude-fable-5-2", ""), ["agent:claude", "--model", "claude-fable-5-2"]);
+        assert_eq!(start_words(&work, false, "claude-haiku-5-5", "high"), ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "high"]);
     }
 }

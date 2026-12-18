@@ -2939,16 +2939,11 @@ impl Viewer {
     /// computer said yes.
     /// `(model, effort)` as `start_words` takes them: the profile's own to
     /// start it as it is set up.
-    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, model: (&str, &str)) {
-        self.open_profile_with(view, workspace, profile, chat, model, "");
-    }
-
-    /// The same, with the arguments of this one start after the profile's.
-    pub(super) fn open_profile_with(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str), line: &str) {
+    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str)) {
         let Some(bar) = &self.bar else { return };
         let workspace = workspace.or_else(|| bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned());
         let (_, start, env) = self.connection.shell(&self.settings);
-        let argv = super::new_tab::start_words(profile, chat, model, effort, line);
+        let argv = super::new_tab::start_words(profile, chat, model, effort);
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.set_aside();
         let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
@@ -3955,12 +3950,12 @@ impl Viewer {
                 reply(Ok(()));
             }
             // The agent picker as the composer of new work opens it: under
-            // a rectangle, on a profile (`-` for the shell), a model, an
-            // effort and arguments.
-            ["choose-agent", x, y, width, height, rest @ ..] => match [x, y, width, height].map(|n| n.parse::<i32>()) {
+            // a rectangle, on a profile (`-` for the shell), a model and an
+            // effort.
+            ["choose-agent", x, y, width, height, rest @ ..] if rest.len() <= 3 => match [x, y, width, height].map(|n| n.parse::<i32>()) {
                 [Ok(x), Ok(y), Ok(width), Ok(height)] => {
                     let word = |at: usize| rest.get(at).copied().filter(|word| *word != "-").unwrap_or_default().to_owned();
-                    let chosen = super::agent_picker::Chosen { profile: Some(word(0)).filter(|id| !id.is_empty()), model: word(1), effort: word(2), arguments: rest.get(3..).unwrap_or_default().join(" ") };
+                    let chosen = super::agent_picker::Chosen { profile: Some(word(0)).filter(|id| !id.is_empty()), model: word(1), effort: word(2) };
                     let connection = self.connection.clone();
                     self.choose_agent(view, &connection, Rect { x, y, width, height }, &chosen);
                     reply(Ok(()));

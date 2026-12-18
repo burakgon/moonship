@@ -80,9 +80,6 @@ pub struct Chosen {
     /// an effort, none for the model's own.
     pub model: String,
     pub effort: String,
-    /// What is added to its command this time, one line: never anything
-    /// from the picker, where a profile starts with its own alone.
-    pub arguments: String,
 }
 
 /// What a computer offers to start, as its list tells it.
@@ -939,7 +936,7 @@ impl AgentPicker {
 
     /// All that is chosen now.
     pub fn chosen(&self) -> Chosen {
-        Chosen { profile: self.id_of(self.at), model: self.model.clone(), effort: self.effort.clone(), arguments: String::new() }
+        Chosen { profile: self.id_of(self.at), model: self.model.clone(), effort: self.effort.clone() }
     }
 
     /// Whether a profile starts with its arguments: a chat of Claude Code
@@ -1087,7 +1084,7 @@ impl AgentPicker {
     fn start(&self) -> Option<Start> {
         let profile = self.account(self.at)?;
         let chat = self.as_chat(profile);
-        Some(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &self.model, &self.effort, "") })
+        Some(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &self.model, &self.effort) })
     }
 
     /// The start of an account as it is set up, as a press on its row
@@ -1096,7 +1093,7 @@ impl AgentPicker {
         self.go_to(row);
         let Some(profile) = self.account(row) else { return Outcome::Stay };
         let chat = self.as_chat(profile);
-        Outcome::Open(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &profile.model, &profile.effort, "") })
+        Outcome::Open(Start { profile: profile.id.clone(), title: profile.title.clone(), argv: start_words(profile, chat, &profile.model, &profile.effort) })
     }
 
     /// The main area it keeps to: the window's whole before it is told.
@@ -2642,7 +2639,7 @@ mod tests {
         picker.at_set_up();
         picker.take_listed(offers(work("", "", "Work")));
         assert_eq!(held(&picker), ("claude-haiku-5-5".into(), "high".into()));
-        assert_eq!(picker.chosen(), Chosen { profile: Some("claude@work".into()), model: "claude-haiku-5-5".into(), effort: "high".into(), arguments: String::new() });
+        assert_eq!(picker.chosen(), Chosen { profile: Some("claude@work".into()), model: "claude-haiku-5-5".into(), effort: "high".into() });
     }
 
     #[test]
