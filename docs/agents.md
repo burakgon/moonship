@@ -95,6 +95,7 @@ home = ~/.config/moonship/homes/claude-work
 | Start a profile in a tab | `moonship open -- agent:claude@work` |
 | With a model, an effort and arguments | `moonship open -- agent:claude@work --model opus --effort high --arguments '--add-dir ../shared'` |
 | The same profile as a chat | `moonship open -- chat:claude@work` |
+| Sign in apart, or as another profile does | `moonship profiles set claude@work sign-in own`, `… sign-in claude@personal` |
 | Add or replace one variable, or take it away | `moonship profiles set claude@work variable HTTPS_PROXY=http://proxy:3128`, `… variable HTTPS_PROXY` |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 

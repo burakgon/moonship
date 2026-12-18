@@ -423,8 +423,8 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     pair.run(&["--on", "studio", "profiles", "set", "claude", "model", "fable"]);
     // Told as that computer tells them itself: a variable by its name alone.
     let told = pair.run(&["--on", "studio", "profiles", "--json"]);
-    assert!(told.contains(r#"{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"fable","effort":""}"#), "{told}");
-    assert!(told.contains(r#"{"id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı","name":"İş hesabı","program":"","home":"","arguments":"--chrome --add-dir \"/a b\"","environment":["API_KEY"],"model":"","effort":""}"#), "{told}");
+    assert!(told.contains(r#"{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"fable","effort":"","signIn":"claude"}"#), "{told}");
+    assert!(told.contains(r#"{"id":"claude@is-hesabi","agent":"claude","title":"Claude Code · İş hesabı","name":"İş hesabı","program":"","home":"","arguments":"--chrome --add-dir \"/a b\"","environment":["API_KEY"],"model":"","effort":"","signIn":"claude"}"#), "{told}");
     assert!(!told.contains("secret") && told.contains(r#""profileProblems":[]"#), "{told}");
     assert_eq!(told, pair.there.ok(&["profiles", "--json"]));
     // Who lists that computer's agents has them with the rest.
@@ -444,6 +444,17 @@ fn the_agents_of_another_computer_are_set_up_there_from_here_and_an_earlier_one_
     assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""environment":["API_KEY"]"#));
     let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@is-hesabi", "variable", "TMUX=x"]);
     assert!(why.contains("TMUX is the Terminal's own"), "{why}");
+    // Whose sign-in it uses, by naming it, and the answer says whose.
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "sign-in", "own"]);
+    assert_eq!(pair.run(&["--on", "studio", "profiles", "add", "claude", "İkinci"]), "claude@ikinci\n");
+    pair.run(&["--on", "studio", "profiles", "set", "claude@ikinci", "sign-in", "claude@is-hesabi"]);
+    let told = pair.run(&["--on", "studio", "profiles", "--json"]);
+    assert_eq!(told.matches(r#""home":"~/.config/moonship/homes/claude-is-hesabi","#).count(), 2, "{told}");
+    assert_eq!(told.matches(r#","signIn":"claude@is-hesabi"}"#).count(), 2, "{told}");
+    let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@ikinci", "sign-in", "codex"]);
+    assert!(why.contains("codex is a profile of Codex, not of Claude Code"), "{why}");
+    pair.run(&["--on", "studio", "profiles", "remove", "claude@ikinci"]);
+    pair.run(&["--on", "studio", "profiles", "set", "claude@is-hesabi", "sign-in"]);
     // What it refuses is said here in its words, and nothing is written.
     let text = std::fs::read_to_string(&file).unwrap();
     let why = refused(&pair, &["--on", "studio", "profiles", "set", "claude@is-hesabi", "arguments", "--resume abc"]);

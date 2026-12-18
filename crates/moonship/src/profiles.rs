@@ -400,6 +400,18 @@ impl Profiles {
         self.find(agent, slug)
     }
 
+    /// The same, or the agent's own where the file says nothing of it.
+    pub fn known(&self, id: &str) -> Option<Profile> {
+        let (agent, slug) = named(id)?;
+        self.find(agent, slug).cloned().or_else(|| slug.is_empty().then(|| Profile::new(agent, "")))
+    }
+
+    /// Whose sign-in each of `offered` uses: the first of them whose agent
+    /// keeps its own in the same folder, the agent's usual one included.
+    fn signs_in<'a>(offered: &'a [Profile], profile: &'a Profile) -> &'a Profile {
+        offered.iter().find(|first| first.agent == profile.agent && first.keeps() == profile.keeps()).unwrap_or(profile)
+    }
+
     /// Every profile of the agents in `installed`, in the agents' order and
     /// each agent's as written: the one without a name first, also where
     /// the file says nothing of it.
@@ -781,9 +793,46 @@ pub fn changed(text: &str, id: &str, key: &str, value: &str) -> Result<String, S
             let environment = Profiles::parse(text).of(id).map(|profile| profile.environment.clone()).unwrap_or_default();
             return with(text, id, "environment", &varied(&environment, value)?);
         }
+        "sign-in" => return with(text, id, "home", &sign_in(text, id, value)?),
         _ => {}
     }
     with(text, id, key, value)
+}
+
+/// The folder Moonship gives the profile `id` for a sign-in of its own,
+/// by its agent and name.
+pub fn own_home(id: &str) -> String {
+    format!("~/.config/moonship/homes/{}", id.replace('@', "-"))
+}
+
+/// The home that has the profile `id` of `text` sign in as `who` says:
+/// none for the agent's usual sign-in; `own` for a folder of its own, the
+/// one it has where that is no other's, else one Moonship gives it that no
+/// other profile has; or a profile's id for the sign-in that one uses.
+fn sign_in(text: &str, id: &str, who: &str) -> Result<String, String> {
+    let (agent, _) = named(id).ok_or_else(|| format!("not a profile: {id:?}"))?;
+    let profiles = Profiles::parse(text);
+    let others: Vec<PathBuf> = profiles.list.iter().filter(|profile| profile.agent == agent && profile.id() != id).filter_map(Profile::keeps).collect();
+    match who {
+        "" => Ok(String::new()),
+        "own" => {
+            let this = profiles.known(id).unwrap_or_else(|| Profile::new(agent, ""));
+            if this.keeps().is_some_and(|folder| !others.contains(&folder)) {
+                return Ok(this.home);
+            }
+            let given = own_home(id);
+            let free = (1..).map(|n| if n == 1 { given.clone() } else { format!("{given}-{n}") }).find(|home| folder(home).is_none_or(|folder| !others.contains(&folder)));
+            Ok(free.unwrap_or(given))
+        }
+        owner => {
+            let theirs = profiles.known(owner).ok_or_else(|| format!("There is no profile called {owner} on this computer."))?;
+            if theirs.agent != agent {
+                return Err(format!("{owner} is a profile of {}, not of {}", theirs.agent.title(), agent.title()));
+            }
+            // Said as that one says it, where its home says it.
+            Ok(if theirs.home.is_empty() { theirs.keeps().map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default() } else { theirs.home })
+        }
+    }
 }
 
 /// The words of `environment` with one variable changed as `variable`
@@ -888,12 +937,13 @@ impl Profiles {
     /// but the values of their environments, which may be keys.
     pub fn json(&self, installed: &[Agent]) -> String {
         use crate::json::quoted;
-        let profiles: Vec<String> = self.offered(installed).iter().map(|profile| {
+        let offered = self.offered(installed);
+        let profiles: Vec<String> = offered.iter().map(|profile| {
             let names: Vec<String> = profile.variables().iter().skip(usize::from(profile.lives().is_some())).map(|(name, _)| quoted(name)).collect();
             format!(
-                r#"{{"id":{},"agent":{},"title":{},"name":{},"program":{},"home":{},"arguments":{},"environment":[{}],"model":{},"effort":{}}}"#,
+                r#"{{"id":{},"agent":{},"title":{},"name":{},"program":{},"home":{},"arguments":{},"environment":[{}],"model":{},"effort":{},"signIn":{}}}"#,
                 quoted(&profile.id()), quoted(profile.agent.name()), quoted(&profile.title()), quoted(&profile.name), quoted(&profile.program), quoted(&profile.home),
-                quoted(&profile.arguments), names.join(","), quoted(&profile.model), quoted(&profile.effort)
+                quoted(&profile.arguments), names.join(","), quoted(&profile.model), quoted(&profile.effort), quoted(&Self::signs_in(&offered, profile).id())
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
@@ -901,7 +951,7 @@ impl Profiles {
     }
 }
 
-const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name>\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles remove <id>\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.";
+const USAGE: &str = "moonship profiles [--json]\nmoonship profiles add <agent> <name>\nmoonship profiles set <id> <key> [<value>]\nmoonship profiles set <id> variable <NAME>[=<value>]\nmoonship profiles set <id> sign-in [own|<id>]\nmoonship profiles remove <id>\n\nA profile is an agent as you set it up: claude, or claude@work for another.\nIts keys: name, program, home, arguments, environment, model, effort.\nvariable NAME=value adds or replaces one variable, variable NAME takes it away.\nsign-in: none for the agent's own, own for a folder of its own, or a profile's.";
 
 /// Makes another profile of `agent`, called `name`, and tells its id.
 pub fn add(agent: &str, name: &str) -> Result<String, String> {
@@ -1476,6 +1526,40 @@ mod tests {
         }
         assert!(changed(text, "claude@work", "variable", "").is_err_and(|why| why.starts_with("variable is NAME=value")));
         assert!(changed(text, "claude@work", "variable", "=x").is_err());
+    }
+
+    #[test]
+    fn a_profile_signs_in_as_the_agent_in_a_folder_of_its_own_or_as_another_and_the_answer_says_whose() {
+        let text = "[claude@work]\nname = Work\nhome = ~/w\n\n[claude@same]\nhome = ~/w/\n\n[claude@moved]\nenvironment = CLAUDE_CONFIG_DIR=/m\n\n[claude@plain]\nmodel = opus\n\n[codex@x]\nname = X\n";
+        let whose = |text: &str| {
+            use crate::json::{Kind, Value};
+            let told = crate::json::parse(&Profiles::parse(text).json(&[Agent::Claude, Agent::Codex])).unwrap();
+            let Some(Value { kind: Kind::Array(all), .. }) = told.get("profiles") else { panic!("{text}") };
+            let said = |profile: &Value, name: &str| profile.get(name).and_then(Value::as_str).unwrap().to_owned();
+            all.iter().map(|profile| format!("{}>{}", said(profile, "id"), said(profile, "signIn"))).collect::<Vec<_>>().join(" ")
+        };
+        // The first of each folder, the agent's own first of the usual one,
+        // also where the file says nothing of it.
+        assert_eq!(whose(text), "claude>claude claude@work>claude@work claude@same>claude@work claude@moved>claude@moved claude@plain>claude codex>codex codex@x>codex");
+        // Another's, said as that one says it; the agent's own, by no home.
+        let set = |id: &str, who: &str| changed(text, id, "sign-in", who).map(|text| Profiles::parse(&text).of(id).unwrap().home.clone());
+        assert_eq!(set("claude@plain", "claude@same").unwrap(), "~/w/");
+        assert_eq!(set("claude@plain", "claude@moved").unwrap(), "/m");
+        assert_eq!(set("claude@work", "claude").unwrap(), "");
+        assert_eq!(set("claude@work", "").unwrap(), "");
+        assert_eq!(whose(&changed(text, "claude@plain", "sign-in", "claude@work").unwrap()), "claude>claude claude@work>claude@work claude@same>claude@work claude@moved>claude@moved claude@plain>claude@work codex>codex codex@x>codex");
+        // Its own: the one it has where no other has it, else one given.
+        assert_eq!(set("claude@moved", "own").unwrap(), "");
+        assert_eq!(set("claude@plain", "own").unwrap(), "~/.config/moonship/homes/claude-plain");
+        assert_eq!(set("claude@same", "own").unwrap(), "~/.config/moonship/homes/claude-same");
+        let taken = format!("{text}\n[claude@other]\nhome = ~/.config/moonship/homes/claude-plain\n\n[claude@third]\nhome = ~/.config/moonship/homes/claude-plain-2\n");
+        assert_eq!(changed(&taken, "claude@plain", "sign-in", "own").map(|text| Profiles::parse(&text).of("claude@plain").unwrap().home.clone()).unwrap(), "~/.config/moonship/homes/claude-plain-3");
+        // Never another agent's, nor one that is not there; and only Claude
+        // Code and Codex have a folder of their own.
+        assert_eq!(set("claude@work", "codex@x"), Err("codex@x is a profile of Codex, not of Claude Code".into()));
+        assert_eq!(set("claude@work", "claude@nobody"), Err("There is no profile called claude@nobody on this computer.".into()));
+        assert!(changed("", "agy@a", "sign-in", "own").is_err_and(|why| why.starts_with("a home of its own is for Claude Code and Codex")));
+        assert!(changed("", "agy@a", "sign-in", "agy").is_ok_and(|text| text.trim().is_empty()));
     }
 
     #[test]
