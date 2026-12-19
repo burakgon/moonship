@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -608,11 +609,16 @@ private fun TaskAgents(form: TaskForm) {
 private fun TimeRow(form: TaskForm) {
     var open by remember { mutableStateOf(false) }
     val at = form.fields.at
-    PickRow(t(R.string.task_time), at, "task-time") { open = true }
+    val context = LocalContext.current
+    // As the phone says a time, on the computer's clock.
+    val time = try { java.time.LocalTime.parse(at) } catch (_: Exception) { null }
+    val shown = time?.let {
+        android.text.format.DateFormat.getTimeFormat(context).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            .format(java.util.Date(it.toSecondOfDay() * 1000L))
+    } ?: at
+    PickRow(t(R.string.task_time), shown, "task-time") { open = true }
     if (!open) return
-    val parts = at.split(':')
-    val state = rememberTimePickerState(parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 9,
-        parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0, is24Hour = true)
+    val state = rememberTimePickerState(time?.hour ?: 9, time?.minute ?: 0, is24Hour = android.text.format.DateFormat.is24HourFormat(context))
     AlertDialog(onDismissRequest = { open = false }, text = { TimePicker(state) }, containerColor = ink.layer,
         confirmButton = {
             TextButton({
