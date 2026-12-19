@@ -369,9 +369,9 @@ fn the_calls_of_0_29_cross_the_wire_whole_and_list_what_the_tree_shows() {
     // is listed.
     assert_eq!(act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }), Ok(Answer::Unchanged));
     assert_ne!(all.stamp, plain.stamp);
-    repo.save("src/feature/new.rs", "");
+    repo.save("src/new.rs", "");
     let Ok(Answer::List(added)) = act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }) else { panic!() };
-    assert_ne!(added.stamp, plain.stamp);
+    assert!(added.stamp != plain.stamp && added.paths.iter().any(|p| p == "src/new.rs"), "{:?}", added.paths);
     let Ok(Answer::Entries(inside)) = act(&repo, Act::Folder { path: "target".into(), hidden: false }) else { panic!() };
     assert_eq!(inside, [("debug".into(), Kind::Folder)]);
     let Ok(Answer::Piece(piece)) = act(&repo, Act::Read { path: "target/debug/app".into(), from: 2, most: 3 }) else { panic!() };
