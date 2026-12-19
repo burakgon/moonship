@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 12] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates"];
+pub const NAMES: [&str; 13] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "writer"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -68,6 +68,9 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// The profile that writes commit messages and pull requests; none
+    /// for the workspace's own agent.
+    pub writer: String,
 }
 
 impl Default for Settings {
@@ -85,6 +88,7 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            writer: String::new(),
         }
     }
 }
@@ -211,6 +215,13 @@ impl Settings {
                     _ => return Err(format!("agent-updates is check or off, not {value:?}")),
                 };
             }
+            "writer" => {
+                let fine = value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+                if !fine {
+                    return Err(format!("writer is the name of a profile, such as claude or codex-work, or nothing for the workspace's own agent; not {value:?}"));
+                }
+                self.writer = value.into();
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -238,6 +249,7 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
+            "writer" => self.writer.clone_from(&now.writer),
             _ => {}
         }
     }
@@ -266,7 +278,8 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
-        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })
+        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
+        if self.writer.is_empty() { writeln!(f, "writer =") } else { writeln!(f, "writer = {}", self.writer) }
     }
 }
 
@@ -658,7 +671,7 @@ mod tests {
         assert!(Settings::parse("agent-updates = check\n", &settings).0.agent_updates);
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
-        assert!(Settings::default().to_string().ends_with("agent-updates = check\n"));
+        assert!(Settings::default().to_string().ends_with("agent-updates = check\nwriter =\n"));
     }
 
     #[test]

@@ -57,6 +57,8 @@ pub enum Part {
     OpenAs,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
+    /// The profile that writes commit messages and pull requests.
+    Writer,
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
@@ -115,6 +117,7 @@ enum Row {
     Updates,
     OpenAs,
     Profiles,
+    Writer,
     /// Moonship's skill and hook in the agents.
     Skill,
 }
@@ -123,7 +126,7 @@ const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
     ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
-    ("Agents", &[Row::Profiles, Row::Skill]),
+    ("Agents", &[Row::Profiles, Row::Writer, Row::Skill]),
 ];
 
 impl Row {
@@ -144,6 +147,7 @@ impl Row {
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::Profiles => "Profiles",
+            Row::Writer => "Writes commit messages and pull requests",
             Row::Skill => "Moonship's skill and hook",
         }
     }
@@ -167,6 +171,7 @@ impl Row {
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
+            Row::Writer => "The agent that writes them when you press Write. By default the workspace's own.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
         })
     }
@@ -185,6 +190,7 @@ impl Row {
             "awake" => Row::Awake,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
+            "writer" => Row::Writer,
             _ => return None,
         })
     }
@@ -205,6 +211,7 @@ impl Row {
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
             Part::Profiles => Row::Profiles,
+            Part::Writer => Row::Writer,
             Part::Agents => Row::Skill,
             Part::Close | Part::File => return None,
         })
@@ -244,6 +251,15 @@ fn updates_line(mode: Mode) -> &'static str {
 }
 
 /// What an agent opens as, in a sentence.
+/// The writer a setting names, as the card shows it: by its agent where
+/// it is one as installed.
+fn writer_label(writer: &str) -> String {
+    match writer {
+        "" => "The Workspace's Agent".into(),
+        _ => agents::Agent::named(writer).map_or_else(|| visible(writer), |agent| agent.title().to_owned()),
+    }
+}
+
 fn open_as_line(chat: bool) -> &'static str {
     if chat {
         "A chat: the conversation as messages, where the agent can be one. Its own screen shows the same conversation; either switches to the other."
@@ -568,6 +584,7 @@ impl SettingsScreen {
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
+            Part::Writer => writer_label(&settings.writer),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -657,6 +674,7 @@ impl SettingsScreen {
                     Row::Option => controls.push(pop(Part::Option)),
                     Row::Updates => controls.push(pop(Part::Updates)),
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
+                    Row::Writer => controls.push(pop(Part::Writer)),
                 }
                 let mut first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
                 let mut state = None;
@@ -753,6 +771,7 @@ impl SettingsScreen {
             Part::Updates,
             Part::OpenAs,
             Part::Profiles,
+            Part::Writer,
             Part::Agents,
             Part::File,
         ];
@@ -827,7 +846,7 @@ impl SettingsScreen {
         match part {
             Part::Close => Outcome::Close.into(),
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => match form.rect(part) {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Writer => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
             },
@@ -922,7 +941,7 @@ impl SettingsScreen {
                 self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
-                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs)) => {
+                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Writer)) => {
                         answer.then = self.press(menu, form, now).then;
                     }
                     Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
@@ -1007,7 +1026,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
-            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs))) => self.press(part, form, now),
+            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Writer))) => self.press(part, form, now),
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -1173,7 +1192,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Writer => {
                 p.fill(r, 8., face);
                 let ink = if usable { c.label } else { c.tertiary };
                 let text = Rect { x: r.x + p.px(11.), width: r.width - p.px(37.) + 1, ..r };
@@ -1208,6 +1227,7 @@ impl SettingsScreen {
                 Part::Awake => "awake",
                 Part::Updates => "updates",
                 Part::OpenAs => "agents-open-as",
+                Part::Writer => "writer",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
                 Part::File => "open-file",
@@ -1378,7 +1398,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..17 {
+        for _ in 0..18 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1388,8 +1408,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..16], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
-        assert_eq!(seen[16], Part::Look(Look::Dark));
+        assert_eq!(seen[12..17], [Part::OpenAs, Part::Profiles, Part::Writer, Part::Agents, Part::File]);
+        assert_eq!(seen[17], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

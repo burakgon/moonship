@@ -38,6 +38,7 @@ mod setting_card;
 mod hooking;
 mod pages;
 mod pull_page;
+mod writer;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -527,6 +528,8 @@ fn open(
         pull_requests: Vec::new(),
         pull_page: None,
         pull_pages: Vec::new(),
+        commit_writing: None,
+        writer_tip: false,
         foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
@@ -1175,6 +1178,10 @@ struct Viewer {
     /// The page of a pull request, and those closed, with what was written.
     pull_page: Option<super::pull_page::PullPage>,
     pull_pages: Vec<super::pull_page::PullPage>,
+    /// The agent writing a commit message, and whether the pointer's tip
+    /// over its button is shown.
+    commit_writing: Option<super::writer::Writing>,
+    writer_tip: bool,
     /// For each tab to close, how many Terminals the Core is asked about,
     /// and what it has told of them.
     foregrounds: Vec<(usize, pane::Foregrounds)>,
@@ -1641,7 +1648,7 @@ impl Viewer {
         }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
         if self.chrome_input(view, &event) { return; }
-        if self.shipping_input(view, &event) { return; }
+        if self.writer_input(view, &event) || self.shipping_input(view, &event) { return; }
         if self.document_input(view,&event) {return;}
         if self.explorer_input(view, &event) { return; }
         if self.file_input(view, &event)
@@ -1704,6 +1711,7 @@ impl Viewer {
                 self.tend_drops(view);
                 self.tend_requests(view);
                 self.tend_pull_page(view);
+                self.tend_writer(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
                 self.tend_empty(view);
@@ -3648,7 +3656,7 @@ impl Viewer {
     /// frame for each step, some 24 a second, and none while it is hidden.
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns() || self.pull_page_turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some()) {
             return;
         }
         let step = icons::STEP.as_micros();
