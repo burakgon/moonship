@@ -1574,10 +1574,12 @@ fn an_antigravity_in_a_terminal_shows_as_a_chat_whose_links_open_files() {
             let row = scene.lines().find(|l| l.starts_with("talk-text ") && l.ends_with(&words)).unwrap().to_owned();
             let [x, y, _, h] = rect_of(&scene, &row);
             app.ask(&format!("click {} {}", x + 8, y + h / 2));
-            app.ask("links").contains("/elsewhere.md") || app.scene().contains("\nfile-")
+            app.ask("links").contains("/elsewhere.md") || app.scene().contains("\nfile-") || app.scene().contains("elsewhere.md is no longer there.")
         });
     };
+    // A file outside the project that is not there says so (0.31).
     follow(&mut app, "elsewhere", "file:///w/elsewhere.md");
+    assert!(app.scene().contains("elsewhere.md is no longer there."), "{}", app.scene());
     assert!(!app.scene().contains("\nfile-"), "{}", app.scene());
     follow(&mut app, "notes", &format!("file://{}/my%20notes.md#L2", folder.display()));
     until(|| app.scene().lines().any(|l| l.starts_with("file-") && l.contains("my notes.md")) && !app.scene().contains("no longer in the project"));
