@@ -109,7 +109,8 @@ final class Flows: XCTestCase {
     /// Back to the list of workspaces from a workspace.
     private func showList() {
         let back = app.buttons["BackButton"].firstMatch
-        if back.exists && back.isHittable { back.tap() }
+        let line = app.buttons["workspace-back"].firstMatch
+        if back.exists && back.isHittable { back.tap() } else if line.exists && line.isHittable { line.tap() }
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
@@ -5686,5 +5687,310 @@ final class Flows: XCTestCase {
             XCTAssertTrue(app.buttons["changes-pill"].exists, app.debugDescription)
         }
         capture("Wide", fold: false, fullDisplay: true)
+    }
+
+    // MARK: The space of every screen (0.29)
+
+    /// Puts away the sheet or pop-over in front: by its Close, Cancel or
+    /// Done, else by a swipe down from its top, else by a tap beside it.
+    private func putAway() {
+        // A pop-over goes with a tap beside it.
+        let beside = app.otherElements["PopoverDismissRegion"].firstMatch
+        if beside.exists {
+            beside.tap()
+            sleep(1)
+            return
+        }
+        // A Duo's cover keeps a bar's buttons in its side bar, outside the
+        // navigation bar.
+        for name in ["Close", "Cancel", "Done"] {
+            let found = app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
+            if let close = found.last(where: { $0.isHittable }) {
+                close.tap()
+                sleep(1)
+                return
+            }
+        }
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.16))
+        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+        sleep(1)
+    }
+
+    /// The rows and columns of the terminal in front, as its shell says
+    /// them (`stty size`), written into the flow's log and its pictures'
+    /// names; nil where they cannot be read.
+    @discardableResult private func measureTerminal(_ grid: XCUIElement, _ name: String) -> String {
+        let deadline = Date().addingTimeInterval(8)
+        var said = ""
+        while Date() < deadline {
+            let text = grid.value as? String ?? ""
+            if let line = text.split(separator: "\n").last(where: {
+                $0.split(separator: " ").count == 2 && $0.split(separator: " ").allSatisfy { Int($0) != nil }
+            }) {
+                said = String(line)
+                break
+            }
+            RunLoop.current.run(until: Date() + 0.2)
+        }
+        let rows = (grid.value as? String ?? "").split(separator: "\n", omittingEmptySubsequences: false).count
+        func place(_ element: XCUIElement) -> String {
+            element.exists ? "\(Int(element.frame.minX)),\(Int(element.frame.minY)) \(Int(element.frame.width))x\(Int(element.frame.height))" : "none"
+        }
+        let tops = "tabs \(place(app.scrollViews["workspace-tabs"].firstMatch)), bar \(place(app.navigationBars.firstMatch)), keys \(place(app.buttons["arrow-pad"].firstMatch))"
+        let words = "MEASURE \(name): stty \(said.isEmpty ? "?" : said), lines in sight \(rows), canvas \(Int(grid.frame.width))x\(Int(grid.frame.height)) at y \(Int(grid.frame.minY)), window \(Int(app.windows.firstMatch.frame.width))x\(Int(app.windows.firstMatch.frame.height)), \(tops)"
+        print(words)
+        let note = XCTAttachment(string: words)
+        note.name = "Measure " + name
+        note.lifetime = .keepAlways
+        add(note)
+        return said
+    }
+
+    /// Every screen, for the pictures that measure where space goes
+    /// (MS_TEST_SCENE=list MS_TEST_PROFILES=2 MS_TEST_PROJECTS=1): the
+    /// list, searching, Usage, New workspace and its picker, a workspace, "+"
+    /// and its options, a terminal with the keyboard up and down, Changes,
+    /// Files, the browser, a chat with its field, Computers and Settings.
+    func testEveryScreenForItsSpace() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["MS_TEST_SCENE"] == "list", environment["MS_TEST_PROFILES"] == "2",
+            environment["MS_TEST_PROJECTS"] == "1"
+        else {
+            throw XCTSkip("Use MS_TEST_SCENE=list MS_TEST_PROFILES=2 MS_TEST_PROJECTS=1.")
+        }
+        try start(list: true)
+        // A step that cannot be reached leaves its picture out, not the rest.
+        continueAfterFailure = true
+        // MS_TEST_TURN=1: the phone turned a quarter, as an open Duo is held
+        // upright.
+        if environment["MS_TEST_TURN"] == "1" {
+            // Which way is upright depends on the display: the first turn
+            // that makes the window taller than wide.
+            for turn in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portraitUpsideDown, .portrait] {
+                XCUIDevice.shared.orientation = turn
+                sleep(3)
+                let frame = app.windows.firstMatch.frame
+                print("MEASURE turned \(turn.rawValue): window \(Int(frame.width))x\(Int(frame.height))")
+                if frame.height > frame.width { break }
+            }
+        }
+        let orbit = app.buttons["workspace-row-orbit"].firstMatch
+        XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
+        sleep(2)
+        capture("01 List", fold: false)
+
+        let search = element("workspace-search")
+        if search.waitForExistence(timeout: 3) {
+            search.tap()
+            sleep(1)
+            capture("02 List, searching", fold: false)
+            app.typeText("\n")
+            let list = app.scrollViews.firstMatch
+            list.swipeDown(velocity: .slow)
+            sleep(1)
+        }
+
+        let rings = element("usage-rings")
+        if rings.waitForExistence(timeout: 15) {
+            rings.tap()
+            if element("usage-sheet").waitForExistence(timeout: 8) {
+                sleep(2)
+                capture("03 Usage", fold: false)
+            }
+            putAway()
+        }
+
+        button("new-workspace").tap()
+        let task = element("new-workspace-task")
+        if task.waitForExistence(timeout: 6) {
+            task.tap()
+            task.typeText("Measure where the space goes")
+            sleep(1)
+            capture("04 New workspace", fold: false)
+            let chip = element("new-workspace-agent")
+            if chip.exists {
+                chip.tap()
+                if element("picker-account-claude@work").waitForExistence(timeout: 6) {
+                    sleep(1)
+                    capture("05 Picker", fold: false)
+                    button("picker-done").tap()
+                    sleep(1)
+                }
+            }
+            putAway()
+            if task.exists { putAway() }
+        }
+
+        showList()
+        orbit.tap()
+        let tabs = element("workspace-tabs")
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10), app.debugDescription)
+        sleep(2)
+        capture("06 Workspace", fold: false)
+        // On a phone the edge swipe goes back to the list, also where the
+        // work has no navigation bar.
+        if app.buttons["workspace-back"].firstMatch.exists {
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+            sleep(2)
+            let back = orbit.exists && orbit.isHittable
+            print("MEASURE swipe back: \(back ? "the list" : "stayed in the workspace")")
+            if back {
+                orbit.tap()
+                XCTAssertTrue(tabs.waitForExistence(timeout: 10), app.debugDescription)
+                sleep(2)
+            }
+        }
+
+        button("workspace-new-tab").tap()
+        if element("new-tab-profile-claude").waitForExistence(timeout: 8) {
+            holds(element("new-tab-profile-claude"), "Week", timeout: 10)
+            capture("07 New tab", fold: false)
+            let options = app.buttons["new-tab-options-claude"].firstMatch
+            if options.exists {
+                options.tap()
+                if element("new-tab-start").waitForExistence(timeout: 6) {
+                    sleep(1)
+                    capture("08 Starts with", fold: false)
+                }
+            }
+            putAway()
+            if element("new-tab-sheet").exists { putAway() }
+        }
+
+        // A terminal of its own, filled, with the keyboard up and then down.
+        button("workspace-new-tab").tap()
+        button("new-tab-terminal").tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        if grid.waitForExistence(timeout: 20) {
+            sleep(2)
+            button("keyboard").tap()
+            sleep(1)
+            // A neutral prompt: no picture names this computer or its account.
+            app.typeText("PS1='$ '; clear\n")
+            app.typeText("printf 'More notes\\n' >> README.md; printf 'one\\ntwo\\n' > notes.md\n")
+            app.typeText("clear; seq 1 300; stty size\n")
+            sleep(2)
+            measureTerminal(grid, "terminal, keyboard up")
+            capture("09 Terminal, keyboard", fold: false)
+            app.typeText("sleep 3; clear; seq 1 300; stty size\n")
+            button("keyboard").tap()
+            sleep(5)
+            measureTerminal(grid, "terminal, keyboard down")
+            capture("10 Terminal", fold: false)
+        }
+
+        let pill = app.buttons["changes-pill"].firstMatch
+        if pill.waitForExistence(timeout: 15) {
+            pill.tap()
+            sleep(3)
+            capture("11 Changes", fold: false)
+            if !element("panel-changes").exists { putAway() }
+        }
+
+        button("workspace-menu").tap()
+        if app.buttons["Files"].firstMatch.waitForExistence(timeout: 4) {
+            app.buttons["Files"].firstMatch.tap()
+            sleep(3)
+            capture("12 Files", fold: false)
+            putAway()
+        }
+
+        button("workspace-menu").tap()
+        if app.buttons["Browser"].firstMatch.waitForExistence(timeout: 4) {
+            app.buttons["Browser"].firstMatch.tap()
+            sleep(3)
+            capture("13 Browser", fold: false)
+            putAway()
+        }
+
+        // A chat of a working day, read and then written in.
+        button("workspace-new-tab").tap()
+        if element("new-tab-profile-claude").waitForExistence(timeout: 8) {
+            openAgents(as: "Chat")
+            element("new-tab-profile-claude").tap()
+            let field = element("chat-field")
+            if field.waitForExistence(timeout: 20) {
+                write("day 1", in: field)
+                let allow = element("ask-allow")
+                if allow.waitForExistence(timeout: 6) { press(allow) }
+                _ = said("Paragraph 20 of turn 1").waitForExistence(timeout: 40)
+                if button("keyboard").exists && button("keyboard").isHittable { button("keyboard").tap() }
+                app.swipeUp()
+                // A tap on the answer puts the keyboard away: the chat as it is read.
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.35)).tap()
+                sleep(3)
+                capture("14 Chat", fold: false)
+                field.tap()
+                field.typeText("Keep this draft while the phone folds")
+                sleep(1)
+                capture("15 Chat, keyboard", fold: false)
+            }
+        }
+
+        showList()
+        button("list-computers").tap()
+        sleep(2)
+        capture("16 Computers", fold: false)
+        putAway()
+
+        showList()
+        button("list-settings").tap()
+        sleep(2)
+        capture("17 Settings", fold: false)
+        putAway()
+    }
+
+    /// Folding and unfolding keeps the work as it was: the terminal in
+    /// front with its keyboard up, and the chat with what is written in its
+    /// field (a Duo, MS_TEST_POSTURES='Fold, terminal|Fold, chat'; the
+    /// scene of testEveryScreenForItsSpace).
+    func testFoldingKeepsTheWorkAsItWas() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["MS_POSTURE_STEPS"]?.contains("Fold, terminal") == true,
+            environment["MS_TEST_SCENE"] == "list", environment["MS_TEST_PROFILES"] == "2"
+        else {
+            throw XCTSkip("Run on a Duo with MS_TEST_POSTURES='Fold, terminal|Fold, chat'.")
+        }
+        try start(list: true)
+        continueAfterFailure = true
+        let orbit = app.buttons["workspace-row-orbit"].firstMatch
+        XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
+        orbit.tap()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 10), app.debugDescription)
+        button("workspace-new-tab").tap()
+        button("new-tab-terminal").tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 20), app.debugDescription)
+        let id = grid.identifier
+        button("keyboard").tap()
+        app.typeText("PS1='$ '; clear; seq 1 300\n")
+        sleep(2)
+        capture("Fold, terminal")
+        sleep(2)
+        XCTAssertTrue(app.descendants(matching: .any)[id].firstMatch.exists, app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "The keyboard went down on a fold.")
+        capture("Fold, terminal, after", fold: false)
+
+        button("workspace-new-tab").tap()
+        XCTAssertTrue(element("new-tab-profile-claude").waitForExistence(timeout: 8), app.debugDescription)
+        openAgents(as: "Chat")
+        element("new-tab-profile-claude").tap()
+        let field = element("chat-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        write("day 1", in: field)
+        _ = said("Paragraph 20 of turn 1").waitForExistence(timeout: 40)
+        field.tap()
+        let draft = "Keep this draft while the phone folds"
+        field.typeText(draft)
+        capture("Fold, chat")
+        sleep(2)
+        XCTAssertTrue(holds(element("chat-field"), draft, timeout: 5), app.debugDescription)
+        capture("Fold, chat, after", fold: false)
     }
 }

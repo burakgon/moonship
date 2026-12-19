@@ -8,6 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const SYSTEM_FONT_SETTING: &str = if cfg!(target_os = "linux") { "font = monospace" } else { "font = SF Mono" };
+/// Talking's lines, by default: a Mac's settings file holds them, a
+/// Linux one does not (voice, 0.29).
+const VOICE_SETTINGS: &[&str] = if cfg!(target_os = "macos") {
+    &["voice = on", "voice-language = keyboard", "voice-key = press-or-hold", "voice-sends = off", "voice-silence = 30", "voice-words ="]
+} else {
+    &[]
+};
 
 /// One isolated Moonship: its own copy of the binary and its own runtime
 /// directory, so tests never touch each other or a real Moonship.
@@ -131,6 +138,9 @@ impl Moonship {
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
+            // The editors Open In finds: none but a test's stand-ins, never
+            // those of whoever runs the tests.
+            .env("MOONSHIP_EDITORS", self.dir.join("editors"))
             // Nothing keeps the computer awake for a test, but the
             // stand-in one names in `awake-tool`.
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.dir.join("awake-tool")).unwrap_or_default().trim())
@@ -142,6 +152,7 @@ impl Moonship {
             // A folder for the addresses that tell the newest version of
             // each agent: no test asks the network.
             .env("MOONSHIP_AGENT_RELEASES", self.dir.join("releases"))
+            .env("MOONSHIP_AGENT_INSTALLS", self.dir.join("installs"))
             .env_remove("MOONSHIP_TERMINAL")
             // An agent may run the tests: they are not its commands.
             .env_remove("CODEX_THREAD_ID")
@@ -172,6 +183,9 @@ impl Moonship {
         ] {
             command.env_remove(folder);
         }
+        // And what a program it starts without Moonship's own variables
+        // finds, in the test's folder.
+        sealed::seal(&mut command, &self.dir, &home);
         // The stand-ins first, where there are.
         if self.agents {
             command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display()));
@@ -551,7 +565,18 @@ impl Drop for Moonship {
             let _ = Command::new("kill").args(["-9", pid]).status();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
+        sealed::end(&self.dir);
     }
+}
+
+/// A program a test's Moonship starts without Moonship's own variables,
+/// and that runs it again, finds the test's runtime folder, not the
+/// person's: its Core is never reached from a test.
+#[test]
+fn a_moonship_started_without_its_variables_finds_the_tests_runtime_folder() {
+    let ms = Moonship::new();
+    let found = sealed::runtime_without_ours(&mut ms.command(&["settings"]));
+    assert!(sealed::is_own(&found, &ms.dir), "{}", found.display());
 }
 
 #[test]
@@ -7183,8 +7208,26 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command =",
             "folder = ~",
             "agents-open-as = terminal",
-            "agent-updates = check"
+            "agent-updates = check",
+            "chat-steps = everything",
+            "pull-watch = on",
+            "writer =",
+            "return-while-working = adds",
+            "go-on-at-reset = off",
+            "ring-done = sound system dock",
+            "ring-asks = sound system dock",
+            "ring-failed = sound system dock",
+            "ring-checks = system",
+            "ring-tasks = system",
+            "sound-file =",
+            "sound-volume = 100",
+            "quiet-hours = off",
+            "done-when-merged = on",
+            "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
     assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
@@ -7209,8 +7252,26 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command = tmux new -A -s main",
             "folder = ~/code",
             "agents-open-as = terminal",
-            "agent-updates = check"
+            "agent-updates = check",
+            "chat-steps = everything",
+            "pull-watch = on",
+            "writer =",
+            "return-while-working = adds",
+            "go-on-at-reset = off",
+            "ring-done = sound system dock",
+            "ring-asks = sound system dock",
+            "ring-failed = sound system dock",
+            "ring-checks = system",
+            "ring-tasks = system",
+            "sound-file =",
+            "sound-volume = 100",
+            "quiet-hours = off",
+            "done-when-merged = on",
+            "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
     assert_eq!(settings(&ms).1[9], format!("folder = {}", ms.dir.display()));
@@ -7239,8 +7300,26 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command =",
             "folder = ~",
             "agents-open-as = terminal",
-            "agent-updates = check"
+            "agent-updates = check",
+            "chat-steps = everything",
+            "pull-watch = on",
+            "writer =",
+            "return-while-working = adds",
+            "go-on-at-reset = off",
+            "ring-done = sound system dock",
+            "ring-asks = sound system dock",
+            "ring-failed = sound system dock",
+            "ring-checks = system",
+            "ring-tasks = system",
+            "sound-file =",
+            "sound-volume = 100",
+            "quiet-hours = off",
+            "done-when-merged = on",
+            "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     let problems: Vec<&str> = stderr.lines().collect();
     assert_eq!(problems.len(), 11, "{stderr}");
@@ -7631,7 +7710,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     let mut app = AppWindow::open_app(&ms);
     // High enough for the whole card, the line under each row with it:
     // its link at the end, its themes at the top.
-    assert_eq!(app.ask("resize 1280 1100"), "ok");
+    assert_eq!(app.ask("resize 1280 1500"), "ok");
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
@@ -7644,7 +7723,8 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
+            VOICE_SETTINGS.iter().map(|line| format!("{line}\n")).collect::<String>()
         )
     );
     // Changed, one that is not there is made with that setting alone.
@@ -9967,7 +10047,8 @@ fn the_profiles_of_a_computer_are_told_and_changed_by_a_command_and_what_is_wron
     std::fs::write(&file, format!("{text}speed = fast\n")).unwrap();
     let wrong = ms.run(&["profiles"]);
     let said = String::from_utf8_lossy(&wrong.stderr).into_owned();
-    assert!(!wrong.status.success() && said.contains("profiles:12:") && said.contains("speed"), "{wrong:?}");
+    let line = format!("profiles:{}:", text.lines().count() + 1);
+    assert!(!wrong.status.success() && said.contains(&line) && said.contains("speed"), "{wrong:?}");
     assert!(String::from_utf8_lossy(&wrong.stdout).contains("[claude]\narguments = --chrome"), "{wrong:?}");
     // Taking the last one away leaves no file.
     std::fs::write(&file, "[codex@a]\nmodel = x\n").unwrap();
@@ -11834,10 +11915,10 @@ fn set_up_agents(app: &mut AppWindow) -> String {
     let menus = app.ask("menus");
     let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
-    // Under Settings, with it: what the App itself is set up by, and what
-    // it sets up.
+    // Under Settings, with it: what the App itself is set up by, its
+    // keys, and what it sets up.
     let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Settings…\t") && app_menu[at - 1].starts_with("item Keyboard Shortcuts…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 
@@ -16237,6 +16318,9 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
 mod awake;
 mod chat;
 mod consultations;
+#[path = "harness/sealed.rs"]
+#[allow(dead_code)]
+mod sealed;
 mod usage;
 mod versions;
 

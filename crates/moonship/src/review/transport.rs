@@ -74,6 +74,53 @@ enum Source {
     Working,
     Catalog,
     Revision([u8; 32]),
+    /// What one turn of a chat changed, between two trees its checkpoints
+    /// kept (0.29), by their object ids: 20 bytes each, or 32 where the
+    /// repository names objects by SHA-256.
+    Turn(Trees),
+}
+
+/// Two trees, the first the turn began with and the second it ended with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trees {
+    from: [u8; 32],
+    to: [u8; 32],
+    wide: bool,
+}
+
+impl Trees {
+    /// Two object ids as Git writes them: forty or sixty-four hexadecimal
+    /// digits, both alike.
+    pub fn of(from: &str, to: &str) -> Option<Trees> {
+        let raw = |hex: &str| -> Option<([u8; 32], usize)> {
+            if !matches!(hex.len(), 40 | 64) {
+                return None;
+            }
+            let mut out = [0u8; 32];
+            for (byte, digits) in out.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+                *byte = u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?;
+            }
+            Some((out, hex.len() / 2))
+        };
+        let ((from, a), (to, b)) = (raw(from)?, raw(to)?);
+        (a == b).then_some(Trees { from, to, wide: a == 32 })
+    }
+
+    fn len(&self) -> usize {
+        if self.wide { 32 } else { 20 }
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    pub fn began_hex(&self) -> String {
+        Self::hex(&self.from[..self.len()])
+    }
+
+    pub fn ended_hex(&self) -> String {
+        Self::hex(&self.to[..self.len()])
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +185,16 @@ impl Call {
             ..self
         }
     }
+    /// What one turn of a chat changed (0.29). A host before it refuses
+    /// the call: the source's length is one it does not take.
+    pub fn turn(self, trees: Trees) -> Self {
+        Self {
+            source: Source::Turn(trees),
+            selected: None,
+            digest: None,
+            ..self
+        }
+    }
     pub fn select(self, list: &List, file: &File) -> Self {
         Self {
             selected: Some(key(list, file)),
@@ -176,6 +233,9 @@ impl Call {
             Source::Revision(key) => {
                 w.bytes(&[2]).bytes(&key);
             }
+            Source::Turn(trees) => {
+                w.bytes(&[3]).bytes(&trees.from[..trees.len()]).bytes(&trees.to[..trees.len()]);
+            }
         }
         if let Some(hash) = self.selected {
             w.bytes(&hash);
@@ -210,6 +270,21 @@ impl Call {
                 }
                 [2] => {
                     source = Source::Revision(r.bytes()?.try_into().ok()?);
+                    if r.0.is_empty() {
+                        None
+                    } else {
+                        Some(r.bytes()?.try_into().ok()?)
+                    }
+                }
+                [3] => {
+                    let (from, to) = (r.bytes()?, r.bytes()?);
+                    if from.len() != to.len() || !matches!(from.len(), 20 | 32) {
+                        return None;
+                    }
+                    let mut trees = Trees { from: [0; 32], to: [0; 32], wide: from.len() == 32 };
+                    trees.from[..from.len()].copy_from_slice(from);
+                    trees.to[..to.len()].copy_from_slice(to);
+                    source = Source::Turn(trees);
                     if r.0.is_empty() {
                         None
                     } else {
@@ -426,6 +501,7 @@ pub(super) fn perform(folder: &Path, call: Call) -> Result<Answer> {
         let comparison = match (call.source, call.place) {
             (Source::Revision(rev), Place::Terminal(..)) => history::Comparison::resolve(&root, rev)?,
             (Source::Revision(rev), Place::Workspace(_)) => history::Comparison::of_workspace(&root, rev)?,
+            (Source::Turn(trees), _) => history::Comparison::of_trees(&root, &trees.began_hex(), &trees.ended_hex())?,
             _ => return history::catalog(&root).map(Answer::Catalog),
         };
         let Some(hash) = call.selected else {

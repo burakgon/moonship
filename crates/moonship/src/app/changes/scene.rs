@@ -304,7 +304,7 @@ impl Changes {
             right -= small;
             c.square(Action::Previous, "previous", Rect { width: small, ..square(right) }, Icon::Left, 14., false);
         }
-        let notes = self.review.notes.len();
+        let notes = self.notes_waiting();
         if notes > 0 {
             let words = if notes == 1 { "Send 1 note…".into() } else { format!("Send {notes} notes…") };
             let width = c.wide(Style::Branch, &words) + c.px(20.);

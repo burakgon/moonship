@@ -39,7 +39,7 @@ internal fun Sheet(title: String, dismiss: () -> Unit, content: @Composable Colu
         onDismissRequest = dismiss, sheetState = rememberBottomSheetState(
             SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
-        containerColor = ink.card, contentColor = ink.text,
+        containerColor = ink.sheet, contentColor = ink.text, modifier = Modifier.sheetEdge(),
     ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 26.dp),

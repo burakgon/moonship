@@ -23,7 +23,7 @@ impl Viewer {
     pub(super) fn other_form(&mut self, view: View) {
         let shown = self.bar.as_ref().and_then(|bar| {
             let id = bar.selection()?;
-            Some((id, self.talks.shows(&self.connection, bar, id)?))
+            Some((id, self.talks.forms(&self.connection, bar, id)?))
         });
         if let Some((id, chat)) = shown {
             self.show_form(view, id, !chat);

@@ -14,6 +14,7 @@ use crate::review::{self, Answer, Call, File, List};
 use desktop::window::View;
 use diff::{Diff, Kind, Row, visible};
 pub use notes::{Notebooks, Origin};
+pub use notes::{waiting, waiting_count};
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -63,6 +64,8 @@ pub enum Shown {
     File(String),
     Commit([u8; 32]),
     Branch([u8; 32]),
+    /// What one turn of a chat changed (0.29).
+    Turn(crate::review::Trees),
     /// A file in conflict, by one of its sides: the branch's own, or what
     /// comes in, each against the version both started from.
     Side(String, bool),
@@ -161,6 +164,9 @@ struct Source {
     name: String,
     /// All commits of the branch together.
     branch: bool,
+    /// What one turn of a chat changed, between the trees its checkpoints
+    /// kept: the key is then theirs, for the panel to tell one from another.
+    turn: Option<crate::review::Trees>,
 }
 
 /// What a diff is of. A branch has one for all its commits, whichever they
@@ -314,8 +320,12 @@ impl Changes {
         self.side = side;
         let (source, want) = match what {
             Some(Shown::File(path) | Shown::Side(path, _)) => (None, Want::File(path, None)),
-            Some(Shown::Commit(key)) => (Some(Source { key, name: name.into(), branch: false }), Want::First),
-            Some(Shown::Branch(key)) => (Some(Source { key, name: name.into(), branch: true }), Want::First),
+            Some(Shown::Commit(key)) => (Some(Source { key, name: name.into(), branch: false, turn: None }), Want::First),
+            Some(Shown::Branch(key)) => (Some(Source { key, name: name.into(), branch: true, turn: None }), Want::First),
+            Some(Shown::Turn(trees)) => {
+                let key = crate::sys::sha256(format!("turn {} {}", trees.began_hex(), trees.ended_hex()).as_bytes());
+                (Some(Source { key, name: name.into(), branch: false, turn: Some(trees) }), Want::First)
+            }
             None => (None, Want::First),
         };
         if want == Want::First && self.source == source && self.file.is_some() {
@@ -328,9 +338,17 @@ impl Changes {
         self.read(view, want, false);
     }
 
+    /// The turn of a chat in view, or about to be, and what it is called:
+    /// a source of its own beside those of the branch.
+    pub fn turn(&self) -> Option<(Shown, String)> {
+        let source = self.source.as_ref()?;
+        source.turn.map(|trees| (Shown::Turn(trees), source.name.clone()))
+    }
+
     /// What is in view, or is about to be.
     pub fn shown(&self) -> Option<Shown> {
         Some(match &self.source {
+            Some(Source { turn: Some(trees), .. }) => Shown::Turn(*trees),
             Some(source) if source.branch => Shown::Branch(source.key),
             Some(source) => Shown::Commit(source.key),
             None => {
@@ -415,7 +433,11 @@ impl Changes {
     }
 
     fn call(&self) -> Call {
-        let call = self.source.as_ref().map_or(self.home.call, |source| self.home.call.compare(source.key));
+        let call = match self.source.as_ref() {
+            Some(Source { turn: Some(trees), .. }) => self.home.call.turn(*trees),
+            Some(source) => self.home.call.compare(source.key),
+            None => self.home.call,
+        };
         call.shaped(self.shape())
     }
 

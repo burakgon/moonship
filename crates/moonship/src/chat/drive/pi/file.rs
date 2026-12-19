@@ -1,0 +1,691 @@
+//! Pi's own file of a conversation (its session): one JSON object a line, a
+//! header and then entries, each message as it was said. Read whole for a
+//! conversation taken up as a chat, from a point on for what was said in a
+//! Terminal, and as it grows for one followed there. A line that cannot be
+//! read is left; nothing in it is trusted to be there.
+
+use crate::chat::js::J;
+use crate::chat::pictures::{self, Book, Place};
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+/// Of a long conversation, how much of its end keeps the steps' outputs
+/// and diffs.
+const KEPT: u64 = 16 << 20;
+/// The most read of the file at once.
+const CHUNK: usize = 4 << 20;
+/// The end of a step's output that an item keeps.
+const OUT: usize = 4096;
+
+/// A step that has not ended yet: its item, its tool and what it was given.
+#[derive(Debug, Clone)]
+struct Open {
+    item: J,
+    tool: String,
+    args: J,
+    began: f64,
+}
+
+/// What the file tells, as a chat's items.
+#[derive(Debug, Default)]
+pub struct Said {
+    folder: String,
+    /// The turn that runs: its id and when it began.
+    turn: Option<(String, f64)>,
+    /// How that turn ends, as its last answer said so far.
+    end: Option<&'static str>,
+    steps: HashMap<String, Open>,
+    items: Vec<J>,
+    /// The model and effort it was told last, and its name.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub title: Option<String>,
+    /// Where the line being read is, for the pictures in it.
+    pub here: Option<(Book, u64, usize)>,
+    /// The line is far from the end: no outputs, no diffs.
+    pub lean: bool,
+    /// The last time a line told, and the last time the turn that runs did.
+    pub last: f64,
+    worked: f64,
+}
+
+impl Said {
+    pub fn new(folder: &str) -> Said {
+        Said { folder: folder.to_owned(), ..Said::default() }
+    }
+
+    /// The items read since the last time.
+    pub fn take(&mut self) -> Vec<J> {
+        std::mem::take(&mut self.items)
+    }
+
+    /// Whether a turn runs, as far as the file tells.
+    pub fn running(&self) -> bool {
+        self.turn.is_some()
+    }
+
+    /// The turn that runs.
+    pub fn turn(&self) -> Option<String> {
+        self.turn.as_ref().map(|(id, _)| id.clone())
+    }
+
+    /// Ends the turn that runs, as its last answer said, else done: nothing
+    /// more of it will come.
+    pub fn finish(&mut self) {
+        let how = self.end.unwrap_or("done");
+        let last = if self.worked > 0.0 { self.worked } else { self.last };
+        self.close(how, last);
+    }
+
+    /// Ends it as `how`, with what was open in it.
+    pub fn close(&mut self, how: &'static str, when: f64) {
+        let Some((id, began)) = self.turn.take() else { return };
+        for (_, open) in std::mem::take(&mut self.steps) {
+            let state = if how == "done" { "done" } else { "stopped" };
+            self.items.push(open.item.with("state", state));
+        }
+        let ms = (when - began).max(0.0);
+        self.items.push(J::obj().with("id", id.as_str()).with("kind", "turn").with("began", began).with("end", how).with("ms", ms));
+        self.end = None;
+    }
+
+    fn begin(&mut self, id: String, when: f64) {
+        self.items.push(J::obj().with("id", id.as_str()).with("kind", "turn").with("began", when));
+        self.turn = Some((id, when));
+        self.end = None;
+        self.worked = when;
+    }
+
+    fn in_turn(&self, item: J) -> J {
+        match &self.turn {
+            Some((turn, _)) => item.with("turn", turn.as_str()),
+            None => item,
+        }
+    }
+
+    fn place(&self, key: &str) -> Option<Place> {
+        let (book, at, len) = self.here.clone()?;
+        Some(Place { book, at, len, key: key.to_owned() })
+    }
+
+    /// One line of the file.
+    pub fn line(&mut self, line: &[u8]) {
+        let Some(entry) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
+        let id = entry.str("id").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect::<String>();
+        let when = entry.str("timestamp").and_then(super::super::claude::iso_ms).unwrap_or(self.last);
+        if when > self.last {
+            self.last = when;
+        }
+        match entry.str("type").unwrap_or_default() {
+            "message" if !id.is_empty() => {
+                let message = entry.get("message").cloned().unwrap_or_default();
+                self.message(&id, &message, when);
+            }
+            "model_change" => {
+                if let (Some(provider), Some(model)) = (entry.str("provider"), entry.str("modelId")) {
+                    self.model = Some(format!("{provider}/{model}"));
+                }
+            }
+            "thinking_level_change" => self.effort = entry.str("thinkingLevel").map(str::to_owned),
+            "session_info" => self.title = entry.str("name").map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned),
+            "compaction" if !id.is_empty() => {
+                let note = J::obj().with("id", format!("c-{id}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.");
+                let note = self.in_turn(note);
+                self.items.push(note);
+            }
+            "branch_summary" if !id.is_empty() => {
+                let note = J::obj().with("id", format!("c-{id}")).with("kind", "note").with("tone", "plain").with("text", "It went back to an earlier point of the conversation.");
+                let note = self.in_turn(note);
+                self.items.push(note);
+            }
+            _ => {}
+        }
+    }
+
+    fn message(&mut self, id: &str, message: &J, when: f64) {
+        let role = message.str("role").unwrap_or_default();
+        if self.turn.is_some() && role != "user" && when > self.worked {
+            self.worked = when;
+        }
+        match role {
+            "user" => {
+                // A new message of the person's: the turn before is over.
+                if self.turn.is_some() {
+                    self.finish();
+                }
+                let content = message.get("content");
+                let mut user = J::obj().with("id", format!("u-{id}")).with("kind", "user").with("text", words(content)).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
+                pictures::send(&mut user, content, &[], self.place(id));
+                self.items.push(user);
+                self.begin(format!("t-{id}"), when);
+            }
+            "assistant" => {
+                // One it began by itself.
+                if self.turn.is_none() {
+                    self.begin(format!("t-{id}"), when);
+                }
+                if let (Some(provider), Some(model)) = (message.str("provider"), message.str("model")) {
+                    self.model = Some(format!("{provider}/{model}"));
+                }
+                for (k, part) in message.arr("content").iter().enumerate() {
+                    match part.str("type").unwrap_or_default() {
+                        "text" => {
+                            let text = part.str("text").unwrap_or_default();
+                            if !text.trim().is_empty() {
+                                let item = J::obj().with("id", format!("r-{id}.{k}")).with("kind", "text").with("text", text);
+                                let item = self.in_turn(item);
+                                self.items.push(item);
+                            }
+                        }
+                        "thinking" => {
+                            let text = part.str("thinking").unwrap_or_default();
+                            if !text.trim().is_empty() {
+                                let item = J::obj().with("id", format!("r-{id}.{k}")).with("kind", "thought").with("text", text);
+                                let item = self.in_turn(item);
+                                self.items.push(item);
+                            }
+                        }
+                        "toolCall" => {
+                            let Some(call) = part.str("id").filter(|c| !c.is_empty()).map(str::to_owned) else { continue };
+                            let tool = part.str("name").unwrap_or_default().to_owned();
+                            let args = part.get("arguments").cloned().unwrap_or_default();
+                            let mut item = step(&call, &tool, &args, &self.folder);
+                            if let Some(diff) = change(&tool, &args, &self.folder, None).filter(|_| !self.lean) {
+                                counted(&mut item, &diff);
+                            }
+                            let item = self.in_turn(item);
+                            self.items.push(item.clone());
+                            self.steps.insert(call, Open { item, tool, args, began: when });
+                        }
+                        _ => {}
+                    }
+                }
+                match message.str("stopReason").unwrap_or_default() {
+                    "error" => {
+                        let said = message.str("errorMessage").unwrap_or("The turn failed.");
+                        let note = J::obj().with("id", format!("r-{id}-error")).with("kind", "note").with("tone", "bad").with("text", failed(said));
+                        let note = self.in_turn(note);
+                        self.items.push(note);
+                        self.end = Some("failed");
+                    }
+                    "aborted" => self.end = Some("stopped"),
+                    "length" => {
+                        let note = J::obj().with("id", format!("r-{id}-length")).with("kind", "note").with("tone", "warn").with("text", "It ran out of room for its answer.");
+                        let note = self.in_turn(note);
+                        self.items.push(note);
+                        self.end = Some("done");
+                    }
+                    "toolUse" | "pending" | "deferred" => {}
+                    _ => self.end = Some("done"),
+                }
+            }
+            "toolResult" => {
+                let call = message.str("toolCallId").unwrap_or_default();
+                let Some(open) = self.steps.remove(call) else { return };
+                let mut item = ended(open.item, &open.tool, message.get("content"), message.get("details"), message.flag("isError"), &self.folder);
+                item.set("ms", (when - open.began).max(0.0));
+                pictures::give(&mut item, message.get("content"), self.place(id));
+                if self.lean {
+                    item.remove("out");
+                    item.remove("diff");
+                }
+                let _ = open.args;
+                self.items.push(item);
+            }
+            // A command the person ran with `!` in Pi's prompt.
+            "bashExecution" => {
+                let command = message.str("command").unwrap_or_default();
+                let exit = message.num("exitCode");
+                let state = if message.flag("cancelled") {
+                    "stopped"
+                } else if exit.is_some_and(|code| code != 0.0) {
+                    "failed"
+                } else {
+                    "done"
+                };
+                let mut item = J::obj().with("id", format!("b-{id}")).with("kind", "step").with("verb", "run").with("title", "Ran").with("what", command).with("state", state);
+                if let Some(short) = super::super::short(command, &self.folder) {
+                    item.set("short", short);
+                }
+                if !self.lean {
+                    output(&mut item, message.str("output").unwrap_or_default());
+                }
+                if let Some(exit) = exit {
+                    item.set("exit", exit);
+                }
+                let item = self.in_turn(item);
+                self.items.push(item);
+            }
+            // What an extension shows in the conversation.
+            "custom" if message.flag("display") => {
+                let text = words(message.get("content"));
+                if !text.trim().is_empty() {
+                    let note = J::obj().with("id", format!("x-{id}")).with("kind", "note").with("tone", "plain").with("text", text);
+                    let note = self.in_turn(note);
+                    self.items.push(note);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The words of a message: its text, or its text parts one after another.
+pub fn words(content: Option<&J>) -> String {
+    match content {
+        Some(J::Str(text)) => text.clone(),
+        Some(J::Arr(parts)) => parts.iter().filter(|p| p.str("type") == Some("text")).filter_map(|p| p.str("text")).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// A failure as Pi tells it, with what to do where it is a sign-in.
+pub fn failed(said: &str) -> String {
+    if !signed_out(said) {
+        return said.to_owned();
+    }
+    // Pi's own words name its /login and where its documents are: the
+    // first paragraph says what happened, the chat says what to do.
+    let first = said.split("\n\n").next().unwrap_or(said).trim();
+    format!("{first}\nSign in with pi in a Terminal (/login), then send again.")
+}
+
+/// Whether Pi failed for want of a sign-in: ported from Orca's
+/// `src/main/pi/rpc/prompts/rpc-prompt-delivery.ts` (`piRpcFailureFact`,
+/// MIT), which tells a missing key, a refused sign-in and an OAuth refresh
+/// that cannot be repaired from a failure that passes.
+pub fn signed_out(error: &str) -> bool {
+    if error.starts_with("No API key found for ") || (error.starts_with("Authentication failed for ") && error.contains("Run '/login ")) {
+        return true;
+    }
+    if error.starts_with("OAuth refresh failed for ") {
+        let lower = error.to_lowercase();
+        let dead = ["invalid_grant", "invalid_token", "unauthorized_client"].iter().any(|w| lower.contains(w)) || words_of(&lower).any(|w| w == "revoked");
+        let unauthorized = words_of(&lower).any(|w| w == "401") && !temporary(&lower);
+        return dead || expired_refresh_token(&lower) || unauthorized;
+    }
+    http_status(error) == Some(401)
+}
+
+/// The words of a text, split where a regular expression's `\b` would.
+fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty())
+}
+
+/// "refresh token" (or refresh_token, refreshtoken) and then "expired" on
+/// the same line.
+fn expired_refresh_token(lower: &str) -> bool {
+    lower.lines().any(|line| {
+        let squeezed: String = line.chars().filter(|c| !c.is_whitespace() && *c != '_').collect();
+        squeezed.find("refreshtoken").is_some_and(|at| squeezed[at..].contains("expired"))
+    })
+}
+
+/// A failure that may pass by itself: the network, a limit, the server.
+fn temporary(lower: &str) -> bool {
+    const PASSING: [&str; 22] = [
+        "timeout", "network", "fetch failed", "econnrefused", "econnreset", "etimedout", "enotfound", "enetunreach", "ehostunreach", "failedtoopensocket", "eai_again",
+        "socket hang up", "ratelimit", "rate limit", "rate-limit", "rate_limit", "too many requests", "temporar", "unavailable", "forbidden", "permission_denied", "cloudflare",
+    ];
+    PASSING.iter().any(|w| lower.contains(w))
+        || lower.contains("captcha")
+        || words_of(lower).any(|w| matches!(w, "408" | "425" | "429") || (w.len() == 3 && w.starts_with('5') && w.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// The HTTP status a provider put at the head of its error: "401 …",
+/// "Provider error (401): …" or "Provider: 401: …"; never a number in the
+/// body.
+fn http_status(error: &str) -> Option<u16> {
+    let status = |s: &str| s.parse::<u16>().ok().filter(|n| (100..600).contains(n) && s.len() == 3);
+    if let Some(n) = error.get(..3).and_then(status)
+        && error[3..].chars().next().is_none_or(|c| matches!(c, ' ' | '\t' | ':'))
+    {
+        return Some(n);
+    }
+    let line = error.lines().next().unwrap_or_default();
+    // ASCII lowercase keeps every byte where it was.
+    if let Some(at) = line.to_ascii_lowercase().find(" error (")
+        && let Some(n) = line.get(at + 8..at + 11).and_then(status)
+        && line.get(at + 11..at + 13) == Some("):")
+        && line.get(..at).is_some_and(|name| !name.is_empty() && !name.contains([':', '(', ')']))
+    {
+        return Some(n);
+    }
+    let (name, rest) = line.split_once(": ")?;
+    if name.is_empty() || name.contains(['(', ')']) {
+        return None;
+    }
+    let (code, _) = rest.split_once(':')?;
+    status(code)
+}
+
+/// A step of Pi's tool `tool`, as it begins.
+pub fn step(call: &str, tool: &str, args: &J, folder: &str) -> J {
+    let (verb, doing, _, what) = describe(tool, args, folder);
+    let mut item = J::obj().with("id", format!("st-{call}")).with("kind", "step").with("verb", verb).with("title", doing).with("what", what.as_str()).with("state", "doing");
+    if tool == "bash"
+        && let Some(short) = super::super::short(&what, folder)
+    {
+        item.set("short", short);
+    }
+    item
+}
+
+/// The same step once it ended, with what its tool gave.
+pub fn ended(mut item: J, tool: &str, content: Option<&J>, details: Option<&J>, error: bool, folder: &str) -> J {
+    let (_, _, done, _) = describe(tool, &J::Null, folder);
+    item.set("title", done);
+    item.set("state", if error { "failed" } else { "done" });
+    // What it read is the file: its words are not the step's output.
+    if tool != "read" || error {
+        output(&mut item, &words(content));
+    }
+    // Pi's edit tells its change as a unified patch: that one, rather than
+    // the one worked out before it ran (as Orca's pi/rpc/rpc-messages.ts
+    // takes `details.patch`).
+    if tool == "edit"
+        && !error
+        && let Some(patch) = details.and_then(|d| d.str("patch")).filter(|p| p.contains("\n@@"))
+    {
+        let diff = headed(patch, item.str("what").unwrap_or_default());
+        counted(&mut item, &diff);
+    }
+    item
+}
+
+/// A patch whose two first lines name the file as the chat's diffs do.
+fn headed(patch: &str, shown: &str) -> String {
+    let body = patch.find("\n@@").map_or(patch, |at| &patch[at + 1..]);
+    if shown.is_empty() {
+        return patch.to_owned();
+    }
+    format!("--- a/{shown}\n+++ b/{shown}\n{body}")
+}
+
+/// The end of an output, at most `OUT` bytes cut at a character's edge.
+pub fn output(item: &mut J, out: &str) {
+    if out.is_empty() {
+        return;
+    }
+    let mut from = out.len().saturating_sub(OUT);
+    while !out.is_char_boundary(from) {
+        from += 1;
+    }
+    item.set("out", out.get(from..).unwrap_or_default());
+    if from > 0 {
+        item.set("cut", from);
+    }
+}
+
+/// A diff on a step, and the lines it adds and takes away.
+pub fn counted(item: &mut J, diff: &str) {
+    let count = |mark: char| diff.lines().filter(|l| l.starts_with(mark) && !l.starts_with("+++") && !l.starts_with("---")).count();
+    item.set("add", count('+'));
+    item.set("del", count('-'));
+    item.set("diff", diff.get(..64 << 10).unwrap_or(diff));
+}
+
+/// The verb, the titles while it runs and once done, and what it works on.
+fn describe(tool: &str, args: &J, folder: &str) -> (&'static str, &'static str, &'static str, String) {
+    let path = || shown(args.str("path").or_else(|| args.str("file_path")).unwrap_or_default(), folder);
+    match tool {
+        "read" => ("read", "Reading", "Read", path()),
+        "bash" => ("run", "Running", "Ran", args.str("command").unwrap_or_default().to_owned()),
+        "edit" => ("edit", "Editing", "Edited", path()),
+        "write" => ("edit", "Writing", "Wrote", path()),
+        "grep" => ("search", "Searching", "Searched", args.str("pattern").unwrap_or_default().to_owned()),
+        "find" => ("search", "Finding", "Found", args.str("pattern").unwrap_or_default().to_owned()),
+        "ls" => ("read", "Listing", "Listed", path()),
+        _ => ("tool", "Using", "Used", tool.to_owned()),
+    }
+}
+
+/// A path as a person reads it: in the folder, from there.
+fn shown(path: &str, folder: &str) -> String {
+    path.strip_prefix(folder).and_then(|p| p.strip_prefix('/')).unwrap_or(path).to_owned()
+}
+
+/// The change an edit or a write makes, unified: of the file as it is now
+/// where `now` is given, else of what the tool was given alone.
+pub fn change(tool: &str, args: &J, folder: &str, now: Option<&str>) -> Option<String> {
+    let path = args.str("path").or_else(|| args.str("file_path"))?;
+    let shown = shown(path, folder);
+    match tool {
+        "write" => Some(crate::chat::diff::unified(&shown, now, args.str("content")?)),
+        "edit" => {
+            let edits: Vec<(String, String)> = match args.get("edits") {
+                Some(J::Arr(edits)) => edits.iter().map(|e| (e.str("oldText").unwrap_or_default().to_owned(), e.str("newText").unwrap_or_default().to_owned())).collect(),
+                _ => vec![(args.str("oldText")?.to_owned(), args.str("newText").unwrap_or_default().to_owned())],
+            };
+            if edits.is_empty() {
+                return None;
+            }
+            // The whole file with each edit made, where all are in it.
+            if let Some(now) = now {
+                let mut new = now.to_owned();
+                let whole = edits.iter().all(|(old, text)| {
+                    if old.is_empty() {
+                        return false;
+                    }
+                    match new.find(old.as_str()) {
+                        Some(at) => {
+                            new.replace_range(at..at + old.len(), text);
+                            true
+                        }
+                        None => false,
+                    }
+                });
+                if whole {
+                    return Some(crate::chat::diff::unified(&shown, Some(now), &new));
+                }
+            }
+            Some(edits.iter().map(|(old, new)| crate::chat::diff::unified(&shown, Some(old), new)).collect())
+        }
+        _ => None,
+    }
+}
+
+/// Where Pi keeps its own files for what runs here: its profile's home,
+/// as its program is given it, else `~/.pi/agent`.
+pub fn agent_dir() -> Option<PathBuf> {
+    let given = |key: &str| -> Option<String> {
+        let command = crate::profiles::program(crate::agents::Agent::Pi).map(|path| crate::agents::command(&path));
+        let from_command = command.as_ref().and_then(|c| c.get_envs().find(|(k, _)| *k == key).and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())));
+        from_command.or_else(|| std::env::var(key).ok()).filter(|v| !v.is_empty())
+    };
+    let home = given("HOME").or_else(|| std::env::var("HOME").ok())?;
+    let dir = match given("PI_CODING_AGENT_DIR") {
+        Some(dir) if dir == "~" => PathBuf::from(&home),
+        Some(dir) if dir.starts_with("~/") => Path::new(&home).join(&dir[2..]),
+        Some(dir) => PathBuf::from(dir),
+        None => Path::new(&home).join(".pi").join("agent"),
+    };
+    dir.is_absolute().then_some(dir)
+}
+
+/// The folder Pi keeps the conversations of `folder` in.
+pub fn sessions_of(folder: &str) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var("PI_CODING_AGENT_SESSION_DIR").ok().filter(|d| d.starts_with('/')) {
+        return Some(PathBuf::from(dir));
+    }
+    let safe = format!("--{}--", folder.trim_start_matches(['/', '\\']).replace(['/', '\\', ':'], "-"));
+    Some(agent_dir()?.join("sessions").join(safe))
+}
+
+/// Pi's file of conversation `session`, begun in `folder`.
+pub fn file_of(session: &str, folder: &str) -> Option<PathBuf> {
+    if session.is_empty() {
+        return None;
+    }
+    let end = format!("_{session}.jsonl");
+    let named = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(&end)) && p.is_file();
+    let dir = sessions_of(folder)?;
+    if let Some(found) = std::fs::read_dir(&dir).ok().and_then(|all| all.flatten().map(|d| d.path()).find(|p| named(p))) {
+        return Some(found);
+    }
+    // Pi named the folder otherwise (a link on the way to it): its id is
+    // its own in every folder of sessions.
+    let all = dir.parent()?;
+    std::fs::read_dir(all).ok()?.flatten().take(2000).filter_map(|d| std::fs::read_dir(d.path()).ok()).find_map(|files| files.flatten().take(20_000).map(|d| d.path()).find(|p| named(p)))
+}
+
+/// Reads a file as it grows, a line at a time.
+#[derive(Debug, Default)]
+pub struct Grow {
+    pub path: Option<PathBuf>,
+    file: Option<u64>,
+    pub read: u64,
+    partial: Vec<u8>,
+}
+
+impl Grow {
+    /// From byte `read` of the file at `path` on.
+    pub fn at(path: Option<PathBuf>, read: u64) -> Grow {
+        Grow { path, read, ..Grow::default() }
+    }
+
+    /// Reads what the file has that was not read: anew if another file took
+    /// its place or it is shorter. Whether it was read anew.
+    pub fn grow(&mut self, said: &mut Said, folder: &str) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Some(path) = self.path.clone() else { return false };
+        let Ok(mut file) = std::fs::File::open(&path) else { return false };
+        let Ok(meta) = file.metadata() else { return false };
+        let identity = meta.ino() ^ (meta.dev() << 32);
+        let mut anew = false;
+        if self.file.is_some_and(|f| f != identity) || meta.len() < self.read {
+            *said = Said::new(folder);
+            self.read = 0;
+            self.partial.clear();
+            anew = true;
+        }
+        self.file = Some(identity);
+        if meta.len() == self.read || file.seek(SeekFrom::Start(self.read)).is_err() {
+            return anew;
+        }
+        let size = meta.len();
+        let book = Book::new(&path, &meta);
+        let mut buffer = vec![0u8; CHUNK];
+        while self.read < size {
+            let Ok(n) = file.read(&mut buffer) else { break };
+            if n == 0 {
+                break;
+            }
+            let mut start = 0;
+            for end in buffer[..n].iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(at, _)| at) {
+                said.lean = self.read + (end as u64) + KEPT < size;
+                let before = self.partial.len();
+                said.here = Some((book.clone(), (self.read + start as u64).saturating_sub(before as u64), before + end - start));
+                if before == 0 {
+                    said.line(&buffer[start..end]);
+                } else {
+                    self.partial.extend_from_slice(&buffer[start..end]);
+                    let line = std::mem::take(&mut self.partial);
+                    said.line(&line);
+                }
+                start = end + 1;
+            }
+            // A line not yet whole waits for its end.
+            self.partial.extend_from_slice(&buffer[start..n]);
+            self.read += n as u64;
+        }
+        anew
+    }
+}
+
+/// What the file of conversation `session` says from byte `from` on, as
+/// items, its last turn ended.
+pub fn said_from(path: &Path, from: u64, folder: &str) -> Vec<J> {
+    let mut said = Said::new(folder);
+    let mut grow = Grow::at(Some(path.to_owned()), from);
+    grow.grow(&mut said, folder);
+    said.finish();
+    said.take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_is_told_from_pis_own_words_and_any_text_is_read_without_a_fall() {
+        for (said, out) in [
+            ("No API key found for the selected model.\n\nUse /login to log into a provider.", true),
+            ("Authentication failed for anthropic. Run '/login anthropic' to sign in again.", true),
+            ("OAuth refresh failed for openai-codex: invalid_grant", true),
+            ("OAuth refresh failed for openai-codex: the refresh token has expired", true),
+            ("OAuth refresh failed for openai-codex: 401 fetch failed", false),
+            ("401 Unauthorized", true),
+            ("Anthropic error (401): bad key", true),
+            ("openai: 401: no", true),
+            ("The model said 401 times", false),
+            ("İİİ error (401): x", true),
+            ("ı error (", false),
+            ("", false),
+            ("4", false),
+            ("é401", false),
+        ] {
+            assert_eq!(signed_out(said), out, "{said}");
+        }
+        assert_eq!(failed("No API key found for the selected model.\n\nUse /login. See:\n  /docs"), "No API key found for the selected model.\nSign in with pi in a Terminal (/login), then send again.");
+    }
+
+    #[test]
+    fn a_session_file_becomes_the_turns_of_a_chat_and_odd_lines_are_left() {
+        let lines = [
+            r#"{"type":"session","version":3,"id":"0197a4c2-1111-7000-8000-000000000001","timestamp":"2026-12-19T10:00:00.000Z","cwd":"/tmp/orbit"}"#,
+            r#"{"type":"model_change","id":"a1","parentId":null,"timestamp":"2026-12-19T10:00:00.100Z","provider":"anthropic","modelId":"claude-sonnet-4"}"#,
+            r#"{"type":"message","id":"a2","parentId":"a1","timestamp":"2026-12-19T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Fix the list ğüşiöç"}],"timestamp":1}}"#,
+            "not json",
+            r#"{"type":"message","id":"a3","timestamp":"2026-12-19T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Look first."},{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"cd /tmp/orbit && ls"}}],"stopReason":"toolUse","provider":"anthropic","model":"claude-sonnet-4"}}"#,
+            r#"{"type":"message","id":"a4","timestamp":"2026-12-19T10:00:03.000Z","message":{"role":"toolResult","toolCallId":"call_1","toolName":"bash","content":[{"type":"text","text":"a\nb"}],"isError":false}}"#,
+            r#"{"type":"message","id":"a5","timestamp":"2026-12-19T10:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stopReason":"stop"}}"#,
+            r#"{"type":"session_info","id":"a6","timestamp":"2026-12-19T10:00:05.000Z","name":"List fix"}"#,
+            r#"{"type":"message","id":"a7","timestamp":"2026-12-19T10:00:06.000Z","message":{"role":"user","content":"Again"}}"#,
+            r#"{"type":"message","id":"a8","timestamp":"2026-12-19T10:00:07.000Z","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key found for anthropic.\\n\\nUse /login to log into a provider."}}"#,
+            r#"{"type":"message","id":"a9","timestamp":"x","message":{"role":"toolResult","toolCallId":"nobody"}}"#,
+            r#"{"type":"message","message":{"role":"user","content":"no id"}}"#,
+        ];
+        let mut said = Said::new("/tmp/orbit");
+        for line in lines {
+            said.line(line.as_bytes());
+        }
+        said.finish();
+        let items = said.take();
+        let shown: Vec<(&str, &str)> = items.iter().map(|i| (i.str("id").unwrap_or_default(), i.str("kind").unwrap_or_default())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("u-a2", "user"),
+                ("t-a2", "turn"),
+                ("r-a3.0", "thought"),
+                ("st-call_1", "step"),
+                ("st-call_1", "step"),
+                ("r-a5.0", "text"),
+                ("t-a2", "turn"),
+                ("u-a7", "user"),
+                ("t-a7", "turn"),
+                ("r-a8-error", "note"),
+                ("t-a7", "turn"),
+            ]
+        );
+        assert_eq!(items[0].str("text"), Some("Fix the list ğüşiöç"));
+        assert_eq!((items[4].str("state"), items[4].str("out"), items[4].str("short")), (Some("done"), Some("a\nb"), Some("ls")));
+        assert_eq!((items[6].str("end"), items[6].num("ms")), (Some("done"), Some(3000.0)));
+        assert!(items[9].str("text").is_some_and(|t| t.contains("Sign in with pi")));
+        assert_eq!(items[10].str("end"), Some("failed"));
+        assert_eq!((said.model.as_deref(), said.title.as_deref()), (Some("anthropic/claude-sonnet-4"), Some("List fix")));
+    }
+
+    #[test]
+    fn an_edit_is_shown_as_the_change_of_its_file_where_the_file_is_known() {
+        let args = J::parse(r#"{"path":"/tmp/orbit/a.txt","edits":[{"oldText":"two","newText":"deux"}]}"#).unwrap();
+        let whole = change("edit", &args, "/tmp/orbit", Some("one\ntwo\nthree\n")).unwrap();
+        assert!(whole.contains("-two") && whole.contains("+deux") && whole.contains("a/a.txt"), "{whole}");
+        // Not in the file as it is: what the tool was given.
+        let given = change("edit", &args, "/tmp/orbit", Some("one\n")).unwrap();
+        assert!(given.contains("-two") && given.contains("+deux"), "{given}");
+        assert!(change("edit", &J::parse(r#"{"path":"a","edits":[]}"#).unwrap(), "/", None).is_none());
+    }
+}

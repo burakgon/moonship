@@ -171,8 +171,9 @@ private fun KeyBand(target: PressTarget, keys: List<BarKey>, anchor: String, mod
         val index = keys.indexOfFirst { it.id == reveal }
         if (index >= 0) list.scrollToItem(index)
     }
-    val height = 38.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
-    LazyRow(modifier.height(48.dp).testTag("strip-$anchor"), state = list,
+    val short = shortWindow()
+    val height = (if (short) 36.dp else 38.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    LazyRow(modifier.height(if (short) 42.dp else 48.dp).testTag("strip-$anchor"), state = list,
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         items(keys, key = { it.id }) { item ->
             Key(target, item, Modifier.height(height).widthIn(min = height).testTag("strip-${item.id}"))
@@ -247,7 +248,9 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
  * a list is answered with the keyboard down. [hinge] keeps them off a fold's middle. */
 @Composable
 private fun ArrowKeys(target: PressTarget, session: Session, hinge: Pair<Dp, Dp>?) {
-    val height = 38.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    val short = shortWindow()
+    val height = (if (short) 36.dp else 38.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    val band = if (short) 42.dp else 52.dp
     @Composable fun RowScope.keys(codes: List<Int>) {
         for (code in codes) Key(target, BarKey.find("key-$code"), Modifier.weight(1f).height(height).testTag("arrow-key-$code"),
             filled = code == TerminalKey.ENTER)
@@ -255,13 +258,13 @@ private fun ArrowKeys(target: PressTarget, session: Session, hinge: Pair<Dp, Dp>
     @Composable fun close() = ShelfButton(S.Back, t(R.string.arrow_keys_close), Modifier.testTag("close-arrow-keys"), enabled = true) {
         session.arrows = false
     }
-    if (hinge != null) Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (hinge != null) Row(Modifier.fillMaxWidth().height(band).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.width(hinge.first - 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             close(); keys(listOf(TerminalKey.LEFT, TerminalKey.UP))
         }
         Spacer(Modifier.width(hinge.second - hinge.first))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) { keys(listOf(TerminalKey.DOWN, TerminalKey.RIGHT, TerminalKey.ENTER)) }
-    } else Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
+    } else Box(Modifier.fillMaxWidth().height(band), contentAlignment = Alignment.Center) {
         Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             close(); keys(listOf(TerminalKey.LEFT, TerminalKey.UP, TerminalKey.DOWN, TerminalKey.RIGHT, TerminalKey.ENTER))
@@ -271,8 +274,9 @@ private fun ArrowKeys(target: PressTarget, session: Session, hinge: Pair<Dp, Dp>
 
 @Composable
 private fun ShelfButton(sign: S, label: String, modifier: Modifier, enabled: Boolean, active: Boolean = false, onClick: () -> Unit) {
-    val size = 38.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
-    Box(modifier.size(size + 4.dp, 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    val short = shortWindow()
+    val size = (if (short) 36.dp else 38.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    Box(modifier.size(size + 4.dp, if (short) 42.dp else 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(size + 4.dp, size).clip(RoundedCornerShape(11.dp))
             .background(if (active) ink.tint.copy(alpha = .22f) else ink.text.copy(alpha = .1f)), contentAlignment = Alignment.Center) {

@@ -14,7 +14,8 @@ fn with_config(config: &str, test: impl FnOnce(&Repo, &str)) {
         return;
     }
     repo.save(".gitconfig", config);
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
         .args([
             "--exact",
             std::thread::current().name().unwrap(),
@@ -24,15 +25,41 @@ fn with_config(config: &str, test: impl FnOnce(&Repo, &str)) {
         .current_dir(&repo.0)
         .env("MOONSHIP_TEST_SHIP", "1")
         .env("HOME", &repo.0)
-        .env("PATH", "/usr/bin:/bin")
-        .output()
-        .unwrap();
+        .env("PATH", "/usr/bin:/bin");
+    // A temporary folder and, on Linux, the XDG folders of the disposable
+    // home: a program the case starts that runs Moonship again finds no
+    // runtime folder of the person who runs the tests, nor their Core.
+    let temporary = repo.0.join(".tmp");
+    std::fs::create_dir_all(temporary.join("run")).unwrap();
+    std::fs::set_permissions(temporary.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    command.env("TMPDIR", &temporary);
+    if cfg!(target_os = "linux") {
+        command
+            .env("XDG_RUNTIME_DIR", temporary.join("run"))
+            .env("XDG_CONFIG_HOME", repo.0.join(".config"))
+            .env("XDG_STATE_HOME", repo.0.join(".local/state"))
+            .env("XDG_DATA_HOME", repo.0.join(".local/share"))
+            .env("XDG_CACHE_HOME", repo.0.join(".cache"));
+    }
+    let result = command.output().unwrap();
     assert!(
         result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
         "{}\n{}",
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+/// A case runs where Moonship's runtime folder, as it finds it with none
+/// of its own variables, is the disposable home's.
+#[test]
+fn a_case_finds_the_runtime_folder_of_its_own_home() {
+    isolated(|_, _| {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap();
+        assert!(std::env::vars_os().all(|(name, _)| name == "MOONSHIP_TEST_SHIP" || !name.to_string_lossy().starts_with("MOONSHIP_")));
+        let found = crate::runtime::Runtime::locate().dir;
+        assert!(found.starts_with(&home), "{} {}", found.display(), home.display());
+    });
 }
 
 #[test]

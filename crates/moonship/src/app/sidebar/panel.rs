@@ -29,11 +29,10 @@ impl Panel {
         }
     }
 
-    pub(super) fn tip(self) -> &'static str {
+    pub(super) fn tip(self) -> Cow<'static, str> {
         match self {
-            Panel::Changes if cfg!(target_os = "linux") => "What changed in this workspace (Ctrl+Alt+Shift+G)",
-            Panel::Changes => "What changed in this workspace (⌥⌘G)",
-            Panel::Files => "The files of this workspace",
+            Panel::Changes => crate::app::shortcuts::hint("What changed in this workspace", crate::app::menus::Command::Review).into(),
+            Panel::Files => "The files of this workspace".into(),
         }
     }
 }

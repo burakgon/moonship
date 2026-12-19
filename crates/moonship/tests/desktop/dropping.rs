@@ -89,7 +89,8 @@ fn a_picture_and_a_copied_file_are_pasted_into_a_terminal_here_by_their_paths() 
     let picture = host.0.join("shot.png");
     std::fs::write(&picture, super::talking::png(40, 30)).unwrap();
     app.ask(&format!("paste-picture {}", picture.display()));
-    let there = std::env::temp_dir().join(format!("moonship-pictures-{}", app.child.id())).join("Pasted Picture 1.png");
+    // In the window's temporary folder, the test's own.
+    let there = crate::sealed::temporary(&host.lab()).join(format!("moonship-pictures-{}", app.child.id())).join("Pasted Picture 1.png");
     until_written(&host, "1", &dropped(&there));
     assert_eq!(std::fs::read(&there).unwrap(), std::fs::read(&picture).unwrap());
     // Under a card it is not the Terminal that is pasted into.

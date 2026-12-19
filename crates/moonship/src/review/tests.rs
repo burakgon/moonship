@@ -433,3 +433,39 @@ fn review_an_unknown_bridge_never_receives_a_second_request_on_lost_acknowledgem
     assert!(run(left, true, call).unwrap_err().contains("not confirmed"));
     reader.join().unwrap();
 }
+
+#[test]
+fn a_turns_own_changes_come_between_its_two_trees_and_the_call_travels_whole() {
+    let repo = Repo::new();
+    repo.save("kept", "1\n");
+    repo.save("edited", "a\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "start"]);
+    let before = repo.git(&["write-tree"]).trim().to_owned();
+    repo.save("edited", "b\n");
+    repo.save("new", "n\n");
+    repo.git(&["add", "."]);
+    let after = repo.git(&["write-tree"]).trim().to_owned();
+    repo.git(&["reset", "-q"]);
+    let trees = Trees::of(&before, &after).unwrap();
+    for call in [Call::workspace("00112233445566778899aabbccddeeff").unwrap().turn(trees), Call::list(4, "/w").turn(trees)] {
+        let Ok(Answer::Files(list)) = transport::perform(&repo.0, call) else { panic!() };
+        let names: Vec<_> = list.files.iter().map(|f| (f.path.as_str(), f.status)).collect();
+        assert_eq!(names, [("edited", 'M'), ("new", 'A')]);
+        let Ok(Answer::Preview(patch)) = transport::perform(&repo.0, call.select(&list, &list.files[0])) else { panic!() };
+        assert!(patch.text.contains("+b\n"));
+        // It goes over the wire as it is; with a confirmation it is refused.
+        let sent = |call: Call| crate::wire::Request::decode(&crate::wire::Request::Review(call).encode()[4..]);
+        assert_eq!(sent(call), Some(crate::wire::Request::Review(call)));
+        assert_eq!(sent(call.select(&list, &list.files[0])), Some(crate::wire::Request::Review(call.select(&list, &list.files[0]))));
+        assert_eq!(sent(call.select(&list, &list.files[0]).confirm([0; 32])), None);
+        // Shaped as the window shapes a diff (git's, after the id), it
+        // keeps both the shape and the turn.
+        let shaped = call.shaped(crate::review::HIDE_SPACE | crate::review::WHOLE).select(&list, &list.files[0]);
+        assert_eq!(sent(shaped), Some(crate::wire::Request::Review(shaped)));
+        assert!(matches!(transport::perform(&repo.0, shaped), Ok(Answer::Preview(patch)) if patch.text.contains("+b")));
+    }
+    // A tree that is gone is said to be.
+    let gone = Trees::of(&"1".repeat(40), &after).unwrap();
+    assert_eq!(transport::perform(&repo.0, Call::list(4, "/w").turn(gone)).err(), Some(history::MISSING));
+}

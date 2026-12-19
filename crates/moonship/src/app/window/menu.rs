@@ -97,6 +97,22 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// What a menu of a project's actions or of Open In does.
+    Act(super::actions::Act),
+    /// What a menu of the page of a pull request does, in its word.
+    Pull(String),
+    /// A choice of a menu of a chat's field, by its key (0.29).
+    Pick(u32, String),
+    /// What goes on from the chat of a Terminal (0.29).
+    Takeback(u32, Command),
+    /// Since 0.29: the one picker for what the project of that workspace
+    /// always starts with; and where the work of the project at that root
+    /// always goes, in the words of `moonship profiles always`.
+    StartWith(String),
+    AlwaysPlace(String, &'static str),
+    /// What a menu of the browser's profiles, elements or a project's
+    /// pages chose.
+    Browser(super::browser_more::Do),
 }
 
 /// What a chat's menu does.
@@ -106,6 +122,8 @@ pub(super) enum TalkDo {
     CopyLast,
     Compact,
     Clear,
+    /// A panel of the agent's own (0.29, `window/parity.rs`).
+    Panel(&'static str),
 }
 
 #[derive(Default)]
@@ -136,10 +154,25 @@ impl Menu {
         self.offers.push(offer);
     }
 
+    /// One of several with a dim line under its title: what it runs.
+    pub(super) fn choose_with(&mut self, title: &str, detail: &str, holds: bool, offer: Offer) {
+        self.choose(format!("{title}{}{detail}", desktop::window::MENU_DETAIL), holds, offer);
+    }
+
     /// One the menu bar has too: with its shortcut.
     pub(super) fn command(&mut self, title: &'static str, offer: Offer, key: &'static str, held: usize) {
         self.items.push(MenuItem::Command(title, FIRST + self.offers.len() as isize, key, held));
         self.offers.push(offer);
+    }
+
+    /// Whether it has no item yet.
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.iter().all(|item| matches!(item, MenuItem::Separator))
+    }
+
+    /// A line that says something of the items under it; not chosen.
+    pub(super) fn heading(&mut self, title: impl Into<String>) {
+        self.items.push(MenuItem::Heading(title.into()));
     }
 
     pub(super) fn rule(&mut self) {
@@ -148,8 +181,10 @@ impl Menu {
         }
     }
 
-    pub(super) fn heading(&mut self, words: &str) {
-        self.items.push(MenuItem::Heading(words.into()));
+    /// Copy, as the Edit menu has it: what is selected where the keys are
+    /// (0.29).
+    pub(super) fn copy(&mut self) {
+        self.items.push(MenuItem::Action("Copy", c"copy:", "c", COMMAND));
     }
 }
 
@@ -184,7 +219,7 @@ impl Viewer {
         let Some(state) = self.talks.options(&self.connection, id) else { return };
         let mut menu = Menu::new();
         let of = |name: &str| state.arr("options").iter().find(|o| o.str("id") == Some(name)).cloned();
-        let names: &[&str] = if option == "model" { &["model", "effort"] } else { &[option] };
+        let names: &[&str] = if option == "model" { &["model", "effort", "thinking"] } else { &[option] };
         for name in names {
             let Some(o) = of(name) else { continue };
             menu.rule();
@@ -291,6 +326,9 @@ impl Viewer {
         menu.add("Open Diff", Offer::Diff(path.clone()));
         if !gone {
             menu.add("Open File", Offer::Changed(path.clone()));
+            if let Some(target) = self.target_in_front(&path, None) {
+                self.editor_items(&mut menu, target);
+            }
         }
         menu.rule();
         menu.add("Copy Path", Offer::CopyPath(path.clone()));
@@ -319,6 +357,9 @@ impl Viewer {
             menu.add(items[0].0, Offer::File(items[0].1));
             if !self.connection.remote() {
                 menu.add(REVEAL, Offer::Reveal(full));
+            }
+            if let Some(target) = self.file_target(file) {
+                self.editor_items(&mut menu, target);
             }
         }
         menu.rule();
@@ -391,6 +432,10 @@ impl Viewer {
                 }
             }
             Button::PageMenu(key) => return self.page_menu(view, key),
+            Button::Actions => return self.actions_menu(view),
+            Button::Editors => return self.open_in_menu(view),
+            Button::Folded => return self.folded_menu(view),
+            Button::PageErrors(key) => return self.page_errors_menu(view, key),
             _ => return false,
         }
         let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
@@ -420,6 +465,22 @@ impl Viewer {
             self.offer(view, menu);
             return true;
         }
+        // Over the text of a file in front: what can be done with it.
+        if let Some((chosen, notes)) = self.files.as_deref().and_then(|file| file.menu_at(x, y)) {
+            let mut menu = Menu::new();
+            if chosen {
+                menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
+            }
+            menu.add("Select All", Offer::Command(Command::SelectAll));
+            menu.rule();
+            if notes {
+                menu.add("Add Note…", Offer::File(crate::app::files::Item::Note));
+            }
+            menu.add("Find…", Offer::Command(Command::Find));
+            menu.add("Go to Line…", Offer::Command(Command::GoToLine));
+            self.offer(view, menu);
+            return true;
+        }
         let mut menu = Menu::new();
         match self.target(x, y) {
             Some(Pressed::Tab { id, whole, .. }) => menu = self.tab_menu(id, whole),
@@ -430,11 +491,15 @@ impl Viewer {
                     return false;
                 }
                 let (id, selected) = (pane.id, pane.selects_all() || pane.selected().is_some_and(|text| !text.is_empty()));
+                let quotable = selected && !pane.selects_all();
                 if i != self.focused {
                     self.look_at(view, id);
                 }
                 if selected {
                     menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
+                    if quotable {
+                        menu.command("Add to Chat", Offer::Command(Command::AddToChat), "l", SHIFTED);
+                    }
                 }
                 menu.items.push(MenuItem::Action("Paste", c"paste:", "", 0));
                 menu.add("Select All", Offer::Command(Command::SelectAll));
@@ -449,6 +514,9 @@ impl Viewer {
                     Some(id) => self.beside_items(&mut menu, id),
                     None => return false,
                 },
+                Some(Button::Run) => return self.actions_menu(view),
+                Some(Button::OpenIn) => return self.open_in_menu(view),
+                Some(Button::Folded) => return self.folded_menu(view),
                 Some(button) => return self.press_menu(view, button),
                 None => return false,
             },
@@ -487,7 +555,7 @@ impl Viewer {
         }
         // A conversation that has two forms shows in the other.
         let shows = self.talks.shows(&self.connection, bar, id);
-        match shows {
+        match self.talks.forms(&self.connection, bar, id) {
             Some(true) => menu.add("Show Terminal", Offer::Show(id, false)),
             Some(false) => menu.add("Show as Chat", Offer::Show(id, true)),
             None => {}
@@ -504,6 +572,8 @@ impl Viewer {
             if self.talks.can(&self.connection, id, "clear") {
                 menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
             }
+            self.panel_items(&mut menu, id);
+            self.takeback_items(&mut menu, id);
         }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));
@@ -543,6 +613,9 @@ impl Viewer {
                 if !self.connection.remote() {
                     menu.add(REVEAL, Offer::Reveal(full));
                 }
+                if let Some(target) = self.file_target(file) {
+                    self.editor_items(&mut menu, target);
+                }
             }
             menu.rule();
         }
@@ -567,6 +640,7 @@ impl Viewer {
                 if !here {
                     menu.add("Open", Offer::List(other()));
                     fold(&mut menu);
+                    self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
                     return menu;
                 }
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
@@ -577,6 +651,27 @@ impl Viewer {
                 // What a new workspace of the project runs first.
                 if bar.projects.ready && bar.projects.setups && ws.git {
                     menu.add("Setup Command…", Offer::Setup(workspace.clone()));
+                }
+                self.project_browser_item(&mut menu, &computer, &ws.root);
+                // What the project always starts with, and where its work
+                // always goes: on a computer that keeps them.
+                if let Some(last) = bar.projects.last_start.as_ref().filter(|last| last.carries && ws.main() && bar.projects.ready) {
+                    let called = |id: &str| bar.projects.profiles.iter().flatten().find(|profile| profile.id == id).map(|profile| profile.title.clone());
+                    menu.add(match last.always(&ws.root).and_then(called) {
+                        Some(title) => format!("Always Starts With {title}…"),
+                        None => "Always Start With…".to_owned(),
+                    }, Offer::StartWith(workspace.clone()));
+                    if ws.git {
+                        let holds = match last.always_in_folder(&ws.root) {
+                            Some(true) => "folder",
+                            Some(false) => "branch",
+                            None => "none",
+                        };
+                        menu.items.push(MenuItem::Heading("New Work Goes In".into()));
+                        for (word, title) in super::carry_on::PLACES {
+                            menu.choose(title, holds == word, Offer::AlwaysPlace(ws.root.clone(), word));
+                        }
+                    }
                 }
                 menu.rule();
                 // A project's own folder goes by the project's name.
@@ -594,6 +689,10 @@ impl Viewer {
                 if !self.connection.remote() && !ws.folder.is_empty() {
                     menu.add(REVEAL, Offer::Reveal(ws.folder.clone()));
                 }
+                if !ws.folder.is_empty() {
+                    self.editor_items(&mut menu, Self::folder_target(&ws.folder));
+                }
+                self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
                 if bar.projects.ready {
                     menu.rule();
                     menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
@@ -612,8 +711,12 @@ impl Viewer {
                         *offer = Offer::RenameRow(id);
                     }
                 }
+                self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal));
             }
-            Action::Agent { computer, terminal } => menu.add("Open", Offer::List(Action::Agent { computer, terminal })),
+            Action::Agent { computer, terminal } => {
+                menu.add("Open", Offer::List(Action::Agent { computer: computer.clone(), terminal }));
+                self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal));
+            }
             Action::Helper { computer, terminal } => {
                 menu.add("Open", Offer::List(Action::Helper { computer: computer.clone(), terminal }));
                 if computer == self.connection.name() {
@@ -670,6 +773,7 @@ impl Viewer {
         }
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
         match offer {
+            Offer::Act(act) => self.take_act(view, act),
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
             Offer::List(action) => self.list_action(view, action),
             Offer::Shell(workspace) => self.open_workspace_tab(view, workspace),
@@ -686,6 +790,11 @@ impl Viewer {
             Offer::Tab(Tab::File(key)) => self.show_document(view, key),
             Offer::From(workspace) => self.new_workspace(view, &workspace),
             Offer::Setup(workspace) => self.setup_command(view, &workspace),
+            Offer::StartWith(workspace) => self.pick_always(view, &workspace),
+            Offer::AlwaysPlace(root, place) => {
+                let connection = self.connection.clone();
+                self.set_always_place(view, &connection, &root, place);
+            }
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
@@ -711,7 +820,9 @@ impl Viewer {
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
+            Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
+            Offer::Takeback(id, command) => self.takeback_for(view, id, command),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::File(item) => {
@@ -737,6 +848,7 @@ impl Viewer {
                 }
             }
             offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_)) => self.page_offer(view, offer),
+            Offer::Browser(what) => self.browser_offer(view, what),
             Offer::Close(id) => self.close(view, id),
             Offer::CloseTab(ids) => {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();
@@ -764,6 +876,10 @@ impl Viewer {
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),
             Offer::Detach(id) if there(&id) => {
                 let _ = self.requests.send((Request::Tab { id, at: 0 }, None));
+            }
+            Offer::Pick(id, key) => {
+                self.talks.picked(&self.connection, id, &key);
+                view.request_frame();
             }
             _ => {}
         }
@@ -821,6 +937,7 @@ impl Viewer {
             }
             TalkDo::Compact => self.talks.act(&self.connection, id, crate::app::talk::Act::Compact),
             TalkDo::Clear => self.talks.act(&self.connection, id, crate::app::talk::Act::Clear),
+            TalkDo::Panel(of) => self.open_panel(view, id, of),
         }
         view.request_frame();
     }

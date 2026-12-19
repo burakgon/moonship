@@ -97,7 +97,7 @@ fn cannot_write_over_an_external_edit_another_checkout_or_an_identical_replaceme
     repo.save("replaced", "alpha");
     fs::rename(repo.0.join("replaced"), repo.0.join(p)).unwrap();
     assert_eq!(
-        old.save(&repo.0, dir.project, doc.revision, "gamma"),
+        old.save(&repo.0, dir.project, doc.revision, "gamma", false),
         Err(Issue::Conflict)
     );
     assert_eq!(save.perform(&repo.0), Err(Issue::Conflict));
@@ -194,8 +194,9 @@ fn file_protocol_rejects_ambiguous_operations_and_mismatched_content() {
         revision: [0; 32],
         crlf: false,
         editable: true,
+        created: 0,
     };
-    let resp = protocol::encode(Ok(Answer::File(d)));
+    let resp = protocol::encode(Ok(Answer::File(d)), &open);
     assert!(protocol::decode(&resp[4..], &save).is_none());
     assert!(protocol::decode(&resp[4..], &list).is_none());
     assert!(protocol::decode(&resp[4..], &open).is_some());
@@ -263,4 +264,226 @@ fn bridge_round_trip_uses_live_terminal_and_one_stream_per_request() {
     let save = open.clone().save(d.revision, "x".repeat(MAX));
     let saved = exchange(save).unwrap();
     assert_eq!(exchange(open).unwrap(), saved);
+}
+
+fn act(repo: &Repo, act: Act) -> Result<Answer> {
+    let c = catalog(&repo.0).unwrap();
+    Call::list(1, repo.0.to_str().unwrap()).act(c.project, act).perform(&repo.0)
+}
+fn text(repo: &Repo, path: &str) -> String {
+    fs::read_to_string(repo.0.join(path)).unwrap()
+}
+fn made(path: &str) -> Result<Answer> {
+    Ok(Answer::Made(path.into()))
+}
+#[test]
+fn renaming_moving_and_making_never_replace_what_is_there() {
+    let repo = Repo::new();
+    repo.save("a.txt", "A");
+    repo.save("b.txt", "B");
+    fs::create_dir(repo.0.join("src")).unwrap();
+    repo.save("src/x.rs", "X");
+    let mv = |from: &str, to: &str| act(&repo, Act::Move { from: from.into(), to: to.into() });
+    // Onto a name that is there: both stay as they were.
+    assert_eq!(mv("a.txt", "b.txt"), Err(Issue::Exists));
+    assert_eq!(mv("a.txt", "src/x.rs"), Err(Issue::Exists));
+    assert_eq!((text(&repo, "a.txt"), text(&repo, "b.txt"), text(&repo, "src/x.rs")), ("A".into(), "B".into(), "X".into()));
+    // Into folders that are made on the way.
+    assert_eq!(mv("a.txt", "docs/new/a.txt"), made("docs/new/a.txt"));
+    assert_eq!(text(&repo, "docs/new/a.txt"), "A");
+    // Another case is the same file's name on a Mac and another name on
+    // Linux: on neither is anything lost.
+    assert_eq!(mv("b.txt", "B.txt"), made("B.txt"));
+    assert_eq!(text(&repo, "B.txt"), "B");
+    assert_eq!(mv("src", "src/inner/src"), Err(Issue::Inside));
+    assert_eq!(mv("gone.txt", "here.txt"), Err(Issue::Gone));
+    let mk = |path: &str, folder| act(&repo, Act::Make { path: path.into(), folder });
+    assert_eq!(mk("src/x.rs", false), Err(Issue::Exists));
+    assert_eq!(mk("src", true), Err(Issue::Exists));
+    assert_eq!(text(&repo, "src/x.rs"), "X");
+    assert_eq!(mk("lib/deep/mod.rs", false), made("lib/deep/mod.rs"));
+    assert_eq!(text(&repo, "lib/deep/mod.rs"), "");
+    // Nothing goes through a link, out of the project.
+    let outside = Repo::new();
+    symlink(&outside.0, repo.0.join("link")).unwrap();
+    assert_eq!(mv("B.txt", "link/B.txt"), Err(Issue::Unsupported));
+    assert_eq!(mk("link/new.txt", false), Err(Issue::Unsupported));
+    assert!(fs::read_dir(&outside.0).unwrap().all(|e| e.unwrap().file_name() == ".git"));
+    assert_eq!(text(&repo, "B.txt"), "B");
+    // A key of another project, or of the same before a checkout: nothing.
+    let other = Call::list(1, repo.0.to_str().unwrap()).act([3; 32], Act::Move { from: "B.txt".into(), to: "C.txt".into() });
+    assert_eq!(other.perform(&repo.0), Err(Issue::Changed));
+    assert_eq!(text(&repo, "B.txt"), "B");
+}
+#[test]
+fn a_duplicate_is_a_new_copy_and_what_is_trashed_comes_back_only_to_a_free_place() {
+    let repo = Repo::new();
+    fs::create_dir(repo.0.join("src")).unwrap();
+    repo.save("src/run.sh", "echo");
+    fs::set_permissions(repo.0.join("src/run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    repo.save("a.txt", "A");
+    let dup = |path: &str| act(&repo, Act::Duplicate { path: path.into() });
+    assert_eq!(dup("src"), made("src copy"));
+    assert_eq!(dup("src"), made("src copy 2"));
+    assert_eq!(dup("a.txt"), made("a copy.txt"));
+    assert_eq!(text(&repo, "src copy 2/run.sh"), "echo");
+    assert_eq!(fs::metadata(repo.0.join("src copy/run.sh")).unwrap().mode() & 0o777, 0o755);
+    assert_eq!((text(&repo, "src/run.sh"), text(&repo, "a.txt")), ("echo".into(), "A".into()));
+    let bin = Repo::new();
+    manage::trash::PLACE.with(|p| *p.borrow_mut() = Some(bin.0.clone()));
+    let Ok(Answer::Trashed(place)) = act(&repo, Act::Trash { path: "a.txt".into() }) else { panic!() };
+    assert!(!repo.0.join("a.txt").exists());
+    assert_eq!(fs::read_to_string(&place).unwrap(), "A");
+    // Something new has the name since: it stays, and so does the old one.
+    repo.save("a.txt", "new A");
+    let back = |from: &str| act(&repo, Act::Restore { from: from.into(), to: "a.txt".into() });
+    assert_eq!(back(&place), Err(Issue::Exists));
+    assert_eq!((text(&repo, "a.txt"), fs::read_to_string(&place).unwrap()), ("new A".into(), "A".into()));
+    fs::remove_file(repo.0.join("a.txt")).unwrap();
+    assert_eq!(back(&place), made("a.txt"));
+    assert_eq!(text(&repo, "a.txt"), "A");
+    // Only what a trash holds is brought back.
+    assert_eq!(back(repo.0.join("src/run.sh").to_str().unwrap()), Err(Issue::Access));
+    assert_eq!(text(&repo, "src/run.sh"), "echo");
+    assert_eq!(act(&repo, Act::Trash { path: "never.txt".into() }), Err(Issue::Gone));
+}
+#[test]
+fn the_calls_of_0_29_cross_the_wire_whole_and_list_what_the_tree_shows() {
+    let repo = Repo::new();
+    repo.save(".gitignore", "target/\n*.log\n");
+    fs::create_dir_all(repo.0.join("target/debug")).unwrap();
+    fs::create_dir(repo.0.join("src")).unwrap();
+    repo.save("src/main.rs", "fn main() {}");
+    repo.save("target/debug/app", "binary");
+    repo.save("run.log", "log");
+    repo.save(".env", "KEY=1");
+    fs::create_dir_all(repo.0.join("empty/inner")).unwrap();
+    let Ok(Answer::List(plain)) = act(&repo, Act::List { hidden: false, known: None }) else { panic!() };
+    assert_eq!(plain.paths, [".gitignore", "src/main.rs"]);
+    let lazy = |c: &Catalog| c.lazy.iter().map(|l| (l.path.clone(), l.folder, l.ignored)).collect::<Vec<_>>();
+    assert_eq!(lazy(&plain), [("empty".into(), true, false), ("run.log".into(), false, true), ("target".into(), true, true)]);
+    let Ok(Answer::List(all)) = act(&repo, Act::List { hidden: true, known: None }) else { panic!() };
+    assert_eq!(all.paths, [".env", ".gitignore", "src/main.rs"]);
+    // Asked again with its stamp: nothing more, until the index changes.
+    assert_eq!(act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }), Ok(Answer::Unchanged));
+    assert_ne!(all.stamp, plain.stamp);
+    repo.git(&["add", "src/main.rs"]);
+    let Ok(Answer::List(added)) = act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }) else { panic!() };
+    assert_eq!(added.paths, plain.paths);
+    let Ok(Answer::Entries(inside)) = act(&repo, Act::Folder { path: "target".into(), hidden: false }) else { panic!() };
+    assert_eq!(inside, [("debug".into(), Kind::Folder)]);
+    let Ok(Answer::Piece(piece)) = act(&repo, Act::Read { path: "target/debug/app".into(), from: 2, most: 3 }) else { panic!() };
+    assert_eq!((piece.data.as_slice(), piece.info.size, piece.info.kind), (&b"nar"[..], 6, Kind::File));
+    let call = Call::list(1, "/never-sent");
+    let calls = [
+        Act::List { hidden: true, known: None },
+        Act::List { hidden: false, known: Some([4; 32]) },
+        Act::Folder { path: "a b/ç".into(), hidden: false },
+        Act::Save { path: "x".into(), revision: [7; 32], text: "y".into() },
+        Act::Read { path: "x".into(), from: 9, most: 10 },
+        Act::Move { from: "a".into(), to: "b/c".into() },
+        Act::Restore { from: "/home/u/.local/share/Trash/files/a".into(), to: "a".into() },
+        Act::Blame { path: "x".into(), line: 3, text: Some("t".into()) },
+    ];
+    for a in calls {
+        let call = call.clone().act([1; 32], a);
+        let wire = Request::Document(Box::new(call.clone())).encode();
+        assert_eq!(Request::decode(&wire[4..]), Some(Request::Document(Box::new(call.clone()))));
+        for end in 4..wire.len() {
+            assert!(Request::decode(&wire[4..end]).is_none())
+        }
+    }
+    for bad in [Act::Open { path: ".git/config".into() }, Act::Move { from: "a".into(), to: "../b".into() }, Act::Trash { path: "x/.GIT/HEAD".into() }] {
+        assert!(Request::decode(&Request::Document(Box::new(call.clone().act([1; 32], bad))).encode()[4..]).is_none());
+    }
+    // An answer of before to a call of now is no answer.
+    let list = call.clone().act([0; 32], Act::List { hidden: false, known: None });
+    let old = protocol::encode(Ok(Answer::List(plain.clone())), &Call::list(1, "/x"));
+    assert!(protocol::decode(&old[4..], &list).is_none());
+    let new = protocol::encode(Ok(Answer::List(plain.clone())), &list);
+    assert_eq!(protocol::decode(&new[4..], &list), Some(Ok(Answer::List(plain))));
+    let asked = call.clone().act([0; 32], Act::List { hidden: false, known: Some([4; 32]) });
+    let same = protocol::encode(Ok(Answer::Unchanged), &asked);
+    assert_eq!(protocol::decode(&same[4..], &asked), Some(Ok(Answer::Unchanged)));
+    assert!(protocol::decode(&same[4..], &list).is_none());
+    let gone = protocol::encode(Err(Issue::Gone), &list);
+    assert_eq!(protocol::decode(&gone[4..], &list), Some(Err(Issue::Gone)));
+    assert!(protocol::decode(&gone[4..], &Call::list(1, "/x")).is_none());
+}
+
+#[test]
+fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
+    let repo = Repo::new();
+    repo.save("big.log", "a line of the log\n".repeat(1000));
+    let read = |from: u64| act(&repo, Act::Read { path: "big.log".into(), from, most: 4096 });
+    let Ok(Answer::Piece(first)) = read(0) else { panic!() };
+    assert_eq!((first.data.len(), first.info.size), (4096, 18_000));
+    let Ok(Answer::Lines(lines)) = act(&repo, Act::Lines { path: "big.log".into() }) else { panic!() };
+    assert_eq!((lines.count, lines.info.stamp), (1001, first.info.stamp));
+    // Shorter now: a piece past its end is empty, and its stamp is new.
+    repo.save("big.log", "short\n");
+    let Ok(Answer::Piece(after)) = read(8192) else { panic!() };
+    assert!(after.data.is_empty() && after.info.size == 6 && after.info.stamp != first.info.stamp);
+    let Ok(Answer::Found(found)) = act(&repo, Act::Find { path: "big.log".into(), query: "SHORT".into(), from: 0, most: 10 }) else { panic!() };
+    assert_eq!((found.hits, found.done), (vec![0], true));
+    // Gone: every call says so, and nothing else.
+    fs::remove_file(repo.0.join("big.log")).unwrap();
+    assert_eq!(read(0), Err(Issue::Gone));
+    assert_eq!(act(&repo, Act::Lines { path: "big.log".into() }), Err(Issue::Gone));
+    assert_eq!(act(&repo, Act::Find { path: "big.log".into(), query: "a".into(), from: 0, most: 10 }), Err(Issue::Gone));
+}
+
+mod labs_trash {
+    use super::super::manage::bin::{Bin, bin};
+    use std::path::{Path, PathBuf};
+
+    fn folder() -> (PathBuf, impl Drop) {
+        struct Gone(PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let path = std::env::temp_dir().join(format!("ms-bin-{}-{:?}", std::process::id(), std::thread::current().id()));
+        std::fs::create_dir_all(&path).unwrap();
+        (path.clone(), Gone(path))
+    }
+    const ITEM: &str = "/Users/someone/Developer/orbit/notes.md";
+    fn me() -> u32 {
+        crate::sys::uid()
+    }
+
+    #[test]
+    fn a_release_build_without_control_never_reads_the_labs_trash() {
+        let (lab, _gone) = folder();
+        let set = || Some(lab.clone().into_os_string());
+        assert_eq!(bin(set(), false, false, Path::new(ITEM), me(), &[]), Bin::Real);
+        assert_eq!(bin(set(), true, false, Path::new(ITEM), me(), &[]), Bin::Lab(lab.clone()));
+        assert_eq!(bin(set(), false, true, Path::new(ITEM), me(), &[]), Bin::Lab(lab.clone()));
+    }
+
+    #[test]
+    fn a_labs_trash_that_is_not_its_own_folder_is_no_trash_at_all() {
+        let (lab, _gone) = folder();
+        std::fs::write(lab.join("a file"), "").unwrap();
+        std::os::unix::fs::symlink(&lab, lab.join("a link")).unwrap();
+        let wrong = [PathBuf::from("trash"), lab.join("not made"), lab.join("a file"), lab.join("a link"), PathBuf::new()];
+        for place in wrong {
+            assert_eq!(bin(Some(place.clone().into_os_string()), true, true, Path::new(ITEM), me(), &[]), Bin::None, "{place:?}");
+        }
+        // Another user's folder.
+        assert_eq!(bin(Some(lab.clone().into_os_string()), true, true, Path::new(ITEM), me() + 1, &[]), Bin::None);
+    }
+
+    #[test]
+    fn under_control_or_in_a_temporary_folder_of_a_development_build_the_real_trash_is_refused() {
+        let temporary = [PathBuf::from("/private/tmp"), PathBuf::from("/var/folders")];
+        assert_eq!(bin(None, true, false, Path::new(ITEM), me(), &temporary), Bin::None);
+        assert_eq!(bin(None, true, true, Path::new(ITEM), me(), &temporary), Bin::None);
+        assert_eq!(bin(None, false, true, Path::new("/private/tmp/lab/orbit/notes.md"), me(), &temporary), Bin::None);
+        assert_eq!(bin(None, false, true, Path::new("/var/folders/x/T/orbit/notes.md"), me(), &temporary), Bin::None);
+        // Elsewhere, and in a release build, the person's own Trash.
+        assert_eq!(bin(None, false, true, Path::new(ITEM), me(), &temporary), Bin::Real);
+        assert_eq!(bin(None, false, false, Path::new("/private/tmp/orbit/notes.md"), me(), &temporary), Bin::Real);
+    }
 }

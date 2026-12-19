@@ -99,6 +99,12 @@ home = ~/.config/moonship/homes/claude-work
 | Make one like another, but for what you say | `moonship profiles add claude "Work 2" like claude@work effort high` |
 | Sign in apart, or as another profile does | `moonship profiles set claude@work sign-in own`, `… sign-in claude@personal` |
 | Add or replace one variable, or take it away | `moonship profiles set claude@work variable HTTPS_PROXY=http://proxy:3128`, `… variable HTTPS_PROXY` |
+| Start another profile while its plan is used up, or none | `moonship profiles set claude@work fallback claude@personal`, `… fallback` |
+| Leave it out of every picker, or offer it again | `moonship profiles set claude@spare hidden yes`, `… hidden no` |
+| Mark it with a colour wherever it is named, or with none | `moonship profiles set claude@work colour blue`, `… colour` |
+| Start a project always with one profile, its work in one place | `moonship profiles always ~/Orbit profile claude@work place branch` |
+| Start it again with the one used last, from the place chosen last | `moonship profiles always ~/Orbit profile none place none` |
+| See what each project always starts with | `moonship profiles always`, with `--json` for programs |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 
 ### Keep them current

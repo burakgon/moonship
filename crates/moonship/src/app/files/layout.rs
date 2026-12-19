@@ -41,22 +41,41 @@ pub(super) struct Bounds {
     pub step: i32,
     pub cols: usize,
     pub narrow: bool,
+    /// Markdown as it is meant, beside its source.
+    pub aside: Option<Rect>,
 }
 impl Bounds {
     pub fn new(f: &Files, area: Rect, scale: f64) -> Self {
         let p = |n| px(scale, n);
         let narrow = area.width < p(460.);
         let head = rect(area.x, area.y, area.width, p(32.));
-        let searching = f.current().is_some_and(|e| e.find.is_some());
-        let height = if f.outside.is_some() { p(44.) } else if searching { p(43.) } else { 0 };
+        let searching = f.current().is_some_and(|e| e.find.is_some()) || f.going.is_some() || f.big_bar();
+        let replacing = f.going.is_none() && f.current().and_then(|e| e.find.as_ref()).is_some_and(|f| f.replace.is_some());
+        let height = if f.outside.is_some() {
+            p(44.)
+        } else if replacing {
+            p(43. + 34.)
+        } else if searching {
+            p(43.)
+        } else {
+            0
+        };
         let bar = rect(area.x, bottom(head), area.width, height);
-        let body = rect(area.x, bottom(bar) + p(2.), area.width, bottom(area) - bottom(bar) - p(2.));
-        let n = f.current().map_or(1, |e| e.lines.len());
+        let mut body = rect(area.x, bottom(bar) + p(2.), area.width, bottom(area) - bottom(bar) - p(2.));
+        // Side by side, the source at the left and what it means at the
+        // right; where there is no room for both, the source alone.
+        let aside = (f.both() && area.width >= p(620.)).then(|| {
+            let half = area.width / 2;
+            let aside = rect(body.x + half + p(1.).max(1), body.y, body.width - half - p(1.).max(1), body.height);
+            body.width = half;
+            aside
+        });
+        let n = f.current().map(|e| e.lines.len()).or_else(|| f.big().map(|big| big.count().unwrap_or(1 << 20) as usize)).unwrap_or(1);
         let gutter = p(if narrow { 19. } else { 26. }) + measure(&"0".repeat((n.ilog10() as usize + 1).max(2)), scale);
         let code = rect(body.x + gutter, body.y, body.width - gutter - p(if narrow { 9. } else { 18. }), body.height);
         let advance = measure("01234567890123456789", scale) as f64 / 20.;
         let cols = ((code.width - p(5.)).max(1) as f64 / advance.max(1.)).floor().max(1.) as usize;
-        let mut bounds = Self { scale, panel: area, body, head, bar, code, step: p(21.).max(1), cols, narrow };
+        let mut bounds = Self { scale, panel: area, body, head, bar, code, step: p(21.).max(1), cols, narrow, aside };
         // A file on its way: a small card at the foot of where it will be,
         // with what is typed before it is there.
         if let Some(o) = f.visible_opening() {
@@ -70,6 +89,13 @@ impl Bounds {
             bounds.body = rect(x + p(8.), y + p(36.), width - p(16.), draft - p(6.));
         }
         bounds
+    }
+    /// The bounds of what is beside the source, for its Markdown.
+    pub fn reading(self) -> Self {
+        match self.aside {
+            Some(aside) => Self { body: aside, code: aside, narrow: aside.width < px(self.scale, 460.), aside: None, ..self },
+            None => self,
+        }
     }
     pub fn page(self) -> f64 {
         (self.body.height as f64 / self.step as f64).max(1.)
@@ -112,12 +138,12 @@ impl Canvas<'_> {
     pub fn px(&self, n: f64) -> i32 {
         self.p.px(n)
     }
-    fn hit(&mut self, a: Action, r: Rect) {
+    pub(super) fn hit(&mut self, a: Action, r: Rect) {
         if r.width > 0 && r.height > 0 {
             self.hits.push((a, r))
         }
     }
-    fn field(
+    pub(super) fn field(
         &mut self,
         a: Action,
         r: Rect,
@@ -131,21 +157,64 @@ impl Canvas<'_> {
             self.p.fill(r, 8., tint(theme.chrome.card, 255));
         }
         self.p.fill(r, 8., tint(theme.chrome.label, 0x12));
-        let icon = rect(r.x + self.px(3.), r.y, self.px(28.), r.height);
-        self.p.icon(icon, Icon::Search, theme.chrome.secondary);
-        let text = rect(right(icon), r.y, right(r) - right(icon) - self.px(7.), r.height);
+        // Only what finds has the sign of finding.
+        let start = if a == Action::Find {
+            let icon = rect(r.x + self.px(3.), r.y, self.px(28.), r.height);
+            self.p.icon(icon, Icon::Search, theme.chrome.secondary);
+            right(icon)
+        } else {
+            r.x + self.px(10.)
+        };
+        let text = rect(start, r.y, right(r) - start - self.px(7.), r.height);
         self.hit(a, r);
         (Some(text), field.paint(&mut self.p, theme, text, focused, placeholder))
     }
     /// A button of the editor's lines: a quiet face, lighter under the
     /// pointer.
-    fn button(&mut self, a: Action, r: Rect, title: &str, style: Style, ink: Rgb) {
+    pub(super) fn button(&mut self, a: Action, r: Rect, title: &str, style: Style, ink: Rgb) {
         let over = self.hover == Some(a);
         self.p.fill(r, if r.height <= self.px(24.) { 7. } else { 8. }, tint(self.theme.chrome.label, if over { 0x20 } else { 0x12 }));
         self.p.text(r, title, style, Align::Center, ink);
         self.hit(a, r)
     }
-    fn icon(&mut self, a: Action, r: Rect, ico: Icon, side: f64) {
+    /// A button with the key that presses it, at its end.
+    pub(super) fn button_key(&mut self, a: Action, r: Rect, title: &str, key: &str) {
+        let over = self.hover == Some(a);
+        let ch = &self.theme.chrome;
+        self.p.fill(r, 8., tint(ch.label, if over { 0x20 } else { 0x12 }));
+        let wide = (Style::Message.wide(key) * self.p.scale).ceil() as i32;
+        let pad = self.px(12.);
+        self.p.text(rect(r.x + pad, r.y, r.width - wide - pad * 2 - self.px(6.), r.height), title, Style::Message, Align::Start, ch.label);
+        self.p.text(rect(right(r) - pad - wide, r.y, wide, r.height), key, Style::Message, Align::End, ch.tertiary);
+        self.hit(a, r)
+    }
+    /// Choices of which one is chosen, side by side up to `end`: where
+    /// they begin.
+    pub(super) fn segments(&mut self, end: i32, y: i32, height: i32, items: &[(Action, &str, bool)]) -> i32 {
+        let pad = self.px(10.);
+        let inset = self.px(2.);
+        let widths: Vec<i32> = items.iter().map(|(_, word, _)| (Style::Message.wide(word) * self.p.scale).ceil() as i32 + 2 * pad).collect();
+        let total = widths.iter().sum::<i32>() + 2 * inset;
+        let group = rect(end - total, y, total, height);
+        let ch = &self.theme.chrome;
+        self.p.fill(group, 8., tint(ch.label, 0x0e));
+        let mut x = group.x + inset;
+        for (&(a, word, chosen), width) in items.iter().zip(widths) {
+            let r = rect(x, y + inset, width, height - 2 * inset);
+            if chosen {
+                self.p.fill(r, 6., tint(ch.label, if self.theme.is_dark() { 0x26 } else { 0x1c }));
+            } else if self.hover == Some(a) {
+                self.p.fill(r, 6., tint(ch.label, 0x10));
+            }
+            self.p.text(r, word, Style::Message, Align::Center, if chosen { ch.label } else { ch.secondary });
+            if !chosen {
+                self.hit(a, r);
+            }
+            x += width;
+        }
+        group.x
+    }
+    pub(super) fn icon(&mut self, a: Action, r: Rect, ico: Icon, side: f64) {
         if self.hover == Some(a) {
             self.p.fill(r, 8., tint(self.theme.chrome.label, 0x12))
         }
@@ -178,10 +247,26 @@ impl Files {
         if self.opening.is_some() {
             return;
         }
+        self.big_fit(b);
+        let alone = self.preview.as_ref().is_some_and(|p| !p.both);
+        self.settle_notes();
+        self.lay_notes(b);
+        if !alone && let Some(e) = self.current_mut() {
+            e.wrap = super::wrap::wraps(&e.doc.path);
+            e.fit(b.cols, b.page());
+            e.fit_across(b);
+        }
+        if let (Some(t), Some(e)) = (&mut self.table, &self.editor) {
+            t.fit(&e.doc.path, &e.field.value, b);
+        }
         if let (Some(preview), Some(e)) = (&mut self.preview, &self.editor) {
-            preview.fit(&e.field.value, b);
-        } else if let Some(e) = self.current_mut() {
-            e.fit(b.cols, b.page())
+            if alone {
+                preview.fit(&e.field.value, b);
+            } else if b.aside.is_some() {
+                let r = b.reading();
+                preview.fit(&e.field.value, r);
+                preview.follow(e.rows.get(e.at_shown(e.top.max(0.) as usize).0).map_or(1, |row| row.line + 1), r);
+            }
         }
     }
     /// Where the files are: the computer if it is another one, and the
@@ -263,6 +348,37 @@ impl Files {
             c.icon(Find, find, Icon::Search, 15.);
             end = find.x - p(8.);
         }
+        // Markdown as its source, as it is meant, or both side by side; an
+        // SVG as its source or its picture.
+        if (self.markdown() || self.svg()) && self.outside.is_none() && head.width >= p(640.) {
+            let alone = self.preview.as_ref().is_some_and(|p| !p.both);
+            let meant = if self.svg() { "Picture" } else { "Preview" };
+            let modes = [(Source, "Source", self.preview.is_none()), (Both, "Side by Side", self.both()), (Preview, meant, alone)];
+            end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
+        } else if self.svg_name() && !self.svg() && head.width >= p(480.) {
+            // Elsewhere than on a Mac, nothing here draws an SVG.
+            let said = "Source only";
+            let width = (Style::Message.wide(said) * b.scale).ceil() as i32;
+            c.p.text(rect(end - width, head.y, width, head.height), said, Style::Message, Align::End, ch.tertiary);
+            end -= width + p(10.);
+        }
+        // A CSV or TSV file as its source or as its table.
+        if self.tabular() && head.width >= p(480.) {
+            let modes = [(Source, "Source", self.table.is_none()), (TableView, "Table", self.table.is_some())];
+            end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
+        }
+        // The notes that wait, on lines of files and on the diff, as the
+        // Changes panel has them.
+        let waiting = self.notes_waiting();
+        if waiting > 0 && self.outside.is_none() && head.width >= p(420.) {
+            let words = if waiting == 1 { "Send 1 note…".to_owned() } else { format!("Send {waiting} notes…") };
+            let width = (Style::Branch.wide(&words) * b.scale).ceil() as i32 + p(20.);
+            let send = rect(end - width, middle(p(24.)), width, p(24.));
+            c.p.fill(send, 7., tint(ch.label, if self.hover == Some(SendNotes) { 0x20 } else { 0x12 }));
+            c.p.text(send, &words, Style::Branch, Align::Center, ch.label);
+            c.hit(SendNotes, send);
+            end = send.x - p(10.);
+        }
         let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
         if self.outside.is_none() && e.doc.editable && (e.dirty() || saving) {
             if e.dirty() && !self.busy() && self.attached {
@@ -277,17 +393,74 @@ impl Files {
             end -= width + p(8.);
         }
         // Where the file is, and after it what is to be known of it.
-        let x = head.x + p(16.);
-        let (status, red) = match (self.attached, self.issue) {
-            (false, _) => (Some("Terminal changed. Copy your draft.".to_owned()), true),
-            (_, Some(issue)) => (Some(issue.message().to_owned()), true),
-            _ if self.notice().is_some() => (self.notice().map(str::to_owned), false),
-            _ if !e.doc.editable => (Some("Read only".to_owned()), false),
-            _ => (None, false),
+        let status = match (self.attached, self.issue) {
+            (false, _) => Some(("Terminal changed. Copy your draft.".to_owned(), true)),
+            (_, Some(issue)) => Some((issue.message().to_owned(), true)),
+            _ if self.notice().is_some() => self.notice().map(|n| (n.to_owned(), false)),
+            _ if self.watch.missed > 0 => Some(("Can’t look at the file on disk now. Trying again.".to_owned(), false)),
+            _ if !e.doc.editable => Some(("Read only".to_owned(), false)),
+            _ if let Some(sorted) = self.table.as_ref().and_then(|t| t.sort_words()) => Some((sorted, false)),
+            _ => None,
         };
+        self.where_line(c, b, &e.doc.path, end, status);
+        let mut fields = (None, None);
+        if self.outside.is_some() {
+            self.conflict(c, b);
+        } else if let Some(going) = &self.going {
+            let bar = b.bar;
+            let gap = p(if b.narrow { 5. } else { 8. });
+            let row = |x, w| rect(x, bar.y + (bar.height - p(26.)) / 2, w, p(26.));
+            let close = row(right(bar) - gap - p(28.), p(28.));
+            c.icon(Done, close, Icon::Close, 16.);
+            let hint = format!("1 to {}", e.lines.len());
+            let room = (Style::Note.wide(&hint) * b.scale).ceil() as i32 + p(16.);
+            let field = row(bar.x + gap + p(6.), (close.x - room - bar.x - gap - p(9.)).min(p(320.)));
+            c.p.text(rect(right(field) + p(8.), bar.y, room, bar.height), &hint, Style::Note, Align::Start, ch.secondary);
+            fields = c.field(Going, field, going, true, "Go to line");
+        } else if let Some(find) = &e.find {
+            let bar = b.bar;
+            let gap = p(if b.narrow { 5. } else { 8. });
+            let row = |x, w| rect(x, bar.y + (p(43.) - p(26.)) / 2, w, p(26.));
+            let close = row(right(bar) - gap - p(28.), p(28.));
+            c.icon(Done, close, Icon::Close, 16.);
+            let next = row(close.x - p(30.), p(28.));
+            c.button(Next, next, "↓", Style::Message, ch.label);
+            let prev = row(next.x - p(31.), p(28.));
+            c.button(Prev, prev, "↑", Style::Message, ch.label);
+            let count = if b.narrow { p(44.) } else { p(88.) };
+            let field = row(bar.x + gap + p(6.), prev.x - count - bar.x - gap - p(9.));
+            let status = format!("{}/{}{}", find.index.map_or(0, |i| i + 1), find.hits.len(), if find.hits.len() == 10000 { "+" } else { "" });
+            c.p.text(rect(right(field), bar.y, count, p(43.)), &status, Style::Note, Align::Center, ch.secondary);
+            fields = c.field(Find, field, &find.query, find.focus && !find.on_replace, "Find");
+            if let Some(with) = &find.replace {
+                // What a match is replaced with, under it: one, or all.
+                let down = |r: Rect| Rect { y: r.y + p(34.), ..r };
+                let width = (Style::Message.wide("Replace All") * b.scale).ceil() as i32 + p(20.);
+                let all = down(row(right(bar) - gap - width, width));
+                c.button(ReplaceAll, all, "Replace All", Style::Message, ch.label);
+                let one_width = (Style::Message.wide("Replace") * b.scale).ceil() as i32 + p(20.);
+                let one = rect(all.x - p(6.) - one_width, all.y, one_width, all.height);
+                c.button(ReplaceOne, one, "Replace", Style::Message, ch.label);
+                let second = rect(field.x, down(field).y, (one.x - p(8.) - field.x).min(field.width), field.height);
+                let made = c.field(Replacing, second, with, find.focus && find.on_replace, "Replace with");
+                if find.focus && find.on_replace {
+                    fields = made;
+                }
+            }
+        }
+        fields
+    }
+
+    /// Where the file is, up to `end`, and after it what is to be known of
+    /// it, in red where it went wrong.
+    pub(super) fn where_line(&self, c: &mut Canvas, b: Bounds, path: &str, end: i32, status: Option<(String, bool)>) {
+        let p = |x| px(b.scale, x);
+        let ch = &c.theme.chrome;
+        let head = b.head;
+        let x = head.x + p(16.);
         let room = end - x - p(8.);
         let room = if status.is_some() { room - room / 3 } else { room };
-        let crumb = self.crumb(&e.doc.path, room, b.scale);
+        let crumb = self.crumb(path, room, b.scale);
         let mut at = x;
         let wide = |text: &str| (Style::Message.wide(text) * b.scale).ceil() as i32;
         for (i, part) in crumb.iter().enumerate() {
@@ -300,37 +473,17 @@ impl Files {
             c.p.text(rect(at, head.y, width, head.height), part, Style::Message, Align::Start, if last { ch.label } else { ch.tertiary });
             at += width;
         }
-        if let Some(status) = status {
+        if let Some((status, red)) = status {
             let x = at + p(14.);
             c.p.text(rect(x, head.y, end - x - p(4.), head.height), &status, Style::Message, Align::Start, if red { c.theme.status_label("error") } else { ch.secondary });
         }
-        let mut fields = (None, None);
-        if self.outside.is_some() {
-            self.conflict(c, b);
-        } else if let Some(find) = &e.find {
-            let bar = b.bar;
-            let gap = p(if b.narrow { 5. } else { 8. });
-            let row = |x, w| rect(x, bar.y + (bar.height - p(26.)) / 2, w, p(26.));
-            let close = row(right(bar) - gap - p(28.), p(28.));
-            c.icon(Done, close, Icon::Close, 16.);
-            let next = row(close.x - p(30.), p(28.));
-            c.button(Next, next, "↓", Style::Message, ch.label);
-            let prev = row(next.x - p(31.), p(28.));
-            c.button(Prev, prev, "↑", Style::Message, ch.label);
-            let count = if b.narrow { p(44.) } else { p(88.) };
-            let field = row(bar.x + gap + p(6.), prev.x - count - bar.x - gap - p(9.));
-            let status = format!("{}/{}{}", find.index.map_or(0, |i| i + 1), find.hits.len(), if find.hits.len() == 10000 { "+" } else { "" });
-            c.p.text(rect(right(field), bar.y, count, bar.height), &status, Style::Note, Align::Center, ch.secondary);
-            fields = c.field(Find, field, &find.query, find.focus, "Find");
-        }
-        fields
     }
 
     /// The parts of where a file is, as wide as `room` lets them be: the
     /// computer if it is another one, the project, its folders and its
     /// name. The folders give way first, then the project, then the
     /// computer.
-    fn crumb(&self, path: &str, room: i32, scale: f64) -> Vec<String> {
+    pub(super) fn crumb(&self, path: &str, room: i32, scale: f64) -> Vec<String> {
         let root = self.catalog.as_ref().map_or(&self.folder, |c| &c.root).trim_end_matches('/');
         let project = self.project.clone().unwrap_or_else(|| root.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("/").to_owned());
         let mut parts: Vec<String> = self.connection.remote().then(|| visible(self.connection.name())).into_iter().collect();
@@ -398,12 +551,12 @@ impl Files {
         let height = p(32.);
         let x = right(b.panel) - p(14.) - width;
         let (first, last) = e.line_span();
-        let span = if self.preview.is_some() {
+        let span = if self.previewing() {
             None
         } else {
             let start = e.rows.partition_point(|row| row.line < first);
             let end = e.rows.partition_point(|row| row.line <= last).max(start + 1);
-            Some((b.row(start, e.top).y, bottom(b.row(end - 1, e.top))))
+            Some((b.row(e.shown(start), e.top).y, bottom(b.row(e.shown(end - 1), e.top))))
         };
         let y = match span {
             Some((_, below)) if below + p(6.) + height <= bottom(b.body) - p(6.) => below + p(6.),
@@ -422,6 +575,18 @@ impl Files {
         c.p.text(text, words, Style::Tab, Align::Start, ch.label);
         c.p.text(rect(right(r) - p(12.) - key, r.y, key, r.height), ASK_KEY, Style::Message, Align::End, ch.tertiary);
         c.hit(Action::Ask, r);
+        // Beside it, a note on the lines for the agent, sent later with
+        // the others.
+        let width = (Style::Tab.wide("Add Note") * b.scale).ceil() as i32 + p(26.);
+        let note = rect(r.x - p(6.) - width, r.y, width, r.height);
+        if note.x >= b.body.x + p(8.) {
+            card::small(note, 10., b.scale, c.theme, c.p.marks);
+            if self.hover == Some(Action::AddNote) {
+                c.p.fill(note, 10., tint(ch.label, 0x0c));
+            }
+            c.p.text(note, "Add Note", Style::Tab, Align::Center, ch.label);
+            c.hit(Action::AddNote, note);
+        }
     }
 
     pub(super) fn scene(&self, b: Bounds, t: &Theme, paint: bool) -> Scene {
@@ -445,21 +610,56 @@ impl Files {
             let cursor = self.progress(&mut c, b, o);
             return Scene { marks, cursor, field: None, hits };
         }
+        if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
+            let (field, cursor) = self.seen_chrome(&mut c, b, seen);
+            if paint {
+                self.seen_body(&mut c, b, seen);
+            }
+            return Scene { marks, cursor, field, hits };
+        }
         let (field, mut cursor) = self.editor_chrome(&mut c, b);
         if let Some(editor) = self.current() {
             c.hit(Action::Code, b.body);
-            if let Some(preview) = &self.preview {
+            if let (Some(preview), Some(aside)) = (self.preview.as_ref().filter(|p| p.both), b.aside) {
+                c.hit(Action::Rendered, aside);
+                if paint {
+                    c.p.fill(rect(aside.x - c.px(1.).max(1), aside.y, c.px(1.).max(1), aside.height), 0., tint(c.theme.chrome.label, 0x16));
+                    preview.draw(&mut c, b.reading(), None);
+                }
+            }
+            if let Some(table) = &self.table {
+                if paint {
+                    table.draw(&mut c, b);
+                }
+            } else if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
                 if paint {
                     preview.draw(&mut c, b, editor.field.selection().map(|_| editor.line_span()));
                 }
             } else if paint {
-                let focused = !self.terminal_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
-                let caret = editor.draw(&mut c, b, focused);
-                if focused {
+                let focused = !self.terminal_focus && !self.tree_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
+                let caret = editor.draw(&mut c, b, focused && self.writing.is_none());
+                if focused && self.writing.is_none() {
                     cursor = caret
                 }
+                self.draw_margin(&mut c, b);
             }
-            self.ask(&mut c, b);
+            // Their buttons are pressed and told whether or not it paints.
+            self.draw_notes(&mut c, b);
+            if self.writing.is_some() {
+                let keys = !self.terminal_focus && !self.tree_focus && self.dialog == Dialog::None;
+                if let Some(caret) = self.draw_writing(&mut c, b, keys) {
+                    cursor = Some(caret);
+                }
+            } else {
+                self.ask(&mut c, b);
+            }
+            if !self.previewing() {
+                self.draw_margin_card(&mut c, b);
+            }
+        }
+        if self.outline.is_some() {
+            c.hits.clear();
+            cursor = self.draw_outline(b.scale, t, c.p.marks);
         }
         if let Some((question, _)) = &self.question {
             cursor = None;
@@ -495,18 +695,39 @@ impl Files {
         }
         if let Some(o) = &self.opening {
             let _ = writeln!(out, "file-opening {} {} {}", visible(&o.path), b.body, o.draft.field.value.len());
+        } else if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
+            seen.describe(b, &mut out);
         } else if let Some(e) = self.current() {
             let (a, z) = e.line_span();
             let _ = writeln!(out, "files-lines {} {} {} {}", a + 1, z + 1, e.lines.len(), e.dirty());
-            if let Some(preview) = &self.preview {
+            let _ = writeln!(out, "files-wrap {} {} {} {}", if e.wrap { "on" } else { "off" }, e.left, e.widest, e.rows.len());
+            self.describe_margin(&mut out);
+            self.describe_outline(s, &mut out);
+            if self.markdown() {
+                let shown = match &self.preview {
+                    None => "source",
+                    Some(p) if p.both => "both",
+                    Some(_) => "preview",
+                };
+                let _ = writeln!(out, "files-markdown {shown}");
+            }
+            if let (Some(preview), Some(aside)) = (self.preview.as_ref().filter(|p| p.both), b.aside) {
+                let _ = writeln!(out, "files-aside {aside}");
+                preview.describe(b.reading(), &mut out, None);
+            }
+            if let Some(table) = &self.table {
+                table.describe(b, &mut out);
+            } else if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
                 preview.describe(b, &mut out, self.current().and_then(|e| e.field.selection().map(|_| e.line_span())));
             } else {
-                for (i, row) in e.rows.iter().enumerate().skip(e.top as usize).take(b.page().ceil() as usize + 1) {
-                    let r = b.clipped(b.row(i, e.top));
+                let first = e.at_shown(e.top.max(0.) as usize).0;
+                for (i, row) in e.rows.iter().enumerate().skip(first).take_while(|(i, _)| (e.shown(*i) as f64) <= e.top + b.page().ceil() + 1.) {
+                    let r = b.clipped(b.row(e.shown(i), e.top));
                     if r.height > 0 {
                         let _ = writeln!(out, "file-line {} {r}", row.line + 1);
                     }
                 }
+                self.describe_notes(b, &mut out);
             }
         }
         for (a, r) in scene.hits {

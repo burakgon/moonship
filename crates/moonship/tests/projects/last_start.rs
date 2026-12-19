@@ -22,8 +22,9 @@ fn says(list: &str, folder: &str) -> Option<String> {
 
 fn computer(list: &str) -> &str {
     let at = list.rfind(r#","lastStart":"#).unwrap_or_else(|| panic!("the computer says nothing of its starts: {list}"));
-    assert!(list.ends_with("}}"), "{list}");
-    &list[at + 13..list.len() - 1]
+    // Keys added since come after it.
+    let rest = &list[at + 13..];
+    &rest[..=rest.find('}').unwrap_or_else(|| panic!("{list}"))]
 }
 
 #[test]

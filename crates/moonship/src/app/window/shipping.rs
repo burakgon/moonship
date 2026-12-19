@@ -10,7 +10,7 @@ use crate::app::shipping::{Asking, Front, Outcome as Pressed, Seeing, Step};
 
 impl Viewer {
     /// Where the panel shows Changes, if it does.
-    fn changes_area(&self) -> Option<Rect> {
+    pub(super) fn changes_area(&self) -> Option<Rect> {
         self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Changes).and_then(Bar::panel_area)
     }
 
@@ -85,7 +85,7 @@ impl Viewer {
         .shown()
     }
 
-    fn seeing(&self, area: Rect) -> Seeing {
+    pub(super) fn seeing(&self, area: Rect) -> Seeing {
         Seeing {
             area,
             scale: self.glyphs.scale,
@@ -93,6 +93,7 @@ impl Viewer {
             now: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs()),
             front: self.shown_change(),
             older: self.fleet.older(self.connection.name()).map(|version| (self.connection.name().to_owned(), version)),
+            writer: self.commit_writer(),
         }
     }
 
@@ -152,7 +153,8 @@ impl Viewer {
         match pressed {
             Pressed::Stay => {}
             Pressed::Show(what, name) => self.open_change(view, what, &name),
-            Pressed::Url(url) => self.open(&url),
+            Pressed::Page(number, url) => self.open_pull_page(view, number, url),
+            Pressed::Write => self.write_commit(view),
             Pressed::Open => self.open_pull_request(view),
             Pressed::Delete => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone()) {
@@ -170,7 +172,7 @@ impl Viewer {
             Pressed::Ask(asking) => self.ask_step(view, asking),
             Pressed::Hand(text) => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                    self.ask_agent(view, id, handing::Words { text, notes: None });
+                    self.ask_agent(view, id, handing::Words { text, notes: None, files: None });
                 }
             }
         }
@@ -223,6 +225,16 @@ impl Viewer {
                 _ => false,
             };
             menu.choose(source.title, holds, menu::Offer::Source(source.shown, source.name));
+        }
+        // A turn of a chat (takeback's), where that is what is shown.
+        let turn = match self.behind() {
+            Some(key) => self.editors.review(key),
+            None => self.changes.as_ref(),
+        }
+        .and_then(|changes| changes.turn());
+        if let Some((shown, name)) = turn {
+            menu.heading("This Chat");
+            menu.choose(name.clone(), true, menu::Offer::Source(Some(shown), name));
         }
         self.offer_at(view, menu, Some(under));
     }

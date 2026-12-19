@@ -21,7 +21,7 @@ impl Row {
         self.start..self.end
     }
 }
-fn cells(c: &str) -> usize {
+pub(super) fn cells(c: &str) -> usize {
     if c == "\t" {
         4
     } else if c.is_ascii() {
@@ -41,10 +41,17 @@ fn cells(c: &str) -> usize {
         vt::cluster_width(c).max(1)
     }
 }
-fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>) {
+/// The most columns a row has while lines are not wrapped: a longer line
+/// goes on in the row under it, so that what is drawn of a row is bounded.
+pub(super) const LONGEST: usize = 4096;
+
+/// Its rows of at most `columns` cells, where each of its lines starts, and
+/// how many cells its widest row has.
+fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>, usize) {
     let mut rows = vec![];
     let mut lines = vec![];
     let mut start = 0;
+    let mut widest = 0;
     for (line, part) in text.split('\n').enumerate() {
         lines.push(start);
         if part.is_ascii() && !part.contains('\t') {
@@ -56,8 +63,10 @@ fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>) {
                     line,
                 });
                 start += columns;
+                widest = widest.max(columns);
             }
             rows.push(Row { start, end, line });
+            widest = widest.max(end - start);
             start = end + 1;
             continue;
         }
@@ -67,15 +76,17 @@ fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>) {
             if used > 0 && used + width > columns {
                 rows.push(Row { start, end, line });
                 start = end;
+                widest = widest.max(used);
                 used = 0
             }
             used += width;
             end += c.len();
         }
         rows.push(Row { start, end, line });
+        widest = widest.max(used);
         start = end + 1;
     }
-    (rows, lines)
+    (rows, lines, widest)
 }
 
 /// How far a key moves or deletes.
@@ -119,6 +130,10 @@ pub(super) struct Find {
     pub hits: Vec<Range<usize>>,
     pub index: Option<usize>,
     pub focus: bool,
+    /// What a match is replaced with, when replacing; and whether that
+    /// field, rather than the query, has the keys.
+    pub replace: Option<TextField>,
+    pub on_replace: bool,
 }
 
 pub(super) struct Editor {
@@ -133,6 +148,16 @@ pub(super) struct Editor {
     pub center: bool,
     pub columns: usize,
     pub preferred: Option<usize>,
+    /// Rows of the screen under a line of the file, by the line, in its
+    /// order: the cards of the notes on it. `top` counts them too.
+    pub gaps: Vec<(usize, usize)>,
+    /// Whether its long lines are wrapped; when not, how far to the left
+    /// they are moved, in pixels, how many cells the widest row has, and
+    /// whether the caret is to be brought into sight across.
+    pub wrap: bool,
+    pub left: i32,
+    pub widest: usize,
+    pub across: bool,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
     run: Run,
@@ -141,7 +166,7 @@ pub(super) struct Editor {
 impl Editor {
     pub fn new(doc: Document, line: usize) -> Self {
         let text = doc.text.clone();
-        let (rows, lines) = rows(&text, 96);
+        let (rows, lines, widest) = rows(&text, 96);
         let mut this = Self {
             doc,
             field: TextField::new(text, false),
@@ -158,9 +183,47 @@ impl Editor {
             run: Run::default(),
             history_size: 0,
             gutter_drag: None,
+            gaps: Vec::new(),
+            wrap: true,
+            left: 0,
+            widest,
+            across: true,
         };
         this.goto(line);
         this
+    }
+    /// What changes whenever its text does: its length and its steps.
+    pub fn stamp(&self) -> (usize, usize, usize) {
+        (self.field.value.len(), self.undo.len(), self.redo.len())
+    }
+    /// The rows of the screen under rows of the file: under the last row
+    /// of each line that has some.
+    fn gap_rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.gaps.iter().map(|&(line, n)| (self.rows.partition_point(|r| r.line <= line).max(1) - 1, n))
+    }
+    /// Where row `row` of the file is on the screen, in rows.
+    pub fn shown(&self, row: usize) -> usize {
+        row + self.gap_rows().take_while(|&(r, _)| r < row).map(|(_, n)| n).sum::<usize>()
+    }
+    /// How many rows the screen has for the file whole.
+    pub fn shown_rows(&self) -> usize {
+        self.rows.len() + self.gaps.iter().map(|&(_, n)| n).sum::<usize>()
+    }
+    /// The row of the file at row `shown` of the screen, and whether the
+    /// screen has a card there, under that row.
+    pub fn at_shown(&self, shown: usize) -> (usize, bool) {
+        let mut extra = 0;
+        for (row, n) in self.gap_rows() {
+            let start = row + 1 + extra;
+            if shown < start {
+                break;
+            }
+            if shown < start + n {
+                return (row, true);
+            }
+            extra += n;
+        }
+        (shown.saturating_sub(extra).min(self.rows.len().saturating_sub(1)), false)
     }
     pub fn dirty(&self) -> bool {
         self.doc.text != self.field.value
@@ -240,16 +303,18 @@ impl Editor {
         self.center = true
     }
     pub fn fit(&mut self, cols: usize, page: f64) {
-        let cols = cols.max(1);
+        let cols = if self.wrap { cols.max(1) } else { LONGEST };
         let page = page.max(1.);
         if cols != self.columns {
-            let at = self.rows[(self.top as usize).min(self.rows.len() - 1)].start;
+            let at = self.rows[self.at_shown(self.top.max(0.) as usize).0].start;
             self.columns = cols;
-            (self.rows, self.lines) = rows(&self.field.value, cols);
-            self.top = self.row(at) as f64;
+            (self.rows, self.lines, self.widest) = rows(&self.field.value, cols);
+            self.top = self.shown(self.row(at)) as f64;
+            self.across = true;
         }
         if self.reveal {
-            let row = self.row(self.field.cursor) as f64;
+            self.across = true;
+            let row = self.shown(self.row(self.field.cursor)) as f64;
             self.top = if self.center {
                 row - (page - 1.) * 0.43
             } else {
@@ -261,7 +326,7 @@ impl Editor {
         self.scroll(0., page);
     }
     pub fn scroll(&mut self, delta: f64, page: f64) {
-        self.top = (self.top + delta).clamp(0., (self.rows.len() as f64 - page.max(1.)).max(0.));
+        self.top = (self.top + delta).clamp(0., (self.shown_rows() as f64 - page.max(1.)).max(0.));
     }
     /// The file was saved as `doc`. An Undo after it does not go past it
     /// with what is typed next.
@@ -286,9 +351,35 @@ impl Editor {
         self.move_to(a, false);
         self.move_to(b, true)
     }
+    /// The file as it is on disk now in the place of its text, as one
+    /// edit: an Undo gives back what was here. The cursor and the view stay
+    /// where they were, as far as the new text goes.
+    pub fn reload(&mut self, doc: Document) {
+        self.run.end();
+        let (cursor, top) = (self.field.cursor, self.top);
+        let f = &mut self.field;
+        f.clear_composing();
+        let edit = Edit { start: 0, cursor: f.cursor, anchor: f.anchor, old: std::mem::take(&mut f.value), new: doc.text.clone() };
+        f.value.clone_from(&doc.text);
+        let mut at = cursor.min(f.value.len());
+        while !f.value.is_char_boundary(at) {
+            at -= 1;
+        }
+        f.set_cursor(at, false);
+        self.history_size += edit.weight();
+        self.undo.push(edit);
+        while self.history_size > 4 << 20 || self.undo.len() > 512 {
+            self.history_size -= self.undo.remove(0).weight()
+        }
+        self.redo.clear();
+        self.doc = doc;
+        self.edited();
+        self.top = top;
+        self.reveal = false;
+    }
     fn edited(&mut self) {
         self.field.clear_composing();
-        (self.rows, self.lines) = rows(&self.field.value, self.columns);
+        (self.rows, self.lines, self.widest) = rows(&self.field.value, self.columns);
         self.reveal = true;
         self.preferred = None;
         self.reindex(false)
@@ -511,6 +602,57 @@ impl Editor {
             self.center = true;
         }
     }
+    /// The match chosen, in the place of what was found, and the next one
+    /// chosen; with none chosen, the next one first.
+    pub fn replace_one(&mut self) -> Result<(), &'static str> {
+        let Some(f) = &self.find else { return Ok(()) };
+        let with = f.replace.as_ref().map_or_else(String::new, |r| r.value.clone());
+        let chosen = f.index.and_then(|i| f.hits.get(i)).cloned();
+        match chosen {
+            Some(span) if self.field.selection() == Some((span.start, span.end)) => {
+                self.replace(&with)?;
+                self.reindex(true);
+            }
+            _ => self.next(false),
+        }
+        Ok(())
+    }
+
+    /// Every match, in one step that one Undo takes back: how many.
+    pub fn replace_all(&mut self) -> Result<usize, &'static str> {
+        let Some(f) = &self.find else { return Ok(0) };
+        let with = f.replace.as_ref().map_or("", |r| r.value.as_str());
+        let key = fold(&f.query.value);
+        let text = &self.field.value;
+        let mut out = String::with_capacity(text.len());
+        let (mut at, mut count) = (0, 0);
+        search_line(text, &key, |span| {
+            if span.start >= at && let Some(before) = text.get(at..span.start) {
+                out.push_str(before);
+                out.push_str(with);
+                at = span.end;
+                count += 1;
+            }
+            true
+        });
+        if count == 0 {
+            return Ok(0);
+        }
+        out.push_str(text.get(at..).unwrap_or_default());
+        let (line, top) = (self.line(self.field.cursor), self.top);
+        self.field.anchor = 0;
+        self.field.cursor = self.field.value.len();
+        self.replace(&out)?;
+        let n = line.min(self.lines.len().saturating_sub(1));
+        if let Some(&start) = self.lines.get(n) {
+            self.move_to(start, false);
+        }
+        self.top = top;
+        self.reveal = false;
+        self.reindex(false);
+        Ok(count)
+    }
+
     pub fn next(&mut self, back: bool) {
         if let Some(f) = &self.find
             && !f.hits.is_empty()
@@ -537,6 +679,7 @@ mod tests {
                 revision: [5; 32],
                 crlf: false,
                 editable: true,
+                created: 0,
             },
             1,
         )

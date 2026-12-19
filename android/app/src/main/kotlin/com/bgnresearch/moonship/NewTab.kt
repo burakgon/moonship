@@ -58,10 +58,10 @@ internal fun NewTabSheet(fleet: Fleet, sheet: NewTab) {
     // How agents open from here, remembered on this phone; a chat to begin with.
     var chat by remember { mutableStateOf(prefs.getBoolean(FORM, true)) }
     val page = sheet.options
-    ModalBottomSheet(onDismissRequest = { if (fleet.panel === sheet) fleet.back() }, sheetState = state, containerColor = ink.card,
+    ModalBottomSheet(onDismissRequest = { if (fleet.panel === sheet) fleet.back() }, sheetState = state, containerColor = ink.sheet,
         contentColor = ink.text, sheetMaxWidth = 560.dp,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = page == null),
-        modifier = Modifier.testTag("new-tab-sheet").semantics { paneTitle = fleet.app.getString(R.string.new_tab_here) }) {
+        modifier = Modifier.sheetEdge().testTag("new-tab-sheet").semantics { paneTitle = fleet.app.getString(R.string.new_tab_here) }) {
         // Asked while it is seen: a file changed by hand, what each plan has left, and what each profile's model is called.
         LaunchedEffect(sheet) {
             launch { host.readProfiles() }

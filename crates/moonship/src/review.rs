@@ -22,7 +22,7 @@ pub mod record;
 mod transport;
 pub mod tools;
 pub mod workspaces;
-pub use transport::{Answer, Call, HIDE_SPACE, OURS, THEIRS, WHOLE, in_words, older, run, serve};
+pub use transport::{Answer, Call, HIDE_SPACE, OURS, THEIRS, Trees, WHOLE, in_words, older, run, serve};
 #[cfg(test)]
 mod tests;
 

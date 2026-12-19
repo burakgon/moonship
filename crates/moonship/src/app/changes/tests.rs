@@ -122,7 +122,7 @@ fn another_version_leaves_the_place_and_another_diff_begins_at_its_top() {
     lay_out(&mut ui, 900, 300, 1.);
     assert_eq!((ui.diff.as_ref().unwrap().lines[ui.top_line()].text.as_str(), ui.scroll), (top.as_str(), 30.25));
     // The same file in a commit is something else.
-    ui.source = Some(Source { key: [9; 32], name: "Draw".into(), branch: false });
+    ui.source = Some(Source { key: [9; 32], name: "Draw".into(), branch: false, turn: None });
     ui.take(Want::First, false, page("src/pane.rs", 3, &long(20)));
     lay_out(&mut ui, 900, 300, 1.);
     assert_eq!((ui.scroll, ui.shown()), (0., Some(Shown::Commit([9; 32]))));
@@ -137,7 +137,7 @@ fn another_version_leaves_the_place_and_another_diff_begins_at_its_top() {
 fn a_note_belongs_to_the_diff_it_was_written_on() {
     let mut ui = sample();
     note(&mut ui, 2, "On disk");
-    let source = |key, branch| Some(Source { key: [key; 32], name: "Draw faster".into(), branch });
+    let source = |key, branch| Some(Source { key: [key; 32], name: "Draw faster".into(), branch, turn: None });
     ui.source = source(9, false);
     // While the commit is read its diff is not there yet.
     assert_eq!(ui.place().unwrap().from, From::Working);

@@ -37,6 +37,8 @@ pub enum Action {
     Single(usize),
     /// Its computer gets this window's Moonship.
     Update,
+    /// The agent writes the message, or stops writing it.
+    Write,
     /// The conflict, or what a refusing hook said, goes to the agent.
     Hand,
     /// A paused operation goes on, or back.
@@ -78,6 +80,8 @@ pub struct Look {
     pub front: Option<Shown>,
     /// Its computer and the Moonship there, where that is before this one.
     pub older: Option<(String, Version)>,
+    /// Who writes the message for the person, where an agent can.
+    pub writer: Option<crate::app::writer::Button>,
 }
 
 pub struct Scene {
@@ -170,6 +174,7 @@ struct Draft<'a> {
     held: Option<Action>,
     /// What scrolls is cut off at its edges.
     clip: Option<Rect>,
+    writer: Option<&'a crate::app::writer::Button>,
 }
 
 impl Draft<'_> {
@@ -265,6 +270,7 @@ impl Shipping {
             hover: self.hover,
             held: self.held,
             clip: None,
+            writer: look.writer.as_ref(),
         };
         let area = look.area;
         let _ = writeln!(d.words, "ship panel {area}");
@@ -847,11 +853,22 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     d.p.fill(field, 10., c.edge);
     d.p.fill(d.p.inset(field, 1., 1.), 9., tint(well(d.theme), 255));
     let committing = matches!(work.doing(), Some(Doing::Commit | Doing::Amend | Doing::Push));
-    let caret = form.text.draw_focused(&mut d.p, field, d.theme, "Message", keys && !committing);
+    // The agent's button keeps a corner of the field to itself.
+    let (words, write) = crate::app::writer::corner(field, scale, d.writer.filter(|_| !committing));
+    let writing = d.writer.is_some_and(|writer| writer.writing);
+    let says = d.writer.filter(|_| writing).map_or_else(|| "Message".into(), |writer| format!("{} is writing…", writer.by));
+    let caret = form.text.draw_focused(&mut d.p, words, d.theme, &says, keys && !committing && !writing);
     let text = &form.text.field;
-    d.say(format_args!("ship message"), field, &format!("{} text {}", text.describe().trim(), visible(&text.value.replace('\n', "⏎"))));
+    d.say(format_args!("ship message"), words, &format!("{} text {}", text.describe().trim(), visible(&text.value.replace('\n', "⏎"))));
     if !committing {
-        d.hit(Action::Message, field);
+        d.hit(Action::Message, words);
+    }
+    if let (Some(writer), Some(rect)) = (d.writer, write) {
+        let ready = form.count(&state.files) > 0 && form.text.field.value.trim().is_empty();
+        let over = d.over(Action::Write);
+        let words = crate::app::writer::draw(&mut d.p, rect, d.theme, writer, ready, over, step);
+        d.say(format_args!("ship write"), rect, &words);
+        d.hit(Action::Write, rect);
     }
     let row = Rect { y: field.y + field.height + d.px(8.), ..field };
     let mut y = if let Some(doing) = work.doing().filter(|_| committing) {

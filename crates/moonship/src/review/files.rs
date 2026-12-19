@@ -9,7 +9,11 @@ use std::io::{self, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::Path;
 
+mod large;
+mod manage;
 mod protocol;
+pub use large::{FIND_LONGEST, FIND_MOST, Found, Lines, MOST_SIZE};
+pub use manage::{Act, Blame, Info, Kind, Lazy, PIECE, Piece, wide};
 pub use protocol::{Call, REQUEST_LIMIT, run, serve};
 #[cfg(test)]
 mod tests;
@@ -35,8 +39,41 @@ pub enum Issue {
     Update,
     Protected,
     Mixed,
+    /// Something of that name is there already: nothing was replaced.
+    Exists,
+    /// It is no longer there.
+    Gone,
+    /// It cannot go to a trash on that computer: nothing was deleted.
+    NoTrash,
+    /// A folder cannot go into itself.
+    Inside,
+    /// The folder has no Git.
+    NotGit,
+    /// Reading it took longer than is waited for.
+    Slow,
 }
 impl Issue {
+    /// Every one, in the order of their numbers.
+    pub const ALL: [Issue; 18] = [
+        Self::Changed,
+        Self::Unsupported,
+        Self::Large,
+        Self::ProjectSize,
+        Self::Access,
+        Self::Conflict,
+        Self::Unknown,
+        Self::Busy,
+        Self::Offline,
+        Self::Update,
+        Self::Protected,
+        Self::Mixed,
+        Self::Exists,
+        Self::Gone,
+        Self::NoTrash,
+        Self::Inside,
+        Self::NotGit,
+        Self::Slow,
+    ];
     pub fn short(self) -> &'static str {
         match self {
             Self::Changed => "Project changed",
@@ -51,6 +88,12 @@ impl Issue {
             Self::Update => "Check host version",
             Self::Protected => "Can’t save safely",
             Self::Mixed => "Mixed line endings",
+            Self::Exists => "Name taken",
+            Self::Gone => "No longer there",
+            Self::NoTrash => "No trash here",
+            Self::Inside => "Not into itself",
+            Self::NotGit => "No Git here",
+            Self::Slow => "Took too long",
         }
     }
     pub fn message(self) -> &'static str {
@@ -75,6 +118,12 @@ impl Issue {
             Self::Mixed => {
                 "This file mixes line endings. Copy the text or edit in your usual editor."
             }
+            Self::Exists => "Something of that name is already there. Choose another name.",
+            Self::Gone => "It is no longer there. The folder is shown as it is now.",
+            Self::NoTrash => "It can’t go to the trash on that computer, so nothing was deleted.",
+            Self::Inside => "A folder can’t go into itself.",
+            Self::NotGit => "This folder has no Git history.",
+            Self::Slow => "Reading it took too long. Try again.",
         }
     }
 }
@@ -84,12 +133,22 @@ impl From<io::Error> for Issue {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Catalog {
     pub root: String,
     pub project: Key,
     pub git: bool,
     pub paths: Vec<String>,
+    /// Folders listed when opened, and files Git ignores: told by a 0.29
+    /// computer asked for the project whole.
+    pub lazy: Vec<Lazy>,
+    /// Whether what starts with a dot is listed.
+    pub hidden: bool,
+    /// A 0.29 computer told the project whole, and takes its other calls.
+    pub whole: bool,
+    /// How the project and its Git index were when it was listed: asked
+    /// with it, a computer says only whether they are the same.
+    pub stamp: Key,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
@@ -98,11 +157,31 @@ pub struct Document {
     pub revision: Key,
     pub crlf: bool,
     pub editable: bool,
+    /// When the file was made, in seconds since 1970 by its computer's
+    /// clock: 0 where that is not told.
+    pub created: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     List(Catalog),
     File(Document),
+    /// What a folder holds, by name.
+    Entries(Vec<(String, Kind)>),
+    Info(Info),
+    Piece(Piece),
+    /// Where what was made, moved, copied or brought back now is.
+    Made(String),
+    /// Where in the Trash it went, or nothing where that is not known.
+    Trashed(String),
+    /// The file at the last commit, unless it was not there or no text.
+    Base(Option<String>),
+    Blame(Blame),
+    /// Where the lines of a file too large to edit are.
+    Lines(Lines),
+    /// Where a word is in such a file.
+    Found(Found),
+    /// The project listed again is as it was.
+    Unchanged,
 }
 
 fn name(path: &str) -> bool {
@@ -237,6 +316,7 @@ fn catalog(folder: &Path) -> Result<Catalog> {
         project,
         git,
         paths,
+        ..Catalog::default()
     })
 }
 /// The files of a project, for a name after "@" to be completed from: at a
@@ -321,6 +401,7 @@ fn inspect(file: &File, key: Key, path: &str) -> Result<(Document, bool)> {
         return Err(Issue::Unsupported);
     }
     let editable = meta.uid() == sys::uid() && meta.mode() & 0o7200 == 0o200;
+    let created = meta.created().ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     Ok((
         Document {
             path: path.to_owned(),
@@ -328,6 +409,7 @@ fn inspect(file: &File, key: Key, path: &str) -> Result<(Document, bool)> {
             revision,
             crlf,
             editable,
+            created,
         },
         bom,
     ))
@@ -361,7 +443,9 @@ impl Catalog {
 }
 
 impl Entry {
-    fn save(&self, folder: &Path, project_id: Key, expected: Key, text: &str) -> Result<Document> {
+    /// Saves `text` over the file, if it is still as it was read. A `wide`
+    /// one was opened by a 0.29 call: it need not be in the catalog.
+    fn save(&self, folder: &Path, project_id: Key, expected: Key, text: &str, wide: bool) -> Result<Document> {
         if expected != self.doc.revision {
             return Err(Issue::Conflict);
         }
@@ -402,11 +486,27 @@ impl Entry {
         if staged.text != text || !tmp.matches(tmp.file()) {
             return Err(Issue::Protected);
         }
-        let current = catalog(folder)?;
-        if current.project != project_id {
-            return Err(Issue::Changed);
-        }
-        let original = current.open(path).map_err(|_| Issue::Conflict)?;
+        let original = if wide {
+            let (root, key, _) = project(folder)?;
+            if key != project_id {
+                return Err(Issue::Changed);
+            }
+            let mut parent = directory(Path::new(&root))?;
+            let mut parts = path.split('/');
+            let name = parts.next_back().ok_or(Issue::Changed)?;
+            for part in parts {
+                parent = document::directory(&parent, part).map_err(|_| Issue::Conflict)?;
+            }
+            let file = document::read(&parent, name).map_err(|_| Issue::Conflict)?;
+            let (doc, bom) = inspect(&file, key, path).map_err(|_| Issue::Conflict)?;
+            Entry { parent, file, doc, bom }
+        } else {
+            let current = catalog(folder)?;
+            if current.project != project_id {
+                return Err(Issue::Changed);
+            }
+            current.open(path).map_err(|_| Issue::Conflict)?
+        };
         if !same(&original.parent, &self.parent) || original.doc.revision != expected {
             return Err(Issue::Conflict);
         }

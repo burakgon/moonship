@@ -81,6 +81,16 @@ impl Starting {
         self.card.as_ref()
     }
 
+    /// The page, for talking to write on (voice, 0.29).
+    pub(super) fn card_mut(&mut self) -> Option<&mut NewWorkspace> {
+        self.card.as_mut()
+    }
+
+    /// Keeps what the page says, as typing does.
+    pub(super) fn keep(&mut self) {
+        self.keep_words();
+    }
+
     fn words_file() -> Option<PathBuf> {
         kept::path("drafts", &["new workspace"])
     }
@@ -441,6 +451,13 @@ impl Viewer {
         let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         let outcome = card.input(view, event, bar, room);
         self.copy_told(view, event);
+        // What its place asked of where the project's work always goes.
+        if let Some(card) = &mut self.starting.card
+            && let Some((root, place)) = card.take_always()
+        {
+            let connection = card.connection.clone();
+            self.set_always_place(view, &connection, &root, place);
+        }
         let nothing_behind = self.nothing_behind();
         let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         if let Event::Mouse(mouse) = event
@@ -490,6 +507,9 @@ impl Viewer {
         let Some(card) = &self.starting.card else { return };
         let (connection, chosen) = (card.connection.clone(), card.chosen());
         self.choose_agent(view, &connection, chip, &chosen);
+        if let (Some(project), Some(picker)) = (self.page_project(), &mut self.agent_picker) {
+            picker.for_project(project);
+        }
     }
 
     /// What the picker the page opened chose: the page takes it.
@@ -545,6 +565,8 @@ impl Viewer {
         // As a chat where the card says so and the computer can; a profile
         // in Moonship's words.
         let profile = bar_profile(self.bar.as_ref(), &order.profile);
+        // A profile whose plan is used up starts its fallback, and says so.
+        let profile = self.fall_back_order(&card.connection.clone(), profile, &mut order);
         // One that is gone is never another: the card stays, and says so.
         if profile.is_none() && !order.profile.is_empty() {
             let mut card = card;

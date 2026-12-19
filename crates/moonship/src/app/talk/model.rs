@@ -78,6 +78,11 @@ pub struct Conversation {
     /// When this window first saw each step that runs: a step says no
     /// time of its own until it ends.
     pub doing_since: HashMap<String, f64>,
+    /// What stands in the field as the program last told it, by whoever
+    /// wrote it (0.29); whether it is new to the field, and whether the
+    /// program keeps drafts at all, as known once it is ready.
+    pub draft: Option<J>,
+    pub drafts_new: bool,
 }
 
 impl Conversation {
@@ -146,10 +151,18 @@ impl Conversation {
             }
             self.hello = line.clone();
             self.ready = false;
+            self.draft = None;
             return changed;
+        }
+        if let Some(draft) = line.get("draft").filter(|d| matches!(d, J::Obj(_))) {
+            self.draft = Some(draft.clone());
+            self.drafts_new = true;
         }
         if line.flag("ready") {
             self.ready = true;
+            // A program that told no draft has none: the field's is told
+            // to it.
+            self.drafts_new = true;
             // The first part brought the last items; older ones are there
             // unless the first held is where the chat began.
             self.more = self.items.first().is_some_and(|i| i.kind != "user" || i.turn.is_some()) || self.items.len() >= 40;

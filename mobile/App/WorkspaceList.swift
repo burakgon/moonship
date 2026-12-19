@@ -185,23 +185,24 @@ struct ListMetrics {
     /// The person's text size: 1 at the standard one.
     let scale: CGFloat
     var signs: CGFloat { min(scale, 1.5) }
-    var heading: CGFloat { (beside ? 38 : 44) * scale }
+    var heading: CGFloat { (beside ? 36 : 40) * scale }
     var tile: CGFloat { (beside ? 22 : 26) * signs }
     var project: CGFloat { (beside ? 15 : 17) * scale }
     var branch: CGFloat { (beside ? 13 : 14) * scale }
-    var tall: CGFloat { (beside ? 50 : 60) * scale }
-    var short: CGFloat { (beside ? 38 : 44) * scale }
+    /// Two lines, as dense as a mail app's.
+    var tall: CGFloat { (beside ? 48 : 52) * scale }
+    var short: CGFloat { (beside ? 36 : 44) * scale }
     var mark: CGFloat { (beside ? 17 : 20) * signs }
     var name: CGFloat { (beside ? 15 : 16) * scale }
     var line: CGFloat { (beside ? 13 : 14) * scale }
     var age: CGFloat { (beside ? 12 : 13) * scale }
     var sign: CGFloat { (beside ? 18 : 20) * signs }
-    var helper: CGFloat { (beside ? 32 : 38) * scale }
+    var helper: CGFloat { (beside ? 32 : 36) * scale }
     var helperMark: CGFloat { (beside ? 13 : 14) * signs }
     var helperWords: CGFloat { (beside ? 13 : 14) * scale }
     var helperSign: CGFloat { (beside ? 14 : 16) * signs }
     var step: CGFloat { (beside ? 24 : 30) * signs }
-    var between: CGFloat { beside ? 6 : 8 }
+    var between: CGFloat { beside ? 4 : 8 }
     /// The column of signs, and the room between it and the words.
     var column: CGFloat { 30 * signs }
     let gap: CGFloat = 12
@@ -368,15 +369,18 @@ struct WorkspaceList: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(theme.backdrop)
-        .navigationTitle(fleet.expanded ? "" : String(localized: "Workspaces"))
-        .navigationBarTitleDisplayMode(fleet.expanded ? .inline : .large)
+        // No large title: the rows have the height. On a short screen no
+        // title at all, the computer's heading says where; the bar goes away
+        // as the list is read down.
+        .navigationTitle(fleet.expanded || fleet.short ? "" : String(localized: "Workspaces"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
+        // A short screen with a side bar: no bar over the list, its buttons
+        // in the first computer's heading.
+        .toolbar(fleet.listBarHidden ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Computers", systemImage: "macbook.and.iphone") { fleet.panel = .connections }
-                    .tint(.primary)
-                    .accessibilityIdentifier("list-computers")
-                Button("Settings", systemImage: "slider.horizontal.3") { fleet.panel = .settings }
-                    .tint(.primary).accessibilityIdentifier("list-settings")
+            if !fleet.listBarHidden {
+                ToolbarItemGroup(placement: .topBarTrailing) { listButtons }
             }
         }
 
@@ -493,19 +497,51 @@ struct WorkspaceList: View {
             .accessibilityLabel("New workspace").accessibilityIdentifier("new-workspace")
             .keyboardShortcut("n", modifiers: .command)
         }
-        .buttonStyle(.plain).padding(.horizontal, beside ? 10 : 20).padding(.top, 8).padding(.bottom, 6)
+        .buttonStyle(.plain).padding(.horizontal, beside ? 12 : 20).padding(.top, 8).padding(.bottom, 4)
         .background(theme.backdrop)
     }
 
+    /// Computers and Settings; beside the work, putting the list away too.
+    @ViewBuilder private var listButtons: some View {
+        Button("Computers", systemImage: "macbook.and.iphone") { fleet.panel = .connections }
+            .tint(.primary)
+            .accessibilityIdentifier("list-computers")
+        Button("Settings", systemImage: "slider.horizontal.3") { fleet.panel = .settings }
+            .tint(.primary).accessibilityIdentifier("list-settings")
+    }
+
+    private func headButton(
+        _ title: LocalizedStringKey, _ image: String, _ id: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: image).font(.system(size: 17)).foregroundStyle(.primary)
+                .frame(width: 36, height: 34).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityLabel(Text(title)).accessibilityIdentifier(id)
+    }
+
     /// A computer's name and whether it is connected; at its end, the rings
-    /// of what its accounts have left, a button of their own.
+    /// of what its accounts have left, a button of their own. The first
+    /// carries the list's buttons where no bar stands over the list.
     private func heading(_ host: Computer, name: String) -> some View {
-        HStack(spacing: 8) {
-            title(host, name: name)
+        let buttons = fleet.listBarHidden && host.id == fleet.computers.first?.id
+        return HStack(spacing: buttons ? 4 : 8) {
+            // The name first: the rings and the buttons have their own size.
+            title(host, name: name).layoutPriority(1)
             HeadingRings(host: host, name: name)
+            if buttons {
+                HStack(spacing: 0) {
+                    headButton("Computers", "macbook.and.iphone", "list-computers") { fleet.panel = .connections }
+                    headButton("Settings", "slider.horizontal.3", "list-settings") { fleet.panel = .settings }
+                    if beside {
+                        headButton("Hide list", "sidebar.left", "hide-list") { fleet.visibility = .detailOnly }
+                    }
+                }
+                .padding(.trailing, -8)
+            }
         }
         .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
-        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 34).padding(.top, 10)
+        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 32).padding(.top, 8)
     }
 
     private func title(_ host: Computer, name: String) -> some View {

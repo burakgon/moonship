@@ -259,10 +259,12 @@ methods! {
     fn main_menu() -> Id = Instance c"NSApplication" c"mainMenu";
     fn number_of_items() -> isize = Instance c"NSMenu" c"numberOfItems";
     fn item_at_index(index: isize) -> Id = Instance c"NSMenu" c"itemAtIndex:";
+    fn index_of_item(item: Id) -> isize = Instance c"NSMenu" c"indexOfItem:";
     fn item_with_tag(tag: isize) -> Id = Instance c"NSMenu" c"itemWithTag:";
     fn submenu() -> Id = Instance c"NSMenuItem" c"submenu";
     fn set_item_title(title: Id) = Instance c"NSMenuItem" c"setTitle:";
     fn set_item_state(state: isize) = Instance c"NSMenuItem" c"setState:";
+    fn set_subtitle(text: Id) = Instance c"NSMenuItem" c"setSubtitle:";
     fn item_state() -> isize = Instance c"NSMenuItem" c"state";
     fn windows_menu() -> Id = Instance c"NSApplication" c"windowsMenu";
     fn set_windows_menu(menu: Id) = Instance c"NSApplication" c"setWindowsMenu:";
@@ -576,6 +578,8 @@ impl Window {
                     pasteboard: RefCell::new(None),
                     pasteboard_stand_in: RefCell::new(None),
                     option: Cell::new(OptionKey::default()),
+                    every_key: Cell::new(false),
+                    held_keys: RefCell::new(Vec::new()),
                     layout: RefCell::new(None),
                     pretended: RefCell::new(None),
                     menu: RefCell::new(None),
@@ -1090,6 +1094,25 @@ impl View {
         Ok(())
     }
 
+    /// Hides the menu bar's item for command `command`, with the line
+    /// before it if one is there, or shows them again.
+    pub fn hide_item(self, command: isize, hidden: bool) -> Result<(), String> {
+        let (menu, item) = menu_and_item(command).ok_or("no such menu item")?;
+        // SAFETY: an item of a live menu of the menu bar, and the item
+        // before it, at an index below the menu's count.
+        unsafe {
+            set_hidden(item, hidden);
+            let at = index_of_item(menu, item);
+            if at > 0 {
+                let before = item_at_index(menu, at - 1);
+                if !before.is_null() && is_separator_item(before) {
+                    set_hidden(before, hidden);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Checks the menu bar's item for command `command`, or unchecks it.
     pub fn check(self, command: isize, on: bool) -> Result<(), String> {
         let item = menu_item(command).ok_or("no such menu item")?;
@@ -1258,9 +1281,23 @@ impl View {
         state_of(self.0).option.set(option);
     }
 
+    /// Keys held with Command that the window reads as keys pressed, held
+    /// and let go, rather than as a menu's: each by its code and the
+    /// modifiers held (Shift, Control, Option, Command). A menu item may
+    /// still show the key; a click on it gives its command.
+    pub fn hold_keys(self, keys: &[(u16, usize)]) {
+        *state_of(self.0).held_keys.borrow_mut() = keys.to_vec();
+    }
+
     /// What Option does to the keys pressed with it: for tests.
     pub fn option(self) -> OptionKey {
         state_of(self.0).option.get()
+    }
+
+    /// Has the view take every key pressed before the menus do, or no
+    /// longer: so that a key a command has can be recorded for another.
+    pub fn take_every_key(self, all: bool) {
+        state_of(self.0).every_key.set(all);
     }
 
     /// Makes the view take this input source for the one selected, as
@@ -1736,6 +1773,9 @@ struct State {
     /// in a session without a desktop login, as over SSH.
     pasteboard_stand_in: RefCell<Option<String>>,
     option: Cell<OptionKey>,
+    /// Every key is the view's, and none the menus': while a shortcut is
+    /// being recorded.
+    every_key: Cell<bool>,
     /// The input source tests pretend is selected.
     layout: RefCell<Option<String>>,
     /// What the key a test hands the view types with no modifiers and with
@@ -1745,6 +1785,9 @@ struct State {
     menu: RefCell<Option<Asked>>,
     /// The window's buttons and what holds them, whose moves are told.
     lights: Cell<[Id; 4]>,
+    /// Keys held with Command the window reads as keys, by code and the
+    /// modifiers held: for talking while one is held.
+    held_keys: RefCell<Vec<(u16, usize)>>,
 }
 
 fn state_of<'a>(view: Id) -> &'a State {
@@ -2025,6 +2068,11 @@ fn dock_items() -> Vec<(String, isize)> {
 /// The menu bar's item for command `command`, in whichever of its menus
 /// it is: the first, which a hidden one for the same command follows.
 fn menu_item(command: isize) -> Option<Id> {
+    menu_and_item(command).map(|(_, item)| item)
+}
+
+/// The menu of the menu bar that holds the item for `command`, and it.
+fn menu_and_item(command: isize) -> Option<(Id, Id)> {
     let app = objc::class(c"NSApplication")?;
     // SAFETY: the application's menu bar and its menus, live while it
     // runs; each index is below the count.
@@ -2036,7 +2084,7 @@ fn menu_item(command: isize) -> Option<Id> {
         (0..number_of_items(bar)).find_map(|i| {
             let menu = submenu(item_at_index(bar, i));
             let item = if menu.is_null() { std::ptr::null_mut() } else { item_with_tag(menu, command) };
-            (!item.is_null()).then_some(item)
+            (!item.is_null()).then_some((menu, item))
         })
     }
 }
@@ -2128,7 +2176,12 @@ fn show_menu(view: Id, items: &[MenuItem], at: Option<(f64, f64)>) -> Result<(),
                     }
                     MenuItem::Hidden(..) | MenuItem::Services => continue,
                 };
+                // The dim line under the title, where it has one.
+                let (title, detail) = title.split_once(MENU_DETAIL).map_or((title, None), |(title, detail)| (title, Some(detail)));
                 let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string("")?.as_id());
+                if let Some(detail) = detail {
+                    set_subtitle(added, cf::string(detail)?.as_id());
+                }
                 if let Some(tag) = tag {
                     set_tag(added, tag);
                     set_target(added, view);
@@ -2414,7 +2467,9 @@ extern "C" fn key_equivalent(this: Id, sel: Sel, event: Id) -> bool {
         && held & command == 0
         && (key.code == RETURN_KEY || held == control && key.base == "/" || held == control | shift && key.shifted == "/" && key.base != "/")
         || held == command && matches!(key.code, LEFT_KEY | RIGHT_KEY | DELETE_KEY | FORWARD_DELETE_KEY)
-        || for_text(&key);
+        || for_text(&key)
+        || state_of(this).every_key.get()
+        || state_of(this).held_keys.borrow().contains(&(key.code, held));
     if taken {
         key_down(this, sel, event);
     }

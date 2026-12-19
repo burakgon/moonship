@@ -1,0 +1,1382 @@
+//! A project's actions: Dev, Test, Lint, Build and the person's own, each a
+//! name and a command that runs in a Terminal tab of a workspace, named
+//! after it. They are the project's, kept on the computer that has its
+//! folder beside its setup and used by every workspace of it; those a
+//! person keeps in the repository are in `.moonship/actions.json` of its
+//! main checkout, which every clone then offers.
+//!
+//! Moonship proposes them from what the project's own files say, never
+//! invents one, and keeps none before a person ticked it. A press runs one;
+//! what runs by itself, when a workspace is made or before it is deleted,
+//! runs only where a person said so: their own words, or a tick kept with
+//! the SHA-256 of what the repository said, gone once it says otherwise,
+//! as a setup's is.
+
+use crate::json::{self, Kind, Value, quoted};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The file in a repository that holds the actions kept there.
+pub const FILE: &str = ".moonship/actions.json";
+/// The most actions a project has, of its own and the repository's each.
+pub const MOST: usize = 50;
+/// The longest name, in characters.
+pub const NAME_MOST: usize = 40;
+/// The keys an action can have: commands 214 to 222 run them.
+pub const KEYS: u8 = 9;
+/// The icons an action is drawn with, the first the one it has by itself.
+pub const ICONS: [&str; 6] = ["play", "test", "lint", "build", "configure", "debug"];
+/// The most of a file read to propose from or to read the repository's.
+const READ_MOST: usize = 256 << 10;
+/// The most proposals of one project.
+const PROPOSED_MOST: usize = 40;
+/// What the setup is called among them, and its id.
+pub const SETUP: &str = "setup";
+
+/// When an action runs by itself, besides a press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum When {
+    #[default]
+    Pressed,
+    /// In a tab of its own as soon as a workspace is made, beside its agent.
+    Made,
+    /// In the workspace's folder before it is deleted; a failure keeps it.
+    Deleting,
+}
+
+impl When {
+    pub fn word(self) -> &'static str {
+        match self {
+            When::Pressed => "",
+            When::Made => "made",
+            When::Deleting => "deleting",
+        }
+    }
+
+    pub fn of(word: &str) -> Option<When> {
+        match word {
+            "" | "never" | "pressed" => Some(When::Pressed),
+            "made" => Some(When::Made),
+            "deleting" => Some(When::Deleting),
+            _ => None,
+        }
+    }
+}
+
+/// One action as it is written.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Action {
+    pub name: String,
+    pub command: String,
+    /// One of [`ICONS`].
+    pub icon: String,
+    /// 1 to [`KEYS`], or 0 for none.
+    pub key: u8,
+    /// Its address opens in the browser once it prints one.
+    pub opens: bool,
+    pub when: When,
+}
+
+/// Where an action comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The person's own, on this computer.
+    Own,
+    /// In the repository's file.
+    Repository,
+    /// The project's setup, as `projects setup` keeps it.
+    Setup,
+}
+
+impl Source {
+    fn word(self) -> &'static str {
+        match self {
+            Source::Own => "own",
+            Source::Repository => "repository",
+            Source::Setup => "setup",
+        }
+    }
+}
+
+/// An action of a project as its list says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listed {
+    pub id: String,
+    pub action: Action,
+    pub source: Source,
+    /// Whether it runs when its moment comes: one's own always, the
+    /// repository's once a person said so, the setup once it is ticked.
+    pub on: bool,
+    /// The file it was proposed from; for the setup, what `projects setup`
+    /// says.
+    pub from: String,
+}
+
+/// What a project's file proposes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    pub action: Action,
+    pub from: String,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    crate::sys::sha256(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a person said yes to of a repository's action: its name, command
+/// and moment.
+fn consent(action: &Action) -> String {
+    hex(format!("{}\0{}\0{}", action.name, action.command, action.when.word()).as_bytes())
+}
+
+/// A name a person can read in one line.
+pub fn valid_name(name: &str) -> bool {
+    let name_ok = !name.is_empty() && name.trim() == name && name.chars().count() <= NAME_MOST;
+    name_ok && !name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
+
+/// A command as it can be kept: not empty, not too long, text.
+pub fn valid_command(command: &str) -> bool {
+    !command.trim().is_empty() && command.len() <= super::setup::COMMAND_MOST && !command.contains('\0')
+}
+
+/// The word a name goes by: `dev` of "Dev", `test-unit` of "Test: unit".
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-');
+    if out.is_empty() { "action".into() } else { out.chars().take(32).collect() }
+}
+
+impl Action {
+    /// Of an object of the repository's file or of the saved ones; one that
+    /// cannot be kept as it is, is none.
+    fn read(body: &str, value: &Value) -> Option<Action> {
+        let name = value.get("name")?.as_str()?.trim().to_owned();
+        let command = value.get("command")?.as_str()?.trim().to_owned();
+        if !valid_name(&name) || !valid_command(&command) {
+            return None;
+        }
+        let icon = value.get("icon").and_then(Value::as_str).filter(|icon| ICONS.contains(icon)).unwrap_or(ICONS[0]).to_owned();
+        let key = value
+            .get("key")
+            .filter(|v| matches!(v.kind, Kind::Number))
+            .and_then(|v| body.get(v.start..v.end)?.parse::<u8>().ok())
+            .filter(|key| (1..=KEYS).contains(key))
+            .unwrap_or(0);
+        let opens = value.get("opens").is_some_and(|v| matches!(v.kind, Kind::Bool) && body.get(v.start..v.end) == Some("true"));
+        let when = value.get("when").and_then(Value::as_str).and_then(When::of).unwrap_or_default();
+        Some(Action { name, command, icon, key, opens, when })
+    }
+
+    /// As the files write it, with the fields it has.
+    pub fn json(&self) -> String {
+        let mut out = format!(r#"{{"name":{},"command":{},"icon":{}"#, quoted(&self.name), quoted(&self.command), quoted(&self.icon));
+        if self.key > 0 {
+            out += &format!(r#","key":{}"#, self.key);
+        }
+        if self.opens {
+            out += r#","opens":true"#;
+        }
+        if self.when != When::Pressed {
+            out += &format!(r#","when":"{}""#, self.when.word());
+        }
+        out.push('}');
+        out
+    }
+}
+
+impl Listed {
+    pub fn json(&self) -> String {
+        let action = self.action.json();
+        let mut out = format!(r#"{{"id":{},{}"#, quoted(&self.id), &action[1..action.len() - 1]);
+        out += &format!(r#","source":"{}","on":{}"#, self.source.word(), self.on);
+        if !self.from.is_empty() {
+            out += &format!(r#","from":{}"#, quoted(&self.from));
+        }
+        out.push('}');
+        out
+    }
+}
+
+impl Proposal {
+    pub fn json(&self) -> String {
+        let action = self.action.json();
+        format!(r#"{{"id":{},{},"from":{}}}"#, quoted(&slug(&self.action.name)), &action[1..action.len() - 1], quoted(&self.from))
+    }
+}
+
+/// What a person keeps of a project on this computer.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Kept {
+    pub actions: Vec<Action>,
+    /// The consents to the repository's actions' moments.
+    pub allowed: Vec<String>,
+    /// The id of the action run last, for the bar's button.
+    pub last: String,
+}
+
+/// Where the saved actions are: beside the projects' own file.
+fn path() -> Option<PathBuf> {
+    let file = crate::restore::path()?;
+    let mut name = file.into_os_string();
+    name.push(".actions");
+    Some(name.into())
+}
+
+/// Everything kept on this computer, by the project's root.
+pub fn load() -> BTreeMap<String, Kept> {
+    let Some(bytes) = path().and_then(|p| super::catalog::read_private(&p, 4 << 20).ok().flatten()) else { return BTreeMap::new() };
+    std::str::from_utf8(&bytes).ok().map(decode).unwrap_or_default()
+}
+
+fn decode(body: &str) -> BTreeMap<String, Kept> {
+    let mut out = BTreeMap::new();
+    let Some(value) = json::parse(body) else { return out };
+    let Some(Value { kind: Kind::Object(members), .. }) = value.get("projects") else { return out };
+    for member in members {
+        let project = &member.value;
+        let mut kept = Kept::default();
+        if let Some(Value { kind: Kind::Array(items), .. }) = project.get("actions") {
+            for item in items.iter().take(MOST) {
+                if let Some(action) = Action::read(body, item)
+                    && !kept.actions.iter().any(|a| a.name.eq_ignore_ascii_case(&action.name))
+                {
+                    kept.actions.push(action);
+                }
+            }
+        }
+        if let Some(Value { kind: Kind::Array(items), .. }) = project.get("allowed") {
+            kept.allowed = items.iter().filter_map(Value::as_str).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_owned).take(4 * MOST).collect();
+        }
+        kept.last = project.get("last").and_then(Value::as_str).filter(|id| id.len() <= 64).unwrap_or_default().to_owned();
+        out.insert(member.name.clone(), kept);
+    }
+    out
+}
+
+fn encode(all: &BTreeMap<String, Kept>) -> String {
+    let rows: Vec<String> = all
+        .iter()
+        .filter(|(_, kept)| *kept != &Kept::default())
+        .map(|(root, kept)| {
+            let actions: Vec<String> = kept.actions.iter().map(Action::json).collect();
+            let allowed: Vec<String> = kept.allowed.iter().map(|h| quoted(h)).collect();
+            format!(r#"{}:{{"actions":[{}],"allowed":[{}],"last":{}}}"#, quoted(root), actions.join(","), allowed.join(","), quoted(&kept.last))
+        })
+        .collect();
+    format!("{{\"version\":1,\"projects\":{{{}}}}}\n", rows.join(","))
+}
+
+fn store(all: &BTreeMap<String, Kept>) -> Result<(), String> {
+    let path = path().ok_or("Moonship cannot keep actions on this computer.")?;
+    crate::restore::write(&path, encode(all).as_bytes()).map_err(|_| "Moonship could not save the actions.".to_owned())
+}
+
+/// A file of the project's main checkout, if it is a plain file of a size
+/// to read: never through a link.
+fn read(root: &Path, name: &str) -> Option<String> {
+    let mut at = root.to_path_buf();
+    for part in name.split('/') {
+        at.push(part);
+        let meta = std::fs::symlink_metadata(&at).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+    }
+    let meta = std::fs::metadata(&at).ok()?;
+    if !meta.is_file() || meta.len() as usize > READ_MOST {
+        return None;
+    }
+    std::fs::read_to_string(at).ok()
+}
+
+/// One action of the repository's file, with the text it was written as,
+/// so that writing the file anew keeps what Moonship does not read.
+#[derive(Debug, Clone)]
+struct Shared {
+    action: Action,
+    text: String,
+}
+
+/// The actions the repository's file holds, in its order: none where it
+/// is not there or not read cleanly.
+fn shared(root: &Path) -> Vec<Shared> {
+    let Some(body) = read(root, FILE) else { return vec![] };
+    shared_of(&body)
+}
+
+/// Whether the repository's file is there but cannot be read as a list
+/// of actions: Moonship then writes nothing over it and says so.
+fn broken(root: &Path) -> bool {
+    let file = root.join(FILE);
+    if std::fs::symlink_metadata(&file).is_err() {
+        return false;
+    }
+    let Some(body) = read(root, FILE) else { return true };
+    !matches!(json::parse(&body).and_then(|v| v.get("actions").map(|a| matches!(a.kind, Kind::Array(_)))), Some(true))
+}
+
+fn shared_of(body: &str) -> Vec<Shared> {
+    let Some(value) = json::parse(body) else { return vec![] };
+    let Some(Value { kind: Kind::Array(items), .. }) = value.get("actions") else { return vec![] };
+    let mut out: Vec<Shared> = vec![];
+    for item in items.iter().take(MOST) {
+        let Some(action) = Action::read(body, item) else { continue };
+        if out.iter().any(|s| s.action.name.eq_ignore_ascii_case(&action.name)) {
+            continue;
+        }
+        let text = body.get(item.start..item.end).unwrap_or_default().to_owned();
+        out.push(Shared { action, text });
+    }
+    out
+}
+
+/// Writes the repository's file anew with `actions`: those it held as
+/// they were written, the rest as Moonship writes them; and takes it away
+/// where none is left and Moonship wrote it.
+fn write_shared(root: &Path, old: &[Shared], actions: &[Action]) -> Result<(), String> {
+    let folder = root.join(".moonship");
+    let file = root.join(FILE);
+    for at in [&folder, &file] {
+        if std::fs::symlink_metadata(at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("{} is a link: Moonship writes no file through it.", at.display()));
+        }
+    }
+    if actions.is_empty() {
+        if file.exists() {
+            std::fs::remove_file(&file).map_err(|e| format!("Could not take {FILE} away: {e}"))?;
+            // The folder goes too where nothing else is in it.
+            let _ = std::fs::remove_dir(&folder);
+        }
+        return Ok(());
+    }
+    let rows: Vec<String> = actions
+        .iter()
+        .map(|action| match old.iter().find(|s| s.action == *action) {
+            Some(s) => format!("    {}", s.text.trim()),
+            None => format!("    {}", action.json()),
+        })
+        .collect();
+    let text = format!("{{\n  \"version\": 1,\n  \"actions\": [\n{}\n  ]\n}}\n", rows.join(",\n"));
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Could not make {}: {e}", folder.display()))?;
+    let partial = folder.join(format!(".actions.json.{}", std::process::id()));
+    std::fs::write(&partial, text.as_bytes()).map_err(|e| format!("Could not write {FILE}: {e}"))?;
+    std::fs::rename(&partial, &file).map_err(|e| {
+        let _ = std::fs::remove_file(&partial);
+        format!("Could not write {FILE}: {e}")
+    })
+}
+
+/// Every action of the project at `root`: its setup first, then the
+/// repository's, one of the person's own in the place of one of the same
+/// name, then the rest of their own. Each with an id of its own.
+pub fn list(root: &str, kept: Option<&Kept>) -> Vec<Listed> {
+    list_with(root, kept, &super::setup::load())
+}
+
+/// The same, with the setups saved on this computer read already.
+pub fn list_with(root: &str, kept: Option<&Kept>, setups: &BTreeMap<String, super::setup::Saved>) -> Vec<Listed> {
+    let mut out: Vec<Listed> = vec![];
+    if let Some(state) = super::setup::state(root, setups.get(root)) {
+        let action = Action { name: "Setup".into(), command: state.command, icon: "configure".into(), key: 0, opens: false, when: When::Made };
+        out.push(Listed { id: SETUP.into(), action, source: Source::Setup, on: state.on, from: state.from });
+    }
+    let empty = Kept::default();
+    let kept = kept.unwrap_or(&empty);
+    let mut own: Vec<&Action> = kept.actions.iter().collect();
+    for s in shared(Path::new(root)) {
+        let at = own.iter().position(|a| a.name.eq_ignore_ascii_case(&s.action.name));
+        let (action, source, on) = match at {
+            Some(at) => (own.remove(at).clone(), Source::Own, true),
+            None => {
+                let on = s.action.when == When::Pressed || kept.allowed.contains(&consent(&s.action));
+                (s.action, Source::Repository, on)
+            }
+        };
+        out.push(Listed { id: String::new(), action, source, on, from: String::new() });
+    }
+    out.extend(own.into_iter().map(|action| Listed { id: String::new(), action: action.clone(), source: Source::Own, on: true, from: String::new() }));
+    // Each its own word: the setup's is kept for it.
+    let mut used: Vec<String> = out.iter().filter(|l| l.source == Source::Setup).map(|l| l.id.clone()).collect();
+    for listed in out.iter_mut().filter(|l| l.source != Source::Setup) {
+        let base = slug(&listed.action.name);
+        let mut id = base.clone();
+        let mut n = 2;
+        while used.contains(&id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        used.push(id.clone());
+        listed.id = id;
+    }
+    out
+}
+
+/// The project's main checkout of a folder on this computer.
+pub fn root_of(folder: &str) -> String {
+    super::checkout::describe(folder).map_or_else(|| folder.trim_end_matches('/').to_owned(), |(root, _)| root)
+}
+
+/// What the list of a project's own folder says of its actions, for the
+/// projects' list: empty where it has none.
+pub fn row(root: &str, all: &BTreeMap<String, Kept>, setups: &BTreeMap<String, super::setup::Saved>) -> String {
+    let listed = list_with(root, all.get(root), setups);
+    if listed.is_empty() {
+        return String::new();
+    }
+    let last = all.get(root).map(|k| k.last.as_str()).unwrap_or_default();
+    let items: Vec<String> = listed.iter().map(Listed::json).collect();
+    format!(r#","actions":{{"list":[{}],"last":{}}}"#, items.join(","), quoted(last))
+}
+
+/// The answer of `projects actions FOLDER`: its actions, the one run last,
+/// what its files propose that is not among them, and where the shared
+/// ones are kept.
+pub fn answer(root: &str) -> String {
+    let all = load();
+    let listed = list(root, all.get(root));
+    let proposed: Vec<String> = propose(Path::new(root))
+        .into_iter()
+        .filter(|p| !listed.iter().any(|l| l.action.name.eq_ignore_ascii_case(&p.action.name) || l.action.command == p.action.command))
+        .map(|p| p.json())
+        .collect();
+    let items: Vec<String> = listed.iter().map(Listed::json).collect();
+    let last = all.get(root).map(|k| k.last.as_str()).unwrap_or_default();
+    format!(
+        r#"{{"version":1,"root":{},"actions":[{}],"last":{},"proposed":[{}],"file":{}{}}}"#,
+        quoted(root),
+        items.join(","),
+        quoted(last),
+        proposed.join(","),
+        quoted(FILE),
+        if broken(Path::new(root)) { r#","broken":true"# } else { "" }
+    )
+}
+
+/// Whether a change surely needs a person: what runs by itself is only
+/// theirs to set, as a setup is. `change` looks again at what it changes.
+pub fn needs_person(args: &[&str]) -> bool {
+    match args {
+        ["allow" | "deny", ..] => true,
+        ["add" | "edit", rest @ ..] => rest.windows(2).any(|w| w[0] == "--when" && w[1] != "never"),
+        _ => false,
+    }
+}
+
+/// What a program in a Terminal is told when it would set what runs by
+/// itself.
+pub const PERSON: &str = "A program in a Terminal cannot set what runs by itself. Change it in the App.";
+
+/// The options of `add` and `edit`, onto `action`; where it is to be kept,
+/// if that was said.
+fn options(action: &mut Action, args: &[&str]) -> Result<Option<bool>, String> {
+    let mut shared = None;
+    let mut at = 0;
+    while let Some(&word) = args.get(at) {
+        let value = args.get(at + 1).copied();
+        let took = match (word, value) {
+            ("--name", Some(v)) => {
+                action.name = v.trim().to_owned();
+                2
+            }
+            ("--command", Some(v)) => {
+                action.command = v.trim().to_owned();
+                2
+            }
+            ("--icon", Some(v)) if ICONS.contains(&v) => {
+                action.icon = v.to_owned();
+                2
+            }
+            ("--icon", Some(v)) => return Err(format!("{v} is no icon. Use one of {}.", ICONS.join(", "))),
+            ("--key", Some(v)) => {
+                action.key = v.parse::<u8>().ok().filter(|k| *k <= KEYS).ok_or("Use --key 1 to 9, or 0 for none.")?;
+                2
+            }
+            ("--when", Some(v)) => {
+                action.when = When::of(v).ok_or("Use --when made, deleting or never.")?;
+                2
+            }
+            ("--opens", _) => {
+                action.opens = true;
+                1
+            }
+            ("--no-opens", _) => {
+                action.opens = false;
+                1
+            }
+            ("--shared", _) => {
+                shared = Some(true);
+                1
+            }
+            ("--own", _) => {
+                shared = Some(false);
+                1
+            }
+            _ => return Err(format!("{word} is not an option here. See moonship projects help.")),
+        };
+        at += took;
+    }
+    Ok(shared)
+}
+
+/// Changes the actions of the project at `root`, asked by a person or by a
+/// program in one of the Terminals. What its list says then.
+pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String> {
+    if needs_person(args) && !person {
+        return Err(PERSON.into());
+    }
+    let mut all = load();
+    let mut kept = all.get(root).cloned().unwrap_or_default();
+    let old = shared(Path::new(root));
+    let mut repository: Vec<Action> = old.iter().map(|s| s.action.clone()).collect();
+    let setups = super::setup::load();
+    let listed = list_with(root, Some(&kept), &setups);
+    let find = |name: &str| listed.iter().find(|l| l.id == name || l.action.name.eq_ignore_ascii_case(name)).cloned();
+    let same = |a: &Action, name: &str| a.name.eq_ignore_ascii_case(name);
+    let mut repository_changed = false;
+    match args {
+        ["add", name, command, rest @ ..] => {
+            let mut action = Action { name: name.trim().to_owned(), command: command.trim().to_owned(), icon: ICONS[0].into(), ..Action::default() };
+            let shared = options(&mut action, rest)?.unwrap_or(false);
+            check(&action)?;
+            if listed.iter().any(|l| l.source == Source::Setup && same(&l.action, &action.name)) {
+                return Err("Setup is the project's setup: change it with projects setup, or call this one otherwise.".into());
+            }
+            if action.when != When::Pressed && !shared && !person {
+                return Err(PERSON.into());
+            }
+            if shared {
+                if person && action.when != When::Pressed {
+                    allow(&mut kept, &action);
+                }
+                put(&mut repository, action, MOST)?;
+                repository_changed = true;
+            } else {
+                put(&mut kept.actions, action, MOST)?;
+            }
+        }
+        ["edit", name, rest @ ..] => {
+            let Some(was) = find(name) else { return Err(format!("This project has no action called {name}.")) };
+            if was.source == Source::Setup {
+                return Err("Change the setup with projects setup.".into());
+            }
+            // What runs by itself is changed by a person alone: its
+            // command too.
+            if was.source == Source::Own && was.action.when != When::Pressed && !person {
+                return Err(PERSON.into());
+            }
+            let mut action = was.action.clone();
+            let shared = options(&mut action, rest)?.unwrap_or(was.source == Source::Repository);
+            check(&action)?;
+            if listed.iter().any(|l| l.id != was.id && same(&l.action, &action.name)) {
+                return Err(format!("This project has an action called {} already.", action.name));
+            }
+            // What runs by itself as one's own is a person's word alone.
+            if action.when != When::Pressed && !shared && !person {
+                return Err(PERSON.into());
+            }
+            // Where it was is where it is taken from, and where it goes
+            // back to in its list: it keeps its place.
+            let own_at = kept.actions.iter().position(|a| same(a, &was.action.name));
+            let shared_at = repository.iter().position(|a| same(a, &was.action.name));
+            if was.source == Source::Own
+                && let Some(at) = own_at
+            {
+                kept.actions.remove(at);
+            }
+            if shared || was.source == Source::Repository {
+                repository.retain(|a| !same(a, &was.action.name) && !same(a, &action.name));
+                repository_changed = true;
+            }
+            if shared {
+                if person && action.when != When::Pressed {
+                    allow(&mut kept, &action);
+                }
+                let at = shared_at.unwrap_or(repository.len()).min(repository.len());
+                if repository.len() >= MOST {
+                    return Err(format!("A repository keeps up to {MOST} actions."));
+                }
+                repository.insert(at, action);
+            } else {
+                if kept.actions.len() >= MOST {
+                    return Err(format!("A project keeps up to {MOST} actions."));
+                }
+                let at = own_at.unwrap_or(kept.actions.len()).min(kept.actions.len());
+                kept.actions.insert(at, action);
+            }
+        }
+        ["remove", name] => {
+            let Some(was) = find(name) else { return Err(format!("This project has no action called {name}.")) };
+            match was.source {
+                Source::Own => kept.actions.retain(|a| !same(a, &was.action.name)),
+                Source::Repository => {
+                    repository.retain(|a| !same(a, &was.action.name));
+                    repository_changed = true;
+                }
+                Source::Setup => return Err("Clear the setup with projects setup FOLDER --clear.".into()),
+            }
+        }
+        ["allow", name] | ["deny", name] => {
+            let Some(was) = find(name).filter(|l| l.source == Source::Repository) else { return Err(format!("The repository has no action called {name}.")) };
+            let hash = consent(&was.action);
+            kept.allowed.retain(|h| *h != hash);
+            if args[0] == "allow" {
+                kept.allowed.push(hash);
+            }
+        }
+        ["last", id] => {
+            kept.last = find(id).map(|l| l.id).ok_or_else(|| format!("This project has no action called {id}."))?;
+        }
+        _ => return Err(USAGE.into()),
+    }
+    let unread = broken(Path::new(root));
+    if repository_changed {
+        if unread {
+            return Err(format!("{FILE} cannot be read: correct it or take it away, and Moonship writes it again. It writes nothing over it."));
+        }
+        write_shared(Path::new(root), &old, &repository)?;
+    }
+    // Consents to what the repository no longer says go; while its file
+    // cannot be read, say in the middle of a merge, they stay.
+    if !unread {
+        let now = list_with(root, Some(&kept), &setups);
+        kept.allowed.retain(|h| now.iter().any(|l| l.source == Source::Repository && consent(&l.action) == *h));
+    }
+    all.insert(root.to_owned(), kept);
+    store(&all)?;
+    Ok(answer(root))
+}
+
+const USAGE: &str = "Use add NAME COMMAND, edit NAME, remove NAME, allow NAME, deny NAME or run NAME.";
+
+fn allow(kept: &mut Kept, action: &Action) {
+    let hash = consent(action);
+    if !kept.allowed.contains(&hash) {
+        kept.allowed.push(hash);
+    }
+}
+
+fn check(action: &Action) -> Result<(), String> {
+    if !valid_name(&action.name) {
+        return Err(format!("Give the action a name of one line, up to {NAME_MOST} characters."));
+    }
+    if !valid_command(&action.command) {
+        return Err("Give the action a command, up to 16 KB.".into());
+    }
+    Ok(())
+}
+
+/// Puts `action` in `list`: in the place of one of the same name, else at
+/// its end.
+fn put(list: &mut Vec<Action>, action: Action, most: usize) -> Result<(), String> {
+    match list.iter().position(|a| a.name.eq_ignore_ascii_case(&action.name)) {
+        Some(at) => list[at] = action,
+        None if list.len() >= most => return Err(format!("A project keeps up to {most} actions.")),
+        None => list.push(action),
+    }
+    Ok(())
+}
+
+/// The action `id` of the project a folder is in, with its project's root.
+pub fn find(folder: &str, id: &str) -> Option<(Listed, String)> {
+    let root = root_of(folder);
+    let all = load();
+    let listed = list(&root, all.get(&root));
+    listed.into_iter().find(|l| l.id == id || l.action.name.eq_ignore_ascii_case(id)).map(|l| (l, root))
+}
+
+/// Notes the action run last of a project, for its button.
+pub fn note_last(root: &str, id: &str) {
+    let mut all = load();
+    let kept = all.entry(root.to_owned()).or_default();
+    if kept.last != id {
+        kept.last = id.to_owned();
+        let _ = store(&all);
+    }
+}
+
+/// The word that asks a computer to run an action of the workspace a
+/// Terminal opens in: `action:test`.
+pub const WORD: &str = "action:";
+
+/// What a Terminal of an action runs: the words of its program, the
+/// Terminal's name, and the word it is known by.
+pub type Program = (Vec<String>, String, String);
+
+/// The program of a Terminal opened with `action:ID` in `folder`: this
+/// program runs the action's command with the person's shell; the
+/// Terminal's name, and the word it is known by.
+pub fn program_of(exe: &str, argv: &[String], folder: &str) -> Option<Result<Program, String>> {
+    let [word] = argv else { return None };
+    let id = word.strip_prefix(WORD)?;
+    Some(match find(folder, id) {
+        None => Err(format!("This project has no action called {id}.")),
+        Some((listed, root)) => {
+            note_last(&root, &listed.id);
+            let name = Path::new(folder).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+            let argv = [exe, "act", "--name", &listed.action.name, "--root", &root, "--path", folder, "--workspace", &name, "--", &listed.action.command]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            Ok((argv, listed.action.name, format!("{WORD}{}", listed.id)))
+        }
+    })
+}
+
+/// The actions to run when a workspace in `folder` is made: of its
+/// project, those a person said may run then. The setup runs first in the
+/// agent's own Terminal, as before.
+pub fn made(folder: &str) -> Vec<String> {
+    let root = root_of(folder);
+    if root == folder {
+        return vec![];
+    }
+    let all = load();
+    list(&root, all.get(&root)).into_iter().filter(|l| l.source != Source::Setup && l.action.when == When::Made && l.on).map(|l| l.id).collect()
+}
+
+/// The actions to run before a workspace in `folder` is deleted.
+pub fn deleting(folder: &str) -> Vec<Action> {
+    let root = root_of(folder);
+    let all = load();
+    list(&root, all.get(&root)).into_iter().filter(|l| l.source != Source::Setup && l.action.when == When::Deleting && l.on).map(|l| l.action).collect()
+}
+
+/// Runs the actions that go before a workspace is deleted, in its folder,
+/// each for at most `most` and all for at most twice that: none that fails
+/// lets it go. Why not, in a person's words, with the end of what it said.
+pub fn before_deleting(root: &str, folder: &str, name: &str, most: std::time::Duration) -> Result<(), String> {
+    use std::process::Stdio;
+    use std::time::Instant;
+    let started = Instant::now();
+    for action in deleting(folder) {
+        let mut run = super::setup::runner(&action.command, root, folder, name);
+        // What it says goes to a file of its own, never through a pipe: a
+        // program it leaves running holds a pipe open for as long as it
+        // runs, and one stream read to its end before the other stalls a
+        // command that fills the other first.
+        let said = said_file();
+        let (out, err) = match said.as_ref().map(|file| (file.try_clone(), file.try_clone())) {
+            Some((Ok(out), Ok(err))) => (Stdio::from(out), Stdio::from(err)),
+            _ => (Stdio::null(), Stdio::null()),
+        };
+        run.stdout(out).stderr(err);
+        crate::sys::own_session(&mut run);
+        let mut child = run.spawn().map_err(|e| format!("{} could not start, so nothing was deleted: {e}", action.name))?;
+        // The copies of the file the command held for it are closed: the
+        // child has its own.
+        drop(run);
+        let until = Instant::now() + most;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if Instant::now() < until && started.elapsed() < most * 2 => std::thread::sleep(std::time::Duration::from_millis(50)),
+                _ => {
+                    let _ = crate::sys::signal_group(child.id() as i32, crate::sys::SIGKILL);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        // Once it ended, what it left running is left alone.
+        let end = said.as_ref().map(end_of).unwrap_or_default();
+        let end = if end.is_empty() { String::new() } else { format!(" It said: {end}") };
+        match status {
+            Some(status) if status.success() => {}
+            Some(status) => {
+                let how = status.code().map_or_else(|| "was stopped".to_owned(), |code| format!("ended with {code}"));
+                return Err(format!("{} {how}, so nothing was deleted.{end}", action.name));
+            }
+            None => return Err(format!("{} took too long and was stopped, so nothing was deleted.{end}", action.name)),
+        }
+    }
+    Ok(())
+}
+
+/// A file nobody else can open, for what an action says before a
+/// workspace is deleted: made in the store's own folder and taken away at
+/// once, it lives on only through its descriptors. None where it cannot be
+/// made; then what it says goes nowhere.
+fn said_file() -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let place = path()?;
+    let folder = place.parent()?;
+    let name = folder.join(format!(".actions-said-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_file(&name);
+    let file = std::fs::OpenOptions::new().read(true).append(true).create_new(true).mode(0o600).open(&name).ok()?;
+    std::fs::remove_file(&name).ok()?;
+    Some(file)
+}
+
+/// The last line of what was said into `file`, read from its end without
+/// moving where the rest of it is written; then the file is emptied, so
+/// that what a program left running says next holds no more than that.
+fn end_of(file: &std::fs::File) -> String {
+    use std::os::unix::fs::FileExt;
+    const TAIL: u64 = 8 << 10;
+    let length = file.metadata().map_or(0, |m| m.len());
+    let from = length.saturating_sub(TAIL);
+    let mut bytes = vec![0; usize::try_from(length - from).unwrap_or(0)];
+    let read = file.read_at(&mut bytes, from).unwrap_or(0);
+    bytes.truncate(read);
+    let _ = file.set_len(0);
+    last_line(&String::from_utf8_lossy(&bytes))
+}
+
+/// How a program ended, by its wait status: the code it exited with, or
+/// none where a signal ended it.
+pub fn exit_code(status: i32) -> Option<i32> {
+    (status & 0x7f == 0).then_some((status >> 8) & 0xff)
+}
+
+/// The last `most` lines of a Terminal's rows, without the empty ones at
+/// its end.
+pub fn tail(rows: &[String], most: usize) -> String {
+    let end = rows.iter().rposition(|row| !row.trim().is_empty()).map_or(0, |at| at + 1);
+    let rows = rows.get(..end).unwrap_or_default();
+    let start = rows.len().saturating_sub(most);
+    rows.get(start..).unwrap_or_default().iter().map(|row| row.trim_end()).collect::<Vec<_>>().join("\n")
+}
+
+/// The last line with words of what a program said, without what does
+/// not show, at most 200 characters.
+fn last_line(text: &str) -> String {
+    let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    line.chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
+/// What a POSIX shell runs to be the person's own, as a setup's runner,
+/// but with the Terminal for input: a dev server and a test that watches
+/// take keys. What the startup files print waits on input's place, which
+/// is the Terminal too: it was opened for reading and writing.
+const AS_THEIRS: &str = r#"exec 0>&1 1>/dev/null 2>&1
+exec "$0" -l -i -c 'exec 1>&0 2>&0; set +m; trap "exit 130" INT; (eval "$1")' "$0" "$1""#;
+
+/// How an action runs in its Terminal: with the person's shell, in the
+/// workspace, as `projects::setup::runner` says, input from the Terminal.
+fn runner(command: &str, root: &str, path: &str, name: &str) -> std::process::Command {
+    use std::process::{Command, Stdio};
+    let mut run = super::setup::runner(command, root, path, name);
+    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/'));
+    if let Some(shell) = shell.filter(|shell| crate::resume::posix(shell)) {
+        let mut theirs = Command::new("/bin/sh");
+        theirs.args(["-c", AS_THEIRS, &shell, command]);
+        crate::sys::interrupt_in_child(&mut theirs);
+        if !path.is_empty() {
+            theirs.current_dir(path);
+        }
+        for (key, value) in run.get_envs() {
+            match value {
+                Some(value) => theirs.env(key, value),
+                None => theirs.env_remove(key),
+            };
+        }
+        run = theirs;
+    }
+    run.stdin(Stdio::inherit());
+    run
+}
+
+const ACT_USAGE: &str = "moonship act --name NAME --root FOLDER --path FOLDER --workspace NAME -- COMMAND";
+
+/// `moonship act`: what an action's Terminal runs. Its command, as the
+/// person's own Terminal runs it, in front, so that Control-C ends it and
+/// all it started; then a line that says how it ended, and the Terminal
+/// ends with it: 0 where it did its work, 130 where it was stopped.
+pub fn act(args: &[&str]) -> Result<u8, String> {
+    use std::io::Write;
+    let at = args.iter().position(|a| *a == "--").ok_or(ACT_USAGE)?;
+    let (flags, rest) = (&args[..at], &args[at + 1..]);
+    let [command] = rest else { return Err(ACT_USAGE.into()) };
+    let (mut name, mut root, mut path, mut workspace) = ("", "", "", "");
+    for pair in flags.chunks(2) {
+        match pair {
+            ["--name", v] => name = v,
+            ["--root", v] => root = v,
+            ["--path", v] => path = v,
+            ["--workspace", v] => workspace = v,
+            _ => return Err(ACT_USAGE.into()),
+        }
+    }
+    let mut out = std::io::stdout().lock();
+    for (k, line) in command.lines().enumerate() {
+        let _ = write!(out, "\x1b[2m{} {line}\x1b[0m\r\n", if k == 0 { "$" } else { " " });
+    }
+    let _ = out.flush();
+    drop(out);
+    let mut run = runner(command, root, path, workspace);
+    // Control-C is for the command, never this program, which then says
+    // how it ended.
+    crate::sys::ignore_interrupt(true);
+    let ended = crate::sys::in_front(&mut run).and_then(|mut child| child.wait());
+    let _ = crate::sys::foreground(0, crate::sys::own_group());
+    let (said, code) = match ended {
+        Ok(status) if super::setup::stopped(status) => (format!("{name} was stopped."), 130),
+        Ok(status) => match status.code() {
+            Some(0) => (format!("{name} is done."), 0),
+            Some(code) => (format!("{name} ended with {code}."), code.clamp(1, 255) as u8),
+            None => (format!("{name} was stopped."), 130),
+        },
+        Err(e) => (format!("{name} could not start: {e}"), 127),
+    };
+    let mut out = std::io::stdout().lock();
+    let _ = write!(out, "\r\n\x1b[1m{said}\x1b[0m\r\n");
+    let _ = out.flush();
+    Ok(code)
+}
+
+/// What the project's main checkout at `root` proposes: what the other
+/// tools' files name, then the scripts, targets and recipes of its own
+/// files, each name once, without what is there already.
+pub fn propose(root: &Path) -> Vec<Proposal> {
+    let mut out: Vec<Proposal> = vec![];
+    let mut add = |action: Action, from: &str| {
+        if out.len() < PROPOSED_MOST
+            && valid_name(&action.name)
+            && valid_command(&action.command)
+            && !out.iter().any(|p| p.action.name.eq_ignore_ascii_case(&action.name) || p.action.command == action.command)
+        {
+            out.push(Proposal { action, from: from.to_owned() });
+        }
+    };
+    if let Some(text) = read(root, "t3.json") {
+        for action in t3(&text) {
+            add(action, "t3.json");
+        }
+    }
+    if let Some(text) = read(root, "orca.yaml") {
+        for action in orca(&text) {
+            add(action, "orca.yaml");
+        }
+    }
+    for (file, reader) in [(".conductor/settings.toml", true), ("conductor.json", false)] {
+        if let Some(text) = read(root, file) {
+            for action in conductor(&text, reader) {
+                add(action, file);
+            }
+        }
+    }
+    if let Some(text) = read(root, "package.json") {
+        let manager = manager(root, &text);
+        for action in package(&text, manager) {
+            add(action, "package.json");
+        }
+    }
+    for file in ["Makefile", "makefile", "GNUmakefile"] {
+        if let Some(text) = read(root, file) {
+            for action in make(&text) {
+                add(action, file);
+            }
+            break;
+        }
+    }
+    for file in ["justfile", "Justfile", ".justfile"] {
+        if let Some(text) = read(root, file) {
+            for action in just(&text) {
+                add(action, file);
+            }
+            break;
+        }
+    }
+    if let Some(text) = read(root, "Cargo.toml") {
+        for action in cargo(root, &text) {
+            add(action, "Cargo.toml");
+        }
+    }
+    if let Some(text) = read(root, "Procfile") {
+        for action in procfile(&text) {
+            add(action, "Procfile");
+        }
+    }
+    out
+}
+
+/// "Dev" of `dev`, "Test:unit" of `test:unit`.
+fn titled(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// The icon a name suggests, and whether its address opens.
+pub fn icon_of(name: &str) -> (&'static str, bool) {
+    let name = name.to_ascii_lowercase();
+    let starts = |words: &[&str]| words.iter().any(|w| name == *w || name.starts_with(&format!("{w}:")) || name.starts_with(&format!("{w}-")) || name.starts_with(&format!("{w}_")));
+    if starts(&["dev", "start", "serve", "server", "preview", "watch", "run"]) {
+        ("play", starts(&["dev", "start", "serve", "server", "preview"]))
+    } else if starts(&["test", "tests", "spec", "e2e", "check-test"]) {
+        ("test", false)
+    } else if starts(&["lint", "format", "fmt", "typecheck", "check", "clippy", "tsc", "prettier", "eslint"]) {
+        ("lint", false)
+    } else if starts(&["build", "compile", "bundle", "dist", "release"]) {
+        ("build", false)
+    } else if starts(&["debug", "inspect"]) {
+        ("debug", false)
+    } else if starts(&["setup", "install", "bootstrap", "migrate", "db", "seed", "clean", "generate", "codegen", "prepare"]) {
+        ("configure", false)
+    } else {
+        ("play", false)
+    }
+}
+
+fn named(word: &str, command: String) -> Action {
+    let (icon, opens) = icon_of(word);
+    Action { name: titled(word), command, icon: icon.into(), key: 0, opens, when: When::Pressed }
+}
+
+/// The package manager the lock file names, or the `packageManager` field.
+fn manager(root: &Path, package: &str) -> &'static str {
+    let field = json::parse(package).and_then(|v| v.get("packageManager").and_then(Value::as_str).map(str::to_owned)).unwrap_or_default();
+    for (prefix, name) in [("pnpm@", "pnpm"), ("yarn@", "yarn"), ("bun@", "bun"), ("npm@", "npm")] {
+        if field.starts_with(prefix) {
+            return name;
+        }
+    }
+    let has = |name: &str| root.join(name).is_file();
+    if has("pnpm-lock.yaml") {
+        "pnpm"
+    } else if has("bun.lock") || has("bun.lockb") {
+        "bun"
+    } else if has("yarn.lock") {
+        "yarn"
+    } else {
+        "npm"
+    }
+}
+
+/// The scripts of a `package.json`, run with its package manager; not
+/// those a package manager runs by itself around others.
+fn package(text: &str, manager: &str) -> Vec<Action> {
+    let Some(value) = json::parse(text) else { return vec![] };
+    let Some(Value { kind: Kind::Object(scripts), .. }) = value.get("scripts") else { return vec![] };
+    let names: Vec<&str> = scripts.iter().map(|m| m.name.as_str()).collect();
+    let lifecycle = ["install", "preinstall", "postinstall", "prepare", "prepublish", "prepublishOnly", "prepack", "postpack", "publish", "version", "preversion", "postversion", "dependencies"];
+    let mut out = vec![];
+    for member in scripts {
+        let name = member.name.as_str();
+        if member.value.as_str().is_none_or(|s| s.trim().is_empty())
+            || lifecycle.contains(&name)
+            || ["pre", "post"].iter().any(|p| name.strip_prefix(p).is_some_and(|rest| names.contains(&rest)))
+            || name.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\'' || c == '"')
+        {
+            continue;
+        }
+        let command = match manager {
+            "npm" if name == "test" || name == "start" => format!("npm {name}"),
+            "npm" => format!("npm run {name}"),
+            "yarn" => format!("yarn {name}"),
+            "bun" => format!("bun run {name}"),
+            _ => format!("pnpm {name}"),
+        };
+        out.push(named(name, command));
+    }
+    out
+}
+
+/// The targets of a Makefile a person runs: not a pattern, a special one
+/// or a variable.
+fn make(text: &str) -> Vec<Action> {
+    let mut out = vec![];
+    for line in text.lines() {
+        if line.starts_with(['\t', ' ', '#', '.']) {
+            continue;
+        }
+        let Some((targets, rest)) = line.split_once(':') else { continue };
+        if rest.starts_with('=') || targets.contains(['=', '%', '$', '?', '+']) {
+            continue;
+        }
+        for target in targets.split_whitespace() {
+            if target.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+                && target.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && !target.contains('/')
+                && !target.contains('.')
+            {
+                out.push(named(target, format!("make {target}")));
+            }
+        }
+    }
+    out
+}
+
+/// The recipes of a justfile, but its private ones.
+fn just(text: &str) -> Vec<Action> {
+    let mut out = vec![];
+    let mut private = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            private |= line.contains("private");
+            continue;
+        }
+        if line.starts_with([' ', '\t', '#']) || line.trim().is_empty() {
+            if !line.trim().is_empty() && !line.starts_with('#') {
+                private = false;
+            }
+            continue;
+        }
+        let first = line.split_whitespace().next().unwrap_or_default();
+        if ["set", "alias", "export", "import", "mod"].contains(&first) || line.contains(":=") {
+            private = false;
+            continue;
+        }
+        let head = line.split(':').next().unwrap_or_default();
+        let recipe = head.split_whitespace().next().unwrap_or_default().trim_start_matches('@');
+        let was_private = std::mem::take(&mut private);
+        if line.contains(':')
+            && !recipe.is_empty()
+            && !recipe.starts_with('_')
+            && !was_private
+            && recipe.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            out.push(named(recipe, format!("just {recipe}")));
+        }
+    }
+    out
+}
+
+/// What cargo does for a Rust project: its build, its tests, clippy, and
+/// running it where it has a program.
+fn cargo(root: &Path, text: &str) -> Vec<Action> {
+    let package = text.lines().any(|l| l.trim() == "[package]");
+    let workspace = text.lines().any(|l| l.trim() == "[workspace]");
+    if !package && !workspace {
+        return vec![];
+    }
+    let mut out = vec![
+        Action { name: "Build".into(), command: "cargo build".into(), icon: "build".into(), ..Action::default() },
+        Action { name: "Test".into(), command: "cargo test".into(), icon: "test".into(), ..Action::default() },
+        Action { name: "Lint".into(), command: "cargo clippy --all-targets".into(), icon: "lint".into(), ..Action::default() },
+    ];
+    if package && root.join("src/main.rs").is_file() {
+        out.insert(0, Action { name: "Run".into(), command: "cargo run".into(), icon: "play".into(), ..Action::default() });
+    }
+    out
+}
+
+/// The processes of a Procfile, each a line `name: command`.
+fn procfile(text: &str) -> Vec<Action> {
+    let mut out = vec![];
+    for line in text.lines() {
+        let Some((name, command)) = line.split_once(':') else { continue };
+        let name = name.trim();
+        if name.is_empty() || name.starts_with('#') || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let mut action = named(name, command.trim().to_owned());
+        action.icon = "play".into();
+        out.push(action);
+    }
+    out
+}
+
+/// T3 Code's scripts, but the one that is its setup, with their icons,
+/// which are Moonship's too.
+fn t3(text: &str) -> Vec<Action> {
+    let Some(value) = json::parse(text) else { return vec![] };
+    let Some(Value { kind: Kind::Array(scripts), .. }) = value.get("scripts") else { return vec![] };
+    let mut out = vec![];
+    for script in scripts {
+        if script.get("runOnWorktreeCreate").is_some_and(|v| text.get(v.start..v.end) == Some("true")) {
+            continue;
+        }
+        let (Some(name), Some(command)) = (script.get("name").and_then(Value::as_str), script.get("command").and_then(Value::as_str)) else { continue };
+        let icon = script.get("icon").and_then(Value::as_str).filter(|i| ICONS.contains(i)).unwrap_or(ICONS[0]);
+        let opens = script.get("previewUrl").and_then(Value::as_str).is_some();
+        out.push(Action { name: name.trim().to_owned(), command: command.trim().to_owned(), icon: icon.into(), key: 0, opens, when: When::Pressed });
+    }
+    out
+}
+
+/// Orca's tabs with a command, which open when a workspace is made, and its
+/// archive script, which runs before one is deleted.
+fn orca(text: &str) -> Vec<Action> {
+    let mut out = vec![];
+    let lines: Vec<&str> = text.lines().collect();
+    if let Some(start) = lines.iter().position(|l| l.trim_end() == "defaultTabs:") {
+        let mut tab: (Option<String>, Option<String>) = (None, None);
+        let mut tabs = vec![];
+        for line in lines.iter().skip(start + 1) {
+            if !line.starts_with([' ', '-']) && !line.trim().is_empty() {
+                break;
+            }
+            let trimmed = line.trim();
+            let item = trimmed.strip_prefix("- ");
+            if item.is_some() || trimmed == "-" {
+                tabs.push(std::mem::take(&mut tab));
+            }
+            let field = item.unwrap_or(trimmed);
+            if let Some((key, value)) = field.split_once(':') {
+                let value = scalar(value);
+                match key.trim() {
+                    "title" => tab.0 = value,
+                    "command" => tab.1 = value,
+                    _ => {}
+                }
+            }
+        }
+        tabs.push(tab);
+        for (n, (title, command)) in tabs.into_iter().enumerate() {
+            if let Some(command) = command {
+                let name = title.unwrap_or_else(|| format!("Tab {n}"));
+                out.push(Action { name, command, icon: "play".into(), key: 0, opens: false, when: When::Made });
+            }
+        }
+    }
+    if let Some(command) = super::setup::yaml(text, "scripts", "archive") {
+        out.push(Action { name: "Archive".into(), command, icon: "configure".into(), key: 0, opens: false, when: When::Deleting });
+    }
+    out
+}
+
+/// A plain or quoted YAML scalar on one line.
+fn scalar(value: &str) -> Option<String> {
+    let value = value.trim();
+    let text = if let Some(body) = value.strip_prefix('"') {
+        json::parse(&format!("\"{}", body.split(" #").next()?.trim_end())).and_then(|v| v.as_str().map(str::to_owned))?
+    } else if let Some(body) = value.strip_prefix('\'') {
+        body.strip_suffix('\'')?.replace("''", "'")
+    } else {
+        value.split(" #").next()?.trim().to_owned()
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// Conductor's run and archive scripts.
+fn conductor(text: &str, toml: bool) -> Vec<Action> {
+    let read = |key: &str| {
+        if toml {
+            super::setup::toml(text, &["scripts", key])
+        } else {
+            json::parse(text).and_then(|v| v.get("scripts")?.get(key)?.as_str().map(str::to_owned))
+        }
+    };
+    let mut out = vec![];
+    if let Some(command) = read("run") {
+        out.push(Action { name: "Run".into(), command, icon: "play".into(), key: 0, opens: true, when: When::Pressed });
+    }
+    if let Some(command) = read("archive") {
+        out.push(Action { name: "Archive".into(), command, icon: "configure".into(), key: 0, opens: false, when: When::Deleting });
+    }
+    out
+}
+
+/// The first address on this computer a program printed: what a dev
+/// server says once it listens, such as `http://localhost:5173/`.
+pub fn address(text: &str) -> Option<String> {
+    for (at, _) in text.match_indices("http") {
+        let rest = text.get(at..)?;
+        let end = rest.find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']' | '`')).unwrap_or(rest.len());
+        let url = rest.get(..end)?.trim_end_matches(['.', ',', ';']);
+        let Some(after) = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")) else { continue };
+        let host = after.split('/').next().unwrap_or_default();
+        let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+        if matches!(name, "localhost" | "127.0.0.1" | "0.0.0.0" | "[::1]" | "[::]") || name.ends_with(".localhost") {
+            let port = host.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok());
+            if port.is_some() || name.ends_with("localhost") {
+                // An address every program listens on is reached on this one.
+                return Some(url.replacen("0.0.0.0", "localhost", 1).replacen("[::]", "localhost", 1));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_projects_own_files_propose_what_a_person_runs_and_nothing_more() {
+        let package = r#"{"packageManager":"pnpm@9.1.0","scripts":{"dev":"vite","predev":"x","build":"vite build","test":"vitest","lint":"eslint .","postinstall":"x","bad name":"x"}}"#;
+        let names: Vec<(String, String)> = package_of(package).into_iter().map(|a| (a.name, a.command)).collect();
+        assert_eq!(names, [("Dev".into(), "pnpm dev".into()), ("Build".into(), "pnpm build".into()), ("Test".into(), "pnpm test".into()), ("Lint".into(), "pnpm lint".into())]);
+        let made = make(".PHONY: test\nall: build\nbuild: main.o\n\tcc -o x\nCC := gcc\n%.o: %.c\ntest lint:\n\t./t\nx = y\n$(OUT): a\n");
+        assert_eq!(made.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(), ["make all", "make build", "make test", "make lint"]);
+        let recipes = just("set shell := [\"bash\"]\nalias b := build\n# Build it\nbuild:\n    cargo build\n[private]\nhelper:\n    x\n_hidden:\n    y\ntest *args: build\n    cargo test {{args}}\n");
+        assert_eq!(recipes.iter().map(|a| a.command.as_str()).collect::<Vec<_>>(), ["just build", "just test"]);
+        let scripts = t3(r#"{"scripts":[{"name":"Setup","command":"pnpm i","runOnWorktreeCreate":true},{"name":"Dev","command":"pnpm dev","icon":"play","previewUrl":"http://localhost:3000"},{"name":"Check","command":"pnpm check","icon":"lint"}]}"#);
+        assert_eq!(scripts.iter().map(|a| (a.name.as_str(), a.icon.as_str(), a.opens)).collect::<Vec<_>>(), [("Dev", "play", true), ("Check", "lint", false)]);
+        let tabs = orca("scripts:\n  setup: pnpm i\n  archive: |\n    docker compose down\ndefaultTabs:\n  - title: Agent\n  - title: Server\n    command: pnpm dev\n  - command: \"git status --short\"\nworktree:\n  x: 1\n");
+        assert_eq!(tabs.iter().map(|a| (a.name.as_str(), a.command.as_str(), a.when)).collect::<Vec<_>>(), [("Server", "pnpm dev", When::Made), ("Tab 3", "git status --short", When::Made), ("Archive", "docker compose down", When::Deleting)]);
+        assert_eq!(procfile("web: bundle exec rails s\n# x: y\nworker: sidekiq\n").len(), 2);
+        // What is no JSON, no YAML or no text a program can run proposes
+        // nothing and stops nothing.
+        for broken in ["", "{", "{\"scripts\":[1,2]}", "\u{0}", "scripts:\n  setup: |\n", "defaultTabs:\n- \n  - title:\n"] {
+            let _ = (package_of(broken), make(broken), just(broken), t3(broken), orca(broken), procfile(broken), conductor(broken, true), conductor(broken, false));
+        }
+    }
+
+    fn package_of(text: &str) -> Vec<Action> {
+        package(text, "pnpm")
+    }
+
+    #[test]
+    fn what_a_person_keeps_comes_back_as_it_was_and_a_broken_file_loses_nothing_else() {
+        let mut all = BTreeMap::new();
+        let dev = Action { name: "Dev".into(), command: "pnpm dev --port 3000 \"x\"\nnext".into(), icon: "play".into(), key: 1, opens: true, when: When::Made };
+        let test = Action { name: "Test".into(), command: "pnpm test".into(), icon: "test".into(), ..Action::default() };
+        all.insert("/w/orbit".to_owned(), Kept { actions: vec![dev.clone(), test.clone()], allowed: vec!["a".repeat(64)], last: "test".into() });
+        let text = encode(&all);
+        assert_eq!(decode(&text), all);
+        // One action that cannot be read leaves the others.
+        let damaged = text.replace(r#""command":"pnpm test""#, r#""command":"""#);
+        assert_eq!(decode(&damaged)["/w/orbit"].actions, [dev]);
+        assert!(decode("{").is_empty());
+    }
+
+    #[test]
+    fn the_repositorys_file_keeps_what_moonship_does_not_read_when_it_is_written_anew() {
+        let folder = std::env::temp_dir().join(format!("ms-actions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join(".moonship")).unwrap();
+        let file = folder.join(FILE);
+        std::fs::write(&file, r#"{"version":1,"actions":[{"name":"Dev","command":"pnpm dev","icon":"play","team":"web"},{"name":"Lint","command":"pnpm lint"}]}"#).unwrap();
+        let old = shared(&folder);
+        assert_eq!(old.len(), 2);
+        let mut actions: Vec<Action> = old.iter().map(|s| s.action.clone()).collect();
+        actions[1].command = "pnpm lint --fix".into();
+        actions.push(Action { name: "Test".into(), command: "pnpm test".into(), icon: "test".into(), ..Action::default() });
+        write_shared(&folder, &old, &actions).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(r#""team":"web""#), "{text}");
+        let again: Vec<Action> = shared(&folder).into_iter().map(|s| s.action).collect();
+        assert_eq!(again, actions);
+        assert!(!broken(&folder));
+        write_shared(&folder, &shared(&folder), &[]).unwrap();
+        assert!(!file.exists() && !folder.join(".moonship").exists());
+        assert!(!broken(&folder));
+        // A file in the middle of a merge is not read, and nothing is
+        // written over it.
+        std::fs::create_dir_all(folder.join(".moonship")).unwrap();
+        std::fs::write(&file, "{\"actions\":[\n<<<<<<< HEAD\n").unwrap();
+        assert!(broken(&folder) && shared(&folder).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_dev_servers_address_is_found_in_what_it_prints() {
+        assert_eq!(address("  VITE v5  ready\n  ➜  Local:   http://localhost:5173/\n").as_deref(), Some("http://localhost:5173/"));
+        assert_eq!(address("Listening on http://0.0.0.0:3000.").as_deref(), Some("http://localhost:3000"));
+        assert_eq!(address("see https://example.com:443/docs and http://127.0.0.1:8000/").as_deref(), Some("http://127.0.0.1:8000/"));
+        assert_eq!(address("http://"), None);
+        assert_eq!(address("no address"), None);
+    }
+
+    #[test]
+    fn every_action_has_a_word_of_its_own() {
+        assert_eq!(slug("Dev"), "dev");
+        assert_eq!(slug("Test: unit"), "test-unit");
+        assert_eq!(slug("¿?"), "action");
+        assert!(needs_person(&["add", "Dev", "x", "--when", "made"]));
+        assert!(!needs_person(&["add", "Dev", "x", "--key", "1"]));
+        assert!(needs_person(&["allow", "Dev"]));
+    }
+}

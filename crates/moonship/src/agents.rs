@@ -8,7 +8,8 @@ use crate::{claude, hooks};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-mod environment;
+pub mod acp;
+pub(crate) mod environment;
 mod paths;
 pub use environment::{command, resolve};
 pub(crate) use environment::{github_program, publishing_env};
@@ -23,13 +24,29 @@ pub enum Agent {
     Pi,
     /// Started, never set up: it has no skill or hook of Moonship's.
     Antigravity,
+    /// One of the agents that speak ACP alone (`acp::SPOKEN`): started,
+    /// never set up, a chat by its entry.
+    Acp(u8),
 }
 
 /// Every agent Moonship sets up, in the order it tells of them.
 pub const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi];
 
-/// Every agent a new tab offers, where it is installed.
-pub const OFFERED: [Agent; 5] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi, Agent::Antigravity];
+/// Every agent a new tab offers, where it is installed: those Moonship
+/// knows well first, then those that speak ACP alone.
+pub const OFFERED: [Agent; 5 + acp::SPOKEN.len()] = [
+    Agent::Claude,
+    Agent::Codex,
+    Agent::OpenCode,
+    Agent::Pi,
+    Agent::Antigravity,
+    Agent::Acp(0),
+    Agent::Acp(1),
+    Agent::Acp(2),
+    Agent::Acp(3),
+    Agent::Acp(4),
+    Agent::Acp(5),
+];
 
 /// What runs a script by its file, beside the shells and Python.
 const INTERPRETERS: [&str; 4] = ["node", "bun", "deno", "perl"];
@@ -38,6 +55,12 @@ const INTERPRETERS: [&str; 4] = ["node", "bun", "deno", "perl"];
 /// come back resumed. Antigravity has no Moonship setup.
 pub(crate) fn interactive(name: &str) -> bool {
     Agent::named(name).is_some() || name == crate::directory::ANTIGRAVITY
+}
+
+/// Whether the launcher starts the program called `name`, as its profile
+/// says: every agent Moonship offers, those over ACP too.
+pub(crate) fn launched(name: &str) -> bool {
+    interactive(name) || OFFERED.iter().any(|agent| agent.name() == name)
 }
 
 /// Resolve a bare interactive agent on the computer where it will run.
@@ -214,8 +237,13 @@ Use a Bridge only when the user asks to work on that computer. Run `moonship bri
 
 Inside a Moonship Terminal, prefer the built-in Chromium browser for
 HTTP and HTTPS links, including local development servers. Quote URLs.
-All Moonship agents and the user share one Chromium profile. They can
-interact with the same tabs at any time, including signed-in pages.
+All Moonship agents and the user share the pages. They can interact
+with the same tabs at any time, including signed-in pages. A page opens
+in the browser profile of your Terminal's project, with its cookies;
+`moonship browser profiles` lists them and `open --profile NAME` picks
+another. When the user points at elements of a page for you, read them
+with `moonship browser elements <page>`: selector, styles, HTML, size,
+note and picture of each.
 Use only pages relevant to the request. For an existing page, run
 `moonship browser list` first. Check its URL and use its numeric id.
 
@@ -422,7 +450,14 @@ impl Agent {
             Agent::OpenCode => "opencode",
             Agent::Pi => "pi",
             Agent::Antigravity => crate::directory::ANTIGRAVITY,
+            Agent::Acp(at) => acp::spoken(at).map_or("agent", |spoken| spoken.program),
         }
+    }
+
+    /// Whether it is one of those that speak ACP alone: offered where it is
+    /// installed, and never told of where it is not.
+    pub fn extra(self) -> bool {
+        matches!(self, Agent::Acp(_))
     }
 
     /// Its name as a chat has it, after `chat:`.
@@ -440,6 +475,7 @@ impl Agent {
             Agent::OpenCode => "OpenCode",
             Agent::Pi => "Pi",
             Agent::Antigravity => "Antigravity",
+            Agent::Acp(at) => acp::spoken(at).map_or("Agent", |spoken| spoken.title),
         }
     }
 
@@ -498,7 +534,7 @@ impl Agent {
             }
             // "OC | NAME", with a sign before it while it works.
             Agent::OpenCode => title.split_once("OC | ").filter(|(sign, _)| sign.chars().count() <= 2).map_or(title, |(_, name)| name.trim()),
-            Agent::Claude | Agent::Antigravity => title,
+            Agent::Claude | Agent::Antigravity | Agent::Acp(_) => title,
         }
     }
 
@@ -527,6 +563,9 @@ impl Agent {
                 None => Some(home_folder()?.join(".pi").join("agent")),
             },
             Agent::Antigravity => Some(home_folder()?.join(".gemini").join("antigravity-cli")),
+            // Where it keeps its own is not Moonship's to know: it is found by
+            // its program.
+            Agent::Acp(_) => None,
         }
     }
 
@@ -535,7 +574,7 @@ impl Agent {
     pub fn skill(self) -> Option<PathBuf> {
         let skills = match self {
             Agent::Claude => claude::home()?.join("skills"),
-            Agent::Antigravity => return None,
+            Agent::Antigravity | Agent::Acp(_) => return None,
             _ => home_folder()?.join(".agents").join("skills"),
         };
         Some(skills.join("moonship").join("SKILL.md"))
@@ -547,7 +586,7 @@ impl Agent {
         match self {
             Agent::Claude => Some(Some((claude::settings()?, claude::COMMAND))),
             Agent::Codex => Some(Some((self.home()?.join("hooks.json"), CODEX_COMMAND))),
-            Agent::OpenCode | Agent::Pi | Agent::Antigravity => Some(None),
+            Agent::OpenCode | Agent::Pi | Agent::Antigravity | Agent::Acp(_) => Some(None),
         }
     }
 
@@ -557,7 +596,7 @@ impl Agent {
         match self {
             Agent::Claude => Some((home.join("settings.json"), claude::COMMAND)),
             Agent::Codex => Some((home.join("hooks.json"), CODEX_COMMAND)),
-            Agent::OpenCode | Agent::Pi | Agent::Antigravity => None,
+            Agent::OpenCode | Agent::Pi | Agent::Antigravity | Agent::Acp(_) => None,
         }
     }
 

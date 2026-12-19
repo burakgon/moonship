@@ -42,8 +42,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-/** The widest the chat's column grows on a wide screen. */
-internal val CHAT_COLUMN = 720.dp
+/** The reading column: lines of about seventy characters, centred on a wide screen; it grows with the text. */
+internal val chatColumn: androidx.compose.ui.unit.Dp
+    @Composable get() = 600.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
 
 /** A tab whose Terminal holds a chat, drawn as the chat (CONTRACT §5). */
 @Composable
@@ -85,7 +86,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
         val tall = maxHeight
-        Column(Modifier.widthIn(max = CHAT_COLUMN).fillMaxSize()) {
+        Column(Modifier.widthIn(max = chatColumn).fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     Modifier.fillMaxSize().testTag("chat-list"), state = list, reverseLayout = true,

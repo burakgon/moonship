@@ -257,6 +257,13 @@ pub enum Request {
     /// Find `text` past the cursor on the active screen and in its history,
     /// going round once from the other end. Answered `Found`.
     CopyFind { id: u32, from: (u64, u32), text: String, backwards: bool },
+    /// What a person does to the rows of the list and to the
+    /// notifications, in the words of `moonship list` (0.29): `done ROW
+    /// WHY`, `snooze ROW UNTIL`, `archive ROW`, `restore ROW`, `mute
+    /// WORKSPACE on|off`, `notify KIND TITLE …`, `notifications`, `read
+    /// NUMBER|all`, `unread NUMBER`, `rows`. Answered `Text`, JSON, or
+    /// `Failed`; a Core before 0.29 does not read it and answers `Failed`.
+    List(Vec<String>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -457,6 +464,7 @@ impl Request {
     pub const RUNS_TAG: u8 = 63;
     pub const USAGE_TAG: u8 = 64;
     pub const VERSIONS_TAG: u8 = 65;
+    pub const LIST_TAG: u8 = 130;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -513,6 +521,7 @@ impl Request {
             Request::Runs { profile } => w.tag(Self::RUNS_TAG).str(profile),
             Request::Usage { profile, fresh } => w.tag(Self::USAGE_TAG).str(profile).u32(u32::from(*fresh)),
             Request::Versions { profile, fresh } => w.tag(Self::VERSIONS_TAG).str(profile).u32(u32::from(*fresh)),
+            Request::List(words) => w.tag(Self::LIST_TAG).strs(words),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -662,6 +671,7 @@ impl Request {
             Self::RUNS_TAG => Request::Runs { profile: r.str()? },
             Self::USAGE_TAG => Request::Usage { profile: r.str()?, fresh: r.u32()? != 0 },
             Self::VERSIONS_TAG => Request::Versions { profile: r.str()?, fresh: r.u32()? != 0 },
+            Self::LIST_TAG => Request::List(r.strs()?),
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -1171,6 +1181,7 @@ mod tests {
             (63, Request::Runs { profile: "claude@work".into() }),
             (64, Request::Usage { profile: "claude@work".into(), fresh: true }),
             (65, Request::Versions { profile: "codex@work".into(), fresh: false }),
+            (130, Request::List(vec!["snooze".into(), "0123456789abcdef0123456789abcdef".into(), "1766400000".into()])),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),

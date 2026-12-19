@@ -129,16 +129,32 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     app.ask(&format!("page title {number} Orbit · Flight control"));
     until(|| app.scene().contains(" front Orbit · Flight control\n"));
     app.click(&format!("button {key}.page-menu"));
-    // A blank page has nothing to open elsewhere.
+    // A blank page has nothing to open elsewhere. The stand-in browser
+    // keeps profiles as the Mac's does: the page is in Default.
     assert_eq!(
         app.menu(),
-        ["Point at an Element", "Mark Up Screenshot…", "Record Page", "Full Size", "Phone Size", "Tablet Size", "Developer Tools", "Put Beside Terminal"]
+        [
+            "Mark Up Screenshot…",
+            "Record Page",
+            "Full Size",
+            "Phone Size",
+            "Tablet Size",
+            "Developer Tools",
+            "Reload Without Cache",
+            "Find in Page…",
+            "Mute Page",
+            "Point at Elements",
+            "In Default",
+            "In Private",
+            "Browser Profiles…",
+            "Put Beside Terminal"
+        ]
     );
-    assert_eq!(ticked(&mut app), ["Full Size"]);
+    assert_eq!(ticked(&mut app), ["Full Size", "In Default"]);
     app.choose("Phone Size");
     assert!(done(&mut app).contains(&format!("perform {number} phone")));
     app.click(&format!("button {key}.page-menu"));
-    assert_eq!(ticked(&mut app), ["Phone Size"]);
+    assert_eq!(ticked(&mut app), ["Phone Size", "In Default"]);
     app.choose("Record Page");
     until(|| pages(&mut app)[0].2 == "tab recording |");
     app.click(&format!("button {key}.page-menu"));
@@ -148,7 +164,7 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     until(|| pages(&mut app)[0].2.starts_with("beside 1"));
     // Its tab's menu now takes it back.
     app.right_click(&format!("header {key}"));
-    assert_eq!(app.menu(), ["Reload", "Copy Address", "Open in Default Browser", "Move to Its Own Tab", "Close"]);
+    assert_eq!(app.menu(), ["Reload", "Reload Without Cache", "Mute Page", "Copy Address", "Open in Default Browser", "Move to Its Own Tab", "Close"]);
     app.choose("Move to Its Own Tab");
     until(|| pages(&mut app)[0].2.starts_with("tab"));
     assert_eq!(tabs(&mut app).0, ["1".to_owned(), key.clone(), "2".into()]);
@@ -298,4 +314,79 @@ fn a_new_tab_beside_the_pages_of_a_workspace_without_terminals_opens_in_that_wor
     until(|| tabs(&mut app).0.len() == 2 && tabs(&mut app).0[1] == key && tabs(&mut app).1 != key);
     assert!(app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
     assert!(!tabs(&mut app).0.contains(&"2".to_owned()), "{:?}", tabs(&mut app));
+}
+
+#[test]
+fn a_picture_handed_to_an_agent_outlives_its_page_and_one_never_handed_goes_with_it() {
+    let host = Client::new();
+    for title in ["Editor", "Server"] {
+        terminal_in(&host, "Orbit", title);
+    }
+    host.ok(&["focus", "1"]);
+    // The browser keeps its pictures in the App's temporary folder, here
+    // the test's; the page's elements are pictured by two files of it.
+    let (temporary, shots) = (host.0.join("t"), host.0.join("shots"));
+    std::fs::create_dir_all(&temporary).unwrap();
+    std::fs::create_dir_all(&shots).unwrap();
+    for n in 1..=2 {
+        std::fs::write(shots.join(format!("{n}.png")), format!("picture {n}")).unwrap();
+    }
+    let mut app = App::launch(host.command(&["app", "--control"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env("TMPDIR", &temporary));
+    app.ask("page on");
+    app.ask("resize 1600 900");
+    until(|| app.row("local.Orbit").is_some() && tabs(&mut app).0 == ["1", "2"]);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (key, number, _) = pages(&mut app).remove(0);
+    let the_pages = || -> Vec<PathBuf> {
+        let folders = std::fs::read_dir(&temporary).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("moonship-elements-"));
+        folders.flat_map(|folder| std::fs::read_dir(folder.path()).into_iter().flatten().flatten()).filter(|e| e.file_name().to_string_lossy().starts_with("element-")).map(|e| e.path()).collect()
+    };
+    app.ask(&format!("page point {number} 2 {}", shots.display()));
+    until(|| app.scene().contains("\nbrowser-elements "));
+    assert_eq!(the_pages().len(), 2);
+    // Pasted in a Terminal: the words name each picture, for an agent that
+    // may read them minutes later.
+    app.click("browser-elements-button send");
+    until(|| app.scene().contains("paste confirm "));
+    app.click("paste confirm");
+    let said = || host.ok(&["read", "1"]) + &host.ok(&["read", "2"]);
+    until(|| said().matches("Picture: ").count() >= 2);
+    let mut handed: Vec<PathBuf> = said().lines().filter_map(|line| line.trim().strip_prefix("Picture: ")).map(|path| PathBuf::from(path.trim())).collect();
+    handed.sort();
+    handed.dedup();
+    assert_eq!(handed.len(), 2, "{}", said());
+    // Another element, never handed off; then the page closes.
+    app.ask(&format!("page point {number} 1 {}", shots.display()));
+    until(|| app.scene().contains("\nbrowser-elements "));
+    app.ask("command 7");
+    until(|| !app.scene().contains("\nbrowser-elements "));
+    assert_eq!(the_pages().len(), 2);
+    app.click(&format!("button {key}.close"));
+    until(|| pages(&mut app).is_empty());
+    until(|| the_pages().is_empty());
+    let still = |handed: &[PathBuf]| {
+        for (n, path) in handed.iter().enumerate() {
+            assert_eq!(std::fs::read_to_string(path).ok().as_deref(), Some(format!("picture {}", n + 1).as_str()), "{}", path.display());
+        }
+    };
+    still(&handed);
+    // The agent's Terminal outlives the App through its Keeper: the App
+    // ends, as for an update, and starts again. The pictures handed stay;
+    // of the folder's files only one of Moonship's a day old goes, and what
+    // is not Moonship's there is left as it is.
+    let folder = handed[0].parent().unwrap().to_owned();
+    let (old, foreign) = (folder.join("handed-1-999.png"), folder.join("notes.txt"));
+    for path in [&old, &foreign] {
+        std::fs::write(path, "old").unwrap();
+        let day_old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(day_old).unwrap();
+    }
+    drop(app);
+    let mut app = App::launch(host.command(&["app", "--control"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env("TMPDIR", &temporary));
+    app.ask("page on");
+    until(|| app.row("local.Orbit").is_some());
+    until(|| !old.exists());
+    still(&handed);
+    assert!(foreign.exists());
 }
