@@ -61,28 +61,37 @@ fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, icon: Icon, lit: bool) {
     p.sized(r, icon, 14., if lit { c.label } else { c.secondary });
 }
 
-/// Stop: a square in a round of the recording's red.
+/// Listening: the microphone, white in a round of the recording's red,
+/// which a press stops. Not a square: that is an agent's Stop, beside it.
 fn stop(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lit: bool) {
     let red = t.chrome.status[4];
     let ink = if lit { std::array::from_fn(|i| red[i].saturating_add((0xff - red[i]) / 8)) } else { red };
     p.fill(r, f64::from(r.height) / p.scale / 2., tint(ink, 0xff));
-    let side = p.px(11.);
-    p.fill(Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side }, 2.5, tint([0xff; 3], 0xff));
+    p.sized(r, Icon::Mic, 16., [0xff; 3]);
 }
 
-/// The note above a field or over a Terminal: a word about what happened,
-/// and its button. Laid out in the middle of `r`.
-fn note(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (text, warn, act): &(String, bool, Option<&'static str>), lit: bool) {
+/// The word about what happened: a small card of its own, its middle at
+/// `middle` and its foot at `foot`, at most `most` wide; the microphone,
+/// the words and the button of what it offers.
+fn note(p: &mut Paint<'_, '_>, t: &Theme, middle: i32, foot: i32, most: i32, (text, warn, act): &(String, bool, Option<&'static str>), lit: bool) {
     let c = &t.chrome;
+    let (pad, icon, gap) = (p.px(14.), p.px(14.), p.px(8.));
+    let text_w = p.px(Style::Message.wide(text)) + p.px(2.);
     let act_w = act.map_or(0, |a| p.px(Style::Message.wide(a)) + p.px(2.));
-    let gap = if act.is_some() { p.px(8.) } else { 0 };
-    let text_w = (p.px(Style::Message.wide(text)) + p.px(2.)).min((r.width - act_w - gap).max(0));
-    let x = r.x + (r.width - text_w - gap - act_w).max(0) / 2;
-    p.text(Rect { x, width: text_w, ..r }, text, Style::Message, Align::Start, if *warn { c.status[2] } else { c.secondary });
+    let act_gap = if act.is_some() { p.px(14.) } else { 0 };
+    let width = (pad + icon + gap + text_w + act_gap + act_w + pad).min(most);
+    if width < p.px(120.) {
+        return;
+    }
+    let r = Rect { x: middle - width / 2, y: foot - p.px(34.), width, height: p.px(34.) };
+    card::small(r, 17., p.scale, t, &mut *p.marks);
+    p.sized(Rect { x: r.x + pad, width: icon, ..r }, Icon::Mic, 13., if *warn { c.status[2] } else { c.secondary });
+    let words = Rect { x: r.x + pad + icon + gap, width: (r.width - 2 * pad - icon - gap - act_gap - act_w).max(0), ..r };
+    p.text(words, text, Style::Message, Align::Start, if *warn { c.label } else { c.secondary });
     if let Some(act) = act {
-        let b = Rect { x: x + text_w + gap, width: act_w, ..r };
+        let b = Rect { x: words.x + words.width + act_gap, width: act_w, ..r };
         p.text(b, act, Style::Message, Align::Start, if lit { c.label } else { t.accent() });
-        drawn(Hit::Act, b);
+        drawn(Hit::Act, Rect { x: b.x - p.px(6.), width: b.width + p.px(12.), ..r });
     }
 }
 
@@ -139,10 +148,8 @@ pub fn dock(p: &mut Paint<'_, '_>, t: &Theme, card: Rect, top: i32, send: Rect, 
     }
     drawn(Hit::Mic, mic);
     if here && let Some(said) = &look.note {
-        let r = Rect { x: card.x, y: top - p.px(24.), width: card.width, height: p.px(20.) };
         // Over whatever stands there: the feed's last line.
-        p.fill(Rect { x: r.x + p.px(24.), width: r.width - p.px(48.), ..r }, 10., tint(t.background, 0xe6));
-        note(p, t, r, said, look.hover == Some(Hit::Act));
+        note(p, t, card.x + card.width / 2, top - p.px(10.), card.width - p.px(32.), said, look.hover == Some(Hit::Act));
     }
     mic.x
 }
@@ -158,6 +165,13 @@ pub fn terminal(id: u32, pane: Rect, scale: f64, t: &Theme, marks: &mut Vec<Mark
     }
     let mut p = Paint { marks, scale };
     let c = &t.chrome;
+    let Some((_, text, settled)) = listening else {
+        if let Some(said) = said {
+            let (foot, most) = (pane.y + pane.height - p.px(16.), pane.width - p.px(32.));
+            note(&mut p, t, pane.x + pane.width / 2, foot, most, said, look.hover == Some(Hit::Act));
+        }
+        return;
+    };
     let width = pane.width.min(p.px(640.)) - p.px(32.);
     if width < p.px(200.) {
         return;
@@ -166,12 +180,6 @@ pub fn terminal(id: u32, pane: Rect, scale: f64, t: &Theme, marks: &mut Vec<Mark
     let r = Rect { x: pane.x + (pane.width - width) / 2, y: pane.y + pane.height - h - p.px(14.), width, height: h };
     card::small(r, 14., scale, t, &mut *p.marks);
     let inner = Rect { x: r.x + p.px(8.), y: r.y + p.px(6.), width: r.width - p.px(16.), height: r.height - p.px(12.) };
-    let Some((_, text, settled)) = listening else {
-        if let Some(said) = said {
-            note(&mut p, t, inner, said, look.hover == Some(Hit::Act));
-        }
-        return;
-    };
     let cancel = Rect { x: inner.x, width: p.px(32.), ..inner };
     button(&mut p, t, cancel, Icon::Close, look.hover == Some(Hit::Cancel));
     drawn(Hit::Cancel, cancel);

@@ -153,7 +153,10 @@ impl Viewer {
         let at = talking::hit(mouse.x, mouse.y).filter(|_| !self.voice_covered());
         match mouse.kind {
             MouseKind::Moved => {
-                if self.voice.hover(at.map(|(hit, _)| hit)) {
+                let hit = at.map(|(hit, _)| hit);
+                if self.voice.hover(hit) {
+                    let look = talking::look();
+                    view.tool_tip(hit.and_then(|hit| hit.tip(look.listening, look.refused)).as_deref());
                     view.request_frame();
                 }
                 if at.is_some() {
@@ -202,15 +205,21 @@ impl Viewer {
             self.voice_land(view, landing, now);
         }
         for page in self.voice.take_opening() {
-            if self.control {
+            if page == talking::SETTINGS {
+                if self.screen.is_none() {
+                    self.toggle_settings(view);
+                }
+                let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
+                if let Some(card) = &mut self.screen {
+                    card.show_voice(&now, self.size, self.glyphs.scale);
+                }
+            } else if self.control {
                 self.links_opened.push(page.to_owned());
             } else if let Err(reason) = native::open_url(page) {
                 eprintln!("moonship: {reason}");
             }
         }
-        if let Some(after) = self.voice.next_wake(now) {
-            view.waker().wake_after(after + Duration::from_millis(5));
-        }
+        self.voice.schedule(&view.waker(), now);
         self.voice_sync(view);
     }
 
@@ -236,6 +245,18 @@ impl Viewer {
                     Some(index) => {
                         // One line: a Return never goes with it.
                         let line = text.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+                        // A space before it where it would touch a word
+                        // left of the cursor.
+                        let before = self.panes.get(index).map(|pane| {
+                            let live = lock(&pane.live);
+                            let (cursor, rows) = (live.screen.cursor(), usize::from(live.screen.size().1));
+                            if cursor.row >= rows {
+                                return String::new();
+                            }
+                            live.screen.line(cursor.row).get(..cursor.col).map(|cells| cells.iter().map(|cell| live.screen.text(cell)).collect()).unwrap_or_default()
+                        });
+                        let (lead, _) = talking::words::spacing(before.as_deref().unwrap_or_default(), &line, "");
+                        let line = format!("{lead}{line}");
                         self.terminal_paste(view, index, line);
                         true
                     }

@@ -279,7 +279,7 @@ fn voice_line(row: Row, settings: &Settings) -> String {
     match row {
         Row::Voice => format!("Hold {KEY_SHOWN} or click the microphone in a chat, and what you say is written where you type. Heard on this Mac alone; nothing is sent anywhere."),
         Row::Language => match known().keyboard.filter(|_| voice.language == KEYBOARD) {
-            Some(name) => format!("Now {name}. Only languages this Mac recognizes by itself are listed; add one in System Settings, Keyboard, Dictation."),
+            Some(name) => format!("{name} now, from the keyboard. Add languages in System Settings, Keyboard, Dictation."),
             None if voice.language == KEYBOARD => "This Mac recognizes no language of the keyboard by itself. Add one in System Settings, Keyboard, Dictation.".into(),
             None => "Only languages this Mac recognizes by itself are listed. Add one in System Settings, Keyboard, Dictation.".into(),
         },
@@ -287,7 +287,7 @@ fn voice_line(row: Row, settings: &Settings) -> String {
         Row::Sends if voice.sends => "Return is pressed for you once your words are in a chat or on the New Workspace page. Never in a Terminal.".into(),
         Row::Sends => "Your words wait in the field for you to read and send. Return while you talk stops and sends them.".into(),
         Row::Silence if voice.silence == 0 => "Listening goes on until you stop it.".into(),
-        Row::Silence => "When you pressed the key once to talk, listening stops after this long without a word.".into(),
+        Row::Silence => "Talking you started with a press stops after this long without a word. A hold never does.".into(),
         _ => "Names and words to hear as you write them, a comma between each. Project and workspace names are known already.".into(),
     }
 }
@@ -896,6 +896,12 @@ impl SettingsScreen {
         let (top, bottom) = (form.view.y + (8. * scale) as i32, form.view.y + form.view.height - (12. * scale) as i32);
         let by = if r.y < top { r.y - top } else if r.y + r.height > bottom { r.y + r.height - bottom } else { 0 };
         self.top = f64::from((form.scrolled + by).clamp(0, form.most)) / scale;
+    }
+
+    /// Shows talking's rows, the keyboard at its language.
+    pub fn show_voice(&mut self, now: &Now, size: (usize, usize), scale: f64) {
+        self.focus = Some(Part::Language);
+        self.reveal(now, size, scale);
     }
 
     /// Opens a field to be typed in, all it says selected.

@@ -70,9 +70,9 @@ impl KeyMode {
     /// What it does, in a sentence.
     pub fn line(self) -> &'static str {
         match self {
-            KeyMode::PressOrHold => "Hold the key while you talk, or press it once to start and again to stop.",
-            KeyMode::Hold => "Talk while you hold the key; letting go stops.",
-            KeyMode::Press => "Press the key to start talking and again to stop.",
+            KeyMode::PressOrHold => "Hold ⇧⌘Space while you talk, or press it once to start and again to stop.",
+            KeyMode::Hold => "Talk while you hold ⇧⌘Space; letting go stops.",
+            KeyMode::Press => "Press ⇧⌘Space to start talking and again to stop.",
         }
     }
 }
@@ -204,6 +204,8 @@ pub const KEY_HELD: usize = modifiers::SHIFT | modifiers::COMMAND;
 /// The key as the menus and the hints write it.
 pub const KEY_SHOWN: &str = "⇧⌘Space";
 
+/// How long a bar of the meter stands for.
+const BAR: Duration = Duration::from_millis(50);
 /// A press shorter than this talks until pressed again; a longer one was
 /// held, and letting go stops (T3 Code's and Orca's 300 ms).
 const HOLD: Duration = Duration::from_millis(300);
@@ -271,6 +273,18 @@ pub enum Hit {
 }
 
 impl Hit {
+    /// What the pointer's tip says of it, as talking is.
+    pub fn tip(self, listening: bool, refused: bool) -> Option<String> {
+        Some(match self {
+            Hit::Mic if listening => format!("Stop and keep what you said ({KEY_SHOWN})"),
+            Hit::Mic if refused => "Allow the microphone in System Settings".to_owned(),
+            Hit::Mic => format!("Talk instead of typing ({KEY_SHOWN})"),
+            Hit::Cancel => "Throw away what you said (Esc)".to_owned(),
+            Hit::Done => format!("Stop and keep what you said ({KEY_SHOWN})"),
+            Hit::Act => return None,
+        })
+    }
+
     pub fn word(self) -> &'static str {
         match self {
             Hit::Mic => "mic",
@@ -297,6 +311,9 @@ pub struct Note {
 const PRIVACY_MICROPHONE: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 const PRIVACY_SPEECH: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition";
 const DICTATION: &str = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension";
+const SOUND: &str = "x-apple.systempreferences:com.apple.Sound-Settings.extension";
+/// Not a page of System Settings: Moonship's own, at talking's rows.
+pub const SETTINGS: &str = "moonship:settings/voice";
 
 /// Listening, into one place.
 struct Session {
@@ -316,6 +333,10 @@ struct Session {
     then_return: bool,
     /// When words last came or changed.
     changed: Option<Instant>,
+    /// When the microphone's level last changed, and the time of the
+    /// meter's last bar.
+    leveled: Instant,
+    bar_at: Instant,
     /// The recognizer said the last of what it heard; or why it stopped.
     ended: bool,
     failure: Option<Failure>,
@@ -440,11 +461,16 @@ pub struct Voice {
     pub titled: Option<(bool, &'static str)>,
     /// The control the mouse went down on.
     pub pressed: Option<Hit>,
+    /// What macOS lets Moonship do as last asked, and when: a frame does
+    /// not ask it each time.
+    access: Option<(Instant, (Access, Access))>,
+    /// When the window is to be woken next for talking.
+    due: Option<Instant>,
 }
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice { ear: None, looked: false, choices: Choices::default(), phase: Phase::Idle, languages: None, reading: None, note: None, hover: None, landing: Vec::new(), opening: Vec::new(), keyboard: None, shown: None, titled: None, pressed: None }
+        Voice { ear: None, looked: false, choices: Choices::default(), phase: Phase::Idle, languages: None, reading: None, note: None, hover: None, landing: Vec::new(), opening: Vec::new(), keyboard: None, shown: None, titled: None, pressed: None, access: None, due: None }
     }
 }
 
@@ -573,20 +599,22 @@ impl Voice {
             return;
         }
         self.note = None;
-        let Some(ear) = &mut self.ear else { return };
-        let (microphone, recognition) = ear.access();
+        let Some((microphone, recognition)) = self.ear.as_ref().map(|e| e.access()) else { return };
+        self.access = Some((now, (microphone, recognition)));
         match (microphone, recognition) {
             (Access::Refused | Access::Restricted, _) => {
-                let text = if microphone == Access::Restricted { "This Mac does not let apps use the microphone." } else { "Moonship may not use the microphone. Allow it in System Settings, then talk again." };
+                let text = if microphone == Access::Restricted { "This Mac does not let apps use the microphone." } else { "Moonship may not use the microphone." };
                 self.say(text, true, (microphone == Access::Refused).then_some(("Open System Settings", PRIVACY_MICROPHONE)), Some(target), now);
             }
             (Access::Allowed, Access::Refused | Access::Restricted) => {
-                let text = if recognition == Access::Restricted { "This Mac does not let apps recognize speech." } else { "Moonship may not recognize speech. Allow it in System Settings, then talk again." };
+                let text = if recognition == Access::Restricted { "This Mac does not let apps recognize speech." } else { "Moonship may not recognize speech." };
                 self.say(text, true, (recognition == Access::Refused).then_some(("Open System Settings", PRIVACY_SPEECH)), Some(target), now);
             }
             (Access::Allowed, Access::Allowed) => self.listen(target, held, names, waker, now),
             _ => {
-                ear.ask(waker);
+                if let Some(ear) = &mut self.ear {
+                    ear.ask(waker);
+                }
                 self.phase = Phase::Asking(target);
             }
         }
@@ -623,10 +651,12 @@ impl Voice {
                     held: held.then_some(now),
                     then_return: false,
                     changed: None,
+                    leveled: now,
+                    bar_at: now,
                     ended: false,
                     failure: None,
                 });
-                waker.wake_after(Duration::from_millis(50));
+                self.tick(waker, Duration::from_millis(50), now);
             }
             Err(failure) => {
                 let name = self.name_of(&language);
@@ -637,15 +667,9 @@ impl Voice {
 
     fn fail(&mut self, failure: Failure, language: &str, target: Option<Target>, now: Instant) {
         match failure {
-            Failure::Language(_) => self.say(
-                format!("This Mac does not recognize {language} by itself. Add it in System Settings, Keyboard, Dictation, or choose another language in Settings."),
-                true,
-                Some(("Open Keyboard Settings", DICTATION)),
-                target,
-                now,
-            ),
-            Failure::Unavailable => self.say("Speech recognition is not available now. Dictation may be off in System Settings, Keyboard.", true, Some(("Open Keyboard Settings", DICTATION)), target, now),
-            Failure::Microphone => self.say("No microphone gives sound. Check the input in System Settings, Sound.", true, None, target, now),
+            Failure::Language(_) => self.say(format!("Add {language} to Dictation to talk in it on this Mac."), true, Some(("Open Keyboard Settings", DICTATION)), target, now),
+            Failure::Unavailable => self.say("Speech recognition is off. Turn on Dictation to talk.", true, Some(("Open Keyboard Settings", DICTATION)), target, now),
+            Failure::Microphone => self.say("No sound comes from the microphone.", true, Some(("Open Sound Settings", SOUND)), target, now),
             Failure::NoSpeech => self.say("Nothing heard.", false, None, target, now),
             Failure::Other(why) => self.say(format!("Listening stopped: {why}"), true, None, target, now),
         }
@@ -684,8 +708,11 @@ impl Voice {
         if text.trim().is_empty() {
             let spoke = s.meter.spoke.is_some();
             let name = self.name_of(&s.language);
-            let text = if spoke { format!("Heard sound but no words in {name}. Is that the language you spoke?") } else { "Nothing heard.".to_owned() };
-            self.say(text, spoke, None, Some(s.target), now);
+            if spoke {
+                self.say(format!("Heard sound but no words in {name}."), true, Some(("Choose Language", SETTINGS)), Some(s.target), now);
+            } else {
+                self.say("Nothing heard.", false, None, Some(s.target), now);
+            }
             return;
         }
         let then_return = s.then_return || self.choices.sends && s.target.sends();
@@ -696,6 +723,9 @@ impl Voice {
     /// end. Whether anything changed to draw.
     pub fn wake(&mut self, waker: &Waker, names: &[String], now: Instant) -> bool {
         let mut changed = false;
+        if self.due.is_some_and(|due| due <= now) {
+            self.due = None;
+        }
         if let Some(reading) = &self.reading {
             match reading.try_recv() {
                 Ok(list) => (self.languages, self.reading, self.keyboard, changed) = (Some(list), None, None, true),
@@ -747,9 +777,9 @@ impl Voice {
                     }
                     Some(End::Fail(failure)) => {
                         let (target, name) = (s.target.clone(), self.name_of(&s.language));
-                        let had = !s.heard().trim().is_empty();
+                        // What was heard lands; nothing heard, landing says so.
                         self.land(s, now);
-                        if !had || failure != Failure::NoSpeech {
+                        if failure != Failure::NoSpeech {
                             self.fail(failure, &name, Some(target), now);
                         }
                     }
@@ -762,7 +792,7 @@ impl Voice {
                 if failed || now.saturating_duration_since(since) >= LAST_WORDS {
                     self.land(s, now);
                 } else {
-                    waker.wake_after(Duration::from_millis(100));
+                    self.tick(waker, Duration::from_millis(100), now);
                     self.phase = Phase::Finishing(s, since);
                 }
                 changed = true;
@@ -797,11 +827,22 @@ impl Voice {
                 Heard::Failed(failure) => s.failure = Some(failure),
             }
         }
+        // A bar for each twentieth of a second gone, of the level last
+        // heard: none heard for a while, nothing.
         let (rms, peak, moments) = s.hearing.level();
         if moments != s.moments {
-            s.moments = moments;
+            (s.moments, s.leveled) = (moments, now);
+        }
+        let (rms, peak) = if now.saturating_duration_since(s.leveled) > Duration::from_millis(300) { (0., 0.) } else { (rms, peak) };
+        let mut bars = 0;
+        while now.saturating_duration_since(s.bar_at) >= BAR && bars < words::BARS {
             s.meter.hear(rms, peak, now);
+            s.bar_at += BAR;
+            bars += 1;
             changed = true;
+        }
+        if bars == words::BARS {
+            s.bar_at = now;
         }
         changed
     }
@@ -834,7 +875,7 @@ impl Voice {
             return Some(End::Finish(Some(format!("Stopped after {} seconds of silence.", self.choices.silence))));
         }
         // Drawn on: the meter moves and the time goes on.
-        waker.wake_after(Duration::from_millis(50));
+        self.tick(waker, BAR, now);
         None
     }
 
@@ -954,7 +995,7 @@ impl Voice {
             Hit::Mic => {
                 self.press(front, names, waker, now);
                 // Refused: the microphone opens where it is allowed.
-                if let Some((_, page)) = self.note.as_ref().filter(|n| n.warn).and_then(|n| n.act).filter(|(_, page)| *page != DICTATION) {
+                if let Some((_, page)) = self.note.as_ref().filter(|n| n.warn).and_then(|n| n.act).filter(|(_, page)| [PRIVACY_MICROPHONE, PRIVACY_SPEECH].contains(page)) {
                     self.opening.push(page);
                 }
             }
@@ -985,7 +1026,10 @@ impl Voice {
             let languages = self.languages.clone();
             KNOWN.with(|k| *k.borrow_mut() = Known { possible, keyboard, languages });
         }
-        let refused = self.ear.as_ref().is_some_and(|e| matches!(e.access(), (Access::Refused, _) | (_, Access::Refused)));
+        if self.ear.is_some() && self.access.is_none_or(|(at, _)| now.saturating_duration_since(at) >= Duration::from_secs(2)) {
+            self.access = self.ear.as_ref().map(|e| (now, e.access()));
+        }
+        let refused = self.access.is_some_and(|(_, access)| matches!(access, (Access::Refused, _) | (_, Access::Refused)));
         let mut look = Look { offered: self.offered(), refused, hover: self.hover, ..Look::default() };
         match &self.phase {
             Phase::Idle => {}
@@ -1012,7 +1056,7 @@ impl Voice {
             };
         }
         if matches!(self.phase, Phase::Asking(_)) && look.note.is_none() {
-            look.note = Some(("Answer macOS's question to let Moonship hear you.".into(), false, None));
+            look.note = Some(("macOS asks whether Moonship may hear you.".into(), false, None));
             look.note_terminal = match self.target() {
                 Some(Target::Terminal(_, id)) => Some(*id),
                 _ => None,
@@ -1022,8 +1066,27 @@ impl Voice {
         look
     }
 
+    /// Wakes the window `after` from now, unless a wake is already due by
+    /// then: one wake at a time, never one for each that came.
+    fn tick(&mut self, waker: &Waker, after: Duration, now: Instant) {
+        let at = now + after;
+        if self.due.is_some_and(|due| due > now && due <= at) {
+            return;
+        }
+        self.due = Some(at);
+        waker.wake_after(after + Duration::from_millis(2));
+    }
+
+    /// Wakes the window when talking next needs it: a note goes, a word
+    /// settles.
+    pub fn schedule(&mut self, waker: &Waker, now: Instant) {
+        if let Some(after) = self.next_wake(now) {
+            self.tick(waker, after, now);
+        }
+    }
+
     /// When the window should look again: a note goes, a word settles.
-    pub fn next_wake(&self, now: Instant) -> Option<Duration> {
+    fn next_wake(&self, now: Instant) -> Option<Duration> {
         let note = self.note.as_ref().map(|n| n.until.saturating_duration_since(now));
         let settle = match &self.phase {
             Phase::Listening(s) => s.settling.next(now),
@@ -1051,12 +1114,16 @@ impl Voice {
         let heard = match &self.phase {
             Phase::Listening(s) | Phase::Finishing(s, _) => {
                 let text = words::cleaned(&s.heard(), &s.language, &[]);
-                let settled = settled_of(s, &text, now).min(text.len());
+                let settled = if matches!(self.phase, Phase::Finishing(..)) { text.len() } else { settled_of(s, &text, now).min(text.len()) };
                 format!("{} | {} | {}{}", s.language, s.held.map_or("pressed", |_| "held"), text.get(..settled).unwrap_or_default(), text.get(settled..).map(|rest| format!("[{rest}]")).unwrap_or_default())
             }
             _ => String::new(),
         };
         let _ = writeln!(out, "voice {} 0 0 0 0 {target} {heard}", self.phase_word());
+        if let Phase::Listening(s) = &self.phase {
+            let bars: Vec<String> = s.meter.bars.iter().map(|b| format!("{:.0}", b * 100.)).collect();
+            let _ = writeln!(out, "voice-level 0 0 0 0 {}", bars.join(" "));
+        }
         for (hit, r) in hits() {
             let _ = writeln!(out, "voice-{} {} {} {} {}", hit.word(), r.x, r.y, r.width, r.height);
         }

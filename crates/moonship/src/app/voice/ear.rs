@@ -352,14 +352,16 @@ impl Script {
         read(&std::fs::read_to_string(&self.path).unwrap_or_default())
     }
 
+    /// One answer: what the script says, as if changed in System Settings;
+    /// or, where it says the person is asked, what they answered.
     fn one(&self, which: usize, said: Option<&str>) -> Access {
-        if let Some((at, access)) = self.answered[which] {
-            return if Instant::now() >= at { access } else { Access::Asking };
-        }
         match said.unwrap_or("allowed") {
             "refused" => Access::Refused,
             "restricted" => Access::Restricted,
-            "ask-allow" | "ask-refuse" => Access::NotAsked,
+            "ask-allow" | "ask-refuse" => match self.answered[which] {
+                Some((at, access)) => if Instant::now() >= at { access } else { Access::Asking },
+                None => Access::NotAsked,
+            },
             _ => Access::Allowed,
         }
     }
@@ -431,8 +433,8 @@ impl Hearing for Played {
         let now = Instant::now();
         let mut out = Vec::new();
         while !self.ended && self.finished.is_none() && let Some((at, step)) = self.steps.get(self.at) {
+            // Played as the window looks: it looks often while listening.
             if self.began + *at > now {
-                self.waker.wake_after((self.began + *at).saturating_duration_since(now));
                 break;
             }
             self.at += 1;
@@ -458,13 +460,10 @@ impl Hearing for Played {
         }
         if let Some(at) = self.finished
             && !self.ended
+            && now >= at
         {
-            if now >= at {
-                self.ended = true;
-                out.push(Heard::Words { text: std::mem::take(&mut self.heard), last: true });
-            } else {
-                self.waker.wake_after(at.saturating_duration_since(now));
-            }
+            self.ended = true;
+            out.push(Heard::Words { text: std::mem::take(&mut self.heard), last: true });
         }
         // A moment passes for the meter, as a microphone's do.
         if self.finished.is_none() && !self.stopped {
