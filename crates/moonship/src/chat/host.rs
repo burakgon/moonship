@@ -286,7 +286,7 @@ fn identity(path: &Path) -> Option<u64> {
 }
 
 impl Host {
-    pub fn new(talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, raw: Option<sys::RawMode>) -> Result<Host, String> {
+    pub fn new(mut talk: Talk, driver: Box<dyn Driver>, show: Show, listener: UnixListener, path: PathBuf, raw: Option<sys::RawMode>) -> Result<Host, String> {
         let interactive = raw.is_some();
         let kq = Kqueue::new().map_err(|e| e.to_string())?;
         kq.change(listener.as_raw_fd() as usize, sys::EVFILT_READ, sys::EV_ADD, 0).map_err(|e| e.to_string())?;
@@ -299,7 +299,7 @@ impl Host {
         let exe = std::env::current_exe().ok().and_then(|path| Some((identity(&path)?, path))).map(|(id, path)| (path, id));
         // One that was killed here had no time to take back what it said.
         let _ = std::fs::remove_file(session_path(&path));
-        let taking = takeback::Taking::new(&talk, driver.as_ref());
+        let taking = takeback::Taking::new(&mut talk, driver.as_ref());
         Ok(Host {
             taking,
             talk,
@@ -529,7 +529,17 @@ impl Host {
                     // reset is off for the turn its plan stopped.
                     let unread = items.iter().any(|item| item.flag("unread"));
                     items.retain(|item| !item.flag("unread"));
+                    // Turns that came in whole, begun in the Terminal form
+                    // shown last and ended there (0.29): not one of a
+                    // conversation shown from its start.
+                    let shown = self.front_begun.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map(|at| at.as_millis() as f64);
+                    let typed: Vec<String> = items
+                        .iter()
+                        .filter(|i| i.str("kind") == Some("turn") && i.get("end").is_some() && shown.is_some_and(|shown| i.num("began").is_some_and(|began| began >= shown)))
+                        .filter_map(|i| i.str("id").map(str::to_owned))
+                        .collect();
                     self.talk.import(items);
+                    self.typed(&typed);
                     if unread {
                         self.talk.going_unread();
                     }

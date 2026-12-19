@@ -312,8 +312,13 @@ impl Talk {
         } else {
             format!("This turn could not be recorded, so it cannot be taken back: {why}{stop}")
         };
-        // In its own turn, also where the next one runs by now.
-        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text));
+        // In its own turn, also where the next one runs by now; why its
+        // beginning was not, for the question before going back (0.29).
+        let mut note = J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text);
+        if !end {
+            note.set("why", format!("{why}{stop}"));
+        }
+        self.put(note);
     }
 
     /// Says once that this conversation's turns cannot be taken back with

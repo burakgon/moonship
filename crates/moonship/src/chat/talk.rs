@@ -171,6 +171,10 @@ pub struct Talk {
     /// for the chat to go on in the conversation its Terminal form held.
     sent_count: u64,
     taking_up: bool,
+    /// Whether the folder is in a Git repository, as found at the start:
+    /// told in the hello where it is not, for a window to say why no
+    /// checkpoint was kept (0.29).
+    pub outside_git: bool,
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
@@ -306,6 +310,7 @@ impl Talk {
             going: going_on::GoingOn::default(),
             sent_count: 0,
             taking_up: false,
+            outside_git: false,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -1281,6 +1286,11 @@ impl Talk {
             {
                 head.set("draft", draft);
             }
+        }
+        // No checkpoint is kept outside Git: said, for the window to tell
+        // why (0.29).
+        if self.outside_git {
+            head.set("git", false);
         }
         let mut lines = vec![head.text()];
         let items: Vec<J> = match since {

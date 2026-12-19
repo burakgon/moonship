@@ -265,6 +265,25 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
     }
 }
 
+/// Why the files of `turn` cannot be taken back where no checkpoint of
+/// before it was kept: as the note under it says, or the conversation's,
+/// or, where its program told that the folder is in no Git repository,
+/// that. Never a reason not known to be the one.
+fn unkept(conv: &Conversation, turn: Option<&Item>) -> String {
+    const NONE: &str = "The files cannot be taken back: no checkpoint of them was kept when it was sent.";
+    let noted = turn.and_then(|turn| conv.get(&format!("unrecorded-{}", turn.id))).and_then(|note| note.j.str("why")).filter(|why| !why.trim().is_empty());
+    if let Some(why) = noted {
+        return format!("The files cannot be taken back: {}", why.trim());
+    }
+    if let Some(off) = conv.get("checkpoints-off").map(|note| note.str("text")).filter(|text| !text.is_empty()) {
+        return off.to_owned();
+    }
+    if conv.hello.get("git") == Some(&J::Bool(false)) {
+        return format!("{NONE} A checkpoint needs the folder to be in a Git repository.");
+    }
+    NONE.to_owned()
+}
+
 /// What the window asks before going back to a message, as the chat knows
 /// it now.
 pub struct Edit {
@@ -298,11 +317,12 @@ impl super::Talks {
         let here = folder(talk);
         let within = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"));
         let busy = talks.iter().any(|other| other.terminal != terminal && other.route.same(route) && other.conv.running().is_some() && !here.is_empty() && within(&folder(other), &here));
-        let checkpoint = turn_after(&talk.conv, message).and_then(|turn| turn.j.get(CHECKPOINT)?.str("before").map(str::to_owned));
+        let turn = turn_after(&talk.conv, message);
+        let checkpoint = turn.and_then(|turn| turn.j.get(CHECKPOINT)?.str("before").map(str::to_owned));
         let files = match checkpoint {
             _ if busy => Err("Another chat works in this folder now: the files can be taken back once it stops.".to_owned()),
             Some(_) => Ok(()),
-            None => Err("The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository.".to_owned()),
+            None => Err(unkept(&talk.conv, turn)),
         };
         Some(Edit { words, files })
     }

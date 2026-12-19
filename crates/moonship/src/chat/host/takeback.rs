@@ -58,9 +58,12 @@ pub(super) struct Taking {
 const SLOW_REST: Duration = Duration::from_secs(5 * 60);
 
 impl Taking {
-    pub(super) fn new(talk: &Talk, driver: &dyn Driver) -> Taking {
+    pub(super) fn new(talk: &mut Talk, driver: &dyn Driver) -> Taking {
         let keeps = !driver.follows() && !talk.head.flag("play") && std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_none();
-        let folder = talk.head.str("folder").unwrap_or_default();
+        let folder = talk.head.str("folder").unwrap_or_default().to_owned();
+        // As the checkpoints' thread tells a folder in Git, without Git.
+        talk.outside_git = !folder.is_empty() && !std::path::Path::new(&folder).ancestors().any(|f| f.join(".git").symlink_metadata().is_ok());
+        let folder = folder.as_str();
         // The files as they are first, to tell whether they changed before
         // a turn whose files are kept only once it began.
         let mut turns = (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, folder));
@@ -290,6 +293,26 @@ impl Host {
             self.taking.gate = None;
             self.talk.open_gate(self.driver.as_mut());
         }
+    }
+
+    /// Turns read back from the Terminal form, which came in whole: begun
+    /// and ended in the agent's own program there, where no checkpoint of
+    /// their files was kept as they began. Each that has none says why
+    /// under it; the files are kept as they are now, for a turn begun later
+    /// to tell whether they changed since.
+    pub(super) fn typed(&mut self, turns: &[String]) {
+        // Where none is kept at all, that is the reason, said as such.
+        let Some(kept) = self.taking.turns.as_mut().filter(|kept| kept.off().is_none()) else { return };
+        if turns.is_empty() || self.talk.outside_git {
+            return;
+        }
+        for turn in turns {
+            let before = self.talk.item(turn).is_some_and(|item| item.get(crate::chat::talk::CHECKPOINT).and_then(|c| c.str("before")).is_some());
+            if !before {
+                self.talk.unrecorded(turn, crate::chat::turns::TYPED, false);
+            }
+        }
+        kept.quiet();
     }
 
     /// Files were taken back for a request that waited: the conversation
