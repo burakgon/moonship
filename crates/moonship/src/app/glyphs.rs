@@ -513,7 +513,9 @@ impl Glyphs {
         ends.into_iter().rev().find_map(|end| {
             let kept = text[..end].trim_end_matches([' ', ',', ';', ':', '·', '-', '(']);
             let cut = format!("{kept}…");
-            (!kept.is_empty() && self.whole(&cut, style)? <= room).then_some(cut)
+            // Measured without keeping it: the words tried are not kept.
+            let wide = self.ui_font(style)?.line(&cut)?.bounds().0;
+            (!kept.is_empty() && wide <= room).then_some(cut)
         })
     }
 

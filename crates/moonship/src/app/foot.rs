@@ -289,7 +289,7 @@ impl Foot {
         let (width, height) = (size.0 as i32, size.1 as i32);
         let bar = Rect { x: 0, y: (height - px(HEIGHT)).max(0), width, height: px(HEIGHT).min(height) };
         let square = px(SQUARE);
-        let y = bar.y + (bar.height - square) / 2 + px(0.5);
+        let y = bar.y + (bar.height - square) / 2;
         let mut laid = Laid { bar, usage: None, chips: Vec::new(), more: None, updates: None, servers: None, awake: None };
         let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
         let number = |text: &str| (Style::Figure.wide(text) * scale).ceil() as i32;
@@ -399,8 +399,9 @@ impl Foot {
         let mut p = Paint { marks, scale };
         let quiet = |piece: Piece| if over == Some(piece) { c.label } else { c.secondary };
         let [r, g, b] = c.window;
+        // The window's own colour, painted: nothing shows through it, and
+        // the rule over it parts it from what is above.
         p.marks.push(super::card::filled(laid.bar, 0., scale, [r, g, b, 255]));
-        p.marks.push(super::card::filled(laid.bar, 0., scale, c.tab));
         p.marks.push(super::card::filled(Rect { height: p.px(1.).max(1), ..laid.bar }, 0., scale, c.edge));
         if let Some(r) = laid.usage {
             if over == Some(Piece::Usage) {
@@ -502,7 +503,7 @@ impl Foot {
             let _ = writeln!(out, "foot-servers servers {r} {}", self.servers_word());
         }
         if let Some(r) = laid.awake {
-            let _ = writeln!(out, "foot-awake awake {r} {} {AWAKE}", if self.awake_here() { "button" } else { "sign" });
+            let _ = writeln!(out, "foot-awake awake {r} {}", if self.awake_here() { "button" } else { "sign" });
         }
     }
 }
@@ -845,7 +846,7 @@ mod tests {
         assert_eq!(foot.tip(Piece::Awake).unwrap(), "Kept awake while agents work");
         let mut said = String::new();
         foot.describe(&mut said);
-        assert!(said.contains(&format!("\nfoot-servers servers {servers} 2 servers\nfoot-awake awake {cup} button Kept awake\n")), "{said}");
+        assert!(said.contains(&format!("\nfoot-servers servers {servers} 2 servers\nfoot-awake awake {cup} button\n")), "{said}");
         // Another computer in front: none of this one's servers, and its cup
         // a sign that says whose it is.
         foot.tell("studio", Vec::new());
@@ -857,7 +858,7 @@ mod tests {
         foot.lay_out((1000, 800), 1., Some(284));
         let mut said = String::new();
         foot.describe(&mut said);
-        assert!(said.contains(" 1 server\nfoot-awake awake ") && said.ends_with(" sign Kept awake\n"), "{said}");
+        assert!(said.contains(" 1 server\nfoot-awake awake ") && said.ends_with(" sign\n"), "{said}");
         // Not kept awake: the servers stand at the end.
         foot.tell_end(None, None);
         foot.lay_out((1000, 800), 1., Some(284));

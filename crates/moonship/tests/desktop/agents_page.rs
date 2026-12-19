@@ -493,7 +493,7 @@ fn a_reading_two_profiles_share_is_one_chip_and_one_block_and_each_keeps_its_row
     read_lab(&mut app);
     let chips: Vec<String> = lines(&mut app, "foot-plan ").into_iter().map(|line| line.split(' ').nth(1).unwrap_or_default().to_owned()).collect();
     assert_eq!(chips, ["local.claude", "local.claude@work", "local.codex"], "{}", app.scene());
-    reads(&mut app, "foot-plan local.claude@work ", " Work 81%");
+    reads(&mut app, "foot-plan local.claude@work ", " Work 81% left");
     app.click("foot-plan local.claude@work");
     see(&mut app, "\nusage popover ");
     let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| line.split(' ').nth(1).unwrap_or_default().to_owned()).collect();

@@ -128,14 +128,16 @@ fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
 }
 
 #[test]
-fn each_button_of_the_foot_opens_its_page_and_closes_it_again() {
+fn each_named_row_under_the_list_opens_its_page_lit_and_esc_closes_it() {
     let host = Client::new();
     orbit(&host);
     let mut app = window(&host);
     for (button, page) in [("button issues", "\nissues page "), ("button tasks", "\ntasks page ")] {
         app.click(button);
         see(&mut app, page);
-        app.click(button);
+        // The row of the page open is lit (0.30).
+        assert!(app.scene().lines().any(|line| line.starts_with(&format!("{button} ")) && line.contains(" lit")), "{}", app.scene());
+        app.ask("key down 35 0 1b 1b 1b"); // Esc
         until(|| !app.scene().contains(page));
     }
 }

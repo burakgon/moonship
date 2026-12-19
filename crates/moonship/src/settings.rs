@@ -411,11 +411,14 @@ impl fmt::Display for Settings {
         writeln!(f, "chat-width = {}", chat_width_name(self.chat_width))?;
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
-        writeln!(f, "sidebar-rows = {}", sidebar_rows_value(self.sidebar_rows))?;
         write!(f, "{}", self.rings)?;
         // Talking is a Mac's alone: a Linux file does not offer it.
         if cfg!(target_os = "macos") {
             write!(f, "{}", self.voice)?;
+        }
+        // The rows under the list are told only where some are hidden.
+        if self.sidebar_rows != [true; 3] {
+            writeln!(f, "sidebar-rows = {}", sidebar_rows_value(self.sidebar_rows))?;
         }
         // Keys are told only where they are not Moonship's own.
         if self.ghostty_keys {

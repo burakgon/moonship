@@ -221,13 +221,13 @@ fn a_computer_brought_in_front_shows_its_plans_in_place_of_those_of_the_one_befo
     let mut app = window(&pair.here, true);
     until(|| app.row("studio.Orbit").is_some());
     let shown = |app: &mut App| chips(app).into_iter().map(|(id, _, words)| format!("{id} {words}")).collect::<Vec<_>>();
-    until(|| shown(&mut app) == ["local.claude@work plain Work 81%"]);
+    until(|| shown(&mut app) == ["local.claude@work plain Work 81% left"]);
     app.click("workspace studio.Orbit");
     see(&mut app, "active-computer studio ");
-    until(|| shown(&mut app) == ["studio.claude@lab waiting Lab 12%"]);
+    until(|| shown(&mut app) == ["studio.claude@lab waiting Lab 12% left"]);
     app.click("workspace local.Orbit");
     see(&mut app, "active-computer local ");
-    until(|| shown(&mut app) == ["local.claude@work plain Work 81%"]);
+    until(|| shown(&mut app) == ["local.claude@work plain Work 81% left"]);
     // Each was asked once: back within five minutes, what was read stands.
     assert_eq!((asked(&pair.here), asked(&pair.there)), (1, 1));
 }
@@ -311,12 +311,12 @@ fn this_computer_kept_awake_shows_a_cup_whose_menu_turns_it_off() {
     let mut app = window(&host, true);
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert!(cup(&mut app).is_none() && held().is_empty(), "{}", app.scene());
-    // An agent at work: the Core holds, and the cup says so, a button at
-    // the bar's end, its mark 12 points before the window's edge.
+    // An agent at work: the Core holds, and the bar says so, a button at
+    // its end, its words 12 points before the window's edge.
     let agent = host.ok(&["open", "--", "sh", "-c", WORKS]).trim().to_owned();
     until(|| cup(&mut app).is_some());
     let (rect, kind) = cup(&mut app).unwrap();
-    assert_eq!((kind.as_str(), rect[0] + rect[2] - 10, rect[1], rect[3]), ("button", 2560 - 24, 1544, 52));
+    assert_eq!((kind.as_str(), rect[0] + rect[2] - 14, rect[1], rect[3]), ("button", 2560 - 24, 1544, 52));
     until(|| held().len() == 1);
     let hold = held()[0].clone();
     assert_eq!(tip_of(&mut app, rect), "Kept awake while agents work");
