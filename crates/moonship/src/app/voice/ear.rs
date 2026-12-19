@@ -81,8 +81,9 @@ pub trait Ear {
     fn listen(&mut self, how: How<'_>, microphone: Option<&str>, waker: &Waker) -> Result<Box<dyn Hearing>, Failure>;
     /// Whether it recognizes by itself here (the Mac's own recognizer).
     fn recognizes(&self) -> bool;
-    /// The microphones there are: an id and a name, the system's own first.
-    fn microphones(&self) -> Vec<(String, String)>;
+    /// What lists the microphones there are, an id and a name, the
+    /// system's own first: run beside the window.
+    fn microphones(&self) -> Box<dyn FnOnce() -> Vec<(String, String)> + Send>;
 }
 
 /// What listening is for.
@@ -293,8 +294,8 @@ impl Ear for Mac {
         true
     }
 
-    fn microphones(&self) -> Vec<(String, String)> {
-        desktop::audio::microphones().into_iter().map(|m| (m.id, m.name)).collect()
+    fn microphones(&self) -> Box<dyn FnOnce() -> Vec<(String, String)> + Send> {
+        Box::new(|| desktop::audio::microphones().into_iter().map(|m| (m.id, m.name)).collect())
     }
 }
 
@@ -494,8 +495,9 @@ impl Ear for Script {
         self.said().recognition.as_deref() != Some("none")
     }
 
-    fn microphones(&self) -> Vec<(String, String)> {
-        self.said().microphones.into_iter().map(|m| (m.clone(), m)).collect()
+    fn microphones(&self) -> Box<dyn FnOnce() -> Vec<(String, String)> + Send> {
+        let list: Vec<(String, String)> = self.said().microphones.into_iter().map(|m| (m.clone(), m)).collect();
+        Box::new(move || list)
     }
 }
 

@@ -289,6 +289,10 @@ pub const TABLE: &[Line] = &[
     // disk. Every word of it, listing too.
     line(Request::HEAR_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
     line(Request::HEAR_SOUND_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
+    // Talking heard elsewhere (0.30): who hears, its keys and what it hears
+    // are a person's, every word of it (ADR 0047): a program would spend or
+    // replace their key.
+    line(Request::VOICE_TAG, &[], 0, Need::Person(crate::hearing::CANNOT)),
 ];
 
 const fn line(tag: u8, words: &'static [&'static str], least: usize, need: Need) -> Line {
@@ -358,6 +362,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
         Request::AgentTab(_) => (AGENT_TAB, Vec::new()),
         Request::Hear(words) => (Request::HEAR_TAG, strs(words)),
         Request::HearSound(_) => (Request::HEAR_SOUND_TAG, Vec::new()),
+        Request::Voice { words, .. } => (Request::VOICE_TAG, strs(words)),
         _ => return None,
     })
 }
@@ -701,6 +706,18 @@ mod tests {
 
     // A program in a Terminal hears with no model and downloads none, over
     // a bridge as here: only a person, from the window or a phone, does.
+    #[test]
+    fn a_program_is_refused_every_word_of_talking_heard_elsewhere() {
+        let voice = |w: &[&str], payload: &[u8]| Request::Voice { words: w.iter().map(|word| (*word).to_owned()).collect(), payload: payload.to_vec() };
+        for request in [voice(&["key", "set", "openai"], b"sk-program"), voice(&["key", "remove", "openai"], b""), voice(&["hear", "openai", "gpt-transcribe", "en"], b"RIFF"), voice(&["offers"], b""), voice(&["models", "openai"], b""), voice(&[], b"")] {
+            assert_eq!(need(&request), Need::Person(crate::hearing::CANNOT));
+            let refused = for_program(&request, Who::Program(Some(3))).unwrap_err();
+            assert_eq!(refused, format!("Moonship cannot tell a person from a program inside a Terminal, so nothing there can {}. Use the App, or a shell outside Moonship.", crate::hearing::CANNOT));
+        }
+        // Held whole on the way to another computer, to be read there first.
+        assert!(gated(Request::VOICE_TAG));
+    }
+
     #[test]
     fn a_program_is_refused_every_hearing_request() {
         let hear = |w: &[&str]| Request::Hear(w.iter().map(|word| (*word).to_owned()).collect());

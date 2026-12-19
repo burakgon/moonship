@@ -290,6 +290,13 @@ fn switches(tag: u8, length: usize) -> bool {
 /// The most of one held request: a project's files, and room for a
 /// Helper's environment.
 const HELD_MOST: usize = crate::projects::FILES_LIMIT + (256 << 10);
+/// The most of a held request about talking: a recording, and its words.
+const HELD_VOICE: usize = crate::hearing::MOST + (64 << 10);
+
+/// How many requests about talking this host hears at once: one more is
+/// told it is busy.
+const VOICE_AT_ONCE: usize = 2;
+static VOICE_NOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 impl Gate {
     fn feed(&mut self, bytes: &[u8]) -> Vec<Piece> {
@@ -343,7 +350,7 @@ impl Gate {
             self.after = first && switches(tag, length);
             let head = std::mem::take(&mut self.head);
             if crate::who::gated(tag) {
-                if length > HELD_MOST {
+                if length > if tag == Request::VOICE_TAG { HELD_VOICE } else { HELD_MOST } {
                     pieces.push(Piece::Large);
                     return pieces;
                 }
@@ -1159,11 +1166,22 @@ impl Link<'_> {
                                     self.remove(id, false);
                                     let (read, mut write) = UnixStream::pair()?;
                                     self.add(id, read)?;
-                                    std::thread::spawn(move || {
-                                        use crate::wire::Reply;
+                                    use std::sync::atomic::Ordering;
+                                    use crate::wire::Reply;
+                                    // A few at once: each holds a recording and a service's time.
+                                    if VOICE_NOW.fetch_add(1, Ordering::AcqRel) >= VOICE_AT_ONCE {
+                                        VOICE_NOW.fetch_sub(1, Ordering::AcqRel);
+                                        let _ = write.write_all(&Reply::Failed { reason: "This computer is hearing other recordings: try again in a moment.".into() }.encode());
+                                        return Ok(());
+                                    }
+                                    let spawned = std::thread::Builder::new().name("voice-serve".into()).spawn(move || {
                                         let reply = crate::hearing::serve(&words, &payload).map_or_else(|reason| Reply::Failed { reason }, |text| Reply::Text { text });
                                         let _ = write.write_all(&reply.encode());
+                                        VOICE_NOW.fetch_sub(1, Ordering::AcqRel);
                                     });
+                                    if spawned.is_err() {
+                                        VOICE_NOW.fetch_sub(1, Ordering::AcqRel);
+                                    }
                                     return Ok(());
                                 }
                                 let slow = Some(&frame).filter(|frame| frame.len() <= 512).and_then(|frame| Request::decode(frame));

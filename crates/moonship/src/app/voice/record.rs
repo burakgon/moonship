@@ -159,12 +159,41 @@ impl Ear for Recorders {
 
     /// PulseAudio's and PipeWire's sources that are microphones, not the
     /// sound of a speaker played back.
-    fn microphones(&self) -> Vec<(String, String)> {
+    fn microphones(&self) -> Box<dyn FnOnce() -> Vec<(String, String)> + Send> {
         if matches!(self.program, Program::Alsa | Program::Given(_)) || !on_path("pactl") {
-            return Vec::new();
+            return Box::new(Vec::new);
         }
-        let Ok(out) = Command::new("pactl").args(["list", "sources", "short"]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return Vec::new() };
-        String::from_utf8_lossy(&out.stdout)
+        Box::new(sources)
+    }
+}
+
+/// PulseAudio's or PipeWire's sources, by `pactl`, which is given two
+/// seconds: a sound server that does not answer lists none.
+fn sources() -> Vec<(String, String)> {
+    let Ok(mut child) = Command::new("pactl").args(["list", "sources", "short"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return Vec::new() };
+    let mut out = child.stdout.take();
+    let reading = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(out) = &mut out {
+            let _ = out.read_to_string(&mut text);
+        }
+        text
+    });
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Vec::new();
+            }
+        }
+    }
+    let text = reading.join().unwrap_or_default();
+    {
+        text
             .lines()
             .filter_map(|line| line.split('\t').nth(1))
             .filter(|name| !name.ends_with(".monitor"))

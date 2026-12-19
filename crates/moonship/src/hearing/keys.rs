@@ -60,13 +60,46 @@ pub fn kept_where() -> &'static str {
     if in_keychain() { "kept in this Mac's keychain" } else { "kept in a file only you can read" }
 }
 
-/// The key kept for a service, if one is.
-pub fn get(id: &str) -> Option<String> {
+/// The key kept for a service, if one is; or why the keychain did not
+/// say. Slow where macOS asks the person: never on the window's thread.
+pub fn read(id: &str) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     if in_keychain() {
-        return desktop::keychain::read(SERVICE, id).ok().flatten().and_then(|bytes| String::from_utf8(bytes).ok()).filter(|key| clean(key).is_some());
+        return desktop::keychain::read(SERVICE, id).map(|found| found.and_then(|bytes| String::from_utf8(bytes).ok()).filter(|key| clean(key).is_some()));
     }
-    read_file().into_iter().find(|(of, _)| of == id).map(|(_, key)| key)
+    Ok(read_file().into_iter().find(|(of, _)| of == id).map(|(_, key)| key))
+}
+
+/// The key kept for a service, if one is.
+pub fn get(id: &str) -> Option<String> {
+    read(id).ok().flatten()
+}
+
+/// The account the person's own server's key is kept under, and the one
+/// its address is kept under: the key goes to that address alone.
+const SERVER: &str = "server";
+const SERVER_AT: &str = "server-address";
+
+/// The key of the person's own server, where it was given for `address`:
+/// none where the address in the settings is not the one it was given for.
+pub fn server_key(address: &str) -> Option<String> {
+    let at = get(SERVER_AT)?;
+    if at != address.trim_end_matches('/') {
+        return None;
+    }
+    get(SERVER)
+}
+
+/// Keeps the key of the person's own server, for `address` alone.
+pub fn set_server(address: &str, key: &str) -> Result<(), String> {
+    set(SERVER, key)?;
+    set(SERVER_AT, address.trim_end_matches('/'))
+}
+
+/// Forgets the key of the person's own server, and where it was for.
+pub fn remove_server() -> Result<(), String> {
+    remove(SERVER)?;
+    remove(SERVER_AT)
 }
 
 /// Whether a key is kept for a service.

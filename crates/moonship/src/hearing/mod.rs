@@ -109,7 +109,7 @@ impl Drop for Spare {
 pub fn transcribe(ask: &Ask<'_>, recording: &[u8]) -> Result<String, Fault> {
     let provider = ask.provider;
     let base = base(provider, ask.server).ok_or(Fault::Missing)?;
-    let key = keys::get(provider.id);
+    let key = key_of(provider, ask.server);
     if provider.needs_key && key.is_none() {
         return Err(Fault::Key);
     }
@@ -166,7 +166,7 @@ pub fn transcribe(ask: &Ask<'_>, recording: &[u8]) -> Result<String, Fault> {
 /// where `writing`; each an id and a name.
 pub fn models(provider: &Provider, server: &str, writing: bool) -> Result<Vec<(String, String)>, Fault> {
     let base = base(provider, server).ok_or(Fault::Missing)?;
-    let key = keys::get(provider.id);
+    let key = key_of(provider, server);
     if provider.needs_key && key.is_none() {
         return Err(Fault::Key);
     }
@@ -202,7 +202,7 @@ pub fn models(provider: &Provider, server: &str, writing: bool) -> Result<Vec<(S
 /// say: what it wrote, its wrappers taken off.
 pub fn write(provider: &Provider, server: &str, model: &str, rules: &str, words: &str) -> Result<String, Fault> {
     let base = base(provider, server).ok_or(Fault::Missing)?;
-    let key = keys::get(provider.id);
+    let key = key_of(provider, server);
     if provider.needs_key && key.is_none() {
         return Err(Fault::Key);
     }
@@ -244,6 +244,13 @@ fn unwrapped(text: &str) -> String {
     t.lines().map(str::trim_end).collect::<Vec<_>>().join("\n")
 }
 
+/// What a program in a Terminal is told it cannot do (`who`).
+pub const CANNOT: &str = "choose who hears speech, give or forget its keys, or have speech heard";
+
+/// The most a request about talking may carry: a recording of eight
+/// minutes, and room for its header.
+pub const MOST: usize = 16 << 20;
+
 /// The rules a model tidies dictated words by.
 pub const TIDY_RULES: &str = "You tidy text a person dictated. Fix punctuation, capitals, numbers and lists; follow spoken corrections such as \"scratch that\"; leave out filler words and false starts. Keep their words, their language and their meaning. Add nothing, answer nothing, explain nothing: reply with the tidied text alone.";
 
@@ -253,9 +260,52 @@ pub fn ready(provider: &Provider, server: &str) -> bool {
     if provider.base.is_empty() { providers::root(server).is_some() || stand_in().is_some() } else { !provider.needs_key || keys::has(provider.id) }
 }
 
+/// The key a service is sent: the person's own server's only for the
+/// address it was given for.
+fn key_of(provider: &Provider, server: &str) -> Option<String> {
+    if provider.base.is_empty() { providers::root(server).and_then(|at| keys::server_key(&at)) } else { keys::get(provider.id) }
+}
+
+/// Which services have a key here, and whether the own server's key was
+/// given for another address: read beside the window, the keychain being
+/// one that may ask the person.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Keyed {
+    pub ids: Vec<&'static str>,
+    /// A key of the own server, given for an address the settings no
+    /// longer name.
+    pub moved: bool,
+}
+
+/// Reads which services have a key: slow, never on the window's thread.
+pub fn keyed(server: &str) -> Result<Keyed, String> {
+    let mut ids = Vec::new();
+    for p in providers::ALL.iter().filter(|p| p.needs_key) {
+        if keys::read(p.id)?.is_some() {
+            ids.push(p.id);
+        }
+    }
+    let at = providers::root(server);
+    let server_key = keys::read("server")?.is_some();
+    let saved_at = keys::read("server-address")?;
+    let moved = server_key && at.as_deref().map(|a| a.trim_end_matches('/')) != saved_at.as_deref();
+    if server_key && !moved {
+        ids.push(providers::CUSTOM.id);
+    }
+    Ok(Keyed { ids, moved })
+}
+
+/// Whether a service is ready, from what was read of the keys.
+pub fn ready_with(provider: &Provider, server: &str, keyed: &Keyed) -> bool {
+    if provider.base.is_empty() { providers::root(server).is_some() || stand_in().is_some() } else { !provider.needs_key || keyed.ids.contains(&provider.id) }
+}
+
 /// What this computer answers another about talking (`Request::Voice`):
 /// the words of the wire's request and what came with it.
 pub fn serve(words: &[String], payload: &[u8]) -> Result<String, String> {
+    if payload.len() > MOST {
+        return Err("That recording is longer than eight minutes.".into());
+    }
     let settings = crate::settings::current();
     let choices = &settings.voice;
     let word = |i: usize| words.get(i).map(String::as_str).unwrap_or_default();
@@ -302,7 +352,12 @@ pub fn serve(words: &[String], payload: &[u8]) -> Result<String, String> {
         "key" => {
             let p = provider(word(2))?;
             match word(1) {
+                "set" if p.base.is_empty() => {
+                    let at = providers::root(&choices.server).ok_or("This computer has no address of your own server.")?;
+                    keys::set_server(&at, std::str::from_utf8(payload).map_err(|_| "That is not a key.".to_owned())?).map(|()| "kept".to_owned())
+                }
                 "set" => keys::set(p.id, std::str::from_utf8(payload).map_err(|_| "That is not a key.".to_owned())?).map(|()| "kept".to_owned()),
+                "remove" if p.base.is_empty() => keys::remove_server().map(|()| "removed".to_owned()),
                 "remove" => keys::remove(p.id).map(|()| "removed".to_owned()),
                 other => Err(format!("no key command {other}")),
             }
