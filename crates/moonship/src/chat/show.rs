@@ -109,6 +109,7 @@ impl Show {
                 return;
             }
         }
+        let stop = crate::plan_stop::PlanStop::of_state(state);
         let (status, kind, msg) = match state.str("phase").unwrap_or("quiet") {
             "asking" => {
                 let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };
@@ -121,6 +122,12 @@ impl Show {
             // Quiet, but sub-agents still work in the background: not done.
             _ if state.num("background").is_some_and(|n| n > 0.0) => ("working", "", words.unwrap_or("Sub-agents work in the background").to_owned()),
             _ => match last_end {
+                // A plan's stop stands through a line the person ran after
+                // it (0.29): told as it was once the turn it stopped ended.
+                Some("done" | "stopped") if let Some(stop) = &stop => {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    ("error", "", stop.line(now, &crate::plan_stop::clock(now)))
+                }
                 Some("done") => ("done", "", words.unwrap_or("Done").to_owned()),
                 Some("stopped") => ("done", "", "Stopped".to_owned()),
                 Some("failed" | "unknown") => ("error", "", words.unwrap_or("Failed").to_owned()),
@@ -131,7 +138,7 @@ impl Show {
         let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
         // That its plan stopped it is no failure: told beside the error a
         // reader of before shows as it did (0.29).
-        let plan = match crate::plan_stop::PlanStop::of_state(state) {
+        let plan = match stop {
             Some(stop) if status == "error" => format!(":plan={}", stop.osc()),
             _ => String::new(),
         };
