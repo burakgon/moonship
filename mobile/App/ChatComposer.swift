@@ -132,7 +132,7 @@ struct ChatComposer: View {
     /// One row, "+", the field, the model as its mark and ring, send: a
     /// phone on its side and a short screen, where every line counts. The
     /// field grows with the words; the mode is under "+".
-    private var oneRow: Bool { sizeClass == .compact || fleet.short }
+    private var oneRow: Bool { sizeClass == .compact }
     /// The draft lives with the feed: a card sends it along.
     private var text: String {
         get { feed.draft }
@@ -266,6 +266,9 @@ struct ChatComposer: View {
                         }
                     }
                 }
+                // "Opus 5.5 · High · Ask Before Edits" over an empty field
+                // (0.31): a press opens the pickers; gone while words are written.
+                if !oneRow, text.isEmpty, attached.isEmpty { startsLine }
                 if oneRow {
                     HStack(alignment: .bottom, spacing: 10) {
                         plus
@@ -392,39 +395,20 @@ struct ChatComposer: View {
                 }
             }
         } label: {
-            Image(systemName: "plus").chatFont(size: 17).frame(width: 30, height: 30)
+            // The paperclip and "Attach" (0.31), the symbol alone in a row of one line.
+            HStack(spacing: 5) {
+                Image(systemName: "paperclip").chatFont(size: 16)
+                if !oneRow { Text("Attach").chatFont(size: 14.5) }
+            }
+            .padding(.horizontal, oneRow ? 0 : 4).frame(minWidth: 30, minHeight: 34).contentShape(.rect)
         }
-        .accessibilityLabel("Add")
+        .accessibilityLabel("Attach")
+        .accessibilityIdentifier("chat-attach")
     }
 
     private var row: some View {
         HStack(spacing: 10) {
             plus
-            if let model = shown("model") { modelChip(model) }
-            if let access {
-                Button {
-                    feed.sheet = .access
-                } label: {
-                    ChatAccessLabel(access: access)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("What it may do"))
-                .accessibilityValue(Text(verbatim: access.shown + (access.plan?.on == true ? ", Plan First" : "")))
-                .accessibilityIdentifier("chat-access")
-                .layoutPriority(1)
-            } else if let mode = said("mode"), !mode.isEmpty {
-                // In the room there is: whole, else its short word whole,
-                // else not at all beside the chip ("+" has it too). Never
-                // cut inside a word.
-                ViewThatFits(in: .horizontal) {
-                    modeButton(ChatWords.local(mode), mode: mode)
-                    if let short = ChatModeWord.short(mode) { modeButton(short, mode: mode) }
-                    Color.clear.frame(width: 0, height: 0)
-                }
-                // Offered all the room beside the chip before the space
-                // after it, not a share of it.
-                .layoutPriority(1)
-            }
             Spacer(minLength: 4)
             HStack(spacing: 8) {
                 ChatFullness(feed.state)
@@ -432,6 +416,47 @@ struct ChatComposer: View {
             }
         }
         .foregroundStyle(.primary)
+    }
+
+    /// The model, its effort and what the agent may do, in one thin line:
+    /// the model's part opens its picker, the mode's what it may do.
+    @ViewBuilder private var startsLine: some View {
+        let model = [shown("model"), shown("effort")].compactMap { $0 }.filter { !$0.isEmpty }
+        let mode = access?.shown ?? shown("mode")
+        if !model.isEmpty || !(mode ?? "").isEmpty {
+            HStack(spacing: 6) {
+                Button {
+                    startsWith = true
+                } label: {
+                    HStack(spacing: 6) {
+                        AgentTile(agent: agent, size: 18)
+                        Text(verbatim: model.joined(separator: " · ")).lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Model"))
+                .accessibilityValue(Text(verbatim: model.joined(separator: ", ")))
+                .accessibilityIdentifier("chat-model")
+                if let mode, !mode.isEmpty {
+                    Text(verbatim: "·").foregroundStyle(Ink.tertiary).accessibilityHidden(true)
+                    Button {
+                        if access != nil { feed.sheet = .access } else { options = true }
+                    } label: {
+                        Text(verbatim: mode + (access?.plan?.on == true ? " · " + String(localized: "Plan First") : ""))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("What it may do"))
+                    .accessibilityValue(Text(verbatim: mode))
+                    .accessibilityIdentifier("chat-access")
+                }
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Ink.tertiary)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+            }
+            .chatFont(size: 13.5).foregroundStyle(Ink.secondary)
+            .frame(minHeight: 26)
+        }
     }
 
     /// The chip of the model: the agent's tile, the model, the effort in the
@@ -476,19 +501,50 @@ struct ChatComposer: View {
             .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
             .background(Color.primary, in: .circle)
             .accessibilityIdentifier("chat-stop")
-        } else {
-            Button("Send", systemImage: "arrow.up") { send(after: false) }
-                .labelStyle(.iconOnly).chatFont(size: 15, weight: .semibold)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .frame(width: 36, height: 36).foregroundStyle(Color(rgb: theme.background))
-                .background(empty ? Ink.tertiary : Color.primary, in: .circle)
-                .disabled(empty || sending)
-                .contextMenu {
-                    if working {
-                        Button("Queue", systemImage: "text.append") { send(after: true) }
-                    }
+        } else if working && !oneRow {
+            // While the agent works (0.31): "Send now" goes into its turn,
+            // "Queue" waits for the turn's end; no press and hold.
+            HStack(spacing: 6) {
+                Button("Send now") { send(after: false) }
+                    .chatFont(size: 14.5, weight: .medium).foregroundStyle(.primary)
+                    .padding(.horizontal, 10).frame(minHeight: 36)
+                    .disabled(empty || sending)
+                    .accessibilityIdentifier("chat-send-now")
+                Button {
+                    send(after: true)
+                } label: {
+                    Text("Queue").chatFont(size: 14.5, weight: .semibold)
+                        .padding(.horizontal, 14).frame(minHeight: 36)
+                        .foregroundStyle(Color(rgb: theme.background))
+                        .background(empty ? Ink.tertiary : Color.primary, in: .capsule)
                 }
+                .buttonStyle(.plain)
+                .disabled(empty || sending)
                 .accessibilityIdentifier("chat-send")
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        } else {
+            Button {
+                send(after: false)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.up").chatFont(size: 15, weight: .semibold)
+                    if !oneRow { Text("Send").chatFont(size: 14.5, weight: .semibold) }
+                }
+                .padding(.horizontal, oneRow ? 0 : 14).frame(minWidth: 36, minHeight: 36)
+                .foregroundStyle(Color(rgb: theme.background))
+                .background(empty ? Ink.tertiary : Color.primary, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .disabled(empty || sending)
+            .contextMenu {
+                if working {
+                    Button("Queue", systemImage: "text.append") { send(after: true) }
+                }
+            }
+            .accessibilityLabel("Send")
+            .accessibilityIdentifier("chat-send")
         }
     }
 

@@ -297,57 +297,56 @@ struct ChatQueue: View {
             .background(Ink.working.opacity(0.10), in: .rect(cornerRadius: 12))
     }
 
+    /// A message that waits (0.31): what it waits for, its words, and
+    /// Send now, Edit and Remove in words.
     private func card(_ item: ChatItem, at: Int, of count: Int) -> some View {
         let files = (item["files"]?.array ?? []).count
-        return HStack(spacing: 6) {
-            Button {
-                feed.change(item)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(verbatim: Self.words(item)).chatFont(size: 14.5)
-                        .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                    if files > 0 {
-                        Label("\(files)", systemImage: "paperclip").labelStyle(.titleAndIcon).chatFont(size: 12)
-                            .foregroundStyle(Ink.secondary).fixedSize()
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "clock").chatFont(size: 12)
+                Text(feed.state?.held == nil ? "Waits for the turn's end" : "Waits")
+                    .chatFont(size: 13, weight: .medium)
+                Spacer(minLength: 4)
+                if moves && count > 1 {
+                    Menu {
+                        if at > 0 {
+                            Button("Move Up", systemImage: "arrow.up.to.line") {
+                                feed.ask(["do": "move", "id": item.id, "place": at - 1])
+                            }
+                        }
+                        if at < count - 1 {
+                            Button("Move Down", systemImage: "arrow.down.to.line") {
+                                feed.ask(["do": "move", "id": item.id, "place": at + 1])
+                            }
+                        }
+                    } label: {
+                        Text("Move").chatFont(size: 13).frame(minHeight: 28).contentShape(.rect)
                     }
+                    .accessibilityIdentifier("chat-queue-menu-\(at)")
                 }
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Changes it in the field")
-            if moves {
-                Button("Send Now", systemImage: "arrow.up") { feed.ask(["do": "now", "id": item.id]) }
-                    .labelStyle(.iconOnly).chatFont(size: 13, weight: .semibold)
-                    .frame(width: 30, height: 30).foregroundStyle(Color(rgb: theme.background))
-                    .background(Color.primary, in: .circle)
-                    .accessibilityIdentifier("chat-queue-now-\(at)")
+            .foregroundStyle(Ink.secondary)
+            HStack(spacing: 6) {
+                Text(verbatim: Self.words(item)).chatFont(size: 14.5)
+                    .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                if files > 0 {
+                    Label("\(files)", systemImage: "paperclip").labelStyle(.titleAndIcon).chatFont(size: 12)
+                        .foregroundStyle(Ink.secondary).fixedSize()
+                }
             }
-            Menu {
-                Button("Change", systemImage: "pencil") { feed.change(item) }
+            HStack(spacing: 16) {
                 if moves {
-                    Button("Send Now", systemImage: "arrow.up") { feed.ask(["do": "now", "id": item.id]) }
-                    if at > 0 {
-                        Button("Move Up", systemImage: "arrow.up.to.line") {
-                            feed.ask(["do": "move", "id": item.id, "place": at - 1])
-                        }
-                    }
-                    if at < count - 1 {
-                        Button("Move Down", systemImage: "arrow.down.to.line") {
-                            feed.ask(["do": "move", "id": item.id, "place": at + 1])
-                        }
-                    }
+                    Button("Send now") { feed.ask(["do": "now", "id": item.id]) }
+                        .fontWeight(.semibold).accessibilityIdentifier("chat-queue-now-\(at)")
                 }
-                Button("Take Out", systemImage: "xmark", role: .destructive) {
-                    feed.ask(["do": "drop", "id": item.id])
-                }
-            } label: {
-                Image(systemName: "ellipsis").chatFont(size: 14, weight: .semibold).foregroundStyle(Ink.secondary)
-                    .frame(width: 34, height: 36).contentShape(.rect)
+                Button("Edit") { feed.change(item) }.accessibilityIdentifier("chat-queue-edit-\(at)")
+                Button("Remove") { feed.ask(["do": "drop", "id": item.id]) }
+                    .accessibilityIdentifier("chat-queue-remove-\(at)")
+                Spacer(minLength: 0)
             }
-            .accessibilityLabel("Waiting message")
-            .accessibilityIdentifier("chat-queue-menu-\(at)")
+            .chatFont(size: 14).foregroundStyle(.primary).frame(minHeight: 30)
         }
-        .padding(.leading, 14).padding(.trailing, 6).frame(minHeight: 40)
+        .padding(.horizontal, 14).padding(.vertical, 8)
         .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-queue-card-\(at)")
