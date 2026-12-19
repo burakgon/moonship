@@ -848,8 +848,9 @@ impl Talk {
                     self.composer.keep();
                     return true;
                 }
-                // ⌥↑: the last waiting message comes up to be changed.
-                UP if option && !primary && !shift && self.composer.editing.is_none() && self.composer.menu.is_none() => {
+                // ⌥↑ in an empty field: the last waiting message comes up to
+                // be changed. With words there, it moves the caret as ever.
+                UP if option && !primary && !shift && self.composer.editing.is_none() && self.composer.menu.is_none() && self.composer.empty() => {
                     if let Some((id, _)) = self.queued().last().cloned() {
                         self.edit_queued(&id);
                         self.composer.keep();
