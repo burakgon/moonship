@@ -31,8 +31,15 @@ order can change. Tell us in an
 - A package you build yourself updates by hand.
 - Pull requests and issues need GitHub’s own program, `gh`, signed in on the
   computer that has the project.
-- A checkpoint keeps no ignored files and no file over 10 MB, so taking a
-  turn back leaves those as they are. A folder outside Git has no checkpoints.
+- A checkpoint keeps no ignored files, no file over 10 MB, no repository
+  inside the folder and no more than 200 MB of new files, so taking a turn
+  back leaves those as they are. A folder outside Git, or one whose
+  repository is the whole home folder, has no checkpoints.
+- Point at Elements does not reach inside a frame of another site, such as a
+  video or a payment form.
+- The keys of a place, as against a menu command’s, can’t be changed yet.
+- The phone apps don’t show the card that allows a repository’s own Git
+  programs: allow them in the window on a computer.
 - An OpenCode typed into a shell stays a Terminal: start it as a chat from
   the picker. Its chat takes no profile arguments.
 - A PDF opens in the window on a Mac alone.
