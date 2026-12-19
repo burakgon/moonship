@@ -435,9 +435,9 @@ private fun Files(room: ChatRoom) {
 /** "@" finds a file of the workspace; "/" the agent's commands. */
 @Composable
 private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue, run: (Slash, String) -> Unit, replace: (TextFieldValue) -> Unit) {
-    val context = LocalContext.current
     val before = field.text.substring(0, field.selection.min.coerceIn(0, field.text.length))
     val at = before.lastIndexOf('@').takeIf { it >= 0 && (it == 0 || before[it - 1].isWhitespace()) && before.substring(it + 1).none(Char::isWhitespace) }
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val slash = field.text.startsWith("/") && field.text.none(Char::isWhitespace)
     LaunchedEffect(at != null) { if (at != null) room.readPaths(session) }
     LaunchedEffect(slash, room.ready) { if (slash) room.readCommands() }
@@ -448,7 +448,7 @@ private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue,
                 .sortedBy { val name = it.substringAfterLast('/').lowercase(); if (name.startsWith(word)) 0 else 1 }
                 .take(6).map { it to it.substringBeforeLast('/', "") }.toList()
         }
-        slash -> Slash.offered(room.commands.orEmpty(), room.hello?.agent.orEmpty(), room.state, field.text) { context.getString(it) }
+        slash -> Slash.offered(room.commands.orEmpty(), room.hello?.agent.orEmpty(), room.state, field.text) { resources.getString(it) }
             .take(8).map { it.first to it.second }
         else -> emptyList()
     }

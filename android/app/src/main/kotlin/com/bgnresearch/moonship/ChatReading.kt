@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -216,7 +215,7 @@ internal fun LiveLines(item: ChatItem) {
 /** A compaction, as a quiet break: "Conversation compacted · 412K → 38K tokens". */
 @Composable
 internal fun CompactRow(item: ChatItem) {
-    val locale = LocalContext.current.resources.configuration.locales[0]
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val before = (item.json.opt("before") as? Number)?.toLong()?.takeIf { it > 0 }
     val after = (item.json.opt("after") as? Number)?.toLong()?.takeIf { it >= 0 }
     val words = if (before != null && after != null) t(R.string.compacted_from, shortCount(before, locale), shortCount(after, locale))

@@ -465,8 +465,8 @@ private fun AgentChip(form: StartForm) {
     val profiles = form.host.agentProfiles
     @Composable fun name(program: String) = if (program.isEmpty()) t(R.string.terminal)
         else profiles?.firstOrNull { it.id == program }?.title ?: AgentProgram.named(program)?.label ?: program
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val words: Words = { id, values -> context.getString(id, *values) }
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val words: Words = { id, values -> resources.getString(id, *values) }
     Chip(if (form.asChat) t(R.string.chat_as, name(form.agent)) else name(form.agent), "new-agent", true, {
         if (form.agent.isEmpty()) Sign(S.Prompt, tint = ink.muted, size = 15.dp) else Sign(S.Star, tint = ink.muted, size = 15.dp)
     }) { close ->

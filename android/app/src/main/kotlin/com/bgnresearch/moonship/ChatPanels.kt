@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -107,7 +106,7 @@ private fun JSONObject.text(key: String) = (opt(key) as? String)?.takeIf { it.is
 private fun JSONObject.number(key: String) = (opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 }
 
 @Composable
-private fun locale(): Locale = LocalContext.current.resources.configuration.locales[0]
+private fun locale(): Locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
 
 /** Version, account, folder and branch, the conversation's id; then what holds now: model, mode, thinking, context, what was
  * used, and the plan left. */

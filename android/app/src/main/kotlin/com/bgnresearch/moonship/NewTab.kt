@@ -135,7 +135,7 @@ private fun AgentsHeading(chats: Boolean, chat: Boolean, form: (Boolean) -> Unit
     FlowRow(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically) {
-        Text(t(R.string.new_tab_agents).uppercase(LocalConfiguration.current.locales[0] ?: Locale.getDefault()),
+        Text(t(R.string.new_tab_agents).uppercase(LocalConfiguration.current.locales[0] ?: Locale.ROOT),
             Modifier.padding(end = 12.dp).semantics { heading() }, color = ink.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             letterSpacing = .5.sp)
         if (chats) FormControl(t(R.string.new_tab_open_agents_as), "new-tab-form", chat, choose = form)
