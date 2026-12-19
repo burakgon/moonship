@@ -745,7 +745,7 @@ impl Page {
         // narrow for it, never cut.
         let note = |l: &mut Layout, y: &mut i32, x: i32, width: i32, words: &str| {
             let fits = |w: &str| (Style::Note.wide(w) * scale).ceil() as i32 <= width;
-            let split = (!fits(words)).then(|| words.match_indices(' ').map(|(at, _)| at).filter(|&at| fits(&words[..at])).last()).flatten();
+            let split = (!fits(words)).then(|| words.match_indices(' ').map(|(at, _)| at).rev().find(|&at| fits(&words[..at]))).flatten();
             match split {
                 Some(at) => {
                     l.words.push((words[..at].to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, Ink::Tertiary));
