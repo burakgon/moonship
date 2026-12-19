@@ -141,12 +141,12 @@ message is not sent, and the next tries again. Nothing of the account is read bu
 A chat with Pi (0.29) is Pi's own program in its RPC mode (`pi --mode rpc --session-id ID`, with its profile's words
 but those the chat says itself), in the chat's folder; its conversation is the journal's `session`, the id Pi keeps it
 by. What Pi streams comes as items: its thinking, words, steps (an edit's patch as Pi made it), a message an extension
-shows, a note when it retries or compacts (`"of":"compact"` with `from` and `to` in tokens). Its models and thinking
+shows, a note when it retries or compacts (`"of":"compact"` with `before` and `after` in tokens, the names every drive gives them; a compaction Pi would not do is one note, "It could not compact the conversation: …" with Pi's reason). Its models and thinking
 levels are its options, its context and what the conversation used (`usage`) its state; `can` has "compact". Stop is
 Pi's `abort`, and what waited in its queue comes back to the chat's. What an extension asks (select, confirm, input,
 editor) is a card; a confirmation allowed "for the rest of this chat" is not asked again. `can` has "shell": a line
 the person typed after a `!` (`{"do":"shell"}`, below) runs as a command as in Pi's own prompt, in a turn of its own,
-`!!` without its output going to the model; a message is words, one that begins with `!` too. A picture goes whole
+`!!` without its output going to the model, its step "Running, kept from Pi" and then "Ran, kept from Pi"; a message is words, one that begins with `!` too. A provider's refusal, such as a used-up quota, is said by the provider's own sentence after its name ("OpenAI: You exceeded your current quota, …"), never as the answer Pi passes on, and "It refused the request." where the answer holds no sentence; it stays a failure. A model chosen in the chat holds for its conversation, as Pi's RPC keeps it, and does not become Pi's default. A picture goes whole
 as for every agent (`send`, below), and by its path where Pi's model takes none. Signed out (no provider it can
 use, or Pi's own words for a key or a sign-in that failed), the message is not sent and `"signin":true` shows the
 Terminal. `moonship chat --agent pi --resume ID` goes on with a conversation Pi keeps; `form terminal` puts `pi
@@ -364,6 +364,11 @@ has no `turn`; a message sent into a running turn has it.
             `"stop":true` (0.29) while such a step can be stopped by itself, the conversation going on:
             {"do":"act","id":STEP,"action":"stop"} stops it (Claude Code, which knows it as a task by then). Claude
             Code's command in the background tells its `out` as it grows, once a second, from the file it writes to.
+            A step Codex did not run is `refused` and titled "Not run", "Not made" for an edit (0.29), never "Ran" or
+            "Edited". One its own reviewer judged under Auto says so: "Refused by Codex’s reviewer" (`refused`), "Not
+            run, Codex’s review failed" (`failed`) or "Not run, its review was stopped" (`stopped`), "Not made" for an
+            edit, with the reviewer's words in `out`. A line the person ran with `!` in a Codex chat is a `run` step
+            `"by":"you"` with no `turn`, on its own line as in a Pi chat. A thought of Pi's and of Codex's has its `ms`.
     ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,
              "questions":[{"id","title","many"?,"own"?,"choices":[{"id","name","about"?}]}],     for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
@@ -426,6 +431,9 @@ has no `turn`; a message sent into a running turn has it.
             one sent while nothing ran, its files kept before it went; a note `"of":"cut"` in the turn it cut says
             "Cut short by the message you sent." under what that turn said. Where the turn had ended by itself as
             the message came, it is `done` and has neither.
+            A Codex turn stopped in an answer whose words Codex kept none of has a note `kept-TURN`, `"of":"cut"`,
+            plain, under them: "Codex kept none of this answer, and will not know these words." Codex's words of a plan
+            used up are a plain note with no `turn`, drawn in sight after the turn they end (0.29).
             `"checkpoint":{"before","head"?,"after"?,"then"?,"base"?}` (0.29): the files of the chat's folder as Git
             trees, kept in the repository's own object store under `refs/moonship/checkpoints/CHAT` (never a branch,
             the person's index, HEAD or stash; never pushed), when the turn began (`before`, with the commit `head`

@@ -172,7 +172,8 @@ them in **⌘P** with the rest.
   **Running**. It is resumed once it has ended there.
 
 Conversations whose folder is gone, those a program ran for itself
-(`claude -p`, `codex exec`) and those of sub-agents are not offered. Moonship
+(`claude -p`, `codex exec`), those of sub-agents and the sessions Codex makes
+for its own reviewer are not offered, nor found when you search what was said. Moonship
 reads the agents' own files, the newest 400 of each, and keeps nothing of
 them.
 
