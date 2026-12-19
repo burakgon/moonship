@@ -125,6 +125,9 @@ pub fn told(choice: &crate::models::Choice) -> Vec<String> {
             told.extend(["--effort".to_owned(), choice.effort.clone()]);
         }
     }
+    if crate::models::mode_told(&choice.mode) {
+        told.extend(["--mode".to_owned(), choice.mode.clone()]);
+    }
     told
 }
 
@@ -147,7 +150,7 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         return Some(Err(refused(agent)));
     }
     let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
-    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --resume and --first and the first words.", argv[0])));
+    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --mode, --resume and --first and the first words.", argv[0])));
     let mut rest = &argv[1..];
     let mut choice = crate::models::Choice::default();
     for (name, value) in [("--model", &mut choice.model), ("--effort", &mut choice.effort)] {
@@ -160,6 +163,14 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     }
     if choice != crate::models::Choice::default() && !crate::models::told(&choice.model, &choice.effort) {
         return wrong();
+    }
+    // The mode a scheduled run starts it in.
+    if let [flag, mode, more @ ..] = rest
+        && flag == "--mode"
+        && crate::models::mode_told(mode)
+    {
+        choice.mode.clone_from(mode);
+        rest = more;
     }
     program.extend(told(&choice));
     if let [flag, id, more @ ..] = rest
@@ -843,6 +854,13 @@ fn tell(listener: &std::os::unix::net::UnixListener, path: &std::path::Path, why
         }
     }
     let _ = std::fs::remove_file(path);
+}
+
+/// The chat of Terminal `terminal` where one runs now: none is started
+/// for it.
+pub fn reach_running(terminal: u32) -> Option<UnixStream> {
+    let path = host::socket_path(&terminal.to_string());
+    UnixStream::connect(&path).ok().filter(|_| !gave_way(&path))
 }
 
 /// A connection to the chat of Terminal `terminal` on this computer: its

@@ -99,6 +99,16 @@ while (defined(my $in = take())) {
             chunk('You ', 'said: ', $text);
             out({ id => $id, result => { stopReason => 'end_turn' } });
         }
+    } elsif ($method eq 'session/set_mode') {
+        # Told `refuse-modes` in its home, it takes no mode.
+        my $mode = $in->{params}{modeId} // '';
+        if (-e "$ENV{HOME}/refuse-modes") {
+            logged('mode refused', $mode);
+            out({ id => $id, error => { code => -32603, message => 'No such mode here.' } });
+        } else {
+            logged('mode', $mode);
+            out({ id => $id, result => {} });
+        }
     } elsif (defined $id && $method ne '') {
         out({ id => $id, result => {} });
     }

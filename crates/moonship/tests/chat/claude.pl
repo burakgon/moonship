@@ -11,9 +11,12 @@ use utf8;
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my ($session, $resume) = ('', 0);
+# The mode it is in, as Claude Code tells it: its start flag's, then each it is set to.
+our $mode = 'default';
 for my $i (0 .. $#ARGV) {
     $session = $ARGV[$i + 1] if $ARGV[$i] eq '--session-id';
     ($session, $resume) = ($ARGV[$i + 1], 1) if $ARGV[$i] eq '--resume';
+    $mode = $ARGV[$i + 1] if $ARGV[$i] eq '--permission-mode';
 }
 my $home = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
 my $file = "$home/projects/stand-in/$session.jsonl";
@@ -682,7 +685,7 @@ sub turn {
     state('running');
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'queued', common() });
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'started', common() });
-    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => 'default');
+    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => $mode);
     out({ type => 'user', message => { role => 'user', content => $in->{message}{content} }, parent_tool_use_id => undef, uuid => $uuid, isReplay => JSON::PP::true, session_id => $session });
     my $msg = 'msg_' . $messages;
     if ($word eq 'die') { exit 3 }
@@ -808,6 +811,8 @@ sub turn {
                 out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
                 begin_message("${msg}s");
                 stream_text("${msg}s", 0, 'text', 'Steered: ' . $next->{message}{content}[-1]{text});
+                # Steered with "wait", the turn goes on until it is stopped.
+                if (($next->{message}{content}[-1]{text} // '') eq 'wait') { $uuid = $next->{uuid}; next; }
                 return finish($next->{uuid});
             }
             if (($next->{type} // '') eq 'user') {
@@ -929,8 +934,9 @@ while (defined(my $in = take())) {
                 commands => [{ name => 'review', description => 'Review the changes', argumentHint => '[branch]' }, { name => 'compact', description => 'Compact the conversation', argumentHint => '' }],
                 models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
                            { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
-                current_permission_mode => 'default', pid => $$ } } });
+                current_permission_mode => $mode, pid => $$ } } });
         } else {
+            $mode = $in->{request}{mode} if $sub eq 'set_permission_mode';
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });
         }
     } elsif ($type eq 'user') {

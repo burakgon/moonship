@@ -51,6 +51,8 @@ mod resuming;
 mod return_to_work;
 #[path = "search.rs"]
 mod search;
+#[path = "scheduling.rs"]
+mod scheduling;
 #[path = "servers.rs"]
 mod servers;
 #[path = "shipping.rs"]
