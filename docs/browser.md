@@ -60,7 +60,7 @@ line while it stands beside a Terminal:
 | Find in Page… ⌘F | Chromium's find bar. On macOS. |
 | Mute Page, Unmute Page | The page's sound off or on. On macOS. |
 | In Default, In Work… | The page opens again at its address in that browser profile, where it stood. On macOS. |
-| Browser Profiles… | The sheet where profiles are made and changed. On macOS. |
+| Browser Profiles… | Settings ▸ Browser, where profiles are made and changed. On macOS. |
 
 Stop Recording, Review Capture… and Stop Sharing Capture are there while
 there is something to stop or review.
@@ -85,8 +85,8 @@ accounts. Two profiles are always there:
   of them is open; when the last one closes, its cookies, storage and cache
   go.
 
-Open the **Browser Profiles** sheet from **View ▸ Browser Profiles…**,
-**Settings ▸ Browser ▸ Open Profiles**, a page's **…** menu, or Search. The
+Browser profiles are made and changed in **Settings ▸ Browser**, which
+**View ▸ Browser Profiles…**, a page's **…** menu and Search open too. The
 profiles are at its left, with **New Profile** at their foot; the one you
 choose is at its right:
 
@@ -113,7 +113,7 @@ another profile) in its **…** menu: it opens again at its address there.
 
 ## Bring your sign-ins along
 
-**Import Cookies…** (View, a profile in the sheet, or Search) copies the
+**Import Cookies…** (View, a profile in Settings ▸ Browser, or Search) copies the
 cookies of the sites you choose from another browser of this Mac into a
 profile. Nothing is read until you choose a browser.
 
@@ -129,8 +129,8 @@ profile. Nothing is read until you choose a browser.
 
 Chrome and the browsers made like it seal their cookies with a key in your
 keychain: at Import, macOS asks whether Moonship may use it. Choose
-**Allow**; refused, the sheet says so and offers **Try Again**. Safari's
-cookies need **Full Disk Access** for Moonship, and the sheet says where to
+**Allow**; refused, the page says so and offers **Try Again**. Safari's
+cookies need **Full Disk Access** for Moonship, and the page says where to
 give it. A browser that is running is read as it is on disk, so what it
 signed in to in its last minute may not come yet. The end says how many
 cookies of how many sites came, and which were left out because Chromium

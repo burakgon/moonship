@@ -41,7 +41,7 @@
 
 Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi, Antigravity, Gemini CLI or another agent that speaks ACP starts on a branch and in a folder of its own, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
 
-Start from one of the project’s GitHub issues, and its words and pictures come along. On a Mac you can say the task instead of typing it: it is heard on the Mac alone.
+Start from one of the project’s GitHub issues, and its words and pictures come along. You can say the task instead of typing it, on a Mac or on Linux, and choose who hears it: a Whisper model on your own computer, another computer of yours, a service with your key, or your own server.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
@@ -65,7 +65,7 @@ An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` i
 - **Its questions are cards.** Press a choice or write your own answer. A plan stands whole in the conversation: start on it, or say what to change.
 - **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Messages that wait stand over the field, to change, move or send at once. Drop pictures and files on the field, type **@** for a file and **/** for a command.
 - **Take a turn back.** Edit a message of yours and go on from there, with the files as they were at that turn if you want them back. Fork a conversation from any answer, ask a side question that stays out of it, or let another agent continue it.
-- **The agent’s own commands.** /status, /mcp, /memory, /permissions and /agents open as panels in the chat, as far as the agent has them.
+- **The agent’s own commands.** Status, Context, MCP, Instructions, Allowed commands and Review stand by name above the chat’s field, as far as the agent has them, and so do /status, /mcp, /memory, /permissions and /agents.
 - **A long conversation, read quickly.** Hide the steps that worked, keep only the messages, or go from one of your messages to the next on the rail at the right.
 - **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 
@@ -81,7 +81,7 @@ Press **+** beside the tabs. One list has a terminal, your conversations to resu
 </picture>
 
 - **Profiles, set up once.** A profile is an agent as you start it: a name of yours, its sign-in, its program, its model and effort, its arguments such as `--chrome`, and its variables. Make as many of one agent as you start it in ways. Nothing is typed again at a start, and every window, phone and script starts it the same.
-- **Two accounts of one agent.** Give a profile a sign-in of its own, and the agent is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship keeps no key and no token, and changes accounts only where you named a fallback.
+- **Two accounts of one agent.** Give a profile a sign-in of its own, and the agent is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship signs in nowhere, and changes accounts only where you named a fallback. A variable you lock is kept in the Keychain on a Mac, never in the profiles file.
 - **When a plan runs out.** Name the profile that starts in its place, and the window says so when it does. A chat stopped by its limit can go on by itself when the plan starts anew.
 - **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew. A quiet bar along the window’s bottom shows the same for the computer in front, all the time, and a press on it every limit of every plan, with the pace you use it at.
 - **Current, on every computer.** The Agents page shows each agent’s version and the newest one. **Update** brings it in a tab you can watch, on the computer that runs the agent, and never under an agent at work without asking. `moonship agents update --all` does the same from a shell.
@@ -96,7 +96,7 @@ Every agent has a row in the list, under its project and the computer it is on: 
 
 Agents tell Moonship what they do themselves. It is never guessed from what a screen shows.
 
-Mark a row Done when you have finished with it, snooze it until later or archive a workspace: each comes back by itself when its agent asks you something. The bell at the list’s foot keeps every notification of the computer, the same in every window. You choose what rings for each kind, a sound of your own, a banner or the Dock’s number, and the hours when nothing does.
+Mark a row Done when you have finished with it, snooze it until later or archive a workspace: each comes back by itself when its agent asks you something. The bell at the head of the list keeps every notification of the computer, the same in every window. You choose what rings for each kind, a sound of your own, a banner or the Dock’s number, and the hours when nothing does.
 
 ## Review it and ship it
 
@@ -117,7 +117,7 @@ The pull request has a page in the window: its checks, a failed one at the step 
 - **Read anything.** Markdown as the chat shows it, pictures to zoom, tables from CSV that sort, and on a Mac a PDF page by page.
 - **Actions.** Dev, Test, Build and your own, proposed from your project’s files and run with one press or **⌘R** in a tab named after them. Keep them in the repository, and everyone who works on it has them. One that runs by itself from the repository waits for your Allow.
 - **Your editor.** **⌥⌘O** opens the workspace, or the file at its line, in Cursor, VS Code, Zed, Xcode or a JetBrains IDE, and a workspace of another computer over SSH in VS Code, Cursor or Zed.
-- **A page for every project.** Its name and mark, where its workspaces go, the folders a new one brings along such as `node_modules`, variables for everything it runs, and which old workspaces to clean up.
+- **A page for every project.** Its name and mark, where its workspaces go, the folders copied into new workspaces such as `node_modules`, variables for everything it runs, and which old workspaces to clean up.
 
 ## On a clock, and from an issue
 
@@ -154,7 +154,7 @@ While an agent works, the computer does not go to sleep by itself. When the agen
 
 ## Agents that work together
 
-Every terminal has `moonship` on its path. With the skill from **Set Up Agents…**, an agent can ask another one for a review, hand it a test to write, run your server in a tab beside its own and look at the page in the browser. You see each of them at work and can answer in its tab.
+Every terminal has `moonship` on its path. With the skill from **Install Moonship’s Skill and Hook…**, an agent can ask another one for a review, hand it a test to write, run your server in a tab beside its own and look at the page in the browser. You see each of them at work and can answer in its tab.
 
 ```sh
 moonship ask codex "Which edge case did I miss?"

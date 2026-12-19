@@ -506,6 +506,7 @@ fn program(start: Start) -> Result<(), String> {
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
                     let chosen = drive::codex::own::Chosen { model: chosen("model"), effort: chosen("effort"), mode };
                     let mut joined = drive::codex::joined::Joined::own(&talk.chat, &place, &session, chosen, &known);
+                    joined.kept(talk.head.str("access").map(str::to_owned));
                     joined.forked(drive::back::Fork::of(talk.head.get("fork")), talk.head.get("from").and_then(|f| f.str("as")) == Some("side"));
                     // A turn may go on at the server, and Codex may ask:
                     // joined at once, unless a setup is to run first.

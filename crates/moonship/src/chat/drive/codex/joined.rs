@@ -184,6 +184,8 @@ pub struct Joined {
     /// What Codex's reviewer said of each step it judged, by the step,
     /// until the step's end.
     reviews: HashMap<String, J>,
+    /// The patches the model asked to write, by its call, until answered.
+    patches: HashMap<String, String>,
     /// A turn of Plan First was begun where nothing can be written, which
     /// the thread keeps until it is told what the person chose again.
     planning: bool,
@@ -194,6 +196,8 @@ pub struct Joined {
     wanted: Option<String>,
     /// Changes of mode sent and not yet answered.
     changing: usize,
+    /// What the person chose last that it may do, as the chat kept it.
+    kept: Option<String>,
     /// What the thread was told it may do last, other than in Plan First:
     /// its approval policy, reviewer and sandbox, as Codex said them.
     told: Option<(J, J, J)>,
@@ -309,9 +313,11 @@ impl Joined {
             open: HashMap::new(),
             planned: false,
             reviews: HashMap::new(),
+            patches: HashMap::new(),
             planning: false,
             wanted: None,
             changing: 0,
+            kept: None,
             told: None,
             asks: HashMap::new(),
             kin: HashMap::new(),
@@ -339,6 +345,11 @@ impl Joined {
 
     /// Begins as a copy of another conversation up to a turn, as the head
     /// says; a side question's, not kept in Codex's list.
+    /// What the person chose last that it may do, as the chat kept it.
+    pub fn kept(&mut self, access: Option<String>) {
+        self.kept = access.filter(|access| policy_of(access).is_some());
+    }
+
     pub fn forked(&mut self, fork: Option<crate::chat::drive::back::Fork>, side: bool) {
         self.fork = fork;
         self.side = side;
@@ -413,6 +424,21 @@ impl Joined {
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.active = thread.get("status").and_then(|s| s.str("type")) == Some("active");
         self.chosen(&joined, joined.str("reasoningEffort"));
+        // Plan First's own settings, left by a chat that ended in its turn:
+        // what the person chose before holds again, and the thread takes it
+        // back as the turn's end would have given it.
+        let sandbox = joined.get("sandboxPolicy").or_else(|| joined.get("sandbox")).cloned().unwrap_or_default();
+        let left = joined.str("approvalPolicy") == Some(PLANNING.0) && matches!(sandbox.str("type").or_else(|| sandbox.as_str()), Some("readOnly" | "read-only"));
+        let kept = self.kept.clone().or_else(|| own::kept_access(&self.session).filter(|kept| policy_of(kept).is_some()));
+        if let Some(kept) = kept.filter(|_| left && self.access.is_empty()) {
+            self.access = kept;
+            self.planning = true;
+            if !self.active {
+                let mut params = self.thread();
+                self.chosen_again(&mut params);
+                self.call("thread/settings/update", params, For::Choice);
+            }
+        }
         if self.mode == "plan" && self.base == J::Null {
             let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
             self.base = config.get("config").and_then(|config| config.get("model_reasoning_effort")).cloned().unwrap_or_default();
@@ -524,6 +550,11 @@ impl Joined {
         if self.side {
             params.set("ephemeral", true);
         }
+        // The model's own calls, for a write Codex refuses before it begins:
+        // its server tells no item of that. Only a start can ask for them.
+        if fork.is_none() {
+            params.set("experimentalRawEvents", true);
+        }
         let started = match self.exchange(if fork.is_some() { "thread/fork" } else { "thread/start" }, params, until) {
             Ok(started) => started,
             Err(why) => {
@@ -540,6 +571,10 @@ impl Joined {
         self.session = thread.str("id").unwrap_or_default().to_owned();
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.events.push(Event::Session(self.session.clone()));
+        // The access chosen before it began, for a chat that opens it again.
+        if let Some(access) = self.access_next.clone().or_else(|| self.kept.clone()).filter(|access| policy_of(access).is_some()) {
+            own::keep_access(&self.session, &access);
+        }
         if self.fork.take().is_some() {
             self.events.push(Event::Head(J::obj().with("fork", J::Null)));
         }
@@ -940,6 +975,33 @@ impl Joined {
             "thread/reverted" => self.over = true,
             "item/started" => self.began(params.get("item").cloned().unwrap_or_default(), turn),
             "item/completed" => self.done(&params.get("item").cloned().unwrap_or_default(), turn),
+            // A write the model asked for, and what it was answered: one Codex
+            // refused before it began is a step of its own.
+            "rawResponseItem/completed" => {
+                let item = params.get("item").cloned().unwrap_or_default();
+                let call = item.str("call_id").unwrap_or_default().to_owned();
+                match item.str("type") {
+                    Some("custom_tool_call" | "function_call") if item.str("name") == Some("apply_patch") && !call.is_empty() => {
+                        let patch = item.str("input").map(str::to_owned).or_else(|| item.str("arguments").and_then(J::parse).and_then(|a| a.str("input").map(str::to_owned)));
+                        self.patches.insert(call, patch.unwrap_or_default());
+                    }
+                    Some("custom_tool_call_output" | "function_call_output") => {
+                        let Some(patch) = self.patches.remove(&call) else { return };
+                        let output = item.get("output");
+                        // Its words bare, or as parts of text.
+                        let parts = |o: &J| o.as_arr().iter().filter_map(|p| p.str("text")).collect::<Vec<_>>().join("\n");
+                        let words = output.and_then(J::as_str).map(str::to_owned).or_else(|| output.and_then(|o| o.str("content")).map(str::to_owned)).or_else(|| output.map(parts)).unwrap_or_default();
+                        if words.trim_start().starts_with("patch rejected:") {
+                            let mut step = items::refused_patch(&call, &patch, &words, &self.folder);
+                            step.set("id", items::id(&format!("patch-{call}")));
+                            self.tell_turn(turn);
+                            step.set("turn", in_turn(&step, turn));
+                            self.set(step);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             // Codex's reviewer judged a step: told before the step's end.
             "item/autoApprovalReview/completed" => {
                 if let (Some(target), Some(review)) = (params.str("targetItemId"), params.get("review")) {
@@ -1873,6 +1935,7 @@ impl Driver for Joined {
                     self.mode = "default".to_owned();
                     self.wanted = Some("default".to_owned());
                     self.access_next = Some(value.to_owned());
+                    self.events.push(Event::Chosen("access", value.to_owned()));
                 }
                 _ => {
                     self.mode = if value == "plan" { "plan" } else { "default" }.to_owned();
@@ -1901,6 +1964,9 @@ impl Driver for Joined {
             // keeps for those after; planning, if on, ends.
             "mode" if policy_of(value).is_some() => {
                 self.access_next = (value != self.access).then(|| value.to_owned());
+                self.events.push(Event::Chosen("access", value.to_owned()));
+                // For a chat that opens this conversation again.
+                own::keep_access(&self.session, value);
                 if !self.planning_now() {
                     self.tell_state();
                     return Ok(());

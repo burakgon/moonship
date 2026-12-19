@@ -42,15 +42,18 @@ Claude Code, Codex and Antigravity have two looks. In a **terminal** you work wi
 | Name a file or use a command | **@** or **/** |
 | Choose model, effort or mode | Under the field |
 | See what a step did | Press it: a change shows its diff, a command its output, and itself where its line has no room for it |
-| Copy an answer, a command or what you said | The button under the newest answer. Point at the others for theirs |
-| See how full the conversation is | The ring beside Send, where the agent tells it |
+| Copy an answer, a command or what you said | **Copy** under the newest answer. Point at the others for theirs |
+| Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |
+| See how full the conversation is | The ring and its number beside Send, where the agent tells it. A press opens Context |
+| See the agent's panels | The line above the field: **Status**, **Context**, **MCP**, **Instructions**, **Allowed commands** and **Review…**, those the agent has |
+| Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux |
 
-Messages held back say why above them, with **Resume**, which sends them now, and **Clear All**: after you stopped the agent, until you write again; after a turn that failed, or one its plan stopped, until a later turn ends well; after Moonship restarted, until you press **Resume**. A message you did not write names who sent it, Pull requests, a scheduled task, a program in a Terminal or Moonship at a plan’s reset: “Pull requests: …” while it waits, and “Pull requests sent this.” over it once it goes. A message that cannot go yet, to an agent stopped in its terminal or behind another program there, waits with its reason under it, **Don't Send** and **Show Terminal**. One that could not be sent says why, over **Not sent.** and **Send Again**, with its words kept. Stop Codex in the middle of an answer and the chat keeps what it showed, with “Codex kept none of this answer, and will not know these words.” under it; where Codex begins its answer again after a message you sent into its turn, the words it left go, and the turn says so. **Changes** shows what a turn, or a line you ran with `!`, changed as soon as it ends.
+Messages held back say why above them, with **Resume**, which sends them now, and **Clear All**: after you stopped the agent, until you write again; after a turn that failed, or one its plan stopped, until a later turn of the agent’s ends well, which a line you ran with `!` is not; after Moonship restarted, until you press **Resume** or none waits any more. A message you did not write names who sent it, a scheduled task, a program in a Terminal, a program outside Moonship or Moonship at a plan’s reset: “Terminal 2: …” while it waits, and “Terminal 2 sent this.” over it once it goes. What the pull request watcher tells the agent stands as Moonship’s, under “Moonship · Pull requests”, folded to its first lines with **Show All**. A message that cannot go yet, to an agent stopped in its terminal or behind another program there, waits with its reason under it, **Don't Send** and **Show Terminal**. One that could not be sent says why, over **Not sent.** and **Send Again**, with its words kept. Stop Codex in the middle of an answer and the chat keeps what it showed, with “Codex kept none of this answer, and will not know these words.” under it; where Codex begins its answer again after a message you sent into its turn, the words it left go, and the turn says so. **Changes** shows what a turn, or a line you ran with `!`, changed as soon as it ends.
 
 The first chat in a folder asks whether you trust it, as Claude Code’s own program does: an agent can run files there, and settings kept in the folder can run commands without asking. Your yes counts for the whole repository, and a folder you already trust in Claude Code isn’t asked about again. A scheduled task asks no one: its run starts only in a folder its agent trusts, as the account of the task’s profile keeps that, and for OpenCode or an agent over ACP only once you said yes on such a card in a chat there. Otherwise the run fails with “Trust this folder for OpenCode first: open a chat of it in … and answer its card.”
 
-What the agent may do unasked is one control under the field, in the same words for every agent: **Ask First**, **Accept Edits**, **Auto** or **Full Access**, with **Plan First** beside them. Each says under its name what it means for that agent. For Codex: Ask First “Reads and runs commands where they can change nothing; asks you before an edit, and when Codex wants a command to go further”; Accept Edits “Edits and runs commands in the workspace and the temporary folders; asks you when Codex wants to go beyond them or use the network”; Auto “Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you”; Full Access “Edits any file, runs anything and uses the network without asking”. In a Codex chat Plan First holds from the moment you choose it: its turns run where nothing can be written, whatever access you chose, since Codex’s own plan mode is only words to the model and lets a write through. Leave it, and the next message goes with the access you chose, however soon you send it. A step Codex did not run reads **Not run** or **Not made**, never Ran or Edited: “Refused by Codex’s reviewer”, with the reviewer’s words when you press it, or that its review failed or was stopped.
+What the agent may do unasked is one control under the field, in the same words for every agent: **Ask Before Edits**, **Accept Edits**, **Auto** or **Full Access**, with **Plan First** beside them, whatever the agent's own program calls them. Each says under its name what it means for that agent. For Codex: Ask Before Edits “Reads and runs commands where they can change nothing; asks you before an edit, and when Codex wants a command to go further”; Accept Edits “Edits and runs commands in the workspace and the temporary folders; asks you when Codex wants to go beyond them or use the network”; Auto “Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you”; Full Access “Edits any file, runs anything and uses the network without asking”. In a Codex chat Plan First holds from the moment you choose it: its turns run where nothing can be written, whatever access you chose, since Codex’s own plan mode is only words to the model and lets a write through. Leave it, and the next message goes with the access you chose, however soon you send it. A step Codex did not run reads **Not run** or **Not made**, never Ran or Edited: “Refused by Codex’s reviewer”, with the reviewer’s words when you press it, or that its review failed or was stopped.
 
 A card asks before an edit or a command, as your agent’s mode wants it. It shows everything that would happen, and **Allow** counts only once you have seen its end. Return alone never allows anything: use **⌘Return**. You can also write what it should do instead. An answer counts once, whether you give it here or on your phone. Another agent can read a chat, write to it and stop it, but it can’t allow anything.
 
@@ -62,7 +65,7 @@ For programs: [what is said with a chat](chat.md).
 
 ## Start an agent as you want it
 
-Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on Linux. One list opens under it: a terminal, **Resume a conversation…**, the browser, and every profile of the computer in front, each with what its plan has left. Type to narrow it. Return opens the row that is lit, as a chat or in a terminal as **Open as** at the foot says. The row that is lit is the profile this project was started with last, from any window or phone.
+Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on Linux. One list opens under it: a terminal, **Resume a conversation…**, the browser, and every profile of the computer in front, each with what its plan has left. Type to narrow it. Return opens the row that is lit, as a chat or in a terminal as **Open as** at the foot says. The row that is lit is the profile this project starts new work with: its own, else that of All Projects, else the first agent, as Settings › New Work sets them. It is never the one used last.
 
 **›** at the end of a row, or →, opens beside the profile that is lit its **Model** and its **Effort**, from the agent’s own list. Where a Codex chat was told no models, as offline or right after an install, its model chip and `/model` offer what a start offers, and say “Codex told no models: these are what a start offers.” Codex’s highest effort is **Extra High**. What you pick is where that profile’s next start begins, and **Default** leaves the choice to the agent again. Under them the picker says what else the profile starts with: its arguments, and how many variables.
 
@@ -72,11 +75,15 @@ The same picker opens from the chip in the field of the **New workspace** page, 
 
 ### Profiles
 
-**Edit profile…** or **New profile…** in the picker, **Agents…** where the bar at the bottom shows your plans, **Agents…** in the Moonship menu (⇧⌘A) or Settings › Agents opens the Agents page, a section of Settings: the profiles of each computer at the left with what their plans have left, and the one chosen at the right, with its limits, its sign-in, the program it runs, what it starts with and its variables. Each field is kept when you press Return or leave it, and says **Saved** a moment; Esc gives back what it held. **Choose…** beside the program finds one in the system's panel.
+**Edit profile…** or **New profile…** in the picker, **Usage** in the bar at the bottom, **Agents…** in the Moonship menu (⇧⌘A) or Settings › Agents opens the Agents page, a section of Settings: the profiles of each computer at the left with what their plans have left, and the one chosen at the right, with its limits, its sign-in, the program it runs, what it starts with and its variables. Each field is kept when you press Return or leave it, and says **Saved** a moment; Esc gives back what it held. **Choose…** beside the program finds one in the system's panel.
 
-Each variable is a row of its name and its value, changed where it stands, and the empty row at the end takes the next: Tab goes from a name to its value, Return sets it. Pasting `NAME=value` into a name fills both, and a whole `.env` file makes a row of each line. A value that may be a key shows as dots until you press its eye, and its × asks before it takes it away: one whose name has a part with KEY, TOKEN, SECRET, PASSW, PWD or CREDENTIAL in it or a part that is AUTH or PAT, such as `ANTHROPIC_API_KEY` or `GH_PAT`, and one that begins as issued keys do, such as `sk-` or `ghp_`. A value is asked of the profile's computer only for the profile shown, and never sent to a phone.
+Each variable is a row of its name and its value, changed where it stands: **+ Add Variable** adds one, Tab goes from a name to its value, Return sets it. Pasting `NAME=value` into a name fills both. **Paste .env…** reads a whole `.env` file from the clipboard and says what it found before **Add 3 Variables** adds a locked row of each line.
 
-**New profile** makes another of an agent under a name of yours, such as Work, all at once: whose sign-in it uses, its program, model, effort, arguments and variables. Each way to sign in says what it does. **Share Personal's sign-in** uses the same account and plan. **Sign in separately** keeps its settings, its conversations and its sign-in in a folder of its own, and **Add and sign in…** opens its sign-in at once, as you do in the agent itself. **Use a folder that is signed in already…** takes one you set up yourself, such as `~/.claude-work`. **Duplicate…** starts one like the profile chosen. A profile whose `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `HOME` among its variables moves its sign-in says so beside it, with the folder, and is moved elsewhere by changing that variable. The sign-in of a profile shows the address its agent says it is signed in with, where Claude Code or Codex says one: on that page alone, and kept only beside what its plan has left, in a folder only you can read. A computer with an older Moonship makes a profile with its name and sign-in only, until it is updated.
+The lock on a row keeps its value apart: in the Keychain on a Mac, in a file only you can read on Linux, never in the profiles file. The field then says where it is kept, and the value is never shown again, here or anywhere: typing a new one replaces it, and opening the lock moves it back into the profiles file. Nothing is locked by its name: a row you type is plain until you press its lock. A plain value that looks like a key, in the profiles file where agents can read it, says so with **Lock It** beside it (**Lock Them** for several). Only the profile's own start, and a person, get a locked value: no program in a Terminal can ask Moonship for one. `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` say where the agent keeps its own, and are never locked.
+
+A plain value that may be a key still shows as dots until you press its eye, and its × asks before it takes it away: one whose name has a part with KEY, TOKEN, SECRET, PASSW, PWD or CREDENTIAL in it or a part that is AUTH or PAT, such as `ANTHROPIC_API_KEY` or `GH_PAT`, and one that begins as issued keys do, such as `sk-` or `ghp_`. A value is asked of the profile's computer only for the profile shown, and never sent to a phone.
+
+**New profile** makes another of an agent under a name of yours, such as Work, all at once: whose sign-in it uses, its program, model, effort, arguments and variables. Each way to sign in says what it does. **Share Personal's sign-in** uses the same account and plan. **Sign in separately** keeps its settings, its conversations and its sign-in in a folder of its own, and **Add and Sign In…** opens its sign-in at once, as you do in the agent itself. **Use a folder that is signed in already…** takes one you set up yourself, such as `~/.claude-work`. **Duplicate…** starts one like the profile chosen. A profile whose `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `HOME` among its variables moves its sign-in says so beside it, with the folder, and is moved elsewhere by changing that variable. The sign-in of a profile shows the address its agent says it is signed in with, where Claude Code or Codex says one: on that page alone, and kept only beside what its plan has left, in a folder only you can read. A computer with an older Moonship makes a profile with its name and sign-in only, until it is updated.
 
 From then on it stands beside the first wherever you choose an agent, each with its own plan, so you see which account has room before you start. A row in the list says which account its agent runs in, and so does its tab when you point at it. **Resume a Conversation…** lists the conversations of both, and each goes on in its own.
 
@@ -103,12 +110,13 @@ home = ~/.config/moonship/homes/claude-work
 | Make one like another, but for what you say | `moonship profiles add claude "Work 2" like claude@work effort high` |
 | Sign in apart, or as another profile does | `moonship profiles set claude@work sign-in own`, `… sign-in claude@personal` |
 | Add or replace one variable, or take it away | `moonship profiles set claude@work variable HTTPS_PROXY=http://proxy:3128`, `… variable HTTPS_PROXY` |
+| Add a locked one, or lock or open one already there | `moonship profiles set claude@work secret GH_TOKEN=…`, `… lock GH_TOKEN`, `… unlock GH_TOKEN` |
 | Start another profile while its plan is used up, or none | `moonship profiles set claude@work fallback claude@personal`, `… fallback` |
 | Leave it out of every picker, or offer it again | `moonship profiles set claude@spare hidden yes`, `… hidden no` |
 | Mark it with a colour wherever it is named, or with none | `moonship profiles set claude@work colour blue`, `… colour` |
-| Start a project always with one profile, its work in one place | `moonship profiles always ~/Orbit profile claude@work place branch` |
-| Start it again with the one used last, from the place chosen last | `moonship profiles always ~/Orbit profile none place none` |
-| See what each project always starts with | `moonship profiles always`, with `--json` for programs |
+| Have a project start its new work with one profile, in one place, as Settings › New Work does | `moonship profiles always ~/Orbit profile claude@work place branch` |
+| Let it follow All Projects again | `moonship profiles always ~/Orbit profile none place none` |
+| See what each project sets of its own | `moonship profiles always`, with `--json` for programs |
 | Have a chat its plan stopped go on once the plan starts anew, or not: Claude Code and Codex | `moonship chat go-on 7`, `… go-on 7 off` |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 
@@ -128,19 +136,48 @@ The Agents page shows under each profile the version of its agent. One that is b
 
 ### What is left, all the time
 
-A quiet bar along the window’s bottom is about the computer in front: what each of your plans has left, how many agents can be updated, how many development servers run there, and a cup while the computer is kept awake. A plan that runs low turns amber, one that is used up red; rest the pointer on it to see when it starts anew. A press on a plan opens what every plan of that computer has left: each limit with its bar, a mark where an even pace would stand, and when it starts anew. **Agents…** there, or a press on the agents to update, opens the Agents page. A piece with nothing to say is not there, and a narrow window gathers the plans with most left into one, `+2`.
+A quiet bar along the window’s bottom says how things stand on the computer in front, in words, and leads nowhere else: **Usage**, then each plan with what it has left, “Work 62% left”, then “2 agents to update”, “3 servers” and **Kept awake** while the computer is kept awake. Under a quarter left the words turn amber, and a plan used up says “used up until 09:00” in the same colour; rest the pointer on a plan to see when each of its limits resets. A press on a plan opens what every plan of that computer has left: each limit with its bar, a mark where an even pace would stand, when it resets, and **Sign In…** for an account that is signed out. A press on **Usage**, or on the agents to update, opens Agents in Settings. A piece with nothing to say is not there, and a narrow window gathers the plans with most left into one, `+2`.
 
-The bar asks only while the window is in front, and nothing that the picker and the Agents page do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away; Computers and Settings then stand at the foot of the list.
+The bar asks only while the window is in front, and nothing that the picker and the Agents page do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away: **Settings** and the computer in front stand at the foot of the list either way.
 
 ### Awake while they work
 
 While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. The display still turns off, and closing the lid still sends the computer to sleep. An agent that waits for your answer lets it sleep: the question is there when it wakes.
 
-**Keep awake while agents work** in Settings, the cup in the bar, or `awake = off` turns it off. Each computer follows its own setting.
+**Keep awake while agents work** in Settings, **Kept awake** in the bar, or `awake = off` turns it off. Each computer follows its own setting.
+
+## Talk instead of typing
+
+Hold **⇧⌘Space**, or **Ctrl+Shift+Space** on Linux, or press the microphone beside Send, and talk: the words stand in a chat's field, the **New workspace** page or a Terminal, for you to read and send. In a Terminal Moonship never presses Return for you.
+
+**Who hears your words**, in Settings › Voice, is one list. Each row says where your words go:
+
+| Who hears | Where |
+|---|---|
+| Apple Speech | The Mac's own recognizer, on a Mac |
+| Whisper on this Mac, or on this computer | A Whisper model downloaded to it: nothing leaves the computer |
+| Another computer | One of your computers, with its own models and keys, over the connection it already has ([Connect computers](bridges.md#hear-with-another-computer)) |
+| OpenRouter, OpenAI, Groq, Mistral, ElevenLabs, Grok | That service, with your key |
+| Your own server | Any address that takes speech as OpenAI's does |
+
+A Whisper model is downloaded from its row, with its size and how far it has come. It can be stopped and goes on later from where it stopped; it is checked by its hash before it is used, and **Delete a Model** takes it away. It hears on a Mac with Metal and on Linux on the processor, words coming as you talk, and is let go after five idle minutes.
+
+A service takes your key in its row, masked while you type it and never shown again: in the Keychain on a Mac, in a file only you can read on Linux, never sent to a phone. The row then says how many of its models hear, or why not, and its menu lists them as the service tells them, with **Type a Model's Name…** for one it does not list. **Forget Key…** asks once, then forgets it here; the key stays valid at the service. Moonship calls a service with the system's `curl`, the key on its standard input, never on its command line.
+
+Beside the field's microphone it says who hears, and a press there changes it. While you talk it says whether the words come as you talk or when you stop, “Transcribing…” after. Where a service fails, the recording is kept for **Try Again**; a key it refused leads to Settings.
+
+| Setting | What it does |
+|---|---|
+| Microphone | Which microphone, with a level that moves and **Test**, which says what it heard |
+| Language | The model's own guess, or one of 41. Apple Speech can follow the keyboard |
+| Tidy the text | As heard, Without filler words, or rewritten by a service's model, which shows what it changed. **Use the Words as Heard** puts them back |
+| Send when I stop | Return is pressed for you once your words are in a chat or on the New Workspace page, never in a Terminal |
+
+On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec` or `arecord`, whichever the computer has.
 
 ## Set your agents up
 
-**Install Moonship’s Skill and Hook…** in the Moonship menu, **Set Up…** beside **Moonship's skill and hook** in Settings › Agents, which says for which agents it is set up, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
+**Install Moonship’s Skill and Hook…** in the Moonship menu, **Set Up…** beside **Moonship's skill and hook** in Settings › General, which says for which agents it is set up, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
 
 Moonship refreshes its skill when the app is updated. It leaves a skill alone that you changed or took away. An agent that keeps skills in memory may need a new conversation.
 
