@@ -943,6 +943,7 @@ impl Layout {
             profiles: self.profiles.iter().filter(|(_, profile)| profile.contains('@')).map(|(&id, profile)| (id, profile.clone())).collect(),
             clock: 0,
             awake: false,
+            awake_as: 0,
             workspaces: self.workspaces.iter().map(|(&id, workspace)| (id, workspace.clone())).collect(),
             list: Default::default(),
             notices: (0, 0),
@@ -1646,6 +1647,11 @@ pub struct Sidebar {
     /// Core holds it now. After the profiles, where a reader of 0.25 stops,
     /// and told only while it holds.
     pub awake: bool,
+    /// How it is told to hold, where it does not now (0.31): 0 while agents
+    /// work (or not told), 1 always, 2 never. Told in the same flag: 1 is
+    /// "held" to every reader, 2 is never and 3 always, which a reader of
+    /// before reads as not held.
+    pub awake_as: u8,
     /// Each Terminal in a workspace, with that workspace's id: told with
     /// the Terminal, so that a window shows its tab among the rest at once
     /// and not alone until the next listing (0.29). After `awake`, where a
@@ -1716,14 +1722,15 @@ impl Sidebar {
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
         let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty();
-        if !self.profiles.is_empty() || self.awake || tail {
+        let flag = self.awake_flag();
+        if !self.profiles.is_empty() || flag != 0 || tail {
             w.u32(self.profiles.len() as u32);
             for (id, profile) in &self.profiles {
                 w.u32(*id).str(profile);
             }
         }
-        if self.awake || tail {
-            w.u32(u32::from(self.awake));
+        if flag != 0 || tail {
+            w.u32(flag);
         }
         // What 0.29 tells comes after the awake flag, where a reader of
         // 0.28 stops, and only where there is any: each Terminal in a
@@ -1746,7 +1753,17 @@ impl Sidebar {
             }
             // The awake flag ends the answer, as it has since 0.26: told
             // again after them, and this last one is the one read.
-            w.u32(u32::from(self.awake));
+            w.u32(flag);
+        }
+    }
+
+    /// The flag that tells whether it holds, and how it is told to (0.31).
+    fn awake_flag(&self) -> u32 {
+        match (self.awake, self.awake_as) {
+            (true, _) => 1,
+            (false, 2) => 2,
+            (false, 1) => 3,
+            _ => 0,
         }
     }
 
@@ -1784,7 +1801,7 @@ impl Sidebar {
             Some(_) => return None,
             None => Vec::new(),
         };
-        let mut awake = r.u32() == Some(1);
+        let mut flag = r.u32().unwrap_or(0);
         // What 0.29 tells after that, read forward in the order it is told.
         let workspaces = match r.u32() {
             Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>()?,
@@ -1809,9 +1826,14 @@ impl Sidebar {
         }
         // The flag told again at the end, where it closes every answer.
         if let Some(last) = r.u32() {
-            awake = last == 1;
+            flag = last;
         }
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, workspaces, list, notices, plans })
+        let (awake, awake_as) = (flag == 1, match flag {
+            2 => 2,
+            3 => 1,
+            _ => 0,
+        });
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans })
     }
 }
 
@@ -2029,7 +2051,19 @@ mod tests {
             assert_eq!(Sidebar::read(&mut Reader(&after[5..])).as_ref(), Some(&held));
             // What a Core of before tells, or one that holds nothing: not held.
             assert_eq!(Sidebar::read(&mut Reader(&before[5..])).as_ref(), Some(&sidebar));
-            assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - 4])), Some(sidebar));
+            assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - 4])), Some(sidebar.clone()));
+            // How it is told to hold, where it does not (0.31), in the same
+            // flag: a reader of before reads both as not held.
+            for awake_as in [1, 2] {
+                let told = Sidebar { awake_as, ..sidebar.clone() };
+                let said = bytes(&told);
+                assert_eq!(&said[said.len() - 4..], &(if awake_as == 2 { 2u32 } else { 3 }).to_le_bytes()[..]);
+                assert_eq!(Sidebar::read(&mut Reader(&said[5..])).as_ref(), Some(&told));
+                assert_ne!(u32::from_le_bytes(said[said.len() - 4..].try_into().unwrap()), 1);
+            }
+            // Held, it says held to every reader, however it is told to.
+            let both = Sidebar { awake: true, awake_as: 1, ..sidebar.clone() };
+            assert_eq!(&bytes(&both)[bytes(&both).len() - 4..], &1u32.to_le_bytes()[..]);
         }
     }
 

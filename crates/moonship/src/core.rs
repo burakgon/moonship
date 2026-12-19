@@ -1038,6 +1038,8 @@ impl Core {
             // Any agent at work keeps the computer awake, as the list shows
             // it: one that waits for the person or rests does not.
             self.keeping.works(self.layout.works());
+            // With "Always", a window or a phone that follows holds too.
+            self.keeping.followed(!self.followers.is_empty());
             // No follower needs to hear of it.
             if std::mem::take(&mut self.memory_changed) && self.keeper_current {
                 self.send_keeper(&ToKeeper::Layout { bytes: self.layout.encode() });
@@ -2358,7 +2360,7 @@ impl Core {
 
     /// What the Sidebar shows, told by this computer's clock.
     fn sidebar(&self) -> layout::Sidebar {
-        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), ..self.layout.sidebar().with_projects(self.projects.revision()) })
+        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), awake_as: self.keeping.told_as(), ..self.layout.sidebar().with_projects(self.projects.revision()) })
     }
 
     /// Notes since when the Agents that changed are as they are now.

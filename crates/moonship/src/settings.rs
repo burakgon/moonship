@@ -14,8 +14,43 @@ use std::time::Duration;
 use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
+/// When the computer is kept from idle sleep (0.31: Always).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Awake {
+    /// While an agent works, and a minute after.
+    Agents,
+    /// That, and besides it while a window or a phone follows the Core.
+    Always,
+    Off,
+}
+
+impl Awake {
+    pub const ALL: [Awake; 3] = [Awake::Agents, Awake::Always, Awake::Off];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Awake::Agents => "agents",
+            Awake::Always => "always",
+            Awake::Off => "off",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<Awake> {
+        Self::ALL.into_iter().find(|a| a.word() == word)
+    }
+
+    /// Its name, as the card and Settings say it.
+    pub fn title(self) -> &'static str {
+        match self {
+            Awake::Agents => "While Agents Work",
+            Awake::Always => "Always",
+            Awake::Off => "Never",
+        }
+    }
+}
+
 /// Every setting, by name.
-pub const NAMES: [&str; 61] = [
+pub const NAMES: [&str; 62] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
@@ -24,6 +59,8 @@ pub const NAMES: [&str; 61] = [
     "ring-renewed", "ring-resets", "renewed-when", "resets-when",
     // What the usage card and the bar say of a limit: what is left, or used (0.31).
     "usage-shows",
+    // Whether keeping awake keeps the screen on too (0.31).
+    "awake-screen",
     "voice-hears", "voice-models", "voice-server", "voice-microphone", "voice-tidy",
     // Settings › Git and Pull Requests (0.31): `app/shipping/choices.rs`.
     "commit-style", "commit-instructions", "branch-prefix", "on-default-branch", "diff-layout", "diff-wrap", "diff-whitespace", "diff-files", "diff-colours", "pull-request-drafts",
@@ -95,8 +132,11 @@ pub struct Settings {
     pub bar: bool,
     /// Whether Alerts sound.
     pub sounds: bool,
-    /// Whether the computer is kept from idle sleep while agents work.
-    pub awake: bool,
+    /// When the computer is kept from idle sleep: while agents work,
+    /// always while something follows its Core (0.31), or never.
+    pub awake: Awake,
+    /// Whether that keeps the screen on too (0.31): it sleeps by default.
+    pub awake_screen: bool,
     /// What the App does of itself about updates.
     pub updates: Mode,
     /// What Option does to the keys pressed with it.
@@ -169,7 +209,8 @@ impl Default for Settings {
             font_size: crate::app::FONT_SIZE,
             bar: true,
             sounds: true,
-            awake: true,
+            awake: Awake::Agents,
+            awake_screen: false,
             updates: Mode::Download,
             option: OptionKey::AltOnUsLayouts,
             command: String::new(),
@@ -266,11 +307,12 @@ impl Settings {
                     _ => return Err(format!("sounds is on or off, not {value:?}")),
                 };
             }
-            "awake" => {
-                self.awake = match value {
-                    "agents" => true,
-                    "off" => false,
-                    _ => return Err(format!("awake is agents or off, not {value:?}")),
+            "awake" => self.awake = Awake::named(value).ok_or_else(|| format!("awake is agents, always or off, not {value:?}"))?,
+            "awake-screen" => {
+                self.awake_screen = match value {
+                    "on" => true,
+                    "sleep" => false,
+                    _ => return Err(format!("awake-screen is sleep or on, not {value:?}")),
                 };
             }
             "updates" => {
@@ -418,6 +460,7 @@ impl Settings {
             "bar" => self.bar = now.bar,
             "sounds" => self.sounds = now.sounds,
             "awake" => self.awake = now.awake,
+            "awake-screen" => self.awake_screen = now.awake_screen,
             "updates" => self.updates = now.updates,
             "option" => self.option = now.option,
             "command" => self.command.clone_from(&now.command),
@@ -456,7 +499,7 @@ impl fmt::Display for Settings {
         writeln!(f, "font-size = {}", self.font_size)?;
         writeln!(f, "bar = {}", if self.bar { "on" } else { "off" })?;
         writeln!(f, "sounds = {}", if self.sounds { "on" } else { "off" })?;
-        writeln!(f, "awake = {}", if self.awake { "agents" } else { "off" })?;
+        writeln!(f, "awake = {}", self.awake.word())?;
         writeln!(f, "updates = {}", self.updates.name())?;
         writeln!(f, "option = {}", option_name(self.option))?;
         if self.command.is_empty() {
@@ -486,6 +529,10 @@ impl fmt::Display for Settings {
         }
         if self.usage_used {
             writeln!(f, "usage-shows = used")?;
+        }
+        // Only where the screen stays on: a file of before reads the same.
+        if self.awake_screen {
+            writeln!(f, "awake-screen = on")?;
         }
         // Keys are told only where they are not Moonship's own.
         if self.ghostty_keys {
@@ -938,13 +985,20 @@ mod tests {
 
     #[test]
     fn agents_keep_the_computer_awake_until_that_is_turned_off() {
-        assert!(Settings::default().awake);
+        // A file of before reads the same: agents by default, off, and the
+        // screen sleeping as it did.
+        assert_eq!((Settings::default().awake, Settings::default().awake_screen), (Awake::Agents, false));
         let (settings, problems) = Settings::parse("awake = off\n", &Settings::default());
-        assert!(problems.is_empty() && !settings.awake, "{problems:?}");
-        assert!(settings.to_string().contains("\nawake = off\n"));
-        let (settings, problems) = Settings::parse("awake = always\n", &settings);
-        assert!(problems.len() == 1 && problems[0].1 == "awake is agents or off, not \"always\"" && !settings.awake, "{problems:?}");
-        assert!(Settings::parse("awake = agents\n", &settings).0.awake);
+        assert!(problems.is_empty() && settings.awake == Awake::Off && !settings.awake_screen, "{problems:?}");
+        assert!(settings.to_string().contains("\nawake = off\n") && !settings.to_string().contains("awake-screen"));
+        assert_eq!(Settings::parse("awake = agents\n", &settings).0.awake, Awake::Agents);
+        // 0.31's: always, and the screen kept on, written back as read.
+        let (settings, problems) = Settings::parse("awake = always\nawake-screen = on\n", &settings);
+        assert!(problems.is_empty() && settings.awake == Awake::Always && settings.awake_screen, "{problems:?}");
+        let text = settings.to_string();
+        assert!(text.contains("\nawake = always\n") && text.contains("\nawake-screen = on\n"), "{text}");
+        let (kept, problems) = Settings::parse("awake = sometimes\nawake-screen = dim\n", &settings);
+        assert!(problems.len() == 2 && kept.awake == Awake::Always && kept.awake_screen, "{problems:?}");
     }
 
     #[test]

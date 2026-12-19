@@ -81,6 +81,40 @@ fn the_computer_is_kept_awake_while_an_agent_works_and_a_while_after_the_last_on
     ms.ok(&["close", &b]);
 }
 
+/// With `awake = always`, a window or a phone that follows the Core holds
+/// too, and a minute after the last left (here a few seconds), it ends;
+/// with nothing following and no agent at work it never holds: a Core
+/// alone in the background keeps no computer awake.
+#[test]
+fn always_holds_only_while_something_follows_the_core_or_an_agent_works_and_ends_after_the_last() {
+    let (ms, held) = holding(2000);
+    std::fs::write(ms.dir.join("config/settings"), "awake = always\n").unwrap();
+    ms.ok(&["list"]);
+    // Nothing follows and nothing works: no hold, also a while on.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(held().is_empty(), "{:?}", held());
+    // A follower, as a window is: held.
+    let mut follower = ms.command(&["sidebar"]).stdout(Stdio::piped()).spawn().unwrap();
+    let hold = holds(&held, 1).remove(0);
+    assert!(alive(&hold));
+    // It left: held a while more, then not, and not again by itself.
+    let _ = follower.kill();
+    let _ = follower.wait();
+    let left = Instant::now();
+    gone_within(&hold, Duration::from_secs(8));
+    assert!(left.elapsed() >= Duration::from_millis(1500), "ended at once");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(held().len(), 1, "{:?}", held());
+    // While agents work, a follower alone holds nothing.
+    std::fs::write(ms.dir.join("config/settings"), "awake = agents\n").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut follower = ms.command(&["sidebar"]).stdout(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(held().len(), 1, "{:?}", held());
+    let _ = follower.kill();
+    let _ = follower.wait();
+}
+
 #[test]
 fn an_agent_that_waits_for_the_person_or_whose_program_ended_works_no_more() {
     let (ms, held) = holding(300);

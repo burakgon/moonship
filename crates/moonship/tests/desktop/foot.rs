@@ -292,59 +292,74 @@ fn another_computer_in_front_shows_its_own_account_and_one_of_before_none() {
 /// An agent that works until it reads a line, and is done then.
 const WORKS: &str = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; exec cat";
 
-/// The cup at the bar's end, and whether it is a button or a sign.
-fn cup(app: &mut App) -> Option<([i32; 4], String)> {
+/// The cup at the bar's end: where, how it stands (held, allowed or
+/// never), and whose (here, or the computer's name).
+fn cup(app: &mut App) -> Option<([i32; 4], String, String)> {
     let scene = app.scene();
     let line = scene.lines().find(|line| line.starts_with("foot-awake awake "))?;
-    Some((rect_of(line, "foot-awake awake "), line.rsplit(' ').next().unwrap().to_owned()))
+    let mut words = line.rsplit(' ');
+    let whose = words.next()?.to_owned();
+    let state = words.next()?.to_owned();
+    Some((rect_of(line, "foot-awake awake "), state, whose))
+}
+
+/// How the cup stands now.
+fn cup_state(app: &mut App) -> String {
+    cup(app).map(|(_, state, _)| state).unwrap_or_default()
 }
 
 fn alive(pid: &str) -> bool {
     Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
 }
 
+/// How this computer is called, as the tip says it.
+const HERE: &str = if cfg!(target_os = "linux") { "This computer" } else { "This Mac" };
+
 #[test]
-fn this_computer_kept_awake_shows_a_cup_whose_menu_turns_it_off() {
+fn this_computers_cup_stands_in_three_states_and_its_card_sets_when_it_is_kept_awake() {
     let host = Client::new();
     let held = awake(&host);
     computer(&host, "");
     let mut app = window(&host, true);
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    assert!(cup(&mut app).is_none() && held().is_empty(), "{}", app.scene());
-    // An agent at work: the Core holds, and the bar says so, a button at
-    // its end, its words 12 points before the window's edge.
+    // Always there for this computer: allowed, not needed now.
+    until(|| cup_state(&mut app) == "allowed");
+    assert!(held().is_empty() && cup(&mut app).unwrap().2 == "here");
+    // An agent at work: held, lit, with its words.
     let agent = host.ok(&["open", "--", "sh", "-c", WORKS]).trim().to_owned();
-    until(|| cup(&mut app).is_some());
-    let (rect, kind) = cup(&mut app).unwrap();
-    assert_eq!((kind.as_str(), rect[0] + rect[2] - 14, rect[1], rect[3]), ("button", 2560 - 24, 1544, 52));
+    until(|| cup_state(&mut app) == "held");
     until(|| held().len() == 1);
     let hold = held()[0].clone();
-    assert_eq!(tip_of(&mut app, rect), "Kept awake while agents work");
-    // Its menu: the one in force ticked. Never ends the hold at once and
-    // writes the setting; the cup goes.
+    let (rect, ..) = cup(&mut app).unwrap();
+    assert_eq!(tip_of(&mut app, rect), format!("{HERE} is kept awake now"));
+    // Its card: the three choices, the one in force chosen, and the
+    // screen's switch; Never ends the hold at once and writes the setting.
     app.click("foot-awake awake");
-    until(|| app.menu() == ["While Agents Work", "Never"]);
-    assert!(app.scene().contains("\ncontext-holds 0 0 0 0 0 While Agents Work\n"), "{}", app.scene());
-    app.ask("context-choose Never");
+    see(&mut app, "\nawake-card ");
+    assert!(app.scene().contains(" agents ") && app.scene().lines().any(|l| l.starts_with("awake-choice agents ") && l.ends_with(" chosen")), "{}", app.scene());
+    app.click("awake-choice off");
     until(|| std::fs::read_to_string(host.0.join("config/settings")).unwrap_or_default().contains("awake = off\n"));
-    until(|| cup(&mut app).is_none() && !alive(&hold));
-    // Turned on again, in the file as on the Settings card: back while the
-    // agent works.
+    until(|| cup_state(&mut app) == "never" && !alive(&hold));
+    // The screen's switch: written as the screen staying on.
+    app.click("awake-screen");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).unwrap_or_default().contains("awake-screen = on\n"));
+    app.ask("key down 35 0 1b 1b 1b"); // Esc
+    until(|| !app.scene().contains("\nawake-card "));
+    // Back to While Agents Work, in the file as in Settings: held again
+    // while the agent works.
     std::fs::write(host.0.join("config/settings"), "awake = agents\n").unwrap();
-    until(|| cup(&mut app).is_some() && held().len() == 2);
+    until(|| cup_state(&mut app) == "held" && held().len() == 2);
     let hold = held()[1].clone();
-    // The agent stopped: the computer is held a while more, and the cup
-    // stands while it is; then both go.
+    // The agent stopped: held a while more, then allowed again.
     host.ok(&["write", &agent, "\r"]);
     let stopped = std::time::Instant::now();
     std::thread::sleep(std::time::Duration::from_millis(1000));
-    assert!(cup(&mut app).is_some() && alive(&hold), "{}", app.scene());
-    until(|| cup(&mut app).is_none());
+    assert!(cup_state(&mut app) == "held" && alive(&hold), "{}", app.scene());
+    until(|| cup_state(&mut app) == "allowed");
     assert!(!alive(&hold) && stopped.elapsed() >= std::time::Duration::from_millis(AWAKE_AFTER), "{:?}", stopped.elapsed());
 }
 
 #[test]
-fn another_computer_kept_awake_shows_its_cup_as_a_sign_and_one_of_before_none() {
+fn another_computers_cup_tells_its_own_and_its_card_sets_it_there_and_one_of_before_says_so() {
     for version in [None, Some("0.25")] {
         let (pair, held) = Pair::kept_awake(version);
         computer(&pair.here, "");
@@ -357,34 +372,27 @@ fn another_computer_kept_awake_shows_its_cup_as_a_sign_and_one_of_before_none() 
         // It holds over there either way.
         until(|| held().len() == 1);
         if version.is_some() {
+            // One of before tells no hold: the cup stands as allowed, and
+            // its card says what it cannot do.
             std::thread::sleep(std::time::Duration::from_millis(800));
-            assert!(cup(&mut app).is_none(), "{}", app.scene());
+            assert_eq!(cup_state(&mut app), "allowed", "{}", app.scene());
+            app.click("foot-awake awake");
+            see(&mut app, "awake-asking Update Moonship on studio to choose this here.");
             continue;
         }
-        until(|| cup(&mut app).is_some());
-        let (rect, kind) = cup(&mut app).unwrap();
-        assert_eq!(kind, "sign");
-        assert_eq!(tip_of(&mut app, rect), "studio is kept awake while its agents work");
-        // Its setting is its own: a press asks nothing of it.
+        until(|| cup_state(&mut app) == "held");
+        let (rect, _, whose) = cup(&mut app).unwrap();
+        assert_eq!(whose, "studio");
+        assert_eq!(tip_of(&mut app, rect), "studio is kept awake now");
+        // Its card asks that computer, and Never is written there.
         app.click("foot-awake awake");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(app.menu().is_empty(), "{}", app.scene());
-        // This computer in front, where nothing works: none.
-        app.click("workspace local.Orbit");
-        see(&mut app, "active-computer local ");
-        until(|| cup(&mut app).is_none());
-        // Its agent stopped: the sign stands while that computer is held,
-        // and goes as the hold ends.
-        app.click("workspace studio.Orbit");
-        see(&mut app, "active-computer studio ");
-        until(|| cup(&mut app).is_some());
-        let hold = held()[0].clone();
+        until(|| app.scene().lines().any(|l| l.starts_with("awake-choice agents ") && l.ends_with(" chosen")));
+        assert!(app.scene().contains(" Keep studio Awake\n"), "{}", app.scene());
+        app.click("awake-choice off");
+        until(|| std::fs::read_to_string(pair.there.0.join("config/settings")).unwrap_or_default().contains("awake = off\n"));
+        assert!(!std::fs::read_to_string(pair.here.0.join("config/settings")).unwrap_or_default().contains("awake = off"));
+        until(|| cup_state(&mut app) == "never");
         pair.there.ok(&["write", &agent, "\r"]);
-        let stopped = std::time::Instant::now();
-        std::thread::sleep(std::time::Duration::from_millis(1000));
-        assert!(cup(&mut app).is_some() && alive(&hold), "{}", app.scene());
-        until(|| cup(&mut app).is_none());
-        assert!(!alive(&hold) && stopped.elapsed() >= std::time::Duration::from_millis(AWAKE_AFTER), "{:?}", stopped.elapsed());
     }
 }
 

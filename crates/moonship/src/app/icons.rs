@@ -12,6 +12,10 @@ mod marks;
 /// strokes are as much thinner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
+    /// A cup with its steam: the computer is kept awake; and without its
+    /// steam, struck through: never (0.31).
+    Cup,
+    CupNever,
     Plus,
     /// A cross; a tick, bold enough for a small box, and the box without.
     Close,
@@ -612,6 +616,20 @@ fn shape(icon: Icon) -> Vec<Part> {
             parts
         }
         Icon::Clock => vec![ring((8.0, 8.0), 5.6), line([(8.0, 4.8), (8.0, 8.0), (10.4, 9.4)])],
+        Icon::Cup | Icon::CupNever => {
+            // The drawing's cup, from its 14 points to these 16.
+            let mut parts = vec![
+                line([(2.9, 6.9), (10.9, 6.9)]),
+                round([(2.9, 6.9), (2.9, 13.1), (10.9, 13.1), (10.9, 6.9)], 2.6),
+                stroke(arc((11.9, 9.25), 1.5, -0.25, 0.25)),
+            ];
+            if icon == Icon::Cup {
+                parts.extend([line([(5.3, 2.5), (5.3, 4.3)]), line([(8.5, 2.5), (8.5, 4.3)])]);
+            } else {
+                parts.push(line([(2.1, 14.2), (13.9, 2.3)]));
+            }
+            parts
+        }
         Icon::Filter => vec![round([(2.4, 3.6), (13.6, 3.6), (9.4, 8.6), (9.4, 12.8), (6.6, 11.4), (6.6, 8.6), (2.4, 3.6)], 0.8)],
         Icon::Archive => vec![
             frame((2.0, 3.0), (12.0, 3.4), 1.0),
@@ -651,7 +669,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 80] = [
+    const ALL: [Icon; 82] = [
         Icon::Lock,
         Icon::LockOpen,
         Icon::Plus,
@@ -716,6 +734,8 @@ mod tests {
         Icon::Bell,
         Icon::Muted,
         Icon::Clock,
+        Icon::Cup,
+        Icon::CupNever,
         Icon::Filter,
         Icon::Archive,
         Icon::Mic,
