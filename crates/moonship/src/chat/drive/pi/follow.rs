@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{CLOSED, OUT_OF_REACH, Told, Watch};
+use crate::chat::drive::watch::{CLOSED, OUT_OF_REACH, Told, Watch, worked};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -315,6 +315,7 @@ impl Follow {
         if now < out.at {
             return;
         }
+        let began = Instant::now();
         let (step, until) = (out.step, out.until);
         // Held while it asks: the answer is the person's. Looked at again
         // once the Core has told more.
@@ -323,7 +324,7 @@ impl Follow {
             return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = self.watch.after(now);
+            self.out[0].at = self.watch.after(worked(now, began));
             return;
         };
         let draft = editor(&screen);
@@ -338,7 +339,7 @@ impl Follow {
                     self.told_of(id, Event::Unsure);
                     self.next_out(now);
                 } else {
-                    self.out[0].at = now + STEP;
+                    self.out[0].at = worked(now, began) + STEP;
                 }
             }
             Step::Waits => {
@@ -362,7 +363,7 @@ impl Follow {
                 match self.write(&modes.paste(&words)) {
                     Ok(()) => {
                         let out = &mut self.out[0];
-                        (out.step, out.until, out.at) = (Step::Pastes, now + SHOWS, now + STEP);
+                        (out.step, out.until, out.at) = (Step::Pastes, now + SHOWS, worked(now, began) + STEP);
                     }
                     Err(why) => {
                         let out = self.out.pop_front();
@@ -379,7 +380,7 @@ impl Follow {
                     match self.write(b"\r") {
                         Ok(()) => {
                             let out = &mut self.out[0];
-                            (out.step, out.until, out.at) = (Step::Lands, now + LANDS, now + STEP);
+                            (out.step, out.until, out.at) = (Step::Lands, now + LANDS, worked(now, began) + STEP);
                         }
                         Err(why) => {
                             let out = self.out.pop_front();
@@ -396,7 +397,7 @@ impl Follow {
                     }
                     self.next_at(now);
                 } else {
-                    self.out[0].at = now + STEP;
+                    self.out[0].at = worked(now, began) + STEP;
                 }
             }
         }

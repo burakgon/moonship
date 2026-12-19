@@ -54,6 +54,13 @@ pub struct Watch {
     busy: bool,
 }
 
+/// The turn's `now`, moved on by what its work since `began` took: what
+/// comes next is set from there, so that work that waited on the Core never
+/// leaves it in the past.
+pub fn worked(now: Instant, began: Instant) -> Instant {
+    now + began.elapsed()
+}
+
 /// The ask of the Core, or why there is none.
 fn ask(core: &mut UnixStream, terminal: u32) -> std::io::Result<Result<Told, String>> {
     match crate::cli::exchange(core, &Request::Talk { id: terminal })? {
@@ -93,6 +100,7 @@ impl Watch {
     /// more; nothing while the Core is away, as for an update: the next is
     /// asked.
     pub fn hear(&mut self, now: Instant) -> Option<Result<Told, String>> {
+        let began = Instant::now();
         if self.core.is_none() {
             self.core = (self.reach)();
         }
@@ -104,9 +112,10 @@ impl Watch {
             self.away.get_or_insert(now);
         }
         // Asked again soon for a client the Core answers; else each time a
-        // while later, up to a second.
+        // while later, up to a second: a pause after this ask began, and
+        // half of one at least after it ended, however long it waited.
         self.pause = if heard.is_some() && self.clients > 0 { EVERY } else { (self.pause * 2).clamp(EVERY, SLOWEST) };
-        self.next = now + self.pause;
+        self.next = (now + self.pause).max(worked(now, began) + self.pause / 2);
         heard
     }
 
