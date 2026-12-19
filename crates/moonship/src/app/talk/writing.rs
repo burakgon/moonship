@@ -121,10 +121,13 @@ impl Talk {
         // A panel over the field takes what it needs of what the feed can
         // spare, after the field itself.
         let panel = self.panel.as_ref().filter(|_| !question).map_or(0., |o| {
-            let spare = (room - FEED_LEAST - self.composer.height(width, 0, 0, scale) - header.get()).max(0.);
+            let line = if self.line_shown() { super::panels::line::ROOM } else { 0. };
+            let spare = (room - FEED_LEAST - self.composer.height(width, 0, 0, scale) - header.get() - line).max(0.);
             o.panel.height(width, (spare - PANEL_GAP).max(0.)).min(spare).max(0.) + PANEL_GAP
         });
-        let total = |rows: usize, cut: f64| total(rows, cut) + panel;
+        // The line of the agent's panels over the field (parity, 0.30).
+        let line = if question || !self.line_shown() { 0. } else { super::panels::line::ROOM };
+        let total = |rows: usize, cut: f64| total(rows, cut) + panel + line;
         let mut rows = if self.composer.queue_open { queue.max(QUEUE_MOST) } else { QUEUE_MOST };
         let mut most = (room - FEED_LEAST).max(0.);
         let mut height = total(rows, 0.);
@@ -298,6 +301,7 @@ impl Talk {
             // written in its row.
             self.dock = Default::default();
             self.dock_hits = vec![];
+            self.reading.line_row = None;
             self.cards_place = Some((frame.column, foot + frame.px(8.)));
             let (hits, top) = self.paint_cards(p, t, frame.column, foot + frame.px(8.), false);
             head(p, heading, top);
@@ -307,13 +311,15 @@ impl Talk {
         let (dock, hits, caret) = self.composer.paint_parked(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
         self.dock = dock;
         self.dock_hits = hits;
-        // A panel over the field: over the queue, under what the agent asks.
-        let mut over = self.dock.top;
+        // The line of the agent's panels, right over the field; a panel
+        // over it, over the queue, under what the agent asks.
+        let field = self.dock.top;
+        let mut over = self.paint_line_over(frame, p, t, field).unwrap_or(field);
         if let Some(open) = &mut self.panel {
             let width = f64::from(self.dock.card.width) / frame.scale;
-            let room = (f64::from(self.dock.top - frame.feed.y) / frame.scale - FEED_LEAST - PANEL_GAP).max(0.);
+            let room = (f64::from(over - frame.feed.y) / frame.scale - FEED_LEAST - PANEL_GAP).max(0.);
             let h = frame.px(open.panel.height(width, room).min(room).max(0.));
-            let r = Rect { x: self.dock.card.x, y: self.dock.top - frame.px(PANEL_GAP) - h, width: self.dock.card.width, height: h };
+            let r = Rect { x: self.dock.card.x, y: over - frame.px(PANEL_GAP) - h, width: self.dock.card.width, height: h };
             let pointer = self.panel_pointer.filter(|&(x, y)| r.contains(x, y));
             open.panel.paint(p, t, r, pointer);
             open.place = r;

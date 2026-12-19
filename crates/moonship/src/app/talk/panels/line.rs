@@ -24,8 +24,15 @@ const HIGH: f64 = 26.;
 const CHIP_GAP: f64 = 6.;
 const BUTTON_GAP: f64 = 2.;
 const GROUPS_GAP: f64 = 16.;
-/// The room over the line, between it and the feed's last words.
-const ABOVE: f64 = 8.;
+/// How far over the field's edge the line stands.
+pub const OVER_FIELD: f64 = 8.;
+/// What the line adds over the field, in the dock (0.30): it belongs to
+/// the field, a panel opens over it, and it never moves when one does.
+pub const ROOM: f64 = HIGH + OVER_FIELD;
+/// The strip's height while the line is there: with the dock's own room
+/// over its top, 20 points between the feed and the line or a panel's
+/// top: 16 and more of air under the last answer's words.
+const AIR: f64 = 6.;
 
 /// What a part of the line is.
 #[derive(Debug, Clone, PartialEq)]
@@ -105,7 +112,7 @@ impl Talk {
 
     /// How high the line is, in points, with the gap under it.
     pub fn line_height(&self) -> f64 {
-        if self.line_shown() { super::super::reading::STRIP + ABOVE } else { 0. }
+        if self.line_shown() { AIR } else { 0. }
     }
 
     /// The panels this chat's agent has, in the line's order.
@@ -148,11 +155,9 @@ impl Talk {
     /// Where the line's parts go, in the strip's place.
     pub(in crate::app::talk) fn lay_line(&self, frame: &Frame) -> Laid {
         let mut laid = Laid { parts: vec![], reading: None };
-        if frame.strip.height == 0 {
-            return laid;
-        }
+        // Where the dock put it last, over the field.
+        let Some(row) = self.reading.line_row else { return laid };
         let px = |v: f64| frame.px(v);
-        let row = Rect { y: frame.strip.y + px(ABOVE), height: px(HIGH), ..frame.strip };
         let mut x = row.x;
         // At the left, what goes on now.
         let mut chips: Vec<(Part, String)> = vec![];
@@ -198,8 +203,28 @@ impl Talk {
         laid
     }
 
+    /// Puts the line over the field whose top is `field`, in pixels, and
+    /// draws it: where it was put, for a panel to open over it; none where
+    /// the chat has no line.
+    pub(in crate::app::talk) fn paint_line_over(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, field: i32) -> Option<i32> {
+        if !self.line_shown() {
+            self.reading.line_row = None;
+            self.reading.more_at = None;
+            return None;
+        }
+        let row = Rect { x: frame.column.x, y: field - frame.px(OVER_FIELD + HIGH), width: frame.column.width, height: frame.px(HIGH) };
+        self.reading.line_row = Some(row);
+        self.reading.more_at = self.lay_line(frame).parts.iter().find(|(part, ..)| *part == Part::More).map(|(_, r, _)| *r);
+        let hover = match &self.reading.hover {
+            Some(super::super::reading::Spot::Line(part)) => Some(part.clone()),
+            _ => None,
+        };
+        self.paint_above(frame, p, t, self.spin, hover.as_ref());
+        Some(row.y)
+    }
+
     /// Draws the line, `hover` the part under the pointer.
-    pub(in crate::app::talk) fn paint_above(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8, hover: Option<&Part>) {
+    fn paint_above(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8, hover: Option<&Part>) {
         let c = &t.chrome;
         let laid = self.lay_line(frame);
         let open = self.panel.as_ref().map(|o| o.of);

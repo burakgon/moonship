@@ -21,10 +21,6 @@ use std::fmt::Write as _;
 
 /// How high the line at the head is, in points.
 pub const HEAD: f64 = 40.;
-/// How high the strip is with the gap under it; a row of it, and the gap
-/// between its two rows where it stacks them; the column's width under
-/// which it does.
-pub const STRIP: f64 = 38.;
 /// The rail's marks: how far apart at most and at least, how wide.
 const MARK_GAP: f64 = 14.;
 const MARK_LEAST: f64 = 5.;
@@ -149,6 +145,8 @@ pub struct Reading {
     pub listed: bool,
     /// Where the line's More was drawn last: its menu opens over it.
     pub more_at: Option<Rect>,
+    /// Where the line over the field was put last (parity, 0.30).
+    pub line_row: Option<Rect>,
     /// How many MCP servers the agent named last (parity), for the line.
     pub mcp: Option<usize>,
     pub hover: Option<Spot>,
@@ -801,7 +799,7 @@ impl Talk {
     }
 
     /// The head, the rail and the strip: drawn with the feed.
-    pub(super) fn paint_reading(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
+    pub(super) fn paint_reading(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, _spin: u8) {
         let c = &t.chrome;
         let hover = self.reading.hover.clone();
         self.reading.shows_at = None;
@@ -842,12 +840,6 @@ impl Talk {
         if let Some(rail) = rail(frame, self.reading.marks.len()) {
             self.paint_rail(frame, p, t, &rail);
         }
-        let on_line = match &hover {
-            Some(Spot::Line(part)) => Some(part.clone()),
-            _ => None,
-        };
-        self.reading.more_at = self.lay_line(frame).parts.iter().find(|(part, ..)| *part == Part::More).map(|(_, r, _)| *r);
-        self.paint_above(frame, p, t, spin, on_line.as_ref());
     }
 
     fn paint_rail(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, rail: &Rail) {
