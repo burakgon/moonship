@@ -441,8 +441,9 @@ again." A look is read anew each time; a change counts once for its key.
                                                                      with ~; "status" is in every chat's `can`
     {"key","do":"look","at":"context"}                               → {"re","used","of","compacts"?,"kinds":[{"name",
                                                                      "tokens","later"?}],"files"?:[{"path","shown",
-                                                                     "tokens"}]}: what fills it by kind, as Claude Code
-                                                                     counts it; `later`: loaded when it is used
+                                                                     "tokens","link"?}]}: what fills it by kind, as
+                                                                     Claude Code counts it; `later`: loaded when it is
+                                                                     used; `link`: below
     {"key","do":"look","at":"mcp"}                                   → {"re","servers":[{"name","state":"on|off|signin|
                                                                      starting|failed|ready","where"?,"why"?,"version"?,
                                                                      "tools":[{"name","about"}],"can":["toggle",
@@ -453,17 +454,33 @@ again." A look is read anew each time; a change counts once for its key.
                                                                      browser ends on
     {"key","do":"mcp","server","act":"finish","address"}             → the servers, once signed in
     {"key","do":"look","at":"memory"}                                → {"re","files":[{"path","shown","kind","about",
-                                                                     "there","lines"?}],"targets":[{"path","shown","name"}]}
-                                                                     in the order the agent reads them
+                                                                     "there","lines"?,"link"?}],"targets":[{"path","shown",
+                                                                     "name"}]} in the order the agent reads them; `link`:
+                                                                     the file is a link out of the folder it is listed
+                                                                     from, and this is where it leads ("" for nowhere): a
+                                                                     client shows it as a link and does not open it on a
+                                                                     press
     {"key","do":"remember","file","text"}                            → the memory files, with "added": a point added at the
                                                                      end of `file`, which must be one of the targets
     {"key","do":"look","at":"rules"}                                 → {"re","rules":[{"rule","list":"allow|ask|deny|folder|
-                                                                     unread","file","shown","where","fixed"?}]}
-    {"key","do":"forget","file","list","rule"}                       → the rules, without that one; the rest of its file is
-                                                                     kept as it was
+                                                                     unread","file","shown","where","fixed"?,"why"?}]}:
+                                                                     `unread` with `why`, never changed: a settings file
+                                                                     that is not strict JSON, a line of Codex's rules
+                                                                     with more than one rule or one not read whole
+    {"key","do":"forget","file","list","rule"}                       → the rules, without that one, named by what it says:
+                                                                     cut out of the file where it stands, with its comma
+                                                                     and the white space that went with it, every other
+                                                                     byte as it was; refused, the file untouched, where
+                                                                     the rule is written twice in its list
+
+A change (`remember`, `forget`) is made to the file a link leads to, so that the link stays one: a link in the agent's
+own folder wherever it leads, any other within its project or to a file the panel lists; a link that leads nowhere or
+elsewhere is refused, and so is a file whose mode makes it read-only ("settings.json is read-only, so it was not
+changed."). One change to a file at a time; a file another program changed meanwhile is read and changed again.
     {"key","do":"look","at":"agents"}                                → {"re","agents":[{"name","about","kind","path"?,
-                                                                     "shown"?,"model"?,"tools"?}]}: the project's, the
-                                                                     person's, then the agent's own ("built-in")
+                                                                     "shown"?,"model"?,"tools"?,"link"?}]}: the
+                                                                     project's, the person's, then the agent's own
+                                                                     ("built-in")
     {"key","do":"new-agent"}                                         → the sub-agents with "made": a new file in the
                                                                      project's .claude/agents
     {"key","do":"look","at":"review"}                                → {"re","git","on"?,"branches"?,"commits"?:[{"sha",
@@ -473,14 +490,19 @@ again." A look is read anew each time; a change counts once for its key.
     {"key","do":"shell","command"}                                   the line runs in the chat's folder as the agent's own
                                                                      `!` runs it, and the agent is told it: a `step` item
                                                                      with "verb":"run","by":"you"; Claude Code takes the
-                                                                     line and its output with the next message
+                                                                     line and its output with the next message. A client
+                                                                     sends it only for one line whose `!` the person
+                                                                     typed into the empty field; a text with a line
+                                                                     break, or one pasted, quoted or brought back, is
+                                                                     sent as words
     {"key","do":"shell","stop":true}                                 stops the line that runs
     {"key","do":"background"}                                        the command the agent runs now goes on in the
                                                                      background (Claude Code)
     {"key","do":"option","id":"thinking","value":"on|off"}           Claude Code thinks before it answers, or not; kept in
                                                                      the head as `thinking`
     {"key","do":"clear"}                                             also for a chat of Claude Code or Codex of its own
-                                                                     (0.29): a new conversation begins, said by a note
+                                                                     (0.29): a new conversation begins, said by a note;
+                                                                     refused while Claude Code works in the background
 
 A chat begun as a copy of another of this computer, up to the end of a turn (0.29): `chat:AGENT --from CHAT --at ITEM`
 (ITEM an answer, or a turn) forks it, the same agent going on from its own copy of the conversation (Claude Code

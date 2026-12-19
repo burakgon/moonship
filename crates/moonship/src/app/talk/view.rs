@@ -294,6 +294,9 @@ pub enum Want {
     /// A chat its plan stopped goes on now with another profile, chosen
     /// under a place where it names none, handed these words.
     Carry(u32, Rect, String),
+    /// A file of this computer outside the chat's folder, to read as text
+    /// (0.29, parity).
+    Text(String),
 }
 
 impl Talk {

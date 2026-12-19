@@ -726,13 +726,19 @@ impl Host {
                 } else {
                     Some(self.talk.request(&who, &value, self.driver.as_mut()))
                 };
+                // One answered later goes to whoever asked last by its key:
+                // noted before what the request changed goes out, as its
+                // answer may be among it.
+                // (Takeback's `None` is answered by takeback itself once its
+                // work ends.)
+                if answer.as_deref() == Some("")
+                    && let Some(key) = value.str("key")
+                {
+                    self.later.insert(key.to_owned(), fd);
+                }
                 // What the request changed goes first, then its answer.
                 self.settle();
-                // One answered later goes to whoever asked last by its key.
                 if answer.as_deref() == Some("") {
-                    if let Some(key) = value.str("key") {
-                        self.later.insert(key.to_owned(), fd);
-                    }
                     continue;
                 }
                 if let Some(answer) = answer

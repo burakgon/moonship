@@ -33,6 +33,8 @@ mod menus;
 mod opening;
 #[path = "pages.rs"]
 mod pages;
+#[path = "parity.rs"]
+mod parity;
 #[path = "placing.rs"]
 mod placing;
 #[path = "reading.rs"]

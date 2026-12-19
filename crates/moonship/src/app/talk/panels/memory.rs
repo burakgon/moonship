@@ -62,8 +62,12 @@ impl Kind for Memory {
                 (true, Some(n)) => format!("{n:.0} lines"),
                 (true, None) => String::new(),
             };
-            let opens = there && self.place.opens(path);
-            lines.push(Line::Row(Row { icon: Some(Icon::File), dot: (!there).then_some(Tone::Quiet), title: file.str("shown").unwrap_or(path).to_owned(), code: true, note: file.str("about").unwrap_or_default().to_owned(), value, press: opens.then(|| format!("open:{path}")), ..Row::default() }));
+            // A link out of its folder shows as one, and a press leaves it.
+            let link = super::link_words(file);
+            let opens = there && link.is_none() && self.place.opens(path);
+            let about = file.str("about").unwrap_or_default();
+            let note = link.map_or_else(|| about.to_owned(), |link| format!("{about} · {link}"));
+            lines.push(Line::Row(Row { icon: Some(Icon::File), dot: (!there).then_some(Tone::Quiet), title: file.str("shown").unwrap_or(path).to_owned(), code: true, note, value, press: opens.then(|| format!("open:{path}")), ..Row::default() }));
         }
         let targets = told.arr("targets");
         if !targets.is_empty() {
