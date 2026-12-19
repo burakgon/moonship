@@ -22,7 +22,9 @@ pub(super) struct Sent {
 
 impl Sent {
     fn words(&self) -> String {
-        if self.count == 1 { "1 note sent".to_owned() } else { format!("{} notes sent", self.count) }
+        // In the chat's field or at the agent's prompt, for the person to
+        // read and send: nothing is sent yet.
+        if self.count == 1 { "1 note added to the message".to_owned() } else { format!("{} notes added to the message", self.count) }
     }
 
     /// Whether it is said no longer.
