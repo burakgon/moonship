@@ -1239,11 +1239,16 @@ impl Talk {
                 return;
             }
         };
-        self.composer.parked = parked.drafts.len();
         self.composer.clear();
         self.composer.take(&draft);
         self.restore_files();
-        self.composer.keep();
+        // Let go of in the list once the field kept it.
+        if !self.composer.keep() {
+            self.composer.warning = Some("It stays put aside as well: the field could not be kept on the disk.".into());
+        } else if parked.take(at).is_none() {
+            self.composer.warning = Some("It stays put aside as well: the list could not be written.".into());
+        }
+        self.composer.parked = parked.drafts.len();
         self.say_draft(false);
     }
 
