@@ -54,7 +54,9 @@ pub fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let partial = path.with_extension(std::process::id().to_string());
     let _ = fs::remove_file(&partial);
     let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&partial)?;
-    let written = file.write_all(bytes).and_then(|()| fs::rename(&partial, path));
+    // On the disk before it takes the name: a power cut leaves the old
+    // file or the new one, never an empty one.
+    let written = file.write_all(bytes).and_then(|()| file.sync_data()).and_then(|()| fs::rename(&partial, path));
     if written.is_err() {
         let _ = fs::remove_file(&partial);
     }
@@ -110,6 +112,32 @@ pub fn all(kind: &str) -> io::Result<Vec<PathBuf>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
+}
+
+/// Whether a kept file's name is that of one being written, or left
+/// half written by a run that ended before it was whole: never read as
+/// what was kept.
+pub fn partial(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().contains(&b'.')
+}
+
+/// Whether one left half written by a run that ended is old enough to go:
+/// a write takes no minute.
+pub fn left_partial(entry: &fs::DirEntry) -> bool {
+    partial(&entry.file_name()) && entry.metadata().ok().and_then(|meta| meta.modified().ok()).and_then(|at| at.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(60))
+}
+
+/// Whether the file at `path` in the folder `root` of this computer is
+/// gone: the folder is there, with something in it, and the file is not.
+/// A folder that is not there, or empty, as a disk unplugged or a share
+/// not mounted is, says nothing of its files: what was written on them is
+/// never taken for gone, however old.
+pub fn gone(root: &str, path: &str) -> bool {
+    let root = Path::new(root);
+    root.is_absolute()
+        && fs::metadata(root).is_ok_and(|meta| meta.is_dir())
+        && fs::read_dir(root).is_ok_and(|mut entries| entries.next().is_some())
+        && matches!(fs::symlink_metadata(root.join(path)), Err(e) if e.kind() == io::ErrorKind::NotFound)
 }
 
 /// Once, as the window opens.
