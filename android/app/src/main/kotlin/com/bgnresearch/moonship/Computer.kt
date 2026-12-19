@@ -932,7 +932,8 @@ internal class Computer(
         }
     }
 
-    fun selectOpened(id: Int, attempt: Opening? = null) {
+    /** Goes to tab [id] once this phone has it, for five seconds at most; else says [unseen]. */
+    fun selectOpened(id: Int, attempt: Opening? = null, unseen: Int = R.string.projects_check) {
         if (attempt?.current == false) return
         if (id in sessions) {
             select(id)
@@ -945,7 +946,7 @@ internal class Computer(
                     snapshotFlow { !pending.current || id in sessions }.first { it }
                 }
                 if (pending.current) {
-                    if (id in sessions) select(id) else notice = R.string.projects_check
+                    if (id in sessions) select(id) else notice = unseen
                 }
             } finally {
                 pending.finish()

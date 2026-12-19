@@ -116,9 +116,12 @@ internal fun ActionsSheet(fleet: Fleet, host: Computer, ws: WorkspaceInfo, dismi
         host.scope.launch {
             try {
                 val answer = ProjectDirectory(host::request).answer("actions", folder, "run", action.text("id"))
-                val terminal = answer.whole("terminal").toInt()
+                val terminal = answer.whole("terminal").coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                // It runs: the sheet goes, and the phone goes to its tab as soon as the computer lists it, or says where it runs.
                 dismiss()
-                if (terminal > 0) fleet.show(host, terminal)
+                fleet.show(host)
+                if (terminal > 0) host.selectOpened(terminal, unseen = R.string.action_runs_elsewhere)
+                else host.notice = R.string.action_runs_elsewhere
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

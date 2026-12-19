@@ -12,6 +12,8 @@
     <string name="action_run">Run</string>
     <string name="action_waits">From the repository: it runs by itself only once you allow it.</string>
     <string name="action_allow">Allow</string>
+    <!-- After Run, where its tab is not on this phone yet. -->
+    <string name="action_runs_elsewhere">The action runs in a tab of its own in this workspace.</string>
     <string name="action_allow_title">Allow %1$s?</string>
     <string name="action_allow_line">It then runs by itself %1$s, in your own shell, as this command:</string>
     <string name="action_when_made">in each new workspace</string>

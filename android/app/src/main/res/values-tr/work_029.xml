@@ -12,6 +12,7 @@
     <string name="action_run">Çalıştır</string>
     <string name="action_waits">Depodan: ancak izin verdiğinde kendiliğinden çalışır.</string>
     <string name="action_allow">İzin Ver</string>
+    <string name="action_runs_elsewhere">Eylem bu çalışma alanında kendi sekmesinde çalışıyor.</string>
     <string name="action_allow_title">%1$s için izin verilsin mi?</string>
     <string name="action_allow_line">Bundan sonra %1$s kendiliğinden, kendi kabuğunda şu komutla çalışır:</string>
     <string name="action_when_made">her yeni çalışma alanında</string>
