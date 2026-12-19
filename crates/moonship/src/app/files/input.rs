@@ -182,6 +182,8 @@ impl Files {
                 }
                 "w" => return Some(Close),
                 "f" => return Some(Find),
+                // On Linux, where the menu has no key for it.
+                "o" if shift => return Some(Outline),
                 "s" => return Some(Save),
                 "z" | "y" if self.field().is_none() => {
                     return Some(if shift || base == "y" { Redo } else { Undo });
@@ -429,6 +431,11 @@ impl Files {
             return self.opening_input(view, event, b, theme);
         }
         self.last_body = Some(b.body);
+        self.last_head = Some(b.head);
+        if self.outline.is_some() && self.dialog == Dialog::None {
+            self.outline_input(view, event, scale);
+            return Outcome::Stay;
+        }
         if self.editor.is_none() && self.seen.is_some() && self.dialog == Dialog::None {
             return self.seen_input(view, event, b, theme);
         }
@@ -488,6 +495,7 @@ impl Files {
                         Some(Command::GoToLine) => a = Some(OpenGoing),
                         Some(Command::FindAndReplace) => a = Some(OpenReplace),
                         Some(Command::BlameLine) => a = Some(Blame),
+                        Some(Command::GoToSymbol) => a = Some(Outline),
                         Some(Command::NextChange) => a = Some(NextChange),
                         Some(Command::PreviousChange) => a = Some(PrevChange),
                         Some(Command::SelectAll) => self.select_all(),

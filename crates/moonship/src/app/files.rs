@@ -10,6 +10,7 @@ mod search;
 mod seen;
 mod unsaved;
 mod margin;
+mod outline;
 use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
@@ -94,6 +95,8 @@ enum Action {
     Revert,
     Card,
     CloseCard,
+    /// Go to Heading or Definition.
+    Outline,
 }
 
 /// What the menu of "…" offers that the file does itself.
@@ -176,6 +179,10 @@ pub struct Files {
     going: Option<TextField>,
     /// What changed since the last commit, beside the lines.
     margin: margin::Margin,
+    /// Go to Heading or Definition, while it is open.
+    outline: Option<outline::Outline>,
+    /// Where its head line was last drawn.
+    last_head: Option<Rect>,
     /// What was last kept of its edits, and the look at its file on disk.
     unsaved: Option<unsaved::Kept>,
     watch: unsaved::Watch,
@@ -244,6 +251,8 @@ impl Files {
             following: None,
             going: None,
             margin: margin::Margin::default(),
+            outline: None,
+            last_head: None,
             unsaved: None,
             watch: unsaved::Watch::default(),
             seeing: None,
@@ -977,6 +986,14 @@ impl Files {
             Revert if !self.on_disk && self.outside.is_none() => self.revert(),
             CloseCard => self.margin.close(),
             Revert | Card => {}
+            Outline => {
+                self.show_source(None);
+                self.going = None;
+                self.margin.close();
+                if let Some(head) = self.last_head {
+                    self.open_outline(head);
+                }
+            }
             Save => self.request(view, Job::Save(None)),
             Check => self.request(view, Job::Check),
             Find if self.outside.is_some() => {}

@@ -586,6 +586,10 @@ impl Files {
                 self.draw_margin_card(&mut c, b);
             }
         }
+        if self.outline.is_some() {
+            c.hits.clear();
+            cursor = self.draw_outline(b.scale, t, c.p.marks);
+        }
         if let Some((question, _)) = &self.question {
             cursor = None;
             c.hits.clear();
@@ -626,6 +630,7 @@ impl Files {
             let (a, z) = e.line_span();
             let _ = writeln!(out, "files-lines {} {} {} {}", a + 1, z + 1, e.lines.len(), e.dirty());
             self.describe_margin(&mut out);
+            self.describe_outline(s, &mut out);
             if self.markdown() {
                 let shown = match &self.preview {
                     None => "source",
