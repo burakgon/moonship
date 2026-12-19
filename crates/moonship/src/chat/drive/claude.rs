@@ -1449,12 +1449,12 @@ impl Driver for Claude {
         for file in message.files {
             let path = file.str("path").unwrap_or_default();
             let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") && bytes.len() <= 5 << 20 => {
+            match super::picture_bytes(path, kind, 5 << 20) {
+                Some(bytes) => {
                     let data = crate::resume::encoded(&bytes);
                     content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
                 }
-                _ => text += &format!("\n\n[Attached file: {path}]"),
+                None => text += &format!("\n\n[Attached file: {path}]"),
             }
         }
         // What lines run with ! printed meanwhile, as Claude Code gives it.

@@ -350,7 +350,9 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      queue, at `place` there from 0 where given (0.29),
                                                                      else last. A person's client may name a file already
                                                                      on this computer in `files` as {"path","name","type"}
-                                                                     (0.29); a program in a Terminal sends upload ids only
+                                                                     (0.29), a file of at most 50 MB as an upload is; a
+                                                                     program in a Terminal sends upload ids only. A driver
+                                                                     looks at a picture's kind and size before it reads it
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
@@ -367,11 +369,19 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      past a held queue. "It is not waiting any more." where
                                                                      it went meanwhile
     {"key","do":"draft","text","quotes"?:[QUOTE],"files"?:[FILE]}    (0.29) what stands in the field, as the client has it
-                                                                     now, at most 1 MB; told to every client as `draft` and
-                                                                     kept beside the conversation, so a window, a phone or
-                                                                     the same window after a restart or an update finds it.
-                                                                     A client says it a moment after the person stops
-                                                                     typing, and at once when the field is emptied or sent.
+                                                                     now: its words at most 1 MB, its quotes' words at most
+                                                                     1 MB together, and the `draft` line it makes at most
+                                                                     3 MB as it is told (a 0.28 phone drops a line of 4 MB);
+                                                                     else an error, and nothing is kept or told. Told to
+                                                                     every client as `draft` and kept beside the
+                                                                     conversation, so a window, a phone or the same window
+                                                                     after a restart or an update finds it. A client says it
+                                                                     a moment after the person stops typing, and at once
+                                                                     when the field is emptied or sent. A client whose draft
+                                                                     was refused keeps it as its own: a `draft` told later
+                                                                     does not take its place. A window holds its quotes to
+                                                                     1 MB together: one past that goes as a file of its own,
+                                                                     as a long paste does
          QUOTE: {"from":"src/render.rs, lines 12 to 30","text","code"?:"rust"}, where it was taken and what; `code` (a
          language, or "") where it is code. A message is sent with its quotes in its `text`, each a Markdown quote
          ("> " lines) whose first line says in bold where it is from, code fenced inside it, then the person's words.

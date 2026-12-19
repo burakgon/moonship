@@ -39,6 +39,9 @@ const KEYS: usize = 1024;
 pub const FILE_MAX: u64 = 50 << 20;
 const UPLOADS: usize = 64;
 
+/// The most a draft says as it is told to every client (0.29).
+const DRAFT_LINE: usize = 3 << 20;
+
 /// Why the queue is held after a person stopped the turn.
 pub const PAUSED: &str = "Paused since you stopped it.";
 
@@ -1177,6 +1180,10 @@ impl Talk {
         if !files.is_empty() {
             draft.set("files", J::Arr(files.to_vec()));
         }
+        // As it is told, escaped: a phone of 0.28 drops a line of 4 MB.
+        if draft.text().len() > DRAFT_LINE {
+            return Err(format!("A draft says at most {} MB as it is shared.", DRAFT_LINE >> 20));
+        }
         // Only a conversation kept on the disk keeps its draft there. One
         // emptied is kept too, with when: a window that comes back with
         // older words does not bring them back.
@@ -1509,6 +1516,9 @@ impl Talk {
                     return Err("A program in a Terminal sends files it uploads.".into());
                 }
                 let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).ok_or_else(|| format!("{} is no longer there.", id.str("name").unwrap_or(path)))?;
+                if meta.len() > FILE_MAX {
+                    return Err(format!("{} is larger than {} MB.", id.str("name").unwrap_or(path), FILE_MAX >> 20));
+                }
                 let name = crate::uploads::clean_name(id.str("name").unwrap_or_default()).or_else(|| std::path::Path::new(path).file_name().and_then(|n| crate::uploads::clean_name(&n.to_string_lossy()))).unwrap_or_else(|| "file".into());
                 let kind: String = id.str("type").unwrap_or("application/octet-stream").chars().take(100).collect();
                 let mut file = J::obj().with("name", name).with("type", kind).with("bytes", meta.len()).with("path", path);

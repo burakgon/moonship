@@ -290,6 +290,32 @@ fn return_sends_into_the_turn_and_command_return_puts_it_in_the_queue() {
 }
 
 #[test]
+fn command_return_in_an_empty_field_sends_the_first_waiting_message_now_and_shift_command_return_is_left_to_zoom_pane() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    // As the owner's keyboard sends it.
+    app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    for words in ["Then the changelog", "And the old numbers"] {
+        app.ask(&format!("commit {words}"));
+        press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+        until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"{words}""#)));
+    }
+    let line_of = |words: &str| host.ok(&["chat", "read", &id, "--json"]).lines().find(|l| l.contains(words)).unwrap_or_default().to_owned();
+    // ⇧⌘Return is Zoom Pane's: the field takes nothing of it.
+    assert_eq!(composer(&mut app), "");
+    press(&mut app, 0x24, COMMAND | SHIFT, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(line_of("Then the changelog").contains(r#""state":"waiting""#), "{}", line_of("Then the changelog"));
+    // ⌘Return with nothing written: the first waiting message goes now.
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| !line_of("Then the changelog").contains(r#""state":"waiting""#));
+    assert!(line_of("And the old numbers").contains(r#""state":"waiting""#), "{}", line_of("And the old numbers"));
+}
+
+#[test]
 fn escape_stops_the_turn_and_up_brings_back_what_was_said() {
     let host = Client::new();
     let id = play(&host, RUNNING);

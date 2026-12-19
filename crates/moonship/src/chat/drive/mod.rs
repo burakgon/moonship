@@ -371,6 +371,23 @@ pub trait Driver {
 /// A mode of the agent's as a choice of the field's one permission control
 /// (0.29): in Moonship's words for every agent, by its `kind` ("ask",
 /// "edits", "auto" or "full"), with what it means for this agent.
+/// A picture a message names, read only where its kind says it is one and
+/// it is a file of at most `most` bytes: kind and size are looked at
+/// before a byte is read, and no more than that is read.
+pub fn picture_bytes(path: &str, kind: &str, most: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    if !kind.starts_with("image/") {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > most {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= most).then_some(bytes)
+}
+
 pub fn access_choice(id: &str, kind: &str, about: &str) -> J {
     let name = match kind {
         "ask" => "Ask First",

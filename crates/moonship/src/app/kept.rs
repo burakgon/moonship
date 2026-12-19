@@ -8,8 +8,9 @@ use std::{
     time::Duration,
 };
 
-/// No more is ever read back.
-const MOST: u64 = 4 << 20;
+/// No more is ever written, nor read back: what is kept can always be
+/// read again.
+pub const MOST: u64 = 4 << 20;
 /// What nobody came back to for so long is taken away.
 const AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
@@ -27,8 +28,12 @@ pub fn path(kind: &str, of: &[&str]) -> Option<PathBuf> {
     Some(folder(kind)?.join(name))
 }
 
-/// Replaces the file as a whole. Nothing to keep takes it away.
+/// Replaces the file as a whole. Nothing to keep takes it away; more than
+/// `MOST` is refused (`FileTooLarge`), and the file stays as it was.
 pub fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() as u64 > MOST {
+        return Err(io::Error::new(io::ErrorKind::FileTooLarge, "larger than 4 MB"));
+    }
     if bytes.is_empty() {
         return match fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -47,10 +52,41 @@ pub fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn get(path: &Path) -> Option<Vec<u8>> {
-    let file = OpenOptions::new().read(true).open(path).ok().filter(|file| file.metadata().is_ok_and(|meta| meta.is_file() && meta.len() <= MOST))?;
+    read(path).ok().flatten()
+}
+
+/// What the file holds: none where there is no file, and why where there
+/// is one that cannot be read whole (too large too). What cannot be read
+/// is never written over: what it holds may be all someone has.
+pub fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let file = match OpenOptions::new().read(true).open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("it is not a file".into());
+    }
+    if meta.len() > MOST {
+        return Err(format!("it is larger than {} MB", MOST >> 20));
+    }
     let mut bytes = Vec::new();
-    file.take(MOST).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    file.take(MOST + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MOST {
+        return Err(format!("it is larger than {} MB", MOST >> 20));
+    }
+    Ok(Some(bytes))
+}
+
+/// The files kept of a kind, as `path` names them.
+pub fn all(kind: &str) -> io::Result<Vec<PathBuf>> {
+    let Some(folder) = folder(kind) else { return Ok(Vec::new()) };
+    match fs::read_dir(folder) {
+        Ok(entries) => entries.map(|e| e.map(|e| e.path())).collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Once, as the window opens.
