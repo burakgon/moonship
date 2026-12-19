@@ -353,6 +353,66 @@ fn a_draft_stays_with_its_chat_when_the_window_closes() {
     }
 }
 
+/// A conversation that can go back to its message, in its project.
+const BACK: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer","rewind"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Make it faster","key":"k1","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-8000,"ms":6000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"It is faster."}]}
+"#;
+
+/// Going back puts the field's words aside first, by write's road: where
+/// they cannot be, nothing goes back and the field says why. Nothing is
+/// half done (0.29).
+#[test]
+fn going_back_with_words_that_cannot_be_put_aside_takes_nothing_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    // The list of drafts put aside cannot be written: its folder is shut,
+    // or, where shutting does not hold, a file stands in its place.
+    let parked = host.0.join("state/parked");
+    std::fs::create_dir_all(&parked).unwrap();
+    std::fs::set_permissions(&parked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(parked.join("probe"), "").is_ok() {
+        std::fs::remove_dir_all(&parked).unwrap();
+        std::fs::write(&parked, "").unwrap();
+    }
+    let id = play(&host, BACK);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "
+talk-said i1 ");
+    app.ask("commit half a thought");
+    assert_eq!(composer(&mut app), "half a thought");
+    let read = || host.ok(&["chat", "read", &id, "--json"]);
+    let before = read();
+    let edit = |app: &mut App| {
+        let [x, y, w, h] = rect_of(&app.scene(), "talk-said i1 ");
+        app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+        see(app, "
+talk-under i1/edit ");
+        app.click("talk-under i1/edit");
+        see(app, "
+takeback keep ");
+        app.click("takeback keep");
+    };
+    edit(&mut app);
+    see(&mut app, "talk-warning 1 0 0 0 0 The words in the field could not be put aside, so nothing was taken back.");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(read().matches(r#""kind":"#).count(), before.matches(r#""kind":"#).count(), "{}", read());
+    assert!(read().contains("It is faster."), "{}", read());
+    assert_eq!(composer(&mut app), "half a thought");
+    // Once they can be put aside: aside, back, and the message in the field.
+    if parked.is_dir() {
+        std::fs::set_permissions(&parked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    } else {
+        std::fs::remove_file(&parked).unwrap();
+    }
+    edit(&mut app);
+    until(|| written(&app.scene()).as_deref() == Some("Make it faster"));
+    until(|| !read().contains("It is faster."));
+    let kept: Vec<_> = std::fs::read_dir(&parked).unwrap().filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect();
+    assert!(kept.iter().any(|list| list.contains("half a thought")), "{kept:?}");
+}
+
 #[test]
 fn a_turkish_keyboard_types_its_signs_in_the_field() {
     let host = Client::new();

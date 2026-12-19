@@ -12,6 +12,9 @@ use crate::app::icons::Icon;
 use crate::chat::js::J;
 
 pub const EDIT: &str = "edit";
+/// What the field says where its words could not be put aside before going
+/// back.
+pub const NOT_ASIDE: &str = "The words in the field could not be put aside, so nothing was taken back.";
 pub const FORK: &str = "fork";
 pub const ADD: &str = "add-to-chat";
 
@@ -242,8 +245,19 @@ impl super::Talks {
     }
 
     /// Goes back to before message `item`, the files too where `files`.
+    /// Nothing is half done: what stands in the field is put aside first,
+    /// by write's road (`Talk::park`), and where it cannot be (the list
+    /// cannot be read or written, the field edits a message, anything),
+    /// nothing goes back and the field says so.
     pub fn rewind(&mut self, route: &crate::app::connection::Connection, terminal: u32, item: &str, files: bool) {
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            if talk.composer.editing.is_none() && !talk.composer.empty() {
+                talk.park();
+            }
+            if talk.composer.editing.is_some() || !talk.composer.empty() {
+                talk.composer.warning = Some(NOT_ASIDE.to_owned());
+                return;
+            }
             let mut request = J::obj().with("do", "rewind").with("id", item);
             if files {
                 request.set("files", true);
