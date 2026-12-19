@@ -812,10 +812,7 @@ fn a_draft_let_go_from_the_list_can_be_undone_until_the_list_closes() {
     until(|| !app.scene().contains("\nwrite-drafts "));
     until(|| !put_aside(&host).contains("second idea"));
     assert!(put_aside(&host).contains("first idea"), "{}", put_aside(&host));
-    see(&mut app, "\ntalk-dock parked ");
-    let scene = app.scene();
-    let chip = scene.lines().find(|l| l.starts_with("talk-dock parked ")).unwrap();
-    assert!(chip.ends_with(" 1"), "{chip}");
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-dock parked ") && l.ends_with(" 1")));
 }
 
 #[test]
