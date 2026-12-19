@@ -325,7 +325,7 @@ impl Notebooks {
     }
 
     /// The notes an Agent was given last come back as they were, and are
-    /// kept again for the next window: the Undo of "N notes sent" (0.29).
+    /// kept again for the next window: the Undo of "N notes added to the message" (0.29).
     pub fn bring_back(&mut self, target: &Origin) {
         for (origin, review) in &mut self.0 {
             if origin.connection.same(&target.connection) && origin.workspace == target.workspace && !review.removed.is_empty() {

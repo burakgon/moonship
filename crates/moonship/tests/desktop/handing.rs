@@ -352,7 +352,7 @@ fn notes_on_lines_of_a_file_reach_the_agent_and_undo_brings_back_every_note_they
     assert!(!given(&host, &codex).contains('\r'), "{:?}", given(&host, &codex));
     uncovered(&mut app, &codex);
     until(|| sent_card(&mut app).is_some());
-    assert_eq!(sent_card(&mut app).as_deref(), Some("3 notes sent"));
+    assert_eq!(sent_card(&mut app).as_deref(), Some("3 notes added to the message"));
     // Undo, within its time: each note is back as it was, the diff's too.
     app.click("button notes-sent-undo");
     assert_eq!(sent_card(&mut app), None);
@@ -404,7 +404,7 @@ fn notes_of_the_diff_alone_sent_from_a_file_say_no_notes_of_files_were_sent() {
     }
     app.click("file sendnotes");
     takes(&mut app, &host, &codex, &["One", "Two", "Three"]);
-    until(|| sent_card(&mut app).as_deref() == Some("3 notes sent"));
+    until(|| sent_card(&mut app).as_deref() == Some("3 notes added to the message"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
     while sent_card(&mut app).is_some() {
         assert!(std::time::Instant::now() < deadline, "the card stays: {}", app.scene());
@@ -469,6 +469,8 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     assert!(app.scene().contains("\nfile-split merge "), "{}", app.scene());
     let asked = || std::fs::read_to_string(host.0.join("codex.log")).is_ok_and(|log| log.lines().any(|line| !line.starts_with("argv") && !line.starts_with("cwd")));
     waits(&mut app, &|scene| scene.contains("\nnotes-sent ") || asked());
+    // Said as it is: in the field, not sent.
+    until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
     std::thread::sleep(std::time::Duration::from_secs(1));
     // Off their cards only with the words in the chat's field, for the
     // person to read and send.
@@ -497,7 +499,7 @@ fn notes_on_a_file_go_to_an_agent_in_its_own_program_that_tells_no_status() {
     app.click("file sendnotes");
     let given = pasted(&host, &codex, 1);
     assert!(given.contains("notes.txt#2") && given.contains("Why second?") && !given.contains('\r'), "{given:?}");
-    until(|| sent_card(&mut app).as_deref() == Some("1 note sent"));
+    until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
 }
 
 #[test]
@@ -522,7 +524,7 @@ fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_an
     assert_eq!(app.menu(), ["Typed Codex", "New Codex"]);
     app.choose("Typed Codex");
     takes(&mut app, &host, "2", &["notes.txt#2", "Why second?"]);
-    until(|| sent_card(&mut app).as_deref() == Some("1 note sent"));
+    until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
 }
 
 /// One that Ctrl-Z stopped is there, and given no words: they would wait at
