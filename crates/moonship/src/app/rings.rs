@@ -369,7 +369,7 @@ impl Page {
         };
         let [sound_c, volume_c, quiet_c, merged_c, after_c] = laid.captions;
         p.fill(Rect { x: laid.card.x + p.px(24.), y: sound_c.y - p.px(12.), width: laid.card.width - p.px(48.), height: hair }, 0., c.rule);
-        let line = if cfg!(target_os = "linux") { "The path of a 16-bit WAVE file of your own." } else { "The path of a sound file of your own." };
+        let line = if cfg!(target_os = "linux") { "The path of a mono 16-bit WAVE file of your own." } else { "The path of a sound file of your own." };
         let (words, error) = said(Spot::Sound, line);
         caption(&mut p, sound_c, "Sound", &words, laid.sound.x, error);
         let mut caret = self.field_marks(&mut p, laid.sound, &self.sound, Spot::Sound, "Moonship's tones", theme);

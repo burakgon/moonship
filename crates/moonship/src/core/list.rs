@@ -352,7 +352,7 @@ impl Core {
                     let number = number.parse().map_err(|_| format!("not a number: {number}"))?;
                     done(&self.list.notices.mark(number, *how == "read").to_string())
                 }
-                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute WORKSPACE on|off | read NUMBER|all | unread NUMBER".into()),
+                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute WORKSPACE on|off | notify KIND TITLE [BODY] | read NUMBER|all | unread NUMBER".into()),
             })
         })();
         // Kept and told as the turn ends.
