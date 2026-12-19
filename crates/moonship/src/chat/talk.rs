@@ -54,6 +54,23 @@ pub struct Who {
     pub by: String,
 }
 
+impl Who {
+    /// The chat itself at its plan's reset, going on as it was asked to:
+    /// no person's new message.
+    pub fn reset() -> Who {
+        Who { inside: false, by: RESET.to_owned() }
+    }
+
+    /// Whether it is the chat itself at its plan's reset.
+    pub fn at_reset(&self) -> bool {
+        !self.inside && self.by == RESET
+    }
+}
+
+/// How the chat itself is named at its plan's reset: no client is ever
+/// named so, as a client's name holds no control character.
+const RESET: &str = "\u{1}reset";
+
 #[derive(Debug)]
 struct Entry {
     id: String,
@@ -705,6 +722,7 @@ impl Talk {
         if end == "failed" {
             self.held = Some("The last turn failed.".into());
         }
+        self.going_ended(&turn, end);
     }
 
     /// Whether a step goes on in the background, or is inside one that
@@ -836,6 +854,7 @@ impl Talk {
             Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
             Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
             Event::NotStarted => {
+                self.going_stopped();
                 for id in self.queue() {
                     self.user_state(&id, "failed", Some("It was not sent."));
                 }
@@ -1322,6 +1341,9 @@ impl Talk {
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
         if who.inside {
             item.set("by", who.by.as_str());
+        } else if who.at_reset() {
+            // The phones say whose a message is: this one nobody wrote.
+            item.set("by", "Moonship at the reset");
         }
         self.sends.insert(key.to_owned(), id.clone());
         let waiting = !self.queue().is_empty();
@@ -1358,6 +1380,7 @@ impl Talk {
     }
 
     fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
+        self.going_stopped();
         if self.running.is_none() {
             // A new workspace's setup under way, or a Terminal's program at
             // work with no turn written down: Stop ends it.

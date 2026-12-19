@@ -211,9 +211,12 @@ STATE:
      "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on
-     "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
+     "limit":{"until":1797…,"name":"5-hour limit","span":18000000}?, "signin":true?,
+     "usedUp":{"until":1797…}?,           its plan stopped the last turn and nothing happened since: no turn, no
+                                          message (0.29); `until` where the agent told when the plan starts anew
+                                          (Claude Code and Codex). A limit told in a turn that ended well is none
      "goOn":{"at":1797…}?,                it goes on at that time unless someone writes first (0.29); `can` has
-                                          "go-on" while a `limit` is told
+                                          "go-on" while `usedUp` has an `until` and nothing waits in `queue`
      "background":3?,                     sub-agents still at work in the background; absent when none
      "usage":{"input":1200000,"cached":980000,"output":45000,"cost":4.12?}?,   the tokens the whole conversation
                                           used (0.29): read fresh, read from the cache, written; `cost` in US dollars
@@ -417,11 +420,16 @@ other conversation there refuses the request (0.19.1). Versions before take it f
     {"key","do":"act","id":"i50","action":"continue-at-reset"}       the action of a note
     {"key","do":"act","id":"i61","action":"stop"}                    stops a step that says `"stop":true`, and nothing
                                                                      else (0.29); an older program answers with an error
-    {"key","do":"go-on","at":"reset|off"}                            → {"re","at":1797…}: reset sends “continue” once the
-                                                                     plan of `limit` starts anew, if nobody wrote first;
-                                                                     off takes that off. Refused where no `limit` told a
-                                                                     time, or a day after it (0.29). The note action
-                                                                     continue-at-reset does the same
+    {"key","do":"go-on","at":"reset|off"}                            → {"re","at":1797…}: reset sends “continue” once
+                                                                     the plan of `usedUp` starts anew, only while that
+                                                                     stopped turn is still the last thing: no turn, no
+                                                                     message of anyone's, nothing waiting, no stop since,
+                                                                     the same profile; else it is taken off unsaid. Off
+                                                                     and any stop take it off. Refused without `usedUp`
+                                                                     and its `until`, while a message waits, or a day
+                                                                     after the reset (0.29). The note action
+                                                                     continue-at-reset does the same. The “continue” it
+                                                                     sends has "by":"Moonship at the reset"
     {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has

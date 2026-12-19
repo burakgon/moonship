@@ -557,6 +557,8 @@ impl Host {
 
     /// Takes in what the driver told, then tells everyone what changed.
     fn settle(&mut self) {
+        // Going on at a reset waits as a message does, and asks as one.
+        self.talk.go_on_if_due(self.driver.as_mut());
         // A message held for the last agent to be gone goes once it is.
         if !self.driver.blocked() {
             self.ahead_of_next();

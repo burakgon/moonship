@@ -1197,6 +1197,8 @@ impl Claude {
     fn failure(&mut self, error: &str, text: &str) {
         match error {
             "rate_limit" => {
+                // Its plan stops this turn: the chat may go on at the reset.
+                self.events.push(Event::State(J::obj().with("usedUp", true)));
                 if std::mem::replace(&mut self.limit_said, true) {
                     return;
                 }
@@ -1221,12 +1223,13 @@ impl Claude {
 
     fn limit(&mut self, frame: &J) {
         let info = frame.get("rate_limit_info").cloned().unwrap_or_default();
-        let name = match info.str("rateLimitType") {
-            Some("five_hour") => "5-hour limit",
-            Some("seven_day") => "weekly limit",
-            Some("seven_day_opus") => "weekly Opus limit",
-            Some("seven_day_sonnet") => "weekly Sonnet limit",
-            _ => "usage limit",
+        const HOUR: f64 = 3_600_000.0;
+        let (name, span) = match info.str("rateLimitType") {
+            Some("five_hour") => ("5-hour limit", Some(5.0 * HOUR)),
+            Some("seven_day") => ("weekly limit", Some(168.0 * HOUR)),
+            Some("seven_day_opus") => ("weekly Opus limit", Some(168.0 * HOUR)),
+            Some("seven_day_sonnet") => ("weekly Sonnet limit", Some(168.0 * HOUR)),
+            _ => ("usage limit", None),
         };
         match info.str("status") {
             Some("allowed" | "allowed_warning") | None => {
@@ -1237,7 +1240,11 @@ impl Claude {
             Some(_) => {
                 if let Some(resets) = info.num("resetsAt") {
                     self.limit_until = Some(resets * 1000.0);
-                    self.events.push(Event::State(J::obj().with("limit", J::obj().with("until", resets * 1000.0).with("name", name))));
+                    let mut limit = J::obj().with("until", resets * 1000.0).with("name", name);
+                    if let Some(span) = span {
+                        limit.set("span", span);
+                    }
+                    self.events.push(Event::State(J::obj().with("limit", limit)));
                 }
             }
         }
