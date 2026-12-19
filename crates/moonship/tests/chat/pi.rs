@@ -107,3 +107,31 @@ fn opencode_is_a_chat_by_its_entry_and_asks_before_it_starts_in_a_folder_not_tru
     client.until(|l| l.contains("You said: first words"));
     assert!(acp_log().contains("argv acp"), "{}", acp_log());
 }
+
+/// Pi's own program in a Terminal, as `pi` typed into a shell: it tells how
+/// its conversation goes on (OSC 7577) and draws its prompt between rules.
+#[test]
+fn a_pi_typed_into_a_shell_is_shown_as_a_chat_and_a_message_from_it_is_typed_into_pi() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
+    let id = ms.open(&["pi"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // What was said in the Terminal is there, as Pi wrote it.
+    ms.ok(&["write", &id, "\x1b[200~typed there\x1b[201~\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("You said: typed there")));
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    assert!(first.contains(r#""text":"typed there""#) && first.contains(r#""follows":true"#), "{first}");
+    // A message from the chat goes into Pi's prompt and is answered there.
+    let sent = send(&mut client, "from the chat");
+    let answered = client.until(|l| l.contains("You said: from the chat")).join("\n");
+    // Its item is the one Pi wrote, by the same id: one message, not two.
+    assert!(answered.lines().any(|l| l.contains(&format!(r#""id":"{sent}""#)) && l.contains(r#""text":"from the chat""#) && l.contains(r#""state":"sent""#)), "{answered}");
+    assert_eq!(answered.matches(r#""text":"from the chat""#).count(), answered.lines().filter(|l| l.contains(&format!(r#""id":"{sent}""#)) && l.contains(r#""text":"from the chat""#)).count(), "{answered}");
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("You said: from the chat")));
+}

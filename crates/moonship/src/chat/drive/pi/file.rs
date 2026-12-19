@@ -519,8 +519,15 @@ pub fn file_of(session: &str, folder: &str) -> Option<PathBuf> {
         return None;
     }
     let end = format!("_{session}.jsonl");
+    let named = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(&end)) && p.is_file();
     let dir = sessions_of(folder)?;
-    std::fs::read_dir(dir).ok()?.flatten().map(|d| d.path()).find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(&end)) && p.is_file())
+    if let Some(found) = std::fs::read_dir(&dir).ok().and_then(|all| all.flatten().map(|d| d.path()).find(|p| named(p))) {
+        return Some(found);
+    }
+    // Pi named the folder otherwise (a link on the way to it): its id is
+    // its own in every folder of sessions.
+    let all = dir.parent()?;
+    std::fs::read_dir(all).ok()?.flatten().take(2000).filter_map(|d| std::fs::read_dir(d.path()).ok()).find_map(|files| files.flatten().take(20_000).map(|d| d.path()).find(|p| named(p)))
 }
 
 /// Reads a file as it grows, a line at a time.

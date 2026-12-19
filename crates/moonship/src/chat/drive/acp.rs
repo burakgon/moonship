@@ -162,7 +162,7 @@ impl Acp {
         let path = crate::profiles::program(self.who).ok_or_else(|| format!("{} is not installed on this computer.", self.title()))?;
         let mut command = crate::agents::command(&path);
         // What the profile adds comes first, then what starts its ACP.
-        command.args(crate::profiles::told(self.who).words).args(args).current_dir(&self.folder).env("PWD", &self.folder);
+        command.args(crate::profiles::chat_words(self.who, &crate::profiles::told(self.who).words)).args(args).current_dir(&self.folder).env("PWD", &self.folder);
         for (name, value) in env {
             command.env(name, value);
         }

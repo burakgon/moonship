@@ -57,6 +57,12 @@ pub(crate) fn interactive(name: &str) -> bool {
     Agent::named(name).is_some() || name == crate::directory::ANTIGRAVITY
 }
 
+/// Whether the launcher starts the program called `name`, as its profile
+/// says: every agent Moonship offers, those over ACP too.
+pub(crate) fn launched(name: &str) -> bool {
+    interactive(name) || OFFERED.iter().any(|agent| agent.name() == name)
+}
+
 /// Resolve a bare interactive agent on the computer where it will run.
 /// Leave explicit paths, other programs and every argument alone.
 pub fn pin(argv: &mut [String]) -> bool {

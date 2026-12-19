@@ -479,10 +479,9 @@ impl Driver for Follow {
     /// paths. The turn is the file's.
     fn send(&mut self, message: &Message) -> Result<bool, String> {
         let mut words: String = message.text.trim_end().replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect();
-        // A paste that begins with `!` runs as a command in Pi's prompt.
-        if words.starts_with('!') {
-            words.insert(0, ' ');
-        }
+        // One that begins with `!` runs as a command in Pi's prompt, as it
+        // does in a chat of Pi's own: the file tells it as a command.
+        let command = words.starts_with('!') && message.files.is_empty();
         for path in message.files.iter().filter_map(|f| f.str("path")) {
             if !words.is_empty() {
                 words.push('\n');
@@ -490,7 +489,9 @@ impl Driver for Follow {
             words.push_str(path);
         }
         let now = Instant::now();
-        self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
+        if !command {
+            self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
+        }
         self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), words, step: Step::Waits, at: now, until: now });
         Ok(false)
     }

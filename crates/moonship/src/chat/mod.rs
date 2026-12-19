@@ -82,6 +82,19 @@ pub fn session_id(agent: &str, id: &str) -> bool {
     }
 }
 
+/// The conversation a Pi in a Terminal goes on with, as Pi itself tells
+/// how to resume it (OSC 7577): `pi --session ID` and what of its own words
+/// it was started with that it would be resumed with too (its
+/// `RESUME_FLAGS`: tools, extensions, prompts, themes, approvals), as Moonship's
+/// own `moonship agent pi` starts it. Its file is read, never run: what is
+/// trusted to run again after a reboot is `resume::trusted`'s to say.
+pub fn pi_session(argv: &[String]) -> Option<&str> {
+    match argv {
+        [first, how, session, ..] if (first == "pi" || first.starts_with('/') && first.rsplit('/').next() == Some("pi")) && how == "--session" && crate::resume::uuid(session) => Some(session),
+        _ => None,
+    }
+}
+
 /// What a chat is told at its start of the model and effort chosen, as
 /// `moonship chat` takes them.
 pub fn told(choice: &crate::models::Choice) -> Vec<String> {
