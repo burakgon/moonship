@@ -64,6 +64,10 @@ pub(in super::super) struct Opening {
     /// Words from a review or a file are among them: an Agent takes those,
     /// not the shell that starts it. What they hold leaves once they are in.
     words: Vec<Words>,
+    /// They are for an agent that runs already: one that tells no status
+    /// of its own, as a Codex typed in its shell, takes them once its
+    /// program is known in front with bracketed paste (0.29).
+    running: bool,
     /// The profile it starts, which is the one started last once its
     /// computer said yes.
     profile: Option<String>,
@@ -92,7 +96,8 @@ impl Opening {
     fn awaiting_prompt(&mut self, view: View, pane: &pane::Pane, bar: Option<&Bar>) -> bool {
         if !self.words.is_empty() {
             let facts = bar.and_then(|bar| bar.terminal_facts(pane.id));
-            return facts.is_none_or(|facts| facts.status.is_empty()) || !lock(&pane.live).screen.modes().bracketed_paste;
+            let agent = facts.is_some_and(|facts| !facts.status.is_empty() || self.running && crate::agents::Agent::offered(facts.agent()).is_some());
+            return !agent || !lock(&pane.live).screen.modes().bracketed_paste;
         }
         // Keep an empty queue until the prompt too. A keystroke can land
         // just after the initial blank screen has attached.
@@ -224,6 +229,7 @@ impl Viewer {
             held: Vec::new(),
             bytes: 0,
             words: Vec::new(),
+            running: false,
             profile: None,
             update: None,
             chat: false,
@@ -317,6 +323,13 @@ impl Viewer {
             view.waker().wake_after(START_WAIT + Duration::from_millis(1));
         }
         answer
+    }
+
+    /// The words on their way are for an agent that runs already.
+    pub(in super::super) fn opening_for_running_agent(&mut self) {
+        if let Some(job) = &mut self.project_actions.opening {
+            job.running = true;
+        }
     }
 
     /// Whether the launch on its way starts a chat.
@@ -586,6 +599,7 @@ impl Viewer {
                     }
                     next.held = job.held;
                     next.words = job.words;
+                    next.running = job.running;
                     next.bytes = job.bytes;
                     next.deadline = job.deadline;
                 }

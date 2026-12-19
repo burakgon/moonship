@@ -43,7 +43,9 @@ impl Given {
 
 impl Viewer {
     /// The Agents that work in the workspace of Terminal `id`, the last
-    /// looked at first, and whether each waits for the user.
+    /// looked at first, and whether each waits for the user: those that
+    /// tell their status, and an agent in its own program that tells none,
+    /// as a Codex typed in its shell (0.29).
     pub(super) fn agents_beside(&self, id: u32) -> Vec<(u32, bool)> {
         let Some(bar) = &self.bar else { return Vec::new() };
         let mut here = bar.projects.workspace(id).map_or_else(|| vec![id], |ws| ws.terminals.clone());
@@ -51,7 +53,8 @@ impl Viewer {
         here.into_iter()
             .filter_map(|id| {
                 let facts = bar.terminal_facts(id)?;
-                let runs = !facts.status.is_empty() && facts.exited.is_none() && !facts.conversation;
+                let agent = !facts.status.is_empty() || agents::Agent::offered(facts.agent()).is_some();
+                let runs = agent && facts.exited.is_none() && !facts.conversation;
                 runs.then(|| (id, facts.attention_status() == "blocked"))
             })
             .collect()
@@ -61,7 +64,7 @@ impl Viewer {
     pub(super) fn agent_here(&self) -> Option<String> {
         let bar = self.bar.as_ref()?;
         let &[(id, _)] = self.agents_beside(bar.focus()?).as_slice() else { return None };
-        let known = bar.terminal_facts(id).and_then(|facts| agents::Agent::named(facts.app()));
+        let known = bar.terminal_facts(id).and_then(|facts| agents::Agent::offered(facts.agent()));
         Some(known.map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned()))
     }
 
@@ -101,6 +104,7 @@ impl Viewer {
             return;
         }
         self.go_to_opened(view, "the agent".into(), id);
+        self.opening_for_running_agent();
         self.hold_words(view, words);
     }
 

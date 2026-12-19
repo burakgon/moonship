@@ -10,6 +10,14 @@ printf '\033]2;%s\007\033]7501;state=%s:app=codex\007\033[?2004h' "${1:-Codex}" 
 exec cat > "$HOME/given-$MOONSHIP_TERMINAL"
 "#;
 
+/// A Codex in its own program that tells no status of its own, as one
+/// typed in a shell: its title, bracketed paste, and what it is given.
+const QUIET_AGENT: &str = r#"#!/bin/sh
+stty raw -echo
+printf '\033]2;%s\007\033[?2004h' "${1:-Codex}"
+exec cat > "$HOME/given-$MOONSHIP_TERMINAL"
+"#;
+
 /// A project with a file nobody has committed, its shell in front.
 fn project(host: &Client) {
     install_in(host, ".local/bin/codex", AGENT);
@@ -467,4 +475,27 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     let scene = app.scene();
     let field = scene.lines().find(|l| l.starts_with("talk-composer ")).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).unwrap_or_default();
     assert!(field.contains("Why second?") && field.contains("notes.txt#2"), "{field:?}\n{scene}");
+}
+
+#[test]
+fn notes_on_a_file_go_to_an_agent_in_its_own_program_that_tells_no_status() {
+    let host = Client::new();
+    project(&host);
+    install_in(&host, ".local/quiet/codex", QUIET_AGENT);
+    let program = host.0.join(".local/quiet/codex");
+    let out = host.command(&["open", "--tab", "--", program.to_str().unwrap(), "Typed Codex"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let codex = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    until(|| host.0.join(format!("given-{codex}")).exists());
+    let mut app = window(&host, "quiet");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 2 ");
+    file_note(&mut app, 2, "Why second?");
+    // It is the workspace's one agent: the words go to it, in its prompt,
+    // and the note leaves its card only then.
+    app.click("file sendnotes");
+    let given = pasted(&host, &codex, 1);
+    assert!(given.contains("notes.txt#2") && given.contains("Why second?") && !given.contains('\r'), "{given:?}");
+    until(|| sent_card(&mut app).as_deref() == Some("1 note sent"));
 }
