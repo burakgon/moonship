@@ -11,10 +11,17 @@
 //! alone (never in the layout, what is saved for a restore or what a
 //! handoff passes on), by the program that told it, for the chat's own
 //! program to ask once its agent's program is gone (`Held`).
+//!
+//! Which program is the chat's is what this Core started, never what a
+//! report says: anything in front of the chat holds the Terminal's secret.
+//! What runs below an agent that told already (a `claude -p` its Bash tool
+//! ran, with the same secret and hook) tells nothing of the chat's: it is
+//! dropped, and of what is kept the nearest to the program the chat put in
+//! front answers.
 use super::*;
 
-/// How many programs of one Terminal are kept: one each time the chat goes
-/// to its Terminal form.
+/// How many programs of one Terminal are kept: the agent's own, and what it
+/// ran that told before it did, of the return marked last and the one on.
 const KEPT: usize = 8;
 
 /// What the agent's own programs in one chat's Terminal told.
@@ -24,15 +31,24 @@ pub(super) struct Kept {
     /// The last mark the chat's own program told with: all its agent's
     /// program wrote in the Terminal before it was heard.
     mark: u64,
+    /// The mark before it: what was told between the two is of the return
+    /// the last one marked.
+    before: u64,
 }
 
-/// What one program told last: its command, or none where it took that back.
+/// What one program told last in one return: its command, or none where it
+/// took that back.
 #[derive(Debug)]
 struct Told {
     pid: Pid,
-    /// The programs between it and the chat's, the one the chat started
-    /// first: a launcher that did not hand its number on to the agent.
-    above: Vec<Pid>,
+    /// When it started: another given its number later is not it.
+    started: u64,
+    /// The programs between it and the chat's, each with when it started:
+    /// a launcher that did not hand its number on to the agent, or the
+    /// agent that ran it.
+    above: Vec<(Pid, u64)>,
+    /// The chat's mark heard last before it: the return it is of.
+    after: u64,
     time: u64,
     argv: Option<Vec<String>>,
 }
@@ -43,48 +59,93 @@ impl Core {
     /// kept for the chat, and nothing else is done with it. Whether it was
     /// such. The chat's own report goes on as before, its mark kept.
     pub(super) fn held_report(&mut self, id: u32, heard: &resume::Heard, body: &[u8]) -> bool {
-        let chat = |argv: &[String]| crate::chat::opened_by(argv).is_some();
         let terminals = &self.terminals;
         self.held.retain(|terminal, _| terminals.contains_key(terminal));
-        if matches!(&heard.report, Some(resume::Report::Set { argv, .. }) if chat(argv)) {
-            if let Some(mark) = resume::mark_of(body) {
-                self.held.entry(id).or_default().mark = mark;
+        let Some(program) = self.chat_program(id) else { return false };
+        if heard.pid == program {
+            if matches!(&heard.report, Some(resume::Report::Set { argv, .. }) if crate::chat::opened_by(argv).is_some())
+                && let Some(mark) = resume::mark_of(body)
+            {
+                let kept = self.held.entry(id).or_default();
+                if kept.mark != mark {
+                    // What returns before the one it marks told is answered.
+                    let marked = kept.mark;
+                    kept.told.retain(|t| t.after == marked);
+                    kept.before = std::mem::replace(&mut kept.mark, mark);
+                }
             }
             return false;
         }
-        // A chat's program runs there still: what else tells there is what
-        // it put in front of itself, its agent's own program.
-        let Some(program) = self.chat_program(id) else { return false };
-        // The chat's program takes back what it told: that is its own.
-        if heard.pid == program {
-            return false;
-        }
-        let told = &mut self.held.entry(id).or_default().told;
-        if told.iter().any(|t| t.pid == heard.pid && t.time > heard.time) {
+        // Anything else that tells there runs in front of it: its agent's
+        // own program, or what that runs.
+        let kept = self.held.entry(id).or_default();
+        let after = kept.mark;
+        let told = &mut kept.told;
+        let mine = |t: &Told| t.after == after && t.pid == heard.pid;
+        let (started, above) = match sys::process(heard.pid) {
+            Some(process) => match above(heard.pid, program) {
+                Some(above) => (process.started, above),
+                // Not below the chat's program: no agent of its.
+                None => return true,
+            },
+            // Gone by the time it was heard, as a program that takes back
+            // what it told as it quits: what it told while it ran says
+            // where it was.
+            None => match told.iter().find(|t| mine(t)) {
+                Some(before) => (before.started, before.above.clone()),
+                None => return true,
+            },
+        };
+        // What runs below a program that told already is not the chat's
+        // agent: a `claude -p` the agent's Bash tool ran, a hook script.
+        if above.iter().any(|&(pid, at)| told.iter().any(|t| t.after == after && t.pid == pid && t.started == at)) {
             return true;
         }
-        told.retain(|t| t.pid != heard.pid);
+        if told.iter().any(|t| mine(t) && t.time > heard.time) {
+            return true;
+        }
+        told.retain(|t| !mine(t));
         let argv = match &heard.report {
             Some(resume::Report::Set { argv, .. }) => Some(argv.clone()),
             // Taken back, or no good: it holds none it can name.
             Some(resume::Report::Clear) | None => None,
         };
-        told.push(Told { pid: heard.pid, above: above(heard.pid, program), time: heard.time, argv });
-        if told.len() > KEPT {
-            told.remove(0);
+        told.push(Told { pid: heard.pid, started, above, after, time: heard.time, argv });
+        // The deepest goes first, the agent's own program last of all.
+        while told.len() > KEPT {
+            let deepest = told.iter().enumerate().max_by_key(|(at, t)| (t.above.len(), std::cmp::Reverse(*at))).map(|(at, _)| at);
+            if let Some(at) = deepest {
+                told.remove(at);
+            }
         }
         true
     }
 
-    /// The chat program that runs in Terminal `id`, as it told.
+    /// The chat's own program in Terminal `id`, as this Core started it:
+    /// the Terminal's first program, or the one a restore's sh runs and
+    /// waits for. Never as a report says, nor by the order of numbers.
     fn chat_program(&self, id: u32) -> Option<Pid> {
-        let runs = |pid: Pid, r: &crate::layout::Resume| sys::process(pid).is_some_and(|process| process.started == r.started);
-        self.layout.resumes_by(id).find(|(pid, r)| crate::chat::opened_by(&r.argv).is_some() && runs(*pid, r)).map(|(pid, _)| pid)
+        let top = self.terminals.get(&id).map(|t| t.pid).filter(|&pid| pid > 0)?;
+        let chat = |pid: Pid| {
+            let argv = sys::arguments(pid);
+            matches!(argv.as_slice(), [exe, chat, how, ..] if chat == "chat" && matches!(how.as_str(), "--agent" | "--open") && Path::new(exe).file_name().is_some_and(|name| name == "moonship"))
+        };
+        if chat(top) {
+            return Some(top);
+        }
+        let mut below: Vec<Pid> = sys::children(top).into_iter().filter(|&child| sys::process(child).is_some_and(|process| process.parent == top) && chat(child)).collect();
+        below.sort_unstable();
+        below.dedup();
+        match below.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        }
     }
 
-    /// `Held`: what program `pid` in Terminal `id` told last, for that
-    /// Terminal's chat program alone; any other caller hears nothing, and
-    /// nothing is changed by asking.
+    /// `Held`: what program `pid` in Terminal `id` told last in the return
+    /// `mark` ends, or what ran first below it, for that Terminal's chat
+    /// program alone; any other caller hears nothing, and nothing is
+    /// changed by asking.
     pub(super) fn held_told(&self, client: RawFd, id: u32, pid: u32, mark: u64) -> Reply {
         let nothing = Reply::Text { text: String::new() };
         let caller = sys::peer_pid(client).and_then(|caller| Pid::try_from(caller).ok());
@@ -96,8 +157,11 @@ impl Core {
             return Reply::Text { text: "waiting".into() };
         }
         let Ok(pid) = Pid::try_from(pid) else { return nothing };
-        let told = kept.and_then(|kept| kept.told.iter().rev().find(|t| t.pid == pid || t.above.contains(&pid)));
-        let text = match told {
+        // Told since the mark before, or with none since the last one.
+        let after = kept.map_or(0, |kept| if mark != 0 { kept.before } else { kept.mark });
+        let depth = |t: &Told| if t.pid == pid { Some(0) } else { t.above.iter().position(|&(above, _)| above == pid).map(|at| at + 1) };
+        let nearest = kept.and_then(|kept| kept.told.iter().rev().filter(|t| t.after == after).filter_map(|t| Some((depth(t)?, t))).min_by_key(|(depth, _)| *depth));
+        let text = match nearest.map(|(_, told)| told) {
             None => String::new(),
             Some(Told { argv: None, .. }) => "clear".to_owned(),
             // A word over lines could not be told apart: none is told.
@@ -109,18 +173,18 @@ impl Core {
     }
 }
 
-/// The programs above `pid` up to `program`'s, not counting either: none
-/// where `program` is not above it within a few steps.
-fn above(pid: Pid, program: Pid) -> Vec<Pid> {
+/// The programs above `pid` up to `program`, not counting either, each with
+/// when it started: none where `program` is not above it within a few steps.
+fn above(pid: Pid, program: Pid) -> Option<Vec<(Pid, u64)>> {
     let mut found = Vec::new();
     let mut at = pid;
-    for _ in 0..8 {
-        let Some(parent) = sys::process(at).map(|process| process.parent).filter(|parent| *parent > 1) else { return Vec::new() };
+    for _ in 0..16 {
+        let parent = sys::process(at).map(|process| process.parent).filter(|parent| *parent > 1)?;
         if parent == program {
-            return found;
+            return Some(found);
         }
-        found.push(parent);
+        found.push((parent, sys::process(parent)?.started));
         at = parent;
     }
-    Vec::new()
+    None
 }
