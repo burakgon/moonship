@@ -83,6 +83,16 @@ impl Viewer {
 
     /// Goes on once the agent told that it stopped, and says so if it did not.
     pub(super) fn settle_stopping(&mut self, view: View) {
+        // Asked whether to stop an agent that has finished meanwhile: no
+        // longer asked, and its other form shows as it was asked for.
+        if let Some(confirm::Asked { matter: confirm::Matter::Form { id, chat }, .. }) = &self.confirmation
+            && self.at_work(*id).is_none()
+        {
+            let (id, chat) = (*id, *chat);
+            self.confirmation = None;
+            view.request_frame();
+            return self.stop_for_form(view, id, chat);
+        }
         let Some(Stopping { route, id, until }) = self.stopping.take() else { return };
         let there = self.bar.as_ref().is_some_and(|bar| bar.terminal_facts(id).is_some_and(|f| f.exited.is_none()));
         if !self.connection.same(&route) || !there {
