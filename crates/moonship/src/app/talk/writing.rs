@@ -1148,11 +1148,12 @@ impl Talk {
         let mut aside = false;
         if let Some(loser) = loser {
             match self.put_aside(loser) {
-                Ok(()) if takes => {
-                    aside = true;
-                    self.composer.say("A newer draft came from another device; what stood here was put aside.".into());
+                // Whichever it was, another device's or what 0.28 left of
+                // this window's own: one sentence that blames neither.
+                Ok(()) => {
+                    aside = takes;
+                    self.composer.say("Two versions of this draft differed: the newer stands here, the other was put aside (/drafts).".into());
                 }
-                Ok(()) => self.composer.say("An older draft from another device was put aside; what stands here is newer.".into()),
                 // Neither is ever dropped: both stand in the field.
                 Err(why) => {
                     self.composer.add(&theirs);

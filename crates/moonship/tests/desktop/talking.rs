@@ -617,7 +617,7 @@ fn words_0_28_changed_beside_a_draft_and_a_phones_draft_stand_or_go_aside_by_whe
     let (_, answer) = phone(&host, &id, Some(("phone-1", "a phone's newer words")));
     assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
     let mut app = open(&host);
-    see(&mut app, "A newer draft came from another device; what stood here was put aside.");
+    see(&mut app, "Two versions of this draft differed: the newer stands here, the other was put aside (/drafts).");
     assert_eq!(composer(&mut app), "a phone's newer words");
     assert!(put_aside(&host).contains("changed in 0.28"), "{}", put_aside(&host));
     phones_told(&host, &id, "a phone's newer words");
@@ -628,7 +628,7 @@ fn words_0_28_changed_beside_a_draft_and_a_phones_draft_stand_or_go_aside_by_whe
     std::thread::sleep(std::time::Duration::from_millis(50));
     std::fs::write(&words, "written later in 0.28").unwrap();
     let mut app = open(&host);
-    see(&mut app, "An older draft from another device was put aside; what stands here is newer.");
+    see(&mut app, "Two versions of this draft differed: the newer stands here, the other was put aside (/drafts).");
     assert_eq!(composer(&mut app), "written later in 0.28");
     assert!(put_aside(&host).contains("a phone's older words"), "{}", put_aside(&host));
     phones_told(&host, &id, "written later in 0.28");
