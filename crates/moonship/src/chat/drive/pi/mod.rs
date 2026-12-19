@@ -19,7 +19,7 @@ use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::agents::Agent;
 use crate::chat::js::J;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,11 @@ const BOOT: Duration = Duration::from_secs(90);
 const READ_MOST: u64 = 4 << 20;
 
 /// The names of its thinking levels.
+/// A count of tokens as a person reads it: 120k, 950.
+fn thousands(n: u64) -> String {
+    if n >= 1000 { format!("{}k", (n + 500) / 1000) } else { n.to_string() }
+}
+
 fn level_name(level: &str) -> String {
     match level {
         "off" => "Off".into(),
@@ -51,6 +56,8 @@ struct Asked {
     card: J,
     options: Vec<String>,
     until: Option<Instant>,
+    /// A confirm's title and message: what a yes for the chat is kept by.
+    key: String,
 }
 
 #[derive(Debug)]
@@ -96,6 +103,11 @@ pub struct Pi {
     steps: HashMap<String, J>,
     asks: HashMap<String, Asked>,
     asked: u64,
+    /// The confirms said yes to for the rest of this chat, by their title
+    /// and message (T3's `sessionApprovals`, provider-pi adapter.ts).
+    allowed: HashSet<String>,
+    /// The runs Pi began by itself, for their turns' ids.
+    own: u64,
     /// What it offers: models, levels of thinking, commands.
     models: Vec<J>,
     levels: Vec<String>,
@@ -144,6 +156,8 @@ impl Pi {
             steps: HashMap::new(),
             asks: HashMap::new(),
             asked: 0,
+            allowed: HashSet::new(),
+            own: 0,
             models: Vec::new(),
             levels: Vec::new(),
             commands: Vec::new(),
@@ -291,6 +305,13 @@ impl Pi {
                 }
                 if let Some(model) = data.get("model") {
                     self.current = Some(format!("{}/{}", model.str("provider").unwrap_or_default(), model.str("id").unwrap_or_default()));
+                    // No provider it can use: Orca's pi/rpc/rpc-session-startup.ts
+                    // reads this as signed out.
+                    if model.str("provider") == Some("unknown") {
+                        self.current = None;
+                        self.note("bad", "Pi has no model provider it can use on this computer.\nSign in with pi in a Terminal (/login), then send again.");
+                        self.events.push(Event::State(J::obj().with("signin", true)));
+                    }
                 }
                 self.thinking = data.str("thinkingLevel").map(str::to_owned);
                 self.named(data.str("sessionName"));
@@ -354,12 +375,25 @@ impl Pi {
             "prompt" => {
                 let item = self.first.clone();
                 if !ok {
+                    // Pi began compacting just before: it goes once that is
+                    // done (T3 provider-pi adapter.ts, PI_COMPACTING_PROMPT_REJECTION).
+                    if error.starts_with("Cannot submit a prompt while compaction is in progress") {
+                        if let Some(item) = item {
+                            self.first = None;
+                            self.events.push(Event::Unread(item));
+                        }
+                        self.finish("stopped");
+                        return;
+                    }
                     // Not taken: nothing of it was read.
                     if let Some(item) = item {
                         self.first = None;
                         self.events.push(Event::NotSent(item));
                     }
                     self.note("bad", &file::failed(&error));
+                    if file::signed_out(&error) {
+                        self.events.push(Event::State(J::obj().with("signin", true)));
+                    }
                     self.finish("failed");
                     return;
                 }
@@ -425,7 +459,21 @@ impl Pi {
 
     fn event(&mut self, kind: &str, record: &J) {
         match kind {
-            "agent_start" => self.working = true,
+            "agent_start" => {
+                self.working = true;
+                // Pi works by itself: a background subagent of an
+                // extension ended, and woke it (T3 adapter.ts, "wake").
+                if !self.turn && self.ready {
+                    self.own += 1;
+                    self.turn = true;
+                    self.end = None;
+                    if let Some(p) = self.process.as_mut() {
+                        p.turn(true);
+                    }
+                    let turn = format!("t-{}-own-{}", self.nonce, self.own);
+                    self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", crate::chat::js::now_ms())));
+                }
+            }
             "agent_settled" => {
                 self.working = false;
                 let how = if record.flag("aborted") || self.stopping { "stopped" } else { self.end.unwrap_or("done") };
@@ -489,6 +537,14 @@ impl Pi {
             }
             "message_end" => {
                 let message = record.get("message").cloned().unwrap_or_default();
+                // What an extension says in Pi's own interface.
+                if message.str("role") == Some("custom") && message.flag("display") {
+                    let text = file::words(message.get("content"));
+                    if !text.trim().is_empty() {
+                        self.note("plain", text.trim());
+                    }
+                    return;
+                }
                 if message.str("role") != Some("assistant") {
                     return;
                 }
@@ -502,9 +558,8 @@ impl Pi {
                 match message.str("stopReason").unwrap_or_default() {
                     "error" => {
                         let said = message.str("errorMessage").unwrap_or("The turn failed.");
-                        let words = file::failed(said);
-                        let signin = words.contains("Sign in with pi");
-                        self.note("bad", &words);
+                        let signin = file::signed_out(said);
+                        self.note("bad", &file::failed(said));
                         if signin {
                             self.events.push(Event::State(J::obj().with("signin", true)));
                         }
@@ -544,7 +599,8 @@ impl Pi {
                 let Some(step) = self.steps.remove(&call) else { return };
                 let tool = record.str("toolName").unwrap_or_default();
                 let content = record.get("result").and_then(|r| r.get("content"));
-                let mut step = file::ended(step, tool, content, record.flag("isError"), &self.folder);
+                let details = record.get("result").and_then(|r| r.get("details"));
+                let mut step = file::ended(step, tool, content, details, record.flag("isError"), &self.folder);
                 if let Some(ms) = record.num("durationMs").filter(|ms| *ms >= 0.0) {
                     step.set("ms", ms);
                 }
@@ -566,8 +622,15 @@ impl Pi {
             "compaction_end" => {
                 self.compacting = false;
                 self.events.push(Event::State(J::obj().with("phase", J::Null)));
-                if record.get("result").is_some() {
-                    self.note("plain", "The conversation was compacted.");
+                if let Some(result) = record.get("result").filter(|r| matches!(r, J::Obj(_))) {
+                    let tokens = |n: Option<f64>| n.filter(|n| *n >= 0.0 && *n < 1e12).map(|n| n as u64);
+                    let said = match (tokens(result.num("tokensBefore")), tokens(result.num("estimatedTokensAfter"))) {
+                        (Some(before), Some(after)) => format!("The conversation was compacted, from {} to about {} tokens.", thousands(before), thousands(after)),
+                        _ => "The conversation was compacted.".to_owned(),
+                    };
+                    self.note("plain", &said);
+                } else if record.flag("aborted") {
+                    // Stopped by the person: nothing more to say.
                 } else if let Some(error) = record.str("errorMessage") {
                     self.note("bad", &format!("It could not compact the conversation: {error}"));
                 }
@@ -580,6 +643,10 @@ impl Pi {
                     _ => String::new(),
                 };
                 self.note("plain", &format!("It tries again{tries}: {said}"));
+            }
+            "auto_retry_end" if !record.flag("success") => {
+                let said = record.str("finalError").unwrap_or("It gave up trying again.");
+                self.note("bad", &file::failed(said));
             }
             "extension_error" => {
                 let error = record.str("error").unwrap_or_default();
@@ -637,11 +704,23 @@ impl Pi {
                 return;
             }
             "confirm" => {
+                let key = format!("{}\n{}", title.unwrap_or_default(), record.str("message").unwrap_or_default());
+                if self.allowed.contains(&key) {
+                    self.say(J::obj().with("type", "extension_ui_response").with("id", id.as_str()).with("confirmed", true));
+                    return;
+                }
                 let mut card = J::obj().with("id", key.as_str()).with("kind", "ask").with("of", "allow").with("state", "open").with("title", title.unwrap_or("Pi asks you to confirm."));
                 if let Some(message) = record.str("message").filter(|m| !m.trim().is_empty()) {
                     card.set("why", message);
                 }
-                card.with("choices", J::Arr(vec![J::obj().with("id", "yes").with("name", "Yes").with("main", true), J::obj().with("id", "no").with("name", "No").with("no", true)]))
+                card.with(
+                    "choices",
+                    J::Arr(vec![
+                        J::obj().with("id", "yes").with("name", "Yes").with("main", true),
+                        J::obj().with("id", "always").with("name", "Yes, for the rest of this chat").with("standing", true),
+                        J::obj().with("id", "no").with("name", "No").with("no", true),
+                    ]),
+                )
             }
             "select" => {
                 options = record.arr("options").iter().filter_map(J::as_str).map(str::to_owned).take(50).collect();
@@ -661,7 +740,8 @@ impl Pi {
             _ => return,
         };
         let until = record.num("timeout").filter(|ms| *ms > 0.0 && *ms < 86_400_000.0).map(|ms| Instant::now() + Duration::from_millis(ms as u64));
-        self.asks.insert(key, Asked { id, method, card: card.clone(), options, until });
+        let kept = format!("{}\n{}", title.unwrap_or_default(), record.str("message").unwrap_or_default());
+        self.asks.insert(key, Asked { id, method, card: card.clone(), options, until, key: kept });
         self.events.push(Event::Set(card));
     }
 
@@ -884,7 +964,13 @@ impl Driver for Pi {
             }
         };
         match asked.method.as_str() {
-            "confirm" => line.set("confirmed", answer.str("choice") == Some("yes")),
+            "confirm" => {
+                let choice = answer.str("choice").unwrap_or_default();
+                if choice == "always" {
+                    self.allowed.insert(asked.key.clone());
+                }
+                line.set("confirmed", matches!(choice, "yes" | "always"));
+            }
             "select" => {
                 let choice = given(answer).or_else(|| answer.str("choice").map(str::to_owned)).unwrap_or_default();
                 match choice.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()).and_then(|n| asked.options.get(n)) {

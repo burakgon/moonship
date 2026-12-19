@@ -64,7 +64,8 @@ sub user {
     out({ type => 'message_end', message => $message });
     entry({ type => 'message', message => $message });
 }
-sub settled { out({ type => 'agent_end', willRetry => JSON::PP::false }); out({ type => 'agent_settled', aborted => $_[0] ? JSON::PP::true : JSON::PP::false }) }
+# After an abort Pi may settle without saying so (Orca's fixture stop-mid-tool.jsonl).
+sub settled { out({ type => 'agent_end', willRetry => JSON::PP::false }); out({ type => 'agent_settled', ($_[0] ? () : (aborted => JSON::PP::false)) }) }
 while (defined(my $in = take())) {
     my $type = $in->{type} // '';
     if ($type eq 'get_state') {
@@ -105,6 +106,9 @@ while (defined(my $in = take())) {
         exit 4 if $word eq 'unsure';
         respond($in, { disposition => 'started' });
         out({ type => 'agent_start' });
+        out({ type => 'turn_start' });
+        # Every run opens with the prompt's sections, never shown.
+        out({ type => $_, message => { role => 'system', content => '', sections => { preamble => 'You are a coding agent.' } } }) for ('message_start', 'message_end');
         user($text);
         if ($word eq 'run') {
             my $call = { type => 'toolCall', id => 'call_1', name => 'bash', arguments => { command => 'cargo bench' } };
@@ -140,9 +144,10 @@ while (defined(my $in = take())) {
                     logged('cleared', @steering);
                     @steering = ();
                 } elsif ($kind eq 'abort') {
-                    respond($next);
                     out({ type => 'message_end', message => { role => 'assistant', content => [], stopReason => 'aborted' } });
                     settled(1);
+                    # Its answer comes after it settled.
+                    respond($next);
                     last;
                 } else {
                     push @later, $next;

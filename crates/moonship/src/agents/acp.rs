@@ -31,12 +31,14 @@ pub struct Spoken {
     pub npm: &'static [&'static str],
 }
 
-/// Every agent that is a chat by ACP alone, in the order they are offered.
-pub const SPOKEN: [Spoken; 8] = [
+/// Every agent that is a chat by ACP alone, in the order they are offered:
+/// those whose own way of saying things (Orca's `acp/acp-dialects/`) is read
+/// whole in `chat/drive/dialect.rs`. GitHub Copilot and Cursor are not yet:
+/// Copilot wants a model written before it is asked, a permission selector
+/// of its own and forms; Cursor asks and plans by requests of its own.
+pub const SPOKEN: [Spoken; 6] = [
     Spoken { program: "gemini", title: "Gemini CLI", args: &["--acp"], env: &[("NO_BROWSER", "true")], picks: &["--resume", "-r"], npm: &["@google/gemini-cli"] },
     Spoken { program: "qwen", title: "Qwen Code", args: &["--acp"], env: &[], picks: &["--resume", "-r", "--continue", "-c"], npm: &["@qwen-code/qwen-code"] },
-    Spoken { program: "copilot", title: "GitHub Copilot", args: &["--acp"], env: &[], picks: &["--resume", "-r", "--continue", "--session-id"], npm: &["@github/copilot"] },
-    Spoken { program: "cursor-agent", title: "Cursor", args: &["--disable-auto-update", "acp"], env: &[], picks: &["--resume", "-r"], npm: &[] },
     Spoken { program: "auggie", title: "Auggie", args: &["--acp"], env: &[], picks: &["--resume", "-r", "--continue", "-c", "--session"], npm: &["@augmentcode/auggie"] },
     Spoken { program: "kimi", title: "Kimi", args: &["acp"], env: &[("KIMI_CODE_NO_AUTO_UPDATE", "1")], picks: &["--resume", "-r", "--continue", "-c", "--session", "-S"], npm: &[] },
     Spoken { program: "cline", title: "Cline", args: &["--acp"], env: &[("CLINE_SESSION_BACKEND_MODE", "local")], picks: &["--id"], npm: &["cline"] },

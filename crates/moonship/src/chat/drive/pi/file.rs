@@ -223,7 +223,7 @@ impl Said {
             "toolResult" => {
                 let call = message.str("toolCallId").unwrap_or_default();
                 let Some(open) = self.steps.remove(call) else { return };
-                let mut item = ended(open.item, &open.tool, message.get("content"), message.flag("isError"), &self.folder);
+                let mut item = ended(open.item, &open.tool, message.get("content"), message.get("details"), message.flag("isError"), &self.folder);
                 item.set("ms", (when - open.began).max(0.0));
                 pictures::give(&mut item, message.get("content"), self.place(id));
                 if self.lean {
@@ -282,9 +282,82 @@ pub fn words(content: Option<&J>) -> String {
 
 /// A failure as Pi tells it, with what to do where it is a sign-in.
 pub fn failed(said: &str) -> String {
-    let lower = said.to_lowercase();
-    let signin = ["api key", "apikey", "unauthorized", "authentication", "401", "/login", "not logged in", "no credentials", "oauth"].iter().any(|word| lower.contains(word));
-    if signin { format!("{said}\nSign in with pi in a Terminal (/login), then send again.") } else { said.to_owned() }
+    if !signed_out(said) {
+        return said.to_owned();
+    }
+    // Pi's own words name its /login and where its documents are: the
+    // first paragraph says what happened, the chat says what to do.
+    let first = said.split("\n\n").next().unwrap_or(said).trim();
+    format!("{first}\nSign in with pi in a Terminal (/login), then send again.")
+}
+
+/// Whether Pi failed for want of a sign-in: ported from Orca's
+/// `src/main/pi/rpc/prompts/rpc-prompt-delivery.ts` (`piRpcFailureFact`,
+/// MIT), which tells a missing key, a refused sign-in and an OAuth refresh
+/// that cannot be repaired from a failure that passes.
+pub fn signed_out(error: &str) -> bool {
+    if error.starts_with("No API key found for ") || (error.starts_with("Authentication failed for ") && error.contains("Run '/login ")) {
+        return true;
+    }
+    if error.starts_with("OAuth refresh failed for ") {
+        let lower = error.to_lowercase();
+        let dead = ["invalid_grant", "invalid_token", "unauthorized_client"].iter().any(|w| lower.contains(w)) || words_of(&lower).any(|w| w == "revoked");
+        let unauthorized = words_of(&lower).any(|w| w == "401") && !temporary(&lower);
+        return dead || expired_refresh_token(&lower) || unauthorized;
+    }
+    http_status(error) == Some(401)
+}
+
+/// The words of a text, split where a regular expression's `\b` would.
+fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty())
+}
+
+/// "refresh token" (or refresh_token, refreshtoken) and then "expired" on
+/// the same line.
+fn expired_refresh_token(lower: &str) -> bool {
+    lower.lines().any(|line| {
+        let squeezed: String = line.chars().filter(|c| !c.is_whitespace() && *c != '_').collect();
+        squeezed.find("refreshtoken").is_some_and(|at| squeezed[at..].contains("expired"))
+    })
+}
+
+/// A failure that may pass by itself: the network, a limit, the server.
+fn temporary(lower: &str) -> bool {
+    const PASSING: [&str; 22] = [
+        "timeout", "network", "fetch failed", "econnrefused", "econnreset", "etimedout", "enotfound", "enetunreach", "ehostunreach", "failedtoopensocket", "eai_again",
+        "socket hang up", "ratelimit", "rate limit", "rate-limit", "rate_limit", "too many requests", "temporar", "unavailable", "forbidden", "permission_denied", "cloudflare",
+    ];
+    PASSING.iter().any(|w| lower.contains(w))
+        || lower.contains("captcha")
+        || words_of(lower).any(|w| matches!(w, "408" | "425" | "429") || (w.len() == 3 && w.starts_with('5') && w.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// The HTTP status a provider put at the head of its error: "401 …",
+/// "Provider error (401): …" or "Provider: 401: …"; never a number in the
+/// body.
+fn http_status(error: &str) -> Option<u16> {
+    let status = |s: &str| s.parse::<u16>().ok().filter(|n| (100..600).contains(n) && s.len() == 3);
+    if let Some(n) = error.get(..3).and_then(status)
+        && error[3..].chars().next().is_none_or(|c| matches!(c, ' ' | '\t' | ':'))
+    {
+        return Some(n);
+    }
+    let line = error.lines().next().unwrap_or_default();
+    // ASCII lowercase keeps every byte where it was.
+    if let Some(at) = line.to_ascii_lowercase().find(" error (")
+        && let Some(n) = line.get(at + 8..at + 11).and_then(status)
+        && line.get(at + 11..at + 13) == Some("):")
+        && line.get(..at).is_some_and(|name| !name.is_empty() && !name.contains([':', '(', ')']))
+    {
+        return Some(n);
+    }
+    let (name, rest) = line.split_once(": ")?;
+    if name.is_empty() || name.contains(['(', ')']) {
+        return None;
+    }
+    let (code, _) = rest.split_once(':')?;
+    status(code)
 }
 
 /// A step of Pi's tool `tool`, as it begins.
@@ -300,7 +373,7 @@ pub fn step(call: &str, tool: &str, args: &J, folder: &str) -> J {
 }
 
 /// The same step once it ended, with what its tool gave.
-pub fn ended(mut item: J, tool: &str, content: Option<&J>, error: bool, folder: &str) -> J {
+pub fn ended(mut item: J, tool: &str, content: Option<&J>, details: Option<&J>, error: bool, folder: &str) -> J {
     let (_, _, done, _) = describe(tool, &J::Null, folder);
     item.set("title", done);
     item.set("state", if error { "failed" } else { "done" });
@@ -308,7 +381,26 @@ pub fn ended(mut item: J, tool: &str, content: Option<&J>, error: bool, folder: 
     if tool != "read" || error {
         output(&mut item, &words(content));
     }
+    // Pi's edit tells its change as a unified patch: that one, rather than
+    // the one worked out before it ran (as Orca's pi/rpc/rpc-messages.ts
+    // takes `details.patch`).
+    if tool == "edit"
+        && !error
+        && let Some(patch) = details.and_then(|d| d.str("patch")).filter(|p| p.contains("\n@@"))
+    {
+        let diff = headed(patch, item.str("what").unwrap_or_default());
+        counted(&mut item, &diff);
+    }
     item
+}
+
+/// A patch whose two first lines name the file as the chat's diffs do.
+fn headed(patch: &str, shown: &str) -> String {
+    let body = patch.find("\n@@").map_or(patch, |at| &patch[at + 1..]);
+    if shown.is_empty() {
+        return patch.to_owned();
+    }
+    format!("--- a/{shown}\n+++ b/{shown}\n{body}")
 }
 
 /// The end of an output, at most `OUT` bytes cut at a character's edge.
@@ -510,6 +602,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_sign_in_is_told_from_pis_own_words_and_any_text_is_read_without_a_fall() {
+        for (said, out) in [
+            ("No API key found for the selected model.\n\nUse /login to log into a provider.", true),
+            ("Authentication failed for anthropic. Run '/login anthropic' to sign in again.", true),
+            ("OAuth refresh failed for openai-codex: invalid_grant", true),
+            ("OAuth refresh failed for openai-codex: the refresh token has expired", true),
+            ("OAuth refresh failed for openai-codex: 401 fetch failed", false),
+            ("401 Unauthorized", true),
+            ("Anthropic error (401): bad key", true),
+            ("openai: 401: no", true),
+            ("The model said 401 times", false),
+            ("İİİ error (401): x", true),
+            ("ı error (", false),
+            ("", false),
+            ("4", false),
+            ("é401", false),
+        ] {
+            assert_eq!(signed_out(said), out, "{said}");
+        }
+        assert_eq!(failed("No API key found for the selected model.\n\nUse /login. See:\n  /docs"), "No API key found for the selected model.\nSign in with pi in a Terminal (/login), then send again.");
+    }
+
+    #[test]
     fn a_session_file_becomes_the_turns_of_a_chat_and_odd_lines_are_left() {
         let lines = [
             r#"{"type":"session","version":3,"id":"0197a4c2-1111-7000-8000-000000000001","timestamp":"2026-12-19T10:00:00.000Z","cwd":"/tmp/orbit"}"#,
@@ -521,7 +636,7 @@ mod tests {
             r#"{"type":"message","id":"a5","timestamp":"2026-12-19T10:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stopReason":"stop"}}"#,
             r#"{"type":"session_info","id":"a6","timestamp":"2026-12-19T10:00:05.000Z","name":"List fix"}"#,
             r#"{"type":"message","id":"a7","timestamp":"2026-12-19T10:00:06.000Z","message":{"role":"user","content":"Again"}}"#,
-            r#"{"type":"message","id":"a8","timestamp":"2026-12-19T10:00:07.000Z","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key for provider anthropic"}}"#,
+            r#"{"type":"message","id":"a8","timestamp":"2026-12-19T10:00:07.000Z","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"No API key found for anthropic.\\n\\nUse /login to log into a provider."}}"#,
             r#"{"type":"message","id":"a9","timestamp":"x","message":{"role":"toolResult","toolCallId":"nobody"}}"#,
             r#"{"type":"message","message":{"role":"user","content":"no id"}}"#,
         ];

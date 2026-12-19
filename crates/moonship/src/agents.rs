@@ -46,8 +46,6 @@ pub const OFFERED: [Agent; 5 + acp::SPOKEN.len()] = [
     Agent::Acp(3),
     Agent::Acp(4),
     Agent::Acp(5),
-    Agent::Acp(6),
-    Agent::Acp(7),
 ];
 
 /// What runs a script by its file, beside the shells and Python.

@@ -16,7 +16,7 @@
 //! title and the room its context has where it tells them.
 
 use super::process::Process;
-use super::{Driver, Event, Message};
+use super::{Driver, Event, Message, dialect};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use std::collections::HashMap;
@@ -52,6 +52,9 @@ pub struct Acp {
     parts: u64,
     steps: HashMap<String, J>,
     asks: HashMap<String, (J, J)>,
+    /// Qwen's questions asked as a permission, by card: each its words and
+    /// its choices' labels.
+    asked_questions: HashMap<String, Vec<(String, Vec<String>)>>,
     models: J,
     modes: J,
     /// Its options as ACP's newer `configOptions` tell them.
@@ -101,6 +104,7 @@ impl Acp {
             parts: 0,
             steps: HashMap::new(),
             asks: HashMap::new(),
+            asked_questions: HashMap::new(),
             models: J::Null,
             modes: J::Null,
             config: Vec::new(),
@@ -199,6 +203,12 @@ impl Acp {
         if let Some(p) = self.process.as_mut() {
             p.say(&line.text());
         }
+    }
+
+    /// Not signed in: what to do, in its own Terminal, since a chat of an
+    /// ACP agent has no Terminal form to sign in from.
+    fn signed_out(&mut self) {
+        self.note("bad", &format!("{} is not signed in on this computer. Sign in with {} in a Terminal, then send again.", self.title(), self.who.name()));
     }
 
     fn note(&mut self, tone: &str, text: &str) {
@@ -344,19 +354,22 @@ impl Acp {
                     return self.lost_quietly();
                 }
                 let capabilities = result.get("agentCapabilities").cloned().unwrap_or_default();
-                self.resume = if capabilities.get("sessionCapabilities").and_then(|c| c.get("resume")).is_some() {
-                    Some("session/resume")
-                } else if capabilities.flag("loadSession") {
-                    Some("session/load")
-                } else {
-                    None
+                // A chat that has none of the conversation loads it, which
+                // tells it whole once more (Orca prefers a load for that,
+                // acp/protocol/acp-session-setup.ts); one that has it
+                // resumes where it can, which tells nothing again.
+                let resumes = capabilities.get("sessionCapabilities").and_then(|c| c.get("resume")).is_some_and(|r| !matches!(r, J::Null));
+                let loads = capabilities.flag("loadSession");
+                self.resume = match (resumes, loads) {
+                    (_, true) if self.replay => Some("session/load"),
+                    (true, _) => Some("session/resume"),
+                    (false, true) => Some("session/load"),
+                    (false, false) => None,
                 };
-                self.images = capabilities.get("promptCapabilities").and_then(|p| p.get("image")).is_none_or(|image| *image == J::Bool(true));
+                self.images = capabilities.get("promptCapabilities").and_then(|p| p.get("image")).is_none_or(|image| *image == J::Bool(true)) && dialect::takes_pictures(self.who.name());
                 let params = J::obj().with("cwd", self.folder.as_str()).with("mcpServers", J::Arr(Vec::new()));
                 match self.resume.filter(|_| !self.session.is_empty()) {
                     Some(method) => {
-                        // Resume where it can, which tells nothing again; a
-                        // load tells the whole conversation once more.
                         self.loading = method == "session/load";
                         self.call(method, params.with("sessionId", self.session.as_str()), "session", true);
                     }
@@ -375,10 +388,8 @@ impl Acp {
                 }
                 self.loading = false;
                 if let Some(error) = error {
-                    let signin = message.get("error").and_then(|e| e.num("code")) == Some(-32000.0) || error.to_lowercase().contains("auth");
-                    if signin {
-                        self.note("bad", &format!("{} is not signed in on this computer. Sign in with {} in a Terminal, then send again.", self.title(), self.who.name()));
-                        self.events.push(Event::State(J::obj().with("signin", true)));
+                    if dialect::signed_out(self.who.name(), message.get("error").unwrap_or(&J::Null)) {
+                        self.signed_out();
                     } else {
                         self.note("bad", &format!("{} could not open this conversation: {error}", self.title()));
                     }
@@ -410,7 +421,7 @@ impl Acp {
                 }
                 self.ready = true;
                 self.choose_all();
-                self.events.push(Event::State(J::obj().with("phase", J::Null).with("signin", J::Null).with("options", self.options()).with("can", self.can())));
+                self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", self.can())));
                 for line in std::mem::take(&mut self.held) {
                     let line = match line.get("params") {
                         Some(p) => line.clone().with("params", p.clone().with("sessionId", self.session.as_str())),
@@ -440,9 +451,18 @@ impl Acp {
                 };
                 let answered = error.is_none();
                 if let Some(error) = error {
-                    let signin = message.get("error").and_then(|e| e.num("code")) == Some(-32000.0);
-                    if signin {
-                        self.note("bad", &format!("{} is not signed in on this computer. Sign in with {} in a Terminal, then send again.", self.title(), self.who.name()));
+                    let refusal = message.get("error").cloned().unwrap_or_default();
+                    let agent = self.who.name();
+                    if dialect::signed_out(agent, &refusal) {
+                        self.signed_out();
+                    } else if dialect::busy(agent, &refusal) {
+                        // It never took this one.
+                        if let Some((_, item, false)) = &self.prompt {
+                            self.events.push(Event::NotSent(item.clone()));
+                        }
+                        self.note("plain", &format!("{} is finishing work of its own. Send again in a moment.", self.title()));
+                    } else if dialect::limited(agent, &refusal) {
+                        self.note("bad", &format!("{} reached a usage limit of its model's provider: {error}", self.title()));
                     } else {
                         self.note("bad", &error);
                     }
@@ -534,6 +554,11 @@ impl Acp {
             }
             "agent_message_chunk" | "agent_thought_chunk" => {
                 let text = update.get("content").and_then(|c| c.str("text")).unwrap_or_default().to_owned();
+                // Kimi sends an empty thought beside each answer
+                // (kimi-dialect.ts): nothing to show.
+                if text.is_empty() {
+                    return;
+                }
                 let thought = kind == "agent_thought_chunk";
                 if if thought { self.thought.is_none() } else { self.text.is_none() } {
                     self.parts += 1;
@@ -574,11 +599,16 @@ impl Acp {
                     _ => ("tool", "Using", "Used"),
                 };
                 step.set("verb", verb);
-                if let Some(command) = update.get("rawInput").and_then(command_of) {
-                    step.set("what", command);
-                    if let Some(short) = super::short(command, &self.folder) {
+                let agent = self.who.name();
+                let command = match dialect::command(agent, &update) {
+                    Some(own) => own,
+                    None => update.get("rawInput").and_then(command_of).map(str::to_owned),
+                };
+                if let Some(command) = command {
+                    if let Some(short) = super::short(&command, &self.folder) {
                         step.set("short", short);
                     }
+                    step.set("what", command);
                 }
                 let mut out = String::new();
                 for part in update.arr("content") {
@@ -595,6 +625,14 @@ impl Acp {
                         _ => {}
                     }
                 }
+                // The output and exit as the agent gives them apart; its
+                // words only repeat them.
+                if let Some(shell) = dialect::shell(agent, &update) {
+                    out = shell.out;
+                    if let Some(exit) = shell.exit {
+                        step.set("exit", exit as f64);
+                    }
+                }
                 if !out.is_empty() {
                     let cut = out.len().saturating_sub(4096);
                     let mut from = cut;
@@ -609,6 +647,7 @@ impl Acp {
                 crate::chat::pictures::give(&mut step, update.get("content"), None);
                 let from = step.remove(crate::chat::pictures::FROM);
                 match update.str("status") {
+                    Some("completed") if dialect::failed_within(agent, &update) => step.set("state", "failed"),
                     Some("completed") => step.set("state", "done"),
                     Some("failed") => step.set("state", "failed"),
                     _ => {}
@@ -663,6 +702,23 @@ impl Acp {
                 if let Some(title) = update.str("title").and_then(crate::conversations::titled) {
                     self.events.push(Event::Head(J::obj().with("title", title)));
                 }
+                match dialect::compaction(&update) {
+                    Some(("started", _)) => self.events.push(Event::State(J::obj().with("phase", "compacting"))),
+                    Some((how, said)) => {
+                        self.events.push(Event::State(J::obj().with("phase", J::Null)));
+                        match (how, said) {
+                            ("completed", _) => self.note("plain", "The conversation was compacted."),
+                            ("failed", Some(said)) => self.note("bad", &format!("It could not compact the conversation: {said}")),
+                            ("failed", None) => self.note("bad", "It could not compact the conversation."),
+                            _ => {}
+                        }
+                    }
+                    None => {}
+                }
+                if let Some((attempt, why)) = dialect::retry(&update) {
+                    let tries = attempt.map(|n| format!(" ({n})")).unwrap_or_default();
+                    self.note("plain", &format!("It tries again{tries}: {why}"));
+                }
             }
             _ => {}
         }
@@ -678,6 +734,9 @@ impl Acp {
     }
 
     fn asked(&mut self, id: &J, method: &str, params: J) {
+        if let Some(result) = dialect::reply(self.who.name(), method) {
+            return self.reply(id, result);
+        }
         if method != "session/request_permission" {
             let error = J::obj().with("code", -32601.0).with("message", format!("Moonship does not answer {method}"));
             if let Some(p) = self.process.as_mut() {
@@ -694,6 +753,23 @@ impl Acp {
             _ => "0".into(),
         };
         let key = format!("ask-{}-{}-{own}", self.nonce, self.runs);
+        // Qwen's questions come this way (qwen-code-questions.ts).
+        if let Some(asked) = dialect::questions(self.who.name(), &params) {
+            let title = asked.first().map(|(t, _)| t.clone()).unwrap_or_default();
+            let questions: Vec<J> = asked
+                .iter()
+                .enumerate()
+                .map(|(n, (words, labels))| {
+                    let choices: Vec<J> = labels.iter().enumerate().map(|(k, l)| J::obj().with("id", format!("o{}", k + 1)).with("name", l.as_str())).collect();
+                    J::obj().with("id", n.to_string()).with("title", words.as_str()).with("own", true).with("choices", J::Arr(choices))
+                })
+                .collect();
+            let item = J::obj().with("id", key.as_str()).with("kind", "ask").with("state", "open").with("of", "choose").with("title", title).with("questions", J::Arr(questions));
+            self.asked_questions.insert(key.clone(), asked);
+            self.asks.insert(key, (id.clone(), item.clone()));
+            self.events.push(Event::Set(item));
+            return;
+        }
         let mut item = J::obj().with("id", key.as_str()).with("kind", "ask").with("state", "open").with("of", "allow");
         if let Some(step) = call.str("toolCallId") {
             item.set("step", step);
@@ -919,6 +995,27 @@ impl Driver for Acp {
             return Ok(false);
         }
         let (id, _) = self.asks.remove(key).ok_or("It no longer waits for this.")?;
+        // Qwen takes each answer as words: the labels chosen, then what
+        // was written (qwen-code-questions.ts).
+        if let Some(asked) = self.asked_questions.remove(key) {
+            let given = answer.get("answers").cloned().unwrap_or_default();
+            let mut answers = J::obj();
+            for (n, (_, labels)) in asked.iter().enumerate() {
+                let words: Vec<String> = given
+                    .arr(&n.to_string())
+                    .iter()
+                    .filter_map(J::as_str)
+                    .map(|a| a.strip_prefix('o').and_then(|k| k.parse::<usize>().ok()).and_then(|k| labels.get(k.wrapping_sub(1)).cloned()).unwrap_or_else(|| a.trim().to_owned()))
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                if words.is_empty() {
+                    return Err("Answer each question.".into());
+                }
+                answers.set(&n.to_string(), words.join(", "));
+            }
+            self.reply(&id, J::obj().with("outcome", J::obj().with("outcome", "selected").with("optionId", "proceed_once")).with("answers", answers));
+            return Ok(false);
+        }
         let choice = answer.str("choice").unwrap_or_default();
         self.reply(&id, J::obj().with("outcome", J::obj().with("outcome", "selected").with("optionId", choice)));
         Ok(false)
