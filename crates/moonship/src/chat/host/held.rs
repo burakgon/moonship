@@ -8,11 +8,12 @@
 //! that program's number), which keeps it aside for the chat. The chat first
 //! tells its own report again with a mark, after all its agent's program
 //! wrote in the Terminal: once the Core heard the mark it heard all that, so
-//! its answer is whole. Claude Code's hook waits for the Core's answer before
-//! Claude Code goes on, so its report is in by then too. Claude Code's own
-//! record of that very process, written anew within seconds of `/clear`,
-//! is read as the chat tells the program to go; where it and the hook's
-//! report differ, the later by its own time holds.
+//! its answer is whole for what tells in the Terminal (Codex, Pi). Claude
+//! Code tells through its hook, which gives up after a second: what it told
+//! last may be one it left since. Its own record of that very process,
+//! written anew within seconds of `/clear`, is read on a thread while it
+//! runs; where it and the hook's report differ, the later by its own time
+//! holds, and it is the same conversation only where the record says so.
 //! A program that took back what it told says nothing of which it holds:
 //! Codex does so for a conversation not written down yet, one it shows
 //! read only, a sub-agent's and whatever its sandbox could rewrite, Pi
@@ -22,7 +23,8 @@
 //! at no reset; an answer that comes later still takes the conversation up.
 
 use super::*;
-use crate::chat::drive::Said;
+use crate::chat::drive::{Recorder, Said};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
@@ -65,13 +67,59 @@ pub(super) struct Holding {
     heard: mpsc::Receiver<Held>,
     /// How the agent names itself where it tells.
     agent: &'static str,
-    /// The agent's own record of what its program held, read as it was
-    /// told to go.
+    /// The agent's own record of what its program held, the last read.
     said: Option<Said>,
     /// The conversation the chat held as it came back.
     knew: String,
     /// The chat ended the agent's program, rather than it ending itself.
     ended: bool,
+}
+
+/// What the agent's own record of its program in front says, read on a
+/// thread while that program runs: the last good one is kept.
+pub(super) struct Recording {
+    read: mpsc::Receiver<Said>,
+    last: Option<Said>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Recording {
+    /// Reads with `read` the record of program `pid`, begun at `begun`, or
+    /// of the first program it started that has one, as a launcher does,
+    /// each `RECORD`.
+    fn start(read: Recorder, pid: u32, begun: std::time::SystemTime) -> Option<Self> {
+        let pid = sys::Pid::try_from(pid).ok()?;
+        let (tell, heard) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let reads = move || {
+            while !stopped.load(Ordering::Relaxed) {
+                let said = read(pid, begun).or_else(|| sys::children(pid).into_iter().find_map(|child| read(child, begun)));
+                if let Some(said) = said
+                    && tell.send(said).is_err()
+                {
+                    return;
+                }
+                std::thread::sleep(RECORD);
+            }
+        };
+        std::thread::Builder::new().name("chat-record".into()).spawn(reads).ok()?;
+        Some(Self { read: heard, last: None, stop })
+    }
+
+    /// The last good one read.
+    fn last(&mut self) -> Option<Said> {
+        while let Ok(said) = self.read.try_recv() {
+            self.last = Some(said);
+        }
+        self.last.clone()
+    }
 }
 
 /// The words of the note over a conversation begun in the Terminal, as a
@@ -88,6 +136,8 @@ const ASKED: Duration = Duration::from_secs(2);
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long an answer is still taken after that.
 const LATE: Duration = Duration::from_secs(60);
+/// How often the agent's own record is read while its program runs.
+const RECORD: Duration = Duration::from_secs(1);
 
 /// The chat's Terminal.
 fn terminal() -> Option<u32> {
@@ -178,21 +228,30 @@ fn session_of(agent: &str, argv: &[String]) -> Option<String> {
 /// What the chat that knew `knew` does with what the Core told of `agent`'s
 /// program, which the chat `ended` or not, and what the agent's own record
 /// of that program `said`: where the two differ, the later by its own time,
-/// and the told one where the record does not say when.
+/// and the told one where the record does not say when. What Claude Code's
+/// hook told is the same conversation only where the record says so too: a
+/// report of its `/clear` may have been lost.
 fn decide(held: Held, agent: &str, ended: bool, said: Option<&Said>, knew: &str) -> Holds {
     let by = |session: &str| if session == knew { Holds::Same } else { Holds::Another(session.to_owned()) };
-    let record = said.map(|(session, _)| by(session));
+    let (record, since) = match said {
+        // Left to a job in the background: none here holds it.
+        Some(Said::Away) => return Holds::Untold,
+        Some(Said::Holds(session, since)) => (Some(session.as_str()), *since),
+        None => (None, None),
+    };
+    let recorded = || record.map_or(Holds::Untold, by);
     match held {
-        Held::Told(argv, time) => match (session_of(agent, &argv), said) {
-            (Some(told), Some((session, Some(since)))) if *session != told && *since >= time => by(session),
-            (Some(told), _) => by(&told),
-            (None, _) => record.unwrap_or(Holds::Untold),
+        Held::Told(argv, time) => match session_of(agent, &argv) {
+            Some(told) if record.is_some_and(|record| record != told) && since.is_some_and(|since| since >= time) => recorded(),
+            Some(told) if told == knew && agent == "claude" && record != Some(told.as_str()) => Holds::Untold,
+            Some(told) => by(&told),
+            None => recorded(),
         },
         // Pi takes back what it told only for a conversation without a
         // file, or as the person quits it: not as it is told to go.
         Held::Cleared if agent == "pi" && ended => by(""),
-        Held::Cleared | Held::Nothing | Held::Unheard => record.unwrap_or(Holds::Untold),
-        Held::Earlier => record.unwrap_or(Holds::Earlier),
+        Held::Cleared | Held::Nothing | Held::Unheard => recorded(),
+        Held::Earlier => record.map_or(Holds::Earlier, by),
     }
 }
 
@@ -203,20 +262,22 @@ fn mark() -> u64 {
 }
 
 impl Host {
-    /// Before the agent's own program is told to go: its own word on what
-    /// it holds, which it may take with it.
-    pub(super) fn heed(&mut self, pid: u32) {
+    /// The agent's own program `pid` started in front: its own record of
+    /// what it holds is read on a thread meanwhile.
+    pub(super) fn record_front(&mut self, pid: u32) {
+        self.recording = self.driver.recorder().zip(self.front_begun).and_then(|(read, begun)| Recording::start(read, pid, begun));
+    }
+
+    /// Before the agent's own program is told to go.
+    pub(super) fn heed(&mut self) {
         self.ended_front = true;
-        if let (Ok(pid), Some(begun)) = (sys::Pid::try_from(pid), self.front_begun) {
-            self.said = self.driver.says(pid, begun);
-        }
     }
 
     /// The agent's own program `pid` is gone: the chat marks its own report
     /// after all it wrote, asks the Core on a thread what it held, then
     /// reads what was said there.
     pub(super) fn ask_held(&mut self, pid: u32) {
-        let said = self.said.take();
+        let said = self.recording.take().and_then(|mut recording| recording.last());
         self.late = None;
         let knew = self.talk.head.str("session").unwrap_or_default().to_owned();
         let ended = std::mem::take(&mut self.ended_front);
@@ -346,24 +407,33 @@ mod tests {
     }
 
     fn said(id: &str, since: Option<u64>) -> Option<Said> {
-        Some((id.to_owned(), since))
+        Some(Said::Holds(id.to_owned(), since))
     }
 
     /// Where the hook's report and Claude Code's own record of its process
     /// differ, the later by its own time holds, the told one where the
-    /// record does not say when; a report taken back says nothing, but
-    /// where Pi took it back before the chat ended it; and where nothing
-    /// tells, it cannot be told.
+    /// record does not say when; the hook alone never says it is the same,
+    /// nor does a record left to the background; a report taken back says
+    /// nothing, but where Pi took it back before the chat ended it; and
+    /// where nothing tells, it cannot be told.
     #[test]
     fn the_later_of_what_the_agent_told_and_its_own_record_says_which_conversation_the_terminal_held() {
-        assert_eq!(decide(told(KNEW, 100), "claude", true, said(OTHER, Some(50)).as_ref(), KNEW), Holds::Same);
+        assert_eq!(decide(told(KNEW, 100), "claude", true, said(KNEW, Some(50)).as_ref(), KNEW), Holds::Same);
         assert_eq!(decide(told(KNEW, 100), "claude", true, said(OTHER, Some(100)).as_ref(), KNEW), Holds::Another(OTHER.into()));
+        assert_eq!(decide(told(KNEW, 100), "claude", true, said(OTHER, Some(50)).as_ref(), KNEW), Holds::Untold);
+        assert_eq!(decide(told(KNEW, 100), "claude", true, None, KNEW), Holds::Untold);
+        assert_eq!(decide(told(KNEW, 100), "claude", true, Some(&Said::Away), KNEW), Holds::Untold);
         assert_eq!(decide(told(OTHER, 100), "claude", true, said(KNEW, None).as_ref(), KNEW), Holds::Another(OTHER.into()));
+        assert_eq!(decide(told(OTHER, 100), "claude", true, None, KNEW), Holds::Another(OTHER.into()));
         assert_eq!(decide(Held::Nothing, "claude", true, said(KNEW, None).as_ref(), KNEW), Holds::Same);
         assert_eq!(decide(Held::Unheard, "claude", true, said(OTHER, None).as_ref(), KNEW), Holds::Another(OTHER.into()));
         assert_eq!(decide(Held::Nothing, "claude", true, None, KNEW), Holds::Untold);
         assert_eq!(decide(Held::Earlier, "claude", true, said(KNEW, None).as_ref(), KNEW), Holds::Same);
         assert_eq!(decide(Held::Earlier, "claude", true, None, KNEW), Holds::Earlier);
+        // What tells in the Terminal itself is heard whole before the mark.
+        let codex = |id: &str| Held::Told(vec!["/bin/codex".into(), "resume".into(), id.into(), "--no-daemon".into()], 100);
+        assert_eq!(decide(codex(KNEW), "codex", true, None, KNEW), Holds::Same);
+        assert_eq!(decide(codex(OTHER), "codex", true, None, KNEW), Holds::Another(OTHER.into()));
         assert_eq!(decide(Held::Cleared, "codex", true, None, KNEW), Holds::Untold);
         assert_eq!(decide(Held::Cleared, "pi", true, None, KNEW), Holds::Another(String::new()));
         assert_eq!(decide(Held::Cleared, "pi", false, None, KNEW), Holds::Untold);

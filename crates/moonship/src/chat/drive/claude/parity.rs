@@ -481,9 +481,10 @@ fn context(answer: &J, folder: &str) -> J {
 /// since when, in seconds, where it says (parity): only the record of that
 /// very process, which names it and was written since it was started at
 /// `begun` (none another left behind with its number, which cannot be
-/// another's while the chat has not reaped it), in a version that writes
-/// the session down at all. Claude Code writes it anew within seconds of
-/// `/clear`, and takes it away as its process ends.
+/// another's while it runs), in a version that writes the session down at
+/// all. Claude Code writes it anew within seconds of `/clear`, and takes it
+/// away as its process ends. One that left its conversation to a job in
+/// the background holds none, as the Core reads it too.
 pub(super) fn own_record(pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::super::Said> {
     let file = crate::claude::home_of(pid)?.join("sessions").join(format!("{pid}.json"));
     let meta = std::fs::metadata(&file).ok()?;
@@ -497,13 +498,16 @@ pub(super) fn own_record(pid: crate::sys::Pid, begun: std::time::SystemTime) -> 
     if named != Some(f64::from(pid)) || record.str("kind") == Some("bg") {
         return None;
     }
+    if record.str("parkedJobId").is_some_and(|job| !job.is_empty()) {
+        return Some(super::super::Said::Away);
+    }
     let session = record.str("sessionId").filter(|id| crate::resume::uuid(id))?.to_owned();
     // Since the session changed, or else since the process began.
     let key = if record.get("sessionSince").is_some() { "sessionSince" } else { "startedAt" };
     // Milliseconds where it is that large, else seconds.
     let seconds = |at: f64| (at.is_finite() && at > 0.0).then(|| (if at > 1e11 { at / 1000.0 } else { at }) as u64);
     let since = record.num(key).and_then(seconds).or_else(|| record.str(key).filter(|at| at.ends_with('Z')).and_then(super::iso_ms).map(|ms| ms / 1000.0).and_then(seconds));
-    Some((session, since))
+    Some(super::super::Said::Holds(session, since))
 }
 
 #[cfg(test)]

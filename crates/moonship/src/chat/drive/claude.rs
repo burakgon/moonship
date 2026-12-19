@@ -1736,8 +1736,8 @@ impl Driver for Claude {
         Some("claude")
     }
 
-    fn says(&self, pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::Said> {
-        parity::own_record(pid, begun)
+    fn recorder(&self) -> Option<super::Recorder> {
+        Some(parity::own_record)
     }
 
     fn take_up(&mut self, session: &str) -> Result<(), String> {

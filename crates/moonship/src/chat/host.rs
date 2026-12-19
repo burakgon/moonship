@@ -240,9 +240,9 @@ pub struct Host {
     ended_front: bool,
     /// When the agent's program in front was started.
     front_begun: Option<std::time::SystemTime>,
-    /// The agent's own record of what its program in front held, read as
-    /// it was told to go.
-    said: Option<super::drive::Said>,
+    /// The agent's own record of what its program in front holds, read on
+    /// a thread while it runs.
+    recording: Option<held::Recording>,
     /// The socket's own file: only it is removed at the end.
     own: Option<u64>,
     /// The conversation of the agent's that was told beside the socket.
@@ -309,7 +309,7 @@ impl Host {
             earlier_told: false,
             ended_front: false,
             front_begun: None,
-            said: None,
+            recording: None,
             yielded: false,
             later: HashMap::new(),
             closing,
@@ -472,6 +472,8 @@ impl Host {
             match sys::in_front(&mut command) {
                 Ok(child) => {
                     let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
+                    // What it holds, in its own record, read meanwhile (parity).
+                    self.record_front(child.id());
                     self.front = Some(child);
                 }
                 Err(e) => {
@@ -527,8 +529,8 @@ impl Host {
         }
         let Some(pid) = self.front.as_ref().map(std::process::Child::id) else { return };
         if self.leaving_front.is_none() {
-            // What it holds, in its own words, before it goes (parity).
-            self.heed(pid);
+            // That the chat tells it to go, rather than it ending itself (parity).
+            self.heed();
             // TERM now; the loop kills it after the grace, if need be.
             let _ = sys::signal_group(pid as sys::Pid, sys::SIGTERM);
             self.leaving_front = Some(Instant::now() + super::drive::process::GRACE);
