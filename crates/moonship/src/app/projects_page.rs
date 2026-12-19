@@ -270,6 +270,9 @@ pub struct Repo {
     pub about: String,
 }
 
+/// A project's setup: its command, whether it runs, the file it came from.
+pub type SetupState = (String, bool, String);
+
 /// A computer's part of the page: its tab.
 pub struct Section {
     /// `local` for this one, and as a person calls it.
@@ -300,7 +303,7 @@ pub struct Section {
     pub starts: Option<Vec<(String, String)>>,
     /// Of each project, its setup: the command, whether it runs, and the
     /// file it came from; none where it has none (0.31).
-    pub setups: HashMap<String, Result<Option<(String, bool, String)>, String>>,
+    pub setups: HashMap<String, Result<Option<SetupState>, String>>,
     /// Of each project, its actions and what its files propose (0.31).
     pub actions: HashMap<String, Result<crate::app::actions::Told, String>>,
     /// What can go of all its projects, for the list's row and each

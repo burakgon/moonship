@@ -2376,6 +2376,44 @@ fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: boo
     the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
 }
 
+/// Why a clone failed, as a person reads it: the reason first, what it
+/// means, the steps it offers, and Git's own words with no folder of the
+/// computer's in them. The three common causes are named apart, as T3
+/// Code's clone toast and Orca's GitHub errors do.
+struct Failure {
+    reason: &'static str,
+    line: &'static str,
+    sign_in: bool,
+    /// What Moonship left on the disk, where it left something.
+    kept: Option<String>,
+    git: String,
+}
+
+impl Failure {
+    fn read(said: &str, address: &str) -> Failure {
+        // The Core ends what it says with what it left: kept apart.
+        let (git, kept) = match said.find("A folder is at ") {
+            Some(at) => (said.get(..at).unwrap_or(said), said.get(at..).map(|kept| kept.trim().to_owned())),
+            None => (said, None),
+        };
+        let low = git.to_ascii_lowercase();
+        let github = address.contains("github.com") || !address.contains([':', '.']) && address.contains('/');
+        let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
+        let (reason, line, sign_in) = if has(&["could not resolve host", "connection timed out", "failed to connect", "network is unreachable", "connection refused", "operation timed out", "could not connect", "connection reset", "unable to access"]) && !has(&["403", "401", "not found"]) {
+            ("The network did not answer.", "The repository’s host could not be reached from this computer. Check the connection, then try again.", false)
+        } else if has(&["authentication failed", "could not read username", "could not read password", "could not read from remote repository", "permission denied", "terminal prompts disabled", "host key verification failed", "403", "401"]) {
+            ("This account cannot read it: sign in with GitHub.", "The host asked who is cloning and did not take the answer. Signed in with an account that may read it, the clone goes through.", github)
+        } else if has(&["not found", "does not exist", "does not appear to be a git repository", "no such repository"]) {
+            ("No repository at that address.", if github { "GitHub answered, but nothing is there, or it is private and this account cannot read it." } else { "The host answered, but no repository is there. Check the address." }, github)
+        } else {
+            ("The clone did not end.", "Git stopped before the repository was here. What it said is under Details.", false)
+        };
+        // Where Git cloned into is the Core's own folder: not shown.
+        let git = git.lines().map(str::trim_end).filter(|line| !line.is_empty() && !line.starts_with("Cloning into")).collect::<Vec<_>>().join("\n");
+        Failure { reason, line, sign_in, kept, git }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Section;
@@ -2422,40 +2460,3 @@ mod tests {
     }
 }
 
-/// Why a clone failed, as a person reads it: the reason first, what it
-/// means, the steps it offers, and Git's own words with no folder of the
-/// computer's in them. The three common causes are named apart, as T3
-/// Code's clone toast and Orca's GitHub errors do.
-struct Failure {
-    reason: &'static str,
-    line: &'static str,
-    sign_in: bool,
-    /// What Moonship left on the disk, where it left something.
-    kept: Option<String>,
-    git: String,
-}
-
-impl Failure {
-    fn read(said: &str, address: &str) -> Failure {
-        // The Core ends what it says with what it left: kept apart.
-        let (git, kept) = match said.find("A folder is at ") {
-            Some(at) => (said.get(..at).unwrap_or(said), said.get(at..).map(|kept| kept.trim().to_owned())),
-            None => (said, None),
-        };
-        let low = git.to_ascii_lowercase();
-        let github = address.contains("github.com") || !address.contains([':', '.']) && address.contains('/');
-        let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
-        let (reason, line, sign_in) = if has(&["could not resolve host", "connection timed out", "failed to connect", "network is unreachable", "connection refused", "operation timed out", "could not connect", "connection reset", "unable to access"]) && !has(&["403", "401", "not found"]) {
-            ("The network did not answer.", "The repository’s host could not be reached from this computer. Check the connection, then try again.", false)
-        } else if has(&["authentication failed", "could not read username", "could not read password", "could not read from remote repository", "permission denied", "terminal prompts disabled", "host key verification failed", "403", "401"]) {
-            ("This account cannot read it: sign in with GitHub.", "The host asked who is cloning and did not take the answer. Signed in with an account that may read it, the clone goes through.", github)
-        } else if has(&["not found", "does not exist", "does not appear to be a git repository", "no such repository"]) {
-            ("No repository at that address.", if github { "GitHub answered, but nothing is there, or it is private and this account cannot read it." } else { "The host answered, but no repository is there. Check the address." }, github)
-        } else {
-            ("The clone did not end.", "Git stopped before the repository was here. What it said is under Details.", false)
-        };
-        // Where Git cloned into is the Core's own folder: not shown.
-        let git = git.lines().map(str::trim_end).filter(|line| !line.is_empty() && !line.starts_with("Cloning into")).collect::<Vec<_>>().join("\n");
-        Failure { reason, line, sign_in, kept, git }
-    }
-}
