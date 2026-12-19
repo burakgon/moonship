@@ -202,18 +202,21 @@ fn written_at(path: &std::path::Path) -> Option<f64> {
     Some(since.as_secs_f64() * 1000.)
 }
 
-/// Where a chat's draft is kept on this computer: whole, and its words
-/// alone, as 0.28 keeps them.
+/// Where a chat's draft is kept on this computer: whole, its words alone,
+/// as 0.28 keeps them, and a note that its last change could not be kept,
+/// which the field says when it opens again.
 #[derive(Debug, Clone)]
 struct DraftFiles {
     whole: PathBuf,
     words: PathBuf,
+    unkept: PathBuf,
 }
 
 impl DraftFiles {
     /// Those of `chat` in `folder`.
     fn in_folder(folder: &std::path::Path, chat: &str) -> DraftFiles {
-        DraftFiles { whole: folder.join(format!("{chat}.json")), words: folder.join(format!("{chat}.txt")) }
+        let [whole, words, unkept] = ["json", "txt", "unkept"].map(|extension| folder.join(format!("{chat}.{extension}")));
+        DraftFiles { whole, words, unkept }
     }
 
     /// Those of `chat`: beside the restore file, a pair for each chat. A
@@ -308,6 +311,13 @@ impl Composer {
             composer.at = kept.num("at").unwrap_or(0.);
         }
         composer.kept = composer.whole().text();
+        // Its last change could not be kept on this disk (a disk nearly full
+        // takes the words alone and refuses the draft): said once more.
+        if let Some(why) = composer.disk.as_ref().and_then(|d| std::fs::read_to_string(&d.unkept).ok()) {
+            let why = why.trim();
+            composer.warning = Some(format!("This draft's last change could not be kept on this computer's disk ({}): what stands here may be older than it was.", if why.is_empty() { "it was full" } else { why }));
+            composer.unkept = true;
+        }
         // 0.28 tells the chat's program nothing: what it left is as old as
         // when it wrote it, and told; the first draft the program tells is
         // weighed against it.
@@ -396,17 +406,39 @@ impl Composer {
             Written::Failed(why) => {
                 if !self.unkept {
                     self.warning = Some(format!("This draft could not be kept on this computer's disk ({why}): it is in the field while the window is open."));
+                    // Noted beside it where that can be, for the field to
+                    // say so when it opens again.
+                    if let Some(disk) = &self.disk {
+                        use std::io::Write;
+                        use std::os::unix::fs::OpenOptionsExt;
+                        let note = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&disk.unkept);
+                        let _ = note.and_then(|mut f| f.write_all(why.as_bytes()));
+                    }
                 }
                 self.unkept = true;
                 Kept::Failed
             }
             Written::Yes => {
+                if self.unkept
+                    && let Some(disk) = &self.disk
+                {
+                    let _ = gone(&disk.unkept);
+                }
                 self.unkept = false;
                 self.kept = whole;
                 Kept::Yes
             }
             Written::Nowhere => Kept::Nowhere,
         }
+    }
+
+    /// Says `line` over the field, after what it says of a draft this disk
+    /// could not keep while that stands.
+    pub fn say(&mut self, line: String) {
+        self.warning = Some(match self.warning.take() {
+            Some(disk) if self.unkept => format!("{disk} {line}"),
+            _ => line,
+        });
     }
 
     /// Keeps the field's draft again, though it did not change: once what
@@ -1145,6 +1177,30 @@ mod tests {
         assert_eq!(items[0].1, "Sum the conversation up to free its room");
         assert!(c.accept());
         assert_eq!(c.text(), "/compact");
+    }
+
+    /// A disk nearly full takes the small file of words and refuses the
+    /// draft beside it: the next open shows the newer words, and says the
+    /// draft could not be kept on this computer's disk.
+    #[test]
+    fn words_whose_draft_the_disk_refused_come_up_newest_with_the_line_about_the_disk() {
+        let folder = std::env::temp_dir().join(format!("ms-write-nearly-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let disk = || DraftFiles::in_folder(&folder, "c0ffee");
+        let mut c = Composer::with_disk(Some(disk()));
+        c.set("first words");
+        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: None });
+        assert_eq!(c.keep(), Kept::Yes);
+        // The draft alone cannot be written: its folder is a file.
+        std::fs::write(folder.join("full"), "").unwrap();
+        c.disk.as_mut().unwrap().whole = folder.join("full/c0ffee.json");
+        c.set("newer words");
+        assert_eq!(c.keep(), Kept::Failed);
+        let again = Composer::with_disk(Some(disk()));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(again.text(), "newer words");
+        assert!(again.warning.as_deref().is_some_and(|w| w.contains("could not be kept on this computer's disk")), "{:?}", again.warning);
     }
 
     #[test]

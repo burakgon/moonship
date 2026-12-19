@@ -1150,14 +1150,14 @@ impl Talk {
             match self.put_aside(loser) {
                 Ok(()) if takes => {
                     aside = true;
-                    self.composer.warning = Some("A newer draft came from another device; what stood here was put aside.".into());
+                    self.composer.say("A newer draft came from another device; what stood here was put aside.".into());
                 }
-                Ok(()) => self.composer.warning = Some("An older draft from another device was put aside; what stands here is newer.".into()),
+                Ok(()) => self.composer.say("An older draft from another device was put aside; what stands here is newer.".into()),
                 // Neither is ever dropped: both stand in the field.
                 Err(why) => {
                     self.composer.add(&theirs);
                     self.composer.keep();
-                    self.composer.warning = Some(format!("This draft and another device's stand together in the field: neither could be put aside. {why}"));
+                    self.composer.say(format!("This draft and another device's stand together in the field: neither could be put aside. {why}"));
                     self.composer.unsaid.get_or_insert_with(Instant::now);
                     self.say_draft(true);
                     return;
