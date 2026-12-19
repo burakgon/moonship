@@ -645,15 +645,23 @@ impl Viewer {
             if m.kind == MouseKind::Up {
                 self.editors.resize = None;
             }
+            let full = f64::from(bar.main_area().width).max(1.);
+            let share = ((f64::from(width) + (from - m.x)) * 10000. / full).round().clamp(1000., 9000.) as u16;
+            let pull = self.pull_in_front().filter(|_| self.files.is_none());
             if let Some(file) = &mut self.files
                 && matches!(m.kind, MouseKind::Up | MouseKind::Dragged)
             {
-                let full = f64::from(bar.main_area().width).max(1.);
-                file.split = Some(
-                    ((f64::from(width) + (from - m.x)) * 10000. / full)
-                        .round()
-                        .clamp(1000., 9000.) as u16,
-                );
+                file.split = Some(share);
+            }
+            // A pull request's tab beside the chat is as wide as dragged.
+            if let Some(key) = pull
+                && matches!(m.kind, MouseKind::Up | MouseKind::Dragged)
+                && let Some(tab) = self.pull_tabs.iter_mut().find(|tab| tab.tab == key)
+            {
+                tab.split = Some(share);
+                if m.kind == MouseKind::Up {
+                    self.keep_pull_tabs();
+                }
             }
             return true;
         }

@@ -169,7 +169,7 @@ impl Bar {
             }
             if d.pull {
                 let front = if d.active { "front" } else { "back" };
-                let _ = writeln!(out, "pull-tab {key} {tab} {front} {}\npull-tab-close {key} {cross}", d.path.replace(char::is_control, " "));
+                let _ = writeln!(out, "pull-tab pull{key} {tab} {front} {}\npull-tab-close pull{key} {cross}", d.path.replace(char::is_control, " "));
                 continue;
             }
             let path = d.path.replace(char::is_whitespace, "_");

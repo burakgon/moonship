@@ -576,7 +576,9 @@ fn the_button_follows_the_pull_request_on_github() {
         see(&mut ship.app, "\npull-tab ");
         ship.app.ask(ESCAPE);
         assert!(ship.app.scene().contains("\npr page "), "{}", ship.app.scene());
-        ship.app.click("pull-tab-close");
+        let scene = ship.app.scene();
+        let tab = scene.lines().find_map(|line| line.strip_prefix("pull-tab-close ")).and_then(|rest| rest.split(' ').next()).unwrap_or_default().to_owned();
+        ship.app.click(&format!("pull-tab-close {tab}"));
         until(|| !ship.app.scene().contains("\npr page ") && !ship.app.scene().contains("\npull-tab "));
     }
     assert_eq!(ship.app.ask("links").matches("https://github.com/team/Orbit/pull/128").count(), 0);

@@ -138,7 +138,7 @@ impl Viewer {
     }
 
     /// Keeps the open tabs, so that they come back after a restart.
-    fn keep_pull_tabs(&self) {
+    pub(super) fn keep_pull_tabs(&self) {
         let Some(path) = crate::app::kept::path(KEPT, &["tabs"]) else { return };
         let mut lines = String::new();
         for tab in &self.pull_tabs {
