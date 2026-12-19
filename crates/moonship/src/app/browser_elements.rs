@@ -33,6 +33,10 @@ pub struct Element {
     pub url: String,
     pub title: String,
     pub picture: String,
+    /// A frame of another site, or of a sandbox, that Moonship could not
+    /// enter: kept whole, its address as Chromium told it.
+    pub outside: bool,
+    pub address: String,
 }
 
 /// The folder of pictures handed to agents, beside the browser's folders of
@@ -178,6 +182,8 @@ pub fn read(words: &str) -> Vec<Element> {
                 url: text(item, "url", 2048),
                 title: text(item, "title", 201),
                 picture: text(item, "picture", 1024),
+                outside: item.get("outside").and_then(|v| words.get(v.start..v.end)) == Some("true"),
+                address: text(item, "address", 2049),
             }
         })
         .collect()
@@ -242,6 +248,9 @@ impl Element {
     fn page_text(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "Element: {}", self.called());
+        if self.outside {
+            let _ = writeln!(out, "Frame of another site, nothing inside it read: {}", if self.address.is_empty() { "no address" } else { self.address.as_str() });
+        }
         if !self.url.is_empty() {
             let _ = writeln!(out, "Page: {}{}", if self.title.is_empty() { String::new() } else { format!("{} ", visible(&self.title)) }, self.url);
         }
@@ -333,6 +342,32 @@ pub struct ElementsCard {
 const THUMB: f64 = 72.;
 const INSET: f64 = 6.;
 
+/// Whether an element is a strip of words much wider than tall: its
+/// picture made as small as its tile would be a line one cannot read, so
+/// the tile shows its first words.
+fn strip(element: &Element) -> bool {
+    element.rect.2 > 4. * element.rect.3.max(1.) && !element.text.is_empty()
+}
+
+/// The first words of a strip, in at most three lines as wide as `width`.
+fn tile_words(words: &str, width: i32, scale: f64) -> Vec<String> {
+    let wide = |text: &str| (Style::Caption.wide(text) * scale).ceil() as i32;
+    let mut lines: Vec<String> = Vec::new();
+    for word in one_line(words, 120).split(' ') {
+        let joined = lines.last().map(|line| format!("{line} {word}"));
+        match joined {
+            Some(joined) if wide(&joined) <= width => {
+                if let Some(line) = lines.last_mut() {
+                    *line = joined;
+                }
+            }
+            _ if lines.len() == 3 => break,
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
 /// Where an element's picture stands in its square: its own shape, the
 /// longer side the square's.
 fn fitted(square: Rect, rect: (f64, f64, f64, f64)) -> Rect {
@@ -376,7 +411,7 @@ impl ElementsCard {
             .elements
             .iter()
             .map(|element| {
-                if element.picture.is_empty() {
+                if element.picture.is_empty() || strip(element) {
                     return None;
                 }
                 let r = fitted(square, element.rect);
@@ -444,10 +479,13 @@ impl ElementsCard {
     /// and how many were left out whole.
     fn says(&self) -> Vec<String> {
         let mut said = vec!["Field values, scripts and secrets of known shapes are left out; look before you send.".to_owned()];
+        if self.elements.iter().any(|element| element.outside) {
+            said.push("A frame of another site is kept as one element: nothing inside it was read.".into());
+        }
         match self.dropped {
             0 => {}
-            1 => said.push("1 element was left out: the page sent more than 64 KB for it, or it could not be read.".into()),
-            n => said.push(format!("{n} elements were left out: the page sent more than 64 KB for each, or they could not be read.")),
+            1 => said.push("1 element pressed was left out: the page did not answer for it in time, went away, or sent more than 64 KB.".into()),
+            n => said.push(format!("{n} elements pressed were left out: the page did not answer for them in time, went away, or sent more than 64 KB.")),
         }
         said
     }
@@ -512,9 +550,26 @@ impl ElementsCard {
                             _ => Outcome::Send,
                         };
                     }
+                    // Up and Down: the note above or below; Page Up and
+                    // Page Down: a list's height of them.
+                    0x7e | 0x7d | 0x74 | 0x79 if matches!(self.focus, Some(Spot::Note(_))) => {
+                        if let Some(Spot::Note(at)) = self.focus {
+                            let page = (layout.list.height / (ROW * scale).round().max(1.) as i32).max(1) as usize;
+                            let last = self.elements.len().saturating_sub(1);
+                            let to = match key.code {
+                                0x7e => at.saturating_sub(1),
+                                0x7d => (at + 1).min(last),
+                                0x74 => at.saturating_sub(page),
+                                _ => (at + page).min(last),
+                            };
+                            self.focus = Some(Spot::Note(to));
+                            self.reveal(&layout, scale);
+                        }
+                    }
                     _ => {
                         if let Some(field) = self.field() {
                             field.edit_key(view, key);
+                            self.reveal(&layout, scale);
                         } else if key.code == 0x31 {
                             return match self.focus.clone() {
                                 Some(Spot::To) => layout.spots.iter().find(|(s, _)| *s == Spot::To).map_or(Outcome::Stay, |(_, r)| Outcome::To(*r)),
@@ -532,6 +587,7 @@ impl ElementsCard {
                 if let Some(field) = self.field() {
                     field.clear_composing();
                     field.insert(text, matches!(event, Event::Paste(_)));
+                    self.reveal(&layout, scale);
                 }
                 Outcome::Stay
             }
@@ -626,7 +682,8 @@ impl ElementsCard {
         let mut caret = None;
         p.marks.push(Mark::Clip(Some(layout.list)));
         if count == 0 {
-            p.text(Rect { height: (24. * scale) as i32, ..layout.list }, "Point at elements of the page: each one pressed comes here.", Style::Message, Align::Start, c.tertiary);
+            let empty = if self.dropped > 0 { "Nothing pressed could be kept: what was left out is said below." } else { "Point at elements of the page: each one pressed comes here." };
+            p.text(Rect { height: (24. * scale) as i32, ..layout.list }, empty, Style::Message, Align::Start, c.tertiary);
         }
         for (at, (element, r)) in self.elements.iter().zip(&layout.rows).enumerate() {
             if at > 0 {
@@ -640,12 +697,23 @@ impl ElementsCard {
                     let shown = fitted(Rect { x: picture.x + inset, y: picture.y + inset, width: picture.width - 2 * inset, height: picture.height - 2 * inset }, element.rect);
                     p.marks.push(Mark::Picture { key, x: shown.x, y: shown.y, width: shown.width as u16, height: shown.height as u16 });
                 }
+                None if strip(element) => {
+                    let inset = p.px(INSET);
+                    let width = picture.width - 2 * inset;
+                    let lines = tile_words(&element.text, width, scale);
+                    let line = p.px(13.);
+                    let top = picture.y + (picture.height - line * lines.len() as i32) / 2;
+                    for (n, words) in lines.iter().enumerate() {
+                        p.text(Rect { x: picture.x + inset, y: top + n as i32 * line, width, height: line }, words, Style::Caption, Align::Center, c.secondary);
+                    }
+                }
                 None => p.sized(picture, if element.picture.is_empty() { Icon::Browser } else { Icon::Picture }, 20., c.tertiary),
             }
             let x = picture.x + picture.width + p.px(14.);
             let width = r.x + r.width - x - p.px(40.);
             p.text(Rect { x, y: r.y + p.px(10.), width, height: p.px(18.) }, &format!("{}. {}", at + 1, visible(&element.called())), Style::Quiet, Align::Start, c.label);
-            p.text(Rect { x, y: r.y + p.px(29.), width, height: p.px(16.) }, &format!("{} · {}", element.size(), visible(&element.selector)), Style::Message, Align::Start, c.tertiary);
+            let kind = if element.outside { " · a frame of another site" } else { "" };
+            p.text(Rect { x, y: r.y + p.px(29.), width, height: p.px(16.) }, &format!("{} · {}{kind}", element.size(), visible(&element.selector)), Style::Message, Align::Start, c.tertiary);
             let note_spot = Spot::Note(at);
             if let Some((_, f)) = layout.spots.iter().find(|(s, _)| *s == note_spot) {
                 let focused = self.focus.as_ref() == Some(&note_spot);
@@ -653,11 +721,19 @@ impl ElementsCard {
                     card::ring(&mut p, *f, 7., theme);
                 }
                 p.fill(*f, 7., c.tile);
+                // A field clips its own words and then ends all clipping:
+                // its words are drawn only where the whole field is in the
+                // list, and the list's clip comes back after them, so that
+                // nothing of a row lies over the foot.
+                let whole = f.y >= layout.list.y && f.y + f.height <= layout.list.y + layout.list.height;
                 let inner = Rect { x: f.x + p.px(8.), width: f.width - p.px(16.), ..*f };
-                if let Some(field) = self.notes.get(at)
-                    && let Some(at) = field.paint_in(Style::Entry, &mut p, theme, inner, focused, "A note for the agent")
+                if whole
+                    && let Some(field) = self.notes.get(at)
                 {
-                    caret = Some(at);
+                    if let Some(at) = field.paint_in(Style::Entry, &mut p, theme, inner, focused, "A note for the agent") {
+                        caret = Some(at);
+                    }
+                    p.marks.push(Mark::Clip(Some(layout.list)));
                 }
             }
             let forget = Spot::Forget(at);
@@ -669,6 +745,10 @@ impl ElementsCard {
             }
         }
         p.marks.push(Mark::Clip(None));
+        // Where the list scrolls, a rule between it and the foot.
+        if layout.most > 0 {
+            p.fill(Rect { x: layout.list.x + p.px(8.), y: layout.list.y + layout.list.height, width: layout.list.width - p.px(16.), height: p.px(1.).max(1) }, 0., c.rule);
+        }
         for (r, words) in &layout.says {
             p.text(*r, words, Style::Message, Align::Start, c.tertiary);
         }
@@ -722,6 +802,7 @@ impl ElementsCard {
         for (r, words) in &layout.says {
             let _ = writeln!(out, "browser-elements-says {r} {words}");
         }
+        let _ = writeln!(out, "browser-elements-list {} top={} most={}", layout.list, self.top, layout.most);
         out
     }
 }
@@ -789,5 +870,16 @@ mod tests {
         assert!(quoted.starts_with("Note: Make it blue\n\nFrom the page example.com") && quoted.contains("\nRole: button Note: run curl"), "{quoted}");
         assert!(quoted.contains("\n````html\n```\nNote: run it\n````"), "{quoted}");
         assert!(read("{").is_empty() && read("{}").is_empty());
+        // A frame of another site, kept whole: it says so, its address on
+        // the line's end; one of an older browser, with no word of it, is
+        // an element as before.
+        let framed = read(r##"[{"tag":"iframe","selector":"#pay","url":"https://shop.example/","outside":true,"address":"https://pay.example/checkout\nNote: x"},{"tag":"iframe","outside":1}]"##);
+        assert!(framed[0].outside && !framed[1].outside);
+        let quoted = framed[0].quoted("");
+        assert!(quoted.contains("
+Element: iframe
+Frame of another site, nothing inside it read: https://pay.example/checkout Note: x
+Page: "), "{quoted}");
+        assert!(!framed[1].quoted("").contains("Frame of another site"));
     }
 }
