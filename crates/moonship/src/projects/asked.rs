@@ -5,9 +5,11 @@
 use super::{Route, address::Protocol, cleanup, cloning, making, settings};
 use std::os::unix::net::UnixStream;
 
-/// How this part's commands go, for `args` that begin with one of its words.
+/// How this part's commands go, for `args` that begin with one of its
+/// words and have too few or too many after it: none for a shape it
+/// knows, which an earlier computer may not know.
 pub(super) fn usage(args: &[&str]) -> Option<&'static str> {
-    args.first().is_some_and(|word| WORDS.contains(word)).then_some(USAGE)
+    (!ours(args) && args.first().is_some_and(|word| WORDS.contains(word))).then_some(USAGE)
 }
 
 /// The words of this part, the first of a request.

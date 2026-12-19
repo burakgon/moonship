@@ -212,6 +212,10 @@ fn a_clone_whose_folder_moonship_lists_is_never_taken_away() {
     assert!(listed.contains("Moonship left it as it is."), "{listed}");
     // The look found Git running and ended it, and still kept the folder.
     assert!(!cfg!(target_os = "linux") || ended_by_look, "{listed}");
-    // A command with too few words says how it goes.
+    // A command with too few words says how it goes on the command line;
+    // a window, as another computer, is told it is unknown, as an earlier
+    // Moonship tells it.
     assert!(host.fails(&["projects", "clone-stop"]).contains("Use projects settings"));
+    let told = host.core(&["clone-stop"]);
+    assert!(told[0] == 4 && String::from_utf8_lossy(&told).contains("Unknown Projects command."), "{}", String::from_utf8_lossy(&told));
 }
