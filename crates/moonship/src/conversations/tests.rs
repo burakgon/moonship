@@ -206,8 +206,10 @@ fn codex_offers_what_its_index_names_where_its_record_says_it_works() {
     home.write(&format!("codex/sessions/2026/12/18/rollout-2026-12-18T00-10-00-{}.jsonl", ids[1]), &format!("{}\n", session(ids[1], &atlas)));
     home.write(&format!("codex/sessions/2026/12/18/rollout-2026-12-18T00-10-00-{}_{ONE}.jsonl", ids[1]), &format!("{}\n", session(ids[1], &orbit)));
     // One Codex made for its own reviewer, named as one of the person's
-    // could be: its record says whose it is.
-    let review = session(ids[3], &orbit).replace(r#""source":"cli""#, &format!(r#""source":{{"subagent":{{"other":"guardian"}}}},"thread_source":"guardian_review","parent_thread_id":"{}""#, ids[0]));
+    // could be: its record says whose it is, before its instructions, as
+    // Codex writes it.
+    let reviewer = format!(r#""cli_version":"0.160.0","source":{{"subagent":{{"other":"guardian"}}}},"thread_source":"guardian_review","parent_thread_id":"{}","#, ids[0]);
+    let review = session(ids[3], &orbit).replace(r#""cli_version":"0.160.0","#, &reviewer).replace(r#","source":"cli""#, "");
     home.write(&format!("codex/sessions/2026/12/17/rollout-2026-12-17T23-43-41-{}.jsonl", ids[3]), &format!("{review}\n"));
     let line = |id: &str, name: &str| format!(r#"{{"id":"{id}","thread_name":{},"updated_at":"2026-12-17T17:43:45.411739Z"}}"#, quoted(name));
     home.write("codex/session_index.jsonl", &[
