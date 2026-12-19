@@ -57,4 +57,28 @@
     <string name="key_more_word">More</string>
     <string name="terminal_backtab">Shift-Tab</string>
     <string name="panel_about">About</string>
+    <!-- Changes on the phone (0.31). -->
+    <string name="git_commit_push">Commit and Push</string>
+    <string name="git_amend">Amend Last Commit</string>
+    <string name="git_amend_now">Amend</string>
+    <string name="git_rebase_onto">Rebase onto %1$s…</string>
+    <string name="git_switch">Switch Branch…</string>
+    <string name="git_commit_push_open">Commit, Push and Open Pull Request…</string>
+    <string name="git_switch_title">Switch Branch</string>
+    <string name="git_switch_keep">Keep my changes aside in Git\'s stash; else they go along to the branch</string>
+    <string name="git_switch_held">Checked out in %1$s</string>
+    <string name="git_switch_new">New branch from here</string>
+    <string name="git_switch_create">Create</string>
+    <string name="git_staged">Staged · %1$d</string>
+    <string name="git_unstaged">Changes · %1$d</string>
+    <string name="git_stage_all">Stage all</string>
+    <string name="git_unstage_all">Unstage all</string>
+    <string name="git_file_new">New</string>
+    <string name="git_file_deleted">Deleted</string>
+    <string name="git_file_renamed">Renamed</string>
+    <string name="git_file_conflict">In conflict</string>
+    <string name="git_file_changed">Changed</string>
+    <string name="git_commits_here">Commits on this branch · %1$d</string>
+    <string name="git_show_more">Show more</string>
+    <string name="git_update_there">Update Moonship on that computer to do this here.</string>
 </resources>

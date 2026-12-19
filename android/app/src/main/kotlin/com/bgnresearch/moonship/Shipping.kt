@@ -91,6 +91,16 @@ internal class ShipDesk(private val page: ReviewPage) {
         private set
     /** What was typed into the commit message, kept for this workspace while the app lives. */
     var message by mutableStateOf("")
+    /** The commit sheet amends the last commit (0.31: Amend Last Commit). */
+    var amending by mutableStateOf(false)
+    /** After the commit: push, and then the pull request's form (Commit and Push; Commit, Push and Open Pull Request…). */
+    var then by mutableStateOf(After.Nothing)
+    /** Switch Branch…: the branches as they were read. */
+    var branches by mutableStateOf<com.bgnresearch.moonship.bridge.Branches?>(null)
+    /** How many of the branch's commits the list shows; Show more adds 20. */
+    var shownCommits by mutableStateOf(10)
+
+    enum class After { Nothing, Push, Open }
     private val api get() = Shipping(host::request)
 
     fun read(github: Boolean = true, force: Boolean = false) {
@@ -160,7 +170,9 @@ internal class ShipDesk(private val page: ReviewPage) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                note = error.explanation() ?: host.app.getString(error.projectMessage())
+                // A step of 0.31 that the computer's Moonship does not know yet says so, never its bare refusal.
+                note = error.explanation()?.let { if (it == "Unknown Projects command.") host.app.getString(R.string.git_update_there) else it }
+                    ?: host.app.getString(error.projectMessage())
                 // "Changed while you were asked": what holds now is read, to be looked at again.
                 read(force = true)
             } finally {
@@ -169,23 +181,90 @@ internal class ShipDesk(private val page: ReviewPage) {
         }
     }
 
-    fun commit() = act(R.string.ship_reading) {
+    fun commit(after: After = After.Nothing) = act(R.string.ship_reading) {
         val id = workspace?.id ?: return@act
         sheetProblem = null
+        amending = false
+        then = after
         committing = api.commitPreview(id)
         if (message.isBlank()) message = committing?.message.orEmpty()
+    }
+
+    /** Amend Last Commit: the sheet with the last commit's message, made anew with what is staged. */
+    fun amend() = act(R.string.ship_reading) {
+        val id = workspace?.id ?: return@act
+        sheetProblem = null
+        then = After.Nothing
+        val choice = api.amendPreview(id)
+        amending = true
+        message = choice.message
+        committing = choice
+    }
+
+    /** Stages whole files or takes them out (0.31); an older computer's refusal says to update it there. */
+    fun stage(paths: List<String>, on: Boolean) = act(R.string.git_working) {
+        val id = workspace?.id ?: return@act
+        done(api.stage(id, paths, on))
+    }
+
+    fun stageAll(on: Boolean) = act(R.string.git_working) {
+        val id = workspace?.id ?: return@act
+        done(api.stageAll(id, on))
+    }
+
+    /** Rebase onto the base: the branch's own commits put on top of what the base has now. */
+    fun rebase() = act(R.string.git_updating) {
+        val id = workspace?.id ?: return@act
+        discarded = null
+        done(api.take("update", id, "rebase"))
+    }
+
+    /** Switch Branch…: the branches read, for the sheet. */
+    fun readBranches() = act(R.string.ship_reading) {
+        val id = workspace?.id ?: return@act
+        sheetProblem = null
+        branches = api.branches(id)
+    }
+
+    fun switch(to: String, new: Boolean, keep: Boolean) {
+        val seen = branches ?: return
+        act(R.string.git_working) {
+            try {
+                val answer = api.switch(seen, to, new, keep)
+                branches = null
+                done(answer)
+            } catch (error: Exception) {
+                sheetProblem = (error as? LinkException)?.let { error.explanation() } ?: host.app.getString(error.projectMessage())
+                throw error
+            }
+        }
     }
 
     fun confirmCommit(choice: CommitChoice, text: String, paths: List<String>?) {
         if (committing !== choice) return
         act(R.string.ship_committing) {
             try {
-                val answer = api.commit(choice, text, paths)
+                val answer = if (amending) api.amend(choice, text) else api.commit(choice, text, paths)
                 committing = null
+                amending = false
                 message = ""
                 host.notice = null
                 note = null
                 done(answer)
+                val after = then
+                then = After.Nothing
+                // Commit and Push goes on at once; Commit, Push and Open Pull Request… then opens its form.
+                if (after != After.Nothing) {
+                    val id = workspace?.id ?: return@act
+                    val preview = api.pushPreview(id)
+                    // A push that runs the repository's hooks asks first, as Push does alone.
+                    if (preview.hooks) { pushing = preview; return@act }
+                    done(api.push(preview))
+                    if (after == After.Open) {
+                        val form = api.pullForm(id)
+                        if (form.existing == null) pulling = form else note = host.app.getString(R.string.ship_pull_exists, form.existing!!.number)
+                    }
+                }
             } catch (error: Exception) {
                 sheetProblem = (error as? LinkException)?.let { error.explanation() } ?: host.app.getString(error.projectMessage())
                 throw error

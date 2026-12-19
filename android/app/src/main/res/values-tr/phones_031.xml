@@ -57,4 +57,28 @@
     <string name="key_more_word">Daha Fazla</string>
     <string name="terminal_backtab">Shift-Tab</string>
     <string name="panel_about">Hakkında</string>
+    <!-- Changes on the phone (0.31). -->
+    <string name="git_commit_push">Commit Et ve Gönder</string>
+    <string name="git_amend">Son Commit’i Düzelt</string>
+    <string name="git_amend_now">Düzelt</string>
+    <string name="git_rebase_onto">%1$s Üzerine Rebase Et…</string>
+    <string name="git_switch">Dal Değiştir…</string>
+    <string name="git_commit_push_open">Commit Et, Gönder ve Çekme İsteği Aç…</string>
+    <string name="git_switch_title">Dal Değiştir</string>
+    <string name="git_switch_keep">Değişikliklerimi Git’in stash’inde bir kenarda tut; yoksa dala birlikte giderler</string>
+    <string name="git_switch_held">%1$s içinde açık</string>
+    <string name="git_switch_new">Buradan yeni dal</string>
+    <string name="git_switch_create">Oluştur</string>
+    <string name="git_staged">Hazırlanan · %1$d</string>
+    <string name="git_unstaged">Değişiklikler · %1$d</string>
+    <string name="git_stage_all">Tümünü hazırla</string>
+    <string name="git_unstage_all">Tümünü geri al</string>
+    <string name="git_file_new">Yeni</string>
+    <string name="git_file_deleted">Silindi</string>
+    <string name="git_file_renamed">Yeniden adlandırıldı</string>
+    <string name="git_file_conflict">Çakışmada</string>
+    <string name="git_file_changed">Değişti</string>
+    <string name="git_commits_here">Bu daldaki commit’ler · %1$d</string>
+    <string name="git_show_more">Daha fazla göster</string>
+    <string name="git_update_there">Bunu buradan yapmak için o bilgisayardaki Moonship’i güncelleyin.</string>
 </resources>
