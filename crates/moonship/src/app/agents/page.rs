@@ -1501,7 +1501,7 @@ impl Agents {
         let w = (wide(Style::Quiet, &fallback, scale) + px(10. + 8. + 10. + 9.)).max(px(120.)).min(at.width);
         parts.push((Part::Select(Control::Fallback, fallback), Rect { x: at.x, y: at.y + (at.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
         let says = if profile.fallback.is_empty() {
-            "A start of it waits for its own plan. Choose a profile to start in its place, which the start then says.".to_owned()
+            "A start of it starts it, its plan used up or not. Choose a profile to start in its place, which the start then says.".to_owned()
         } else {
             format!("A start of {} starts that one in its place while its plan is used up, and says so.", profile.called())
         };
