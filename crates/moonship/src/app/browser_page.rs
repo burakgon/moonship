@@ -194,6 +194,9 @@ pub struct BrowserPage {
     refused: Option<String>,
     saved: Option<Instant>,
     list_top: i32,
+    /// How far a profile's detail is scrolled, where the sheet is too low
+    /// for all of it.
+    detail_top: i32,
 }
 
 /// Where everything is.
@@ -211,6 +214,9 @@ struct Layout {
     sites: Rect,
     most: i32,
     scale: f64,
+    /// What is seen of a profile's detail, and how far it scrolls.
+    detail: Rect,
+    detail_most: i32,
 }
 
 impl Layout {
@@ -219,6 +225,7 @@ impl Layout {
             let clipped = match spot {
                 Spot::Row(_) => self.rows.contains(x, y),
                 Spot::Site(_) => self.sites.contains(x, y),
+                Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::Clear | Spot::Delete | Spot::NewPrivate => self.detail.contains(x, y),
                 _ => true,
             };
             clipped && r.contains(x, y)
@@ -237,7 +244,7 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
 impl BrowserPage {
     pub fn new(profiles: &Profiles, chosen: Option<&str>) -> Self {
         let chosen = chosen.filter(|id| profiles.known(id)).unwrap_or(DEFAULT).to_owned();
-        let mut page = BrowserPage { chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0 };
+        let mut page = BrowserPage { chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0 };
         page.choose(profiles, &chosen);
         page
     }
@@ -250,6 +257,7 @@ impl BrowserPage {
         self.chosen = id.to_owned();
         self.name = TextField::new(profiles.name(id), false);
         (self.refused, self.saved) = (None, None);
+        self.detail_top = 0;
         if self.focus == Some(Spot::Name) {
             self.focus = None;
         }
@@ -330,7 +338,7 @@ impl BrowserPage {
         }
         let most = ((ids.len() as i32) * px(ROW + 2.) - rows.height).max(0);
         let detail = Rect { x: list.x + list.width + px(28.), y: body.y + px(22.), width: (body.x + body.width - list.x - list.width - px(56.)).max(0), height: body.height - px(22.) };
-        let mut layout = Layout { sheet, title, list, body, spots, words, field: None, rows, sites: Rect::default(), most, scale };
+        let mut layout = Layout { sheet, title, list, body, spots, words, field: None, rows, sites: Rect::default(), most, scale, detail: Rect { x: detail.x - px(6.), y: body.y + 1, width: sheet.x + sheet.width - detail.x, height: body.height - 2 }, detail_most: 0 };
         match &self.import {
             Some(import) => self.lay_out_import(import, facts, detail, scale, &mut layout),
             None => self.lay_out_profile(facts, detail, scale, &mut layout),
@@ -343,7 +351,7 @@ impl BrowserPage {
         let profiles = facts.profiles;
         let id = self.chosen.as_str();
         let own = profiles.find(id).is_some();
-        let mut y = detail.y + px(56.);
+        let mut y = detail.y + px(56.) - self.detail_top;
         let x = detail.x;
         let control_x = x + px(LABEL).min(detail.width / 3);
         let room = (detail.x + detail.width - control_x).max(0);
@@ -373,9 +381,11 @@ impl BrowserPage {
                 None => note(layout, &mut y, format!("At most {LONGEST} characters. Leaving the field keeps it."), 1, 7.),
             }
             label(layout, y, "Colour");
+            // Eight of them in a row, closer where the room is narrow.
+            let side = px(22.);
+            let gap = ((room - 8 * side) / 7).clamp(px(3.), px(8.));
             for at in 0..COLOURS.len() {
-                let side = px(22.);
-                layout.spots.push((Spot::Colour(at), Rect { x: control_x + at as i32 * (side + px(8.)), y: y + (px(CONTROL) - side) / 2, width: side, height: side }));
+                layout.spots.push((Spot::Colour(at), Rect { x: control_x + px(3.) + at as i32 * (side + gap), y: y + (px(CONTROL) - side) / 2, width: side, height: side }));
             }
             y += px(CONTROL + 4.);
             note(layout, &mut y, "Marks its pages' tabs, beside their globe.".into(), 1, 11.);
@@ -437,10 +447,14 @@ impl BrowserPage {
             };
             note(layout, &mut y, said, 1, 0.);
         }
-        // The foot line, where the profile leaves room for it.
+        // The foot line, where the profile leaves room for it; else what
+        // is below scrolls into the room.
         let foot = layout.body.y + layout.body.height - px(FOOT) + px(18.);
-        if y + px(12.) <= foot {
+        let bottom = layout.body.y + layout.body.height;
+        if y + self.detail_top + px(12.) <= foot {
             layout.words.push((Rect { x: detail.x, y: foot, width: detail.width, height: px(18.) }, "Kept on this Mac. Pages of two profiles share no cookie, storage or cache.".into(), 1));
+        } else {
+            layout.detail_most = (y + self.detail_top + px(20.) - bottom).max(0);
         }
     }
 
@@ -612,7 +626,9 @@ impl BrowserPage {
             }
             Event::Scroll(scroll) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * ROW * scale };
-                if layout.sites.contains(scroll.x, scroll.y)
+                if self.import.is_none() && layout.detail.contains(scroll.x, scroll.y) {
+                    self.detail_top = (self.detail_top - by.round() as i32).clamp(0, layout.detail_most);
+                } else if layout.sites.contains(scroll.x, scroll.y)
                     && let Some(import) = &mut self.import
                 {
                     import.top = (import.top - by.round() as i32).clamp(0, layout.most);
@@ -764,6 +780,20 @@ impl BrowserPage {
                         None => 0,
                     };
                     self.focus = order.get(next).cloned();
+                    // A control of the detail the keys go to comes into sight.
+                    let of_detail = matches!(self.focus, Some(Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::Clear | Spot::Delete | Spot::NewPrivate));
+                    if let Some(r) = self.focus.as_ref().and_then(|focus| layout.rect(focus))
+                        && self.import.is_none()
+                        && of_detail
+                        && (r.y < layout.detail.y || r.y + r.height > layout.detail.y + layout.detail.height)
+                    {
+                        let pad = (12. * layout.scale).round() as i32;
+                        self.detail_top = if r.y < layout.detail.y {
+                            (self.detail_top - (layout.detail.y - r.y) - pad).max(0)
+                        } else {
+                            (self.detail_top + (r.y + r.height - (layout.detail.y + layout.detail.height)) + pad).min(layout.detail_most)
+                        };
+                    }
                 }
                 if changed { Outcome::Changed } else { Outcome::Stay }
             }
@@ -989,15 +1019,24 @@ impl BrowserPage {
             p.sized(Rect { x: r.x + p.px(4.), width: p.px(16.), ..r }, Icon::Plus, 14., c.secondary);
             p.text(Rect { x: r.x + p.px(28.), width: r.width - p.px(28.), ..r }, "New Profile", Style::Entry, Align::Start, c.label);
         }
+        // A profile's detail that scrolls is drawn inside what is seen of it.
+        let clip_detail = self.import.is_none() && layout.detail_most > 0;
+        let clip = |p: &mut Paint<'_, '_>, on: bool| {
+            if clip_detail {
+                p.marks.push(Mark::Clip(on.then_some(layout.detail)));
+            }
+        };
         // The head of the right side.
         if self.import.is_none() {
+            clip(&mut p, true);
             let detail_x = layout.list.x + layout.list.width + p.px(28.);
-            let head = Rect { x: detail_x, y: layout.body.y + p.px(22.), width: layout.sheet.x + layout.sheet.width - detail_x - p.px(28.), height: p.px(40.) };
+            let head = Rect { x: detail_x, y: layout.body.y + p.px(22.) - self.detail_top, width: layout.sheet.x + layout.sheet.width - detail_x - p.px(28.), height: p.px(40.) };
             let tile = Rect { width: p.px(40.), ..head };
             draw_tile(&mut p, tile, profiles, &self.chosen, theme);
             let name = profiles.name(&self.chosen);
             let x = tile.x + tile.width + p.px(14.);
             p.text(Rect { x, width: head.width - p.px(54.), ..head }, &name, Style::Headline, Align::Start, c.label);
+            clip(&mut p, false);
         }
         for (r, text, tone) in &layout.words {
             let (style, ink) = match tone {
@@ -1006,11 +1045,18 @@ impl BrowserPage {
                 3 => (Style::Caption, c.tertiary),
                 _ => (Style::Entry, c.label),
             };
+            let of_detail = r.x >= layout.detail.x;
+            clip(&mut p, of_detail);
             p.text(*r, text, style, Align::Start, ink);
+            clip(&mut p, false);
         }
         // The controls; the sites' rows inside their list alone.
         for (spot, r) in &layout.spots {
             let r = *r;
+            let of_detail = matches!(spot, Spot::Name | Spot::Colour(_) | Spot::NewPages | Spot::Projects | Spot::Import | Spot::Clear | Spot::Delete | Spot::NewPrivate);
+            clip(&mut p, of_detail);
+            // A field scrolled out of sight shows no caret.
+            let seen = !clip_detail || !of_detail || (r.y >= layout.detail.y && r.y + r.height <= layout.detail.y + layout.detail.height);
             match spot {
                 Spot::Row(_) | Spot::Add => {}
                 Spot::Close => {
@@ -1030,7 +1076,9 @@ impl BrowserPage {
                             None => continue,
                         },
                     };
-                    if let Some(at) = field.paint_in(Style::Entry, &mut p, theme, text_rect(r, scale), focused(spot), placeholder) {
+                    if let Some(at) = field.paint_in(Style::Entry, &mut p, theme, text_rect(r, scale), focused(spot), placeholder)
+                        && seen
+                    {
                         caret = Some(at);
                     }
                     if *spot == Spot::Name
@@ -1141,6 +1189,7 @@ impl BrowserPage {
                 }
             }
         }
+        clip(&mut p, false);
         caret
     }
 
