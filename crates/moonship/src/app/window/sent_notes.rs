@@ -118,7 +118,8 @@ impl Viewer {
             }
             view.request_frame();
         }
-        // What is under the card is not pressed through it.
-        matches!(m.kind, MouseKind::Down | MouseKind::Up)
+        // Only its Undo is its own: a press elsewhere on it goes to what is
+        // under it, as the first line of a diff (0.31).
+        button.contains(m.x, m.y) && matches!(m.kind, MouseKind::Down | MouseKind::Up)
     }
 }

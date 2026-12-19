@@ -143,7 +143,7 @@ fn what_was_typed_for_a_note_is_never_lost() {
 // Replaced in 0.31: closed reviews no longer keep notes by workspace; the
 // project's store does, which the test below and `line_notes`' tests hold.
 #[test]
-fn a_closed_review_leaves_its_notes_and_what_was_typed_in_the_store_and_one_resolved_leaves_the_diff() {
+fn a_closed_review_leaves_its_notes_and_what_was_typed_in_the_store_and_one_resolved_stays_resolved_in_the_diff() {
     let folder = own_store("closed");
     let mut ui = sample();
     note(&mut ui, 2, "Kept");
@@ -162,13 +162,13 @@ fn a_closed_review_leaves_its_notes_and_what_was_typed_in_the_store_and_one_reso
     ui.write(None);
     assert_eq!(ui.writing().unwrap().body.field.value, "Typed, not added");
     ui.leave_note();
-    // Resolved in the list of notes: it goes from the diff, and stays in
-    // the store.
+    // Resolved in the list of notes: the diff has it resolved, folded,
+    // and the store keeps it.
     let place = ui.notes_store().unwrap();
     let id = ui.review.notes[0].id;
     assert!(crate::app::line_notes::resolve(&place, id, true));
     ui.keep_notes();
-    assert!(ui.review.notes.is_empty());
+    assert!(ui.review.notes.len() == 1 && ui.review.notes[0].resolved);
     assert_eq!(crate::app::line_notes::with(&place, |book| book.notes.len()), 1);
     let _ = std::fs::remove_dir_all(folder);
 }

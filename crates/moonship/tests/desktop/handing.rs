@@ -104,7 +104,7 @@ fn notes_of_a_review_go_to_the_one_agent_of_the_workspace_and_wait_there_for_ret
     let codex = agent(&host, "Codex", "working");
     let mut app = window(&host, "working");
     note(&mut app, "Why this line?");
-    app.click("change ask");
+    app.click("notes-head send");
     takes(&mut app, &host, &codex, &["notes.txt", "First", "Why this line?"]);
     uncovered(&mut app, &codex);
     app.ask("commit  Thanks.");
@@ -126,12 +126,14 @@ fn of_several_agents_in_a_workspace_the_one_chosen_gets_the_words_and_the_others
     app.click(&format!("tab {layout}"));
     see(&mut app, &format!("\npane {layout} "));
     note(&mut app, "Cover this one too");
-    app.click("change ask");
-    assert_eq!(app.menu(), ["Fix the layout", "Write the tests", "New Codex"]);
+    // Send names the one looked at last; its chevron offers each of them.
+    see(&mut app, " Send 1 note to Codex\n");
+    app.click("notes-head more");
+    assert_eq!(app.menu(), ["Codex · this Terminal", "Codex · Write the tests", "New Terminal with Codex", "Copy Notes as Text"]);
     // With nobody chosen, nothing is sent and the notes stay.
     assert!(app.scene().contains("change-note 0 "), "{}", app.scene());
-    app.click("change ask");
-    app.choose("Write the tests");
+    app.click("notes-head more");
+    app.choose("Codex · Write the tests");
     takes(&mut app, &host, &tests, &["notes.txt", "Cover this one too"]);
     uncovered(&mut app, &tests);
     assert_eq!(given(&host, &layout), "");
@@ -159,7 +161,7 @@ fn notes_that_were_not_sent_are_there_for_the_next_window_and_stay_once_sent() {
     // What was typed is in the field: it can be saved as it is.
     see(&mut app, "change save ");
     app.click("change save");
-    app.click("change ask");
+    app.click("notes-head send");
     takes(&mut app, &host, &codex, &["notes.txt", "Why twice?", "And this"]);
     drop(app);
     // Sent, they are still on their lines for the next window, until
@@ -167,7 +169,7 @@ fn notes_that_were_not_sent_are_there_for_the_next_window_and_stay_once_sent() {
     let mut app = window(&host, "quiet");
     app.ask("review-changes");
     see(&mut app, "change-note 1 ");
-    assert!(!app.scene().contains("change ask "), "{}", app.scene());
+    assert!(!app.scene().contains("notes-head send "), "{}", app.scene());
 }
 
 #[test]
@@ -176,9 +178,9 @@ fn where_no_agent_works_a_new_one_starts_in_the_folder_with_the_words_in_its_pro
     project(&host);
     let mut app = window(&host, "quiet");
     note(&mut app, "Start here");
-    app.click("change ask");
-    assert_eq!(app.menu(), ["New Codex"]);
-    app.choose("New Codex");
+    app.click("notes-head send");
+    assert_eq!(app.menu(), ["New Terminal with Codex", "Copy Notes as Text"]);
+    app.choose("New Terminal with Codex");
     takes(&mut app, &host, "2", &["notes.txt", "Start here"]);
     uncovered(&mut app, "2");
     assert_eq!(host.ok(&["projects", "list"]).matches(r#""terminals":[1,2]"#).count(), 1);
@@ -193,7 +195,7 @@ fn an_agent_that_waits_for_an_answer_comes_to_the_front_and_gets_no_words_until_
     let codex = agent(&host, "Codex", "blocked:kind=permission");
     let mut app = window(&host, "waiting");
     note(&mut app, "Not an approval");
-    app.click("change ask");
+    app.click("notes-head send");
     uncovered(&mut app, &codex);
     see(&mut app, "opening failed ");
     // Return first, as a person does who reads what the line says.
@@ -265,7 +267,7 @@ fn notes_on_another_computers_files_go_to_the_agent_there() {
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some() && app.scene().contains("\npane 1 "));
     note(&mut app, "On studio");
-    app.click("change ask");
+    app.click("notes-head send");
     takes(&mut app, &pair.there, "2", &["notes.txt", "On studio"]);
     uncovered(&mut app, "2");
     assert_eq!(given(&pair.here, "2"), "");
