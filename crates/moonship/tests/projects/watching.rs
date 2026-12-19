@@ -224,7 +224,7 @@ esac
     assert!(log().contains("turn wait for me"), "{turned}\n{}\n{}", host.ok(&["status"]), log());
     // The words wait in the conversation, under the watcher's name.
     let items = read();
-    let words = items.lines().find(|l| l.contains("Checks failed on pull request #12 (Search)")).unwrap_or_else(|| panic!("{items}"));
+    let words = items.lines().find(|l| l.contains("Checks failed on pull request #12 (\u{201c}Search\u{201d})")).unwrap_or_else(|| panic!("{items}"));
     assert!(words.contains(r#""by":"Pull requests""#) && words.contains(r#""state":"waiting""#), "{words}");
     // Nothing went into the turn under way.
     assert!(!log().contains("steer") && !log().contains("Checks failed"), "{}", log());

@@ -176,3 +176,58 @@ fn the_forms_choices_are_read_from_github_and_never_written() {
     assert_eq!(told, r#"{"version":1,"reviewers":["sam"],"labels":[{"name":"bug","color":"d73a4a"}],"issues":[{"number":41,"title":"Tiles flicker"}]}"#);
     assert!(!t.host.0.join("writes").exists());
 }
+
+/// Runs `script` in a Terminal of `host`, gone to the background with
+/// MOONSHIP_TERMINAL taken away, as the who tests do: what it wrote.
+fn in_a_terminal(host: &Host, script: &str) -> String {
+    let (path, out) = (host.0.join("asks.sh"), host.0.join("asked"));
+    std::fs::write(&path, format!("{script}\necho end\n")).unwrap();
+    let line = format!("( env -u MOONSHIP_TERMINAL sh '{}' > '{}' 2>&1 & ); exec cat", path.display(), out.display());
+    host.ok(&["open", "--", "/bin/sh", "-c", &line]);
+    until(|| std::fs::read_to_string(&out).is_ok_and(|text| text.ends_with("end\n")));
+    std::fs::read_to_string(&out).unwrap()
+}
+
+/// What speaks for the person on a pull request, or cannot be taken back,
+/// is refused to a program in a Terminal; its comment goes, marked as its
+/// own where GitHub shows it; the person does all of it (0.31).
+#[test]
+fn a_program_in_a_terminal_cannot_approve_merge_or_delete_and_its_comment_says_it_is_one() {
+    let t = Pull::new();
+    let ms = format!(
+        "HOME='{home}' TMPDIR='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' '{bin}' projects pull-do {id} 128",
+        home = t.host.0.display(),
+        bin = env!("CARGO_BIN_EXE_moonship"),
+        id = t.id,
+    );
+    let refused: [(&str, String); 5] = [
+        ("approve", "review approve 'LGTM'".into()),
+        ("changes", "review request-changes 'No.'".into()),
+        ("delete", "delete-comment IC_7".into()),
+        ("merge", format!("merge squash {}", t.head)),
+        ("added", "line src/draw.rs 3 right add 'Kept?'".into()),
+    ];
+    let mut script: Vec<String> = refused.iter().map(|(name, act)| format!("echo '== {name}'; {ms} {act} 2>&1; echo \"exit $?\"")).collect();
+    script.push(format!("echo '== comment'; {ms} comment 'Seen it.' > /dev/null 2>&1; echo \"exit $?\""));
+    let said = in_a_terminal(&t.host, &script.join("\n"));
+    let answer = |asked: &str| said.split(&format!("== {asked}\n")).nth(1).and_then(|rest| rest.split("\n== ").next()).unwrap_or_default().trim_end().trim_end_matches("end").trim_end().to_owned();
+    for (name, _) in &refused {
+        let told = answer(name);
+        assert!(told.contains("Moonship cannot tell a person from a program inside a Terminal") && told.ends_with("exit 1"), "{name}: {said}");
+    }
+    assert!(answer("comment").ends_with("exit 0"), "{said}");
+    let sent = t.sent();
+    assert_eq!(sent.lines().count(), 1, "{sent}");
+    assert!(sent.contains("addComment") && sent.contains("Seen it.") && sent.contains("The person did not type it."), "{sent}");
+    // The person, outside every Terminal: each goes, a comment unmarked.
+    t.act(&["review", "approve", "LGTM"]);
+    t.act(&["review", "request-changes", "No."]);
+    t.act(&["delete-comment", "IC_7"]);
+    t.act(&["merge", "squash", &t.head]);
+    t.act(&["comment", "Seen it."]);
+    let sent = t.sent();
+    for part in ["addPullRequestReview", "REQUEST_CHANGES", "deleteIssueComment", "mergePullRequest", "addComment"] {
+        assert!(sent.contains(part), "{part}: {sent}");
+    }
+    assert!(!sent.contains("did not type it"), "{sent}");
+}

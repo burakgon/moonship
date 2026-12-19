@@ -414,6 +414,14 @@ branch is refused when new commits came after the head you name. Text
 after `reply`, `comment` and the body of `edit` take `-` to read standard
 input. The answer is the pull request as it is after the act.
 
+A program inside a Terminal may `comment`, `reply` and send a line comment
+at once (`line … now`): what it posts ends with a line that says which
+agent sent it through Moonship and that the person did not type it. Every
+other act speaks for the person on GitHub or cannot be taken back, and is
+the person's alone: from the App, or a shell outside Moonship. So are
+opening a pull request with `pr WORKSPACE KEY …`, `pull-watch` and
+`pull-shown`. Reading is anyone's.
+
 `pull-watch` opens or closes the workspace's eye: every two minutes the
 computer looks at its pull request, and tells the workspace's first agent
 of failed checks, a conflict and new comments, once per change and only

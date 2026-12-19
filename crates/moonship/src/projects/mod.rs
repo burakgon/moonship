@@ -347,11 +347,19 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
+    // What of a pull request speaks for the person, or cannot be taken
+    // back, is theirs: this computer's Core says who asks, by the table
+    // beside `who` (0.31). Another computer's Bridge judged it on the way.
+    if matches!(args.first(), Some(&("pull-do" | "pull-watch" | "pr")))
+        && matches!(crate::who::need(&crate::wire::Request::Projects(Call(args.iter().map(|a| (*a).to_owned()).collect()))), crate::who::Need::Person(_))
+    {
+        granted_here(&stream, remote, "pull-access")?;
+    }
     // Only the window allows what a repository's own Git settings and hooks
     // run, and stops it. Here the Core knows the App by its process. Another
     // computer's Core knows it by the word this one adds once its own Core
