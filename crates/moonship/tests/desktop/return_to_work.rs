@@ -166,8 +166,10 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
     let host = Client::new();
     let mut app = start(&host);
     let mut typed = 0;
+    // Linux has the window's own buttons at the strip's end: as much more.
+    let frame = if cfg!(target_os = "linux") { 100 } else { 0 };
     for width in [1280, 820, 389] {
-        app.ask(&format!("resize {width} 700"));
+        app.ask(&format!("resize {} 700", width + frame));
         for tool in [
             "settings",
             "computers",

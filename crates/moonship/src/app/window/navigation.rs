@@ -277,9 +277,11 @@ impl Viewer {
             }
             MouseKind::Down => {
                 let Some(button) = at.filter(|_| m.button == 0) else { return false };
+                // The menu opens, and the press goes on: a card or a
+                // popover open puts itself away as at any press outside it.
                 if button == Button::MainMenu {
                     view.open_main_menu();
-                    return true;
+                    return false;
                 }
                 bar.pressed.set(Some(button));
                 view.tool_tip(None);
