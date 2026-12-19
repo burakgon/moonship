@@ -54,6 +54,13 @@ impl Task {
         self.host.ok(&["projects", "delete", &self.id])
     }
 
+    /// Allows the programs the repository's own settings run, as a person
+    /// does in the Changes panel: until then Git runs none of them.
+    fn allow_programs(&self) {
+        let listed = self.host.ok(&["projects", "programs", &self.id]);
+        self.host.ok(&["projects", "allow-programs", &self.id, field(&listed, "hash")]);
+    }
+
     fn delete(&self, seen: &str) -> String {
         self.host.ok(&["projects", "delete", &self.id, field(seen, "key")])
     }
@@ -418,6 +425,7 @@ fn a_folder_that_a_program_still_writes_to_stays() {
         let task = Task::new();
         git(&task.repo, &["config", &format!("filter.late.{when}"), &format!("echo late >{late}; cat")]);
         std::fs::write(task.repo.join(".git/info/attributes"), format!("{edited} filter=late\n")).unwrap();
+        task.allow_programs();
         std::fs::write(task.folder.join(edited), "edited\n").unwrap();
         let seen = task.look();
         assert!(!task.folder.join(late).exists());
@@ -527,6 +535,7 @@ fi
 cat
 "#);
     git(&task.repo, &["config", "filter.pause.smudge", host.0.join("bin/pause").to_str().unwrap()]);
+    task.allow_programs();
     let seen = task.look();
     fs::write(host.0.join("once"), "").unwrap();
     let mut worker = host.command(&["projects", "delete", &task.id, field(&seen, "key")]).spawn().unwrap();
