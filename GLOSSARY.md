@@ -304,6 +304,73 @@ _Avoid_: generate, AI commit
 Tell the agent, on a **Pull request page**: the computer then tells the Workspace's Agent, without a press, of failed checks, new comments and a conflict, once per change (ADR-0034).
 _Avoid_: autofix, autopilot
 
+### Projects, actions and files
+
+**Project page**:
+The page of one **Project**'s own settings, from its row, the Projects page or Settings: its name, colour and **Mark**, where its new workspaces go, what is **Brought along**, its **Project variables** and its **Cleanup rule**.
+_Avoid_: project settings card, project card
+
+**All Projects**:
+The settings every **Project** of a computer follows unless its own page says otherwise.
+_Avoid_: global, defaults
+
+**Mark** (of a project):
+The letters, at most two, or the emoji on a **Project**'s tile in the list.
+_Avoid_: icon, avatar, badge
+
+**Brought along**:
+The folders Git ignores, such as `node_modules`, that a new **Workspace** of a Project gets, copied or linked.
+_Avoid_: shared folders, symlinked deps
+
+**Project variables**:
+`NAME=value` pairs a **Project** gives every Terminal, Agent, **Action** and **Setup** of its folder and its **Workspaces**. They are kept on its computer, and a **Profile**'s value of the same name wins (ADR-0036).
+_Avoid_: env file, secrets
+
+**Cleanup rule**:
+Which **Workspaces** of a Project Clean Up Workspaces… proposes for deletion, merged ones and those untouched for some days, and whether merged ones that hold nothing go by themselves (ADR-0037).
+_Avoid_: auto-delete, prune
+
+**Folder per host and owner**:
+Cloning into `host/owner/name` under the folder where projects go, as ghq does.
+
+**Action**:
+A named command of a **Project**, such as Dev, Test, Lint or Build, run in a Terminal tab named after it: by a button, a key, Search, the command line or an Agent. It is kept on the computer, or in the repository's `.moonship/actions.json` for everyone who clones it.
+_Avoid_: script, run configuration; task (a **Task** is an agent's first message)
+
+**Proposed action**:
+An **Action** that Moonship read in the Project's own files, offered under Found in the Project. It runs only once the user keeps it.
+
+**Moment** (of an action):
+When an **Action** runs by itself: as a **Workspace** is made, or before one is deleted. Only the user sets one, and one from the repository runs only after each user's Allow (ADR-0033).
+_Avoid_: hook, trigger
+
+**Open In**:
+Opening a folder, or a file at its line, in the user's own editor or another app of theirs.
+_Avoid_: external editor (for the command)
+
+**Ignored file**:
+A file Git is told to leave alone, by `.gitignore`. The Files tree shows it dimmed.
+
+**Kept edits**:
+What was typed in a file and not saved, kept by the window so that it comes back after a restart.
+_Avoid_: autosave (nothing is written to the file)
+
+**Change bar**:
+The coloured bar beside lines of a file that differ from its last commit; a press on it shows what was there.
+_Avoid_: gutter mark, diff marker
+
+**Shortcut**:
+The keys of a command. The user's own are `keybind` lines in the settings file, shown and changed on Keyboard Shortcuts….
+_Avoid_: hotkey; keybinding (for the user's word)
+
+**Find in Project**:
+Words found in the files of the **Project** in front, on its computer, each at its line. Not **Search**, which finds things rather than words in files.
+_Avoid_: grep, global search
+
+**Sign**:
+A character typed first in **Search** that keeps it to one kind of thing: `>` commands and settings, `@` conversations, `#` a tab, `:` a Development server, `?` the signs.
+_Avoid_: prefix, mode
+
 ### What runs underneath
 
 **Core**:
