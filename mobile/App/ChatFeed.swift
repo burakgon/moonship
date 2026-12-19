@@ -46,6 +46,16 @@ final class ChatFeed {
     var outbox: [ChatOutbox.Entry] = []
     /// Why the last message wasn't taken, in the chat's words.
     var problemWithSend: String?
+    /// What was chosen and written for the agent's questions (0.31): kept
+    /// with the conversation on this phone, so that leaving the chat, the
+    /// background and a reconnect lose none of it.
+    var questions = QuestionBook() { didSet { keepQuestions() } }
+    /// A question the agent no longer tells, in sight for a moment.
+    var lingering: ChatItem?
+    @ObservationIgnored var lingerEnd: Task<Void, Never>?
+    /// What the field says of words a question that went left in it.
+    var fieldNote: String?
+    @ObservationIgnored private var questionsKey: String?
     /// What this phone kept from before the app closed was sent again.
     @ObservationIgnored var resumed = false
     /// The agent's name, as the chat's hello gives it: "Claude Code".
@@ -548,6 +558,66 @@ enum ChatSheet: Identifiable, Equatable {
         case .about: "about"
         case .running: "running"
         case .continueWith: "continue"
+        }
+    }
+}
+
+extension ChatFeed {
+    /// The conversation's kept questions, read once its chat is known.
+    func takeUpQuestions(chat: String) {
+        guard !chat.isEmpty, questionsKey == nil || questionsKey != "questions-" + chat else { return }
+        questionsKey = "questions-" + chat
+        if let data = UserDefaults.standard.data(forKey: "questions-" + chat),
+            let kept = try? JSONDecoder().decode(QuestionBook.self, from: data)
+        {
+            questions = kept
+        }
+    }
+
+    fileprivate func keepQuestions() {
+        guard let questionsKey else { return }
+        if questions == QuestionBook() {
+            UserDefaults.standard.removeObject(forKey: questionsKey)
+        } else if let data = try? JSONEncoder().encode(questions) {
+            UserDefaults.standard.set(data, forKey: questionsKey)
+        }
+    }
+
+    /// The question the agent asks now: what was chosen and written for it
+    /// comes with it, whatever its id.
+    func asking(_ item: ChatItem) {
+        lingerEnd?.cancel()
+        lingering = nil
+        guard let print = QuestionBook.print(item) else { return }
+        let field = questions.asked(id: item.id, print: print, field: draft)
+        if field != draft {
+            draft = field
+            if fieldNote == QuestionBook.moved { fieldNote = nil }
+            typed()
+        }
+    }
+
+    /// The question followed is no longer asked: answered, it goes; else it
+    /// stays in sight for a moment, and if it does not come back its words
+    /// go into the field.
+    func notAsking(_ item: ChatItem) {
+        if items.first(where: { $0.id == item.id })?.state == "answered" {
+            questions.answered(print: QuestionBook.print(item))
+            return
+        }
+        guard questions.ask == item.id else { return }
+        lingering = item
+        lingerEnd?.cancel()
+        lingerEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(QuestionBook.linger))
+            guard !Task.isCancelled, let self else { return }
+            self.lingering = nil
+            let (field, moved) = self.questions.leave(field: self.draft)
+            if moved {
+                self.draft = field
+                self.fieldNote = QuestionBook.moved
+                self.typed()
+            }
         }
     }
 }
