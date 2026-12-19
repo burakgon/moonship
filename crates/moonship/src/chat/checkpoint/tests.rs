@@ -3,7 +3,8 @@ use super::*;
 /// Git as the tests run it: no configuration of the computer's own, global
 /// or system, nor its own ignore and attributes files, is read.
 pub(crate) fn own_git(command: &mut std::process::Command) -> &mut std::process::Command {
-    command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("XDG_CONFIG_HOME", "/dev/null")
+    let global = GLOBAL.with(|global| global.borrow().clone()).unwrap_or_else(|| PathBuf::from("/dev/null"));
+    command.env("GIT_CONFIG_GLOBAL", global).env("GIT_CONFIG_SYSTEM", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("XDG_CONFIG_HOME", "/dev/null")
 }
 
 /// A repository of its own in a folder of its own in the test folder, with
@@ -58,6 +59,13 @@ impl Drop for Lab {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.base);
     }
+}
+
+thread_local! {
+    /// Git's global settings as a test sets them up: else none.
+    static GLOBAL: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// What a test does to the copy of the index just before Git writes it.
+    pub(crate) static MEDDLE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
 }
 
 /// The tests' folder for temporary files: their own, in the temporary
@@ -352,6 +360,51 @@ fn a_file_git_is_told_to_think_unchanged_and_a_repository_inside_without_a_commi
 }
 
 #[test]
+fn a_repository_inside_whose_git_a_turn_took_away_keeps_every_file_when_the_turn_is_taken_back() {
+    let lab = Lab::new("vendored");
+    // The person's own clone inside, with a commit and a change of theirs.
+    lab.write("vendor/lib/src/lib.rs", "pub fn mine() {}\n");
+    lab.write("vendor/lib/NOTES", "my notes\n");
+    for args in [&["init", "-q"][..], &["add", "-A"], &["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "theirs"]] {
+        let mut all = vec!["-C", "vendor/lib"];
+        all.extend_from_slice(args);
+        lab.git(&all);
+    }
+    lab.write("vendor/lib/NOTES", "my notes, changed\n");
+    let repo = lab.repo();
+    let then = repo.take("c49", "turn i1 began").unwrap();
+    assert!(then.left.contains(&"vendor/lib/".to_owned()), "{:?}", then.left);
+    // The turn vendors it.
+    std::fs::remove_dir_all(lab.dir.join("vendor/lib/.git")).unwrap();
+    lab.write("vendor/lib/src/added.rs", "by the turn\n");
+    let back = repo.restore("c49", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read("vendor/lib/src/lib.rs").as_deref(), Some("pub fn mine() {}\n"), "{back:?}");
+    assert_eq!(lab.read("vendor/lib/NOTES").as_deref(), Some("my notes, changed\n"));
+    assert_eq!(lab.read("vendor/lib/src/added.rs").as_deref(), Some("by the turn\n"));
+    assert!(back.left_out.contains(&"vendor/lib/".to_owned()), "{back:?}");
+}
+
+#[test]
+fn a_submodule_whose_git_a_turn_took_away_keeps_every_file_when_the_turn_is_taken_back() {
+    let lab = Lab::new("submodule");
+    let other = Lab::new("submodule-source");
+    other.write("lib.rs", "pub fn theirs() {}\n");
+    other.git(&["add", "-A"]);
+    other.git(&["commit", "-q", "-m", "lib"]);
+    lab.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", other.dir.to_str().unwrap(), "sub"]);
+    lab.git(&["commit", "-q", "-m", "sub"]);
+    lab.write("sub/lib.rs", "pub fn theirs() { mine }\n");
+    let repo = lab.repo();
+    let then = repo.take("c50", "turn i1 began").unwrap();
+    // The turn makes it a folder of this repository.
+    lab.git(&["rm", "-q", "--cached", "sub"]);
+    std::fs::remove_file(lab.dir.join("sub/.git")).unwrap();
+    let back = repo.restore("c50", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read("sub/lib.rs").as_deref(), Some("pub fn theirs() { mine }\n"), "{back:?}");
+    assert!(back.kept_as_they_are.contains(&"sub/".to_owned()), "{back:?}");
+}
+
+#[test]
 fn a_deleted_workspace_takes_the_checkpoints_of_its_conversations_along_and_no_others() {
     let lab = Lab::new("forget");
     lab.write("ws/a.txt", "a\n");
@@ -471,7 +524,7 @@ fn a_repository_of_the_whole_home_folder_keeps_no_checkpoints() {
     assert!(repo.keeps(Some(&lab.dir)).is_err());
     assert!(repo.keeps(Some(&lab.dir.join("src"))).is_ok() && repo.keeps(None).is_ok());
     let mut turns = crate::chat::turns::Turns::at("c24", lab.dir.join("src").to_str().unwrap(), Some(lab.dir.clone()));
-    turns.began("t1");
+    turns.began("t1", crate::chat::turns::Start::Late);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut done = Vec::new();
     while done.is_empty() && std::time::Instant::now() < until {
@@ -710,27 +763,138 @@ fn a_going_back_makes_no_file_outside_a_sparse_checkout() {
 }
 
 #[test]
-fn what_a_chat_that_ended_part_way_left_goes_and_nothing_else() {
+fn what_a_chat_that_ended_part_way_left_goes_and_nothing_in_use_whatever_its_age() {
     let lab = Lab::new("sweep");
     let dir = lab.base.join("scratch");
-    std::fs::create_dir_all(dir.join("moonship-read-00000000000000aa")).unwrap();
-    std::fs::write(dir.join("moonship-read-00000000000000aa/0"), "a copy").unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let labels = ["moonship-index-", "moonship-read-", "moonship-given-", "moonship-told-"];
+    // In use: held by its lock.
+    let held = Aside::new(&dir, "moonship-index").unwrap();
+    std::fs::write(held.0.join("index"), "a copy").unwrap();
+    // Left by a program that ended: its lock free.
+    std::fs::create_dir(dir.join("moonship-read-00000000000000aa")).unwrap();
+    std::fs::write(dir.join("moonship-read-00000000000000aa").join(LOCK), "").unwrap();
+    // Without a lock: a folder of before locks, and one left half made.
+    std::fs::create_dir(dir.join("moonship-read-00000000000000ab")).unwrap();
+    std::fs::create_dir(dir.join("moonship-index-00000000000000ac.part")).unwrap();
     let outside = lab.base.join("outside.txt");
     std::fs::write(&outside, "not Moonship's").unwrap();
     std::os::unix::fs::symlink(&outside, dir.join("moonship-told-00000000000000bb")).unwrap();
-    for name in ["moonship-index-00000000000000cc", "moonship-index-00000000000000cc.lock", "moonship-given-00000000000000dd", "moonship-index-short", "notes-00000000000000ee"] {
+    for name in ["moonship-index-00000000000000cc", "moonship-given-00000000000000dd", "moonship-index-short", "notes-00000000000000ee"] {
         std::fs::write(dir.join(name), "x").unwrap();
     }
-    // A copy of an index in use is dated 1970: never taken for an old one.
+    // Dated 1970, as a copy of an index in use is: never taken for old.
     std::fs::File::options().write(true).open(dir.join("moonship-index-00000000000000cc")).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
-    sweep_in(&dir, std::time::Duration::from_secs(60 * 60));
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 7);
-    // Once old, those of its names go, a link without what it points to.
-    sweep_in(&dir, std::time::Duration::ZERO);
-    let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let names = || {
+        let mut all: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        all.sort();
+        all
+    };
+    let held_name = held.0.file_name().unwrap().to_str().unwrap().to_owned();
+    sweep_in(&dir, &labels, std::time::Duration::from_secs(60 * 60));
+    assert!(!names().contains(&"moonship-read-00000000000000aa".to_owned()));
+    assert_eq!(names().len(), 8, "{:?}", names());
+    // Once old, all of those names go but the one in use, a link without
+    // what it points to.
+    sweep_in(&dir, &labels, std::time::Duration::ZERO);
+    let mut left = vec![held_name, "moonship-index-short".to_owned(), "notes-00000000000000ee".to_owned()];
     left.sort();
-    assert_eq!(left, ["moonship-index-short", "notes-00000000000000ee"]);
-    assert!(outside.exists());
+    assert_eq!(names(), left);
+    assert!(outside.exists() && held.0.join("index").exists());
+    drop(held);
+    assert_eq!(names().len(), 2);
+}
+
+#[test]
+fn a_repository_inside_that_a_turn_moved_and_took_its_git_away_keeps_every_file_when_the_turn_is_taken_back() {
+    let lab = Lab::new("vendoring");
+    lab.write("vendor/lib/src/lib.rs", "pub fn mine() {}\n");
+    for args in [&["init", "-q"][..], &["add", "-A"], &["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "theirs"]] {
+        let mut all = vec!["-C", "vendor/lib"];
+        all.extend_from_slice(args);
+        lab.git(&all);
+    }
+    lab.write("vendor/lib/NOTES", "not committed\n");
+    let repo = lab.repo();
+    let then = repo.take("c55", "turn i1 began").unwrap();
+    assert!(then.left.contains(&"vendor/lib/".to_owned()), "{:?}", then.left);
+    // The turn vendors it: moves it, takes its Git away, and changes a file
+    // of this repository's.
+    std::fs::create_dir_all(lab.dir.join("third_party")).unwrap();
+    std::fs::rename(lab.dir.join("vendor/lib"), lab.dir.join("third_party/lib")).unwrap();
+    std::fs::remove_dir_all(lab.dir.join("third_party/lib/.git")).unwrap();
+    lab.write("src/a.rs", "fn a() { by the turn }\n");
+    let back = repo.restore("c55", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read("third_party/lib/src/lib.rs").as_deref(), Some("pub fn mine() {}\n"), "{back:?}");
+    assert_eq!(lab.read("third_party/lib/NOTES").as_deref(), Some("not committed\n"));
+    // What the checkpoint holds is written back all the same.
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+    assert_eq!(back.gone, vec!["vendor/lib/".to_owned()]);
+    assert!(back.kept_as_they_are.contains(&"third_party/lib/src/lib.rs".to_owned()), "{back:?}");
+}
+
+#[test]
+fn a_checkpoint_whose_copy_of_the_index_went_meanwhile_is_not_kept() {
+    let lab = Lab::new("emptied");
+    for n in 0..20 {
+        lab.write(&format!("src/f{n}.rs"), "fn f() {}\n");
+    }
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "files"]);
+    lab.write("src/f0.rs", "fn f() { changed }\n");
+    MEDDLE.with(|meddle| meddle.set(Some(|copy: &Path| std::fs::remove_file(copy).unwrap())));
+    let taken = lab.repo().take("c52", "turn i1 began");
+    MEDDLE.with(|meddle| meddle.set(None));
+    let why = taken.expect_err("a tree of one file was kept");
+    assert!(why.contains("held 1 of the 23"), "{why}");
+    assert_eq!(lab.git(&["for-each-ref", "refs/moonship"]), "");
+}
+
+#[test]
+fn a_pipe_in_place_of_the_index_is_never_waited_on() {
+    let lab = Lab::new("index-pipe");
+    std::fs::remove_file(lab.dir.join(".git/index")).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(lab.dir.join(".git/index")).status().unwrap().success());
+    let repo = lab.repo();
+    let (told, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = told.send(repo.take("c53", "turn i1 began").map(|taken| taken.tree));
+    });
+    let tree = heard.recv_timeout(std::time::Duration::from_secs(30)).expect("the checkpoint waited on the pipe").unwrap();
+    // Begun from HEAD, as for an index that cannot be read.
+    std::fs::remove_file(lab.dir.join(".git/index")).unwrap();
+    assert_eq!(lab.git(&["rev-parse", "HEAD^{tree}"]), tree);
+}
+
+#[test]
+fn only_a_filter_that_is_not_git_lfs_counts_as_one_that_may_have_made_a_blob() {
+    assert_eq!(filters(""), (false, false));
+    assert_eq!(filters("filter.lfs.clean git-lfs clean -- %f\nfilter.lfs.process git-lfs filter-process\n"), (false, true));
+    assert_eq!(filters("filter.lfs.clean git-lfs clean -- %f\nfilter.strip.clean nbstripout\n"), (true, true));
+    assert_eq!(filters("filter.lfs.clean my-lfs clean\n"), (true, false));
+}
+
+#[test]
+fn a_file_as_large_as_a_git_lfs_pointer_is_read_where_git_lfs_is_set_up() {
+    let lab = Lab::new("pointer");
+    let ran = loud(&lab);
+    // Added through a filter that keeps the size, as long as a pointer; then
+    // its attribute and its settings go, and Git LFS is set up.
+    lab.write(".gitattributes", "*.txt filter=loud\n");
+    lab.write("a.txt", &"a".repeat(129));
+    a_minute_ago(&lab, "a.txt");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "loud"]);
+    lab.write(".gitattributes", "");
+    a_minute_ago(&lab, ".gitattributes");
+    lab.git(&["commit", "-q", "-am", "no filter"]);
+    lab.git(&["config", "--remove-section", "filter.loud"]);
+    lab.git(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+    lab.git(&["config", "filter.lfs.process", "git-lfs filter-process"]);
+    let _ = std::fs::remove_file(&ran);
+    let taken = lab.repo().take("c54", "turn i1 began").unwrap();
+    assert_eq!(lab.git(&["cat-file", "-p", &format!("{}:a.txt", taken.tree)]), "a".repeat(129));
+    assert!(!ran.exists());
 }
 
 /// One checkpoint of a made-up repository of 100 000 small files, timed: the
@@ -758,18 +922,32 @@ fn time_a_checkpoint_of_a_hundred_thousand_files() {
     let second_took = start.elapsed();
     assert_ne!(first.tree, second.tree);
     eprintln!("TIMING 100000 files: first {first_took:?}, after one change {second_took:?}");
-    // With a filter set up, as installing Git LFS does for every repository:
-    // no blob is taken from the index, and the first checkpoint of a chat's
-    // program reads every file.
-    lab.git(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+    // Git LFS installed, as `git lfs install` writes it into Git's global
+    // settings: blobs are still taken from the index.
+    let global = lab.base.join("gitconfig");
+    std::fs::write(&global, "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n").unwrap();
+    GLOBAL.with(|set| *set.borrow_mut() = Some(global));
+    assert_eq!(lab.git(&["config", "--global", "filter.lfs.process"]), "git-lfs filter-process");
+    let (first_took, second_took) = twice(&lab, "d050/f50001.txt");
+    eprintln!("TIMING 100000 files with Git LFS installed: first {first_took:?}, after one change {second_took:?}");
+    // Another filter set up: no blob is taken from the index, and the first
+    // checkpoint of a chat's program reads every file.
+    lab.git(&["config", "filter.strip.clean", "nbstripout"]);
+    let (first_took, second_took) = twice(&lab, "d050/f50002.txt");
+    GLOBAL.with(|set| *set.borrow_mut() = None);
+    eprintln!("TIMING 100000 files with Git LFS installed and another filter set up: first {first_took:?}, after one change {second_took:?}");
+}
+
+/// How long the first checkpoint of a new program takes in `lab`, and one
+/// after file `change` changed.
+fn twice(lab: &Lab, change: &str) -> (std::time::Duration, std::time::Duration) {
     let repo = lab.repo();
     let start = std::time::Instant::now();
-    let first = repo.take("c40", "third").unwrap();
+    let first = repo.take("c40", &format!("first before {change}")).unwrap();
     let first_took = start.elapsed();
-    lab.write("d050/f50001.txt", "changed\n");
+    lab.write(change, "changed\n");
     let start = std::time::Instant::now();
-    let second = repo.take("c40", "fourth").unwrap();
-    let second_took = start.elapsed();
+    let second = repo.take("c40", &format!("after {change}")).unwrap();
     assert_ne!(first.tree, second.tree);
-    eprintln!("TIMING 100000 files with a filter set up: first {first_took:?}, after one change {second_took:?}");
+    (first_took, start.elapsed())
 }

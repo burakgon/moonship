@@ -1712,6 +1712,7 @@ impl Driver for Claude {
             self.stop_behind();
         }
         self.ready = false;
+        self.booted = None;
         let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
         let mut command = crate::agents::command(&path);
         command.args(profile_words());
@@ -1826,6 +1827,7 @@ impl Driver for Claude {
         process.rest();
         self.stop_behind();
         self.ready = false;
+        self.booted = None;
         self.held.clear();
         self.sent.clear();
         true

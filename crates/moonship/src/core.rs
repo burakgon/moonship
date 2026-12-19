@@ -3098,15 +3098,21 @@ pub const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mks
 
 /// Whether what is typed in the Terminal whose own program is `program`
 /// reaches the agent whose conversation goes on in process `pid`, titled
-/// `title`: the group its pty has in front is that process's, or the one
-/// the agent's own program there leads, which shows a conversation that
-/// goes on in another process (Claude Code's background sessions). Not so
-/// while the agent is stopped, as Ctrl-Z stops it and gives its shell the
-/// Terminal, nor while another program has it: words then land on a
-/// shell's command line, or in that program.
+/// `title`: the group its pty has in front is that process's. Where that
+/// process has no terminal of its own, as Claude Code's background
+/// sessions go on outside the Terminal while its program there shows
+/// them, the group the agent's own program in front leads will do; never
+/// where it has one, as a second `claude` started after Ctrl-Z would get
+/// the first one's words. Not so while the agent is stopped, as Ctrl-Z
+/// stops it and gives its shell the Terminal, nor while another program
+/// has it: words then land on a shell's command line, or in that program.
 fn agent_in_front(program: Pid, pid: Pid, title: &str) -> bool {
     let Some(front) = sys::front_group(program) else { return false };
-    sys::in_group(pid, front) || sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
+    if sys::in_group(pid, front) {
+        return true;
+    }
+    let elsewhere = sys::process(pid).is_some_and(|process| process.tty.is_none());
+    elsewhere && sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
 }
 
 /// The program in the foreground of a Terminal whose program is `pid`, and

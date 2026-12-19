@@ -1001,7 +1001,7 @@ fn token(random: &mut Random, out: &mut Vec<u8>) {
             out.extend_from_slice(b"\x1b]");
             let commands = [
                 "0;", "1;", "2;", "2", "7;file:///x", "8;;", "52;c;", "7501;", "133;A", "",
-                "7501;state=working:id=a:progress=5", "7501;state=blocked:kind=auth", "7501;state=done:msg=YWI",
+                "7501;state=working:id=a:progress=5", "7501;state=blocked:kind=auth", "7501;state=done:msg=YWI", "7501;state=error:plan=goes-on,9,QQ==",
                 "7501;state=clear", "7501;state=clear:id=a", "7501;?", "10;?", "11;?", "12;?", "11;#fff",
             ];
             out.extend_from_slice(pick(random, &commands).as_bytes());
@@ -1399,6 +1399,11 @@ fn status_reports_are_read_as_the_protocol_says() {
     assert_eq!(status("state=working:progress=x5"), plain(Status::Working));
     assert_eq!(status("state=blocked:progress=0")[0].progress, Some(0));
     assert_eq!(status("state=working:app=a,b"), plain(Status::Working));
+    // A plan's stop only with an error, kept as the program said it, and
+    // none too long.
+    assert_eq!(status("state=error:plan=used-up,9,QQ==")[0].plan.as_deref(), Some("used-up,9,QQ=="));
+    assert_eq!(status("state=done:plan=used-up,9,"), plain(Status::Done));
+    assert_eq!(status(&format!("state=error:plan={}", "x".repeat(129))), plain(Status::Error));
     // Text that is not base64, or decodes to a control character, discards
     // the whole report; so does breaking any limit.
     assert_eq!(status("state=error:msg=A"), before);

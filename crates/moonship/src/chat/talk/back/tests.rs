@@ -137,7 +137,7 @@ fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
     let mut driver = Back::default();
     let back = talk.back_to("u3", &driver).unwrap();
     let left_out: Vec<String> = (0..502).map(|n| format!("big/f{n}.bin")).collect();
-    let files = Files { before: "ee".into(), to: "cc".into(), stayed: Vec::new(), failed: Vec::new(), new_left: false, left_out, unnamed: vec!["by-the-turn.txt".into()] };
+    let files = Files { before: "ee".into(), to: "cc".into(), stayed: Vec::new(), failed: Vec::new(), new_left: false, left_out, unnamed: vec!["by-the-turn.txt".into()], gone: Vec::new() };
     talk.go_back(back, Some(files), &mut driver).unwrap();
     let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
     let text = talk.item(&note).unwrap().str("text").unwrap().to_owned();
@@ -149,8 +149,15 @@ fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
 #[test]
 fn a_turn_whose_checkpoint_could_not_be_made_says_so_once() {
     let (mut talk, dir) = lab("unrecorded");
+    // Told while the turn after it runs: it stands in its own.
+    talk.put(J::parse(r#"{"id":"u4","kind":"user","text":"Four","state":"sent","key":"k4"}"#).unwrap());
+    talk.put(J::parse(r#"{"id":"t4","kind":"turn","began":4}"#).unwrap());
     talk.unrecorded("t3", "Git could not keep the files.", false);
     talk.unrecorded("t3", "Git could not keep the files.", true);
-    assert_eq!(talk.item("unrecorded-t3").unwrap().str("text"), Some("This turn could not be recorded, so it cannot be taken back: Git could not keep the files."));
+    let note = talk.item("unrecorded-t3").unwrap();
+    assert_eq!(note.str("text"), Some("This turn could not be recorded, so it cannot be taken back: Git could not keep the files."));
+    assert_eq!(note.str("turn"), Some("t3"));
+    talk.unkept("t3");
+    assert_eq!(talk.item("unkept-t3").unwrap().str("turn"), Some("t3"));
     let _ = std::fs::remove_dir_all(&dir);
 }

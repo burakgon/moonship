@@ -259,6 +259,62 @@ fn messages_waiting_for_a_pi_whose_terminal_is_closed_are_not_sent_and_are_shown
     assert!(!std::fs::read_to_string(ms.dir.join("home/pi-ran")).unwrap_or_default().contains("three"));
 }
 
+/// A Pi whose Terminal closed while a message waited for it, and the
+/// Terminal where Pi goes on with its conversation: the message's id.
+fn closed_while_one_waits(ms: &Moonship) -> (String, String) {
+    let id = pi_terminal(ms, &[]);
+    let (mut client, _) = Client::reach(ms, &id);
+    ms.ok(&["write", &id, "ask\r"]);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let waiting = send(&mut client, "kept through two chats");
+    std::thread::sleep(Duration::from_millis(600));
+    ms.ok(&["close", &id]);
+    client.until(|l| item(l, &waiting).is_some_and(|i| i.contains(r#""state":"failed""#)));
+    assert!(client.ends(), "the chat of a closed Terminal went on");
+    (pi_terminal(ms, &["--session", "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6"]), waiting)
+}
+
+/// That message, as the first lines of a chat show it: not sent, and why.
+fn shown_not_sent(lines: &[String], waiting: &str) {
+    let lines = lines.join("\n");
+    let shown = item(&lines, waiting).unwrap_or_else(|| panic!("{lines}"));
+    assert!(shown.contains(r#""text":"kept through two chats""#) && shown.contains(r#""state":"failed","why":"The Terminal was closed.""#), "{shown}");
+}
+
+/// A message not sent that a chat took in is kept again when that chat
+/// ends: a person who looked at it once and looked away finds it in the
+/// next chat of the conversation still.
+#[test]
+fn a_message_not_sent_that_a_chat_took_in_is_kept_again_when_that_chat_ends_and_the_next_one_shows_it() {
+    let ms = agents();
+    let (again, waiting) = closed_while_one_waits(&ms);
+    // Its chat, whose minute is a second, shows the message; nobody looks
+    // for a while, and it ends.
+    let mut second = Follower::start(&ms, &again, 1000);
+    let (looked, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    shown_not_sent(&first, &waiting);
+    drop(looked);
+    second.ended(Duration::from_secs(90));
+    // The next chat of it shows the message still.
+    let (_, first) = Client::reach(&ms, &again);
+    shown_not_sent(&first, &waiting);
+}
+
+/// So it is when the chat that took it in is killed before it could keep it
+/// again: what it took waits for the next one all the same.
+#[test]
+fn a_message_not_sent_that_a_chat_took_in_is_shown_by_the_next_one_also_when_that_chat_was_killed() {
+    let ms = agents();
+    let (again, waiting) = closed_while_one_waits(&ms);
+    let second = Follower::start(&ms, &again, 60_000);
+    let (mut looked, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    shown_not_sent(&first, &waiting);
+    drop(second);
+    assert!(looked.ends(), "the killed chat went on");
+    let (_, first) = Client::reach(&ms, &again);
+    shown_not_sent(&first, &waiting);
+}
+
 /// Waits until Pi's log has `line`.
 fn logged(ms: &Moonship, line: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);

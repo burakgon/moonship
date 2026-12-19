@@ -382,6 +382,11 @@ pub trait Driver {
     /// next message.
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String>;
     fn stop(&mut self, hard: bool) -> Result<(), String>;
+    /// Takes back message `id` it was given, which waits and of which
+    /// nothing was written yet: whether it did.
+    fn withdraw(&mut self, _id: &str) -> bool {
+        false
+    }
     fn option(&mut self, id: &str, value: &J) -> Result<(), String>;
     fn act(&mut self, item: &J, action: &str) -> Result<(), String>;
     fn commands(&mut self) -> J {

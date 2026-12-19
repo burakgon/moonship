@@ -62,6 +62,9 @@ pub struct Taken {
     pub left: Vec<String>,
     /// Every new file was left out: there were too many.
     pub new_left: bool,
+    /// When the file of it that changed last did, in any way: seconds and
+    /// nanoseconds since 1970 (0 where it holds none read from the disk).
+    pub latest: (i64, i64),
 }
 
 /// What taking files back did.
@@ -92,6 +95,11 @@ pub struct Restored {
     /// Of an undo: files changed since the going back, which stay as they
     /// are now.
     pub changed_since: Vec<String>,
+    /// Repositories inside the folder at the checkpoint of then (`x/`) that
+    /// are no longer there as such, gone or without their own Git: they may
+    /// have moved, so no file there now and not then was removed, each in
+    /// `kept_as_they_are`.
+    pub gone: Vec<String>,
 }
 
 /// What one turn changed, as two trees: `from` is the tree it began with,
@@ -324,7 +332,10 @@ impl Repo {
         // as the file, from other bytes while an attribute since removed
         // named it: no blob is taken from the index then. Only read, never
         // run; where Git cannot tell, as though one were.
-        let filtered = run_none_is_one(&self.top, &["config", "--get-regexp", "^filter\\..*\\.(clean|process)$"], None).map_or(true, |out| !out.is_empty());
+        let (filtered, lfs) = match run_none_is_one(&self.top, &["config", "--get-regexp", "^filter\\..*\\.(clean|process)$"], None) {
+            Ok(out) => filters(&String::from_utf8_lossy(&out)),
+            Err(_) => (true, false),
+        };
         // When the person's index was last written: a file changed within
         // that tick Git cannot tell from one it read then.
         let index_time = std::fs::symlink_metadata(self.git_dir.join("index")).ok().map(|m| {
@@ -336,7 +347,7 @@ impl Repo {
         // that cannot be read as a copy is begun from HEAD.
         let index = Scratch::new()?;
         let env = [("GIT_INDEX_FILE", index.0.as_path())];
-        let copied = std::fs::copy(self.git_dir.join("index"), &index.0);
+        let copied = copy_regular(&self.git_dir.join("index"), &index.0);
         // A full or read-only disk: said as such, not as Git's failure.
         if let Err(e) = &copied
             && matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::ReadOnlyFilesystem | std::io::ErrorKind::QuotaExceeded)
@@ -471,14 +482,15 @@ impl Repo {
         }
         // A blob is a file's bytes only where it is as large: a line end Git
         // changed when the file was added, under settings since changed, is
-        // not, and the file is read.
+        // not, and the file is read. Where Git LFS is set up, a file as large
+        // as one of its pointers is read too.
         if !seedable.is_empty() {
             let ids: Vec<&str> = seedable.iter().filter_map(|&n| if let Some((_, Is::Blob(oid, _), _)) = is.get(n) { Some(oid.as_str()) } else { None }).collect();
             let sizes = self.sizes(&ids).unwrap_or_default();
             for &n in &seedable {
                 if let Some((_, what, _)) = is.get_mut(n)
                     && let Is::Blob(oid, stamp) = what
-                    && sizes.get(oid.as_str()) != Some(&stamp.size)
+                    && (sizes.get(oid.as_str()) != Some(&stamp.size) || (lfs && LFS_POINTER.contains(&stamp.size)))
                 {
                     *what = Is::Hash(*stamp);
                 }
@@ -500,7 +512,17 @@ impl Repo {
         let mut bytes = 0u64;
         for path in others.split(|&b| b == 0).filter(|p| !p.is_empty()) {
             let Ok(path) = std::str::from_utf8(path) else { continue };
-            if path.ends_with('/') || !safe_path(path) || !dirs.below(&self.top, path) {
+            // A repository of its own inside, or a work tree of another, as
+            // Git lists it (`x/`): none of its files is kept, and the folder
+            // is named, so that a going back touches nothing in it whatever
+            // becomes of its own Git.
+            if let Some(folder) = path.strip_suffix('/') {
+                if safe_path(folder) && dirs.below(&self.top, folder) {
+                    taken.left.push(path.to_owned());
+                }
+                continue;
+            }
+            if !safe_path(path) || !dirs.below(&self.top, path) {
                 continue;
             }
             let meta = std::fs::symlink_metadata(self.top.join(path)).ok();
@@ -552,6 +574,7 @@ impl Repo {
                 }
             };
         }
+        taken.latest = is.iter().filter_map(|(_, what, _)| if let Is::Blob(_, stamp) = what { Some(stamp.ctime) } else { None }).max().unwrap_or((0, 0));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         {
             // One changed in the last seconds may change again within the
@@ -604,12 +627,33 @@ impl Repo {
         // 1970 first, so that it takes none for that.
         if !info.is_empty() {
             unracy(&index.0)?;
+            #[cfg(test)]
+            tests::MEDDLE.with(|meddle| meddle.get().map(|meddle| meddle(&index.0)));
             self.git(&["update-index", "-z", "--index-info"], &env, Some(&info))?;
         }
         unracy(&index.0)?;
         taken.tree = self.text(&["write-tree"], &env)?;
         if !object_id(&taken.tree) {
             return Err("Git wrote no tree.".into());
+        }
+        // The tree holds every path of the scope the listing named, less
+        // those a line took away, with those a line brought: else Git began
+        // from less than the copy (one gone or emptied meanwhile), and a
+        // going back to this tree would remove what it lacks.
+        let mut expected = listed_paths(&listed);
+        for line in info.split(|&b| b == 0).filter(|l| !l.is_empty()) {
+            let Some(tab) = line.iter().position(|&b| b == b'\t') else { continue };
+            let path = line.get(tab + 1..).unwrap_or_default().to_vec();
+            if line.starts_with(b"0 ") {
+                expected.remove(&path);
+            } else {
+                expected.insert(path);
+            }
+        }
+        let held = run_capped(&self.top, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", &taken.tree, "--", &scope], &[], None, LONG, LISTED_MOST)?;
+        let count = held.split(|&b| b == 0).filter(|p| !p.is_empty()).count();
+        if count != expected.len() {
+            return Err(format!("Git's tree of the files held {count} of the {} it should, so it was not kept.", expected.len()));
         }
         *self.seen.borrow_mut() = seen;
         Ok(taken)
@@ -808,19 +852,24 @@ impl Repo {
     pub fn prune(&self, conversation: &str, most: usize) -> Result<(), String> {
         let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
         let tip = self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[])?;
-        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", &format!("--max-count={most}"), "--format=%T%n%ct%n%B", &tip], &[], None)?;
+        // The commits first, then the messages of those kept: however long
+        // their records are, together.
+        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", &format!("--max-count={most}"), "--format=%H%n%T%n%ct", &tip], &[], None)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let mut kept: Vec<(String, String)> = Vec::new();
+        let mut commits: Vec<String> = Vec::new();
+        let mut trees: Vec<String> = Vec::new();
         for record in listed.split(|&b| b == 0).filter(|r| !r.is_empty()) {
             let text = String::from_utf8_lossy(record);
-            let mut lines = text.splitn(3, '\n');
-            let (Some(tree), Some(time), message) = (lines.next(), lines.next(), lines.next().unwrap_or_default()) else { continue };
+            let mut lines = text.trim().lines();
+            let (Some(commit), Some(tree), Some(time)) = (lines.next(), lines.next(), lines.next()) else { continue };
             let old = time.parse::<u64>().is_ok_and(|t| now.saturating_sub(t) > AGE_MOST.as_secs());
-            if old || !object_id(tree) {
+            if old || !object_id(tree) || !object_id(commit) {
                 break;
             }
-            kept.push((tree.to_owned(), message.to_owned()));
+            commits.push(commit.to_owned());
+            trees.push(tree.to_owned());
         }
+        let kept: Vec<(String, String)> = trees.into_iter().zip(self.messages(&commits)?).collect();
         if kept.is_empty() {
             return self.forget(conversation);
         }
@@ -951,12 +1000,56 @@ impl Repo {
         if !object_id(tree) {
             return None;
         }
-        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", "--format=%T%n%B", &name], &[], None).ok()?;
-        listed.split(|&b| b == 0).find_map(|record| {
-            let text = String::from_utf8_lossy(record);
-            let (found, message) = text.split_once('\n')?;
-            (found == tree).then(|| Record::read(message))
-        })
+        // Found by its tree alone, then only its message read: however
+        // long the chain's records are, together.
+        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", "--format=%H %T", &name], &[], None).ok()?;
+        let commit = listed.split(|&b| b == 0).find_map(|line| {
+            let text = std::str::from_utf8(line).ok()?;
+            let (commit, found) = text.trim().split_once(' ')?;
+            (found == tree && object_id(commit)).then(|| commit.to_owned())
+        })?;
+        let message = self.messages(&[commit]).ok()?.pop()?;
+        Some(Record::read(&message))
+    }
+
+    /// The message of each commit of `commits`, in order, read as many at a
+    /// time as one reading holds.
+    fn messages(&self, commits: &[String]) -> Result<Vec<String>, String> {
+        const GROUP: u64 = 32 << 20;
+        let asked: String = commits.iter().map(|c| format!("{c}\n")).collect();
+        let checked = String::from_utf8_lossy(&self.git(&["cat-file", "--batch-check"], &[], Some(asked.as_bytes()))?).into_owned();
+        let sizes: Vec<u64> = checked.lines().map(|line| line.rsplit(' ').next().and_then(|size| size.parse().ok()).unwrap_or(0)).collect();
+        if sizes.len() != commits.len() {
+            return Err("Git told less than it was asked.".into());
+        }
+        let mut all = Vec::with_capacity(commits.len());
+        let mut from = 0;
+        while from < commits.len() {
+            let (mut to, mut total) = (from, 0u64);
+            while let Some(&size) = sizes.get(to) {
+                if to > from && total + size > GROUP {
+                    break;
+                }
+                total += size;
+                to += 1;
+            }
+            let group = commits.get(from..to).unwrap_or_default();
+            let input: String = group.iter().map(|c| format!("{c}\n")).collect();
+            let out = run_capped(&self.top, &["cat-file", "--batch"], &[], Some(input.as_bytes()), LONG, (total as usize).saturating_add(256 * group.len() + 1))?;
+            let mut at = 0;
+            for _ in group {
+                const LESS: &str = "Git told less than it was asked.";
+                let line_end = out.get(at..).and_then(|rest| rest.iter().position(|&b| b == b'\n')).ok_or(LESS)? + at;
+                let head = String::from_utf8_lossy(out.get(at..line_end).ok_or(LESS)?).into_owned();
+                let size: usize = head.rsplit(' ').next().and_then(|s| s.parse().ok()).ok_or(LESS)?;
+                let body = out.get(line_end + 1..).and_then(|rest| rest.get(..size)).ok_or(LESS)?;
+                let text = String::from_utf8_lossy(body);
+                all.push(text.split_once("\n\n").map_or(String::new(), |(_, message)| message.to_owned()));
+                at = line_end + 1 + size + 1;
+            }
+            from = to;
+        }
+        Ok(all)
     }
 
     /// Takes the files of the work tree back to tree `to`, a checkpoint of
@@ -1114,12 +1207,40 @@ impl Repo {
         if before.tree == to {
             return Ok(restored);
         }
-        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--name-status", to, &before.tree, "--", &self.spec()], &[], None)?;
+        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--raw", to, &before.tree, "--", &self.spec()], &[], None)?;
+        // Each change: its status, whether either end holds a repository of
+        // its own there (a link of mode 160000), and its path.
+        let mut changes: Vec<(Vec<u8>, bool, &[u8])> = Vec::new();
         let mut fields = listed.split(|&b| b == 0).filter(|r| !r.is_empty());
+        while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+            let meta = String::from_utf8_lossy(meta);
+            let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+            let (Some(then), Some(now), Some(status)) = (parts.first(), parts.get(1), parts.get(4)) else {
+                return Err("Git told the changes in a way Moonship does not read.".into());
+            };
+            changes.push((status.as_bytes().to_vec(), *then == "160000" || *now == "160000", path));
+        }
+        // Folders of a repository of its own inside, as either end named or
+        // linked it: nothing in them is written or removed, whatever became
+        // of their own Git since.
+        let mut own: HashSet<String> = before.left.iter().chain(&record.left).filter(|p| p.ends_with('/') && self.holds(p)).cloned().collect();
+        own.extend(changes.iter().filter(|(_, link, _)| *link).filter_map(|(_, _, path)| std::str::from_utf8(path).ok()).map(|p| format!("{p}/")));
+        // The folder of such a repository a path is in, or is (a link).
+        let folder_of = |path: &str| {
+            let whole = format!("{path}/");
+            path.match_indices('/').find_map(|(at, _)| path.get(..=at).filter(|folder| own.contains(*folder)).map(str::to_owned)).or_else(|| own.contains(&whole).then_some(whole))
+        };
+        let mut untouched: HashSet<String> = HashSet::new();
+        // Repositories inside at the checkpoint of then that are not now, by
+        // the very same name: their files may be anywhere now (a turn that
+        // vendors one moves it and takes its Git away), so no file there now
+        // and not then is removed.
+        let now: HashSet<&str> = before.left.iter().map(String::as_str).collect();
+        let gone: Vec<String> = record.left.iter().filter(|p| p.ends_with('/') && self.holds(p) && !now.contains(p.as_str())).cloned().collect();
         // Paths to write, each with whether nothing stood there just before;
         // paths to remove.
         let (mut write, mut remove): (Vec<(String, bool)>, Vec<String>) = (Vec::new(), Vec::new());
-        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+        for (status, _, path) in changes {
             let Ok(path) = std::str::from_utf8(path).map(str::to_owned) else {
                 restored.kept_as_they_are.push(String::from_utf8_lossy(path).into_owned());
                 continue;
@@ -1130,16 +1251,21 @@ impl Repo {
             if left.contains(path.as_str()) {
                 continue;
             }
+            if let Some(folder) = folder_of(&path) {
+                untouched.insert(folder);
+                continue;
+            }
             if !safe_path(&path) || !self.holds(&path) {
                 restored.kept_as_they_are.push(path);
                 continue;
             }
-            match status {
+            match status.as_slice() {
                 // In the files now and not then: removed, unless the
                 // checkpoint of then left out every new file, or more files
                 // than it could name, and so does not say that it was not
                 // there.
                 b"A" if record.unsure => restored.kept_as_they_are.push(path),
+                b"A" if !gone.is_empty() => restored.kept_as_they_are.push(path),
                 b"A" if record.unnamed => restored.unnamed.push(path),
                 b"A" => remove.push(path),
                 b"D" => write.push((path, true)),
@@ -1223,6 +1349,10 @@ impl Repo {
                 self.place(path, *fresh, entry, &aside.0.join(n.to_string()), seen.as_ref(), &mut dirs, &mut restored);
             }
         }
+        restored.gone = gone;
+        // A repository's folder whose files were let be, once.
+        let named: HashSet<String> = restored.left_out.iter().cloned().collect();
+        restored.kept_as_they_are.extend(untouched.into_iter().filter(|folder| !named.contains(folder)));
         restored.kept_as_they_are.sort();
         restored.kept_as_they_are.dedup();
         restored.failed.sort();
@@ -1449,13 +1579,15 @@ struct Entry {
 /// or a folder inside it, in the repository whose work tree `main` is: a
 /// workspace deleted takes them along.
 pub fn forget_folder(main: &Path, folder: &str) {
-    let Ok(listed) = run(main, &["for-each-ref", "--format=%(refname)%00%(contents)%00", REFS], &[], None, SHORT) else { return };
+    // Of each message its first four lines, the folder's the last: however
+    // long the records after them are.
+    let Ok(listed) = run(main, &["for-each-ref", "--format=%(refname)%00%(contents:lines=4)%00", REFS], &[], None, SHORT) else { return };
     let mut fields = listed.split(|&b| b == 0);
     let inside = |f: &str| f == folder || f.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
     while let (Some(name), Some(message)) = (fields.next(), fields.next()) {
         let name = String::from_utf8_lossy(name).trim().to_owned();
         let message = String::from_utf8_lossy(message);
-        if name.starts_with(REFS) && message.lines().filter_map(|l| l.strip_prefix("folder ")).any(inside) {
+        if name.starts_with(REFS) && message.lines().filter_map(|l| l.trim_start().strip_prefix("folder ")).any(inside) {
             let _ = run(main, &["update-ref", "-d", &name], &[], None, SHORT);
         }
     }
@@ -1555,27 +1687,14 @@ fn safe_path(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('/') && !path.contains('\0') && path.split('/').all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
 }
 
-/// A file of Moonship's own for an index: removed when it goes.
-struct Scratch(PathBuf);
+/// A copy of an index, in a folder of Moonship's own held while it is in
+/// use: removed when it goes.
+struct Scratch(PathBuf, #[allow(dead_code)] Aside);
 
 impl Scratch {
     fn new() -> Result<Scratch, String> {
-        Scratch::named("moonship-index")
-    }
-
-    /// A file named `label` and a random tag, in the temporary folder.
-    fn named(label: &str) -> Result<Scratch, String> {
-        let mut bytes = [0u8; 8];
-        crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
-        let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Scratch(scratch()?.join(format!("{label}-{name}"))))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let _ = std::fs::remove_file(self.0.with_extension("lock"));
+        let held = Aside::new(&scratch()?, "moonship-index")?;
+        Ok(Scratch(held.0.join("index"), held))
     }
 }
 
@@ -1611,6 +1730,39 @@ fn listing(bytes: &[u8]) -> Vec<Tracked> {
         all.push(Tracked { path: path.to_owned(), mode: mode.to_owned(), oid: oid.to_owned(), stage: stage.parse().unwrap_or(0), skip: tag.eq_ignore_ascii_case("S"), stat: index_stat(stat) });
     }
     all
+}
+
+/// Each path the listing `bytes` of `git ls-files -z -s -v --debug` names,
+/// as bytes, whatever they are: also those `listing` leaves out.
+fn listed_paths(bytes: &[u8]) -> HashSet<Vec<u8>> {
+    let mut all = HashSet::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let Some(rest) = bytes.get(at..) else { break };
+        let Some(end) = rest.iter().position(|&b| b == 0) else { break };
+        let head = rest.get(..end).unwrap_or_default();
+        at += end + 1;
+        while bytes.get(at) == Some(&b' ') {
+            let Some(len) = bytes.get(at..).and_then(|rest| rest.iter().position(|&b| b == b'\n')) else {
+                at = bytes.len();
+                break;
+            };
+            at += len + 1;
+        }
+        if let Some(tab) = head.iter().position(|&b| b == b'\t') {
+            all.insert(head.get(tab + 1..).unwrap_or_default().to_vec());
+        }
+    }
+    all
+}
+
+/// Copies file `from` into a new file `to` of this user's alone, never
+/// waiting on a pipe or a device in its place.
+fn copy_regular(from: &Path, to: &Path) -> std::io::Result<u64> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut source = crate::sys::open_regular(from)?;
+    let mut copy = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
+    std::io::copy(&mut source, &mut copy)
 }
 
 /// The ctime, mtime, inode and size Git keeps of a file, from its debug
@@ -1665,26 +1817,30 @@ impl Dirs {
 }
 
 /// Moonship's own folder for what Git is given and tells, for copies of an
-/// index and of files it reads: in the runtime folder, private to this user
-/// (0700). Tests keep theirs in their own temporary folder.
+/// index and of files it reads: in its state folder, on a disk (the runtime
+/// folder may be a small one in memory), private to this user (0700) in a
+/// folder of theirs nobody else may write. Tests keep theirs in their own
+/// temporary folder.
 fn scratch() -> Result<PathBuf, String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    // In a runtime folder that is this user's alone, as the Core checks it.
     #[cfg(not(test))]
-    let dir = {
-        let runtime = crate::runtime::Runtime::locate();
-        runtime.ensure_private().map_err(|e| format!("Moonship's runtime folder, {}, could not be used ({e}).", runtime.dir.display()))?;
-        runtime.dir.join("checkpoints")
-    };
+    let state = crate::restore::path().and_then(|p| p.parent().map(Path::to_path_buf)).ok_or("Moonship has no folder of its own to keep files in a while in: HOME is not set.")?;
     #[cfg(test)]
-    let dir = tests::scratch_dir();
+    let state = tests::scratch_dir();
+    let dir = state.join("temporary");
     let words = |e: std::io::Error| format!("Moonship's folder for temporary files, {}, could not be written ({e}).", dir.display());
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(words)?;
-    let meta = std::fs::symlink_metadata(&dir).map_err(words)?;
-    if !meta.is_dir() || meta.uid() != crate::sys::uid() || meta.permissions().mode() & 0o077 != 0 {
+    let mine = |meta: std::fs::Metadata, open: u32| meta.is_dir() && meta.uid() == crate::sys::uid() && meta.permissions().mode() & open == 0;
+    if !mine(std::fs::metadata(&state).map_err(words)?, 0o022) || !mine(std::fs::symlink_metadata(&dir).map_err(words)?, 0o077) {
         return Err(format!("Moonship's folder for temporary files, {}, is not private to this user.", dir.display()));
     }
     Ok(dir)
+}
+
+/// Why no checkpoint can be kept by this program, where Moonship's folder
+/// for temporary files cannot be used.
+pub fn scratch_refused() -> Option<String> {
+    scratch().err()
 }
 
 /// Removes what a chat's program that ended part way left in Moonship's
@@ -1692,27 +1848,44 @@ fn scratch() -> Result<PathBuf, String> {
 /// exactly those names, once an hour old; never through a link.
 pub fn sweep_scratch() {
     if let Ok(dir) = scratch() {
-        sweep_in(&dir, Duration::from_secs(60 * 60));
+        sweep_in(&dir, &["moonship-index-", "moonship-read-", "moonship-given-", "moonship-told-"], Duration::from_secs(60 * 60));
     }
 }
 
 /// Removes from `dir` what a chat's program left there, of exactly those
-/// names, unchanged for `age`. Its age is told by when it last changed in
-/// any way, never by its modified time alone: a copy of an index in use
-/// is dated 1970 on purpose.
-fn sweep_in(dir: &Path, age: Duration) {
+/// names: a folder whose lock nobody holds; one with no lock, as made
+/// before there were locks or left half made, and a file, once unchanged
+/// for `age`, told by when it last changed in any way (never by its
+/// modified time alone: a copy of an index in use is dated 1970 on
+/// purpose). Never through a link.
+fn sweep_in(dir: &Path, labels: &[&str], age: Duration) {
     use std::os::unix::fs::MetadataExt;
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Some(tag) = ["moonship-index-", "moonship-read-", "moonship-given-", "moonship-told-"].iter().find_map(|label| name.strip_prefix(label)) else { continue };
-        let tag = tag.strip_suffix(".lock").unwrap_or(tag);
+        let Some(tag) = labels.iter().find_map(|label| name.strip_prefix(label)) else { continue };
+        let (tag, part) = match tag.strip_suffix(".part") {
+            Some(tag) => (tag, true),
+            None => (tag.strip_suffix(".lock").unwrap_or(tag), false),
+        };
         if tag.len() != 16 || !tag.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
             continue;
         }
         let path = entry.path();
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if meta.file_type().is_dir() && !part {
+            match std::fs::File::open(path.join(LOCK)) {
+                Ok(lock) => {
+                    if crate::sys::try_lock(&lock).unwrap_or(false) {
+                        let _ = std::fs::remove_dir_all(&path);
+                    }
+                    continue;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => continue,
+            }
+        }
         let changed = std::time::UNIX_EPOCH + Duration::from_secs(u64::try_from(meta.ctime().max(meta.mtime())).unwrap_or(0));
         if !changed.elapsed().is_ok_and(|was| was >= age) {
             continue;
@@ -1736,6 +1909,27 @@ fn literal_chunks(paths: &[String]) -> Vec<&[String]> {
     chunks
 }
 
+/// How large a Git LFS pointer is: its three lines, with a size of 1 to 20
+/// digits.
+const LFS_POINTER: std::ops::RangeInclusive<u64> = 120..=160;
+
+/// Whether `told`, the filters Git's settings set up (`git config
+/// --get-regexp`), hold one that may have made a blob of the index from
+/// other bytes than the file's, and whether Git LFS's own is among them.
+/// LFS's makes a pointer, far smaller than the file: the sizes tell.
+fn filters(told: &str) -> (bool, bool) {
+    let (mut other, mut lfs) = (false, false);
+    for line in told.lines().filter(|l| !l.trim().is_empty()) {
+        let command = line.split_once(' ').map_or("", |(_, value)| value).trim();
+        if command == "git-lfs" || command.starts_with("git-lfs ") {
+            lfs = true;
+        } else {
+            other = true;
+        }
+    }
+    (other, lfs)
+}
+
 /// Dates index `path` 1970: Git, writing it, then takes no entry of it for
 /// one that may have changed within the same tick, and reads no file again.
 fn unracy(path: &Path) -> Result<(), String> {
@@ -1747,39 +1941,46 @@ fn unracy(path: &Path) -> Result<(), String> {
 }
 
 /// Folders of Moonship's own in the Git folder `git_dir` that a program which
-/// ended part way left behind: gone after an hour. Only folders of exactly
+/// ended part way left behind: gone once nobody holds them. Only of exactly
 /// those names, never through a link.
 fn sweep(git_dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(git_dir) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(tag) = name.to_str().and_then(|name| ["moonship-blobs-", "moonship-rules-", "moonship-files-"].iter().find_map(|label| name.strip_prefix(label))) else { continue };
-        if tag.len() != 16 || !tag.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-        let old = meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(60 * 60));
-        if meta.file_type().is_dir() && old {
-            let _ = std::fs::remove_dir_all(&path);
-        }
-    }
+    sweep_in(git_dir, &["moonship-blobs-", "moonship-rules-", "moonship-files-"], Duration::from_secs(60 * 60));
 }
 
-/// A folder of Moonship's own for a while, removed with all it holds.
-struct Aside(PathBuf);
+/// A folder of Moonship's own for a while, removed with all it holds. Its
+/// lock is held as long as it is: a sweep removes only one whose lock it
+/// can take, never one in use however old it looks.
+struct Aside(PathBuf, #[allow(dead_code)] std::fs::File);
 
 impl Aside {
     fn new(within: &Path, label: &str) -> Result<Aside, String> {
-        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let words = |e: std::io::Error| format!("A folder for the files could not be made in {} ({e}).", within.display());
         let mut bytes = [0u8; 8];
-        crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
+        crate::sys::random(&mut bytes).map_err(words)?;
         let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        // Made and locked under a name no sweep takes, then named.
+        let part = within.join(format!("{label}-{name}.part"));
         let folder = within.join(format!("{label}-{name}"));
-        std::fs::DirBuilder::new().mode(0o700).create(&folder).map_err(|e| format!("A folder for the files could not be made ({e})."))?;
-        Ok(Aside(folder))
+        std::fs::DirBuilder::new().mode(0o700).create(&part).map_err(words)?;
+        let made = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(part.join(LOCK)).and_then(|lock| match crate::sys::try_lock(&lock) {
+            Ok(true) => Ok(lock),
+            Ok(false) => Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "its lock is held")),
+            Err(e) => Err(e),
+        });
+        let lock = match made.and_then(|lock| std::fs::rename(&part, &folder).map(|()| lock)) {
+            Ok(lock) => lock,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&part);
+                return Err(words(e));
+            }
+        };
+        Ok(Aside(folder, lock))
     }
 }
+
+/// The file in a folder of Moonship's own that is locked while it is used.
+const LOCK: &str = "moonship.lock";
 
 impl Drop for Aside {
     fn drop(&mut self) {
@@ -1927,6 +2128,10 @@ fn through_files(command: &mut std::process::Command, input: Option<&[u8]>, time
         pause = (pause * 2).min(Duration::from_millis(5));
     };
     if !(status.success() || (one_is_fine && status.code() == Some(1))) {
+        // Git that could not write what it tells: the folder is full.
+        if crate::sys::free_bytes(&folder).is_ok_and(|free| free < FULL) {
+            return Err(format!("Moonship's folder for temporary files, {}, is full.", folder.display()));
+        }
         return Err(failure.to_owned());
     }
     let mut bytes = Vec::new();
@@ -1946,6 +2151,9 @@ fn stop(child: &mut std::process::Child) {
     let _ = crate::sys::signal_group(group, crate::sys::SIGKILL);
     let _ = child.wait();
 }
+
+/// Less free than this, and a disk counts as full.
+const FULL: u64 = 1 << 20;
 
 /// What a command that told more than it may is failed with.
 const LARGE: &str = "Git told more than can be read.";

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::chat::talk::{Back, Files, Mark};
-use crate::chat::turns::{Check, Done, Turns};
+use crate::chat::turns::{Check, Done, Start, Turns};
 use std::collections::VecDeque;
 
 /// Answers kept by their keys: the same request again gets the same.
@@ -45,6 +45,12 @@ pub(super) struct Taking {
     slow: (u8, Option<Instant>),
     /// Why no checkpoints are kept here was told.
     off_told: bool,
+    /// Files kept ahead of messages asked and not done yet: only the last
+    /// one's lets its message go.
+    aheads: usize,
+    /// Whether the files of the turn the last message begins were kept
+    /// before it went: `false` once it went without waiting for them.
+    kept_first: Option<bool>,
 }
 
 /// After two slow checkpoints in a row, messages go without waiting for
@@ -55,7 +61,18 @@ impl Taking {
     pub(super) fn new(talk: &Talk, driver: &dyn Driver) -> Taking {
         let keeps = !driver.follows() && !talk.head.flag("play") && std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_none();
         let folder = talk.head.str("folder").unwrap_or_default();
-        Taking { turns: (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, folder)), ..Taking::default() }
+        // The files as they are first, to tell whether they changed before
+        // a turn whose files are kept only once it began.
+        let mut turns = (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, folder));
+        if let Some(turns) = turns.as_mut() {
+            turns.quiet();
+        }
+        Taking { turns, ..Taking::default() }
+    }
+
+    /// Whether the folder rests from checkpoints too slow to wait for.
+    fn resting(&self) -> bool {
+        self.slow.0 >= 2 && self.slow.1.is_some_and(|at| at.elapsed() < SLOW_REST)
     }
 
     /// Whether the program should look again soon.
@@ -71,12 +88,14 @@ impl Taking {
     /// Before a message goes that begins a turn: the files are kept first,
     /// and the message waits for them, `AHEAD_MOST` at most.
     fn ahead(&mut self, talk: &mut Talk) {
-        let Some(turns) = self.turns.as_mut() else { return };
-        if talk.gate || talk.working() {
+        if self.turns.is_none() || talk.gate || talk.working() {
             return;
         }
-        let resting = self.slow.0 >= 2 && self.slow.1.is_some_and(|at| at.elapsed() < SLOW_REST);
+        let resting = self.resting();
+        let Some(turns) = self.turns.as_mut() else { return };
         turns.ahead();
+        self.aheads += 1;
+        self.kept_first = Some(false);
         if !resting {
             talk.gate = true;
             self.gate = Some(Instant::now() + crate::chat::turns::AHEAD_MOST);
@@ -207,12 +226,7 @@ impl Host {
     /// comes into the turns' items, or answers the request that waited.
     pub(super) fn checkpoints(&mut self) {
         let marks = self.talk.take_marks();
-        // A message that waited for the files goes once they are kept, or
-        // once it waited long enough.
-        if self.taking.gate.is_some_and(|until| Instant::now() >= until) {
-            self.taking.gate = None;
-            self.talk.open_gate(self.driver.as_mut());
-        }
+        let resting = self.taking.resting();
         let Some(turns) = self.taking.turns.as_mut() else { return };
         if !self.taking.off_told
             && let Some(why) = turns.off()
@@ -222,7 +236,14 @@ impl Host {
         }
         for mark in marks {
             match mark {
-                Mark::Began { turn } => turns.began(&turn),
+                Mark::Began { turn } => {
+                    let start = match self.taking.kept_first.take() {
+                        Some(true) => Start::Kept,
+                        _ if resting => Start::Resting,
+                        _ => Start::Late,
+                    };
+                    turns.began(&turn, start);
+                }
                 Mark::Ended { turn, checkpoint, began } => turns.ended(&turn, checkpoint, began),
             }
         }
@@ -242,12 +263,22 @@ impl Host {
                 }
                 Done::Ahead { slow } => {
                     self.taking.slow = if slow { (self.taking.slow.0.saturating_add(1), Some(Instant::now())) } else { (0, None) };
-                    if self.taking.gate.take().is_some() {
+                    self.taking.aheads = self.taking.aheads.saturating_sub(1);
+                    // The files are kept for the message that waits: it goes,
+                    // and its turn has them as they were before it.
+                    if self.taking.aheads == 0 && self.taking.gate.take().is_some() {
+                        self.taking.kept_first = Some(true);
                         self.talk.open_gate(self.driver.as_mut());
                     }
                 }
                 Done::Nothing => {}
             }
+        }
+        // A message that waited long enough goes without them: its turn
+        // has no checkpoint of before it, and says so.
+        if self.taking.gate.is_some_and(|until| Instant::now() >= until) {
+            self.taking.gate = None;
+            self.talk.open_gate(self.driver.as_mut());
         }
     }
 
@@ -281,7 +312,7 @@ impl Host {
             (_, Err(why)) => Err(why),
             (Pending::Back(back, to), Ok(restored)) => {
                 let kept = restored.before.tree.clone();
-                let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed, new_left: restored.new_left, left_out: restored.left_out, unnamed: restored.unnamed };
+                let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed, new_left: restored.new_left, left_out: restored.left_out, unnamed: restored.unnamed, gone: restored.gone };
                 match self.talk.go_back(back, Some(files), self.driver.as_mut()) {
                     Ok(answer) => Ok(answer),
                     Err(why) => {
@@ -414,11 +445,12 @@ mod tests {
     use super::*;
     use crate::chat::checkpoint::tests::Lab;
 
-    /// The next thing the checkpoints' thread did, within half a minute.
+    /// The next thing the checkpoints' thread did, within half a minute,
+    /// but for the files kept ahead of a message.
     fn next(turns: &mut Turns) -> Done {
         let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
-            if let Some(done) = turns.take().into_iter().next() {
+            if let Some(done) = turns.take().into_iter().find(|done| !matches!(done, Done::Ahead { .. })) {
                 return done;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -433,7 +465,7 @@ mod tests {
         let socket = lab.dir.with_extension("sock");
         let _core = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let mut turns = Turns::new("c31", lab.dir.to_str().unwrap());
-        turns.began("t1");
+        turns.began_as_kept("t1");
         let Done::Turn { checkpoint, .. } = next(&mut turns) else { panic!("no checkpoint") };
         let before = checkpoint.str("before").unwrap().to_owned();
         lab.write("src/a.rs", "fn a() { by the turn }\n");
@@ -474,7 +506,7 @@ mod tests {
         let socket = lab.dir.with_extension("sock");
         core(&socket, listed, told(&folder));
         let mut turns = Turns::new("c32", &folder);
-        turns.began("t1");
+        turns.began_as_kept("t1");
         let Done::Turn { checkpoint, .. } = next(&mut turns) else { panic!("no checkpoint") };
         let before = checkpoint.str("before").unwrap().to_owned();
         lab.write("src/a.rs", "fn a() { by the turn }\n");

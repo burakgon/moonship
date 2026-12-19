@@ -361,7 +361,9 @@ impl Claude {
 
     pub(super) fn shell_wake(&self) -> Option<Instant> {
         let shell = self.parity.shell.as_ref()?;
-        Some((shell.began + SHELL_TIME).min(shell.process.closed().map_or(Instant::now() + Duration::from_millis(250), |_| Instant::now() + Duration::from_millis(20))))
+        let look = shell.process.closed().map_or(Instant::now() + Duration::from_millis(250), |_| Instant::now() + Duration::from_millis(20));
+        // Once stopped, only its going is waited for.
+        Some(if shell.stopped { look } else { look.min(shell.began + SHELL_TIME) })
     }
 
     /// Ends the line run now once it is gone: its step says how, and what
