@@ -79,6 +79,9 @@ impl Find {
     }
 
     pub fn status(&self) -> String {
+        if !self.open {
+            return String::new();
+        }
         match (self.field.value.is_empty(), self.hits.len()) {
             (true, _) => String::new(),
             (_, 0) if self.partly => "Searching…".into(),

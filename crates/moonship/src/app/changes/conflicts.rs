@@ -90,6 +90,7 @@ fn marker(line: &str, mark: char) -> bool {
 
 /// A file's text cut into what both agree on and its blocks. A block that
 /// does not end, or a line that only looks like a marker, is left as text.
+#[cfg(test)]
 pub(super) fn parse(text: &str) -> Vec<Segment> {
     parse_ends(text, (false, false))
 }
@@ -350,6 +351,10 @@ impl Merge {
     /// Reads a file's text as it is in the folder.
     fn read(&mut self, view: View, connection: &Connection, home: &Home, at: usize) {
         let Some(file) = self.files.get_mut(at) else { return };
+        // A file settled keeps its blocks as they were resolved, to count.
+        if file.told.settled.is_some() && matches!(file.read, Read::Text { .. }) {
+            return;
+        }
         if file.told.kind != Kind::BothChanged || file.told.settled.is_some() {
             file.read = Read::Not("");
             return;
@@ -694,8 +699,10 @@ impl Merge {
             d.button(Action::Continue, "continue", at(right, width), &self.told.continues, None, None, Look::Primary);
             return;
         }
-        let agent = self.told.agent.as_deref().unwrap_or("the agent");
-        let ask = format!("Ask {agent} to resolve the rest");
+        let ask = match self.told.agent.as_deref() {
+            Some(agent) => format!("Ask {agent} to resolve the rest"),
+            None => "Ask an agent to resolve the rest".to_owned(),
+        };
         let width = look::button_wide(&ask, true, d.p.scale);
         right -= width;
         d.button(Action::AskAgent, "ask", at(right, width), &ask, Some(Icon::Agent), None, Look::Plain);
@@ -749,7 +756,7 @@ impl Merge {
             }
             y += d.px(10.);
         }
-        if let Some(clean) = self.clean {
+        if let Some(clean) = self.clean.filter(|clean| *clean > 0) {
             let words = if clean == 1 { "Merged without a conflict: 1 file.".to_owned() } else { format!("Merged without a conflict: {clean} files.") };
             let rect = Rect { x: list.x + d.px(12.), y: y + d.px(4.), width: list.width - d.px(24.), height: d.px(18.) };
             d.p.text(rect, &words, Style::Message, Align::Start, c.tertiary);
@@ -769,7 +776,8 @@ impl Merge {
             let rect = Rect { x: body.x, y, width: body.width, height: d.px(44.) };
             d.p.fill(rect, 8., tint(c.status[3], 0x14));
             look::edge(&mut d.p, rect, 8., tint(c.status[3], 0x40));
-            let words = format!("Every conflict has a result. {} to commit it.", self.told.continues);
+            let operation = self.told.continues.strip_prefix("Continue ").unwrap_or("operation");
+            let words = format!("Every conflict has a result. Continue the {operation} to commit it.");
             d.p.text(Rect { x: rect.x + d.px(14.), width: rect.width - d.px(28.), ..rect }, &words, Style::Message, Align::Start, c.label);
             d.say(format_args!("merge done"), rect, &words);
             y += d.px(54.);

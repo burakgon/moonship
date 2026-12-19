@@ -439,7 +439,7 @@ pub(super) fn key(list: &List, file: &File) -> [u8; 32] {
     sys::sha256(&w.finish())
 }
 
-fn encode(reply: Result<Answer>) -> Vec<u8> {
+pub(super) fn encode(reply: Result<Answer>) -> Vec<u8> {
     let mut w = Writer::default();
     match reply {
         Err(reason) => {
@@ -480,7 +480,7 @@ fn encode(reply: Result<Answer>) -> Vec<u8> {
     }
     w.finish()
 }
-fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
+pub(super) fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
     let mut r = Reader(bytes);
     let answer = match r.u8()? {
         0 => {

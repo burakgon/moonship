@@ -1,7 +1,7 @@
 //! Where everything of the page goes. One pass draws it, tells where a
 //! press lands and says it in words, so that the three never differ.
 use super::{
-    Action, Changes, Kind, Spot,
+    Action, Changes, Kind, Relaxed, SHAPE, Spot, review,
     diff::{Diff, Row},
     find::Hit,
     gaps::Who,
@@ -220,6 +220,29 @@ pub(super) fn cut(style: Style, text: &str, room: f64) -> String {
     let keep = |count: usize| format!("{}…{}", parts[..count.div_ceil(2)].concat(), parts[parts.len() - count / 2..].concat());
     let most = (0..parts.len()).collect::<Vec<_>>().partition_point(|&count| style.wide(&keep(count)) <= room);
     if most == 0 { String::new() } else { keep(most - 1) }
+}
+
+/// How many lines no change touched stand before the change whose head is
+/// line `at`: from the file's top, or from the change before.
+fn unchanged(diff: &Diff, at: usize) -> Option<usize> {
+    // "@@ -40,6 +40,9 @@": where the old side's lines begin, and how many.
+    let old = |at: usize| -> Option<(usize, usize)> {
+        let range = diff.lines.get(at)?.text.strip_prefix("@@ -")?.split(' ').next()?;
+        let mut parts = range.split(',');
+        let start: usize = parts.next()?.parse().ok()?;
+        let count: usize = parts.next().map_or(Some(1), |count| count.parse().ok())?;
+        Some((start, count))
+    };
+    let (start, _) = old(at)?;
+    let which = diff.hunks.iter().position(|&hunk| hunk == at)?;
+    let after = match which.checked_sub(1).and_then(|before| diff.hunks.get(before)) {
+        Some(&before) => {
+            let (from, count) = old(before)?;
+            from + count
+        }
+        None => 1,
+    };
+    start.checked_sub(after).filter(|n| *n > 0)
 }
 
 /// The letter a file's status is told by, and its ink.
@@ -460,7 +483,7 @@ impl Changes {
         }
         // What the diff is of, in a chip that opens the others there are.
         let title = visible(&self.source_title());
-        let most = ((right - x) / 3).max(c.px(90.));
+        let most = ((right - x) / 2).max(c.px(90.));
         let label = cut(Style::Message, &title, f64::from(most - c.px(52.)).max(20.) / c.p.scale);
         let icon = match &self.source {
             _ if self.given.is_some() => Icon::PullRequest,
@@ -519,7 +542,7 @@ impl Changes {
         let chrome = c.theme.chrome;
         let typing = keys && self.find.typing;
         let state = State { focus: typing, ..State::REST };
-        let typed = !self.find.field.value.is_empty() || !self.find.field.composing.is_empty();
+        let typed = self.find.open && (!self.find.field.value.is_empty() || !self.find.field.composing.is_empty());
         let text = look::search(&mut c.p, field, "Find in all files", typed, primary("⌘F"), state, c.theme);
         let status = self.find.status();
         let width = if status.is_empty() { 0 } else { c.wide(Style::Message, &status) };
@@ -591,6 +614,7 @@ impl Changes {
                 Piece::Pictures(at) => {
                     if let Load::Pictures(pair) = &section.load {
                         self.pictures(c, at, pair, rect);
+                        c.p.marks.push(Mark::Clip(Some(code)));
                     }
                 }
                 Piece::Gap(at, which) => {
@@ -825,7 +849,8 @@ impl Changes {
         }
         let shift = if g.room.wrap { 0 } else { (self.left * g.scale).round() as i32 };
         let text_x = body.x - shift;
-        let clip = Rect { x: body.x, width: (end(band) - body.x).max(0), y: band.y.max(g.code.y), height: (bottom(band).min(bottom(g.code)) - band.y.max(g.code.y)).max(0) };
+        let from = if line.kind == Kind::Hunk { band.x } else { body.x };
+        let clip = Rect { x: from, width: (end(band) - from).max(0), y: band.y.max(g.code.y), height: (bottom(band).min(bottom(g.code)) - band.y.max(g.code.y)).max(0) };
         c.p.marks.push(Mark::Clip(Some(clip)));
         if let Some(Some(range)) = section.display.emphasis.get(row.line) {
             let (from, to) = (row.from.max(range.start), row.to.min(range.end));
@@ -844,7 +869,23 @@ impl Changes {
                     let words = line.text.split(" @@").next().map(|head| format!("{head} @@")).unwrap_or_default();
                     let heading = line.heading();
                     let shown = if heading.is_empty() { words.clone() } else { format!("{words} {heading}") };
-                    c.p.text(Rect { x: band.x + c.px(10.), width: band.width, ..band }, &shown, Style::Diff, Align::Start, [0x6f, 0x8f, 0xd8]);
+                    let mut x = band.x + c.px(10.);
+                    // The lines between this change and the one before,
+                    // which a press shows with the whole file.
+                    if let Some(unchanged) = unchanged(diff, row.line).filter(|_| SHAPE.load(Relaxed) & review::WHOLE == 0 && !self.plain && self.given.is_none()) {
+                        let words = if unchanged == 1 { "1 unchanged line".to_owned() } else { format!("{unchanged} unchanged lines") };
+                        let width = c.wide(Style::Message, &words) + c.px(26.);
+                        let part = Rect { x: band.x + c.px(4.), width, ..band };
+                        if c.hover_is(Action::Unfold) {
+                            c.p.fill(c.p.inset(part, 0., 2.), 5., c.theme.over());
+                        }
+                        c.p.sized(Rect { x: part.x + c.px(4.), width: c.px(14.), ..part }, Icon::Down, 11., chrome.secondary);
+                        c.p.text(Rect { x: part.x + c.px(20.), width: width - c.px(20.), ..part }, &words, Style::Message, Align::Start, chrome.secondary);
+                        c.say(format_args!("change unfold {at} {}", row.line), part, &words);
+                        c.hit(Action::Unfold, part);
+                        x = part.x + width + c.px(10.);
+                    }
+                    c.p.text(Rect { x, width: end(band) - x, ..band }, &shown, Style::Diff, Align::Start, [0x6f, 0x8f, 0xd8]);
                 }
             }
             Kind::Info => c.p.text(Rect { x: text_x, width: body.width + shift, ..body }, line.text.trim_start_matches("\\ "), Style::Message, Align::Start, chrome.tertiary),

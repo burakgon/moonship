@@ -100,6 +100,8 @@ enum Action {
     Viewed(usize),
     /// A gap the filler draws: the file, and which of its gaps.
     Gap(usize, usize),
+    /// "N unchanged lines" between two changes: the whole file.
+    Unfold,
 }
 
 /// What a review shows: a file as it differs from the last commit, or what a
@@ -1193,6 +1195,7 @@ impl Changes {
                 let done = !text.is_empty() && view.set_pasteboard_text(&text).is_ok();
                 self.told(view, if done { "Copied" } else { "Nothing to copy yet" });
             }
+            Unfold => return self.take_offer(view, Offer::Whole),
             More | Body | Sources | Gap(..) => {}
             Discard(all) => {
                 let files: Vec<String> = match all {

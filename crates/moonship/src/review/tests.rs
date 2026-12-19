@@ -471,3 +471,34 @@ fn a_turns_own_changes_come_between_its_two_trees_and_the_call_travels_whole() {
     let gone = Trees::of(&"1".repeat(40), &after).unwrap();
     assert_eq!(transport::perform(&repo.0, Call::list(4, "/w").turn(gone)).err(), Some(history::MISSING));
 }
+
+/// Since 0.31 a saved workspace's file is asked for its picture, its text
+/// and a write of it: each goes over the wire as it was made, and its
+/// answer is read back as sent. A Terminal's folder is never asked so.
+#[test]
+fn the_asks_of_a_chosen_file_go_over_the_wire_whole() {
+    use crate::review::transport::Ask;
+    let repo = Repo::new();
+    repo.save("a", "one\n");
+    let here = Call::workspace("00112233445566778899aabbccddeeff").unwrap();
+    let Ok(Answer::Files(list)) = transport::perform(&repo.0, here.clone()) else { panic!() };
+    let chosen = here.select(&list, &list.files[0]);
+    let sent = |call: Call| crate::wire::Request::decode(&crate::wire::Request::Review(call).encode()[4..]);
+    for ask in [Ask::Picture { after: false }, Ask::Picture { after: true }, Ask::Text, Ask::Write { revision: [7; 32], text: "two\n".into() }] {
+        let call = chosen.clone().asking(ask);
+        assert_eq!(sent(call.clone()), Some(crate::wire::Request::Review(call)));
+    }
+    // A commit's file has no text to write.
+    let commit = Call::workspace("00112233445566778899aabbccddeeff").unwrap().compare([1; 32]).select(&list, &list.files[0]);
+    assert_eq!(sent(commit.asking(Ask::Text)), None);
+    let terminal = Call::list(4, "/w").select(&list, &list.files[0]).asking(Ask::Text);
+    assert_eq!(sent(terminal), None);
+    // Its answers come back as they were sent.
+    let text = || Answer::Text(transport::Text { text: "two\n".into(), revision: [3; 32], open_ends: (true, false) });
+    let back = transport::decode(&transport::encode(Ok(text()))[4..], &chosen.clone().asking(Ask::Text));
+    assert_eq!(back, Some(Ok(text())));
+    let picture = || Answer::Picture(vec![0x89, b'P', b'N', b'G']);
+    assert_eq!(transport::decode(&transport::encode(Ok(picture()))[4..], &chosen.clone().asking(Ask::Picture { after: true })), Some(Ok(picture())));
+    // A patch is no picture.
+    assert_eq!(transport::decode(&transport::encode(Ok(Answer::Picture(vec![1])))[4..], &chosen), None);
+}

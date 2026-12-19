@@ -15,7 +15,7 @@ pub(super) const MORE: f64 = 26.;
 pub(super) const SAY: f64 = 44.;
 pub(super) const PICTURES: f64 = 196.;
 /// Of an added or deleted file, the lines shown before "N more lines".
-pub(super) const FIRST_LINES: usize = 40;
+pub(super) const FIRST_LINES: usize = 20;
 /// How many files, and how many bytes of their patches, are read before
 /// any is asked for; the others are read as they come in sight.
 const EAGER_FILES: usize = 400;

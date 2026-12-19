@@ -138,6 +138,12 @@ impl Changes {
                 match Command::numbered(*number) {
                     Some(Command::CloseTerminal) => return Outcome::Close,
                     Some(Command::Find | Command::UseSelectionForFind) => Some(Action::Find),
+                    Some(Command::NextChange) => Some(Action::NextChange),
+                    Some(Command::PreviousChange) => Some(Action::PreviousChange),
+                    Some(Command::WordWrap) => {
+                        let _ = self.take_offer(view, super::Offer::Wrap);
+                        None
+                    }
                     Some(Command::FindNext) if self.find.open => Some(Action::NextMatch),
                     Some(Command::FindPrevious) if self.find.open => Some(Action::PrevMatch),
                     Some(Command::SelectAll) => {
