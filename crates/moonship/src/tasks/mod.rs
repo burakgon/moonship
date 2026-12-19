@@ -23,8 +23,8 @@ pub const HELP: &str = r#"moonship tasks: words said to an agent on a clock, her
   show ID                               one task, with its next three runs
   history ID                            its runs, newest first
   when WHEN                             a schedule in words, with its next three runs
-  add NAME --when WHEN --words TEXT|- (--project FOLDER [--branch BRANCH] | --conversation AGENT ID)
-      [--profile PROFILE] [--model MODEL [--effort LEVEL]] [--may ask|edits|auto|full|plan]
+  add NAME --when WHEN --words TEXT|- (--project FOLDER [--branch BRANCH] [--profile PROFILE]
+      [--model MODEL [--effort LEVEL]] [--may ask|edits|auto|full|plan] | --conversation AGENT ID)
       [--check COMMAND] [--limit MINUTES] [--overlap skip|queue|stop] [--catch-up] [--file PATH]...
                                         make a task; it is on at once
   edit ID [the options of add, and --name NAME, --no-catch-up, --no-check, --no-files]
@@ -39,13 +39,24 @@ weekdays 09:00, weekly mon,wed,fri 09:00, monthly 15 09:00, cron "0 9 * * 1-5";
 each time on this computer's clock. ID may be the first 8 letters of one.
 --may says what the agent may do while nobody watches: ask (the default)
 asks before it edits a file or runs a command, and the run waits for you.
-A program in a Terminal may make a task that asks first at most, with no
-check; it waits switched off until a person switches it on in the App. It
-may not run, stop, switch, change, copy or remove a task a person made.
+In a conversation a run adds its words as a waiting message of its own and
+they go as if you had typed them then, with that conversation's mode,
+model and effort.
+A program in a Terminal may make a task that asks first at most, in a
+workspace of its own and with no check; it waits switched off until a
+person switches it on in the App. It may not run, stop, switch, change,
+copy or remove a task a person made.
 Commands return JSON."#;
 
 /// What a computer of an earlier version answers.
 pub const OLDER: &str = "Update Moonship on that computer to use Scheduled Tasks there.";
+
+/// What this computer's Core of an earlier version means for its tasks.
+pub const EARLIER: &str = "This computer's Moonship is still an earlier version: restart it to use scheduled tasks.";
+
+/// Why a program's task is never one in a conversation: a program's is held
+/// to Ask First, and a conversation's mode is the person's.
+pub const PROGRAMS_OWN: &str = "A program's task runs in a workspace of its own.";
 
 /// `moonship tasks …` on the command line.
 pub fn command(args: &[&str]) -> Result<(), String> {
@@ -107,20 +118,41 @@ pub enum Caller {
 
 /// Who asks over `core`: its Core tells whether the caller is in one of its
 /// Terminals, and which agent is at work there. `program` is a caller's
-/// own word that it speaks for one, as a Bridge passes it on.
-pub fn caller(core: &mut UnixStream, program: bool) -> Caller {
-    let told = crate::projects::access(core, "tasks-access").ok().and_then(|text| J::parse(&text));
+/// own word that it speaks for one, as a Bridge passes it on. A Core of
+/// before 0.29 tells nothing: its computer is to be restarted first.
+pub fn caller(core: &mut UnixStream, program: bool) -> Result<Caller, String> {
+    let told = match crate::projects::access(core, "tasks-access") {
+        Err(why) if why == crate::projects::UNKNOWN => return Err(EARLIER.into()),
+        told => told.ok().and_then(|text| J::parse(&text)),
+    };
     if !program && told.as_ref().is_some_and(|t| t.flag("person")) {
-        return Caller::Person;
+        return Ok(Caller::Person);
     }
     // A Core that cannot tell is taken to speak for a program.
     let terminal = told.as_ref().and_then(|t| t.num("terminal")).filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
     let agent = told.as_ref().and_then(|t| t.str("agent")).filter(|a| !a.is_empty() && a.len() <= 40 && !a.chars().any(char::is_control)).map(str::to_owned);
-    Caller::Program(match (agent, terminal) {
+    Ok(Caller::Program(match (agent, terminal) {
         (Some(agent), Some(terminal)) => format!("{agent} in Terminal {terminal}"),
         (None, Some(terminal)) => format!("A program in Terminal {terminal}"),
         _ => "A program in a Terminal".into(),
-    })
+    }))
+}
+
+/// Whether this computer's Core runs the scheduled tasks: none where it
+/// cannot tell, and why not where it does not, in a sentence.
+pub fn clock(core: &mut UnixStream) -> Option<Result<(), String>> {
+    match crate::projects::access(core, "tasks-clock") {
+        Err(why) if why == crate::projects::UNKNOWN => Some(Err(EARLIER.into())),
+        Err(_) => None,
+        Ok(text) => {
+            let told = J::parse(&text)?;
+            if told.flag("clock") {
+                return Some(Ok(()));
+            }
+            let why = told.str("why").filter(|w| !w.is_empty()).unwrap_or("it does not say why");
+            Some(Err(format!("This computer's Moonship does not run scheduled tasks: {}", why.chars().take(400).collect::<String>())))
+        }
+    }
 }
 
 /// A `["tasks", …]` request on the computer the tasks are on: from its
@@ -132,11 +164,11 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
     let caller = |core: &mut UnixStream| caller(core, program);
     let now = run::now();
     match args.as_slice() {
-        ["list"] => Ok(list(now)),
+        ["list"] => Ok(list(&mut core, now)),
         ["show", id] => {
             let book = store::read();
             let task = book.find(id).ok_or_else(|| no_task(id))?;
-            let mut j = told(task, now);
+            let mut j = told(task, now, &plain(&mut core));
             j.set("nextRuns", J::Arr(schedule::next_words(&task.when, &Local, task_after(task), now, 3).into_iter().map(J::from).collect()));
             Ok(J::obj().with("version", 1u64).with("task", j).text())
         }
@@ -156,8 +188,10 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
             let next: Vec<J> = schedule::next_words(&when, &Local, after, now, 3).into_iter().map(J::from).collect();
             Ok(J::obj().with("version", 1u64).with("words", when.words(&Local, now)).with("line", when.line()).with("next", J::Arr(next)).text())
         }
+        // What a conversation has now, as a run there would meet it.
+        ["conversation", agent, id] => Ok(run::conversation_now(&mut core, agent, id)),
         ["add", name, options @ ..] => {
-            let caller = caller(&mut core);
+            let caller = caller(&mut core)?;
             let mut task = Task::new(crate::chat::journal_id(), now);
             task.name = name.trim().chars().take(100).collect();
             if let Caller::Program(by) = &caller {
@@ -185,10 +219,10 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
                 let body = format!("“{}”, {}. Switch it on in Scheduled Tasks to let it run.", task.name, task.when.words(&Local, now));
                 tell::notify(&format!("Made by {}", made_by(&task.by)), &body, 0, &task.id);
             }
-            Ok(J::obj().with("version", 1u64).with("task", told(&task, now)).text())
+            Ok(J::obj().with("version", 1u64).with("task", told(&task, now, &plain(&mut core))).text())
         }
         ["edit", id, options @ ..] => {
-            let caller = caller(&mut core);
+            let caller = caller(&mut core)?;
             // A form says what it was opened on: one changed meanwhile is
             // not written over with what it showed.
             let (seen, options) = match options {
@@ -216,10 +250,17 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
                 *slot = task.clone();
             }
             locked.save()?;
-            Ok(J::obj().with("version", 1u64).with("task", told(&task, now)).text())
+            drop(locked);
+            Ok(J::obj().with("version", 1u64).with("task", told(&task, now, &plain(&mut core))).text())
         }
         [verb @ ("run" | "stop" | "pause" | "resume" | "remove" | "duplicate"), id] => {
-            let caller = caller(&mut core);
+            let caller = caller(&mut core)?;
+            // A Run Now where no clock runs would wait for one for ever.
+            if *verb == "run"
+                && let Some(Err(why)) = clock(&mut core)
+            {
+                return Err(why);
+            }
             let mut locked = store::lock()?;
             let task = locked.book.find(id).cloned().ok_or_else(|| no_task(id))?;
             let program = matches!(caller, Caller::Program(_));
@@ -267,7 +308,8 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
                     copy.files = keep_files(&copy.id, &paths, &[])?;
                     locked.book.tasks.push(copy.clone());
                     locked.save()?;
-                    return Ok(J::obj().with("version", 1u64).with("task", told(&copy, now)).text());
+                    drop(locked);
+                    return Ok(J::obj().with("version", 1u64).with("task", told(&copy, now, &plain(&mut core))).text());
                 }
                 _ => {
                     if run::running(&task.id) {
@@ -281,7 +323,8 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
             }
             locked.save()?;
             let task = locked.book.find(&task.id).cloned().unwrap_or(task);
-            Ok(J::obj().with("version", 1u64).with("task", told(&task, now)).text())
+            drop(locked);
+            Ok(J::obj().with("version", 1u64).with("task", told(&task, now, &plain(&mut core))).text())
         }
         _ => Err("Use moonship tasks help.".into()),
     }
@@ -319,7 +362,12 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
     let mut at = options.iter().copied();
     let mut project: Option<String> = None;
     let mut branch: Option<String> = None;
+    // What only a workspace of its own is given.
+    let mut own: Vec<&str> = Vec::new();
     while let Some(option) = at.next() {
+        if matches!(option, "--profile" | "--model" | "--effort" | "--may") {
+            own.push(option);
+        }
         let mut value = || at.next().ok_or_else(|| format!("{option} needs a value."));
         match option {
             "--name" => task.name = value()?.trim().chars().take(100).collect(),
@@ -345,7 +393,7 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
                 let all = J::parse(&all).ok_or(crate::projects::UPDATE)?;
                 let found = all.arr("conversations").iter().find(|c| c.str("agent") == Some(agent.as_str()) && c.str("id") == Some(id.as_str())).ok_or_else(|| format!("There is no conversation {id} of {agent} here."))?;
                 if !found.flag("chat") {
-                    return Err(format!("A conversation of {agent} cannot go on as a chat here, so a task cannot say what its agent may do."));
+                    return Err(format!("A conversation of {agent} cannot go on as a chat here, so a task cannot add a message to it."));
                 }
                 task.place = Place::Conversation { agent, id, folder: found.str("folder").unwrap_or_default().to_owned(), title: found.str("title").unwrap_or_default().chars().take(200).collect() };
                 task.profile = found.str("profile").unwrap_or_default().to_owned();
@@ -380,6 +428,13 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
     } else if let (Some(new), Place::New { branch, .. }) = (branch, &mut task.place) {
         *branch = new;
     }
+    // In a conversation it runs with what that conversation has.
+    if let Place::Conversation { .. } = task.place {
+        if let Some(option) = own.first() {
+            return Err(format!("A task in a conversation runs with what that conversation has, so {option} is for a task with a workspace of its own."));
+        }
+        (task.model, task.effort, task.may) = (String::new(), String::new(), May::Ask);
+    }
     if task.words.trim().is_empty() {
         return Err("Say what the agent is to do: --words TEXT.".into());
     }
@@ -401,21 +456,95 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
     Ok(files)
 }
 
-/// What a profile's own arguments and variables let its agent do beyond
-/// its mode, asked of the profile as it is now: at each run too.
-pub fn widens(profile: &str) -> Option<String> {
+/// Why a task that may do `may` cannot run with the profile as it is now,
+/// read anew: at each run too, as its agent starts. None for Full Access.
+pub fn barred(profile: &str, may: May) -> Option<String> {
+    if may == May::Full {
+        return None;
+    }
     let profiles = crate::profiles::read();
     let found = profiles.list.iter().find(|p| p.id() == profile)?;
-    let words = crate::settings::words(&found.arguments).unwrap_or_default();
-    let kept = crate::profiles::chat_words(found.agent, &words);
-    let mut wide: Vec<String> = kept.iter().map(|w| w.split_once('=').map_or(w.as_str(), |(flag, _)| flag)).filter(|w| WIDE.contains(w)).map(str::to_owned).collect();
-    // A profile whose arguments cannot be read is taken for one that widens.
-    if !found.arguments.trim().is_empty() && crate::settings::words(&found.arguments).is_none() {
-        wide.push("its arguments".into());
-    }
     let variables = crate::settings::words(&found.environment).unwrap_or_default();
-    wide.extend(variables.iter().filter_map(|w| w.split_once('=').map(|(name, _)| name)).filter(|name| widening_variable(name)).map(str::to_owned));
-    (!wide.is_empty()).then(|| wide.join(" "))
+    let names: Vec<&str> = variables.iter().filter_map(|w| w.split_once('=').map(|(name, _)| name)).collect();
+    barred_by(found.agent, &found.arguments, &names, may)
+}
+
+/// Why a task that may do `may` cannot run with a profile of these
+/// arguments, as written, and these variables, by name: an argument
+/// Moonship cannot vouch for, or a variable that may let it do more.
+pub fn barred_by(agent: crate::agents::Agent, arguments: &str, variables: &[&str], may: May) -> Option<String> {
+    if may == May::Full {
+        return None;
+    }
+    let task = match may {
+        May::Plan => "a task that only plans",
+        May::Ask => "a task that asks first",
+        May::Edits => "a task that only accepts edits",
+        _ => "a task on Auto",
+    };
+    let what = match crate::settings::words(arguments) {
+        // A profile whose arguments cannot be read is never vouched for.
+        None => Some("arguments it cannot read".to_owned()),
+        Some(words) => unvouched(agent, &crate::profiles::chat_words(agent, &words)),
+    };
+    if let Some(what) = what {
+        return Some(format!("This profile starts its agent with {what}, which Moonship cannot vouch for in {task}: choose Full Access or another profile."));
+    }
+    let wide: Vec<&str> = variables.iter().copied().filter(|name| widening_variable(name)).collect();
+    (!wide.is_empty()).then(|| format!("This profile gives its agent {}, which Moonship cannot vouch for in {task}: choose Full Access or another profile.", wide.join(", ")))
+}
+
+/// Of the words its chat starts an agent with, the first that is not known
+/// to leave what it may do as its mode says: none where all are.
+fn unvouched(agent: crate::agents::Agent, words: &[String]) -> Option<String> {
+    /// Each with how many words follow it: one, or all up to the next
+    /// option, or one where the next is no option.
+    enum Takes {
+        None,
+        One,
+        All,
+        Maybe,
+    }
+    const CLAUDE: [(&str, Takes); 14] = [
+        ("--model", Takes::One),
+        ("--fallback-model", Takes::One),
+        ("--append-system-prompt", Takes::One),
+        ("--system-prompt", Takes::One),
+        ("--append-system-prompt-file", Takes::One),
+        ("--system-prompt-file", Takes::One),
+        ("--disallowedTools", Takes::All),
+        ("--disallowed-tools", Takes::All),
+        ("--max-turns", Takes::One),
+        ("--max-budget-usd", Takes::One),
+        ("--strict-mcp-config", Takes::None),
+        ("--verbose", Takes::None),
+        ("--debug", Takes::Maybe),
+        ("--effort", Takes::One),
+    ];
+    let known: &[(&str, Takes)] = match agent {
+        crate::agents::Agent::Claude => &CLAUDE,
+        _ => &[],
+    };
+    let mut at = words.iter().peekable();
+    while let Some(word) = at.next() {
+        let (flag, valued) = word.split_once('=').map_or((word.as_str(), false), |(flag, _)| (flag, true));
+        let Some((_, takes)) = known.iter().find(|(name, _)| *name == flag).filter(|_| word.starts_with("--")) else {
+            return Some(word.chars().take(60).collect());
+        };
+        let option = |w: &&String| w.starts_with('-');
+        match takes {
+            _ if valued => {}
+            Takes::None => {}
+            Takes::One => {
+                at.next();
+            }
+            Takes::Maybe => {
+                at.next_if(|w| !option(w));
+            }
+            Takes::All => while at.next_if(|w| !option(w)).is_some() {},
+        }
+    }
+    None
 }
 
 /// Whether a variable of a profile may let its agent do more: one that
@@ -481,14 +610,17 @@ fn allowed(task: &Task, caller: &Caller, before: Option<&Task>) -> Result<(), St
     if before.is_some_and(|b| b.by.is_empty()) {
         return Err("A program in a Terminal cannot change a task a person made. Change it in the App.".into());
     }
+    if let Place::Conversation { .. } = task.place {
+        return Err(PROGRAMS_OWN.into());
+    }
     if task.may.rank() > May::Ask.rank() {
         return Err("A program in a Terminal may make a task whose agent asks first at most. Let it do more in the App.".into());
     }
     if !task.check.is_empty() {
         return Err("A program in a Terminal cannot give a task a check. Add one in the App.".into());
     }
-    if let Some(wide) = widens(if task.profile.is_empty() { "claude" } else { &task.profile }) {
-        return Err(format!("This profile lets its agent do more without asking ({wide}). A program in a Terminal cannot make a task with it."));
+    if let Some(why) = barred(if task.profile.is_empty() { "claude" } else { &task.profile }, task.may) {
+        return Err(format!("{why} A program in a Terminal cannot make a task with it."));
     }
     Ok(())
 }
@@ -505,16 +637,52 @@ fn keep_files(task: &str, paths: &[std::path::PathBuf], kept: &[String]) -> Resu
     Ok(names)
 }
 
-/// Every task, with what the page and the command line show of each.
-pub fn list(now: i64) -> String {
+/// Every task, with what the page and the command line show of each; and,
+/// added at the end, whether this computer's Core runs them (`clock`, and
+/// `clockWhy` where it does not) and why its tasks file is not read
+/// (`unreadable`).
+pub fn list(core: &mut UnixStream, now: i64) -> String {
+    let clock = clock(core);
+    // A Run Now asked where no clock runs is let go, so that it waits for
+    // nothing.
+    if let Some(Err(why)) = &clock
+        && store::read().tasks.iter().any(|t| t.now != 0)
+        && let Ok(mut locked) = store::lock()
+    {
+        for task in &mut locked.book.tasks {
+            task.now = 0;
+        }
+        let _ = locked.save();
+        eprintln!("moonship: a Run Now was let go: {why}");
+    }
     let book = store::read();
-    let tasks: Vec<J> = book.tasks.iter().map(|t| told(t, now)).collect();
+    let plain = plain(core);
+    let tasks: Vec<J> = book.tasks.iter().map(|t| told(t, now, &plain)).collect();
     let zone = crate::sys::utc_offset(now).unwrap_or(0);
-    J::obj().with("version", 1u64).with("now", now as f64).with("zone", zone as f64).with("tasks", J::Arr(tasks)).text()
+    let mut j = J::obj().with("version", 1u64).with("now", now as f64).with("zone", zone as f64).with("tasks", J::Arr(tasks));
+    match clock {
+        Some(Ok(())) => j.set("clock", true),
+        Some(Err(why)) => {
+            j.set("clock", false);
+            j.set("clockWhy", why);
+        }
+        None => {}
+    }
+    if let Some(why) = book.unread() {
+        j.set("unreadable", why);
+    }
+    j.text()
+}
+
+/// The projects of this computer whose folder is in no Git repository, as
+/// its Core tells: a run there makes no worktree of its own.
+fn plain(core: &mut UnixStream) -> Vec<String> {
+    let Some(list) = core.try_clone().ok().and_then(|stream| crate::projects::run(stream, false, &["list"]).ok()).and_then(|text| J::parse(&text)) else { return Vec::new() };
+    list.arr("workspaces").iter().filter(|w| w.str("root").is_some() && w.str("root") == w.str("folder") && !w.flag("git")).filter_map(|w| w.str("root")).map(str::to_owned).collect()
 }
 
 /// A task as it is told: as kept, and its times in words of this computer.
-fn told(task: &Task, now: i64) -> J {
+fn told(task: &Task, now: i64, plain: &[String]) -> J {
     let mut j = task.json();
     let next = task.next(&Local);
     j.set("next", next.map_or(J::Null, |t| J::from(t as f64)));
@@ -531,15 +699,17 @@ fn told(task: &Task, now: i64) -> J {
     if let Some(last) = store::history(&task.id).last() {
         j.set("last", run_told(last, now));
     }
-    if let Some(wide) = widens(if task.profile.is_empty() { "claude" } else { &task.profile }) {
-        j.set("widens", wide);
+    if let Place::New { .. } = task.place
+        && let Some(why) = barred(if task.profile.is_empty() { "claude" } else { &task.profile }, task.may)
+    {
+        j.set("barred", why);
     }
     j.set("shape", shape_of(&task.when));
     j.set("filePaths", J::Arr(task.file_paths().iter().map(|p| J::from(p.to_string_lossy().into_owned())).collect()));
     j.set("edited", edited(task));
-    // Its runs work on the only copy there is.
+    // Its runs work on the only copy there is, as the run finds it.
     if let Place::New { folder, .. } = &task.place
-        && !std::path::Path::new(folder).ancestors().any(|dir| dir.join(".git").symlink_metadata().is_ok())
+        && plain.contains(folder)
     {
         j.set("notInGit", true);
     }
@@ -566,11 +736,6 @@ fn shape_of(when: &When) -> J {
     }
 }
 
-/// Of a profile's arguments, those that let its agent do more than its
-/// mode says, as the form warns of them: run without asking, with tools
-/// allowed, with settings, servers, plugins or folders of their own.
-pub const WIDE: [&str; 8] = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools", "--settings", "--add-dir", "--mcp-config", "--plugin-dir"];
-
 fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
@@ -586,4 +751,32 @@ fn run_told(run: &store::Run, now: i64) -> J {
         j.set("took", schedule::span(run.ended - run.began));
     }
     j
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::Agent;
+
+    #[test]
+    fn a_task_below_full_access_runs_only_with_profile_arguments_moonship_can_vouch_for() {
+        let barred = |agent: Agent, arguments: &str, variables: &[&str], may: May| barred_by(agent, arguments, variables, may);
+        // What leaves the agent's mode as it is.
+        for arguments in ["", "--fallback-model sonnet --max-turns 9", "--append-system-prompt 'Be brief.' --verbose", "--disallowedTools Bash Edit --debug api", "--max-budget-usd=2"] {
+            assert_eq!(barred(Agent::Claude, arguments, &[], May::Ask), None, "{arguments}");
+        }
+        // Anything else, named: a flag not on the list, a word of its own,
+        // arguments that cannot be read, and a variable that may widen.
+        let tools = barred(Agent::Claude, "--verbose --tools Bash", &[], May::Ask).unwrap_or_default();
+        assert!(tools.starts_with("This profile starts its agent with --tools, which Moonship cannot vouch for in a task that asks first"), "{tools}");
+        for (arguments, named) in [("--add-dir /", "--add-dir"), ("--max-turns 3 hello", "hello"), ("--debug-file=/tmp/x", "--debug-file=/tmp/x"), ("--settings '{}'", "--settings"), ("'open", "arguments it cannot read")] {
+            let why = barred(Agent::Claude, arguments, &[], May::Edits).unwrap_or_default();
+            assert!(why.contains(&format!("with {named},")), "{arguments}: {why}");
+        }
+        let variable = barred(Agent::Claude, "", &["CLAUDE_CODE_SKIP_PERMISSIONS", "LANG"], May::Plan).unwrap_or_default();
+        assert!(variable.contains("gives its agent CLAUDE_CODE_SKIP_PERMISSIONS,") && variable.contains("a task that only plans"), "{variable}");
+        // Full Access needs no vouching; a chat of Codex takes no arguments.
+        assert_eq!(barred(Agent::Claude, "--tools Bash", &[], May::Full), None);
+        assert_eq!(barred(Agent::Codex, "--dangerously-bypass-approvals-and-sandbox", &[], May::Ask), None);
+    }
 }

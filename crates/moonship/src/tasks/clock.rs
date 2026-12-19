@@ -15,6 +15,7 @@
 use super::schedule::{Local, When, Zone};
 use super::store::{self, End, Overlap, Run, Task};
 use std::collections::BTreeSet;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How late a run may start and still be on time.
@@ -33,8 +34,24 @@ const UNTAKEN: Duration = Duration::from_secs(120);
 /// The most missed times counted one by one.
 const COUNTED: usize = 1000;
 
+/// Why this Core runs no clock, said once it started; none where it runs
+/// one.
+static VERDICT: OnceLock<Option<String>> = OnceLock::new();
+
+/// Whether this Core runs the clock, as `tasks-clock` answers.
+pub fn told() -> String {
+    let j = crate::chat::js::J::obj();
+    match VERDICT.get() {
+        Some(None) => j.with("clock", true),
+        Some(Some(why)) => j.with("clock", false).with("why", why.as_str()),
+        None => j.with("clock", false).with("why", "its clock has not started. Restart Moonship to run them."),
+    }
+    .text()
+}
+
 /// Starts the clock where `rule` lets it; `MOONSHIP_TASKS_SETTLE` is the
-/// seconds it settles for, as a test wants it shorter.
+/// seconds it settles for, as a test wants it shorter. Where it does not,
+/// why is kept for the page and the log.
 pub fn start() {
     // Each by where it is, not by which variables are set: a program that
     // lost them is not the person's Core for it.
@@ -43,10 +60,12 @@ pub fn start() {
         (Some(path), Some(person)) => path != person,
         _ => true,
     };
-    match rule(std::env::var("MOONSHIP_TASKS_CLOCK").ok().as_deref(), runtime, restore) {
-        Ok(true) => {}
-        Ok(false) => return,
-        Err(why) => return eprintln!("moonship core: {why}"),
+    let verdict = rule(std::env::var("MOONSHIP_TASKS_CLOCK").ok().as_deref(), runtime, restore).err();
+    if let Some(why) = &verdict {
+        eprintln!("moonship core: scheduled tasks do not run here: {why}");
+    }
+    if VERDICT.set(verdict).is_err() || VERDICT.get().is_some_and(Option::is_some) {
+        return;
     }
     let settle = std::env::var("MOONSHIP_TASKS_SETTLE").ok().and_then(|s| s.parse().ok()).filter(|s| *s <= 300).map_or(SETTLE, Duration::from_secs);
     let _ = std::thread::Builder::new().name("tasks-clock".into()).spawn(move || {
@@ -65,14 +84,94 @@ pub fn start() {
 /// that wants a clock says `on` with a restore file of its own: a
 /// Core of a folder of its own beside the person's tasks would run them
 /// with nobody to see, so `on` is refused there. `runtime` and `restore`
-/// say whether each is the Core's own rather than the person's.
-fn rule(clock: Option<&str>, runtime: bool, restore: bool) -> Result<bool, &'static str> {
+/// say whether each is the Core's own rather than the person's. Why not,
+/// where it does not, with what to do.
+fn rule(clock: Option<&str>, runtime: bool, restore: bool) -> Result<(), String> {
+    let own = match (runtime, restore) {
+        (true, true) => "a runtime folder and a restore file",
+        (true, false) => "a runtime folder",
+        _ => "a restore file",
+    };
     match clock {
-        Some("off") => Ok(false),
-        Some("on") if runtime && !restore => Err("MOONSHIP_TASKS_CLOCK=on is refused: this Core has a runtime folder of its own and the person's restore file, so it would run their scheduled tasks. Give it a MOONSHIP_RESTORE of its own."),
-        Some("on") => Ok(true),
-        _ => Ok(!runtime && !restore),
+        Some("off") => Err("it was started with MOONSHIP_TASKS_CLOCK=off. Start it without that to run them.".into()),
+        Some("on") if runtime && !restore => Err("it was started with MOONSHIP_TASKS_CLOCK=on, a runtime folder of its own and this account's restore file, so it would run the tasks with nobody to see. Give it a MOONSHIP_RESTORE of its own, or start Moonship the usual way.".into()),
+        Some("on") => Ok(()),
+        _ if runtime || restore => Err(format!("it was started with {own} of its own, not this account's, as a test or another program starts it. Quit Moonship and start it the usual way to run them.")),
+        _ => Ok(()),
     }
+}
+
+/// The tokens this Core gave the runs it claimed, each taken once: none is
+/// on a disk, so that nothing written there starts a run, and a Core that
+/// restarts has none.
+struct Token {
+    task: String,
+    token: String,
+    slot: i64,
+    how: &'static str,
+    given: Instant,
+}
+
+static TOKENS: Mutex<Vec<Token>> = Mutex::new(Vec::new());
+
+fn tokens() -> std::sync::MutexGuard<'static, Vec<Token>> {
+    TOKENS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Gives a run of the task its token, at its time and as it comes, with a
+/// mark beside the task that the time waits for its run: the mark starts
+/// nothing, and tells a Core that restarted the time was missed.
+fn give(task: &str, slot: i64, how: &'static str) -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    super::run::mark(task, slot, how)?;
+    tokens().push(Token { task: task.to_owned(), token: token.clone(), slot, how, given: Instant::now() });
+    Ok(token)
+}
+
+/// Takes back a token given: its claim was not saved.
+fn take_back(task: &str, token: &str) {
+    let mut all = tokens();
+    if let Some(at) = all.iter().position(|t| t.task == task && t.token == token) {
+        let given = all.remove(at);
+        super::run::unmark(task, given.slot, given.how);
+    }
+}
+
+/// Takes the token of a run as it starts, once: its time and the way it
+/// came.
+pub fn take(task: &str, token: &str) -> Option<(i64, &'static str)> {
+    let mut all = tokens();
+    let at = all.iter().position(|t| t.task == task && t.token == token && t.given.elapsed() < UNTAKEN)?;
+    let given = all.remove(at);
+    super::run::unmark(task, given.slot, given.how);
+    Some((given.slot, given.how))
+}
+
+/// The times of the task whose runs never took their token: given too long
+/// ago, or marked by a Core before this one. Each is taken.
+fn untaken(task: &str) -> Vec<i64> {
+    let mut slots = Vec::new();
+    {
+        let mut all = tokens();
+        all.retain(|t| {
+            let old = t.task == task && t.given.elapsed() >= UNTAKEN;
+            if old {
+                super::run::unmark(task, t.slot, t.how);
+                slots.push(t.slot);
+            }
+            !old
+        });
+    }
+    let mine: Vec<(i64, &'static str)> = tokens().iter().filter(|t| t.task == task).map(|t| (t.slot, t.how)).collect();
+    for (slot, how) in super::run::marks(task, UNTAKEN) {
+        if !mine.contains(&(slot, how)) {
+            super::run::unmark(task, slot, how);
+            slots.push(slot);
+        }
+    }
+    slots
 }
 
 struct Clock {
@@ -134,7 +233,7 @@ impl Clock {
         // A time claimed whose run never took its token: the Moonship
         // that claimed it stopped first.
         for task in &book.tasks {
-            for slot in super::run::untaken(&task.id, UNTAKEN) {
+            for slot in untaken(&task.id) {
                 fold(&task.id, slot, now, End::Missed, "Moonship stopped before it could start this run.", 1);
             }
         }
@@ -146,29 +245,24 @@ impl Clock {
             return;
         }
         let Ok(mut locked) = store::lock() else { return };
-        let mut acts = Vec::new();
-        let mut righted = false;
-        let mut starts = 0;
-        for task in &mut locked.book.tasks {
-            righted |= set_right(task, now);
-            // A few runs start at a time; the rest wait for the next looks.
-            if starts >= STARTS {
-                continue;
-            }
-            let before = task.clone();
-            for act in due(task, &Local, now, running.contains(&task.id)) {
-                starts += usize::from(matches!(act, Act::Start { .. }));
-                acts.push((before.clone(), act));
-            }
-        }
-        if (acts.is_empty() && !righted) || locked.save().is_err() {
+        let (acts, righted) = claims(&mut locked.book.tasks, &Local, now, &running);
+        if acts.is_empty() && !righted {
             return;
         }
-        // Each run claimed gets its token while the lock is held.
+        // Each run claimed gets its token before the claim is saved, and
+        // none where the save fails.
         let tokens: Vec<Option<Result<String, String>>> = acts.iter().map(|(task, act)| match act {
-            Act::Start { slot, how } => Some(super::run::leave_token(&task.id, *slot, how)),
+            Act::Start { slot, how } => Some(give(&task.id, *slot, how)),
             _ => None,
         }).collect();
+        if locked.save().is_err() {
+            for ((task, _), token) in acts.iter().zip(&tokens) {
+                if let Some(Ok(token)) = token {
+                    take_back(&task.id, token);
+                }
+            }
+            return;
+        }
         drop(locked);
         for ((task, act), token) in acts.into_iter().zip(tokens) {
             match act {
@@ -187,6 +281,27 @@ impl Clock {
             }
         }
     }
+}
+
+/// What one look does of the tasks, their claims made in them: a few runs
+/// start at a time, and the rest wait for the next looks. Whether a time
+/// was set right too.
+fn claims(tasks: &mut [Task], zone: &dyn Zone, now: i64, running: &BTreeSet<String>) -> (Vec<(Task, Act)>, bool) {
+    let mut acts = Vec::new();
+    let mut righted = false;
+    let mut starts = 0;
+    for task in tasks {
+        righted |= set_right(task, now);
+        if starts >= STARTS {
+            continue;
+        }
+        let before = task.clone();
+        for act in due(task, zone, now, running.contains(&task.id)) {
+            starts += usize::from(matches!(act, Act::Start { .. }));
+            acts.push((before.clone(), act));
+        }
+    }
+    (acts, righted)
 }
 
 /// Sets right a task's times that lie further ahead than any clock set
@@ -233,7 +348,9 @@ fn settle_lost(task: &str, now: i64) {
     if !run.end.open() || now - run.began < 60 {
         return;
     }
-    (run.end, run.why, run.ended, run.pid) = (End::Stopped, "It ended unseen: Moonship or this computer stopped while it ran.".into(), now, 0);
+    // Words that waited in a conversation stay there, for the person.
+    let why = if run.waits { "It ended unseen while its words waited in its conversation: they wait there still, for you to send or take out." } else { "It ended unseen: Moonship or this computer stopped while it ran." };
+    (run.end, run.why, run.ended, run.pid) = (End::Stopped, why.into(), now, 0);
     let _ = store::note(task, &run);
 }
 
@@ -339,20 +456,104 @@ mod tests {
     }
 
     #[test]
-    fn only_the_persons_own_core_runs_the_clock_unless_one_of_its_own_says_on() {
+    fn only_the_persons_own_core_runs_the_clock_unless_one_of_its_own_says_on_and_one_without_says_why() {
         // The person's own Core, as it starts every day.
-        assert_eq!(rule(None, false, false), Ok(true));
-        // A test's or a lab's, that says nothing: no clock.
-        assert_eq!(rule(None, true, true), Ok(false));
-        assert_eq!(rule(None, true, false), Ok(false));
-        assert_eq!(rule(Some("2"), true, true), Ok(false));
+        assert_eq!(rule(None, false, false), Ok(()));
+        // A test's or a lab's, that says nothing: no clock, and why.
+        for (clock, runtime, restore) in [(None, true, true), (None, true, false), (None, false, true), (Some("2"), true, true)] {
+            let why = rule(clock, runtime, restore).unwrap_err();
+            assert!(why.contains("of its own, not this account's") && why.contains("start it the usual way"), "{why}");
+        }
         // One that says `on` with a restore file of its own.
-        assert_eq!(rule(Some("on"), true, true), Ok(true));
+        assert_eq!(rule(Some("on"), true, true), Ok(()));
         // One that says `on` beside the person's restore file: refused.
-        assert!(rule(Some("on"), true, false).is_err());
+        assert!(rule(Some("on"), true, false).unwrap_err().contains("Give it a MOONSHIP_RESTORE of its own"));
         // Off wins, everywhere.
-        assert_eq!(rule(Some("off"), false, false), Ok(false));
-        assert_eq!(rule(Some("off"), true, true), Ok(false));
+        for (runtime, restore) in [(false, false), (true, true)] {
+            assert!(rule(Some("off"), runtime, restore).unwrap_err().contains("MOONSHIP_TASKS_CLOCK=off"));
+        }
+    }
+
+    /// Where a Core of a session keeps its runtime folder and its restore
+    /// file, and where the account's own are, as `start` compares them.
+    fn own_folders(home: &str, xdg_runtime: Option<&str>, xdg_state: Option<&str>, runtime_dir: Option<&str>, restore: Option<&str>) -> (bool, bool) {
+        use std::ffi::OsStr;
+        use std::path::{Path, PathBuf};
+        let account = Path::new("/home/ada");
+        let dir = |_: &Path| true;
+        fn os(text: Option<&str>) -> Option<&OsStr> {
+            text.map(OsStr::new)
+        }
+        let runtime = runtime_dir.map_or_else(|| crate::runtime::runtime_in(os(xdg_runtime), 1000, &dir), PathBuf::from);
+        let person = crate::runtime::account_runtime(Some(OsStr::new(home)), Some(account), os(xdg_runtime), 1000, &dir);
+        let file = crate::restore::path_of(os(restore), os(xdg_state), Some(OsStr::new(home)));
+        let persons = crate::restore::account_path_of(Some(OsStr::new(home)), Some(account), os(xdg_state));
+        (runtime != person, file != persons)
+    }
+
+    #[test]
+    fn the_account_s_runtime_folder_is_its_desktop_s_where_home_is_the_account_s_own() {
+        use std::ffi::OsStr;
+        use std::path::Path;
+        let account = Some(Path::new("/home/ada"));
+        let dir = |_: &Path| true;
+        let of = |home: &str, xdg: Option<&str>| crate::runtime::account_runtime(Some(OsStr::new(home)), account, xdg.map(OsStr::new), 1000, &dir);
+        // A desktop that keeps it elsewhere than /run/user/UID.
+        assert_eq!(of("/home/ada", Some("/tmp/xdg-ada")), Path::new("/tmp/xdg-ada/moonship"));
+        assert_eq!(of("/home/ada/", None), Path::new("/run/user/1000/moonship"));
+        // A program whose HOME is another's: the system's for the account.
+        assert_eq!(of("/tmp/t/home", Some("/tmp/t/run")), Path::new("/run/user/1000/moonship"));
+        // Where that is no folder, the one of before.
+        assert_eq!(crate::runtime::account_runtime(None, account, None, 1000, &|_: &Path| false), Path::new("/tmp/moonship-1000"));
+    }
+
+    #[test]
+    fn the_account_s_restore_file_is_where_its_state_folder_says_only_while_home_is_the_account_s_own() {
+        use std::ffi::OsStr;
+        use std::path::Path;
+        let account = Some(Path::new("/home/ada"));
+        let of = |home: &str, state: Option<&str>| crate::restore::account_path_of(Some(OsStr::new(home)), account, state.map(OsStr::new));
+        assert_eq!(of("/home/ada", Some("/home/ada/.state")).as_deref(), Some(Path::new("/home/ada/.state/moonship/restore")));
+        assert_eq!(of("/home/ada", None).as_deref(), Some(Path::new("/home/ada/.local/state/moonship/restore")));
+        assert_eq!(of("/tmp/t/home", Some("/tmp/t/state")).as_deref(), Some(Path::new("/home/ada/.local/state/moonship/restore")));
+        assert_eq!(crate::restore::account_path_of(None, None, Some(OsStr::new("/x"))), None);
+    }
+
+    #[test]
+    fn a_desktop_of_the_account_has_a_clock_wherever_it_keeps_its_folders_and_a_sealed_test_never_has_one() {
+        // The account's desktop, its runtime folder not /run/user/UID and
+        // its state folder its own.
+        let (runtime, restore) = own_folders("/home/ada", Some("/tmp/xdg-ada"), Some("/home/ada/.state"), None, None);
+        assert_eq!(rule(None, runtime, restore), Ok(()));
+        let (runtime, restore) = own_folders("/home/ada", None, None, None, None);
+        assert_eq!(rule(None, runtime, restore), Ok(()));
+        // A Core the test harness seals: its home and folders in the test's.
+        for restore_file in [None, Some("/tmp/t/state/restore")] {
+            let (runtime, restore) = own_folders("/tmp/t/home", Some("/tmp/t/run"), Some("/tmp/t/state"), Some("/tmp/t/run/moonship"), restore_file);
+            assert!(rule(None, runtime, restore).is_err(), "{restore_file:?}");
+        }
+        // Its HOME alone the test's: still none.
+        let (runtime, restore) = own_folders("/tmp/t/home", Some("/tmp/xdg-ada"), None, None, None);
+        assert!(rule(None, runtime, restore).is_err());
+    }
+
+    #[test]
+    fn a_look_starts_four_runs_at_most_and_the_next_look_the_rest() {
+        let nine = MIDNIGHT + 9 * 3600;
+        let mut tasks: Vec<Task> = (0..6)
+            .map(|n| {
+                let mut task = daily(Overlap::Skip, false);
+                task.id = format!("{n:032x}");
+                task
+            })
+            .collect();
+        let none = BTreeSet::new();
+        let (first, _) = claims(&mut tasks, &Utc, nine + 5, &none);
+        assert_eq!(first.iter().filter(|(_, act)| matches!(act, Act::Start { .. })).count(), STARTS);
+        let (next, _) = claims(&mut tasks, &Utc, nine + 6, &none);
+        assert_eq!(next.iter().filter(|(_, act)| matches!(act, Act::Start { .. })).count(), 2);
+        // Each once: a third look starts none.
+        assert!(claims(&mut tasks, &Utc, nine + 7, &none).0.iter().all(|(_, act)| !matches!(act, Act::Start { .. })));
     }
 
     #[test]

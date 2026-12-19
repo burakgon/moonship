@@ -276,14 +276,18 @@ impl Task {
             _ => return None,
         };
         let queued = j.get("queued").and_then(|q| Some((q.num("at").filter(|n| n.is_finite())? as i64, q.str("how").unwrap_or("clock").to_owned())));
+        // In a conversation it runs with what that conversation has: a mode,
+        // model or effort an earlier build kept for it is not read.
+        let own = matches!(place, Place::New { .. });
+        let mine = |key: &str| text(key).filter(|_| own).unwrap_or_default();
         Some(Task {
             id,
             name: text("name")?,
             words: text("words")?,
             files: j.arr("files").iter().filter_map(J::as_str).filter(|f| crate::uploads::clean_name(f).as_deref() == Some(*f)).map(str::to_owned).collect(),
             profile: text("profile").unwrap_or_default(),
-            model: text("model").unwrap_or_default(),
-            effort: text("effort").unwrap_or_default(),
+            model: mine("model"),
+            effort: mine("effort"),
             place,
             when,
             check: text("check").unwrap_or_default(),
@@ -291,7 +295,7 @@ impl Task {
             overlap: j.str("overlap").and_then(Overlap::named).unwrap_or(Overlap::Skip),
             catch_up: j.flag("catchUp"),
             // What it may do is never read wider than said: none is asking.
-            may: j.str("may").and_then(May::named).unwrap_or(May::Ask),
+            may: j.str("may").filter(|_| own).and_then(May::named).unwrap_or(May::Ask),
             on: j.flag("on"),
             made: time("made"),
             changed: time("changed"),
@@ -339,7 +343,10 @@ pub struct Book {
 
 impl Book {
     fn parse(text: &str) -> Book {
-        let Some(root) = J::parse(text) else { return Book { unreadable: true, ..Book::default() } };
+        // A file of another shape, or of a later version, is not this
+        // one's to write over.
+        let root = J::parse(text).filter(|root| matches!(root.get("tasks"), Some(J::Arr(_))) && root.num("version").is_some_and(|v| v >= 1.0 && v <= VERSION as f64));
+        let Some(root) = root else { return Book { unreadable: true, ..Book::default() } };
         let mut book = Book::default();
         for (at, item) in root.arr("tasks").iter().enumerate() {
             // Past what this version reads, kept as they are, unread.
@@ -349,11 +356,17 @@ impl Book {
             }
             match Task::read(item) {
                 Some(task) if !book.tasks.iter().any(|t| t.id == task.id) => book.tasks.push(task),
-                Some(_) => {}
-                None => book.kept.push(item.clone()),
+                // One whose id was read already is kept as it is.
+                Some(_) | None => book.kept.push(item.clone()),
             }
         }
         book
+    }
+
+    /// Why the file is not read, where it is not: the list says so.
+    pub fn unread(&self) -> Option<String> {
+        let path = folder()?.join("tasks.json");
+        self.unreadable.then(|| format!("The tasks file of this computer could not be read, so no task of it runs and it is kept as it is: {}. Move it away to make tasks here again.", path.display()))
     }
 
     fn text(&self) -> String {
@@ -374,7 +387,12 @@ impl Book {
 
 /// Every task, as the file says now: none where there is none.
 pub fn read() -> Book {
-    folder().and_then(|folder| fs::read_to_string(folder.join("tasks.json")).ok()).map(|text| Book::parse(&text)).unwrap_or_default()
+    let Some(folder) = folder() else { return Book::default() };
+    match fs::read_to_string(folder.join("tasks.json")) {
+        Ok(text) => Book::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Book::default(),
+        Err(_) => Book { unreadable: true, ..Book::default() },
+    }
 }
 
 /// What tells one state of the file from another, for the clock.
@@ -514,6 +532,10 @@ pub struct Run {
     pub chat: String,
     pub agent: String,
     pub session: String,
+    /// What the conversation had as its words went: its mode and model.
+    pub met: String,
+    /// Its words wait in a conversation's queue.
+    pub waits: bool,
 }
 
 impl Run {
@@ -534,6 +556,8 @@ impl Run {
             chat: String::new(),
             agent: String::new(),
             session: String::new(),
+            met: String::new(),
+            waits: false,
         }
     }
 
@@ -554,6 +578,8 @@ impl Run {
             .with("chat", self.chat.as_str())
             .with("agent", self.agent.as_str())
             .with("session", self.session.as_str())
+            .with("met", self.met.as_str())
+            .with("waits", self.waits)
     }
 
     pub fn read(j: &J) -> Option<Run> {
@@ -575,6 +601,8 @@ impl Run {
             chat: j.str("chat").filter(|c| crate::chat::journal::valid(c)).unwrap_or_default().to_owned(),
             agent: j.str("agent").unwrap_or_default().chars().take(32).collect(),
             session: j.str("session").unwrap_or_default().chars().take(128).collect(),
+            met: j.str("met").unwrap_or_default().chars().take(200).collect(),
+            waits: j.flag("waits"),
         })
     }
 }
@@ -680,6 +708,15 @@ mod tests {
         let again = book.text();
         assert!(again.contains(&format!("{:032x}", MOST * 2 + 50)) && again.matches(r#""id":"#).count() == MOST * 2 + 50);
         assert!(Book::parse("{\"version\":1,\"tasks\":[").unreadable);
+        // Another shape, or a later version: never written over.
+        for other in [r#"{}"#, r#"{"version":1,"tasks":{}}"#, r#"{"version":2,"tasks":[]}"#, r#"[]"#] {
+            assert!(Book::parse(other).unreadable, "{other}");
+        }
+        // A second entry with an id read already is kept as it was.
+        let twice = format!(r#"{{"version":1,"tasks":[{},{}]}}"#, one(1), one(1).replace("T1", "Again"));
+        let book = Book::parse(&twice);
+        assert_eq!(book.tasks.len(), 1);
+        assert!(book.text().contains("Again"));
     }
 
     #[test]

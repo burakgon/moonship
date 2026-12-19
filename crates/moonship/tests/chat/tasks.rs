@@ -73,6 +73,12 @@ fn no_run_starts_but_of_a_token_the_clock_left() {
     let task = persons_task(&ms);
     // The words a run starts by, said by a program or a person.
     let token = "0123456789abcdef0123456789abcdef";
+    // A token is no file: one written where a run once found its own
+    // starts nothing.
+    let go = ms.dir.join("state/tasks").join(&task).join("go");
+    std::fs::create_dir_all(&go).unwrap();
+    std::fs::write(go.join(token), "0 now").unwrap();
+    std::fs::write(go.join("0-now"), "").unwrap();
     for args in [&["tasks", "go", &task, "0", "now"][..], &["tasks", "start", &task, "0", "now"], &["tasks", "go", &task, token], &["tasks", "start", &task, token]] {
         let _ = as_program(&ms, args);
         let _ = ms.run(args);
@@ -141,8 +147,90 @@ fn conversation(ms: &Moonship, folder: &str, id: &str) {
     }
 }
 
+/// A person's conversation open as a chat with a turn of theirs at work,
+/// and their task that adds its words there, run now: the task, the
+/// conversation's Terminal, the person's connection to it and the id of
+/// the run's message, once it waits in its queue.
+fn busy_conversation(ms: &Moonship) -> (String, String, Client, String) {
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let folder = folder.to_str().unwrap();
+    ms.ok(&["projects", "add", folder]);
+    let id = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
+    conversation(ms, folder, id);
+    let made = ms.ok(&["tasks", "add", "Nightly review", "--when", "daily 03:00", "--words", "Fix it", "--conversation", "claude", id]);
+    let task = field(&made, "id").unwrap();
+    let opened = ms.ok(&["projects", "resume", "claude", id, "chat"]);
+    let terminal = number(&opened, "terminal").unwrap().to_string();
+    let (mut person, _) = Client::hello(ms, &terminal, r#"{"hello":1,"app":"test","last":10}"#);
+    person.ask(r#"{"do":"send","text":"wait","when":"now"}"#);
+    super::claude::logged(ms, "turn wait");
+    ms.ok(&["tasks", "run", &task]);
+    // Its words wait behind the person's turn, as the task's.
+    let lines = person.until(|l| l.contains(r#""task":{"id":""#) && l.contains(r#""state":"waiting""#) && l.contains("Fix it"));
+    let message = lines.last().and_then(|line| field(line, "id")).unwrap();
+    (task, terminal, person, message)
+}
+
+/// The newest run of a task as its history tells it now.
+fn newest(ms: &Moonship, task: &str) -> String {
+    ms.ok(&["tasks", "history", task]).split(r#"{"run":"#).nth(1).unwrap_or_default().to_owned()
+}
+
 #[test]
-fn a_run_in_a_persons_conversation_sets_its_mode_back_once_its_turn_ended_and_says_so_there() {
+fn a_run_in_a_persons_conversation_adds_its_words_as_a_waiting_message_and_changes_nothing_there() {
+    let ms = agents();
+    let (task, terminal, mut person, _) = busy_conversation(&ms);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !newest(&ms, &task).contains(r#""waits":true"#) {
+        assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Never into the person's turn: it goes once that turn ended.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!log(&ms).contains("Fix it"), "{}", log(&ms));
+    person.ask(r#"{"do":"stop"}"#);
+    let run = ended(&ms, &task);
+    assert!(run.contains(r#""end":"done""#) && run.contains(r#""waits":false"#), "{run}\n{}", log(&ms));
+    // It ran with what the conversation had, and set nothing of it.
+    assert!(run.contains(r#""met":"#) && !run.contains(r#""met":"""#), "{run}");
+    let said = log(&ms);
+    assert!(said.contains("turn Fix it") && !said.contains("set_permission_mode") && !said.contains("set_model"), "{said}");
+    let read = ms.ok(&["chat", "read", &terminal, "--json"]);
+    assert!(read.contains("Scheduled task “Nightly review” sent this."), "{read}");
+    assert!(read.find("Scheduled task “Nightly review” sent this.") < read.find(r#""text":"Fix it""#), "{read}");
+}
+
+#[test]
+fn words_of_a_run_that_wait_are_the_persons_to_take_out_and_go_nowhere_once_it_is_stopped_or_switched_off() {
+    let ms = agents();
+    let (task, _, mut person, message) = busy_conversation(&ms);
+    // Taken out by the person.
+    person.ask(&format!(r#"{{"do":"drop","id":"{message}"}}"#));
+    assert!(ended(&ms, &task).contains("Taken out of the queue by you."), "{}", newest(&ms, &task));
+    // Stopped, and switched off, while they wait: taken out by the run.
+    for (verb, why) in [("stop", "Stopped by you."), ("pause", "It was switched off while its words waited")] {
+        ms.ok(&["tasks", "resume", &task]);
+        start_now(&ms, &task);
+        person.until(|l| l.contains(r#""task":{"id":""#) && l.contains(r#""state":"waiting""#));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !newest(&ms, &task).contains(r#""waits":true"#) {
+            assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        ms.ok(&["tasks", verb, &task]);
+        let run = ended(&ms, &task);
+        assert!(run.contains(why), "{verb}: {run}");
+        person.until(|l| l.contains(r#""gone":["#));
+    }
+    // Nothing of a run went once it was over, when the person's turn ends.
+    person.ask(r#"{"do":"stop"}"#);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!log(&ms).contains("turn Fix it"), "{}", log(&ms));
+}
+
+#[test]
+fn a_program_s_task_never_runs_in_a_conversation_and_one_of_before_loads_without_a_mode() {
     let ms = agents();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let folder = ms.dir.join("folder").canonicalize().unwrap();
@@ -150,19 +238,187 @@ fn a_run_in_a_persons_conversation_sets_its_mode_back_once_its_turn_ended_and_sa
     ms.ok(&["projects", "add", folder]);
     let id = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
     conversation(&ms, folder, id);
-    let made = ms.ok(&["tasks", "add", "Nightly review", "--when", "daily 03:00", "--words", "Fix it", "--conversation", "claude", id, "--may", "full"]);
+    let out = as_program(&ms, &["tasks", "add", "Agent's", "--when", "daily 03:00", "--words", "Look", "--conversation", "claude", id]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("A program's task runs in a workspace of its own."), "{}", String::from_utf8_lossy(&out.stderr));
+    // A person's: what the agent may do is the conversation's, not the task's.
+    let out = ms.run(&["tasks", "add", "Mine", "--when", "daily 03:00", "--words", "Look", "--conversation", "claude", id, "--may", "full"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("runs with what that conversation has"));
+    let made = ms.ok(&["tasks", "add", "Mine", "--when", "daily 03:00", "--words", "Look", "--conversation", "claude", id]);
     let task = field(&made, "id").unwrap();
-    ms.ok(&["tasks", "run", &task]);
-    let run = ended(&ms, &task);
-    assert!(run.contains(r#""end":"done""#), "{run}\n{}", log(&ms));
-    // The run's mode before its words, the person's after its turn.
-    let said = log(&ms);
-    let words = said.find("turn Fix it").unwrap_or_else(|| panic!("{said}"));
-    assert!(said[..words].contains("--permission-mode bypassPermissions") || said[..words].contains(r#"set_permission_mode {"mode":"bypassPermissions""#), "{said}");
-    assert!(said[words..].contains(r#"set_permission_mode {"mode":"default""#), "{said}");
-    // The conversation says when the run began and that its mode is back.
-    let terminal = number(&run, "terminal").unwrap().to_string();
-    let read = ms.ok(&["chat", "read", &terminal, "--json"]);
-    assert!(read.contains("Scheduled task “Nightly review” runs here with"), "{read}");
-    assert!(read.contains("Scheduled task “Nightly review” has ended here, and the mode is"), "{read}");
+    // As an earlier build of 0.29 kept it: with a mode, model and effort.
+    let file = ms.dir.join("state/tasks/tasks.json");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    let earlier = kept.replacen(r#""may":"ask""#, r#""may":"full""#, 1).replacen(r#""model":"""#, r#""model":"opus""#, 1).replacen(r#""effort":"""#, r#""effort":"max""#, 1);
+    assert!(earlier.contains(r#""may":"full""#) && earlier.contains(r#""model":"opus""#), "{earlier}");
+    std::fs::write(&file, earlier).unwrap();
+    let shown = ms.ok(&["tasks", "show", &task]);
+    assert!(shown.contains(r#""may":"ask""#) && shown.contains(r#""model":"""#) && !shown.contains("barred"), "{shown}");
+    assert!(!ms.ok(&["tasks", "list"]).contains(r#""may":"full""#));
+}
+
+/// Runs a task now, once the run before has let go of it.
+fn start_now(ms: &Moonship, task: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let out = ms.run(&["tasks", "run", task]);
+        if out.status.success() {
+            return;
+        }
+        assert!(Instant::now() < deadline && String::from_utf8_lossy(&out.stderr).contains("runs now"), "{out:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Runs a task now, and the run that started as its history tells it
+/// once it ended.
+fn run_now(ms: &Moonship, task: &str) -> String {
+    let runs = || ms.ok(&["tasks", "history", task]).matches(r#"{"run":"#).count();
+    let before = runs();
+    start_now(ms, task);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while runs() == before {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["tasks", "history", task]));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ended(ms, task)
+}
+
+#[test]
+fn three_failed_runs_in_a_row_switch_a_task_off() {
+    let ms = agents();
+    let task = persons_task(&ms);
+    // Its profile now starts its agent with what no one vouches for.
+    ms.ok(&["profiles", "set", "claude", "arguments", "--tools Bash"]);
+    for n in 0..3 {
+        let run = run_now(&ms, &task);
+        // The third is followed at once by the line that switches it off.
+        assert!(run.contains(r#""end":"failed""#) && run.contains("--tools") || n == 2 && run.contains(r#""end":"paused""#), "{n}: {run}");
+    }
+    assert_eq!(ms.ok(&["tasks", "history", &task]).matches(r#""end":"failed""#).count(), 3);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ms.ok(&["tasks", "show", &task]).contains(r#""on":false"#) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["tasks", "history", &task]));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(newest(&ms, &task).contains("It failed three times in a row, so it switched itself off."));
+}
+
+#[test]
+fn twenty_workspaces_of_its_runs_still_standing_switch_a_task_off() {
+    let ms = agents();
+    let task = persons_task(&ms);
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let list = ms.ok(&["projects", "list"]);
+    let project = list.split(r#"{"id":""#).find(|w| w.contains(&format!(r#""root":"{}""#, folder.display()))).and_then(|w| w.split('"').next()).unwrap().to_owned();
+    for n in 0..20 {
+        ms.ok(&["projects", "share", &project, &format!("Run {n}")]);
+    }
+    // Each as a run of the task made it.
+    let list = ms.ok(&["projects", "list"]);
+    let made: Vec<String> = list.split(r#"{"id":""#).filter(|w| w.contains(r#""name":"Run "#)).filter_map(|w| w.split('"').next()).map(str::to_owned).collect();
+    assert_eq!(made.len(), 20, "{list}");
+    let lines: String = made.iter().enumerate().map(|(n, w)| format!("{{\"run\":\"r{n}\",\"slot\":{n},\"began\":{n},\"ended\":{n},\"end\":\"done\",\"workspace\":\"{w}\"}}\n")).collect();
+    std::fs::create_dir_all(ms.dir.join("state/tasks").join(&task)).unwrap();
+    std::fs::write(ms.dir.join("state/tasks").join(&task).join("history"), lines).unwrap();
+    let run = run_now(&ms, &task);
+    assert!(run.contains(r#""end":"paused""#) && run.contains("20 of its workspaces wait for you"), "{run}");
+    assert!(ms.ok(&["tasks", "show", &task]).contains(r#""on":false"#));
+    assert!(!log(&ms).contains("turn "), "{}", log(&ms));
+}
+
+#[test]
+fn a_run_s_own_workspace_is_deleted_only_where_it_holds_nothing_of_its_own_and_nothing_else_is_at_work() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let repo = ms.dir.join("folder").canonicalize().unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"]).args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join(".gitignore"), "*.local\n").unwrap();
+    git(&repo, &["add", ".gitignore"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let root = repo.to_str().unwrap();
+    ms.ok(&["projects", "add", root]);
+    let add = |name: &str, words: &str| field(&ms.ok(&["tasks", "add", name, "--when", "daily 03:00", "--words", words, "--project", root, "--may", "edits"]), "id").unwrap();
+    let folder_of = |workspace: &str| {
+        let list = ms.ok(&["projects", "list"]);
+        let found = list.split(r#"{"id":""#).find(|w| w.starts_with(&format!("{workspace}\""))).unwrap_or_else(|| panic!("{list}")).to_owned();
+        std::path::PathBuf::from(field(&found, "folder").unwrap())
+    };
+    // One that changed nothing: deleted.
+    let quick = add("Quick", "Fix it");
+    ms.ok(&["tasks", "run", &quick]);
+    let run = ended(&ms, &quick);
+    assert!(run.contains(r#""end":"done""#) && run.contains("It changed nothing, so its workspace was deleted."), "{run}");
+    let workspace = field(&run, "workspace").unwrap();
+    assert!(!ms.ok(&["projects", "list"]).contains(&format!(r#""id":"{workspace}""#)));
+    // Kept: a file Git ignores, a commit, another Terminal at work there.
+    let slow = add("Slow", "wait");
+    for case in ["ignored", "commit", "terminal"] {
+        let before = log(&ms).matches("turn wait").count();
+        start_now(&ms, &slow);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while log(&ms).matches("turn wait").count() == before {
+            assert!(Instant::now() < deadline, "{case}: {}\n{}", log(&ms), ms.ok(&["tasks", "history", &slow]));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let run = newest(&ms, &slow);
+        let workspace = field(&run, "workspace").unwrap();
+        let folder = folder_of(&workspace);
+        match case {
+            "ignored" => std::fs::write(folder.join("notes.local"), "kept").unwrap(),
+            "commit" => git(&folder, &["commit", "-q", "--allow-empty", "-m", "mine"]),
+            _ => {
+                let terminal = number(&run, "terminal").unwrap().to_string();
+                ms.ok(&["open", "--parent", &terminal, "--", "/bin/sleep", "600"]);
+            }
+        }
+        ms.ok(&["tasks", "stop", &slow]);
+        let run = ended(&ms, &slow);
+        assert!(run.contains(r#""end":"stopped""#) && !run.contains("deleted"), "{case}: {run}");
+        assert!(folder.is_dir() && ms.ok(&["projects", "list"]).contains(&format!(r#""id":"{workspace}""#)), "{case}");
+    }
+}
+
+#[test]
+fn a_form_s_change_to_a_task_changed_since_it_was_shown_is_refused() {
+    let ms = agents();
+    let task = persons_task(&ms);
+    let stamp = field(&ms.ok(&["tasks", "show", &task]), "edited").unwrap();
+    ms.ok(&["tasks", "edit", &task, "--words", "Fix it elsewhere"]);
+    let out = ms.run(&["tasks", "edit", &task, "--edited", &stamp, "--words", "What the form showed"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Changed elsewhere"), "{out:?}");
+    let shown = ms.ok(&["tasks", "show", &task]);
+    assert!(shown.contains("Fix it elsewhere") && !shown.contains("What the form showed"), "{shown}");
+    let stamp = field(&shown, "edited").unwrap();
+    assert!(ms.ok(&["tasks", "edit", &task, "--edited", &stamp, "--words", "Now"]).contains(r#""words":"Now""#));
+}
+
+#[test]
+fn a_program_inside_a_terminal_is_one_to_the_core_without_the_variable_that_says_so() {
+    let ms = agents();
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    ms.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let out = ms.dir.join("inside.out");
+    let exe = ms.dir.join("moonship");
+    let script = format!(
+        "env -u MOONSHIP_TERMINAL '{}' tasks add Inside --when 'daily 03:00' --words Look --project '{}' > '{}' 2>&1; echo done >> '{}'; sleep 30",
+        exe.display(),
+        folder.display(),
+        out.display(),
+        out.display()
+    );
+    ms.open(&["/bin/sh", "-c", &script]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let said = loop {
+        let said = std::fs::read_to_string(&out).unwrap_or_default();
+        if said.contains("done") {
+            break said;
+        }
+        assert!(Instant::now() < deadline, "{said}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(said.contains(r#""on":false"#) && said.contains(r#""by":"A program in Terminal "#), "{said}");
 }

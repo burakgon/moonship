@@ -68,6 +68,14 @@ impl Core {
                     None => r#"{"terminal":0}"#.into(),
                 },
             }),
+            // A run takes the token its clock gave it, once: never a program
+            // in one of the Terminals.
+            ["tasks-take", task, token] => match sys::peer_pid(client).map(|pid| self.owner_of(pid as Pid)) {
+                Some(None) => crate::tasks::clock::take(task, token).map(|(slot, how)| Reply::Text { text: format!("{slot} {how}") }).ok_or_else(|| crate::tasks::run::ONLY_THE_CLOCK.to_owned()),
+                _ => Err(crate::tasks::run::ONLY_THE_CLOCK.into()),
+            },
+            // Whether this Core runs the scheduled tasks, and why not.
+            ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {

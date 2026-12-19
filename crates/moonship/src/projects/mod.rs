@@ -240,7 +240,13 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         let discards = rest.first() == Some(&"drop-draft");
         let public = public || discards;
         if !remote {
-            if (public || viewed) && let crate::tasks::Caller::Program(by) = crate::tasks::caller(&mut stream, program) {
+            // A Core that cannot tell is taken to speak for a program.
+            let mut by = || match crate::tasks::caller(&mut stream, program) {
+                Ok(crate::tasks::Caller::Person) => None,
+                Ok(crate::tasks::Caller::Program(by)) => Some(by),
+                Err(_) => Some("A program in a Terminal".to_owned()),
+            };
+            if (public || viewed) && let Some(by) = by() {
                 if discards {
                     return Err("A program in a Terminal cannot discard a draft: the person does, on the Issues page of the App.".into());
                 }
@@ -306,6 +312,11 @@ pub(crate) const ISSUES_OLDER: &str = "Update Moonship on that computer to see i
 
 pub(crate) fn access(stream: &mut UnixStream, what: &str) -> Result<String, String> {
     exchange(stream, false, &[what])
+}
+
+/// A word of this computer's own Core alone, with what it is about.
+pub(crate) fn access_with(stream: &mut UnixStream, args: &[&str]) -> Result<String, String> {
+    exchange(stream, false, args)
 }
 
 pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, String> {

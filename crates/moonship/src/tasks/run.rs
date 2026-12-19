@@ -4,10 +4,13 @@
 //! it lives, so that two runs of one task never go at once, and the history
 //! says at every step how far it came.
 //!
-//! The agent works in a chat, the one form in which Moonship sets what it
-//! may do before it reads a word: the chat's mode is set to what the task's
-//! form says, or to less where the agent offers no such mode, and checked
-//! as the chat tells it back. Only then do the words go.
+//! In a workspace of its own the agent works in a chat, the one form in
+//! which Moonship sets what it may do before it reads a word: it starts in
+//! the mode the task's form says, or in less where the agent offers no such
+//! mode, and the words go only once the chat, or the agent itself where
+//! the mode is no flag of its process, says it is so. In a person's
+//! conversation a run changes nothing of it: its words wait in the queue
+//! there as the task's, and go as if the person had typed them then.
 use super::store::{self, End, May, Place, Run, Task};
 use crate::chat::js::J;
 use std::io::{BufRead, BufReader, Write};
@@ -21,8 +24,8 @@ const CHECK_SAID: u64 = 1 << 20;
 /// How long an agent may take to start, and a stop to end its turn.
 const START_LIMIT: Duration = Duration::from_secs(120);
 const STOP_LIMIT: Duration = Duration::from_secs(30);
-/// How long a run waits for its conversation to be quiet.
-const QUIET_WAIT: Duration = Duration::from_secs(600);
+/// How often a run whose words wait reads whether its task is still on.
+const SWITCH_LOOK: Duration = Duration::from_secs(5);
 /// Failed runs in a row, and workspaces of runs still standing, at which a
 /// task switches itself off.
 const FAILURES: usize = 3;
@@ -79,55 +82,62 @@ fn asked_to_stop(task: &str) -> Option<String> {
     Some(why.chars().take(300).collect::<String>()).filter(|w| !w.trim().is_empty()).or(Some("Stopped by you.".into()))
 }
 
-/// Where the clock leaves a token for each run it claimed.
-fn tokens(task: &str) -> Option<std::path::PathBuf> {
+/// Where the clock marks the times it claimed whose runs have not taken
+/// their token yet. A mark starts nothing: the token is in the Core's
+/// memory alone.
+fn marks_folder(task: &str) -> Option<std::path::PathBuf> {
     crate::projects::valid_id(task).then_some(())?;
     Some(store::folder()?.join(task).join("go"))
 }
 
-/// Leaves a token for one run of the task, at its time and as it comes: the
-/// clock does, under the tasks' lock, as it claims the time. `tasks go`
-/// starts nothing without one, and takes it as it starts, so that a run
-/// comes only of the clock, and of each token once.
-pub fn leave_token(task: &str, slot: i64, how: &str) -> Result<String, String> {
+const WAYS: [&str; 4] = ["clock", "now", "late", "queued"];
+
+/// Marks a time claimed for a run that is to take its token.
+pub fn mark(task: &str, slot: i64, how: &str) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let folder = tokens(task).ok_or("This task has no place to run from.")?;
+    let folder = marks_folder(task).ok_or("This task has no place to run from.")?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(|e| e.to_string())?;
-    let mut bytes = [0u8; 16];
-    crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
-    let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(folder.join(&name)).map_err(|e| e.to_string())?;
-    file.write_all(format!("{slot} {how}").as_bytes()).map_err(|e| e.to_string())?;
-    Ok(name)
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(folder.join(format!("{slot}-{how}"))).map(drop).map_err(|e| e.to_string())
 }
 
-/// Takes a token: the time and the way of the run it is for, once.
-fn take_token(task: &str, token: &str) -> Option<(i64, &'static str)> {
-    crate::projects::valid_id(token).then_some(())?;
-    let path = tokens(task)?.join(token);
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut std::io::Read::take(std::fs::File::open(&path).ok()?, 64), &mut text).ok()?;
-    std::fs::remove_file(&path).ok()?;
-    let (slot, how) = text.trim().split_once(' ')?;
-    let how = ["clock", "now", "late", "queued"].into_iter().find(|h| *h == how)?;
-    Some((slot.parse().ok()?, how))
+pub fn unmark(task: &str, slot: i64, how: &str) {
+    if let Some(folder) = marks_folder(task) {
+        let _ = std::fs::remove_file(folder.join(format!("{slot}-{how}")));
+    }
 }
 
-/// The tokens left longer ago than `older` that no run took, taken now: the
-/// Moonship that left them stopped before it started their runs. The time
-/// of each.
-pub fn untaken(task: &str, older: Duration) -> Vec<i64> {
-    let Some(folder) = tokens(task) else { return Vec::new() };
+/// The times marked longer ago than `older`, with the way each came.
+pub fn marks(task: &str, older: Duration) -> Vec<(i64, &'static str)> {
+    let Some(folder) = marks_folder(task) else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(&folder) else { return Vec::new() };
-    let mut slots = Vec::new();
+    let mut found = Vec::new();
     for entry in entries.flatten().take(100) {
         let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age >= older);
         let name = entry.file_name();
-        if old && let Some((slot, _)) = name.to_str().and_then(|token| take_token(task, token)) {
-            slots.push(slot);
+        let Some((slot, how)) = name.to_str().and_then(|name| name.split_once('-')) else {
+            let _ = std::fs::remove_file(entry.path());
+            continue;
+        };
+        if let (true, Ok(slot), Some(how)) = (old, slot.parse::<i64>(), WAYS.into_iter().find(|w| *w == how)) {
+            found.push((slot, how));
         }
     }
-    slots
+    found
+}
+
+/// Why a run did not start: no clock gave it a token.
+pub const ONLY_THE_CLOCK: &str = "A run starts only as the clock of this computer's Moonship starts it.";
+
+/// Asks this computer's Core for the run's token, once: its time and the
+/// way it came.
+fn take_token(task: &str, token: &str) -> Option<(i64, &'static str)> {
+    if !crate::projects::valid_id(token) {
+        return None;
+    }
+    let mut core = crate::cli::connect().ok()?;
+    let told = crate::projects::access_with(&mut core, &["tasks-take", task, token]).ok()?;
+    let (slot, how) = told.trim().split_once(' ')?;
+    Some((slot.parse().ok()?, WAYS.into_iter().find(|w| *w == how)?))
 }
 
 /// Starts a run apart from the calling process: a process that starts the
@@ -156,7 +166,7 @@ pub fn hand_on(task: &str, token: &str) -> Result<(), String> {
 
 /// `tasks go`: the run, of a token the clock left.
 pub fn go(task_id: &str, token: &str) -> Result<(), String> {
-    let (slot, how) = take_token(task_id, token).ok_or("A run starts only as the clock of this computer's Moonship starts it.")?;
+    let (slot, how) = take_token(task_id, token).ok_or(ONLY_THE_CLOCK)?;
     let Some(task) = store::read().find(task_id).cloned() else { return Ok(()) };
     let Some(_lock) = take_lock(&task.id)? else {
         let mut run = Run::new(slot, how, now());
@@ -189,15 +199,18 @@ fn wind_up(run: &mut Run, why: &mut String) {
     }
     let ask = |args: &[&str]| -> Option<J> { J::parse(&crate::projects::run(crate::cli::connect().ok()?, false, args).ok()?) };
     let plan = if run.workspace.is_empty() { None } else { ask(&["delete", &run.workspace]) };
-    let nothing = |plan: &J| plan.num("uncommitted") == Some(0.0) && plan.num("commits") == Some(0.0) && plan.arr("lost").is_empty() && plan.num("more") == Some(0.0);
+    // Nothing of its own, and no Terminal but the run's at work there.
+    let alone = |plan: &J| plan.arr("terminals").iter().all(|t| t.as_num() == Some(f64::from(run.terminal)));
+    let nothing = |plan: &J| plan.num("uncommitted") == Some(0.0) && plan.num("commits") == Some(0.0) && plan.arr("lost").is_empty() && plan.num("more") == Some(0.0) && alone(plan);
     match plan.as_ref().map(|plan| (plan.str("folder").unwrap_or_default(), nothing(plan), plan.str("key").unwrap_or_default())) {
         // A worktree of its own that holds nothing: as Delete deletes it.
         Some(("deleted", true, key)) if ask(&["delete", &run.workspace, key]).is_some() => {
             let said = "It changed nothing, so its workspace was deleted.";
             *why = if why.is_empty() { said.to_owned() } else { format!("{} {said}", why.trim_end()) };
         }
-        // In the folder itself: its card goes, every file stays.
-        Some(("shared", _, key)) if ask(&["delete", &run.workspace, key]).is_some() => {}
+        // In the folder itself: its card goes, every file stays, where
+        // nothing else is at work there.
+        Some(("shared", _, key)) if plan.as_ref().is_some_and(alone) && ask(&["delete", &run.workspace, key]).is_some() => {}
         // What it made waits for the person: its agent ends all the same.
         _ => {
             let _ = crate::cli::ask(&crate::wire::Request::Close { id: run.terminal, helpers: false });
@@ -315,13 +328,12 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     let folder = match &task.place {
         Place::New { folder, .. } | Place::Conversation { folder, .. } => folder.clone(),
     };
-    let (agent, profile) = agent_of(task);
-    // What the agent may do is asked of its profile at each run.
-    if task.may != May::Full
-        && let Some(wide) = super::widens(&profile)
-    {
-        return Err(format!("Its profile now lets its agent do more without asking than {} ({wide}), so it did not run. Change the profile or the task in the App.", task.may.title()));
+    // A program's task is held to Ask First, and a conversation's mode is
+    // the person's: one kept from before runs nowhere.
+    if !task.by.is_empty() && matches!(task.place, Place::Conversation { .. }) {
+        return Err(super::PROGRAMS_OWN.into());
     }
+    let (agent, profile) = agent_of(task);
     if let Some(agent) = agent
         && !trusted(agent, &folder)
     {
@@ -342,6 +354,11 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
                 switch_off(task);
                 return Ok((End::Paused, why));
             }
+            // What the agent may do is read of its profile last: after the
+            // check, as its workspace is made with it.
+            if let Some(why) = super::barred(&profile, task.may) {
+                return Err(why);
+            }
             create(task, folder, branch, agent.and_then(|a| start_mode(a, task.may)))?
         }
         Place::Conversation { agent, id, .. } => resume(agent, id)?,
@@ -354,15 +371,18 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     run.title = chat.hello.str("name").unwrap_or_default().chars().take(100).collect();
     let _ = store::note(&task.id, run);
     if chat.state.flag("follows") {
-        return Err(format!("Its conversation goes on in Terminal {terminal} in the agent's own program, where a task cannot set what the agent may do. Go on with it as a chat there."));
+        return Err(format!("Its conversation goes on in Terminal {terminal} in the agent's own program, where a task cannot add a message. Go on with it as a chat there."));
     }
     chat.wait_started()?;
     if matches!(task.place, Place::Conversation { .. }) {
         return in_conversation(task, run, &mut chat);
     }
-    // Its agent started in the mode, by its own start flag: the chat's
-    // word for it is enough here.
-    let chosen = chat.allow(task.may, false)?;
+    // Read again once its agent started, before a word goes: a change made
+    // to the profile before its start is seen here, and no word is sent.
+    if let Some(why) = super::barred(&profile, task.may) {
+        return Err(why);
+    }
+    let chosen = chat.allow(task.may)?;
     let mut why = String::new();
     if chosen != task.may {
         why = format!("{} offers no {} here: it ran as {}. ", chat.agent_name(), task.may.title(), chosen.title());
@@ -371,73 +391,32 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     for path in task.file_paths() {
         files.push(J::from(chat.upload(&path)?));
     }
+    let turns = chat.turns();
     let sent = chat.ask(J::obj().with("do", "send").with("text", task.words.as_str()).with("files", J::Arr(files)).with("when", "now"))?;
     let message = sent.str("id").ok_or("The chat did not take the words.")?.to_owned();
-    let (end, said) = follow(task, run, &mut chat, &message, true)?;
+    let (end, said) = follow(task, run, &mut chat, &message, turns, true)?;
     why.push_str(&said);
     Ok((end, why.trim().to_owned()))
 }
 
-/// A run in one of the person's conversations: its own turn, when the
-/// conversation is quiet, in the mode, model and effort the task says,
-/// all three set back once the turn has ended, whatever way; a line in the
-/// conversation says when it began and when it ended.
+/// A run in one of the person's conversations changes nothing of it: its
+/// words wait in the queue there as the task's, behind all else and never
+/// in a turn that runs, and go as if the person had typed them then, with
+/// the mode, model and effort the conversation has.
 fn in_conversation(task: &Task, run: &mut Run, chat: &mut Chat) -> Result<(End, String), String> {
-    let until = Instant::now() + QUIET_WAIT;
-    while chat.phase() != "quiet" {
-        if Instant::now() >= until || !chat.pump(Duration::from_millis(500))? {
-            return Ok((End::Skipped, "Its conversation was busy.".into()));
-        }
+    if !chat.marks_tasks() {
+        return Err("Its conversation is open in a chat of an earlier Moonship, which would not show the words as the task's: close its Terminal, and the next run opens it anew.".into());
     }
-    let before: Vec<(&str, String)> = ["mode", "model", "effort"].into_iter().filter_map(|id| Some((id, chat.option_value(id)?.to_owned()))).collect();
-    let result = conversation_turn(task, run, chat);
-    let name = if task.name.is_empty() { "A scheduled task" } else { task.name.as_str() };
-    let mode = before.iter().find(|(id, _)| *id == "mode").map(|(_, value)| value.clone());
-    let back = chat.set_back(&before);
-    // What the person sent meanwhile goes now, in their own mode; else it
-    // waits for their press.
-    if back.is_ok() {
-        let _ = chat.ask(J::obj().with("do", "release"));
-    }
-    let line = match (back, &mode) {
-        (Ok(()), Some(mode)) => format!("Scheduled task “{name}” has ended here, and the mode is {} again.", chat.choice_name("mode", mode)),
-        (Ok(()), None) => format!("Scheduled task “{name}” has ended here."),
-        (Err(why), _) => format!("Scheduled task “{name}” has ended here, but {why}"),
-    };
-    let _ = chat.ask(J::obj().with("do", "note").with("text", line));
-    result
-}
-
-/// The run's own turn in a conversation, once it is quiet.
-fn conversation_turn(task: &Task, run: &mut Run, chat: &mut Chat) -> Result<(End, String), String> {
     let mut files = Vec::new();
     for path in task.file_paths() {
         files.push(J::from(chat.upload(&path)?));
     }
-    // The mode last, as its turn is about to begin, and only as the agent
-    // itself says it is.
-    let chosen = chat.allow(task.may, true)?;
-    for (id, value) in [("model", &task.model), ("effort", &task.effort)] {
-        if !value.is_empty() && chat.option_value(id).is_some_and(|now| now != value) {
-            chat.ask(J::obj().with("do", "option").with("id", id).with("value", value.as_str()))?;
-        }
-    }
-    if chat.phase() != "quiet" {
-        return Ok((End::Skipped, "Its conversation became busy as the run began.".into()));
-    }
     let name = if task.name.is_empty() { "A scheduled task" } else { task.name.as_str() };
-    let _ = chat.ask(J::obj().with("do", "note").with("text", format!("Scheduled task “{name}” runs here with {}.", chosen.title())));
-    // After: words that find a turn under way wait for its end, and never
-    // go into it.
-    let sent = chat.ask(J::obj().with("do", "send").with("text", task.words.as_str()).with("files", J::Arr(files)).with("when", "after").with("hold", true))?;
+    let turns = chat.turns();
+    let mine = J::obj().with("id", task.id.as_str()).with("name", name);
+    let sent = chat.ask(J::obj().with("do", "send").with("text", task.words.as_str()).with("files", J::Arr(files)).with("when", "after").with("task", mine))?;
     let message = sent.str("id").ok_or("The chat did not take the words.")?.to_owned();
-    let mut why = String::new();
-    if chosen != task.may {
-        why = format!("{} offers no {} here: it ran as {}. ", chat.agent_name(), task.may.title(), chosen.title());
-    }
-    let (end, said) = follow(task, run, chat, &message, false)?;
-    why.push_str(&said);
-    Ok((end, why.trim().to_owned()))
+    follow(task, run, chat, &message, turns, false)
 }
 
 /// Runs the check in the folder: none but exit 0 lets the run go.
@@ -445,7 +424,10 @@ fn check(task: &str, line: &str, folder: &str) -> Result<(), String> {
     use std::io::{Read, Seek, SeekFrom};
     use std::os::unix::fs::OpenOptionsExt;
     use std::process::{Command, Stdio};
-    let dir = if Path::new(folder).is_dir() { folder } else { "/" };
+    // Never in another folder than its own.
+    if !Path::new(folder).is_dir() {
+        return Err(format!("Its folder is gone: {folder}."));
+    }
     // In the task's own folder, made anew: never a name another could
     // have put there first.
     crate::projects::valid_id(task).then_some(()).ok_or("This task has no place to run from.")?;
@@ -453,7 +435,7 @@ fn check(task: &str, line: &str, folder: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(&out);
     let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&out).map_err(|e| e.to_string())?;
     let mut command = Command::new("/bin/sh");
-    command.args(["-c", line]).current_dir(dir).stdin(Stdio::null()).stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file.try_clone().map_err(|e| e.to_string())?);
+    command.args(["-c", line]).current_dir(folder).stdin(Stdio::null()).stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file.try_clone().map_err(|e| e.to_string())?);
     let mut child = crate::sys::detached(&mut command).map_err(|e| format!("The check did not start: {e}"))?;
     let until = Instant::now() + CHECK_LIMIT;
     let written = || file.metadata().map_or(0, |m| m.len());
@@ -530,9 +512,18 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
     let base = base.ok_or_else(|| if branch.is_empty() { "The project has no branch to start from.".to_owned() } else { format!("The branch {branch} is no longer there.") })?;
     let key = base.str("key").unwrap_or_default().to_owned();
     let remote = base.str("name").is_some_and(|n| n.contains('/'));
-    let mut args = vec!["create", id.as_str(), name.as_str(), if remote { "--latest" } else { "--base" }, key.as_str()];
-    args.extend(&chosen);
-    terminal(ask(&args)?)
+    // A run of the same minute as one whose workspace still stands gets
+    // a name of its own, as a person would choose another.
+    let mut tried = name.clone();
+    for n in 2..=9 {
+        let mut args = vec!["create", id.as_str(), tried.as_str(), if remote { "--latest" } else { "--base" }, key.as_str()];
+        args.extend(&chosen);
+        match ask(&args) {
+            Err(why) if why.contains("already exists") => tried = format!("{name} ({n})"),
+            made => return terminal(made?),
+        }
+    }
+    Err("Nine workspaces of this task's runs of this minute still stand: delete some first.".into())
 }
 
 /// The workspace a Terminal is in, by its id: what the run made.
@@ -552,65 +543,183 @@ fn resume(agent: &str, id: &str) -> Result<u32, String> {
     told.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32).ok_or_else(|| "The conversation did not open.".into())
 }
 
-/// Follows the turn the words began to its end, within the time limit
-/// (which does not count while the agent waits for a person), and stops
-/// it when asked.
-fn follow(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, own: bool) -> Result<(End, String), String> {
+/// Follows the run's words to the end of the turn they began, within the
+/// time limit (which does not count while that turn waits for a person's
+/// answer), and stops it when asked. Words that wait in a queue are the
+/// run's until they go: taken out by the person, the run ends so; and on
+/// every way out on which they did not go, the run takes them out, so that
+/// nothing of a run goes once it is over. `turns` are those there were as
+/// the words were sent; `own` says the conversation is the run's own, where
+/// a stop may be hard.
+fn follow(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, turns: Vec<String>, own: bool) -> Result<(End, String), String> {
+    let result = following(task, run, chat, message, turns, own);
+    if chat.state_of(message) == Some("waiting") {
+        let before = chat.turns();
+        if chat.ask(J::obj().with("do", "drop").with("id", message)).is_ok() {
+            run.waits = false;
+        } else {
+            // They went the moment it ended: the turn they began is asked
+            // to stop, as your Stop asks it, so nothing of the run goes on.
+            // A chat that closed keeps them waiting, as its why says.
+            let until = Instant::now() + Duration::from_secs(5);
+            while chat.turn_after(&before).is_none() && Instant::now() < until && matches!(chat.pump(Duration::from_millis(200)), Ok(true)) {}
+            if let Some(turn) = chat.turn_after(&before) {
+                chat.stop_turn(&turn, false);
+                run.waits = false;
+            }
+        }
+    }
+    result
+}
+
+fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, mut turns: Vec<String>, own: bool) -> Result<(End, String), String> {
     let limit = Duration::from_secs(u64::from(task.limit) * 60);
+    let began = Instant::now();
     let mut worked = Duration::ZERO;
     let mut last = Instant::now();
+    let mut looked = Instant::now();
     let mut told_asks: Vec<String> = Vec::new();
+    let (mut seen, mut waited) = (false, false);
+    // Since its words left the queue, and the turn they began.
+    let mut went: Option<Instant> = None;
+    let mut ours: Option<String> = None;
+    let name = if task.name.is_empty() { "A scheduled task" } else { task.name.as_str() };
     loop {
         if !chat.pump(Duration::from_millis(500))? {
+            if run.waits {
+                return Ok((End::Stopped, "Its Terminal was closed while its words waited: they wait in that conversation for you to send or take out.".into()));
+            }
             return Ok((End::Stopped, "Its Terminal was closed before the turn ended.".into()));
         }
-        let phase = chat.phase().to_owned();
         let tick = last.elapsed();
         last = Instant::now();
-        if phase != "asking" {
-            worked += tick;
+        let state = chat.state_of(message).map(str::to_owned);
+        let waiting = match state.as_deref() {
+            // Taken out, also before this connection heard of it waiting.
+            None if seen || chat.gone.iter().any(|id| id == message) => return Ok((End::Stopped, "Taken out of the queue by you.".into())),
+            None if began.elapsed() < Duration::from_secs(30) => continue,
+            None => return Err("The chat did not show the words.".into()),
+            Some("failed") => return Ok((End::Failed, chat.why_of(message).unwrap_or_else(|| "Its words did not go.".into()))),
+            Some(state) => state == "waiting",
+        };
+        seen = true;
+        if run.waits != waiting {
+            run.waits = waiting;
+            let _ = store::note(&task.id, run);
         }
-        if let Some(end) = chat.turn_end(message) {
-            let said = chat.said_after(message);
+        if waiting {
+            waited = true;
+        } else if went.is_none() {
+            went = Some(Instant::now());
+            // The turns of others that went before its words are not its.
+            if waited {
+                turns = chat.turns();
+            }
+        }
+        // Its own turn: the first one begun once its words went.
+        if ours.is_none()
+            && went.is_some()
+            && let Some(turn) = chat.turn_after(&turns)
+        {
+            ours = Some(turn);
+            run.met = chat.met();
+            let _ = store::note(&task.id, run);
+        }
+        if let Some(turn) = &ours
+            && let Some(end) = chat.end_of(turn)
+        {
+            let said = chat.said_in(turn);
             return Ok(match end.as_str() {
                 "done" if said => (End::Done, String::new()),
                 "done" => (End::Quiet, String::new()),
                 "stopped" => (End::Stopped, "Stopped in its conversation.".into()),
-                _ => (End::Failed, chat.trouble().unwrap_or_else(|| "Its agent stopped with an error.".into())),
+                _ => (End::Failed, chat.trouble_in(turn).unwrap_or_else(|| "Its agent stopped with an error.".into())),
             });
         }
-        if phase == "ended" {
-            return Ok((End::Failed, "Its agent ended before the turn did.".into()));
+        if chat.phase() == "ended" {
+            return Ok((End::Failed, if waiting { "Its agent ended before its words could go." } else { "Its agent ended before the turn did." }.into()));
         }
-        if phase == "asking" {
-            let asks: Vec<String> = chat.state.arr("asks").iter().filter_map(J::as_str).map(str::to_owned).collect();
-            if let Some(new) = asks.iter().find(|a| !told_asks.contains(a)) {
-                told_asks.push(new.clone());
-                if run.end != End::Asking {
-                    run.end = End::Asking;
-                    let _ = store::note(&task.id, run);
-                }
-                let name = if task.name.is_empty() { "A scheduled task" } else { task.name.as_str() };
-                super::tell::notify(&format!("{name} asks you something"), &chat.ask_words(new), run.terminal, &format!("{}-{new}", run.id));
+        // What its own turn asks waits for a person, and its time stands;
+        // in a chat of its own, so does what is asked before its turn.
+        let asks = match ours.as_deref() {
+            Some(turn) => chat.asks_in(turn),
+            None if own => chat.state.arr("asks").iter().filter_map(J::as_str).map(str::to_owned).collect(),
+            None => Vec::new(),
+        };
+        if let Some(new) = asks.iter().find(|a| !told_asks.contains(a)) {
+            told_asks.push(new.clone());
+            if run.end != End::Asking {
+                run.end = End::Asking;
+                let _ = store::note(&task.id, run);
             }
-        } else if run.end == End::Asking {
+            super::tell::notify(&format!("{name} asks you something"), &chat.ask_words(new), run.terminal, &format!("{}-{new}", run.id));
+        } else if asks.is_empty() && run.end == End::Asking {
             run.end = End::Running;
             let _ = store::note(&task.id, run);
         }
+        if asks.is_empty() {
+            worked += tick;
+        }
+        // Words that wait while their task is switched off never go.
+        if waiting && task.on && looked.elapsed() >= SWITCH_LOOK {
+            looked = Instant::now();
+            let book = store::read();
+            if book.unread().is_none() && !book.find(&task.id).is_some_and(|t| t.on) {
+                return Ok((End::Stopped, "It was switched off while its words waited, so they were taken out of the queue.".into()));
+            }
+        }
+        let passed = !limit.is_zero() && worked > limit;
         let why = if let Some(why) = asked_to_stop(&task.id) {
-            Some(why)
-        } else if !limit.is_zero() && worked > limit {
+            why
+        } else if passed {
             let passed = format!("Its time limit of {} passed", super::schedule::plural(i64::from(task.limit), "minute"));
+            if waiting {
+                return Ok((End::Skipped, format!("{passed} while its words waited, so they were taken out of the queue.")));
+            }
             // Never the hard stop in a conversation not the run's own.
-            Some(if own { format!("{passed}.") } else { format!("{passed}: its agent was asked to stop, as your Stop asks it.") })
+            if own { format!("{passed}.") } else { format!("{passed}: its turn was asked to stop, as your Stop asks it.") }
         } else {
-            None
+            continue;
         };
-        if let Some(why) = why {
-            chat.stop(message, own);
+        if waiting {
             return Ok((End::Stopped, why));
         }
+        match &ours {
+            Some(turn) => {
+                chat.stop_turn(turn, own);
+                return Ok((End::Stopped, why));
+            }
+            // Its turn is about to begin: it is stopped once it has.
+            None if went.is_some_and(|at| at.elapsed() < Duration::from_secs(30)) => {}
+            None => return Ok((End::Stopped, why)),
+        }
     }
+}
+
+/// What a conversation has now, as a run there would meet it: its mode, by
+/// the name it shows and with what it lets the agent do (`access`), and
+/// its model, where it is open as a chat; else that it is closed.
+pub fn conversation_now(core: &mut UnixStream, agent: &str, id: &str) -> String {
+    let closed = J::obj().with("version", 1u64).with("open", false);
+    let list = core.try_clone().ok().and_then(|stream| crate::projects::run(stream, false, &["conversations"]).ok()).and_then(|text| J::parse(&text));
+    let found = list.as_ref().and_then(|list| list.arr("conversations").iter().find(|c| c.str("agent") == Some(agent) && c.str("id") == Some(id)).cloned());
+    let terminal = found.and_then(|c| c.num("terminal")).filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
+    let Some(chat) = terminal.and_then(|terminal| Chat::reach_now(terminal).ok()) else { return closed.text() };
+    let mut j = J::obj().with("version", 1u64).with("open", true);
+    if chat.state.flag("follows") {
+        j.set("follows", true);
+    }
+    if let Some(mode) = chat.option_value("mode") {
+        j.set("mode", chat.choice_name("mode", mode));
+        let choice = chat.option("mode").and_then(|o| o.arr("choices").iter().find(|c| c.str("id") == Some(mode)));
+        if let Some(may) = choice.and_then(|choice| access_of(agent, choice)) {
+            j.set("access", may.word());
+        }
+    }
+    if let Some(model) = chat.option_value("model").filter(|m| !m.is_empty()) {
+        j.set("model", chat.choice_name("model", model));
+    }
+    j.text()
 }
 
 /// A connection to a chat, as `moonship chat` keeps one, with the items
@@ -623,6 +732,8 @@ struct Chat {
     /// In the order they came; a later one with the same id replaces it.
     items: Vec<J>,
     answers: Vec<J>,
+    /// The ids of items taken out, the latest few hundred.
+    gone: Vec<String>,
 }
 
 impl Chat {
@@ -650,7 +761,7 @@ impl Chat {
         let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
         let hello = J::obj().with("hello", 1u64).with("app", format!("tasks {}", env!("CARGO_PKG_VERSION"))).with("by", "Scheduled task").with("last", 50u64);
         writer.write_all(format!("{}\n", hello.text()).as_bytes()).map_err(|e| e.to_string())?;
-        let mut chat = Chat { reader: BufReader::new(stream), writer, hello: J::Null, state: J::Null, items: Vec::new(), answers: Vec::new() };
+        let mut chat = Chat { reader: BufReader::new(stream), writer, hello: J::Null, state: J::Null, items: Vec::new(), answers: Vec::new(), gone: Vec::new() };
         loop {
             let line = chat.line()?.ok_or("The chat did not answer.")?;
             if let Some(error) = line.str("error") {
@@ -693,6 +804,9 @@ impl Chat {
         if let Some(gone) = line.get("gone") {
             let gone: Vec<&str> = gone.as_arr().iter().filter_map(J::as_str).collect();
             self.items.retain(|i| !i.str("id").is_some_and(|id| gone.contains(&id)));
+            self.gone.extend(gone.iter().map(|id| (*id).to_owned()));
+            let over = self.gone.len().saturating_sub(300);
+            self.gone.drain(..over);
         }
         if let Some(state) = line.get("state") {
             self.state = state.clone();
@@ -770,10 +884,13 @@ impl Chat {
         self.option(id).and_then(|o| o.str("value"))
     }
 
-    /// Sets the mode to what the task may do, or to the most the agent
-    /// offers below it; checked as the chat tells it back, and with
-    /// `confirmed` as the agent itself says it is. What it chose.
-    fn allow(&mut self, may: May, confirmed: bool) -> Result<May, String> {
+    /// The mode a chat of its own started in for what the task may do, or
+    /// the most the agent offers below it; the words go only once it is so
+    /// as said: by the chat, where the mode is a start flag of the agent's
+    /// process (Claude Code), and by the agent itself, where it is not
+    /// (Antigravity). Codex's chat sends no word where Codex did not take
+    /// the mode it was started in. What it chose.
+    fn allow(&mut self, may: May) -> Result<May, String> {
         let agent = self.hello.str("agent").unwrap_or_default().to_owned();
         let option = self.option("mode").ok_or_else(|| format!("{} here has no modes, so a task cannot say what it may do.", self.agent_name()))?;
         if option.flag("locked") {
@@ -791,47 +908,25 @@ impl Chat {
         if self.option_value("mode") != Some(id.as_str()) {
             self.ask(J::obj().with("do", "option").with("id", "mode").with("value", id.as_str()))?;
         }
-        // Said by the agent, or its start flag where it has not started.
-        let told = |chat: &Chat, key: &str| chat.option("mode").and_then(|o| o.str(key)) == Some(id.as_str());
-        let said = |chat: &Chat| chat.option_value("mode") == Some(id.as_str()) && (!confirmed || told(chat, "said") || told(chat, "starts"));
+        let confirmed = !matches!(agent.as_str(), "claude" | "codex");
+        let said = |chat: &Chat| chat.option_value("mode") == Some(id.as_str()) && (!confirmed || chat.option("mode").and_then(|o| o.str("said")) == Some(id.as_str()));
         let until = Instant::now() + Duration::from_secs(10);
         while !said(self) {
             if Instant::now() >= until || !self.pump(Duration::from_millis(250))? {
-                return Err(format!("{} did not say it took the mode, so the words were not sent.", self.agent_name()));
+                return Err(format!("{} did not say it took the mode it was started in, so the words were not sent.", self.agent_name()));
             }
         }
         Ok(kind)
     }
 
-    /// Sets back the options a run changed, once its turn has ended: an
-    /// error says what stays as the task set it.
-    fn set_back(&mut self, before: &[(&str, String)]) -> Result<(), String> {
-        let until = Instant::now() + STOP_LIMIT;
-        while self.phase() != "quiet" && self.phase() != "ended" {
-            if Instant::now() >= until || !self.pump(Duration::from_millis(500))? {
-                return Err("its turn had not ended, so the mode stays as the task set it: set it in the chat.".into());
-            }
-        }
-        for (id, value) in before {
-            if self.option_value(id) != Some(value.as_str()) {
-                let failed = || format!("its {id} could not be set back to {}: set it in the chat.", self.choice_name(id, value));
-                let failed = failed();
-                self.ask(J::obj().with("do", "option").with("id", *id).with("value", value.as_str())).map_err(|_| failed.clone())?;
-                let until = Instant::now() + Duration::from_secs(10);
-                while self.option_value(id) != Some(value.as_str()) {
-                    if Instant::now() >= until || !self.pump(Duration::from_millis(250))? {
-                        return Err(failed);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// What a choice of an option is called, as the chat shows it.
+    /// The name a choice goes by: as the chat's own bar shows the one it
+    /// has now, else as its list names it.
     fn choice_name(&self, id: &str, value: &str) -> String {
-        let choice = self.option(id).and_then(|o| o.arr("choices").iter().find(|c| c.str("id") == Some(value)).and_then(|c| c.str("name")).map(str::to_owned));
-        choice.unwrap_or_else(|| value.to_owned())
+        let option = self.option(id);
+        let shown = option.filter(|o| o.str("value") == Some(value)).and_then(|o| o.str("shown")).filter(|s| !s.is_empty());
+        let choice = option.and_then(|o| o.arr("choices").iter().find(|c| c.str("id") == Some(value)).and_then(|c| c.str("name")));
+        shown.or(choice).unwrap_or(value).chars().take(80).collect()
     }
 
     /// Whether the person went on in the run's conversation: a message of
@@ -873,24 +968,59 @@ impl Chat {
         Ok(id)
     }
 
-    /// How the turn the message began ended, once it has.
-    fn turn_end(&self, message: &str) -> Option<String> {
-        let at = self.items.iter().position(|i| i.str("id") == Some(message))?;
-        // A message sent while a turn ran belongs to that turn.
-        let turn = self.items.get(at).and_then(|m| m.str("turn")).map(str::to_owned);
-        let turn = turn.or_else(|| self.items.iter().skip(at + 1).find(|i| i.str("kind") == Some("turn")).and_then(|t| t.str("id")).map(str::to_owned))?;
-        self.items.iter().find(|i| i.str("id") == Some(turn.as_str())).and_then(|t| t.str("end")).map(str::to_owned)
+    /// The ids of the turns it has heard of.
+    fn turns(&self) -> Vec<String> {
+        self.items.iter().filter(|i| i.str("kind") == Some("turn")).filter_map(|t| t.str("id")).map(str::to_owned).collect()
     }
 
-    /// Whether the agent said anything after the message.
-    fn said_after(&self, message: &str) -> bool {
-        let Some(at) = self.items.iter().position(|i| i.str("id") == Some(message)) else { return false };
-        self.items.iter().skip(at + 1).any(|i| i.str("kind") == Some("text") && i.str("text").is_some_and(|t| !t.trim().is_empty()))
+    /// The first turn begun that is not among `before`.
+    fn turn_after(&self, before: &[String]) -> Option<String> {
+        self.turns().into_iter().find(|t| !before.contains(t))
     }
 
-    /// What went wrong, as its last note of trouble says.
-    fn trouble(&self) -> Option<String> {
-        self.items.iter().rev().find(|i| i.str("kind") == Some("note") && i.str("tone") == Some("bad")).and_then(|n| n.str("text")).map(|t| t.chars().take(300).collect())
+    /// How a turn ended, once it has.
+    fn end_of(&self, turn: &str) -> Option<String> {
+        self.items.iter().find(|i| i.str("id") == Some(turn)).and_then(|t| t.str("end")).map(str::to_owned)
+    }
+
+    /// Whether the agent said anything in the turn.
+    fn said_in(&self, turn: &str) -> bool {
+        self.items.iter().any(|i| i.str("turn") == Some(turn) && i.str("kind") == Some("text") && i.str("text").is_some_and(|t| !t.trim().is_empty()))
+    }
+
+    /// What went wrong in the turn, as its last note of trouble says.
+    fn trouble_in(&self, turn: &str) -> Option<String> {
+        self.items.iter().rev().find(|i| i.str("turn") == Some(turn) && i.str("kind") == Some("note") && i.str("tone") == Some("bad")).and_then(|n| n.str("text")).map(|t| t.chars().take(300).collect())
+    }
+
+    /// The questions of the turn that wait for a person.
+    fn asks_in(&self, turn: &str) -> Vec<String> {
+        let open: Vec<&str> = self.state.arr("asks").iter().filter_map(J::as_str).collect();
+        self.items.iter().filter(|i| i.str("kind") == Some("ask") && i.str("turn") == Some(turn)).filter_map(|i| i.str("id")).filter(|id| open.contains(id)).map(str::to_owned).collect()
+    }
+
+    /// Where a message of the run is: waiting, sending, sent, failed; none
+    /// once it is gone.
+    fn state_of(&self, message: &str) -> Option<&str> {
+        self.items.iter().find(|i| i.str("id") == Some(message)).map(|m| m.str("state").unwrap_or("sent"))
+    }
+
+    fn why_of(&self, message: &str) -> Option<String> {
+        let item = self.items.iter().find(|i| i.str("id") == Some(message))?;
+        item.str("why").filter(|w| !w.is_empty()).map(|w| w.chars().take(300).collect())
+    }
+
+    /// The mode and model the conversation has now, by the names it shows.
+    fn met(&self) -> String {
+        let named = |id: &str| self.option_value(id).filter(|v| !v.is_empty()).map(|value| self.choice_name(id, value));
+        [named("mode"), named("model")].into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
+    /// Whether the chat shows a message of a task as the task's: one of
+    /// this version or later.
+    fn marks_tasks(&self) -> bool {
+        let version = |text: &str| text.split('.').map_while(|p| p.parse::<u32>().ok()).collect::<Vec<_>>();
+        version(self.hello.str("version").unwrap_or_default()) >= version(env!("CARGO_PKG_VERSION"))
     }
 
     fn ask_words(&self, id: &str) -> String {
@@ -899,13 +1029,17 @@ impl Chat {
         words.lines().next().unwrap_or_default().chars().take(200).collect()
     }
 
-    /// Stops the turn, harder once the chat lets it where the conversation
-    /// is the run's own, and waits for its end.
-    fn stop(&mut self, message: &str, own: bool) {
+    /// Stops the run's own turn while it goes, harder once the chat lets
+    /// it where the conversation is the run's own, and waits for its end.
+    /// A turn that is not the run's is never stopped.
+    fn stop_turn(&mut self, turn: &str, own: bool) {
+        if self.end_of(turn).is_some() {
+            return;
+        }
         let _ = self.ask(J::obj().with("do", "stop"));
         let until = Instant::now() + STOP_LIMIT;
         let mut hard = !own;
-        while self.turn_end(message).is_none() && Instant::now() < until {
+        while self.end_of(turn).is_none() && Instant::now() < until {
             if !hard && self.state.arr("can").iter().any(|c| c.as_str() == Some("hard")) {
                 hard = true;
                 let _ = self.ask(J::obj().with("do", "stop").with("hard", true));

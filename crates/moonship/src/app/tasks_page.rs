@@ -65,6 +65,9 @@ pub struct Section {
     pub profiles: Vec<Profile>,
     pub projects: Vec<(String, String, bool)>,
     pub conversations: Vec<J>,
+    /// Why its tasks do not run there, as its computer says: no clock, or
+    /// a tasks file it cannot read.
+    pub warning: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,7 +80,7 @@ pub enum State {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Vec<Profile>, projects: Vec<(String, String, bool)>) -> Section {
-        Section { computer, title, connection, state: State::Asking, tasks: Vec::new(), zone: 0, profiles, projects, conversations: Vec::new() }
+        Section { computer, title, connection, state: State::Asking, tasks: Vec::new(), zone: 0, profiles, projects, conversations: Vec::new(), warning: None }
     }
 
     fn task(&self, id: &str) -> Option<&J> {
@@ -161,6 +164,17 @@ enum Answer {
     Saved(Result<String, String>),
     Preview(u64, Result<String, String>),
     Conversations(usize, Result<String, String>),
+    Now(NowKey, Result<String, String>),
+}
+
+/// A conversation of a computer: its section, agent and id.
+type NowKey = (usize, String, String);
+
+/// What a conversation has now, as its computer told it last.
+struct Now {
+    key: NowKey,
+    asked: Instant,
+    told: Option<Result<J, String>>,
 }
 
 /// What a computer said of a schedule: its words and its next runs, or
@@ -370,10 +384,10 @@ impl Form {
             _ => {
                 args.extend(["--project".into(), self.project.clone(), "--branch".into(), self.branch.value.trim().into()]);
                 args.extend(["--profile".into(), self.profile.clone()]);
+                args.extend(["--model".into(), self.model.clone(), "--effort".into(), self.effort.clone(), "--may".into(), self.may.word().into()]);
             }
         }
-        args.extend(["--model".into(), self.model.clone(), "--effort".into(), self.effort.clone()]);
-        args.extend(["--may".into(), self.may.word().into(), "--limit".into(), self.limit.to_string(), "--overlap".into(), self.overlap.word().into()]);
+        args.extend(["--limit".into(), self.limit.to_string(), "--overlap".into(), self.overlap.word().into()]);
         match self.check.value.trim() {
             "" => args.push("--no-check".into()),
             check => args.extend(["--check".into(), check.into()]),
@@ -408,6 +422,8 @@ pub struct TasksPage {
     pressed: Option<Spot>,
     /// The system's panel for files was asked for by the form.
     pub asked_files: bool,
+    /// What the conversation of the form or of the task chosen has now.
+    now: Option<Now>,
 }
 
 /// What the page lays out: its parts, each where it is.
@@ -542,7 +558,7 @@ fn today() -> String {
 impl TasksPage {
     pub fn new(sections: Vec<Section>) -> TasksPage {
         let (tell, answers) = mpsc::channel();
-        TasksPage { sections, chosen: None, form: None, hover: None, focus: None, histories: Vec::new(), answers, tell, asked: None, notice: None, deleting: false, list_scroll: 0, detail_scroll: 0, pressed: None, asked_files: false }
+        TasksPage { sections, chosen: None, form: None, hover: None, focus: None, histories: Vec::new(), answers, tell, asked: None, notice: None, deleting: false, list_scroll: 0, detail_scroll: 0, pressed: None, asked_files: false, now: None }
     }
 
     /// Asks every computer for its tasks.
@@ -609,6 +625,8 @@ impl TasksPage {
                             section.tasks = told.arr("tasks").to_vec();
                             section.zone = told.num("zone").map_or(0, |n| n as i64);
                             section.state = State::Ready;
+                            let said = |key: &str| told.str(key).filter(|w| !w.is_empty()).map(|w| w.chars().take(600).collect::<String>());
+                            section.warning = said("unreadable").or_else(|| said("clockWhy").filter(|_| !told.flag("clock")));
                         }
                         Ok(None) => section.state = State::Failed("Its answer could not be read.".into()),
                         Err(why) if why == crate::projects::UNKNOWN || why == crate::tasks::OLDER => section.state = State::Older,
@@ -696,12 +714,63 @@ impl TasksPage {
                     }
                 }
                 Answer::Conversations(..) => {}
+                Answer::Now(key, result) => {
+                    if let Some(now) = self.now.as_mut().filter(|now| now.key == key) {
+                        now.told = Some(result.and_then(|text| J::parse(&text).ok_or_else(|| "Its answer could not be read.".to_owned())));
+                    }
+                }
             }
         }
+        self.now_if_wanted(&waker);
         if self.asked.is_none_or(|at| at.elapsed() >= AGAIN) && self.form.as_ref().is_none_or(|form| form.editing.is_none() || !form.sending) {
             self.ask(&waker);
         }
         self.preview_if_changed(&waker);
+    }
+
+    /// The conversation whose words a run would add to, of the form or of
+    /// the task chosen.
+    fn now_wanted(&self) -> Option<NowKey> {
+        if let Some(form) = &self.form {
+            let (agent, id, _) = form.conversation.as_ref().filter(|_| !form.new_workspace)?;
+            return Some((form.section, agent.clone(), id.clone()));
+        }
+        let (at, task) = self.chosen_task()?;
+        let place = task.get("place").filter(|p| p.str("kind") == Some("conversation"))?;
+        Some((at, place.str("agent")?.to_owned(), place.str("id")?.to_owned()))
+    }
+
+    /// Asks what that conversation has now, once it is another one, and
+    /// again now and then: it changes as the person changes it.
+    fn now_if_wanted(&mut self, waker: &Waker) {
+        let Some(key) = self.now_wanted() else { return };
+        if self.now.as_ref().is_some_and(|now| now.key == key && (now.told.is_none() || now.asked.elapsed() < AGAIN * 2)) {
+            return;
+        }
+        let Some(section) = self.sections.get(key.0) else { return };
+        let keep = self.now.as_mut().filter(|now| now.key == key).and_then(|now| now.told.take());
+        self.now = Some(Now { key: key.clone(), asked: Instant::now(), told: keep });
+        let args = vec!["tasks".into(), "conversation".into(), key.1.clone(), key.2.clone()];
+        self.send(waker, section.connection.clone(), args, move |result| Answer::Now(key, result));
+        waker.wake_after(AGAIN * 2 + Duration::from_millis(5));
+    }
+
+    /// The line that says what a run in the conversation runs with, and its
+    /// ink: the warning's where its mode lets the words run unasked.
+    fn now_line(&self, key: Option<NowKey>) -> (String, Ink) {
+        const RUNS: &str = "Runs with what that conversation has when the time comes";
+        let told = self.now.as_ref().filter(|now| Some(&now.key) == key.as_ref()).and_then(|now| now.told.as_ref());
+        match told {
+            None => (format!("{RUNS}."), Ink::Secondary),
+            Some(Err(_)) => (format!("{RUNS}; what it has now could not be read."), Ink::Secondary),
+            Some(Ok(j)) if !j.flag("open") => (format!("{RUNS}. It is closed now, and opens as its agent's own settings say."), Ink::Secondary),
+            Some(Ok(j)) if j.flag("follows") => (format!("{RUNS}. It goes on in its agent's own program now, where a task cannot add a message: go on with it as a chat there."), Ink::Blocked),
+            Some(Ok(j)) if j.str("access") == Some("full") => (format!("{RUNS}; now: {}: the task's words run without asking.", j.str("mode").unwrap_or("Full access")), Ink::Blocked),
+            Some(Ok(j)) => {
+                let has: Vec<&str> = [j.str("mode"), j.str("model")].into_iter().flatten().collect();
+                if has.is_empty() { (format!("{RUNS}."), Ink::Secondary) } else { (format!("{RUNS}; now: {}.", has.join(", ")), Ink::Label) }
+            }
+        }
     }
 
     /// Asks the task's computer to read the schedule the form says, once it
@@ -1102,8 +1171,15 @@ impl TasksPage {
             // Nothing yet: what a task is, and the way to make one.
             let ready = self.sections.iter().all(|s| s.state != State::Asking);
             let none = self.sections.iter().all(|s| s.tasks.is_empty());
+            for warning in self.sections.iter().filter_map(|s| s.warning.as_ref()) {
+                for said in lines_of(warning, Style::Message, room, 4, scale) {
+                    l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+                    y += p(LINE);
+                }
+                y += p(10.);
+            }
             if ready && none {
-                y = l.detail.y + l.detail.height / 2 - p(80.);
+                y = y.max(l.detail.y + l.detail.height / 2 - p(80.));
                 l.parts.push((Part::Title("No scheduled tasks yet".into()), Rect { x, y, width: room, height: p(28.) }));
                 y += p(36.);
                 let about = "A scheduled task tells an agent the same words on a clock: every morning, on weekdays, once a month or as a cron line says. Each run starts a new workspace, or goes on in one conversation, on the computer you choose, even with every window closed.";
@@ -1123,6 +1199,14 @@ impl TasksPage {
         let id = task.str("id").unwrap_or_default().to_owned();
         l.parts.push((Part::Switch(Spot::Switch(at, id), task.flag("on")), Rect { x: x + room - p(40.), y: y + p(4.), width: p(34.), height: p(20.) }));
         y += p(34.);
+        // Where its computer runs no task, that comes first.
+        if let Some(warning) = &section.warning {
+            for said in lines_of(warning, Style::Message, room, 4, scale) {
+                l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+                y += p(LINE);
+            }
+            y += p(10.);
+        }
         let line = |words: String, ink: Ink, style: Style, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
             for said in lines_of(&words, style, room, 3, scale) {
                 parts.push((Part::Words(said, ink, style), Rect { x, y: *y, width: room, height: p(LINE) }));
@@ -1148,13 +1232,19 @@ impl TasksPage {
         if task.flag("notInGit") {
             pair("", NOT_IN_GIT.into(), Ink::Blocked, &mut y, &mut l.parts);
         }
-        pair("Agent", profile_words(section, task), Ink::Label, &mut y, &mut l.parts);
-        let may = task.str("may").and_then(May::named).unwrap_or(May::Ask);
-        pair("Unattended", format!("{}: {}", may.title(), may.about()), Ink::Label, &mut y, &mut l.parts);
-        if let Some(wide) = task.str("widens") {
-            pair("", format!("Its profile lets the agent do more without asking ({wide}): its runs fail until it no longer does."), Ink::Blocked, &mut y, &mut l.parts);
+        if task.get("place").and_then(|p| p.str("kind")) == Some("conversation") {
+            let (line, ink) = self.now_line(self.now_wanted());
+            pair("Runs With", line, ink, &mut y, &mut l.parts);
+        } else {
+            pair("Agent", profile_words(section, task), Ink::Label, &mut y, &mut l.parts);
+            let may = task.str("may").and_then(May::named).unwrap_or(May::Ask);
+            pair("Unattended", format!("{}: {}", may.title(), may.about()), Ink::Label, &mut y, &mut l.parts);
+            if let Some(why) = task.str("barred") {
+                pair("", format!("{why} Its runs fail until then."), Ink::Blocked, &mut y, &mut l.parts);
+            }
+            let id = task.str("profile").filter(|p| !p.is_empty()).unwrap_or("claude");
+            pair("", settings_apply(section.profiles.iter().find(|p| p.id == id)), Ink::Secondary, &mut y, &mut l.parts);
         }
-        pair("", SETTINGS_APPLY.into(), Ink::Secondary, &mut y, &mut l.parts);
         if let Some(check) = task.str("check").filter(|c| !c.is_empty()) {
             pair("Check First", format!("Runs only where this ends with 0: {check}"), Ink::Label, &mut y, &mut l.parts);
         }
@@ -1238,6 +1328,13 @@ impl TasksPage {
             y += p(LINE + 6.);
         }
         let section = self.sections.get(form.section);
+        if let Some(warning) = section.and_then(|s| s.warning.as_ref()) {
+            for said in lines_of(warning, Style::Message, room, 4, scale) {
+                l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y: y - p(8.), width: room, height: p(LINE) }));
+                y += p(LINE);
+            }
+            y += p(10.);
+        }
         // Each field: its caption, a line of what it does, its control.
         let caption = |words: &str, about: &str, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
             parts.push((Part::Caption(words.into()), Rect { x, y: *y, width: room, height: p(18.) }));
@@ -1252,7 +1349,7 @@ impl TasksPage {
         caption("Name", "How the list and its notifications call it.", &mut y, &mut l.parts);
         l.parts.push((Part::Field(F::Name, "Nightly review"), Rect { x, y, width: room.min(p(420.)), height: control }));
         y += control + p(18.);
-        caption("What to Say", "Sent to the agent each run, as a message in its chat, with the files below.", &mut y, &mut l.parts);
+        caption("What to Say", "Sent to the agent each run, as a message in its chat, with the files below; in a conversation, as one of yours that waits its turn.", &mut y, &mut l.parts);
         let words_h = form.words.height(room - p(20.), scale).clamp(p(72.), p(180.));
         l.parts.push((Part::Words_, Rect { x, y, width: room, height: words_h + p(16.) }));
         y += words_h + p(24.);
@@ -1307,15 +1404,26 @@ impl TasksPage {
             });
             l.parts.push((Part::Select(S::Conversation, words), Rect { x, y, width: room.min(p(460.)), height: control }));
             y += control + p(8.);
+            // Its mode, model and effort are the conversation's own.
+            if form.conversation.is_some() {
+                let (line, ink) = self.now_line(self.now_wanted());
+                for said in lines_of(&line, Style::Message, room, 3, scale) {
+                    l.parts.push((Part::Words(said, ink, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+                    y += p(LINE);
+                }
+            }
+            y += p(10.);
         }
-        let model = if form.model.is_empty() { "Default Model".to_owned() } else { form.model.clone() };
-        let effort = if form.effort.is_empty() { "Default Effort".to_owned() } else { crate::models::effort_label(&form.effort) };
-        let third = p(200.).min((room - p(10.)) / 2);
-        l.parts.push((Part::Select(S::Model, model), Rect { x, y, width: third, height: control }));
-        if !form.model.is_empty() {
-            l.parts.push((Part::Select(S::Effort, effort), Rect { x: x + third + p(10.), y, width: third, height: control }));
+        if form.new_workspace {
+            let model = if form.model.is_empty() { "Default Model".to_owned() } else { form.model.clone() };
+            let effort = if form.effort.is_empty() { "Default Effort".to_owned() } else { crate::models::effort_label(&form.effort) };
+            let third = p(200.).min((room - p(10.)) / 2);
+            l.parts.push((Part::Select(S::Model, model), Rect { x, y, width: third, height: control }));
+            if !form.model.is_empty() {
+                l.parts.push((Part::Select(S::Effort, effort), Rect { x: x + third + p(10.), y, width: third, height: control }));
+            }
+            y += control + p(18.);
         }
-        y += control + p(18.);
         caption("When", "On the computer's clock. Times the clock skips in spring come as much later; a time it shows twice in autumn runs once.", &mut y, &mut l.parts);
         let kind = KINDS.iter().find(|(k, _)| *k == form.kind).map_or("", |(_, w)| *w);
         l.parts.push((Part::Select(S::Kind, kind.into()), Rect { x, y, width: room.min(p(300.)), height: control }));
@@ -1377,28 +1485,28 @@ impl TasksPage {
             None => {}
         }
         y += p(14.);
-        caption("What the Agent May Do Unattended", "Set in its chat before it reads a word. Where its agent offers less, it runs with less, never more.", &mut y, &mut l.parts);
-        // From the least it may do to the most.
-        for may in [May::Plan, May::Ask, May::Edits, May::Auto, May::Full] {
-            let h = p(48.);
-            l.parts.push((Part::Choice(may, form.may == may), Rect { x, y, width: room, height: h }));
-            y += h + p(4.);
-        }
-        if form.new_workspace
-            && let Some(profile) = section.and_then(|s| s.profiles.iter().find(|p| p.id == form.profile))
-            && let Some(wide) = widening(profile)
-            && form.may != May::Full
-        {
-            for said in lines_of(&format!("This profile lets its agent do more without asking ({wide}): its runs fail until it no longer does, or the task may do anything."), Style::Message, room, 2, scale) {
-                l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+        // In a conversation it runs with what that conversation has.
+        if form.new_workspace {
+            caption("What the Agent May Do Unattended", "Its agent starts in it before it reads a word. Where its agent offers less, it runs with less, never more.", &mut y, &mut l.parts);
+            // From the least it may do to the most.
+            for may in [May::Plan, May::Ask, May::Edits, May::Auto, May::Full] {
+                let h = p(48.);
+                l.parts.push((Part::Choice(may, form.may == may), Rect { x, y, width: room, height: h }));
+                y += h + p(4.);
+            }
+            let profile = section.and_then(|s| s.profiles.iter().find(|p| p.id == form.profile));
+            if let Some(why) = profile.and_then(|profile| barred(profile, form.may)) {
+                for said in lines_of(&why, Style::Message, room, 3, scale) {
+                    l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+                    y += p(LINE);
+                }
+            }
+            for said in lines_of(&settings_apply(profile), Style::Message, room, 3, scale) {
+                l.parts.push((Part::Words(said, Ink::Secondary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
                 y += p(LINE);
             }
+            y += p(14.);
         }
-        for said in lines_of(SETTINGS_APPLY, Style::Message, room, 2, scale) {
-            l.parts.push((Part::Words(said, Ink::Secondary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
-            y += p(LINE);
-        }
-        y += p(14.);
         caption("Check First", "A command run in the project's folder before each scheduled run, for at most a minute. The run goes only where it ends with 0; Run Now skips it.", &mut y, &mut l.parts);
         l.parts.push((Part::Field(F::Check, "None: every run goes"), Rect { x, y, width: room, height: control }));
         y += control + p(18.);
@@ -1875,13 +1983,27 @@ fn words_rect(r: Rect, scale: f64) -> Rect {
     Rect { x: r.x + px(10., scale), y: r.y + px(8., scale), width: r.width - px(20., scale), height: r.height - px(16., scale) }
 }
 
-/// Of a profile's arguments and variables, those that widen what its
-/// agent may do, as its computer asks at each run.
-fn widening(profile: &Profile) -> Option<String> {
-    let words = crate::settings::words(&profile.arguments).unwrap_or_default();
-    let mut wide: Vec<&str> = words.iter().map(|w| w.split_once('=').map_or(w.as_str(), |(flag, _)| flag)).filter(|w| crate::tasks::WIDE.contains(w)).collect();
-    wide.extend(profile.environment.iter().map(String::as_str).filter(|name| crate::tasks::widening_variable(name)));
-    (!wide.is_empty()).then(|| wide.join(" "))
+/// Why a task that may do `may` cannot run with the profile, as its
+/// computer reads it again at each run.
+fn barred(profile: &Profile, may: May) -> Option<String> {
+    let variables: Vec<&str> = profile.environment.iter().map(String::as_str).collect();
+    crate::tasks::barred_by(profile.agent, &profile.arguments, &variables, may)
+}
+
+/// What a mode leaves as it is, with the profile's own program and settings
+/// folder named where it has them.
+fn settings_apply(profile: Option<&Profile>) -> String {
+    let mut own = Vec::new();
+    if let Some(program) = profile.map(|p| p.program.trim()).filter(|p| !p.is_empty()) {
+        own.push(format!("its own program, {program}"));
+    }
+    if let Some(home) = profile.map(|p| p.home.trim()).filter(|h| !h.is_empty()) {
+        own.push(format!("its own settings folder, {home}"));
+    }
+    match own.as_slice() {
+        [] => SETTINGS_APPLY.to_owned(),
+        own => format!("{SETTINGS_APPLY} This profile starts it with {}, which apply too.", own.join(" and ")),
+    }
 }
 
 impl TasksPage {
@@ -1996,7 +2118,14 @@ impl TasksPage {
                         first += " · In the folder itself";
                     }
                     p.text(Rect { x: tx, y: r.y + p.px(3.), width: room, height: p.px(18.) }, &fit(&first, Style::Quiet, room, scale), Style::Quiet, Align::Start, c.label);
-                    let why = run.str("why").filter(|w| !w.is_empty()).map(str::to_owned).unwrap_or_else(|| if opens { "Press to open its conversation.".into() } else { String::new() });
+                    let mut why = run.str("why").filter(|w| !w.is_empty()).map(str::to_owned).unwrap_or_else(|| if opens { "Press to open its conversation.".into() } else { String::new() });
+                    if end == "running" && run.flag("waits") {
+                        why = "Its words wait in the conversation's queue.".into();
+                    }
+                    // What its conversation had as its words went.
+                    if let Some(met) = run.str("met").filter(|m| !m.is_empty()) {
+                        why = format!("Ran with {met}. {why}").trim_end().to_owned();
+                    }
                     p.text(Rect { x: tx, y: r.y + p.px(22.), width: room, height: p.px(17.) }, &fit(&why, Style::Message, room, scale), Style::Message, Align::Start, c.tertiary);
                 }
                 Part::Field(f, hint) => {

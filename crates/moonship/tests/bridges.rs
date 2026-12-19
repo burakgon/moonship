@@ -65,6 +65,9 @@ impl Client {
             // says after the last agent stopped.
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.0.join("awake-tool")).unwrap_or_default().trim())
             .env("MOONSHIP_AWAKE_AFTER_MS", std::fs::read_to_string(self.0.join("awake-after")).unwrap_or_default().trim())
+            // No clock of scheduled tasks, but where `tasks-clock` says on.
+            .env("MOONSHIP_TASKS_CLOCK", std::fs::read_to_string(self.0.join("tasks-clock")).unwrap_or_default().trim())
+            .env("MOONSHIP_TASKS_SETTLE", std::fs::read_to_string(self.0.join("tasks-settle")).unwrap_or_default().trim())
             .env_remove("MOONSHIP_TERMINAL")
             .env("SHELL", self.lab().join("shell/sh"))
             .env("PATH", "/usr/bin:/bin")
@@ -421,7 +424,7 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i HOME='{remote}' SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
+{ask}exec /usr/bin/env -i HOME='{remote}' SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_TASKS_CLOCK="$(cat '{remote}/tasks-clock' 2>/dev/null)" MOONSHIP_TASKS_SETTLE="$(cat '{remote}/tasks-settle' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display())).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -2230,7 +2233,11 @@ fn a_program_in_a_terminal_here_never_answers_a_card_there() {
 
 #[test]
 fn a_scheduled_task_made_with_on_is_kept_and_run_by_the_other_computer_alone() {
-    let pair = Pair::new();
+    // The computer over there runs the clock, as a person's Core does.
+    let there = Client::new();
+    std::fs::write(there.0.join("tasks-clock"), "on").unwrap();
+    std::fs::write(there.0.join("tasks-settle"), "1").unwrap();
+    let pair = Pair::through_to(there, "", "");
     let folder = pair.there.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
     let folder = folder.canonicalize().unwrap();
@@ -2246,6 +2253,20 @@ fn a_scheduled_task_made_with_on_is_kept_and_run_by_the_other_computer_alone() {
     let there = pair.there.ok(&["tasks", "list"]);
     assert!(there.contains(r#""name":"Nightly""#) && there.contains(folder), "{there}");
     assert!(pair.run(&["--on", "studio", "tasks", "list"]).contains(r#""name":"Nightly""#));
+    assert!(!pair.here.ok(&["tasks", "list"]).contains("Nightly"));
+    // Run now there, by its clock: its history is there, none here.
+    let task = made.split(r#""id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
+    pair.run(&["--on", "studio", "tasks", "run", &task]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let history = loop {
+        let history = pair.run(&["--on", "studio", "tasks", "history", &task]);
+        if history.contains(r#""how":"now""#) && !history.contains(r#""end":"running""#) {
+            break history;
+        }
+        assert!(std::time::Instant::now() < deadline, "{history}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    assert!(history.contains(r#""end":"#), "{history}");
     assert!(!pair.here.ok(&["tasks", "list"]).contains("Nightly"));
     // A program in a Terminal here makes one that waits there, switched off.
     let out = pair.here.command(&["--on", "studio", "tasks", "add", "Weekly", "--when", "daily 04:00", "--words", "Look", "--project", folder]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).env("MOONSHIP_TERMINAL", "1").output().unwrap();
