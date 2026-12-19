@@ -9,6 +9,8 @@ From 0.29:
 - **GitHub is asked through its own program, `gh`, as the computer's person signed it in.** Moonship never reads, keeps or shows the token. A host is one seam in the code; GitHub is the one built, and nothing on screen offers another.
 - **`pull-watch = off`**, Watch pull requests in Settings, stops the looking on that computer. A page that is opened still reads its own pull request.
 - **The agent is told by itself only where the person turned on the eye** of that pull request's page, Tell the agent. Then it hears of failed checks, new comments and a conflict once per change, and never while it works or asks something. The eye closes with the pull request, and after five tells of comments alone in a row, as bots that answer each other make.
+- **It is told through its chat alone**, or the conversation Moonship follows in its Terminal, as a message: the watcher never types into a Terminal (ADR-0035). Where there is no agent to send to, or the send is refused, nothing is sent: the page says the agent was not told and why, with Hand to the Agent, and one notification says so.
+- **Only comments of people the repository trusts go to the agent by themselves**: its owner, the members of its organization and its collaborators, as GitHub says of each. Everyone else's, an app's or a bot's among them, are counted on the page, "2 comments are from outside the repository: read them before your agent does.", and go only at the person's press. Each comment the agent gets is quoted with who wrote it and that it came from GitHub; failed checks and conflicts are the repository's own.
 
 ## Considered options
 
@@ -16,6 +18,7 @@ From 0.29:
 - **A thread of the Core**: one look would be cheaper, but Moonship ends at any panic, and an answer that broke a reader there would end the Core that every window, phone and script is served by, however quickly the Keeper brings it back (ADR-0005).
 - **GitHub's webhooks**: a server that the internet can reach, on a computer that is a laptop on a train. No such server is run.
 - **GitHub's API with a token Moonship keeps**: one more copy of a secret, and against the rule that a person signs in with the program that is theirs (ADR-0025).
+- **Every comment to the agent by itself**: a stranger, or an app a stranger installed, could write words the agent then follows unread.
 - **This one** (chosen).
 
 ## Consequences
