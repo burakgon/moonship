@@ -110,8 +110,9 @@ impl Who {
 /// socket, a chat's program for one of its clients. Where no Keeper runs
 /// here, no Terminal is open, so none asks from one: a person. Where the
 /// Core does not answer, is older or answers what does not read, a
-/// program. It may wait seconds for the Core: never on a loop that serves
-/// others.
+/// program. It may wait seconds for the Core: the Bridge asks on a thread
+/// of its own; a chat's program as a client comes, and again only while
+/// the Core could not tell.
 pub fn told(pid: Option<u32>) -> Who {
     use std::time::Duration;
     let runtime = crate::runtime::Runtime::locate();
