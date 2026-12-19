@@ -28,6 +28,8 @@ const WATCH: Duration = Duration::from_secs(2);
 pub(super) struct Kept {
     hash: u64,
     at: Instant,
+    /// What the edits were typed over, as kept.
+    revision: Key,
 }
 
 /// A look at the file on its computer, under way or done.
@@ -39,8 +41,9 @@ pub(super) struct Watch {
     stamp: Option<(String, Key)>,
 }
 
-fn hash(text: &str) -> u64 {
+fn hash(revision: &Key, text: &str) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
+    revision.hash(&mut hasher);
     text.hash(&mut hasher);
     // Never 0, which is no edits.
     hasher.finish() | 1
@@ -83,7 +86,14 @@ impl Files {
     /// once when `now`; takes away what was kept once it is saved or let go.
     pub(super) fn keep_edits(&mut self, view: Option<View>, now: bool) {
         let Some(e) = self.editor.as_ref().filter(|e| e.doc.editable) else { return };
-        let hash = if e.dirty() { hash(&e.field.value) } else { 0 };
+        // While the file is changed on disk and nothing is chosen, the
+        // edits stay over what they were typed on: after a restart the
+        // choice is asked again. Keep Mine takes them over the new one.
+        let revision = match &self.unsaved {
+            Some(kept) if self.outside.is_some() => kept.revision,
+            _ => e.doc.revision,
+        };
+        let hash = if e.dirty() { hash(&revision, &e.field.value) } else { 0 };
         if self.unsaved.as_ref().map_or(0, |k| k.hash) == hash {
             return;
         }
@@ -97,9 +107,9 @@ impl Files {
             return;
         }
         let Some(file) = self.kept_file(&e.doc.path) else { return };
-        let bytes = if hash == 0 { Vec::new() } else { encode(&e.doc.revision, &e.field.value) };
+        let bytes = if hash == 0 { Vec::new() } else { encode(&revision, &e.field.value) };
         if kept::put(&file, &bytes).is_ok() {
-            self.unsaved = (hash != 0).then(|| Kept { hash, at: Instant::now() });
+            self.unsaved = (hash != 0).then(|| Kept { hash, at: Instant::now(), revision });
         }
     }
 
@@ -129,7 +139,7 @@ impl Files {
         e.field.cursor = e.field.value.len();
         e.replace(&text).ok()?;
         e.goto(line + 1);
-        self.unsaved = Some(Kept { hash: hash(&text), at: Instant::now() });
+        self.unsaved = Some(Kept { hash: hash(&revision, &text), at: Instant::now(), revision });
         Some((revision != e.doc.revision).then(|| super::Editor::new(e.doc.clone(), line + 1)))
     }
 

@@ -633,7 +633,7 @@ impl Files {
                 if rejected {
                     self.say("Input too large while opening. Paste again.");
                 } else if let Some(changed) = kept {
-                    self.say("Your unsaved changes are back.");
+                    self.say("Your edits are back.");
                     if let Some(disk) = changed {
                         self.notice = None;
                         self.outside = Some(disk);
@@ -1124,6 +1124,8 @@ impl Files {
                         e.doc = d.doc;
                         self.say("Draft kept for review.")
                     }
+                    // Kept again over what is on disk now.
+                    self.keep_edits(None, true);
                 }
             }
         }
