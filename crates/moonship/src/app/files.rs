@@ -14,6 +14,7 @@ mod margin;
 mod outline;
 mod table;
 pub mod notes;
+mod wrap;
 use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
@@ -106,6 +107,8 @@ enum Action {
     /// it is kept; the one being written kept, left, or its field; and the
     /// notes given to an agent.
     AddNote,
+    /// Long lines wrapped, or running on, for files of this kind.
+    WordWrap,
     Note(u16),
     RemoveNote(u16),
     SaveNote,
@@ -1098,6 +1101,14 @@ impl Files {
             CancelNote => self.leave_note(),
             NoteBody => {}
             SendNotes => return Outcome::Notes,
+            WordWrap => {
+                let source = !self.previewing() && self.table.is_none();
+                if let Some(e) = self.current_mut().filter(|_| source) {
+                    e.wrap = !e.wrap;
+                    e.across = true;
+                    wrap::set(&e.doc.path, e.wrap);
+                }
+            }
             Outline => {
                 self.show_source(None);
                 self.going = None;

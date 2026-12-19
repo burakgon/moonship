@@ -135,10 +135,12 @@ pub enum Command {
     GoToSymbol = 329,
     /// A note on the lines chosen in the file in front, for the agent.
     AddNote = 330,
+    /// The long lines of files of the kind in front wrapped, or running on.
+    WordWrap = 331,
 }
 
 impl Command {
-    const ALL: [Command; 80] = [
+    const ALL: [Command; 81] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -219,6 +221,7 @@ impl Command {
         Command::PreviousChange,
         Command::GoToSymbol,
         Command::AddNote,
+        Command::WordWrap,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -253,6 +256,7 @@ impl Command {
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             GoToLine | FindAndReplace | BlameLine | NextChange | PreviousChange | GoToSymbol => Reach::Document,
             AddNote => Reach::Document,
+            WordWrap => Reach::Document,
             NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew => Reach::Window,
@@ -381,6 +385,7 @@ const APP_VIEW: Menu = view!(
     Separator,
     Do("Show Hidden Files", Command::ShowHiddenFiles as isize, ".", COMMAND | SHIFT),
     Do("Collapse All Folders", Command::CollapseFolders as isize, "", 0),
+    Do("Word Wrap", Command::WordWrap as isize, "", 0),
     Separator,
 );
 

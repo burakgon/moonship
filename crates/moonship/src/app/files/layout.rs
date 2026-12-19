@@ -252,7 +252,9 @@ impl Files {
         self.settle_notes();
         self.lay_notes(b);
         if !alone && let Some(e) = self.current_mut() {
-            e.fit(b.cols, b.page())
+            e.wrap = super::wrap::wraps(&e.doc.path);
+            e.fit(b.cols, b.page());
+            e.fit_across(b);
         }
         if let (Some(t), Some(e)) = (&mut self.table, &self.editor) {
             t.fit(&e.doc.path, &e.field.value, b);
@@ -690,6 +692,7 @@ impl Files {
         } else if let Some(e) = self.current() {
             let (a, z) = e.line_span();
             let _ = writeln!(out, "files-lines {} {} {} {}", a + 1, z + 1, e.lines.len(), e.dirty());
+            let _ = writeln!(out, "files-wrap {} {} {} {}", if e.wrap { "on" } else { "off" }, e.left, e.widest, e.rows.len());
             self.describe_margin(&mut out);
             self.describe_outline(s, &mut out);
             if self.markdown() {

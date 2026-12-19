@@ -41,10 +41,17 @@ pub(super) fn cells(c: &str) -> usize {
         vt::cluster_width(c).max(1)
     }
 }
-fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>) {
+/// The most columns a row has while lines are not wrapped: a longer line
+/// goes on in the row under it, so that what is drawn of a row is bounded.
+pub(super) const LONGEST: usize = 4096;
+
+/// Its rows of at most `columns` cells, where each of its lines starts, and
+/// how many cells its widest row has.
+fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>, usize) {
     let mut rows = vec![];
     let mut lines = vec![];
     let mut start = 0;
+    let mut widest = 0;
     for (line, part) in text.split('\n').enumerate() {
         lines.push(start);
         if part.is_ascii() && !part.contains('\t') {
@@ -56,8 +63,10 @@ fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>) {
                     line,
                 });
                 start += columns;
+                widest = widest.max(columns);
             }
             rows.push(Row { start, end, line });
+            widest = widest.max(end - start);
             start = end + 1;
             continue;
         }
@@ -67,15 +76,17 @@ fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>) {
             if used > 0 && used + width > columns {
                 rows.push(Row { start, end, line });
                 start = end;
+                widest = widest.max(used);
                 used = 0
             }
             used += width;
             end += c.len();
         }
         rows.push(Row { start, end, line });
+        widest = widest.max(used);
         start = end + 1;
     }
-    (rows, lines)
+    (rows, lines, widest)
 }
 
 /// How far a key moves or deletes.
@@ -140,6 +151,13 @@ pub(super) struct Editor {
     /// Rows of the screen under a line of the file, by the line, in its
     /// order: the cards of the notes on it. `top` counts them too.
     pub gaps: Vec<(usize, usize)>,
+    /// Whether its long lines are wrapped; when not, how far to the left
+    /// they are moved, in pixels, how many cells the widest row has, and
+    /// whether the caret is to be brought into sight across.
+    pub wrap: bool,
+    pub left: i32,
+    pub widest: usize,
+    pub across: bool,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
     run: Run,
@@ -148,7 +166,7 @@ pub(super) struct Editor {
 impl Editor {
     pub fn new(doc: Document, line: usize) -> Self {
         let text = doc.text.clone();
-        let (rows, lines) = rows(&text, 96);
+        let (rows, lines, widest) = rows(&text, 96);
         let mut this = Self {
             doc,
             field: TextField::new(text, false),
@@ -166,6 +184,10 @@ impl Editor {
             history_size: 0,
             gutter_drag: None,
             gaps: Vec::new(),
+            wrap: true,
+            left: 0,
+            widest,
+            across: true,
         };
         this.goto(line);
         this
@@ -281,15 +303,17 @@ impl Editor {
         self.center = true
     }
     pub fn fit(&mut self, cols: usize, page: f64) {
-        let cols = cols.max(1);
+        let cols = if self.wrap { cols.max(1) } else { LONGEST };
         let page = page.max(1.);
         if cols != self.columns {
             let at = self.rows[self.at_shown(self.top.max(0.) as usize).0].start;
             self.columns = cols;
-            (self.rows, self.lines) = rows(&self.field.value, cols);
+            (self.rows, self.lines, self.widest) = rows(&self.field.value, cols);
             self.top = self.shown(self.row(at)) as f64;
+            self.across = true;
         }
         if self.reveal {
+            self.across = true;
             let row = self.shown(self.row(self.field.cursor)) as f64;
             self.top = if self.center {
                 row - (page - 1.) * 0.43
@@ -355,7 +379,7 @@ impl Editor {
     }
     fn edited(&mut self) {
         self.field.clear_composing();
-        (self.rows, self.lines) = rows(&self.field.value, self.columns);
+        (self.rows, self.lines, self.widest) = rows(&self.field.value, self.columns);
         self.reveal = true;
         self.preferred = None;
         self.reindex(false)

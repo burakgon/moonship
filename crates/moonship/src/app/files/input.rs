@@ -13,6 +13,15 @@ impl Files {
     ) {
         let b = Bounds::new(self, area, scale);
         self.fit(b);
+        // The View menu's Word Wrap is ticked as files of the kind in front
+        // are shown.
+        if let Some(e) = self.current().filter(|_| !self.previewing() && self.table.is_none()) {
+            static TICKED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+            let want = 1 + u8::from(e.wrap);
+            if TICKED.swap(want, std::sync::atomic::Ordering::Relaxed) != want {
+                let _ = view.check(Command::WordWrap as isize, e.wrap);
+            }
+        }
         let scene = self.scene(b, theme, true);
         if let Some(r) = scene.cursor {
             view.set_text_cursor(
@@ -509,20 +518,29 @@ impl Files {
             }
             Event::Mouse(m) => a = self.point(m, b, theme),
             Event::Copy => self.copy(view, false),
-            Event::Scroll(s) if s.dy != 0. => {
+            Event::Scroll(s) if s.dy != 0. || s.dx != 0. => {
+                // Shift and a wheel that has no sideways of its own move
+                // sideways, as the table's.
+                let (dx, dy) = if s.modifiers & SHIFT != 0 && s.dx == 0. { (s.dy, 0.) } else { (s.dx, s.dy) };
                 let d = if s.precise {
-                    -s.dy * scale / b.step as f64
+                    -dy * scale / b.step as f64
                 } else {
-                    -s.dy
+                    -dy
                 };
                 self.hover = None;
                 self.pressed = None;
                 if self.dialog == Dialog::None && b.body.contains(s.x, s.y) {
                     let beside = b.aside.is_some_and(|r| r.contains(s.x, s.y));
                     if let Some(preview) = self.preview.as_mut().filter(|p| !p.both || beside) {
-                        preview.scroll(if s.precise{-s.dy*scale}else{-s.dy*22.*scale}, if beside { b.reading() } else { b });
+                        preview.scroll(if s.precise{-dy*scale}else{-dy*22.*scale}, if beside { b.reading() } else { b });
                     } else if let Some(e) = self.current_mut() {
-                        e.scroll(d, b.page())
+                        e.scroll(d, b.page());
+                        // Lines that run on move sideways; fit_across
+                        // keeps them within the widest.
+                        if !e.wrap && dx != 0. {
+                            let points = if s.precise { -dx } else { -dx * 40. };
+                            e.left = (f64::from(e.left) + points * scale).round().max(0.) as i32;
+                        }
                     }
                 }
             }
@@ -538,6 +556,7 @@ impl Files {
                         Some(Command::BlameLine) => a = Some(Blame),
                         Some(Command::GoToSymbol) => a = Some(Outline),
                         Some(Command::AddNote) => a = Some(AddNote),
+                        Some(Command::WordWrap) => a = Some(WordWrap),
                         Some(Command::NextChange) => a = Some(NextChange),
                         Some(Command::PreviousChange) => a = Some(PrevChange),
                         Some(Command::SelectAll) => self.select_all(),
