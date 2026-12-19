@@ -16324,14 +16324,19 @@ fn a_question_snoozed_rings_again_when_its_time_comes() {
 #[test]
 fn a_press_on_a_notification_with_a_web_page_opens_it_and_no_other_kind_of_link_is_kept() {
     let ms = Moonship::new();
-    ms.ok(&["list", "notify", "checks", "Checks failed", "Two of five", "", "0", "file:///etc/hosts", "elsewhere"]);
-    ms.ok(&["list", "notify", "checks", "Merged", "", "", "0", "https://example.com/team/orbit/pull/7", "pr-7"]);
+    // A Terminal in front, beside which Moonship's browser opens a page.
+    let shell = ms.open(&["cat"]);
+    for (key, link) in [("file", "file:///etc/hosts"), ("script", "javascript:alert(1)"), ("bell", "https://example.com/a\u{7}b"), ("upper", "HTTP://example.com/c")] {
+        ms.ok(&["list", "notify", "checks", "Not a page", "", "", "0", link, key]);
+    }
     let told = ms.ok(&["list", "notifications", "--json"]);
-    assert!(told.contains(r#""title":"Checks failed","body":"Two of five","workspace":"","terminal":0,"link":"","#), "{told}");
+    assert_eq!(told.matches(r#""link":"","#).count(), 4, "{told}");
+    ms.ok(&["list", "notify", "checks", "Merged", "", "", "0", "https://example.com/team/orbit/pull/7", "pr-7"]);
     let mut app = AppWindow::open_app(&ms);
-    let shown = app.describe_until(|d| d.find("button", "bell").is_some());
+    let shown = app.describe_until(|d| d.find("button", "bell").is_some() && d.find("pane", &shell).is_some());
     app.click_at(shown.center("button", "bell"));
-    // Newest first: the pull request's.
+    // Newest first: the pull request's. Without a browser, the system's
+    // opens it.
     let shown = app.describe_until(|d| d.find("bell-row", "0").is_some());
     app.click_at(shown.center("bell-row", "0"));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -16339,4 +16344,82 @@ fn a_press_on_a_notification_with_a_web_page_opens_it_and_no_other_kind_of_link_
         assert!(Instant::now() < deadline, "the page never opened: {}", app.ask("links"));
         std::thread::sleep(Duration::from_millis(20));
     }
+    // With Moonship's browser, beside the Terminal in front.
+    assert!(app.ask("page on").starts_with("ok"));
+    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", "0", "https://example.com/team/orbit/pull/8", "pr-8"]);
+    // The bell open, its newest row the new one.
+    let newest = |app: &mut AppWindow| app.ask("describe").replace("\\n", "\n").lines().any(|line| line.starts_with("bell-row 0 ") && line.contains("| Checks failed |"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !newest(&mut app) {
+        let shown = app.describe();
+        if shown.find("bell-row", "0").is_none() {
+            app.click_at(shown.center("button", "bell"));
+        }
+        assert!(Instant::now() < deadline, "the bell never showed it: {}", app.ask("describe"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let shown = app.describe();
+    app.click_at(shown.center("bell-row", "0"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.ask("page done").contains("https://example.com/team/orbit/pull/8") {
+        assert!(Instant::now() < deadline, "the page never opened beside it: {}", app.ask("page done"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Not in the system's.
+    assert_eq!(app.ask("links"), "ok https://example.com/team/orbit/pull/7");
+}
+
+#[test]
+fn a_row_put_away_comes_back_into_the_list_once_its_agent_asks() {
+    let ms = Moonship::new();
+    let works = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=question\033\\'; exec cat";
+    let agent = open_in(&ms, "orbit", &["sh", "-c", works]);
+    let shell = open_in(&ms, "shell", &["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &shell]);
+    wait_for_status(&ms, &agent, "working");
+    let mut app = AppWindow::open_app(&ms);
+    let row = format!("local.{agent}");
+    app.describe_until(|d| d.find("agent", &row).is_some());
+    // Done while it works: out of sight.
+    assert_eq!(ms.ok(&["list", "done", &agent]).trim_end(), r#"{"done":true}"#);
+    app.describe_until(|d| d.find("agent", &row).is_none());
+    // It asks: back in the list, its mark gone.
+    ms.ok(&["write", &agent, "\r"]);
+    app.describe_until(|d| d.find("agent", &row).is_some());
+    assert_eq!(ms.ok(&["list", "rows"]).trim_end(), r#"{"version":1,"rows":[],"muted":[]}"#);
+}
+
+/// A window whose banners are recorded and never shown: on Linux, one that
+/// is told of a notification service and in control mode.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_programs_post_says_where_it_came_from_on_its_banner_and_a_press_goes_to_it() {
+    let ms = Moonship::new();
+    let other = ms.open(&["cat"]);
+    ms.ok(&["list", "notify", "tasks", "Nightly tests ran"]);
+    let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent"));
+    let shown = app.describe_until(|d| d.find("button", "bell").is_some());
+    // Its first answer, which rings nothing, has come.
+    app.click_at(shown.center("button", "bell"));
+    app.describe_until(|d| d.find("bell-row", "0").is_some());
+    assert_eq!(app.ask("notify-auth granted"), "ok");
+    assert_eq!(app.ask("focus out"), "ok");
+    // A program in a Terminal names another Terminal for the press.
+    let d = ms.dir.display();
+    let post = format!(
+        "HOME='{d}/home' TMPDIR='{d}' MOONSHIP_RUNTIME_DIR='{d}/run' MOONSHIP_RESTORE='{d}/state/restore' MOONSHIP_SETTINGS='{d}/config/settings' '{d}/moonship' list notify checks 'Sign in to GitHub again' 'Your token expired' '' {other}; exec cat"
+    );
+    let program = ms.open(&["sh", "-c", &post]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while notifications(&mut app).is_empty() {
+        assert!(Instant::now() < deadline, "no banner: {}", ms.ok(&["list", "notifications", "--json"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let posted = notifications(&mut app);
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    let (_, terminal, _, title, body) = &posted[0];
+    assert_eq!((terminal.as_str(), title.as_str(), body.as_str()), (program.as_str(), format!("From Terminal {program}: Sign in to GitHub again").as_str(), "Your token expired"));
+    // A press on it goes to the program's Terminal.
+    assert_eq!(app.ask(&format!("notify-click {program}")), "ok");
+    wait_for_layout(&ms, |layout| layout.contains(&format!("focus {program}\n")));
 }

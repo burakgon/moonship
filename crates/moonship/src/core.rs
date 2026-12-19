@@ -1008,7 +1008,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             // The list is tended as the turn ends.
-            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => {}
+            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
