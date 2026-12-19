@@ -978,12 +978,17 @@ impl Composer {
         // The microphone, left of Send; while it listens here, its strip
         // over the line of controls.
         let here = self.editor.heard.is_some();
-        let right = crate::app::voice::dock(p, t, card, top, send, here, tint(super::view::composer_face(t), 0xff));
+        // While one talks the chips stay in sight where the strip has room
+        // after them (0.30): it begins where they end.
+        let chips_end = [plus, model, mode, access_r].iter().filter(|r| r.width > 0).map(|r| r.x + r.width).max().unwrap_or(card.x);
+        let keeps = !folded && send.x - chips_end >= px(260.);
+        let strip_from = if keeps { Rect { x: chips_end - px(2.), width: card.x + card.width - chips_end + px(2.), ..card } } else { card };
+        let right = crate::app::voice::dock(p, t, strip_from, top, send, here, tint(super::view::composer_face(t), 0xff));
         // The ring and the parked drafts go left of the microphone, and
         // none of them is drawn or pressed under its strip.
         let covered = crate::app::voice::covers(here);
-        if covered {
-            hits.retain(|(press, _)| !matches!(press, Press::Plus | Press::Model | Press::Mode));
+        if covered && !keeps {
+            hits.retain(|(press, _)| !matches!(press, Press::Plus | Press::Model | Press::Mode | Press::Access | Press::Plan));
         }
         let mut right = right - px(6.);
         if let (Some((used, of)), Some(n)) = (full.filter(|_| !covered), percent.as_deref()) {

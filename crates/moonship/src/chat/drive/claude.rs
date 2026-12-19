@@ -2151,7 +2151,7 @@ fn standing(tool: &str, suggestions: &[J], folder: &str) -> Option<(String, Vec<
     if each.is_empty()
         && let Some(mode) = modes.iter().find(|s| s.str("mode") == Some("acceptEdits"))
     {
-        return Some(("Allow all edits in this chat".into(), vec![mode.clone()]));
+        return Some(("Allow Edits for This Chat".into(), vec![mode.clone()]));
     }
     if !each.is_empty() || !places.is_empty() {
         if each.len() + places.len() > 3 {
@@ -2557,7 +2557,7 @@ mod tests {
         assert_eq!(kept, vec![rule("cargo bench:*"), dirs.clone()]);
         assert_eq!(standing("Bash", &[rule("touch moon.txt && ls")], "/w").unwrap().0, "Always allow touch moon.txt && ls in this chat");
         assert_eq!(standing("Bash", &[rule("a very long command that goes on and on past forty letters")], "/w").unwrap().0, "Always allow this command in this chat");
-        assert_eq!(standing("Edit", &[mode.clone(), dirs.clone()], "/w"), Some(("Allow all edits in this chat".into(), vec![mode])));
+        assert_eq!(standing("Edit", &[mode.clone(), dirs.clone()], "/w"), Some(("Allow Edits for This Chat".into(), vec![mode])));
         assert_eq!(standing("Edit", &[dirs], "/w").unwrap().0, "Allow changes in /w in this chat");
         assert_eq!(standing("Bash", &[], "/w"), None);
     }

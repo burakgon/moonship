@@ -435,6 +435,9 @@ impl Talks {
                             (Some(composer::Press::Stop), _) => Some("Stop (Esc with the field empty)".to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
+                            (Some(composer::Press::Edit(id)), _) if talk.queued().last().is_some_and(|(last, _)| last == id) => Some(format!("Change ({})", if cfg!(target_os = "linux") { "Alt+Up with the field empty" } else { "⌥↑ with the field empty" })),
+                            (Some(composer::Press::Edit(_)), _) => Some("Change".to_owned()),
+                            (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
                             (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
                             _ => None,
                         }.as_deref());

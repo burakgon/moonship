@@ -126,15 +126,15 @@ impl Viewer {
     fn ask_edit(&mut self, view: View, terminal: u32, item: String) {
         let Some(edit) = self.talks.edit_of(&self.connection, terminal, &item) else { return };
         let message = if edit.words.is_empty() { "The message".to_owned() } else { format!("“{}”", short(&edit.words, 60)) };
+        // One button and a box to tick (0.30), as T3 Code and Orca ask it.
         let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back."))];
-        lines.push(match &edit.files {
-            Ok(()) => (Tone::Plain, "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are.".to_owned()),
-            Err(why) => (Tone::Plain, why.clone()),
-        });
-        let words = Words { card: "takeback edit", cancel: "cancel", accept: "keep" };
-        let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Keep the Files");
+        if let Err(why) = &edit.files {
+            lines.push((Tone::Plain, why.clone()));
+        }
+        let words = Words { card: "takeback edit", cancel: "cancel", accept: "edit" };
+        let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Edit from Here");
         if edit.files.is_ok() {
-            question = question.with_other("Take the Files Back Too", "files");
+            question.check = Some(("Also take the files back (yours included)".to_owned(), false));
         }
         // The question is answered before a file or a review has the keys.
         self.set_aside();

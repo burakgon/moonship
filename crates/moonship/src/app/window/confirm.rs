@@ -237,8 +237,8 @@ impl Viewer {
         let answer = asked.question.input(event, self.size, self.glyphs.scale);
         view.request_frame();
         let Some(answer) = answer else { return true };
-        if let Some(Asked { matter: Matter::Rewind { files, .. }, .. }) = &mut self.confirmation {
-            *files = answer == Part::Other;
+        if let Some(Asked { matter: Matter::Rewind { files, .. }, question }) = &mut self.confirmation {
+            *files = matches!(question.check, Some((_, true)));
         }
         if let Some(asked) = self.confirmation.take()
             && matches!(answer, Part::Accept | Part::Other)
