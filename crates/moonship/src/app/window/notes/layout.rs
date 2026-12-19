@@ -84,12 +84,12 @@ impl Page {
             Action::GitHub => "GitHub ↗",
             Action::Close => "Close",
             Action::Check if matches!(self.stage, Some(Stage::Failed(_))) => "Try again",
-            Action::Check if compact => "Check now",
-            Action::Check => "Check for updates",
+            Action::Check if compact => "Check Now",
+            Action::Check => "Check for Updates",
             Action::Retry if compact => "Retry",
-            Action::Retry => "Retry notes",
+            Action::Retry => "Retry Notes",
             Action::Install(_) if compact => "Install",
-            Action::Install(_) => "Install now",
+            Action::Install(_) => "Install Now",
             Action::Restart(_) => "Restart",
         }
     }
