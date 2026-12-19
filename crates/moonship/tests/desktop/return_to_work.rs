@@ -351,6 +351,8 @@ fn scrolling_to_either_end_and_finding_work_on_what_is_in_front() {
     send_key(&mut app, 0x35, 0);
     app.ask("review-changes");
     until(|| app.scene().contains("change-line 2 "));
+    // A long new file shows its first lines; the rest come with a press.
+    app.click("change more-lines 0");
     app.ask("command 18");
     until(|| app.scene().contains("change-line 300 ") && !app.scene().contains("change-line 2 "));
     app.ask("command 15");

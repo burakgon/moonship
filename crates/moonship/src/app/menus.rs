@@ -707,8 +707,10 @@ pub const APP: [Menu; 7] = [
             // Terminal in front it is the program's.
             Do("Go to Line…", Command::GoToLine as isize, "", 0),
             Do("Go to Heading or Definition…", Command::GoToSymbol as isize, "o", COMMAND | SHIFT),
-            Do("Next Change", Command::NextChange as isize, "\u{f701}", OPTION),
-            Do("Previous Change", Command::PreviousChange as isize, "\u{f700}", OPTION),
+            // ⌥↓ and ⌥↑ are the diff's own keys: in a chat they go through
+            // the messages, so the menu bar cannot hold them for one.
+            Do("Next Change", Command::NextChange as isize, "", 0),
+            Do("Previous Change", Command::PreviousChange as isize, "", 0),
             Do("Add Note…", Command::AddNote as isize, "", 0),
         ],
     },

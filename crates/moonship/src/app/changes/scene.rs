@@ -421,6 +421,16 @@ impl Changes {
         let mut caret = None;
         // The chip keeps its room at the left; what has none is left out.
         let floor = bar.x + c.px(140.);
+        // The notes waiting, until the notes' own head is joined here.
+        let notes = self.notes_waiting();
+        if notes > 0 && self.given.as_ref().is_none_or(|given| !given.comments) {
+            let words = if notes == 1 { "Send 1 note…".into() } else { format!("Send {notes} notes…") };
+            let width = c.button_wide(&words, false, None);
+            if right - width - c.px(8.) >= floor {
+                right -= width + c.px(8.);
+                c.button(Action::Send, "ask", at(right, width), &words, None, None, Look::Plain);
+            }
+        }
         if !self.sections.is_empty() {
             // The folds, in words, where there is room for them.
             if !narrow {
@@ -454,16 +464,6 @@ impl Changes {
             } else if right - side - c.px(4.) >= floor {
                 right -= side + c.px(4.);
                 c.square(Action::Find, "find", at(right, side), Icon::Search, 15.);
-            }
-        }
-        // The notes waiting, until the notes' own head is joined here.
-        let notes = self.notes_waiting();
-        if notes > 0 && self.given.as_ref().is_none_or(|given| !given.comments) {
-            let words = if notes == 1 { "Send 1 note…".into() } else { format!("Send {notes} notes…") };
-            let width = c.button_wide(&words, false, None);
-            if right - width - c.px(8.) >= floor {
-                right -= width + c.px(8.);
-                c.button(Action::Send, "ask", at(right, width), &words, None, None, Look::Plain);
             }
         }
         if let Some(why) = &self.unread {

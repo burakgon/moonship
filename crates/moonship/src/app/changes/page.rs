@@ -81,6 +81,8 @@ pub(super) enum Came {
     Pictures(usize, Box<Pair>),
     /// The list moved while its files were read: read it again.
     Stale,
+    /// Every file is read.
+    Done,
 }
 
 pub(super) struct Loader {
@@ -145,6 +147,10 @@ pub(super) fn start(view: View, connection: Connection, call: Call, known: Optio
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => return,
                 }
+            }
+            if !done.contains(&false) {
+                send(Came::Done);
+                return;
             }
             if next.is_none() && files < EAGER_FILES && bytes < EAGER_BYTES {
                 next = done.iter().position(|done| !done);

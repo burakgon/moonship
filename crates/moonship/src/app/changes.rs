@@ -555,7 +555,11 @@ impl Changes {
 
     /// The file whose lines are at the page's top, or that the keys are in.
     fn front_file(&self) -> Option<&File> {
-        let at = if self.selected.is_some() || self.writing().is_some() { Some(self.at) } else { self.front() };
+        let at = match self.find.current() {
+            Some(hit) => Some(hit.file),
+            None if self.selected.is_some() || self.writing().is_some() => Some(self.at),
+            None => self.front(),
+        };
         self.sections.get(at?).map(|section| &section.file)
     }
 
@@ -619,11 +623,8 @@ impl Changes {
             (Some(_), _) => return,
             (None, _) => {}
         }
-        if self.reading.is_some() {
-            self.again = true;
-        } else {
-            self.renew(view);
-        }
+        // What is read now is of before: it is read again from the start.
+        self.renew(view);
     }
 
     fn call(&self) -> Call {
@@ -745,6 +746,10 @@ impl Changes {
                 }
                 self.arrive(at);
                 true
+            }
+            Came::Done => {
+                self.reading = None;
+                false
             }
             Came::Stale => {
                 self.reading = None;
