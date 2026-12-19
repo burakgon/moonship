@@ -393,4 +393,90 @@ private func line(_ json: String) -> [String: ChatValue] {
         let later = try status(#","step":"teleport","paused":{"operation":"octopus"},"kept":{"to":"x"}"#)
         #expect(later.step == "" && later.paused == nil && later.keptStash == nil && later.next == .commit)
     }
+
+    @Test func aRepositoryWithNoRemoteIsSaidSoAndOneOfBeforeHasARemote() throws {
+        func status(_ more: String) throws -> ShipStatus {
+            let json = #"{"version":1,"workspace":"w","branch":"main","next":"none","ahead":3,"step":"none","why":"Nothing to commit. This repository has no remote.","recent":[]"# + more + "}"
+            return try JSONDecoder().decode(ShipStatus.self, from: Data(json.utf8))
+        }
+        #expect(try status(#","remoteless":true"#).remoteless)
+        #expect(try !status("").remoteless)
+        #expect(try !status(#","remoteless":"yes""#).remoteless)
+    }
+
+    @Test func aComputersScheduledTasksAndARunsHistoryAreReadMemberByMember() throws {
+        let book = try #require(ScheduledTasks(.object(line(#"""
+            {"version":1,"now":1797000000,"zone":10800,"clock":false,"clockWhy":"This computer's Moonship does not run scheduled tasks: it is off.",
+             "tasks":[
+              {"id":"0123456789abcdef0123456789abcdef","name":"Nightly","words":"Run the tests","profile":"claude","place":{"kind":"new","folder":"/w","branch":""},
+               "when":"daily 02:00","whenWords":"Every day at 02:00","next":1797040800,"nextWords":"Tomorrow 02:00 (in 11 hours)","on":true,
+               "may":"root","overlap":"sometimes","limit":-5,"by":"",
+               "last":{"run":"r1","end":"stopped","why":"Its agent reached its 5-hour limit, which is no failure: Plan used up until 15:00.","began":1796990000,"ended":1796990600}},
+              {"id":"fedcba9876543210fedcba9876543210","name":"Ask","place":{"kind":"conversation","agent":"codex","id":"s-1","title":"Review"},"on":false,"by":"Terminal 3"},
+              {"id":"has space","name":"Odd","place":{"kind":"new","folder":"/w"}},
+              {"id":"00000000000000000000000000000001","name":"Nowhere","place":{"kind":"teleport"}},
+              {"name":"No id","place":{"kind":"new","folder":"/w"}}]}
+            """#))))
+        #expect(book.tasks.map(\.name) == ["Nightly", "Ask"])
+        #expect(book.warning.hasPrefix("This computer's Moonship does not run"))
+        let nightly = book.tasks[0]
+        // What it does not know reads as the least it may.
+        #expect(nightly.may == "ask" && nightly.overlap == "skip" && nightly.limit == 0 && nightly.next == 1_797_040_800)
+        #expect(nightly.place == .workspace(folder: "/w", branch: "") && !nightly.waits)
+        let last = try #require(nightly.last)
+        #expect(last.byPlan && last.end == "stopped" && last.began == 1_796_990_000 && last.ended == 1_796_990_600)
+        // One a program made waits for a person to switch it on.
+        #expect(book.tasks[1].waits && book.tasks[1].place == .conversation(agent: "codex", id: "s-1", title: "Review"))
+        // An unreadable file comes first; a clock that runs says nothing.
+        let unreadable = try #require(ScheduledTasks(.object(line(#"{"version":1,"tasks":[],"clock":false,"clockWhy":"off","unreadable":"The tasks file could not be read."}"#))))
+        #expect(unreadable.warning == "The tasks file could not be read.")
+        #expect(try #require(ScheduledTasks(.object(line(#"{"version":1,"tasks":[],"clock":true,"clockWhy":"x"}"#)))).warning == "")
+        #expect(ScheduledTasks(.object(line(#"{"version":2,"tasks":[]}"#))) == nil)
+
+        let runs = try #require(TaskRun.history(.object(line(#"""
+            {"version":1,"runs":[
+              {"run":"r3","end":"stopped","why":"Its agent's plan stopped it, which is no failure."},
+              {"run":"r2","end":"stopped","why":"Stopped by you."},
+              {"run":"r1","end":"skipped","count":12,"how":"clock","terminal":7,"agent":"claude","session":"abc"},
+              {"run":"r0","end":"exploded"},{"end":"done"}]}
+            """#))))
+        #expect(runs.map(\.id) == ["r3", "r2", "r1"])
+        // A plan's stop is no failure; a person's is no plan's.
+        #expect(runs[0].byPlan && !runs[1].byPlan && runs[2].count == 12 && runs[2].terminal == 7 && runs[2].session == "abc")
+    }
+
+    @Test func aProjectsIssuesAndAnIssueReadAreReadMemberByMember() throws {
+        let listing = try #require(IssueListing(.object(line(#"""
+            {"version":1,"repo":"dana/orbit","viewer":"dana","count":2,"issues":[
+              {"number":41,"title":"Crash on start","state":"open","url":"https://github.com/dana/orbit/issues/41","author":"lee",
+               "created":1796900000,"labels":[{"name":"bug","color":"d73a4a"},{"name":"odd","color":"zz"},{"color":"fff"}],"assignees":["dana",3],"comments":4},
+              {"number":0,"title":"No number"},{"number":7}],
+             "labels":[{"name":"bug","color":"d73a4a"}],"milestones":["1.0"]}
+            """#))))
+        #expect(listing.issues.map(\.number) == [41] && listing.count == 2 && listing.milestones == ["1.0"])
+        let row = listing.issues[0]
+        #expect(row.open && row.commentCount == 4 && row.labels.map(\.color) == ["d73a4a", ""] && row.assignees == ["dana"])
+
+        let view = try #require(IssueView(.object(line(#"""
+            {"version":1,"repo":"dana/orbit","viewer":"dana","issue":{"number":41,"title":"Crash on start","state":"closed","reason":"not_planned",
+              "url":"https://github.com/dana/orbit/issues/41","body":"It crashes.\n","pictures":["https://x/1.png"],"earlier":2,
+              "comments":[{"author":"lee","created":1796900100,"body":"Same here.","pictures":[]}]}}
+            """#))))
+        #expect(!view.issue.open && view.issue.reason == "not_planned" && view.issue.commentCount == 2 && view.issue.pictures == 1)
+        #expect(view.issue.comments.map(\.body) == ["Same here."])
+        // The first words of a workspace started from it, as the window's.
+        #expect(
+            view.issue.firstWords
+                == "Issue #41: Crash on start\n\nIt crashes.\n\nhttps://github.com/dana/orbit/issues/41\n\nCloses #41")
+        // A workspace works on it by its branch or its name.
+        #expect(IssueOfWorkspace.number(name: "Fix", branch: "moon/issue-41-crash") == 41)
+        #expect(IssueOfWorkspace.number(name: "Issue #41: Crash", branch: "main") == 41)
+        #expect(IssueOfWorkspace.number(name: "Issue #x", branch: "issue-0-x") == nil)
+
+        let drafts = IssueDraft.list(.object(line(#"""
+            {"version":1,"drafts":[{"id":"0123456789abcdef0123456789abcdef","root":"/w","title":"Flaky test","body":"b","by":"Claude Code in Terminal 3"},
+              {"id":"../x","root":"/w","title":"t"},{"id":"abc","title":"no root"}]}
+            """#)))
+        #expect(drafts.map(\.title) == ["Flaky test"])
+    }
 }

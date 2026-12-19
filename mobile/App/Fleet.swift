@@ -36,6 +36,11 @@ enum Panel: Identifiable {
     case keyBar
     /// A workspace's pull request (0.29).
     case pull(UUID, TerminalID)
+    /// Every connected computer's scheduled tasks (0.29).
+    case tasks
+    /// A project's issues (0.29): of the computer and folder given, else
+    /// of the first project in Git.
+    case issues(UUID?, String?)
 
     enum Presentation { case sheet, fullScreen }
 

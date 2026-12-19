@@ -28,6 +28,22 @@ final class StartDraft {
     /// branch from its default one.
     var place: StartPlace?
     var problem: String?
+    /// The words typed before an issue's came in (0.29): given back once
+    /// this start is made or left.
+    var kept: String?
+
+    /// The field with words to start from, the earlier ones kept aside.
+    func put(_ words: String) {
+        if kept == nil { kept = self.words }
+        self.words = words
+    }
+
+    /// Back to the words typed before, where some were kept aside.
+    func giveBack() {
+        guard let kept else { return }
+        words = kept
+        self.kept = nil
+    }
 }
 
 /// One start, as it was asked for.
@@ -394,6 +410,8 @@ struct NewWorkspaceSheet: View {
         .task(id: computer.resumes && focused) {
             if computer.resumes, focused, computer.conversations.rows == nil { computer.conversations.read(on: computer) }
         }
+        // Left without a start: the words typed before an issue's come back.
+        .onDisappear { draft.giveBack() }
         .alert(
             "Resume a conversation", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
         ) {
@@ -534,6 +552,7 @@ struct NewWorkspaceSheet: View {
             order.selection = draft.model
         }
         draft.words = ""
+        draft.giveBack()
         draft.problem = nil
         draft.model = nil
         // Where the computer notes its starts, the next one opens with what

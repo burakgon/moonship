@@ -571,6 +571,17 @@ struct WorkspaceList: View {
         .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 36)
     }
 
+    /// Where a connected computer is of 0.29: its issues and its scheduled
+    /// tasks, as the window's sidebar has them.
+    private var works: Bool { fleet.computers.contains { $0.online && $0.doesWork } }
+
+    /// The issues of the project in front, else of the first in Git.
+    private func openIssues() {
+        let front = fleet.current
+        let root = front.flatMap { host in host.projects.row(for: host.selected)?.workspace?.root }
+        fleet.panel = .issues(front?.id, root)
+    }
+
     /// What the list shows: All, Needs You, Working, Archived, and Hide Done.
     private var filterMenu: some View {
         Menu {
@@ -593,6 +604,12 @@ struct WorkspaceList: View {
         Button("Computers", systemImage: "macbook.and.iphone") { fleet.panel = .connections }
             .tint(.primary)
             .accessibilityIdentifier("list-computers")
+        if works {
+            Button("Issues", systemImage: "smallcircle.filled.circle") { openIssues() }
+                .tint(.primary).accessibilityIdentifier("list-issues")
+            Button("Scheduled Tasks", systemImage: "calendar.badge.clock") { fleet.panel = .tasks }
+                .tint(.primary).accessibilityIdentifier("list-tasks")
+        }
         Button("Settings", systemImage: "slider.horizontal.3") { fleet.panel = .settings }
             .tint(.primary).accessibilityIdentifier("list-settings")
     }
@@ -621,6 +638,10 @@ struct WorkspaceList: View {
                 HStack(spacing: 0) {
                     if fleet.computers.contains(where: \.keepsList) { filterMenu }
                     headButton("Computers", "macbook.and.iphone", "list-computers") { fleet.panel = .connections }
+                    if works {
+                        headButton("Issues", "smallcircle.filled.circle", "list-issues") { openIssues() }
+                        headButton("Scheduled Tasks", "calendar.badge.clock", "list-tasks") { fleet.panel = .tasks }
+                    }
                     headButton("Settings", "slider.horizontal.3", "list-settings") { fleet.panel = .settings }
                     if beside {
                         headButton("Hide list", "sidebar.left", "hide-list") { fleet.visibility = .detailOnly }
@@ -1061,6 +1082,9 @@ struct WorkspaceList: View {
                 Button("New workspace from here…", systemImage: "arrow.triangle.branch") {
                     fleet.panel = .newWorkspace(host.id, item)
                 }
+            }
+            if host.doesWork, item.isGit {
+                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.panel = .issues(host.id, item.root) }
             }
             Divider()
             if host.projects.catalog?.workspaceTasks == true {

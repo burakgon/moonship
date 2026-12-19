@@ -1,0 +1,344 @@
+import Foundation
+
+/// A computer's scheduled tasks and a project's GitHub issues (0.29), as
+/// `projects tasks …` and `projects issues …` answer them. The computer the
+/// task or the project is on keeps them, says their times in its own
+/// clock's words, and alone talks with GitHub. Each answer is read member
+/// by member: what cannot be read is left out, never the whole.
+
+/// Every scheduled task of a computer, as `tasks list` tells them.
+public struct ScheduledTasks: Equatable, Sendable {
+    public let tasks: [ScheduledTask]
+    /// Why the computer runs none now, or why its tasks file is not read:
+    /// said before anything else, in its words.
+    public let warning: String
+
+    public init?(_ value: ChatValue) {
+        guard value["version"]?.int == 1, let list = value["tasks"]?.array else { return nil }
+        tasks = Array(list.prefix(ScheduledTask.most).compactMap(ScheduledTask.init))
+        let said = { (key: String) in (value[key]?.string).map { String($0.prefix(600)) }.flatMap { $0.isEmpty ? nil : $0 } }
+        warning = said("unreadable") ?? (value["clock"]?.bool == false ? said("clockWhy") : nil) ?? ""
+    }
+}
+
+/// One scheduled task, with its times in words of its computer.
+public struct ScheduledTask: Equatable, Sendable, Identifiable {
+    /// As many as a computer keeps.
+    static let most = 200
+
+    public enum Place: Equatable, Sendable {
+        /// A new workspace of the project in `folder` each run, from `branch`
+        /// ("" for the project's usual one).
+        case workspace(folder: String, branch: String)
+        /// One conversation, a new message in it each run.
+        case conversation(agent: String, id: String, title: String)
+    }
+
+    public let id, name, words: String
+    public let place: Place
+    /// "Weekdays at 09:00".
+    public let whenWords: String
+    /// "Tomorrow 09:00 (in 14 hours)", "Off", "No more runs".
+    public let nextWords: String
+    /// "Mon 09:00"; empty where none comes.
+    public let nextShort: String
+    public let on, running, notInGit, catchUp: Bool
+    /// Who made it, where a program in a Terminal did: "Terminal 3".
+    public let by: String
+    public let profile, model, effort: String
+    /// ask, edits, auto, full or plan.
+    public let may: String
+    public let check: String
+    /// Minutes; 0 for no limit.
+    public let limit: Int
+    /// skip, queue or stop.
+    public let overlap: String
+    /// Why its runs cannot start with its profile, in the computer's words.
+    public let barred: String
+    public let files: Int
+    /// When it runs next, in seconds since 1970; nil where no run comes.
+    public let next: Double?
+    public let last: TaskRun?
+
+    init?(_ value: ChatValue) {
+        func text(_ key: String, _ most: Int = 400) -> String { String((value[key]?.string ?? "").prefix(most)) }
+        guard let id = value["id"]?.string, !id.isEmpty, id.utf8.count <= 64,
+            !id.contains(where: { $0.isWhitespace || $0.isNewline }),
+            let name = value["name"]?.string, let placed = value["place"], let kind = placed["kind"]?.string
+        else { return nil }
+        switch kind {
+        case "new":
+            guard let folder = placed["folder"]?.string, !folder.isEmpty else { return nil }
+            place = .workspace(folder: folder, branch: placed["branch"]?.string ?? "")
+        case "conversation":
+            guard let agent = placed["agent"]?.string, let session = placed["id"]?.string else { return nil }
+            place = .conversation(agent: agent, id: session, title: String((placed["title"]?.string ?? "").prefix(200)))
+        default: return nil
+        }
+        self.id = id
+        self.name = String(name.prefix(100))
+        words = text("words", 64 << 10)
+        whenWords = text("whenWords")
+        nextWords = text("nextWords")
+        nextShort = text("nextShort", 100)
+        on = value["on"]?.bool ?? false
+        running = value["running"]?.bool ?? false
+        notInGit = value["notInGit"]?.bool ?? false
+        catchUp = value["catchUp"]?.bool ?? false
+        by = text("by", 200)
+        profile = text("profile", 200)
+        model = text("model", 200)
+        effort = text("effort", 40)
+        may = ["ask", "edits", "auto", "full", "plan"].contains(value["may"]?.string ?? "") ? text("may") : "ask"
+        check = text("check", 4096)
+        limit = max(0, min(value["limit"]?.int ?? 0, 100_000))
+        overlap = ["skip", "queue", "stop"].contains(value["overlap"]?.string ?? "") ? text("overlap") : "skip"
+        barred = text("barred", 1000)
+        files = min((value["files"]?.array ?? []).count, 100)
+        next = value["next"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        last = value["last"].flatMap(TaskRun.init)
+    }
+
+    /// One a program made, switched off until a person switches it on.
+    public var waits: Bool { !by.isEmpty && !on }
+}
+
+/// One run of a task, as its history keeps it.
+public struct TaskRun: Equatable, Sendable, Identifiable {
+    public let id: String
+    /// running, asking, done, quiet, failed, stopped, skipped, missed or paused.
+    public let end: String
+    /// "Tomorrow 09:00", in the computer's words.
+    public let when: String
+    /// "Done, Nothing to Say", "Waiting for You".
+    public let endWords: String
+    public let why: String
+    /// How long it took, in words; empty where it did not run.
+    public let took: String
+    /// clock, now (Run Now), late (caught up) or queued (after the last).
+    public let how: String
+    /// What a conversation had as its words went: its mode and model.
+    public let met: String
+    /// How many runs one skipped or missed line stands for.
+    public let count: Int
+    /// The Terminal its chat was in, where it is still on that computer.
+    public let terminal: Int
+    public let workspace: String
+    /// Its words wait in a conversation's queue.
+    public let waits: Bool
+    /// When it began, ended, and the time of the clock it was for, in
+    /// seconds since 1970; 0 where it did not.
+    public let began, ended, slot: Double
+    /// The conversation it went into: its agent and the agent's own id.
+    public let agent, session: String
+
+    init?(_ value: ChatValue) {
+        guard let id = value["run"]?.string, !id.isEmpty, let end = value["end"]?.string,
+            ["running", "asking", "done", "quiet", "failed", "stopped", "skipped", "missed", "paused"].contains(end)
+        else { return nil }
+        func text(_ key: String, _ most: Int = 400) -> String { String((value[key]?.string ?? "").prefix(most)) }
+        self.id = String(id.prefix(64))
+        self.end = end
+        when = text("when", 100)
+        endWords = text("endWords", 100)
+        why = text("why", 1000)
+        took = text("took", 100)
+        how = text("how", 16)
+        met = text("met", 200)
+        count = max(1, min(value["count"]?.int ?? 1, 1_000_000))
+        terminal = max(0, min(value["terminal"]?.int ?? 0, Int(UInt32.max)))
+        workspace = text("workspace", 64)
+        waits = value["waits"]?.bool ?? false
+        func time(_ key: String) -> Double { value[key]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 0 }
+        began = time("began")
+        ended = time("ended")
+        slot = time("slot")
+        agent = text("agent", 40)
+        session = text("session", 200)
+    }
+
+    /// A task's runs, newest first, as `tasks history ID` tells them.
+    public static func history(_ value: ChatValue) -> [TaskRun]? {
+        guard value["version"]?.int == 1, let runs = value["runs"]?.array else { return nil }
+        return Array(runs.prefix(500).compactMap(TaskRun.init))
+    }
+
+    /// Its agent's plan stopped it, which is no failure: its why says so in
+    /// the computer's words ("Its agent reached its 5-hour limit, which is
+    /// no failure: Plan used up until 15:00.").
+    public var byPlan: Bool {
+        end == "stopped"
+            && (why == "Its agent's plan stopped it, which is no failure."
+                || why.hasPrefix("Its agent reached its ") && why.contains(", which is no failure: "))
+    }
+}
+
+/// What the conversation a task goes on in has now, as `tasks conversation
+/// AGENT ID` tells it: whether a chat holds it open, whether that goes on in
+/// the agent's own program, and its mode and model in the chat's words.
+public struct TaskConversationNow: Equatable, Sendable {
+    public let open, follows, full: Bool
+    public let mode, model: String
+
+    public init?(_ value: ChatValue) {
+        guard value["version"]?.int == 1 else { return nil }
+        open = value["open"]?.bool ?? false
+        follows = value["follows"]?.bool ?? false
+        full = value["access"]?.string == "full"
+        mode = String((value["mode"]?.string ?? "").prefix(100))
+        model = String((value["model"]?.string ?? "").prefix(100))
+    }
+}
+
+/// An issue a program in a Terminal drafted: the person reads it, then
+/// sends it or lets it go.
+public struct IssueDraft: Equatable, Sendable, Identifiable {
+    public let id, root, title, body, by: String
+
+    /// Those of `issues drafts`, oldest first.
+    public static func list(_ value: ChatValue) -> [IssueDraft] {
+        guard value["version"]?.int == 1 else { return [] }
+        return (value["drafts"]?.array ?? []).prefix(100).compactMap { draft in
+            guard let id = draft["id"]?.string, !id.isEmpty, id.utf8.count <= 64,
+                id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
+                let root = draft["root"]?.string, let title = draft["title"]?.string
+            else { return nil }
+            return IssueDraft(
+                id: id, root: root, title: String(title.prefix(256)), body: String((draft["body"]?.string ?? "").prefix(65_536)),
+                by: String((draft["by"]?.string ?? "").prefix(200)))
+        }
+    }
+}
+
+/// A label of a repository, with its colour as six hex digits.
+public struct IssueLabel: Equatable, Sendable, Hashable, Identifiable {
+    public let name, color: String
+    public var id: String { name }
+
+    static func list(_ value: ChatValue?) -> [IssueLabel] {
+        (value?.array ?? []).prefix(100).compactMap { label in
+            guard let name = label["name"]?.string, !name.isEmpty else { return nil }
+            let color = label["color"]?.string ?? ""
+            let hex = color.count == 6 && color.allSatisfy(\.isHexDigit) ? color : ""
+            return IssueLabel(name: String(name.prefix(100)), color: hex)
+        }
+    }
+}
+
+/// An issue as a list's row shows it, or with its words and comments.
+public struct Issue: Equatable, Sendable, Identifiable {
+    public struct Comment: Equatable, Sendable, Identifiable {
+        public let id: Int
+        public let author, body: String
+        public let created: Double
+        public let pictures: Int
+    }
+
+    public let number: Int
+    public let title: String
+    /// open or closed.
+    public let state: String
+    /// Why it was closed: completed, not_planned, duplicate; empty.
+    public let reason: String
+    public let url, author, milestone: String
+    public let created, updated: Double
+    public let labels: [IssueLabel]
+    public let assignees: [String]
+    /// A row's count of its comments; a view's of those not shown.
+    public let commentCount: Int
+    public let body: String
+    public let pictures: Int
+    public let comments: [Comment]
+    public var id: Int { number }
+    public var open: Bool { state == "open" }
+    public var page: URL? { url.hasPrefix("https://") ? URL(string: url) : nil }
+
+    init?(_ value: ChatValue) {
+        guard let number = value["number"]?.int, number > 0, let title = value["title"]?.string else { return nil }
+        func text(_ key: String, _ most: Int = 400) -> String { String((value[key]?.string ?? "").prefix(most)) }
+        self.number = number
+        self.title = String(title.prefix(256))
+        state = value["state"]?.string == "closed" ? "closed" : "open"
+        reason = text("reason", 40)
+        url = text("url", 2000)
+        author = text("author", 100)
+        milestone = text("milestone", 200)
+        created = max(0, value["created"]?.number ?? 0)
+        updated = max(0, value["updated"]?.number ?? 0)
+        labels = IssueLabel.list(value["labels"])
+        assignees = Array((value["assignees"]?.strings ?? []).prefix(20).map { String($0.prefix(100)) })
+        body = text("body", 65_536)
+        pictures = min((value["pictures"]?.array ?? []).count, 100)
+        if let list = value["comments"]?.array {
+            comments = list.prefix(40).enumerated().map { at, comment in
+                Comment(
+                    id: at, author: String((comment["author"]?.string ?? "").prefix(100)),
+                    body: String((comment["body"]?.string ?? "").prefix(65_536)), created: max(0, comment["created"]?.number ?? 0),
+                    pictures: min((comment["pictures"]?.array ?? []).count, 100))
+            }
+            commentCount = max(0, min(value["earlier"]?.int ?? 0, 1_000_000))
+        } else {
+            comments = []
+            commentCount = max(0, min(value["comments"]?.int ?? 0, 1_000_000))
+        }
+    }
+
+    /// The words a workspace started from it begins with, as the window's:
+    /// its title first, which names the workspace and its branch, then its
+    /// words, its address, and the line that closes it once merged.
+    public var firstWords: String {
+        var words = "Issue #\(number): \(title)\n\n"
+        let body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !body.isEmpty { words += body + "\n\n" }
+        return words + url + "\n\nCloses #\(number)"
+    }
+}
+
+/// The issues a filter found, and what the filters offer.
+public struct IssueListing: Equatable, Sendable {
+    public let repo, viewer: String
+    public let count: Int
+    public let issues: [Issue]
+    public let labels: [IssueLabel]
+    public let milestones: [String]
+
+    public init?(_ value: ChatValue) {
+        guard value["version"]?.int == 1, let list = value["issues"]?.array else { return nil }
+        repo = String((value["repo"]?.string ?? "").prefix(200))
+        viewer = String((value["viewer"]?.string ?? "").prefix(100))
+        issues = Array(list.prefix(100).compactMap(Issue.init))
+        count = max(issues.count, min(value["count"]?.int ?? 0, 10_000_000))
+        labels = IssueLabel.list(value["labels"])
+        milestones = Array((value["milestones"]?.strings ?? []).prefix(100).map { String($0.prefix(200)) })
+    }
+}
+
+/// One issue read whole, with the labels its repository has.
+public struct IssueView: Equatable, Sendable {
+    public let repo, viewer: String
+    public let issue: Issue
+    public let labels: [IssueLabel]
+
+    public init?(_ value: ChatValue) {
+        guard value["version"]?.int == 1, let issue = value["issue"].flatMap(Issue.init) else { return nil }
+        repo = String((value["repo"]?.string ?? "").prefix(200))
+        viewer = String((value["viewer"]?.string ?? "").prefix(100))
+        self.issue = issue
+        labels = IssueLabel.list(value["labels"])
+    }
+}
+
+/// The number of the issue a workspace works on, as its name or branch
+/// tells it (`issues::of_workspace`): its branch ends `issue-41-…`, its name
+/// begins `Issue #41: …`.
+public enum IssueOfWorkspace {
+    public static func number(name: String, branch: String) -> Int? {
+        func leading(_ text: Substring) -> Int? {
+            Int(text.prefix(while: \.isASCII).prefix(while: \.isNumber)).flatMap { $0 >= 1 ? $0 : nil }
+        }
+        let last = branch.split(separator: "/").last.map(Substring.init) ?? Substring(branch)
+        if last.hasPrefix("issue-"), let n = leading(last.dropFirst(6)) { return n }
+        if name.hasPrefix("Issue #"), let n = leading(Substring(name).dropFirst(7)) { return n }
+        return nil
+    }
+}

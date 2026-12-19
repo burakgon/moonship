@@ -155,6 +155,10 @@ struct WorkMenuItems: View {
                 }
                 .accessibilityIdentifier("workspace-pull")
             }
+            if let root = host.projects.row(for: terminal.id)?.workspace?.root, host.doesWork {
+                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.panel = .issues(host.id, root) }
+                    .accessibilityIdentifier("workspace-issues")
+            }
             Divider()
         }
     }
