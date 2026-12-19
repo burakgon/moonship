@@ -182,6 +182,11 @@ pub fn key(talk: &mut Talk, key: &Key) -> bool {
     let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
     let can = |talk: &Talk, what: &str| talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what));
     match (key.code, held) {
+        // Esc makes a line to run words again.
+        (0x35, 0) if talk.composer.bang && talk.composer.menu.is_none() => {
+            talk.composer.bang = false;
+            true
+        }
         (_, modifiers::OPTION) if key.base.eq_ignore_ascii_case("t") && thinking_key(key) => {
             let Some(thinking) = option(talk, "thinking") else { return false };
             let on = thinking.str("value") == Some("off");
@@ -239,21 +244,70 @@ fn shell_runs(talk: &Talk) -> bool {
     talk.conv.items.iter().rev().take(40).any(|i| i.kind == "step" && i.str("by") == "you" && i.str("state") == "doing")
 }
 
-/// A line that begins with `!`: run in the workspace where the chat's
-/// program can, as its agent's own program runs it. Whether it was taken,
-/// and then whether it went; none where it is a message.
-pub fn bang(talk: &mut Talk, text: &str) -> Option<bool> {
-    let line = text.trim().strip_prefix('!')?;
-    if !talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("shell")) {
+/// Words typed in the field: a `!` typed into the empty field makes it a
+/// line to run, as the agent's own program goes into its shell mode then.
+/// Words pasted, quoted, or put there from a draft or a waiting message
+/// never do.
+pub fn typed(talk: &mut Talk, text: &str) {
+    let c = &talk.composer;
+    let starts = text == "!" && c.text().is_empty() && c.quotes.is_empty() && c.files.is_empty() && c.editing.is_none() && !talk.writing_own();
+    let can = talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("shell"));
+    talk.insert(text);
+    if starts && can && talk.composer.text() == "!" {
+        talk.composer.bang = true;
+    }
+}
+
+/// Whether Return runs what the field holds: a `!` typed first, and one
+/// line, with nothing else to send.
+pub fn runs(composer: &super::composer::Composer) -> bool {
+    let text = composer.text();
+    composer.bang && text.starts_with('!') && !text.contains('\n') && composer.quotes.is_empty() && composer.files.is_empty() && composer.editing.is_none()
+}
+
+/// The field changed: with its `!` deleted, or a second line, it holds
+/// words again.
+pub fn edited(talk: &mut Talk) {
+    if talk.composer.bang && !runs(&talk.composer) {
+        talk.composer.bang = false;
+    }
+}
+
+/// A line that begins with a typed `!`, alone in the field: run in the
+/// workspace where the chat's program can, as its agent's own program runs
+/// it. Whether it was taken, and then whether it went; none where it is a
+/// message, as every other text that begins with `!` is.
+pub fn bang(talk: &mut Talk, _text: &str) -> Option<bool> {
+    if !runs(&talk.composer) || !talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("shell")) {
         return None;
     }
-    let line = line.trim();
+    let line = talk.composer.text().strip_prefix('!')?.trim().to_owned();
     if line.is_empty() {
         talk.composer.warning = Some("Write the command after the !.".into());
         return Some(false);
     }
-    talk.ask(J::obj().with("do", "shell").with("command", line));
+    let draft = talk.composer.draft();
+    let key = talk.ask(J::obj().with("do", "shell").with("command", line));
+    // It comes back into the field if it does not run.
+    if talk.composer.in_flight.len() >= 20 {
+        talk.composer.in_flight.remove(0);
+    }
+    talk.composer.in_flight.push((key, draft));
     Some(true)
+}
+
+/// The answer to a line run with `!`: where it did not run, why, and the
+/// line back in the field, as a line to run still, where the field is
+/// empty. Whether to draw.
+pub fn shell_refused(talk: &mut Talk, given: Option<J>, error: Option<String>) -> bool {
+    let Some(error) = error else { return false };
+    if let Some(given) = given.filter(|_| talk.composer.empty() && talk.composer.editing.is_none()) {
+        talk.composer.take(&given);
+        talk.composer.bang = given.str("text").is_some_and(|t| t.starts_with('!'));
+        talk.composer.keep();
+    }
+    talk.composer.warning = Some(error);
+    true
 }
 
 impl crate::app::talk::Talks {

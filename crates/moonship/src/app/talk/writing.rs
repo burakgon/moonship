@@ -319,6 +319,9 @@ impl Talk {
         if let Some(editing) = &self.composer.editing {
             let _ = writeln!(out, "write-editing {} {} 0 0 0 {}", self.terminal, editing.place, editing.id.as_deref().unwrap_or("back to its place"));
         }
+        if super::panels::runs(&self.composer) {
+            let _ = writeln!(out, "parity-bang {} 0 0 0 0", self.terminal);
+        }
         for (press, r) in &self.dock_hits {
             let name = match press {
                 Press::Plus => "plus".to_owned(),
@@ -457,6 +460,8 @@ impl Talk {
                 true
             }
             "draft" => false,
+            // A line run with ! that did not run comes back (0.29, parity).
+            "shell" => super::panels::shell_refused(self, given, error),
             "commands" => {
                 let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned(), c.str("hint").unwrap_or_default().to_owned()))).collect();
                 self.composer.commands = Some(list);
@@ -1008,6 +1013,7 @@ impl Talk {
     }
 
     fn after_edit(&mut self) {
+        super::panels::edited(self);
         if self.composer.token().is_some_and(|(files, _, _)| !files) && self.composer.commands.is_none() && !self.composer.asked_commands {
             self.composer.asked_commands = true;
             self.ask(J::obj().with("do", "commands"));

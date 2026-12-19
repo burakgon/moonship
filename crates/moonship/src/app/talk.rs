@@ -446,7 +446,7 @@ impl Talks {
             }
             Event::Text(text) => {
                 talk.selection = None;
-                talk.insert(text);
+                panels::typed(talk, text);
             }
             Event::Paste(text) => match view.pasteboard_files() {
                 // Files copied in the Finder go along, as dropped ones.
