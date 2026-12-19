@@ -409,13 +409,15 @@ impl ProjectsPage {
         if cfg!(target_os = "macos") && x < px(84.) {
             y = y.max(px(44.)).min((h - height).max(0));
         }
-        let sheet = Rect { x, y, width, height };
-        let mut head = Rect { height: px(HEAD), ..sheet };
-        let mid = |head: Rect, high: f64| head.y + (px(HEAD) - px(high)) / 2;
-        let mut end = sheet.x + sheet.width - px(18.);
+        // In Settings, its place there; the crumb's row its head.
+        let sheet = self.inside.map_or(Rect { x, y, width, height }, |place| place.area);
+        let head_high = self.inside.map_or(px(HEAD), |place| place.head);
+        let mut head = Rect { height: head_high, ..sheet };
+        let mid = |head: Rect, high: f64| head.y + (head_high - px(high)) / 2;
+        let mut end = self.inside.map_or(sheet.x + sheet.width - px(18.), |place| place.to - px(12.));
         // Its close, as Settings has it: Esc in a cap.
         let esc_w = crate::app::look::close_wide(scale);
-        let esc = (sheet.width >= px(420.)).then(|| {
+        let esc = (self.inside.is_none() && sheet.width >= px(420.)).then(|| {
             let r = Rect { x: end - esc_w + px(4.), y: mid(head, 24.), width: esc_w, height: px(24.) };
             end = r.x - px(12.);
             r
@@ -425,14 +427,14 @@ impl ProjectsPage {
         let count = self.sections.len();
         let (mut tabs_box, mut tabs) = (None, Vec::new());
         if count > 1 {
-            let tabs_x = title.x + title_w + px(18.);
+            let tabs_x = self.inside.map_or(title.x + title_w + px(18.), |place| place.from + px(18.));
             let natural: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
             let need: i32 = natural.iter().sum::<i32>() + px(4.);
             let (line_x, line_y, room) = if end - tabs_x >= need.min(px(44.) * count as i32 + px(4.)) {
                 (tabs_x, mid(head, 28.), end - tabs_x)
             } else {
                 head.height += px(36.);
-                (sheet.x + px(20.), head.y + px(HEAD) - px(4.), sheet.width - px(40.))
+                (sheet.x + px(20.), head.y + head_high - px(4.), sheet.width - px(40.))
             };
             let share = (need > room).then(|| (room - px(4.)) / count as i32);
             let mut tx = line_x + px(2.);
@@ -1664,6 +1666,7 @@ impl ProjectsPage {
                         });
                         self.hover = spot;
                     }
+                    MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) && self.inside.is_some() => return Outcome::Stay,
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) => {
                         self.leave(None, &waker);
                         return Outcome::Close;
@@ -1716,11 +1719,15 @@ impl ProjectsPage {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
         // A page as Settings is.
-        the::page(&mut p, size, layout.sheet, theme);
+        if self.inside.is_none() {
+            the::page(&mut p, size, layout.sheet, theme);
+        }
         let mut caret = Rect::default();
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
-        p.text(layout.title, "Projects", Style::Dialog, Align::Start, c.label);
+        if self.inside.is_none() {
+            p.text(layout.title, "Projects", Style::Dialog, Align::Start, c.label);
+        }
         // Its computers: the window's segmented control.
         if let Some(r) = layout.tabs_box {
             let each: Vec<Rect> = layout.tabs.iter().map(|&(_, t)| t).collect();

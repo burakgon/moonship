@@ -506,15 +506,30 @@ fn address(host: &Computer) -> String {
 impl Viewer {
     /// The card of the computers, with one computer's row marked.
     pub(super) fn open_computers(&mut self, view: View, marked: Option<&str>) {
+        // Since 0.30 a section of Settings.
+        if self.settings_page().is_none_or(|(section, _)| section != crate::app::settings_screen::Section::Computers) {
+            self.settings_section(view, "computers-and-phones");
+        }
         let draft = self.computers.take().and_then(Computers::into_draft).or_else(|| self.computer_draft.take());
         self.computers = Some(Computers::open(marked.map(str::to_owned), draft));
         self.pressed = None;
         view.request_frame();
+        self.tend_settings_pages(view);
     }
 
     /// Puts the card away. What was written for a new computer is there
     /// again the next time.
     pub(super) fn put_computers_away(&mut self, view: View) {
+        // In Settings a form goes back to the list, and the list goes with
+        // Settings.
+        if let Some(card) = self.computers.as_mut().filter(|card| card.inside.is_some()) {
+            if !card.listing() {
+                card.to_list();
+                view.request_frame();
+                return;
+            }
+            self.close_settings(view, false);
+        }
         if let Some(card) = self.computers.take() {
             self.computer_draft = card.into_draft();
         }
@@ -525,7 +540,18 @@ impl Viewer {
 
     /// The card gets every event that is for what is in front.
     pub(super) fn computers_input(&mut self, view: View, event: &Event) -> bool {
+        self.computers_event(view, event, false)
+    }
+
+    /// An event for the card: in Settings, Settings gives its list what is
+    /// pressed in its place and the keys (`given`); its form and a phone's
+    /// code are a card over Settings, and take every event.
+    pub(super) fn computers_event(&mut self, view: View, event: &Event, given: bool) -> bool {
         let Some(card) = &mut self.computers else { return false };
+        let inside = card.inside.is_some() && card.listing();
+        if inside && !given && matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left | Event::Command(_) | Event::Drop { .. }) {
+            return false;
+        }
         match event {
             Event::Wake => {
                 if card.wake() {
@@ -540,6 +566,7 @@ impl Viewer {
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(_) if inside => return false,
                     Some(_) => {
                         self.put_computers_away(view);
                         return false;

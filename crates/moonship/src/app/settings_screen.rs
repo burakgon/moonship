@@ -269,6 +269,10 @@ fn listed() -> Vec<(Section, Option<&'static str>)> {
     SECTIONS.into_iter().filter(|(section, _)| section.here()).collect()
 }
 
+/// Whether this copy of Moonship has its browser: the window says so as
+/// Settings opens. Without it the Browser section is absent, not empty.
+pub static BROWSER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// The section shown last, for Settings to open on again.
 static LAST: AtomicU8 = AtomicU8::new(0);
 
@@ -350,7 +354,7 @@ impl Section {
     fn here(self) -> bool {
         match self {
             Section::Voice => cfg!(target_os = "macos") && crate::app::voice::known().possible,
-            Section::Browser => cfg!(target_os = "macos"),
+            Section::Browser => cfg!(target_os = "macos") && BROWSER.load(Ordering::Relaxed),
             _ => true,
         }
     }

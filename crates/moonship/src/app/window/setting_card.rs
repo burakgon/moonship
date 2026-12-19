@@ -15,6 +15,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.cancel_drag();
         }
+        crate::app::settings_screen::BROWSER.store(self.has_browser(), std::sync::atomic::Ordering::Relaxed);
         let mut card = SettingsScreen::new();
         card.problems(&self.problems);
         card.read_skill(view.waker());
@@ -272,6 +273,9 @@ impl Viewer {
         match section {
             Section::Shortcuts => self.shortcuts_input(view, event),
             Section::Profiles => self.agents_event(view, event, true),
+            Section::Projects => self.projects_event(view, event, true),
+            Section::Computers => self.computers_event(view, event, true),
+            Section::Browser => self.browser_page_input(view, event),
             _ => false,
         }
     }
@@ -296,6 +300,30 @@ impl Viewer {
                 }
             }
             (Some(true), false) => self.agents_card = None,
+            _ => {}
+        }
+        // Computers and Phones, the same.
+        match (self.computers.as_ref().map(|card| card.inside.is_some()), shown == Some(Section::Computers)) {
+            (None, true) => self.open_computers(view, None),
+            (Some(_), true) => {
+                if let Some(card) = &mut self.computers {
+                    card.inside = place;
+                }
+            }
+            (Some(true), false) => self.computers = None,
+            _ => {}
+        }
+        // Browser Profiles, the same.
+        self.tend_browser_in_settings(view, shown == Some(Section::Browser), place);
+        // Projects, the same.
+        match (self.projects_page.as_ref().map(|page| page.inside.is_some()), shown == Some(Section::Projects)) {
+            (None, true) => self.open_projects(view, crate::app::projects_page::Pick::All, None),
+            (Some(_), true) => {
+                if let Some(page) = &mut self.projects_page {
+                    page.inside = place;
+                }
+            }
+            (Some(true), false) => self.projects_page = None,
             _ => {}
         }
         if let Some(card) = &mut self.screen {

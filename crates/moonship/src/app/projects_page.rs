@@ -414,6 +414,8 @@ pub fn field_at(at: usize) -> u16 {
 const SAVED_FOR: Duration = super::card::SAVED_FOR;
 
 pub struct ProjectsPage {
+    /// Where Settings shows it (0.30): its crumb's row is the head.
+    pub inside: Option<crate::app::settings_screen::Place>,
     pub sections: Vec<Section>,
     pub tab: usize,
     pub chosen: Pick,
@@ -464,6 +466,7 @@ impl ProjectsPage {
     pub fn new(sections: Vec<Section>, chosen: Pick) -> ProjectsPage {
         let (tx, rx) = mpsc::channel();
         ProjectsPage {
+            inside: None,
             sections,
             tab: 0,
             chosen,
