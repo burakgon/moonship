@@ -74,7 +74,10 @@ impl Client {
             .env("MOONSHIP_TEST_SYSTEM_BIN", self.lab().join("system-bin"))
             // The addresses that tell the newest version of each agent:
             // files here, never the network.
-            .env("MOONSHIP_AGENT_RELEASES", self.0.join("releases"));
+            .env("MOONSHIP_AGENT_RELEASES", self.0.join("releases"))
+            // What installs an agent: the stand-ins in this folder, never
+            // its makers' lines.
+            .env("MOONSHIP_AGENT_INSTALLS", self.lab().join("installs"));
         // The agents' own folders are the made-up home's, never those of
         // whoever runs the tests, nor the folders their installers name;
         // and they are no commands of an agent's.
