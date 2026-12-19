@@ -758,8 +758,8 @@ impl Pi {
                 return;
             }
             "confirm" => {
-                let key = format!("{}\n{}", title.unwrap_or_default(), record.str("message").unwrap_or_default());
-                if self.allowed.contains(&key) {
+                let asked = format!("{}\n{}", title.unwrap_or_default(), record.str("message").unwrap_or_default());
+                if self.allowed.contains(&asked) {
                     self.say(J::obj().with("type", "extension_ui_response").with("id", id.as_str()).with("confirmed", true));
                     return;
                 }
@@ -1238,5 +1238,13 @@ mod tests {
         let answer = J::parse(r#"{"answers":{"q":["c1"]}}"#).unwrap();
         assert_eq!(p.answer(&card, &answer), Ok(false));
         assert!(p.answer(&card, &answer).is_err(), "answered once");
+        // A confirmation said yes to for the rest of the chat is not asked again.
+        let confirm = r#"{"type":"extension_ui_request","id":"u2","method":"confirm","title":"Run it?","message":"rm -rf target"}"#;
+        p.line(confirm);
+        let card = sets(&p.events()).pop().unwrap();
+        assert_eq!(card.str("of"), Some("allow"));
+        assert_eq!(p.answer(&card, &J::parse(r#"{"choice":"always"}"#).unwrap()), Ok(false));
+        p.line(&confirm.replace("u2", "u3"));
+        assert!(sets(&p.events()).is_empty() && p.asks.is_empty());
     }
 }
