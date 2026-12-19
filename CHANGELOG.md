@@ -152,7 +152,7 @@
 
 ### Files you can manage and read
 
-- The Files tab makes, renames, duplicates and moves files and folders, by dragging too. Move to Trash puts them in the system’s Trash, with Undo.
+- The Files tab makes, renames, duplicates and moves files and folders, by dragging too. Move to Trash puts them in the Trash of their computer, with Undo where the system said where they went, and nothing is ever deleted for good.
 - It shows empty folders, what Git ignores dimmed, and with Show Hidden Files (⇧⌘.) the names that begin with a dot. It takes the keys: the arrows, Return to rename, ⌘⌫, ⌘D, and the first letters of a name.
 - Markdown shows as the chat shows it, as Source, Side by Side or Preview (⇧⌘V), and its links open the file and heading they name.
 - Pictures open to fit, with their size, and zoom. ← and → go through the pictures of their folder. A PDF opens page by page on a Mac.

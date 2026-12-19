@@ -7,7 +7,7 @@ ADR-0014 rejected the Trash for deleting a workspace: a workspace is a Git workt
 From 0.29:
 
 - **Move to Trash puts the file or folder in the Trash of the computer it is on**: a Mac's, where Finder's Put Back still knows where it was, or on Linux the desktop's trash, as its file manager keeps it. On another computer the bar says so: "“notes.md” moved to the Trash on studio".
-- **Nothing is asked before**, because nothing is lost: the bar at the bottom of the tree says what went, with Undo, which brings it back to where it was if that place is still free.
+- **Nothing is asked before**, because nothing is lost: the bar at the bottom of the tree says what went, with Undo where its place in the trash is known, which brings it back to where it was if that place is still free. Where the system did not say where in the Trash it went, Finder's Put Back brings it back.
 - **Nothing is ever deleted for good from the window.** Where a computer has no trash for that place, the file stays where it was, and the bar says why: "“notes.md” can’t go to the trash there, so it stays."
 - **Nothing that is there is ever replaced**: "“notes.md” is already there. Nothing was replaced."
 
