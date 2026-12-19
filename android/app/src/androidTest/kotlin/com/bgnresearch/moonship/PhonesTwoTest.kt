@@ -10,6 +10,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -294,6 +295,13 @@ internal class PhonesTwoTest : ProjectClient() {
         val keyTop = screen - keyboard() * metrics.density
         note("band", "new workspace, keyboard ${keyboard()} dp: Start ends at ${(start / metrics.density).toInt()} dp, the keyboard begins at ${(keyTop / metrics.density).toInt()} dp, between them ${((keyTop - start) / metrics.density).toInt()} dp")
         shot("new-workspace-keyboard")
+        // Held sideways, Start is under the words: the sheet scrolls up to it with the keyboard still up.
+        if (ui.runOnUiThread { ui.activity.window.decorView.let { it.width > it.height } }) {
+            node("new-start").performScrollTo()
+            Thread.sleep(500)
+            note("band", "new workspace scrolled to Start, keyboard ${keyboard()} dp: Start ends at ${(bottom("new-start") / metrics.density).toInt()} dp, the keyboard begins at ${(keyTop / metrics.density).toInt()} dp")
+            shot("new-workspace-scrolled")
+        }
         back()
         back()
     }
