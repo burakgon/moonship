@@ -43,6 +43,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -102,7 +103,7 @@ internal class TaskForm(private val fleet: Fleet, host: Computer, task: JSONObje
     val name = TextFieldState(fields.name)
     val words = TextFieldState(fields.words)
     /** How many files the task has: they go with its words as they are. */
-    var files by mutableStateOf((task?.opt("filePaths") as? JSONArray)?.length() ?: 0)
+    var files by mutableIntStateOf((task?.opt("filePaths") as? JSONArray)?.length() ?: 0)
         private set
     /** Why the last save did not go, in the computer's words. */
     var refused by mutableStateOf<String?>(null)
